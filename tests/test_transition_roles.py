@@ -149,6 +149,7 @@ def _single() -> Regime:
                     support_size=2,
                     support={"partner_wealth": jnp.asarray([0.0, 2.0])},
                     probabilities=match_probabilities,
+                    output_order=("wealth", "partner_wealth"),
                     outputs={
                         "wealth": pooled_wealth,
                         "partner_wealth": partner_wealth_at_match,
@@ -171,7 +172,9 @@ def _couple(*, collective: bool, infeasible_at_low_wealth: bool) -> Regime:
         actions={"work": DiscreteGrid(Work)},
         functions={
             "utility": (
-                CollectiveUtility(utilities={"f": utility_f, "m": utility_m})
+                CollectiveUtility(
+                    utilities={"m": utility_m, "f": utility_f}, tie_order=("f", "m")
+                )
                 if collective
                 else utility_f
             )
@@ -186,7 +189,8 @@ def _couple_end(*, collective: bool) -> Regime:
         functions={
             "utility": (
                 CollectiveUtility(
-                    utilities={"f": utility_couple_end, "m": utility_couple_end}
+                    utilities={"m": utility_couple_end, "f": utility_couple_end},
+                    tie_order=("f", "m"),
                 )
                 if collective
                 else utility_couple_end

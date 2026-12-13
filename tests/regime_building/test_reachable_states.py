@@ -147,8 +147,8 @@ def _alive_regime(
         states=states,
         state_transitions=transitions | dict(state_transitions or {}),
         actions={
-            "choice": DiscreteGrid(_Choice),
             "consumption": LinSpacedGrid(start=0.5, stop=3, n_points=4),
+            "choice": DiscreteGrid(_Choice),
         },
         functions={"utility": _utility},
         constraints={
@@ -200,9 +200,9 @@ def _enumerate(
         initial_nodes=model.graph.initial_nodes,
         ages=model._time,
         state_names=state_names,
-        start_codes=dict.fromkeys(state_names, (0,))
-        if start_codes is None
-        else start_codes,
+        start_codes=frozendict(
+            dict.fromkeys(state_names, (0,)) if start_codes is None else start_codes
+        ),
     )
 
 

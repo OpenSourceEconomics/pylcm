@@ -15,11 +15,9 @@ on the user regimes before anything else reads them:
 Codes off the generated set read as `MISSING_CAT_CODE`, whose value read is NaN.
 """
 
-import dataclasses
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, make_dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 import jax.numpy as jnp
@@ -30,6 +28,7 @@ from jaxtyping import Array, Int
 
 from _lcm.dtypes import safe_to_int_dtype
 from _lcm.engine import Regime as EngineRegime
+from _lcm.grids import Grid
 from _lcm.grids.categorical import categorical
 from _lcm.grids.discrete import MISSING_CAT_CODE
 from _lcm.identity_transition import _IdentityTransition
@@ -38,12 +37,12 @@ from _lcm.regime_building.reachable_states import (
     ReachableStates,
     enumerate_reachable_states,
 )
+from _lcm.regime_building.value_adapter import DeclaredDerivedCategoricals
 from _lcm.time import stage_position
 from _lcm.typing import (
     DataclassInstance,
     EconFunctionArg,
     FlatRegimeParams,
-    FunctionName,
     ReferenceName,
     RegimeName,
     RegimeNamesToIds,
@@ -98,7 +97,7 @@ class CompositeLowering:
     member_labels: tuple[tuple[str, ...], ...]
     """Category labels of every member, in code order."""
 
-    member_grids: Mapping[RegimeName, Mapping[StateName, DiscreteGrid]]
+    member_grids: frozendict[RegimeName, frozendict[StateName, DiscreteGrid]]
     """Original member grids of every carrier regime."""
 
     @property
@@ -120,14 +119,14 @@ class CompositeLowering:
 
 def lower_composite_states(
     *,
-    composite_states: Mapping[StateName, CompositeState],
-    regimes: Mapping[RegimeName, Regime],
+    composite_states: frozendict[StateName, CompositeState],
+    regimes: frozendict[RegimeName, Regime],
     fixed_params: UserParams,
-    derived_categoricals: Mapping[FunctionName, DiscreteGrid],
+    derived_categoricals: DeclaredDerivedCategoricals,
     build_dense_model: Callable[[], Model],
 ) -> tuple[
-    MappingProxyType[RegimeName, Regime],
-    MappingProxyType[StateName, CompositeLowering],
+    frozendict[RegimeName, Regime],
+    frozendict[StateName, CompositeLowering],
     frozenset[str],
 ]:
     """Replace each composite state's members by one generated state.
@@ -149,14 +148,15 @@ def lower_composite_states(
             refuses a member.
 
     """
+    user_regimes = frozendict(regimes)
     if not composite_states:
-        return MappingProxyType(dict(regimes)), MappingProxyType({}), frozenset()
+        return user_regimes, frozendict({}), frozenset()
     if len(composite_states) > 1:
         msg = f"Only one composite state is supported; got {sorted(composite_states)}."
         raise ModelInitializationError(msg)
     ((name, declaration),) = composite_states.items()
     _fail_if_members_are_unsupported(
-        name=name, members=declaration.members, regimes=regimes
+        name=name, members=declaration.members, regimes=user_regimes
     )
     dense = build_dense_model()
     engine = dense._regimes  # noqa: SLF001
@@ -165,7 +165,7 @@ def lower_composite_states(
         initial_nodes=dense.graph.initial_nodes,
         ages=dense._time,  # noqa: SLF001
         state_names=declaration.members,
-        start_codes=declaration.start_codes,
+        start_codes=frozendict(declaration.start_codes),
     )
     codes = reachable.union
     members = declaration.members
@@ -173,11 +173,11 @@ def lower_composite_states(
         name=name,
         members=members,
         engine=engine,
-        regimes=regimes,
+        regimes=user_regimes,
         derived_categoricals=derived_categoricals,
     )
     carriers = reachable.carriers
-    declared = regimes[min(carriers)].states
+    declared = user_regimes[min(carriers)].states
     member_grids = [
         grid
         for member in members
@@ -198,14 +198,15 @@ def lower_composite_states(
         encoding=encoding,
         carriers=carriers,
         member_labels=tuple(tuple(grid.categories) for grid in member_grids),
-        member_grids=MappingProxyType(
+        member_grids=frozendict(
             {
-                regime_name: MappingProxyType(
+                regime_name: frozendict(
                     {
                         member: grid
                         for member in members
                         if isinstance(
-                            grid := regimes[regime_name].states[member], DiscreteGrid
+                            grid := user_regimes[regime_name].states[member],
+                            DiscreteGrid,
                         )
                     }
                 )
@@ -229,7 +230,7 @@ def lower_composite_states(
                 regime=engine[regime_name], members=members, carriers=carriers
             ),
             value_inputs=value_inputs,
-            fixed=MappingProxyType(
+            fixed=frozendict(
                 {
                     **engine[regime_name].resolved_fixed_params,
                     **engine[regime_name].solution.resolved_fixed_params,
@@ -241,19 +242,19 @@ def lower_composite_states(
         )
         if regime_name in carriers
         else regime
-        for regime_name, regime in regimes.items()
+        for regime_name, regime in user_regimes.items()
     }
     consumed = _consumed_fixed_params(
         engine=engine, carriers=carriers, fixed_params=fixed_params, members=members
     )
-    return MappingProxyType(rewritten), MappingProxyType({name: lowering}), consumed
+    return frozendict(rewritten), frozendict({name: lowering}), consumed
 
 
 def _fail_if_members_are_unsupported(
     *,
     name: StateName,
     members: tuple[StateName, ...],
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
 ) -> None:
     """Refuse phase-specific members and members held on differing grids."""
     grids: dict[StateName, set[tuple[str, ...]]] = {}
@@ -284,9 +285,9 @@ def _value_grid_inputs(
     *,
     name: StateName,
     members: tuple[StateName, ...],
-    engine: Mapping[RegimeName, EngineRegime],
-    regimes: Mapping[RegimeName, Regime],
-    derived_categoricals: Mapping[FunctionName, DiscreteGrid],
+    engine: frozendict[RegimeName, EngineRegime],
+    regimes: frozendict[RegimeName, Regime],
+    derived_categoricals: DeclaredDerivedCategoricals,
 ) -> frozenset[ReferenceName]:
     """Refuse members declared by their values; return the other value-grid reads.
 
@@ -295,24 +296,25 @@ def _value_grid_inputs(
     its values is refused; the returned names (`x` and `next_x` of every other value
     grid) are what a member law may not read.
     """
-    grids = (
-        [
-            (regime_name, variable, grid)
+    valued = (
+        {
+            (regime_name, variable)
             for regime_name, regime in engine.items()
             for variable, grid in regime.solution.grids.items()
-        ]
-        + [
-            (regime_name, variable, grid)
+            if _is_value_grid(grid)
+        }
+        | {
+            (regime_name, variable)
             for regime_name, regime in regimes.items()
             for variable, grid in regime.derived_categoricals.items()
-        ]
-        + [(None, variable, grid) for variable, grid in derived_categoricals.items()]
+            if _is_value_grid(grid)
+        }
+        | {
+            (None, variable)
+            for variable, grid in derived_categoricals.items()
+            if _is_value_grid(grid)
+        }
     )
-    valued = {
-        (regime_name, variable)
-        for regime_name, variable, grid in grids
-        if isinstance(grid, DiscreteGrid) and grid.values is not None  # noqa: PD011
-    }
     for regime_name, variable in sorted(valued, key=str):
         if variable in members:
             msg = (
@@ -324,10 +326,15 @@ def _value_grid_inputs(
     return frozenset({*names, *(f"next_{variable}" for variable in names)})
 
 
+def _is_value_grid(grid: Grid) -> bool:
+    """Whether `grid` is a discrete grid declared by its values."""
+    return isinstance(grid, DiscreteGrid) and grid.values is not None  # noqa: PD011
+
+
 def lower_composite_initial_conditions(
     *,
     initial_conditions: UserInitialConditions | pd.DataFrame,
-    lowerings: Mapping[StateName, CompositeLowering],
+    lowerings: frozendict[StateName, CompositeLowering],
     regime_names_to_ids: RegimeNamesToIds,
 ) -> UserInitialConditions | pd.DataFrame:
     """Replace member columns of initial conditions by composite codes.
@@ -395,11 +402,11 @@ def lower_composite_initial_conditions(
                 lowering=lowering, rows=rows[carrying]
             )
         out[name] = jnp.asarray(composite)
-    return MappingProxyType(out)
+    return frozendict(out)
 
 
 def _lower_labelled_frame(
-    *, frame: pd.DataFrame, lowerings: Mapping[StateName, CompositeLowering]
+    *, frame: pd.DataFrame, lowerings: frozendict[StateName, CompositeLowering]
 ) -> pd.DataFrame:
     """Replace member label columns by composite labels on carrying agents."""
     out = frame.copy()
@@ -552,22 +559,25 @@ def _read_flat(
 def _publish(
     *,
     target: _MemberDecoder | _CompositeEncoder | _ReachableAtPeriod,
-    args: Mapping[ReferenceName, object],  # noqa: PAN001 - annotation objects
+    args: tuple[tuple[ReferenceName, object], ...],  # noqa: PAN001 - annotation objects
     name: str,
     returns: object = DiscreteState,  # noqa: PAN001 - an annotation object
 ) -> None:
-    """Give a callable instance the signature and annotations the DAG reads."""
+    """Give a callable instance the signature and annotations the DAG reads.
+
+    `args` pairs each argument name with its annotation, in signature order.
+    """
     publish_signature(
         target=target,
         signature=inspect.Signature(
             [
                 inspect.Parameter(arg, inspect.Parameter.KEYWORD_ONLY, annotation=kind)
-                for arg, kind in args.items()
+                for arg, kind in args
             ],
             return_annotation=returns,
         ),
     )
-    object.__setattr__(target, "__annotations__", {**args, "return": returns})
+    object.__setattr__(target, "__annotations__", {**dict(args), "return": returns})
     object.__setattr__(target, "__name__", name)
 
 
@@ -587,16 +597,16 @@ def _member_laws(
     regime: EngineRegime,
     members: tuple[StateName, ...],
     carriers: frozenset[RegimeName],
-) -> dict[RegimeName, dict[str, Callable[..., IntND]]]:
+) -> frozendict[RegimeName, frozendict[str, Callable[..., IntND]]]:
     """Return the engine's member laws toward every carrying target."""
-    laws: dict[RegimeName, dict[str, Callable[..., IntND]]] = {}
+    laws: dict[RegimeName, frozendict[str, Callable[..., IntND]]] = {}
     for phase in (regime.solution, regime.simulation):
         for target, bundle in phase.transitions.items():
             if target in carriers and target not in laws:
-                laws[target] = {
-                    f"next_{member}": bundle[f"next_{member}"] for member in members
-                }
-    return laws
+                laws[target] = frozendict(
+                    {f"next_{member}": bundle[f"next_{member}"] for member in members}
+                )
+    return frozendict(laws)
 
 
 def _rewrite_regime(
@@ -605,7 +615,7 @@ def _rewrite_regime(
     regime_name: RegimeName,
     lowering: CompositeLowering,
     grid: DiscreteGrid,
-    engine_transitions: Mapping[RegimeName, Mapping[str, Callable[..., IntND]]],
+    engine_transitions: frozendict[RegimeName, frozendict[str, Callable[..., IntND]]],
     value_inputs: frozenset[ReferenceName],
     fixed: FlatRegimeParams,
     period_mask: np.ndarray,
@@ -630,7 +640,7 @@ def _rewrite_regime(
     functions = dict(regime.functions)
     for column, member in enumerate(members):
         decoder = _MemberDecoder(column=jnp.asarray(lowering.table[:, column]))
-        _publish(target=decoder, args={name: DiscreteState}, name=member)
+        _publish(target=decoder, args=((name, DiscreteState),), name=member)
         functions[member] = decoder
     transitions = {
         state: law
@@ -656,13 +666,17 @@ def _rewrite_regime(
     )
     _publish(
         target=check,
-        args={name: DiscreteState, "period": ScalarInt},
+        args=((name, DiscreteState), ("period", ScalarInt)),
         name=reachable_name,
         returns=BoolND,
     )
     constraints = dict(regime.constraints) | {reachable_name: check}
-    return dataclasses.replace(
-        regime,
+    return regime.rebuild(
+        state_order=(
+            name,
+            *(state for state in regime.state_order if state not in members),
+        ),
+        constraint_order=(*regime.constraint_order, reachable_name),
         states={name: grid}
         | {state: g for state, g in regime.states.items() if state not in members},
         functions=functions,
@@ -676,7 +690,7 @@ def _composite_law(
     name: StateName,
     regime: Regime,
     members: tuple[StateName, ...],
-    engine_transitions: Mapping[RegimeName, Mapping[str, Callable[..., IntND]]],
+    engine_transitions: frozendict[RegimeName, frozendict[str, Callable[..., IntND]]],
     value_inputs: frozenset[ReferenceName],
     fixed: FlatRegimeParams,
     encoding: IntND,
@@ -708,8 +722,8 @@ def _composite_law(
             raise ModelInitializationError(msg)
         encoder = _CompositeEncoder(
             laws=combined,
-            law_args=tuple(parameters),
-            bound=MappingProxyType({a: fixed[a] for a in parameters if a in fixed}),
+            law_args=tuple(parameters),  # noqa: MOR002 - the declared parameter order of the combined laws' signature
+            bound=frozendict({a: fixed[a] for a in parameters if a in fixed}),
             encoding=encoding.ravel(),
             shape=tuple(encoding.shape),
             n_stages=n_stages,
@@ -717,15 +731,16 @@ def _composite_law(
         )
         _publish(
             target=encoder,
-            args={
-                arg: (
+            args=tuple(
+                (
+                    arg,
                     DiscreteState
                     if parameter.annotation is inspect.Parameter.empty
-                    else parameter.annotation
+                    else parameter.annotation,
                 )
-                for arg, parameter in parameters.items()
+                for arg, parameter in parameters.items()  # noqa: MOR002 - the declared parameter order of the combined laws' signature
                 if arg not in fixed
-            },
+            ),
             name=f"next_{name}",
         )
         encoders[target] = encoder
@@ -755,7 +770,7 @@ def _period_masks(
 
 def _consumed_fixed_params(
     *,
-    engine: Mapping[RegimeName, EngineRegime],
+    engine: frozendict[RegimeName, EngineRegime],
     carriers: frozenset[RegimeName],
     fixed_params: UserParams,
     members: tuple[StateName, ...],

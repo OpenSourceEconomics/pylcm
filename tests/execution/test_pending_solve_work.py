@@ -5,7 +5,6 @@ import weakref
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -179,7 +178,9 @@ def _exercise_copy(  # noqa: PLR0915 -- one real transfer/dispatch/lifetime witn
         )
         .compile()
     )
-    kept_paths = compiler_input_paths(compiled=compiled, arguments={"value": original})
+    kept_paths = compiler_input_paths(
+        compiled=compiled, arguments=frozendict({"value": original})
+    )
     assert bool(kept_paths) is keep
     transfer = resolve_value_transfer(
         target=ValueArtifactAddress(
@@ -204,7 +205,7 @@ def _exercise_copy(  # noqa: PLR0915 -- one real transfer/dispatch/lifetime witn
     cache = (
         PeriodTransferCache(
             registry=BufferRegistry(),
-            consumer_counts={cache_key: 2},
+            consumer_counts=frozendict({cache_key: 2}),
             pending_outputs=outputs,
             before_delete=owner.before_delete,
         )
@@ -219,7 +220,7 @@ def _exercise_copy(  # noqa: PLR0915 -- one real transfer/dispatch/lifetime witn
             state_order=(),
             output_roles=VALUE,
         ),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         input_transfer_plan=(transfer,),
         name="main",
         pending_work=owner,

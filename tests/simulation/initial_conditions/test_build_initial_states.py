@@ -8,10 +8,12 @@ from lcm import Model
 
 def test_build_initial_states_single_regime(model: Model) -> None:
     """Each regime's state arrays land under its name in the nested carrier."""
-    initial = {
-        "wealth": jnp.array([10.0, 50.0]),
-        "health": jnp.array([0, 1]),
-    }
+    initial = frozendict(
+        {
+            "wealth": jnp.array([10.0, 50.0]),
+            "health": jnp.array([0, 1]),
+        }
+    )
     result = build_initial_states(initial_states=initial, regimes=model._regimes)
 
     assert "wealth" in result["active"]

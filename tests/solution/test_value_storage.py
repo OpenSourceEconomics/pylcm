@@ -25,7 +25,6 @@ import threading
 import weakref
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, Unpack, cast
 
 import h5py
@@ -50,6 +49,7 @@ from _lcm.persistence.solution import (
 from _lcm.simulation import chunk_admission
 from _lcm.simulation import simulate as simulate_module
 from _lcm.simulation.memory import SimulationMemory
+from _lcm.simulation.residency import measure_buffer_footprint
 from _lcm.solution import backward_induction, block_major, diagnostics, host_values
 from _lcm.solution.host_values import HostValueEntry, copy_values_to_host
 from _lcm.solution.result_snapshot import own_value_store
@@ -57,6 +57,7 @@ from _lcm.typing import (
     ArtifactPayload,
     JSONValue,
     PeriodToRegimeToSimulationPolicy,
+    PeriodToRegimeToVArr,
     SimulationPolicy,
 )
 from lcm import ExecutionConfig, InvariantBlockSchedule, Model
@@ -190,7 +191,7 @@ def test_host_storage_publishes_the_device_storage_values(
             )
 
 
-_STOCHASTIC_INITIAL_CONDITIONS = MappingProxyType(
+_STOCHASTIC_INITIAL_CONDITIONS = frozendict(
     {
         "health": jnp.array([1, 1, 0, 0], dtype=jnp.int32),
         "partner": jnp.array([0, 0, 1, 0], dtype=jnp.int32),
@@ -203,7 +204,7 @@ _STOCHASTIC_INITIAL_CONDITIONS = MappingProxyType(
 
 @pytest.mark.parametrize(
     "widths",
-    [MappingProxyType({}), MappingProxyType({"agent": 1})],
+    [frozendict({}), frozendict({"agent": 1})],
     ids=["one-chunk", "one-agent-per-chunk"],
 )
 def test_every_storage_publishes_and_simulates_the_stochastic_model_alike(
@@ -540,7 +541,7 @@ def test_host_storage_keeps_simulation_policies_in_pinned_host_memory() -> None:
             )
 
 
-_NBEGM_INITIAL_CONDITIONS = MappingProxyType(
+_NBEGM_INITIAL_CONDITIONS = frozendict(
     {
         "regime_id": jnp.array([n_nbegm_toy.RegimeId.alive] * 2),
         "age": jnp.array([20.0, 20.0]),
@@ -621,13 +622,25 @@ def test_the_stored_form_of_disk_policies_reads_one_policy_per_lookup(
     assert reads[0] == 1
 
 
+def test_measuring_a_view_does_not_read_its_periods() -> None:
+    view = host_values.device_read_view(
+        values=frozendict(
+            {0: copy_values_to_host(period=0, values={"a": _STORED_VALUE})}
+        )
+    )
+    assert not measure_buffer_footprint(tree=view).spans
+    assert host_values.device_copies_of_view(view_id=id(view)) == ()
+
+
 def test_a_read_through_view_leaves_the_registry_with_the_view() -> None:
     """A period kept beyond its view does not keep the view's id registered.
 
     A new mapping that gets the id of a view gone is not taken for that view.
     """
     view = host_values.device_read_view(
-        values={0: copy_values_to_host(period=0, values={"a": _STORED_VALUE})}
+        values=frozendict(
+            {0: copy_values_to_host(period=0, values={"a": _STORED_VALUE})}
+        )
     )
     period = view[0]
     view_id = id(view)
@@ -735,7 +748,7 @@ def test_several_chunks_read_the_stored_policies_a_single_chunk_reads(
                 )
             ),
         )
-        for widths in (MappingProxyType({}), _ONE_AGENT_PER_CHUNK)
+        for widths in (frozendict({}), _ONE_AGENT_PER_CHUNK)
     ]
 
     assert reads[0]
@@ -877,12 +890,12 @@ def _cell_refusal(*, value_storage: Literal["device", "host"]) -> str:
     error = backward_induction._width_selection_failure(
         triple=("a", 0, "core"),
         resident_bytes=200,
-        transfer_scratch_bytes={},
+        transfer_scratch_bytes=frozendict({}),
         budget_bytes=100,
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=100,
             value_storage=value_storage,
         ),
@@ -1003,12 +1016,12 @@ def _cell_refusal_with_host_storage(*, fits: bool) -> str:
     error = backward_induction._width_selection_failure(
         triple=("a", 0, "core"),
         resident_bytes=200,
-        transfer_scratch_bytes={},
+        transfer_scratch_bytes=frozendict({}),
         budget_bytes=100,
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=100,
             value_storage="device",
         ),
@@ -1039,7 +1052,7 @@ def test_a_refusal_says_when_host_storage_does_not_make_the_cell_fit() -> None:
 def _refused_cell(
     *,
     reservation_bytes: int | None = None,
-    reservations_by_width: Mapping[tuple[tuple[str, int], ...], int] | None = None,
+    reservations_by_width: dict[frozendict[str, int], int] | None = None,
     core: str = "core",
     host_fits: bool = False,
 ) -> backward_induction._CellBudgetError:
@@ -1164,8 +1177,8 @@ def test_narrowing_reads_each_compiled_width_on_its_own(
         return [
             _refused_cell(
                 reservations_by_width={
-                    (("lane", 2),): 80,
-                    (("lane", 1),): 40 * chunk,
+                    frozendict({"lane": 2}): 80,
+                    frozendict({"lane": 1}): 40 * chunk,
                 }
             )
         ]
@@ -1197,10 +1210,13 @@ _STORED_VALUE = jnp.ones((4, 2))
 def _host_store(*, budget_bytes: int | None) -> ValueStore:
     """A store of three periods' host-stored values under one budget."""
     return own_value_store(
-        {
-            period: copy_values_to_host(period=period, values={"a": _STORED_VALUE})
-            for period in range(3)
-        },
+        frozendict(
+            {
+                period: copy_values_to_host(period=period, values={"a": _STORED_VALUE})
+                for period in range(3)
+            }
+        ),
+        coordinates=tuple((step, "a") for step in range(3)),
         host_budget_bytes=budget_bytes,
     )
 
@@ -1260,8 +1276,8 @@ def test_a_period_copy_is_dispatched_before_the_next_period_computes(
         return run_period_kernel(**kwargs)
 
     def _copy(
-        *, period: int, values: Mapping[RegimeName, jax.Array]
-    ) -> MappingProxyType[RegimeName, jax.Array]:
+        *, period: int, values: dict[RegimeName, jax.Array]
+    ) -> frozendict[RegimeName, jax.Array]:
         events.append(("copy", len(events)))
         return copy_values_to_host(period=period, values=values)
 
@@ -1308,8 +1324,8 @@ def test_the_transfer_of_a_period_starts_before_the_period_before_it_ends(
         return result
 
     def _copy(
-        *, period: int, values: Mapping[RegimeName, jax.Array]
-    ) -> MappingProxyType[RegimeName, jax.Array]:
+        *, period: int, values: dict[RegimeName, jax.Array]
+    ) -> frozendict[RegimeName, jax.Array]:
         events.append(("transfer start", period))
         return copy_values_to_host(period=period, values=values)
 
@@ -1533,8 +1549,8 @@ def _host_value_periods_at_each_kernel(
     copy_values_to_host = backward_induction.copy_values_to_host
 
     def _copy(
-        *, period: int, values: Mapping[RegimeName, jax.Array]
-    ) -> MappingProxyType[RegimeName, jax.Array]:
+        *, period: int, values: dict[RegimeName, jax.Array]
+    ) -> frozendict[RegimeName, jax.Array]:
         copies = copy_values_to_host(period=period, values=values)
         if values and all(value.ndim >= 2 for value in values.values()):
             period = current[-1]
@@ -1889,7 +1905,7 @@ def test_a_disk_value_entry_carries_the_solve_budget(tmp_path: Path) -> None:
 
 
 # One agent per chunk, so every population here runs in several chunks.
-_ONE_AGENT_PER_CHUNK = MappingProxyType({"agent": 1})
+_ONE_AGENT_PER_CHUNK = frozendict({"agent": 1})
 
 
 def _while_flagged[**P, R](
@@ -2104,7 +2120,7 @@ def test_several_chunks_copy_the_stored_values_a_single_chunk_copies(
                 initial_conditions=initial_conditions(),
             )[0]
         )
-        for widths in (MappingProxyType({}), _ONE_AGENT_PER_CHUNK)
+        for widths in (frozendict({}), _ONE_AGENT_PER_CHUNK)
     ]
 
     assert copies[0]
@@ -2315,8 +2331,8 @@ def test_disk_values_loaded_early_are_read_off_the_simulation_thread(
     def _flagged_prefetch(
         *,
         period: int,
-        active_by_period: tuple[MappingProxyType[RegimeName, Regime], ...],
-        values: Mapping[int, Mapping[RegimeName, jax.Array]],
+        active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
+        values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> tuple[jax.Array, ...]:
         inside_prefetch[0] = True
@@ -2365,8 +2381,8 @@ def test_the_planner_reserves_what_one_period_copies_early(
     def _measuring_prefetch(
         *,
         period: int,
-        active_by_period: tuple[MappingProxyType[RegimeName, Regime], ...],
-        values: Mapping[int, Mapping[RegimeName, jax.Array]],
+        active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
+        values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> None:
         before = host_values.device_copies_of_view(view_id=id(values))
@@ -2426,8 +2442,8 @@ def test_the_runtime_ledger_charges_the_early_copies(
     def _recording_prefetch(
         *,
         period: int,
-        active_by_period: tuple[MappingProxyType[RegimeName, Regime], ...],
-        values: Mapping[int, Mapping[RegimeName, jax.Array]],
+        active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
+        values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> tuple[jax.Array, ...]:
         early = prefetch(
@@ -2572,6 +2588,32 @@ def _life_cycle(
 
 
 _LIFE_CYCLE_PARAMS = life_cycle._params(typed_dead=True)
+
+
+def test_component_upload_follows_publication_coordinates() -> None:
+    """The host blocks can arrive in the opposite order to the regime IDs."""
+    layout = block_major.ValueLayout(shape=(1,), axis=0, sharding=jnp.ones(1).sharding)
+    owner = block_major.RetainedComponentValues(
+        state_name="kind",
+        codes=(0,),
+        layouts=frozendict({(0, "a"): layout, (0, "z"): layout}),
+        regime_names=("z", "a"),
+        n_steps=1,
+        budget_bytes=None,
+    )
+    owner.retain_host(
+        code=0,
+        blocks=frozendict(
+            {
+                (0, "a"): np.array([1.0], dtype=np.float32),
+                (0, "z"): np.array([2.0], dtype=np.float32),
+            }
+        ),
+        coordinates=((0, "z"), (0, "a")),
+    )
+    uploaded = owner.upload(code=0)
+    assert tuple(uploaded[0]) == ("z", "a")
+    np.testing.assert_array_equal(uploaded[0]["z"], [2.0])
 
 
 def _life_cycle_values(solution: SolutionResult) -> dict[tuple[int, str], np.ndarray]:
@@ -2887,7 +2929,7 @@ def test_a_failed_block_major_disk_solve_records_its_completed_codes(
     # keyword-only-exempt: primary-argument=self
     def _fail_on_the_second_code(
         self: block_major.ComponentSchedule, *, code: int
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+    ) -> Mapping[int, Mapping[RegimeName, jax.Array]]:
         if solved:
             msg = "injected failure"
             raise RuntimeError(msg)

@@ -302,8 +302,9 @@ df = pd.DataFrame(
 ```
 
 - Codes come from `model.member_names_to_ids` — one vocabulary for the whole model, so a
-  role means the same thing in every regime. It is empty for a model with no collective
-  regime.
+  role means the same thing in every regime. The roles are numbered by regime id, and
+  within a regime in the order of its members. It is empty for a model with no
+  collective regime.
 - The entry is required for agents who **start** in a collective regime that can reach a
   regime routing by member: one declaring a gated transition with more than one route,
   or a `CompositionAction` with destinations for more than one member, such as a

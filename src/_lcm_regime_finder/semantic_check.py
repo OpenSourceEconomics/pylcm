@@ -14,13 +14,13 @@ from collections.abc import Callable, Hashable, Mapping, Sequence, Set
 from collections import defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
-from .records import SemanticCheck, Diagnostic, JSONValue
+from .records import CoordinateValues, Record, unique_in_order, SemanticCheck, Diagnostic, JSONValue
 import hashlib
 import json
 import math
 import operator
 import sys
-from typing import Any, Mapping, TypedDict
+from typing import Any, TypedDict
 
 
 _UNKNOWN = object()
@@ -28,11 +28,11 @@ _SUPPORT_IMAGE_LIMIT = 64
 type _SupportElement = bool | int
 
 
-def _digest(value: Any) -> str:
+def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
-def _decode(value: Any) -> Any:
+def _decode(value: object) -> Any:
     if isinstance(value, list): return [_decode(item) for item in value]
     if not isinstance(value, dict): return value
     if set(value) == {"fraction"}: return Fraction(value["fraction"])
@@ -41,7 +41,7 @@ def _decode(value: Any) -> Any:
     return {key: _decode(item) for key, item in value.items()}
 
 
-def _value_key(value: Any) -> Any:
+def _value_key(value: object) -> tuple[str, object]:
     """Exact scalar image identity, with no categorical-code reinterpretation.
 
     The admitted scalar expression language uses rational numeric literals, so
@@ -61,7 +61,7 @@ def _value_key(value: Any) -> Any:
 @dataclass(frozen=True)
 class _Abstract:
     reads: frozenset[str] = frozenset()
-    value: Any = _UNKNOWN
+    value: Any = _UNKNOWN  # Dynamic scalar operators include an unknown sentinel.
     proved: bool = True
     # Element images do not assert scalar shape or change the scalar proof.
     support_images: tuple[_SupportElement, ...] | None = None
@@ -69,7 +69,7 @@ class _Abstract:
     support_comparison_images: tuple[_SupportElement, ...] | None = None
 
 
-def _constant(value: Any) -> _Abstract:
+def _constant(value: object) -> _Abstract:
     return _Abstract(value=value)
 
 
@@ -140,7 +140,7 @@ def _support_union(
         unique[_value_key(value)] = value
         if len(unique) > _SUPPORT_IMAGE_LIMIT:
             return None
-    return tuple(unique.values())
+    return tuple(sorted(unique.values()))
 
 
 def _support_branch(
@@ -320,7 +320,7 @@ class _CallableRecords:
                                 "capture_graph_sha256": graph})
             if record.get("capture_graph_sha256") != graph or record.get("identity_sha256") != identity:
                 self.errors.append("callable graph identity changed: " + ref)
-            pending = list(record.values())
+            pending = [record[k] for k in sorted(record)]
             while pending:
                 value = pending.pop()
                 if isinstance(value, list):
@@ -496,7 +496,7 @@ def _same_native_wire(
                     raise ValueError('native wire binding type or payload keys are not JSON strings')
                 if binding_type == 'builtins.tuple':
                     valid = type(payload) is list
-                elif binding_type in {'builtins.dict', 'builtins.mappingproxy'}:
+                elif binding_type in {'builtins.dict', 'builtins.frozendict'}:
                     valid = type(payload) is dict
                     if valid:
                         payload_kind = payload.get('kind') if type(payload.get('kind')) is str else None
@@ -582,7 +582,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
             notes.add('native forwarder: ' + reason)
         return None
 
-    def complete(value: JSONValue, kind: str) -> Mapping[str, Any] | None:
+    def complete(value: JSONValue, kind: str) -> Record | None:
         record = captures.resolve(value)
         return record if (isinstance(record, Mapping) and record.get('kind') == kind
                           and record.get('capture_status', 'COMPLETE') == 'COMPLETE') else None
@@ -592,7 +592,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
         return (record.get('value') if record is not None
                 and record.get('binding_type') in types else None)
 
-    def bare_leaf(value: JSONValue) -> Mapping[str, Any] | None:
+    def bare_leaf(value: JSONValue) -> Record | None:
         record = complete(value, 'callable')
         seen: set[str] = set()
         while record is not None and record.get('wrapped_target_contract') == 'regenerated-beartype-wrapper/v1':
@@ -615,7 +615,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
             return None
         return record
 
-    def temporal_inputs(record: Mapping[str, Any]) -> tuple[str, ...] | None:
+    def temporal_inputs(record: Record) -> tuple[str, ...] | None:
         authority = record.get('native_temporal_source')
         if (not isinstance(authority, Mapping)
                 or not matches_temporal_source(authority=authority, source=record.get('source'),
@@ -657,7 +657,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
             return unknown('temporal complete target/period/schedule interface differs')
         return expected
 
-    def leaf(value: JSONValue) -> Mapping[str, Any] | None:
+    def leaf(value: JSONValue) -> Record | None:
         record = complete(value, 'callable')
         if record is not None and record.get('native_temporal_source') is not None:
             return record if temporal_inputs(record) is not None else None
@@ -776,9 +776,9 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
         return unknown('forwarded func has a bound, partial/default, variadic or unauthenticated free interface')
     if name == '_lcm.regime_building.value_adapter.ValueAdapter':
         reads = binding(fields.get('_reads'), {'builtins.tuple'})
-        codes = binding(fields.get('codes'), {'builtins.mappingproxy'})
-        decoded = binding(fields.get('decoded'), {'builtins.mappingproxy'})
-        positions = binding(fields.get('positions'), {'builtins.mappingproxy'})
+        codes = binding(fields.get('codes'), {'builtins.frozendict'})
+        decoded = binding(fields.get('decoded'), {'builtins.frozendict'})
+        positions = binding(fields.get('positions'), {'builtins.frozendict'})
         if (not isinstance(reads, (list, tuple)) or tuple(reads) != free
                 or not all(isinstance(item, str) for item in reads)
                 or len(set(reads)) != len(reads)
@@ -790,7 +790,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
             return unknown('captured _reads/codes/decoded/positions do not match the complete forwarded func interface')
         code_names = {key: value for key, value in codes.items()
                       if isinstance(key, str) and isinstance(value, str)}
-        forwarded_reads = tuple(dict.fromkeys(code_names.get(item, item) for item in reads
+        forwarded_reads = tuple(unique_in_order(code_names.get(item, item) for item in reads
                                              if isinstance(item, str)))
         return inputs if inputs == forwarded_reads else unknown('advertised Model names omit or change a forwarded operand')
     if inputs != free:
@@ -801,7 +801,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
     bindings = meta.get('bindings', {})
     if not isinstance(bindings, Mapping):
         return unknown('role conversion bindings are unavailable')
-    table = binding(bindings.get('_ADAPTERS'), {'builtins.dict'})
+    table = binding(bindings.get('_ADAPTERS'), {'builtins.frozendict'})
     entries = table.get('items') if isinstance(table, Mapping) else None
     if not isinstance(table, Mapping) or table.get('kind') != 'mapping' or not isinstance(entries, list):
         return unknown('role conversion table is not a complete captured mapping')
@@ -920,23 +920,43 @@ def _wrapped_array_formals(
     return frozenset(accepted)
 
 
-class _DerivedCodeProvider(TypedDict):
+class _DerivedCodeProvider(TypedDict, closed=True):
     derived_code_of: str
     values: Sequence[JSONValue]
     codes: Sequence[int]
+
+
+class _CallbackSource(TypedDict, total=False):
+    source: str
+    arguments: Sequence[str]
+    raw_arguments: Sequence[str]
+    bindings: Record
+    call_targets: Mapping[str, JSONValue]
+    dtype_references: Mapping[str, JSONValue]
+    defaults: Mapping[str, JSONValue]
+    partial_bindings: Mapping[str, JSONValue]
+    partial_keywords: Mapping[str, JSONValue]
+
+
+_COMPARISONS: frozendict[type[ast.cmpop], Callable[..., bool]] = frozendict({
+    ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le,
+    ast.Gt: operator.gt, ast.GtE: operator.ge, ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b,  # codespell:ignore
+})
 
 
 class SourceProof:
     """Abstract interpretation of ORIGINAL callbacks, with bounded recursion.
 
     ``static`` contains dates, fixed parameters or a single characteristic input.
+    Its values are untrusted. Unsupported objects must reach the conservative
+    proof boundary without invoking their truth or comparison methods.
     ``providers`` is the original named function DAG. ``stop`` maps a certified
     characteristic's original provider name to its retained projected axis.
     Unknown calls remain conservative and are never interpreted by spelling.
     """
 
-    def __init__(self, callbacks: Mapping[str, dict], providers: Mapping[str, str | _DerivedCodeProvider] | None = None,
-                 static: Mapping[str, Any] | None = None, stop: Mapping[str, str] | None = None,
+    def __init__(self, callbacks: Mapping[str, Record], providers: Mapping[str, str | _DerivedCodeProvider] | None = None,
+                 static: Mapping[str, object] | None = None, stop: Mapping[str, str] | None = None,
                  callable_records=None):
         self.callbacks = callbacks
         self.providers = providers or {}
@@ -948,7 +968,7 @@ class SourceProof:
         self.steps = 0
         self.active: list[str] = []
         self.resolving_inputs: set[str] = set()
-        self._array_context: list[tuple[Mapping, frozenset[str]]] = []
+        self._array_context: list[tuple[_CallbackSource, frozenset[str]]] = []
 
     def _binding(self, value):
         try:
@@ -980,12 +1000,12 @@ class SourceProof:
             return self.callback(target)
         return _Abstract(frozenset({name}))
 
-    def callback(self, callback: str | Mapping[str, Any], supplied: Mapping[str, _Abstract] | None = None,
+    def callback(self, callback: str | Mapping[str, JSONValue], supplied: Mapping[str, _Abstract] | None = None,
                  *, _checked_array_formals: frozenset[str] = frozenset()) -> _Abstract:
         if self.steps > 100_000 or len(self.active) > 32:
             self.notes.add("source proof budget exhausted")
             return _join(_Abstract(frozenset(self.providers)),
-                         *(supplied or {}).values(), proved=False)
+                         *(supplied or {}).values(), proved=False)  # noqa: MOR001 - join unions read sets and checks all proofs
         if isinstance(callback, str):
             for name, target in self.providers.items():
                 if target == callback and name in self.stop:
@@ -1003,14 +1023,13 @@ class SourceProof:
         if meta.get("callable_records") and not self.callable_records.records:
             self.callable_records = _CallableRecords(meta["callable_records"])
         resolved = self.callable_records.resolve(meta)
-        invalid_capture = resolved is None
         if resolved is None:
             self.notes.add("shared original callback reference is unavailable or changed")
         else:
             meta = resolved
         if any(not isinstance(meta.get(field, {}), Mapping) for field in ("bindings", "defaults", "partial_bindings", "partial_keywords")):
             self.notes.add("original callable has malformed binding or default metadata")
-            return _join(_Abstract(frozenset(self.providers)), *(supplied or {}).values(), proved=False)
+            return _join(_Abstract(frozenset(self.providers)), *(supplied or {}).values(), proved=False)  # noqa: MOR001 - join unions read sets and checks all proofs
         native_inputs = _native_wrapper_inputs(meta, self.callable_records, self.notes)
         formals = list(meta.get("raw_arguments", meta.get("arguments", record.get("arguments", []))))
         provided = supplied or {}
@@ -1020,7 +1039,7 @@ class SourceProof:
             formals = list(native_inputs)
             effective = list(native_inputs)
         exposed = set(effective)
-        input_names = list(dict.fromkeys([*formals, *effective]))
+        input_names = list(unique_in_order([*formals, *effective]))
         # Keyword partials supply defaults, not immutable application values.
         # Exposed formals resolve from the model DAG at the outer boundary and
         # from explicit arguments/effective defaults at a helper call site.
@@ -1047,8 +1066,8 @@ class SourceProof:
         structural = (record.get('dependency_contract') == 'pylcm-declared-inputs/v1'
                       and not unresolved_specialization and not unresolved_inputs)
         fallback_names = effective if structural else input_names
-        fallback = _join(*(env[name] for name in fallback_names), *provided.values(), proved=structural)
-        if invalid_capture or self.callable_records.errors or meta.get("capture_status", "COMPLETE") != "COMPLETE":
+        fallback = _join(*(env[name] for name in fallback_names), *provided.values(), proved=structural)  # noqa: MOR001 - join unions read sets and checks all proofs
+        if resolved is None or self.callable_records.errors or meta.get("capture_status", "COMPLETE") != "COMPLETE":
             self.notes.add("original compact capture is incomplete or its identity changed")
             return _join(fallback, proved=False)
         if unresolved_specialization:
@@ -1059,7 +1078,7 @@ class SourceProof:
             return _join(fallback, proved=False)
         if native_inputs is not None:
             # The checked forwarder retains every operand and proves no value.
-            return _join(*(env[name] for name in native_inputs), *provided.values())
+            return _join(*(env[name] for name in native_inputs), *provided.values())  # noqa: MOR001 - join unions read sets and checks all proofs
         if meta.get('native_temporal_source') is not None:
             self.notes.add('native temporal input or source agreement is unavailable')
             return _join(fallback, proved=False)
@@ -1114,9 +1133,9 @@ class SourceProof:
             self.notes.add("captured signature/source mismatch " + ident)
             return fallback
         self.active.append(ident)
-        self._array_context.append((meta, _checked_array_formals))
+        self._array_context.append((resolved, _checked_array_formals))
         try:
-            answer = self._body(fn.body, env, meta)
+            answer = self._body(fn.body, env, resolved)
             return fallback if answer is None or (structural and not answer.proved) else answer
         except (ValueError, TypeError, KeyError, ZeroDivisionError, OverflowError, IndexError):
             self.notes.add("unsupported original scalar operation " + ident)
@@ -1125,19 +1144,23 @@ class SourceProof:
             self._array_context.pop()
             self.active.pop()
 
-    def _body(self, statements: list, env: dict, meta: Mapping) -> _Abstract | None:
+    def _body(self, statements: list[ast.stmt], env: dict[str, _Abstract], meta: _CallbackSource) -> _Abstract | None:
         for index, stmt in enumerate(statements):
             self.steps += 1
             if self.steps > 100_000: return None
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str): continue
             if isinstance(stmt, ast.Return): return self._expr(stmt.value, env, meta)
-            if isinstance(stmt, ast.Assign) and all(isinstance(target, ast.Name) for target in stmt.targets):
+            if isinstance(stmt, ast.Assign):
+                names = [target.id for target in stmt.targets if isinstance(target, ast.Name)]
+                if len(names) != len(stmt.targets): return None
                 value = self._expr(stmt.value, env, meta)
-                for target in stmt.targets: env[target.id] = value
+                for name in names: env[name] = value
             elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
                 env[stmt.target.id] = self._expr(stmt.value, env, meta)
-            elif isinstance(stmt, ast.Delete) and all(isinstance(target, ast.Name) for target in stmt.targets):
-                for target in stmt.targets: env.pop(target.id, None)
+            elif isinstance(stmt, ast.Delete):
+                for target in stmt.targets:
+                    if not isinstance(target, ast.Name): return None
+                    env.pop(target.id, None)
             elif isinstance(stmt, ast.If):
                 test = self._expr(stmt.test, env, meta)
                 remaining = statements[index + 1:]
@@ -1156,7 +1179,7 @@ class SourceProof:
                 return None
         return None
 
-    def _size_operand(self, node: ast.AST, meta: Mapping) -> bool:
+    def _size_operand(self, node: ast.AST, meta: _CallbackSource) -> bool:
         """Recognize only a checked unchanged formal/subscript or array producer."""
         if isinstance(node, ast.Subscript):
             return self._size_operand(node.value, meta)
@@ -1171,7 +1194,7 @@ class SourceProof:
         return not any(isinstance(item, ast.Name) and item.id == node.id
                        and isinstance(item.ctx, (ast.Store, ast.Del)) for item in ast.walk(fn))
 
-    def _dtype_operand(self, node: ast.AST, env: Mapping[str, _Abstract], meta: Mapping) -> _Abstract:
+    def _dtype_operand(self, node: ast.AST, env: Mapping[str, _Abstract], meta: _CallbackSource) -> _Abstract:
         reference = meta.get('dtype_references', {}).get(ast.unparse(node))
         target = self.callable_records.resolve(reference)
         fn = self.callable_records.function(meta.get('source', ''))
@@ -1191,7 +1214,7 @@ class SourceProof:
         operand = self._expr(node, env, meta)
         return _Abstract(operand.reads, proved=False)
 
-    def _native_array_chain(self, node: ast.AST, meta: Mapping) -> bool:
+    def _native_array_chain(self, node: ast.AST, meta: _CallbackSource) -> bool:
         """Type authority comes from captured actual array producers, not names."""
         if not isinstance(node, ast.Call):
             return False
@@ -1208,7 +1231,7 @@ class SourceProof:
                    for name in ('maximum', 'minimum', 'exp', 'clip', 'stack', 'sum', 'log', 'sqrt')}}
         return canonical in allowed and allowed[canonical] == operation
 
-    def _expr(self, node: ast.AST, env: Mapping[str, _Abstract], meta: Mapping) -> _Abstract:
+    def _expr(self, node: ast.AST | None, env: Mapping[str, _Abstract], meta: _CallbackSource) -> _Abstract:
         self.steps += 1
         if self.steps > 100_000: raise ValueError("source budget")
         e = lambda child: self._expr(child, env, meta)
@@ -1297,10 +1320,8 @@ class SourceProof:
             return _join(*values)
         if isinstance(node, ast.Compare):
             values = [e(node.left)] + [e(child) for child in node.comparators]
-            operations: Mapping[type[ast.cmpop], Callable[..., bool]] = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le,
-                          ast.Gt: operator.gt, ast.GtE: operator.ge, ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b}  # codespell:ignore
-            if all(value.value is not _UNKNOWN for value in values) and all(type(op) in operations for op in node.ops):
-                answer = _constant(all(operations[type(op)](a.value, b.value) for op, a, b in zip(node.ops, values, values[1:])))
+            if all(value.value is not _UNKNOWN for value in values) and all(type(op) in _COMPARISONS for op in node.ops):
+                answer = _constant(all(_COMPARISONS[type(op)](a.value, b.value) for op, a, b in zip(node.ops, values, values[1:])))
             else:
                 answer = _join(*values)
             images = _support_comparison(left=values[0], right=values[1], operation=type(node.ops[0])) if len(node.ops) == 1 else None
@@ -1376,7 +1397,7 @@ class SourceProof:
                 if (allowed.get(canonical) == operation == 'asarray' and sealed
                         and len(args) == 1 and set(kwargs) <= {'dtype'}
                         and all(kw.arg is not None for kw in node.keywords)):
-                    return _join(*args, *kwargs.values())
+                    return _join(*args, *kwargs.values())  # noqa: MOR001 - join unions read sets and checks all proofs
                 numeric = {module + '.' + name: name for module in ('numpy', 'jax.numpy')
                            for name in ('maximum', 'minimum', 'exp', 'clip', 'stack', 'sum', 'log', 'sqrt')}
                 arity = {'maximum': 2, 'minimum': 2, 'exp': 1, 'clip': 3, 'stack': 1, 'sum': 1, 'log': 1, 'sqrt': 1}
@@ -1385,7 +1406,7 @@ class SourceProof:
                     axis = kwargs['axis'].value
                     if (axis is None or type(axis) is int
                             or (isinstance(axis, tuple) and all(type(item) is int for item in axis))):
-                        return _join(*args, *kwargs.values())
+                        return _join(*args, *kwargs.values())  # noqa: MOR001 - join unions read sets and checks all proofs
                 if (sealed and numeric.get(canonical) == operation and not kwargs and not unpacked
                         and len(args) == arity.get(operation)):
                     return _join(*args)
@@ -1409,25 +1430,27 @@ class SourceProof:
             self.notes.add("opaque call target " + ast.unparse(node.func))
             # Unknown helper may have captured dependencies. Its signature and
             # every original formal remain a conservative proof obligation.
-            return _join(*args, *kwargs.values(), *unpacked, *env.values(), proved=False)
-        return _join(*env.values(), proved=False)
+            return _join(*args, *kwargs.values(), *unpacked, *env.values(), proved=False)  # noqa: MOR001 - join unions read sets and checks all proofs
+        return _join(*env.values(), proved=False)  # noqa: MOR001 - join unions read sets and checks all proofs
 
 
-def _pointer(value: Any, path: str) -> Any:
+def _pointer(value: JSONValue, path: str) -> JSONValue:
     if path == "": return value
     for part in path.lstrip("/").split("/"):
         key = part.replace("~1", "/").replace("~0", "~")
-        value = value[int(key)] if isinstance(value, list) else value[key]
+        if isinstance(value, list): value = value[int(key)]
+        elif isinstance(value, Mapping): value = value[key]
+        else: raise TypeError("Source path crosses a scalar")
     return value
 
 
-def _identity_update(update: Any, state: str) -> bool:
+def _identity_update(update: object, state: str) -> bool:
     return update == state or (isinstance(update, dict) and
         ((update.get("kind") == "identity" and update.get("state", update.get("source")) == state)
          or update.get("unchanged") == state))
 
 
-def _dated(cell: dict) -> dict:
+def _dated(cell: Record) -> CoordinateValues:
     """Bind the cell's dates; a rational age label is the exact age it names."""
     result = {key: cell[key] for key in ("age", "period") if cell.get(key) is not None}
     if isinstance(result.get("age"), str):
@@ -1435,7 +1458,7 @@ def _dated(cell: dict) -> dict:
     return result
 
 
-def _static(cell: dict, domains: dict) -> dict:
+def _static(cell: Record, domains: Mapping[str, Record]) -> CoordinateValues:
     result = _dated(cell)
     for axis, did in cell.get("states", {}).items():
         domain = domains.get(did, {})
@@ -1446,7 +1469,7 @@ def _static(cell: dict, domains: dict) -> dict:
     return result
 
 
-def _codes(cell: dict, domains: dict, static: dict) -> dict:
+def _codes(cell: Record, domains: Mapping[str, Record], static: CoordinateValues) -> CoordinateValues:
     result = dict(static)
     for axis, domain_id in {**cell.get("states", {}), **cell.get("actions", {})}.items():
         if axis not in static: continue
@@ -1459,7 +1482,7 @@ def _codes(cell: dict, domains: dict, static: dict) -> dict:
     return result
 
 
-def _providers(cell: dict, domains: dict, phase: str = "solve") -> dict:
+def _providers(cell: Record, domains: Mapping[str, Record], phase: str = "solve") -> dict[str, str | _DerivedCodeProvider]:
     result = dict(cell.get("phase_functions", {}).get(phase, cell.get("functions", {})))
     for alias, output in cell.get("derived_code_providers", {}).items():
         domain = domains.get(cell.get("derived_categoricals", {}).get(output), {})
@@ -1497,7 +1520,7 @@ def _original_transition_contexts(*, relations: Sequence[Mapping[str, JSONValue]
     return result
 
 
-def _identity_callback(callback: dict, state: str, captures=None) -> bool:
+def _identity_callback(callback: Record, state: str, captures=None) -> bool:
     """Syntactic alias proof, not a one-point numerical identity test."""
     original = callback.get("original", callback)
     if not isinstance(original, dict): return False
@@ -1522,7 +1545,7 @@ def _identity_callback(callback: dict, state: str, captures=None) -> bool:
     return False
 
 
-def _closed_native_constant(original: Mapping[str, Any], captures=None) -> bool:
+def _closed_native_constant(original: Mapping[str, JSONValue], captures=None) -> bool:
     """Prove only the absence of cell inputs for a captured routing constant.
 
     The numerical array constructor stays opaque and unchanged. This bridge
@@ -1572,12 +1595,12 @@ def _closed_native_constant(original: Mapping[str, Any], captures=None) -> bool:
             and isinstance(call.args[0].value, ast.Name) and call.args[0].value.id == "self")
 
 
-_IN_ROLE_BODY = [ast.dump(node) for node in ast.parse(
+_IN_ROLE_BODY = tuple(ast.dump(node) for node in ast.parse(
     'value = cast("UserOutput", self.func(*args, **kwargs))\n'
-    'return _ADAPTERS[self.role](value=value, source=self.source)\n').body]
+    'return _ADAPTERS[self.role](value=value, source=self.source)\n').body)
 
 
-def _closed_in_role_constant(original: Mapping[str, Any], captures=None) -> bool:
+def _closed_in_role_constant(original: Mapping[str, JSONValue], captures=None) -> bool:
     """Prove that an `InRole` adapter around a closed native constant reads nothing."""
     inner = original.get("fields", {}).get("func")
     meta = original.get("callable", {})
@@ -1588,10 +1611,10 @@ def _closed_in_role_constant(original: Mapping[str, Any], captures=None) -> bool
     if meta.get("bound_self", {}).get("type") != original["type"]:
         return False
     fn = (captures or _CallableRecords()).function(meta.get("source", ""))
-    return fn is not None and [ast.dump(node) for node in fn.body] == _IN_ROLE_BODY
+    return fn is not None and tuple(ast.dump(node) for node in fn.body) == _IN_ROLE_BODY
 
 
-def _feasibility_channels(consumer: Mapping[str, Any], decision_phase: str) -> tuple[str, ...]:
+def _feasibility_channels(consumer: Record, decision_phase: str) -> tuple[str, ...]:
     """Independent applicability interpretation; absent phases have no constraint.
 
     Native current truth constraints explicitly apply in both decision modes,
@@ -1605,7 +1628,7 @@ def _feasibility_channels(consumer: Mapping[str, Any], decision_phase: str) -> t
     return channels if decision_phase in applicability else ()
 
 
-def check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=None) -> SemanticCheck:
+def check_semantics(original: Record, normalized: Record, analysis: Record, *, facts=None) -> SemanticCheck:
     """Reject malformed certificates as data; never promote unchecked input.
 
     Dependencies are read from `facts`, the backend that produced the analysis,
@@ -1618,7 +1641,7 @@ def check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=N
                 "unresolved": [], "checks": 0, "dense_cartesian_rows_evaluated": 0}
 
 
-def _check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=None) -> SemanticCheck:
+def _check_semantics(original: Record, normalized: Record, analysis: Record, *, facts=None) -> SemanticCheck:
     """Verify source retention, dependencies, projections and future closure.
 
     PASS is relative to the supplied original declaration/capture contract.
@@ -1736,7 +1759,7 @@ def _check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=
                     fail("callback declaration differs from the original capture", callback=key)
         facts = make_facts(analysis.get("facts_backend", "metadata"), dict(normalized, callbacks=authentic_callbacks),
                            {"seconds": float("inf"), "metadata_categories": 100_000}, lambda: None)
-    checked_options: dict[str, list[dict]] = {}
+    checked_options: dict[str, list[Record]] = {}
     for cell_id, cell in cells.items():
         diagnostic_scope = {"scope": "source", "cell": cell_id}
         options = analysis.get("interfaces", {}).get(cell_id, {}).get("options", [])
@@ -1780,7 +1803,7 @@ def _check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=
                 if constant not in static or _digest(static[constant]) != _digest(value):
                     fail("unproved reconstruction constant", cell=cell_id, name=constant)
             _check_function_interfaces(cell, option, callbacks, domains, static, fail, unknown, captures)
-            stops = identity_stops(callbacks, [p["callback"] for p in state_projection.values() if p.get("kind") == "characteristic"])
+            stops = identity_stops(callbacks, [p["callback"] for p in state_projection.values() if p.get("kind") == "characteristic"])  # noqa: MOR002 - only the set of identity stops is consumed
             for consumer in cell.get("consumers", []):
                 for phase in (("solve", "simulation") if consumer.get("phase", "both") == "both" else (consumer["phase"],)):
                     required = facts.callback_reads(consumer.get("callback", ""), cell, phase, stops=stops)
@@ -1825,7 +1848,7 @@ def _check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=
             source_option = option_index.get(source, {}).get(choices.get(source))
             if source_option is None: continue
             source_cell = cells[source]
-            stops = identity_stops(callbacks, [p["callback"] for p in source_option.get("state_projection", {}).values() if p.get("kind") == "characteristic"])
+            stops = identity_stops(callbacks, [p["callback"] for p in source_option.get("state_projection", {}).values() if p.get("kind") == "characteristic"])  # noqa: MOR002 - only the set of identity stops is consumed
             static = _static(source_cell, domains)
             static.update(source_option.get("constants", {}))
             available = set(source_option.get("states", {})) | set(source_option.get("actions", {}))
@@ -1880,7 +1903,7 @@ def _check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=
             "trusted_boundary": ["supplied original declaration/capture", "captured actual-object primitive identity", "pure deterministic scalar callback contract", "original joint law retained as one relation"]}
 
 
-def _check_closure_and_forced(analysis: dict, fail, facts) -> None:
+def _check_closure_and_forced(analysis: Record, fail, facts) -> None:
     """Replay the claimed dependency closure and forced choices from the facts."""
     from .facts import live_states
     if analysis.get("discovery_complete"):
@@ -1931,12 +1954,20 @@ def _check_function_interfaces(cell, option, callbacks, domains, static, fail, u
                 if callback_id in reachable: fail("consumed original provider was omitted", cell=cell["id"], phase=phase, function=name)
                 if record.get("arguments") != []: fail("omitted provider retains an interface", cell=cell["id"], function=name)
                 continue
-            replacement = next((item for item in projection.values() if item.get("kind") == "characteristic" and
-                                (item.get("callback") == callback_id or callbacks.get(item.get("callback"), {}).get("identity") == callback.get("identity"))), None)
             if kind in {"read_reduced_coordinate", "bound_constant"}:
-                if replacement is None:
+                targets = {
+                    item["target"] for item in projection.values()
+                    if item.get("kind") == "characteristic" and (
+                        item.get("callback") == callback_id or
+                        callbacks.get(item.get("callback"), {}).get("identity") == callback.get("identity")
+                    )
+                }
+                if not targets:
                     fail("function replaced without an original characteristic witness", cell=cell["id"], function=name); continue
-                target = replacement["target"]
+                if len(targets) != 1:
+                    fail("ambiguous characteristic function replacement", cell=cell["id"], function=name)
+                    continue
+                target, = targets
                 if kind == "read_reduced_coordinate":
                     if record["implementation"].get("coordinate") != target or record.get("arguments") != [target] or target not in option.get("states", {}): fail("characteristic function interface changed", cell=cell["id"], function=name)
                 elif record.get("arguments") != [] or target not in static or _digest(record["implementation"].get("value")) != _digest(static[target]):
@@ -1947,10 +1978,10 @@ def _check_function_interfaces(cell, option, callbacks, domains, static, fail, u
             arguments = record.get("arguments", [])
             bound = record.get("bound_arguments", {})
             unused = record.get("unused_arguments", [])
-            categories = list(arguments) + list(bound) + list(unused)
+            categories = list(arguments) + list(bound) + list(unused)  # noqa: MOR002 - compared as a multiset of parameter names
             if sorted(categories) != sorted(formals) or len(categories) != len(set(categories)):
                 fail("reduced formal arguments do not partition original signature", cell=cell["id"], function=name)
-            proved_static = dict(direct_static)
+            proved_static: dict[str, object] = dict(direct_static)
             for argument, value in bound.items():
                 expected = proved_static.get(argument, _UNKNOWN)
                 if expected is _UNKNOWN and argument in providers:
@@ -1984,7 +2015,7 @@ def _original_schedule(source, dates):
         return tag.split(".")[-1] if isinstance(tag, str) else ""
     def items(value):
         if isinstance(value, dict) and value.get("kind") == "mapping": return value.get("items", [])
-        return list(value.items()) if isinstance(value, dict) else []
+        return list(value.items()) if isinstance(value, dict) else []  # noqa: MOR002 - capture source entries at the serialization boundary
     def rational(value): return Fraction(str(_decode(value)))
     exact_dates = list(map(rational, dates))
     clock = "age" if source.get("ages") is not None else "period"
@@ -2073,11 +2104,11 @@ def _original_schedule(source, dates):
                     law = law_at(data.get("law"), side, period)
                     if law is None: targets = []
                     elif isinstance(law, str): targets = [law]
-                    elif isinstance(law, dict) and "kind" not in law: targets = list(law)
+                    elif isinstance(law, dict) and "kind" not in law: targets = set(law)
                     else: raise ValueError("Original numerical routing law lacks declared targets")
                 gate_map = _independent_gate_map(data, "gates", "arrivals")
             elif isinstance(entry, dict) and "kind" not in entry:
-                targets = [target for target, selector in entry.items() if selects(selector, period)]
+                targets = {target for target, selector in entry.items() if selects(selector, period)}
                 gate_map = {}
             else: raise ValueError("Unsupported original graph schedule declaration")
             for target in targets:
@@ -2100,10 +2131,13 @@ def _original_schedule(source, dates):
 
 
 def _independent_gate_map(payload, *keys):
-    pairs = [(target, value) for key in keys for target, value in payload.get(key, {}).items()]
-    if len({target for target, _ in pairs}) != len(pairs):
-        raise ValueError("Original target has conflicting gate/arrival declarations")
-    return dict(pairs)
+    gates = {}
+    for key in keys:
+        for target, value in payload.get(key, {}).items():
+            if target in gates:
+                raise ValueError("Original target has conflicting gate/arrival declarations")
+            gates[target] = value
+    return gates
 
 
 def _check_current_type_sources(original, fail):
@@ -2142,7 +2176,7 @@ def _original_process_conditioning_inputs(value: JSONValue) -> frozenset[str] | 
     return frozenset(names)
 
 
-def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
+def _check_capture(original: Record, normalized: Record, fail, unknown) -> None:
     _check_current_type_sources(original, fail)
     """Independent source-pointer and graph-admission replay for native captures.
 
@@ -2238,7 +2272,7 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
         cardinality = len(raw_values) if isinstance(raw_values, list) else _decode(raw_fields.get("n_points"))
         if cardinality is None and isinstance(_decode(raw_fields.get("points")), list): cardinality = len(_decode(raw_fields["points"]))
         if type(cardinality) is int and domain.get("size") != cardinality: fail("production grid cardinality changed", domain=domain_id)
-        if 'SpecializedGrid' in short(raw):
+        if isinstance(raw, dict) and 'SpecializedGrid' in short(raw):
             cardinality=raw.get('resolved_cardinality')
             if type(cardinality) is int and cardinality>0:
                 if domain.get('size')!=cardinality:fail('specialized native grid cardinality changed',domain=domain_id)
@@ -2260,7 +2294,7 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
                 elif domains.get(phase_id, {}).get("original") != raw_fields.get(original_field): fail("original phase grid changed", domain=domain_id, phase=phase)
             inherited_grid = domains.get(domain.get('phase_domains', {}).get('simulation' if imputed else 'solve'))
         elif short(raw) == 'ConditionalAction':
-            bases = [candidate for candidate in domains.values() if candidate.get('original') == raw_fields.get('grid')]
+            bases = [candidate for candidate in domains.values() if candidate.get('original') == raw_fields.get('grid')]  # noqa: MOR002 - unique matching domain required
             if len(bases) != 1:
                 fail('original conditional action grid is not unique', domain=domain_id)
             else:
@@ -2310,7 +2344,7 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
             declaration[key] = {name: value for name, value in {**source.get(key, {}), **declaration.get(key, {})}.items() if value is not None}
         for key in ("koopmans_aggregator", "certainty_equivalent", "pareto_objective"):
             if declaration.get(key) is None and source.get(key) is not None: declaration[key] = source[key]
-        declaration["output_only_functions"] = list(dict.fromkeys([*source.get("output_only_functions", []), *declaration.get("output_only_functions", [])]))
+        declaration["output_only_functions"] = list(unique_in_order([*source.get("output_only_functions", []), *declaration.get("output_only_functions", [])]))
     starts = graph.get("initial_nodes", source.get("initial_nodes", []))
     start_pairs = original_schedule[2] if original_schedule else ({(positions.get(number(date)), regime) for date, regime in starts} if isinstance(starts, list) else None)
     for cell in cells.values():
@@ -2369,7 +2403,12 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
         if start_pairs is not None and cell.get("admissible_start") != ((period, regime) in start_pairs): fail("admissible original start changed", cell=cell["id"])
         if set(cell.get("states", {})) != set(declaration.get("states", {})): fail("original state axes omitted", cell=cell.get("id"))
         if set(cell.get("actions", {})) != set(declaration.get("actions", {})): fail("original action axes omitted", cell=cell.get("id"))
-        for kind in ("states", "actions"):
+        for kind, field in (("states", "state_order"), ("actions", "action_order")):
+            axes = set(declaration.get(kind, {}))
+            explicit = [axis for axis in declaration.get(field, ()) if axis in axes]
+            expected = explicit + sorted(axes.difference(explicit))
+            if len(expected) != len(axes) or cell.get(field) != expected:
+                fail("original axis order changed", cell=cell["id"], axis_kind=kind)
             for axis, domain_id in cell.get(kind, {}).items():
                 if domains.get(domain_id, {}).get("original") != declaration.get(kind, {}).get(axis): fail("cell domain is not its original declaration", cell=cell["id"], axis=axis)
         if set(cell.get("derived_categoricals", {})) != set(declaration.get("derived_categoricals", {})): fail("original derived category domain omitted", cell=cell["id"])
@@ -2413,7 +2452,7 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
             if phase == "simulation":
                 # Constraints are phase-invariant and reported outputs simulated.
                 expected_roots += [("feasible", phase, selected(value, phase, period))
-                                   for value in declaration.get("constraints", {}).values() if value is not None]
+                                   for key in sorted(declaration.get("constraints", {})) if (value := declaration["constraints"][key]) is not None]
                 expected_roots += [("reporting", phase, selected(declaration["functions"][name], phase, period))
                                    for name in declaration.get("output_only_functions", []) if name in declaration.get("functions", {})]
             # Each phase's choice prices that phase's variant of these roots.
@@ -2425,7 +2464,7 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
         for value in structural_roles.values(): expected_roots.append(("structural_margin", "solve", value))
         supported_slots = {"states", "actions", "functions", "constraints", "state_transitions", "joint_transitions", "derived_categoricals",
                            "output_only_functions", "koopmans_aggregator", "certainty_equivalent", "pareto_objective",
-                           "composition_action", "description", "solver", "taste_shocks", "shocks", "members", "liquid", "outer_continuous", "semantic_role", "stage"}
+                           "composition_action", "description", "solver", "taste_shocks", "shocks", "members", "liquid", "outer_continuous", "semantic_role", "stage", "state_order", "action_order", "constraint_order"}
         for slot, value in declaration.items():
             if slot not in supported_slots and value is not None and value != {} and value != []:
                 expected_roots.append(("unresolved_declaration_slot", "both", value))
@@ -2665,7 +2704,7 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
         native_law = fields(laws.get(cell["regime"]))
         declared_gates = _independent_gate_map(native_law, "gated_edges", "arrivals")
         gate_records = [(target_regime, side, selected(gate, side, cell["period"] + 1))
-                        for target_regime, gate in declared_gates.items() for side in ("solve", "simulation")]
+                        for target_regime, gate in sorted(declared_gates.items()) for side in ("solve", "simulation")]
         if original_schedule:
             gate_records += [(target, side, gate) for period, regime, target, side, gate in original_schedule[3] if period == cell["period"] and regime == cell["regime"]]
         for target_regime, gate_phase, gate in gate_records:

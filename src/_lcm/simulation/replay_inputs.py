@@ -1,7 +1,6 @@
 """Addressed, period-local materialization of stored simulation replay payloads."""
 
 import dataclasses
-from types import MappingProxyType
 
 import jax
 import numpy as np
@@ -157,9 +156,9 @@ class PreparedReplayReader:
         """Return the external reader's exact current-period payload reads."""
         return tuple(
             read
-            for key, payload in self.snapshot.artifacts.items()
+            for key in sorted(self.snapshot.artifacts)
             for read in replay_payload_reads(
-                payload=payload,
+                payload=self.snapshot.artifacts[key],
                 key=key,
                 period=self.context.step,
                 regime=self.context.regime_name,
@@ -173,20 +172,22 @@ class PreparedReplayReader:
         """Build the reader against this period's owned device copies."""
         payloads = {
             key: place_replay_payload(
-                payload=payload,
+                payload=self.snapshot.artifacts[key],
                 key=key,
                 period=self.context.step,
                 regime=self.context.regime_name,
                 core="simulation_external_replay",
                 owner=owner,
             )
-            for key, payload in self.snapshot.artifacts.items()
+            for key in sorted(self.snapshot.artifacts)
         }
         nodes = place_simulation_arguments(
-            arguments={
-                "state_nodes": self.context.state_nodes,
-                "action_nodes": self.context.action_nodes,
-            },
+            arguments=frozendict(
+                {
+                    "state_nodes": self.context.state_nodes,
+                    "action_nodes": self.context.action_nodes,
+                }
+            ),
             agent_arg_names=(),
             value_reads=(),
             devices=devices,
@@ -196,9 +197,7 @@ class PreparedReplayReader:
             state_nodes=nodes["state_nodes"],
             action_nodes=nodes["action_nodes"],
         )
-        snapshot = dataclasses.replace(
-            self.snapshot, artifacts=MappingProxyType(payloads)
-        )
+        snapshot = dataclasses.replace(self.snapshot, artifacts=frozendict(payloads))
         try:
             self.route.validate(snapshot=snapshot, context=context)
         except InvalidSimulationInputError:

@@ -98,16 +98,18 @@ def _compile(
     function: Callable[..., jax.Array],
     x: jax.Array,
 ) -> jax.stages.Compiled:
-    arguments = {"x": jax.ShapeDtypeStruct(x.shape, x.dtype, sharding=x.sharding)}
+    arguments = frozendict(
+        {"x": jax.ShapeDtypeStruct(x.shape, x.dtype, sharding=x.sharding)}
+    )
     key = _operation_key(
         function=function,
         arguments=arguments,
-        static_arguments={},
+        static_arguments=frozendict({}),
         agent_outputs=False,
         devices=tuple(x.devices()),
     )
     return owner.compile_candidate(
-        key=key, function=function, arguments=arguments, static_arguments={}
+        key=key, function=function, arguments=arguments, static_arguments=frozendict({})
     ).executable
 
 

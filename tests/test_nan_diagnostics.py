@@ -1,7 +1,6 @@
 """Tests for lazy NaN diagnostic enrichment in validate_V."""
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import NoReturn, cast
 
 import jax.numpy as jnp
@@ -35,11 +34,12 @@ def _make_state_action_space(
 ) -> StateActionSpace:
     """Build a minimal `StateActionSpace` used across diagnostic tests."""
     return StateActionSpace(
-        states=MappingProxyType(
+        continuous_action_names=("consumption",),
+        states=frozendict(
             {"wealth": jnp.linspace(1.0, 5.0, n_wealth)},
         ),
-        discrete_actions=MappingProxyType({}),
-        continuous_actions=MappingProxyType(
+        discrete_actions=frozendict({}),
+        continuous_actions=frozendict(
             {"consumption": jnp.linspace(0.1, 2.0, n_consumption)},
         ),
         state_and_discrete_action_names=("wealth",),
@@ -59,34 +59,36 @@ def test_diagnostic_arrays_have_state_action_grid_shape() -> None:
     def mock_compute_intermediates(**kwargs: jnp.ndarray) -> _Reductions:  # noqa: ARG001
         # Return the fused-reduction dict the real closure produces after
         # productmap-wrapping + on-device reduction.
-        return {
-            "U_nan_overall": jnp.array(0.0),
-            "U_nan_by_wealth": jnp.zeros(n_wealth),
-            "U_nan_by_consumption": jnp.zeros(n_consumption),
-            "CE_nan_overall": jnp.array(0.0),
-            "CE_nan_by_wealth": jnp.zeros(n_wealth),
-            "CE_nan_by_consumption": jnp.zeros(n_consumption),
-            "Q_nan_overall": jnp.array(0.0),
-            "Q_nan_by_wealth": jnp.zeros(n_wealth),
-            "Q_nan_by_consumption": jnp.zeros(n_consumption),
-            "F_feasible_overall": jnp.array(1.0),
-            "F_feasible_by_wealth": jnp.ones(n_wealth),
-            "F_feasible_by_consumption": jnp.ones(n_consumption),
-            "regime_probs": MappingProxyType({"alive": jnp.array(1.0)}),
-        }
+        return frozendict(
+            {
+                "U_nan_overall": jnp.array(0.0),
+                "U_nan_by_wealth": jnp.zeros(n_wealth),
+                "U_nan_by_consumption": jnp.zeros(n_consumption),
+                "CE_nan_overall": jnp.array(0.0),
+                "CE_nan_by_wealth": jnp.zeros(n_wealth),
+                "CE_nan_by_consumption": jnp.zeros(n_consumption),
+                "Q_nan_overall": jnp.array(0.0),
+                "Q_nan_by_wealth": jnp.zeros(n_wealth),
+                "Q_nan_by_consumption": jnp.zeros(n_consumption),
+                "F_feasible_overall": jnp.array(1.0),
+                "F_feasible_by_wealth": jnp.ones(n_wealth),
+                "F_feasible_by_consumption": jnp.ones(n_consumption),
+                "regime_probs": frozendict({"alive": jnp.array(1.0)}),
+            }
+        )
 
     with pytest.raises(InvalidValueFunctionError) as exc_info:
         validate_V(
             V_arr=_make_nan_V(3),
             age=0.0,
             regime_name="alive",
-            partial_solution=MappingProxyType({}),
+            partial_solution=frozendict({}),
             compute_intermediates=mock_compute_intermediates,
             state_action_space=sas,
-            next_regime_to_V_arr=MappingProxyType(
+            next_regime_to_V_arr=frozendict(
                 {"alive": jnp.zeros(3)},
             ),
-            flat_params=MappingProxyType({}),
+            flat_params=frozendict({}),
         )
 
     exc = exc_info.value
@@ -140,7 +142,9 @@ def _build_nan_model(
         states={"wealth": LinSpacedGrid(start=1, stop=2, n_points=3)},
         state_transitions={"wealth": next_wealth},
         functions={
-            "utility": CollectiveUtility(utilities={"f": utility, "m": utility})
+            "utility": CollectiveUtility(
+                utilities={"m": utility, "f": utility}, tie_order=("f", "m")
+            )
             if household
             else utility
         },
@@ -149,7 +153,8 @@ def _build_nan_model(
     terminal = UserRegime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": terminal_utility, "m": terminal_utility}
+                utilities={"m": terminal_utility, "f": terminal_utility},
+                tie_order=("f", "m"),
             )
             if household
             else terminal_utility
@@ -307,13 +312,13 @@ def test_diagnostic_failure_preserves_original_error() -> None:
             V_arr=_make_nan_V(),
             age=0.0,
             regime_name="test",
-            partial_solution=MappingProxyType({}),
+            partial_solution=frozendict({}),
             compute_intermediates=broken_compute_intermediates,
             state_action_space=sas,
-            next_regime_to_V_arr=MappingProxyType(
+            next_regime_to_V_arr=frozendict(
                 {"test": jnp.zeros(3)},
             ),
-            flat_params=MappingProxyType({}),
+            flat_params=frozendict({}),
         )
 
 

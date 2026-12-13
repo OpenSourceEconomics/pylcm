@@ -181,8 +181,8 @@ def build_alive_regime() -> NestedConsumptionSavingsRegime:
         states={"wealth": WEALTH_GRID, "illiquid": ILLIQUID_GRID},
         state_transitions={"wealth": next_wealth, "illiquid": durable_transition},
         actions={
-            "consumption": CONSUMPTION_GRID,
             "illiquid_investment": ILLIQUID_INVESTMENT_GRID,
+            "consumption": CONSUMPTION_GRID,
         },
         functions={
             "utility": utility,
@@ -227,8 +227,8 @@ def build_model(
     final_age_alive = 20 + (N_PERIODS - 2) * 5
     return Model(
         regimes={
-            "alive": build_alive_regime(),
             "dead": build_dead_regime(),
+            "alive": build_alive_regime(),
         },
         regime_id_class=RegimeId,
         ages=AgeGrid(start=20, inclusive_stop=20 + (N_PERIODS - 1) * 5, step="5Y"),

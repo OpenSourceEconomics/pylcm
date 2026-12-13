@@ -14,7 +14,6 @@ from _lcm.reachability import (
     build_phase_reachability,
 )
 from _lcm.regime_building.fixed_regime_support import prune_fixed_regime_support
-from _lcm.regime_law import bind_regime_law
 from lcm import (
     AgeGrid,
     LinSpacedGrid,
@@ -26,16 +25,29 @@ from lcm import (
     categorical,
 )
 from lcm.typing import ScalarFloat, ScalarInt, UserParams
+from tests.conftest import bind_laws
 
 type SourceText = str
+
+
+def test_reachable_targets_follow_regime_ids_with_reversed_support() -> None:
+    graph = build_phase_reachability(
+        n_steps=2,
+        regime_names_by_id=("s", "z", "a"),
+        active_periods_by_regime=frozendict({"a": (1,), "s": (0,), "z": (1,)}),
+        support_by_period=frozendict({"s": frozendict({0: ("a", "z")})}),
+    )
+    assert graph.targets(step=0, source="s") == ("z", "a")
+    assert graph.union_targets(source="s") == ("z", "a")
 
 
 def test_an_edge_is_the_declared_support_at_its_period() -> None:
     """An edge exists exactly at the periods whose support declares its target."""
     graph = build_phase_reachability(
+        regime_names_by_id=("source", "target"),
         n_steps=3,
-        active_periods_by_regime={"source": {0}, "target": {1}},
-        support_by_period={"source": {0: ("target",)}},
+        active_periods_by_regime=frozendict({"source": (0,), "target": (1,)}),
+        support_by_period=frozendict({"source": frozendict({0: ("target",)})}),
     )
 
     assert (
@@ -49,18 +61,20 @@ def test_a_declared_target_not_covered_next_period_is_rejected() -> None:
     """The graph never drops a declared target; it refuses an uncovered one."""
     with pytest.raises(ValueError, match="covered at the period they land in"):
         build_phase_reachability(
+            regime_names_by_id=("source", "target"),
             n_steps=2,
-            active_periods_by_regime={"source": {0}, "target": {0}},
-            support_by_period={"source": {0: ("target",)}},
+            active_periods_by_regime=frozendict({"source": (0,), "target": (0,)}),
+            support_by_period=frozendict({"source": frozendict({0: ("target",)})}),
         )
 
 
 def test_conditional_edge_is_retained_without_runtime_resolution() -> None:
     """A declared conditional edge remains part of the static graph."""
     graph = build_phase_reachability(
+        regime_names_by_id=("a", "b"),
         n_steps=2,
-        active_periods_by_regime={"a": {0}, "b": {1}},
-        support_by_period={"a": {0: ("b",)}},
+        active_periods_by_regime=frozendict({"a": (0,), "b": (1,)}),
+        support_by_period=frozendict({"a": frozendict({0: ("b",)})}),
     )
 
     assert graph.targets(step=0, source="a") == ("b",)
@@ -71,9 +85,10 @@ def test_conditional_edge_is_retained_without_runtime_resolution() -> None:
 def test_terminal_source_has_no_edge() -> None:
     """A terminal source has no outgoing edge even when support is declared."""
     graph = build_phase_reachability(
+        regime_names_by_id=("dead", "alive"),
         n_steps=2,
-        active_periods_by_regime={"dead": {0}, "alive": {1}},
-        support_by_period={"dead": {0: ("alive",)}},
+        active_periods_by_regime=frozendict({"dead": (0,), "alive": (1,)}),
+        support_by_period=frozendict({"dead": frozendict({0: ("alive",)})}),
         terminal_regimes={"dead"},
     )
 
@@ -84,25 +99,29 @@ def test_unknown_target_is_rejected() -> None:
     """Every declared target belongs to the graph's regime universe."""
     with pytest.raises(ValueError, match="unknown regimes"):
         build_phase_reachability(
+            regime_names_by_id=("a",),
             n_steps=2,
-            active_periods_by_regime={"a": {0}},
-            support_by_period={"a": {0: ("missing",)}},
+            active_periods_by_regime=frozendict({"a": (0,)}),
+            support_by_period=frozendict({"a": frozendict({0: ("missing",)})}),
         )
 
 
 def test_solution_and_simulation_graphs_use_the_same_builder() -> None:
     """Phase-specific declarations produce phase-specific temporal graphs."""
     graph = build_model_reachability(
+        regime_names_by_id=("source", "solve_target", "simulate_target"),
         n_steps=2,
-        active_periods_by_regime={
-            "source": (0,),
-            "solve_target": (0, 1),
-            "simulate_target": (0, 1),
-        },
-        support_by_phase={
-            "solution": {"source": {0: ("solve_target",)}},
-            "simulation": {"source": {0: ("simulate_target",)}},
-        },
+        active_periods_by_regime=frozendict(
+            {"source": (0,), "solve_target": (0, 1), "simulate_target": (0, 1)}
+        ),
+        support_by_phase=frozendict(
+            {
+                "solution": frozendict({"source": frozendict({0: ("solve_target",)})}),
+                "simulation": frozendict(
+                    {"source": frozendict({0: ("simulate_target",)})}
+                ),
+            }
+        ),
         terminal_regimes={"solve_target", "simulate_target"},
     )
 
@@ -404,8 +423,8 @@ def test_fixed_probability_support_uses_exact_zero(
         },
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={"probability": probability_value},
     )
     transition = reduced.laws["source"].transition
@@ -473,8 +492,8 @@ def test_fixed_probability_retains_runtime_dependencies_without_evaluating(
         },
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={"probability": 0.0},
     )
     transition = reduced.laws["source"].transition
@@ -500,8 +519,8 @@ def test_fixed_probability_can_follow_constant_function_ancestors() -> None:
         },
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={"source": {"helper": {"probability": 0.0}}},
     )
     transition = reduced.laws["source"].transition
@@ -523,8 +542,8 @@ def test_fixed_series_probability_retains_coordinate_dependent_support() -> None
         },
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={
             "probability": pd.Series([0.0, 1.0], index=pd.Index([0, 1], name="age"))
         },
@@ -564,8 +583,8 @@ def test_fixed_probability_phase_support_and_handoff_laws_are_independent() -> N
         ),
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={
             "perceived_probability": 0.0,
             "realized_probability": 1.0,
@@ -602,8 +621,8 @@ def test_fixed_zero_mass_row_stays_available_to_probability_validation() -> None
         },
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={"probability": 0.0},
     )
     assert not reduced.laws["source"].terminal
@@ -631,8 +650,8 @@ def test_shared_probability_cell_follows_each_phases_helper_dag() -> None:
         },
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={"probability": 0.0},
     )
     transition = reduced.laws["source"].transition

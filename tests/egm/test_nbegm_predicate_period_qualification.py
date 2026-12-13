@@ -3,13 +3,14 @@
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial, wraps
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+import _lcm.egm.nbegm_query_model as nbegm_query_model_consumer
+import _lcm.solution.negm as negm_consumer
 from _lcm import continuation as authority_module
 from _lcm.continuation import EGMQuerySpec
 from _lcm.egm.nbegm import collect_nbegm_metadata
@@ -171,7 +172,7 @@ def _observe_real_builders(
 
     def prepare(
         *, processor: processing._CanonicalRegimeBuilder
-    ) -> MappingProxyType[RegimeName, NBEGMQueryModel] | None:
+    ) -> frozendict[RegimeName, NBEGMQueryModel] | None:
         periods = processor.regimes_to_active_periods["child"]
         pools.append(
             {
@@ -193,6 +194,30 @@ def _observe_real_builders(
     monkeypatch.setattr(processing, "_prepare_nbegm_query_models", prepare)
     monkeypatch.setattr(
         authority_module,
+        "build_query_model_authority",
+        _record_authorities(
+            function=authority_module.build_query_model_authority,
+            authorities=authorities,
+        ),
+    )
+    monkeypatch.setattr(
+        nbegm_query_model_consumer,
+        "build_query_model_authority",
+        _record_authorities(
+            function=authority_module.build_query_model_authority,
+            authorities=authorities,
+        ),
+    )
+    monkeypatch.setattr(
+        processing,
+        "build_query_model_authority",
+        _record_authorities(
+            function=authority_module.build_query_model_authority,
+            authorities=authorities,
+        ),
+    )
+    monkeypatch.setattr(
+        negm_consumer,
         "build_query_model_authority",
         _record_authorities(
             function=authority_module.build_query_model_authority,
@@ -227,13 +252,15 @@ def _assert_ordinary_control(*, pools: list[dict[int, EconFunctionsMapping]]) ->
 def _assert_period_pools(
     *, pools: dict[int, EconFunctionsMapping], expected_kinds: tuple[str, str]
 ) -> None:
-    assert tuple(pools) == (0, 1)
+    assert pools.keys() == {0, 1}
     for period, expected_kind in enumerate(expected_kinds):
         registry = collect_nbegm_metadata(functions=pools[period])
-        assert registry.piece_sets == ()
+        assert not registry.piece_sets
         assert tuple(
             point.kind
-            for schedule in registry.piecewise_affine_schedules
+            for schedule in registry.ordered_schedules(
+                functions=pools[period], budget_target="resources"
+            )
             for point in schedule.breakpoints
         ) == (expected_kind,)
         resources = pools[period]["resources"]
@@ -297,7 +324,6 @@ def _model(
     )
     return Model(
         regimes={
-            "child": child,
             "done": Regime(
                 states={
                     "liquid": IrregSpacedGrid(points=np.array([0.0, 16.0])),
@@ -306,6 +332,7 @@ def _model(
                 },
                 functions={"utility": original._terminal},
             ),
+            "child": child,
         },
         ages=AgeGrid(start=40, inclusive_stop=42, step="Y"),
         edges={"child": {"child": 40, "done": 41}},

@@ -34,7 +34,6 @@ candidate the paired admission would have refused too.
 import dataclasses
 import re
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Never, Unpack
 
 import pytest
@@ -62,7 +61,7 @@ ALIVE_0 = ("alive", 0, "main")
 ALIVE_1 = ("alive", 1, "main")
 ALIVE_2 = ("alive", 2, "main")
 DEAD_3 = ("dead", 3, "main")
-CELL_2 = (("cell", 2),)
+CELL_2 = frozendict({"cell": 2})
 
 # Far above every measured pair, so the widest candidate of each triple wins.
 EVERY_CANDIDATE_ADMITTED = 10**8
@@ -123,7 +122,7 @@ def observed_census(
     *,
     monkeypatch: pytest.MonkeyPatch,
     device_memory_bytes: int | None,
-    axis_widths: Mapping[str, int] = MappingProxyType({"cell": 2}),
+    axis_widths: Mapping[str, int] = frozendict({"cell": 2}),
 ) -> Census:
     """Solve the donor-pair fixture under one budget and return its census."""
     recorder = CensusRecorder()

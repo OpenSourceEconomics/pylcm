@@ -44,7 +44,6 @@ import statistics
 import time
 from collections.abc import Callable, Mapping
 from enum import Enum
-from types import MappingProxyType
 from typing import Literal, NotRequired, TypedDict
 
 import jax
@@ -182,9 +181,9 @@ class TunedSettings:
     """Whether a candidate replaced the baseline."""
     reason: str
     """Why the winner won, or why nothing changed."""
-    axis_widths: MappingProxyType[str, AxisWidth]
+    axis_widths: frozendict[str, AxisWidth]
     """`ExecutionConfig.axis_widths` of the verdict."""
-    axis_width_ceilings: MappingProxyType[str, int]
+    axis_width_ceilings: frozendict[str, int]
     """`ExecutionConfig.axis_width_ceilings` of the verdict."""
     ulp_allowance: int | None
     """Declared ULP allowance; `None` means exact equality was required."""
@@ -221,7 +220,7 @@ class TunedSettings:
             changed=raw["changed"],
             reason=raw["reason"],
             axis_widths=_decode_axis_widths(raw["axis_widths"]),
-            axis_width_ceilings=MappingProxyType(dict(raw["axis_width_ceilings"])),
+            axis_width_ceilings=frozendict(raw["axis_width_ceilings"]),
             ulp_allowance=raw["ulp_allowance"],
             baseline_ulp_gap=raw["baseline_ulp_gap"],
             baseline_resolved_widths=tuple(raw["baseline_resolved_widths"]),
@@ -464,7 +463,7 @@ def _count_materialised(
     """
     if classifier is None:
         return None
-    verdicts = [v for text in programs for v in classifier(text).values()]
+    verdicts = [v for text in programs for v in classifier(text).values()]  # noqa: MOR002 - membership and count only
     if ReduceFusionVerdict.UNKNOWN in verdicts:
         return None
     return sum(v is ReduceFusionVerdict.MATERIALISED_GATHER for v in verdicts)
@@ -611,9 +610,7 @@ class _CompiledLabels(logging.Handler):
 
 def _prepare(
     *, model: Model, params: UserParams, collect_programs: bool
-) -> tuple[
-    tuple[str, ...], MappingProxyType[tuple[int, str], np.ndarray], tuple[str, ...]
-]:
+) -> tuple[tuple[str, ...], frozendict[tuple[int, str], np.ndarray], tuple[str, ...]]:
     """Solve once, untimed, returning program labels, values and optimized HLO.
 
     A label names its regime, core, representative age and tile widths. Two
@@ -647,7 +644,7 @@ def _program_text(program: jax.stages.Compiled) -> str:
 
 def _solve_values(
     *, model: Model, params: UserParams, log_level: LogLevel = "off"
-) -> MappingProxyType[tuple[int, str], np.ndarray]:
+) -> frozendict[tuple[int, str], np.ndarray]:
     """Solve, retaining values only, and return them keyed by step and regime."""
     result = model.solve(
         params=params,
@@ -655,7 +652,7 @@ def _solve_values(
         retention=ResultRetention.VALUES,
     )
     values = result.values
-    return MappingProxyType(
+    return frozendict(
         {
             (period, regime): np.asarray(array)
             for period in values.keys()  # noqa: SIM118
@@ -676,7 +673,7 @@ def _ulp_gap(
     """
     if expected.keys() != got.keys():
         return None
-    gaps = [_array_ulp_gap(expected=expected[key], got=got[key]) for key in expected]
+    gaps = {_array_ulp_gap(expected=expected[key], got=got[key]) for key in expected}
     if any(gap is None for gap in gaps):
         return None
     return max((gap for gap in gaps if gap is not None), default=0)
@@ -731,7 +728,11 @@ def _settings_key(
         device_kind=",".join(
             sorted({devices[i].device_kind for i in model.execution_devices})
         ),
-        device_pool_limit_bytes=tuple(execution.device_pool_limit_bytes.values()),
+        device_pool_limit_bytes=tuple(
+            execution.device_pool_limit_bytes[device_id]
+            for device_id in execution.device_ids
+            if device_id in execution.device_pool_limit_bytes
+        ),
         device_memory_bytes=execution.requested_device_memory_bytes,
         device_memory_headroom_fraction=config.device_memory_headroom_fraction,
         value_storage=config.value_storage_kind,
@@ -849,11 +850,11 @@ def _decode_candidate_outcome(raw: _CandidateOutcomeJSON) -> CandidateOutcome:
 
 def _decode_axis_widths(
     raw: Mapping[str, int | Mapping[RegimeName, int]],
-) -> MappingProxyType[str, AxisWidth]:
+) -> frozendict[str, AxisWidth]:
     """Freeze decoded axis widths the way `ExecutionConfig` stores them."""
-    return MappingProxyType(
+    return frozendict(
         {
-            axis: width if isinstance(width, int) else MappingProxyType(dict(width))
+            axis: width if isinstance(width, int) else frozendict(width)
             for axis, width in raw.items()
         }
     )

@@ -4,7 +4,6 @@ import copy
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import ClassVar, Never, Self, cast
 
 import cloudpickle
@@ -27,7 +26,6 @@ from _lcm.typing import ArtifactPayload, PytreeChild
 from lcm import ExecutionConfig, LinSpacedGrid, Model
 from lcm._solver_api import authority as authority_module
 from lcm.exceptions import (
-    IncompatibleSolutionError,
     InvalidSimulationInputError,
 )
 from lcm.persistence import save_solution
@@ -551,51 +549,32 @@ def _replace_first_value_with_counter(
     return replace(solution, values=ValueStore(entries)), lazy
 
 
-def test_metadata_snapshot_consumes_one_exact_item_stream() -> None:
+def test_metadata_snapshot_refuses_a_mapping_that_is_no_frozendict() -> None:
+    """A mapping of another class is refused before it is traversed."""
     metadata = _minimal_metadata()
     backing = _OneShotMapping({"working": "example.GridSearch"})
-    object.__setattr__(metadata, "solver_types", MappingProxyType(backing))
+    object.__setattr__(metadata, "solver_types", backing)
 
-    copied = snapshot_solution_metadata(metadata)
+    with pytest.raises(TypeError, match="immutable exact mapping"):
+        snapshot_solution_metadata(metadata)
 
-    assert copied.solver_types == {"working": "example.GridSearch"}
-    assert backing.traversals == 1
+    assert backing.traversals == 0
 
 
-def test_result_envelope_owns_each_mapping_once_without_loading() -> None:
+def test_result_envelope_is_snapshotted_without_loading() -> None:
     result, lazy = _minimal_lazy_result()
-    metadata_backing = _OneShotMapping({"working": "example.GridSearch"})
     object.__setattr__(
         result.metadata,
         "solver_types",
-        MappingProxyType(metadata_backing),
+        frozendict({"working": "example.GridSearch"}),
     )
     values = cast("ValueStore", result.values)
-    value_backing = _OneShotMapping({(0, "working"): lazy})
-    object.__setattr__(values, "_entries", MappingProxyType(value_backing))
-
-    store_backings: list[_OneShotMapping] = []
-    for field_name in (
-        "retained_continuations",
-        "replay_artifacts",
-        "auxiliary_artifacts",
-        "diagnostics",
-    ):
-        store = cast("ArtifactStore", getattr(result, field_name))
-        backing = _OneShotMapping({})
-        object.__setattr__(store, "_entries", MappingProxyType(backing))
-        store_backings.append(backing)
-    omission_backing = _OneShotMapping({})
-    object.__setattr__(result, "omissions", MappingProxyType(omission_backing))
+    object.__setattr__(values, "_entries", frozendict({(0, "working"): lazy}))
 
     copied = Model._snapshot_solution_envelope(solution=result)
 
     assert copied.metadata.solver_types == {"working": "example.GridSearch"}
     assert lazy.materialization_count == 0
-    assert metadata_backing.traversals == 1
-    assert value_backing.traversals == 1
-    assert omission_backing.traversals == 1
-    assert all(backing.traversals == 1 for backing in store_backings)
 
 
 def test_descriptor_and_authority_mappings_are_each_captured_once() -> None:
@@ -626,7 +605,7 @@ def test_descriptor_and_authority_mappings_are_each_captured_once() -> None:
         state_roles=("status",),
         categorical_domains=cast(
             "Mapping[str, CategoryDomain]",
-            MappingProxyType(descriptor_categories),
+            frozendict(descriptor_categories),
         ),
     )
     containers = _OneShotMapping({(): _CountingTree})
@@ -638,16 +617,16 @@ def test_descriptor_and_authority_mappings_are_each_captured_once() -> None:
         template=_CountingTree(jnp.asarray(1.0, dtype=jnp.float32)),
         container_runtime_types=cast(
             "Mapping[tuple[str, ...], type[ArtifactPayload]]",
-            MappingProxyType(containers),
+            frozendict(containers),
         ),
         leaves=cast(
             "Mapping[tuple[str, ...], LeafAuthority]",
-            MappingProxyType(leaves),
+            frozendict(leaves),
         ),
         state_roles=("status",),
         categorical_domains=cast(
             "Mapping[str, CategoryDomain]",
-            MappingProxyType(authority_categories),
+            frozendict(authority_categories),
         ),
     )
     outer = _OneShotMapping({ref: authority})
@@ -655,7 +634,7 @@ def test_descriptor_and_authority_mappings_are_each_captured_once() -> None:
 
     supplied = cast(
         "Mapping[ArtifactRef, ArtifactAuthority]",
-        MappingProxyType(outer),
+        frozendict(outer),
     )
     copied = snapshot_artifact_authorities(supplied)
 
@@ -738,9 +717,9 @@ def test_public_and_engine_authorities_observe_each_template_exactly_once() -> N
     )
     regime = next(iter(model._regimes.values()))
     state_action_space = StateActionSpace(
-        states=MappingProxyType({}),
-        discrete_actions=MappingProxyType({}),
-        continuous_actions=MappingProxyType({}),
+        states=frozendict({}),
+        discrete_actions=frozendict({}),
+        continuous_actions=frozendict({}),
         state_and_discrete_action_names=(),
     )
     bound = model_authority_module._bind_model_owned_artifact_facts(
@@ -755,7 +734,7 @@ def test_public_and_engine_authorities_observe_each_template_exactly_once() -> N
         regime="working",
         key=public.descriptor.key,
     )
-    copied = snapshot_artifact_authorities(MappingProxyType({public_ref: public}))
+    copied = snapshot_artifact_authorities(frozendict({public_ref: public}))
     assert copied[public_ref].template is not public.template
     assert snapshot_artifact_template_declaration(bound) is not None
     assert _CountingTree.flatten_count == 1
@@ -859,7 +838,7 @@ def test_authority_post_init_reentry_fails_before_mapping_or_template_callback()
     object.__setattr__(
         authority,
         "container_runtime_types",
-        MappingProxyType(hostile),
+        hostile,
     )
     _CountingTree.flatten_count = 0
 
@@ -959,7 +938,7 @@ def test_container_types_from_tree_returns_a_read_only_mapping() -> None:
         tree=tree, leaf_paths=paths
     )
 
-    assert (type(containers), dict(containers)) == (MappingProxyType, {(): tuple})
+    assert (type(containers), dict(containers)) == (frozendict, {(): tuple})
 
 
 def test_template_snapshot_returns_read_only_container_types() -> None:
@@ -969,7 +948,7 @@ def test_template_snapshot_returns_read_only_container_types() -> None:
         payload_runtime_type=tuple,
     )
 
-    assert (type(containers), dict(containers)) == (MappingProxyType, {(): tuple})
+    assert (type(containers), dict(containers)) == (frozendict, {(): tuple})
 
 
 @dataclass(frozen=True, slots=True)
@@ -982,7 +961,7 @@ def test_frozen_dataclass_layout_returns_read_only_slot_descriptors() -> None:
     layout = authority_module._frozen_dataclass_layout(_SlottedRecord)
     slot_descriptors = None if layout is None else layout[3]
 
-    assert type(slot_descriptors) is MappingProxyType
+    assert type(slot_descriptors) is frozendict
 
 
 def test_root_array_authority_owns_public_private_and_fresh_buffers() -> None:
@@ -1280,7 +1259,7 @@ def test_value_materialization_isolates_cross_entry_lazy_deletion() -> None:
     assert deleting_lazy.materialization_count == 1
 
 
-def test_simulate_normalizes_mapping_failure_before_lazy_load() -> None:
+def test_simulate_refuses_an_inexact_mapping_before_lazy_load() -> None:
     # Unbudgeted: a budget refuses the test's own lazy entry type as unsupported
     # retained storage before the mapping is ever traversed.
     model = get_model(
@@ -1294,7 +1273,7 @@ def test_simulate_normalizes_mapping_failure_before_lazy_load() -> None:
     malformed, lazy = _replace_first_value_with_counter(solution)
     metadata = replace(solution.metadata)
     backing = _RaisingMapping({})
-    object.__setattr__(metadata, "solver_types", MappingProxyType(backing))
+    object.__setattr__(metadata, "solver_types", backing)
     object.__setattr__(malformed, "metadata", metadata)
 
     with pytest.raises(InvalidSimulationInputError, match="cannot be snapshotted"):
@@ -1312,24 +1291,24 @@ def test_simulate_normalizes_mapping_failure_before_lazy_load() -> None:
             log_level="off",
         )
 
-    assert backing.traversals == 1
+    assert backing.traversals == 0
     assert lazy.materialization_count == 0
 
 
-def test_save_normalizes_mapping_failure_before_lazy_load(tmp_path: Path) -> None:
+def test_save_refuses_an_inexact_mapping_before_lazy_load(tmp_path: Path) -> None:
     result, lazy = _minimal_lazy_result()
     backing = _RaisingMapping({})
     object.__setattr__(
         result.metadata,
         "solver_types",
-        MappingProxyType(backing),
+        backing,
     )
     destination = tmp_path / "solution.h5"
 
-    with pytest.raises(IncompatibleSolutionError, match="cannot be copied"):
+    with pytest.raises(TypeError, match="immutable and exact"):
         save_solution(solution=result, path=destination)
 
-    assert backing.traversals == 1
+    assert backing.traversals == 0
     assert lazy.materialization_count == 0
     assert not destination.exists()
 
@@ -1337,9 +1316,9 @@ def test_save_normalizes_mapping_failure_before_lazy_load(tmp_path: Path) -> Non
 def test_captured_mapping_copy_is_read_only() -> None:
     """The owned copy of a captured mapping is itself read-only."""
     copied = capture_exact_mapping(
-        MappingProxyType({"a": 1}),
+        frozendict({"a": 1}),
         label="example",
         snapshot_key=str,
         snapshot_value=int,
     )
-    assert type(copied) is MappingProxyType
+    assert type(copied) is frozendict

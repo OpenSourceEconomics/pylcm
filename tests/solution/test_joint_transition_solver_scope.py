@@ -77,7 +77,7 @@ def _model(solver: OneMarginSolver | GridSearch) -> Model:
         functions={"utility": _target_utility},
     )
     return Model(
-        regimes={"source": source, "target": target},
+        regimes={"target": target, "source": source},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_RegimeId,
         enable_jit=False,

@@ -9,7 +9,6 @@ every continuation leaf is replaced by its solve-lifetime template leaf.
 """
 
 import dataclasses
-from types import MappingProxyType
 
 import jax
 
@@ -38,7 +37,7 @@ class SolveInputMappings[Value: ValueTemplate]:
     one.
     """
 
-    next_regime_to_V_arr: MappingProxyType[RegimeName, Value]
+    next_regime_to_V_arr: frozendict[RegimeName, Value]
     """Next-period value per regime.
 
     The rolling mapping holds only computed values, keyed by the regimes solved
@@ -46,19 +45,19 @@ class SolveInputMappings[Value: ValueTemplate]:
     for every regime.
     """
 
-    next_regime_to_continuation: MappingProxyType[RegimeName, ContinuationPayload]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     """Next-period continuation payload per publishing regime."""
 
-    next_edge_to_V_arr: MappingProxyType[EdgeKey, Value]
+    next_edge_to_V_arr: frozendict[EdgeKey, Value]
     """Next-period gated continuation per `(source, target)` edge.
 
     The rolling mapping holds only the edges folded in the period just
     completed; the template mapping holds an abstract `Wbar` for every edge.
     """
 
-    continuation_templates_by_period: MappingProxyType[
-        RegimeName, MappingProxyType[int, ContinuationPayload]
-    ] = dataclasses.field(default_factory=lambda: MappingProxyType({}))
+    continuation_templates_by_period: frozendict[
+        RegimeName, frozendict[int, ContinuationPayload]
+    ] = dataclasses.field(default_factory=lambda: frozendict({}))
     """Date-specific solve-lifetime placeholders, with their producer identities."""
 
 
@@ -112,7 +111,7 @@ def substitute_artifact(
     if artifact.kind is ValueArtifactKind.REGIME_VALUE:
         return dataclasses.replace(
             inputs,
-            next_regime_to_V_arr=MappingProxyType(
+            next_regime_to_V_arr=frozendict(
                 {
                     name: value
                     for name, value in inputs.next_regime_to_V_arr.items()
@@ -123,7 +122,7 @@ def substitute_artifact(
     if artifact.kind is ValueArtifactKind.GATED_CONTINUATION:
         return dataclasses.replace(
             inputs,
-            next_edge_to_V_arr=MappingProxyType(
+            next_edge_to_V_arr=frozendict(
                 {
                     edge: value
                     for edge, value in inputs.next_edge_to_V_arr.items()

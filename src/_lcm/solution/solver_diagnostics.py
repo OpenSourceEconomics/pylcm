@@ -108,19 +108,21 @@ SOLVER_DIAGNOSTICS_TYPE_ID = (
 
 # The NumPy dtype kinds each field may carry: error levels and margins are
 # floating point, counts are integers, masks are Boolean.
-_LEAF_DTYPE_KINDS: dict[str, frozenset[str]] = {
-    "max_outer_interpolation_error": frozenset("f"),
-    "max_outer_bracket_width": frozenset("f"),
-    "outer_nodes_used": frozenset("iu"),
-    "outer_at_lower_bound": frozenset("b"),
-    "outer_at_upper_bound": frozenset("b"),
-    "keeper_adjuster_margin": frozenset("f"),
-    "best_second_best_margin": frozenset("f"),
-    "policy_fallback_mask": frozenset("b"),
-    "unresolved_mask": frozenset("b"),
-    "n_outer_all_invalid_cells": frozenset("iu"),
-    "adjustment_probability": frozenset("f"),
-}
+_LEAF_DTYPE_KINDS: frozendict[str, frozenset[str]] = frozendict(
+    {
+        "max_outer_interpolation_error": frozenset("f"),
+        "max_outer_bracket_width": frozenset("f"),
+        "outer_nodes_used": frozenset("iu"),
+        "outer_at_lower_bound": frozenset("b"),
+        "outer_at_upper_bound": frozenset("b"),
+        "keeper_adjuster_margin": frozenset("f"),
+        "best_second_best_margin": frozenset("f"),
+        "policy_fallback_mask": frozenset("b"),
+        "unresolved_mask": frozenset("b"),
+        "n_outer_all_invalid_cells": frozenset("iu"),
+        "adjustment_probability": frozenset("f"),
+    }
+)
 # Fields a payload may leave `None`; every other field is a numerical leaf.
 _OPTIONAL_FIELDS = frozenset({"adjustment_probability"})
 assert set(_LEAF_DTYPE_KINDS) == set(_DIAGNOSTICS_FIELDS)  # noqa: S101

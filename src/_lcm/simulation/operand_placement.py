@@ -3,7 +3,6 @@
 import dataclasses
 import math
 from collections.abc import Iterator, Mapping
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
 import jax
@@ -25,6 +24,7 @@ from _lcm.typing import (
 )
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName, ValueND
+lazy from _lcm.simulation.policy_programs import ReplayPayload, _unflatten_payload
 
 # One process-grid parameter: a runtime or fixed numerical value, which may be a
 # Python complex.
@@ -32,12 +32,17 @@ type _ProcessParameter = ValueND | HostArray | np.generic | int | float | comple
 
 # A placement operand as callers hand it over: a core-program argument tree, or a
 # process-grid parameter, alone or in its parameter mapping.
-type _OperandValue = ArgumentTree | _ProcessParameter | Mapping[str, _ProcessParameter]
+type _OperandValue = (
+    ArgumentTree | _ProcessParameter | frozendict[str, _ProcessParameter]
+)
 
 if TYPE_CHECKING:
     # An operand tree as the placement walk descends and rebuilds it.
     type _Operand = (
-        _OperandValue | tuple[_Operand, ...] | list[_Operand] | Mapping[str, _Operand]
+        _OperandValue
+        | tuple[_Operand, ...]
+        | list[_Operand]
+        | frozendict[str, _Operand]
     )
 else:
     # beartype cannot build a check for a recursive alias over other recursive
@@ -57,7 +62,7 @@ class AgentArgumentNames(Protocol):
 
 def place_simulation_arguments[T: _OperandValue](
     *,
-    arguments: Mapping[str, T],
+    arguments: frozendict[str, T],
     agent_arg_names: tuple[ReferenceName, ...],
     value_reads: tuple[ValueRead, ...],
     devices: tuple[jax.Device, ...],
@@ -65,7 +70,7 @@ def place_simulation_arguments[T: _OperandValue](
     live_footprint: DeviceBufferFootprint | None = None,
     argument_footprint: DeviceBufferFootprint | None = None,
     budget_devices: tuple[jax.Device, ...] = (),
-) -> MappingProxyType[str, T]:
+) -> frozendict[str, T]:
     """Share scalars/grids/params and shard agents on the declared device order.
 
     Addressed value leaves are already supplied by the period's value owner and
@@ -116,7 +121,7 @@ def place_simulation_arguments[T: _OperandValue](
             ),
             budget_devices=budget_devices,
         )
-    placed = MappingProxyType(
+    placed = frozendict(
         {
             name: _place_operand_tree(
                 tree=value,
@@ -134,12 +139,12 @@ def place_simulation_arguments[T: _OperandValue](
         # outstanding scratch from these operand copies.
         jax.block_until_ready(placed)
     # Rebuilding a container keeps its structure and places its leaves.
-    return cast("MappingProxyType[str, T]", placed)
+    return cast("frozendict[str, T]", placed)
 
 
 def _require_operand_headroom(
     *,
-    arguments: Mapping[str, _Operand],
+    arguments: frozendict[str, _Operand],
     agent_arg_names: tuple[ReferenceName, ...],
     agent_sharding: jax.sharding.Sharding,
     shared_sharding: jax.sharding.Sharding,
@@ -181,8 +186,8 @@ def _require_operand_headroom(
                 scratch_bytes[device] = scratch_bytes.get(device, 0) + byte_count
     require_transfer_headroom(
         live=live,
-        destination_bytes=destination_bytes,
-        scratch_bytes=scratch_bytes,
+        destination_bytes=frozendict(destination_bytes),
+        scratch_bytes=frozendict(scratch_bytes),
         budget_bytes=budget_bytes,
         devices=budget_devices,
     )
@@ -268,7 +273,7 @@ def _place_operand_tree(
     if () in protected:
         return tree
     if isinstance(tree, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 key: _place_operand_tree(
                     tree=value,
@@ -289,12 +294,6 @@ def _place_operand_tree(
         ]
         return tuple(values) if isinstance(tree, tuple) else values
     if dataclasses.is_dataclass(tree) and not isinstance(tree, type):
-        # Replay programs import the argument-name protocol from this module.
-        from _lcm.simulation.policy_programs import (  # noqa: PLC0415
-            ReplayPayload,
-            _unflatten_payload,
-        )
-
         if isinstance(tree, ReplayPayload):
             placed_tree = _unflatten_payload(
                 structure=tree.structure,

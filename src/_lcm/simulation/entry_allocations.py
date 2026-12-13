@@ -13,9 +13,8 @@ Artifact and arbitrary lazy materializers require separate allocation profiles.
 
 import dataclasses
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import partial
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, cast
 
 import jax
@@ -44,6 +43,7 @@ from _lcm.simulation.residency import (
     union_buffer_footprints,
 )
 from _lcm.simulation.solution_copies import copy_solution_leaf
+from _lcm.solution.host_values import StoredPolicies, StoredValues
 from _lcm.typing import (
     FlatEdgeParams,
     FlatParams,
@@ -53,9 +53,35 @@ from _lcm.typing import (
     PytreeByPeriod,
     PytreeValue,
     RegimeName,
-    SimulationPolicy,
 )
-from lcm.typing import Float1D, FloatND, Int1D
+from _lcm.utils.containers import by_position, unique_in_order
+from lcm.typing import Float1D, Int1D
+lazy from _lcm.constraints.dynamic_bound import _literal_bound_isfinite
+lazy from _lcm.egm.validation_materialization import (
+    _validation_bound_disagrees,
+    _validation_grid_first,
+    _validation_grid_max,
+)
+lazy from _lcm.egm.validation_stages import (
+    ValidationCaptureHasher,
+    prepare_validation_recipe,
+    validation_identity,
+)
+lazy from _lcm.grids.materialization import (
+    _grid_concatenate,
+    _grid_index,
+    _grid_linspace,
+    _grid_log,
+    _grid_logspace,
+    _grid_placeholder,
+    _grid_set_endpoint,
+)
+lazy from _lcm.simulation.eager_stages import run_eager_stage
+lazy from _lcm.simulation.memory import SimulationMemory, run_simulation_producer
+lazy from _lcm.simulation.process_grids import _aval_schema, _read_process_operand
+lazy from _lcm.solution.generation import canonical_generation_roots
+lazy from _lcm.solution.model_authority import _zeros_for_template
+lazy from lcm.exceptions import ExecutionPlanningError
 
 # The replay inputs resolved from a solution, keyed by period and regime: values,
 # simulation policies and replay readers, each `None` when
@@ -63,9 +89,9 @@ from lcm.typing import Float1D, FloatND, Int1D
 if TYPE_CHECKING:
     type _ResolvedInputs = (
         tuple[
-            Mapping[int, Mapping[RegimeName, FloatND]] | None,
-            Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None,
-            Mapping[int, Mapping[RegimeName, PreparedReplayReader]] | None,
+            StoredValues | None,
+            StoredPolicies | None,
+            frozendict[int, frozendict[RegimeName, PreparedReplayReader]] | None,
         ]
         | tuple[()]
     )
@@ -124,8 +150,8 @@ class SimulationEntryAllocations:
     _validation_stage_roots: FootprintTree = dataclasses.field(default=(), init=False)
     """The complete active original recipe environment before each stage."""
 
-    solve_parameter_views: Mapping[RegimeName, FlatParams] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({}), init=False
+    solve_parameter_views: frozendict[RegimeName, FlatParams] = dataclasses.field(
+        default_factory=lambda: frozendict({}), init=False
     )
     """Call-owned root-consumer params shared by query lowering and dispatch."""
 
@@ -148,12 +174,12 @@ class SimulationEntryAllocations:
                     tree=(
                         self.model_roots,
                         self._retained_generation_roots(),
-                        tuple(self._stages.values()),
+                        tuple(self._stages.values()),  # noqa: MOR002 - buffer roots for memory accounting
                         tuple(self._pending),
                         self._resolved_inputs,
                         tuple(self._foreign_copies),
                         tuple(self._grid_roots),
-                        tuple(value for _, value in self._grid_bindings.values()),
+                        tuple(value for _, value in self._grid_bindings.values()),  # noqa: MOR002 - residency counts buffers by identity
                         tuple(self._validation_capture_roots),
                         self._validation_stage_roots,
                         self.process_grid_resolver.array_roots,
@@ -183,12 +209,12 @@ class SimulationEntryAllocations:
             self.original_inputs.arrays,
             self.model_roots,
             self._retained_generation_roots(),
-            tuple(self._stages.values()),
+            tuple(self._stages.values()),  # noqa: MOR002 - buffer roots for memory accounting
             tuple(self._pending),
             self._resolved_inputs,
             tuple(self._foreign_copies),
             tuple(self._grid_roots),
-            tuple(value for _, value in self._grid_bindings.values()),
+            tuple(value for _, value in self._grid_bindings.values()),  # noqa: MOR002 - residency counts buffers by identity
             tuple(self._validation_capture_roots),
             tuple(
                 value
@@ -199,7 +225,7 @@ class SimulationEntryAllocations:
         )
 
     def place_solve_parameters(
-        self, *, flat_params: FlatParams, regimes: Mapping[RegimeName, Regime]
+        self, *, flat_params: FlatParams, regimes: frozendict[RegimeName, Regime]
     ) -> FlatParams:
         """Admit replicated parameters on each consuming solve regime's devices.
 
@@ -218,7 +244,9 @@ class SimulationEntryAllocations:
                 if path[-1] in regimes
                 else tuple(
                     regime.solution
-                    for regime in regimes.values()
+                    for regime in by_position(
+                        items=regimes.values(), position=lambda item: item.regime_id
+                    )
                     if any(
                         name == path[-1]
                         for plan in regime.solution.current_iid_plans.values()
@@ -227,15 +255,13 @@ class SimulationEntryAllocations:
                     )
                 )
             )
-            devices = tuple(
-                dict.fromkeys(
-                    device
-                    for phase in phases
-                    for device in (
-                        phase.placed_devices()
-                        if phase.sharded_state_names
-                        else phase.placed_devices()[:1]
-                    )
+            devices = unique_in_order(
+                device
+                for phase in phases
+                for device in (
+                    phase.placed_devices()
+                    if phase.sharded_state_names
+                    else phase.placed_devices()[:1]
                 )
             )
             if not devices:
@@ -244,32 +270,32 @@ class SimulationEntryAllocations:
                 )
             live = self.snapshot()
             arguments = place_simulation_arguments(
-                arguments={"solve_params": parameters},
+                arguments=frozendict({"solve_params": parameters}),
                 agent_arg_names=(),
                 value_reads=(),
                 devices=devices,
                 budget_bytes=self.budget_bytes,
                 live_footprint=live,
-                budget_devices=tuple(dict.fromkeys((*self.devices, *live.spans))),
+                budget_devices=unique_in_order((*self.devices, *live.devices)),
             )
             on_devices = arguments["solve_params"]
             if path[0] == EDGES:
-                # A live view, so each placed source counts toward the next
+                # Recorded at once, so each placed source counts toward the next
                 # placement's footprint.
-                placed.setdefault(EDGES, MappingProxyType(placed_edges))
                 placed_edges[path[-1]] = on_devices
+                placed[EDGES] = frozendict(placed_edges)
             else:
                 placed[path[0]] = on_devices
-        flat = MappingProxyType(placed)
+        flat = frozendict(placed)
         self._place_query_solve_parameters(flat_params=flat, regimes=regimes)
         return flat
 
     def _place_query_solve_parameters(
-        self, *, flat_params: FlatParams, regimes: Mapping[RegimeName, Regime]
+        self, *, flat_params: FlatParams, regimes: frozendict[RegimeName, Regime]
     ) -> None:
         """Admit only actual query consumers' copies, retaining every source."""
         views: dict[RegimeName, FlatParams] = {}
-        self.solve_parameter_views = MappingProxyType(views)
+        self.solve_parameter_views = frozendict()
         self._stages["query_solve_params"] = views
         for owner, regime in regimes.items():
             namespaces = frozenset(
@@ -283,7 +309,7 @@ class SimulationEntryAllocations:
             parameters = dict(flat_params)
             namespace_values = dict(flat_namespaces(flat_params))
             for name in namespaces & regimes.keys():
-                parameters[name] = MappingProxyType(
+                parameters[name] = frozendict(
                     {
                         **regimes[name].solution.resolved_fixed_params,
                         **namespace_values.get((name,), {}),
@@ -294,32 +320,52 @@ class SimulationEntryAllocations:
                 for path, values in namespace_values.items()
                 if path[0] == EDGES
             }
-            if edges:
-                parameters[EDGES] = MappingProxyType(edges)
-            view = MappingProxyType(parameters)
-            # Publish the live containers before transfers. A later refusal keeps
-            # originals and completed copies owned until the public call closes.
-            views[owner] = view
+            # Publish the originals before the transfers and each copy as it
+            # completes. A later refusal keeps originals and completed copies
+            # owned until the public call closes.
+            originals = self._publish_query_view(
+                views=views, owner=owner, parameters=parameters, edges=edges
+            )
             devices = regime.solution.placed_devices()
             if not regime.solution.sharded_state_names:
                 devices = devices[:1]
-            for path, values in flat_namespaces(view):
+            for path, values in tuple(flat_namespaces(originals)):
                 if path[-1] not in namespaces:
                     continue
                 live = self.snapshot()
                 copied = place_simulation_arguments(
-                    arguments={"query_solve_params": values},
+                    arguments=frozendict({"query_solve_params": values}),
                     agent_arg_names=(),
                     value_reads=(),
                     devices=devices,
                     budget_bytes=self.budget_bytes,
                     live_footprint=live,
-                    budget_devices=tuple(dict.fromkeys((*self.devices, *live.spans))),
+                    budget_devices=unique_in_order((*self.devices, *live.devices)),
                 )["query_solve_params"]
                 if path[0] == EDGES:
                     edges[path[-1]] = copied
                 else:
                     parameters[path[0]] = copied
+                self._publish_query_view(
+                    views=views, owner=owner, parameters=parameters, edges=edges
+                )
+
+    def _publish_query_view(
+        self,
+        *,
+        views: dict[RegimeName, FlatParams],
+        owner: RegimeName,
+        parameters: dict[str, FlatRegimeParams | FlatEdgeParams],
+        edges: dict[RegimeName, FlatRegimeParams],
+    ) -> FlatParams:
+        """Record one consumer's parameters as they stand and return them."""
+        view = cast(
+            "FlatParams",
+            frozendict({**parameters, **({EDGES: frozendict(edges)} if edges else {})}),
+        )
+        views[owner] = view
+        self.solve_parameter_views = frozendict(views)
+        return view
 
     def copy_solution_leaf(self, *, leaf: jax.Array, label: str) -> jax.Array:
         """Admit and own a private copy in its original source layout."""
@@ -350,9 +396,9 @@ class SimulationEntryAllocations:
             else np.asarray(value, dtype=dtype)
         )
         live = self.snapshot()
-        budget_devices = tuple(dict.fromkeys((*self.devices, *live.spans)))
+        budget_devices = unique_in_order((*self.devices, *live.devices))
         placed = place_simulation_arguments(
-            arguments=MappingProxyType({name: canonical}),
+            arguments=frozendict({name: canonical}),
             agent_arg_names=(),
             value_reads=(),
             devices=(self.devices[0],),
@@ -368,10 +414,6 @@ class SimulationEntryAllocations:
         self, *, spec: Grid, placeholder: bool = False
     ) -> Float1D | Int1D:
         """Retain original operands before the same admitted grid factories run."""
-        from _lcm.grids.materialization import _grid_placeholder  # noqa: PLC0415
-        from _lcm.solution.generation import canonical_generation_roots  # noqa: PLC0415
-        from lcm.exceptions import ExecutionPlanningError  # noqa: PLC0415
-
         count = admitted_grid_extent(spec=spec)
         key = (id(spec), np.dtype(canonical_float_dtype()).str, placeholder)
         if key in self._grid_bindings:
@@ -385,12 +427,12 @@ class SimulationEntryAllocations:
             if not spec.is_fully_specified:
                 result = self.produce(
                     function=partial(_grid_placeholder, n_points=count),
-                    arguments={},
+                    arguments=frozendict({}),
                 )
             else:
                 result = self.process_grid_resolver(
                     spec=spec,
-                    parameters={},
+                    parameters=frozendict({}),
                     required=jax.sharding.make_single_device_sharding(self.devices[0]),
                 )
         else:
@@ -404,21 +446,9 @@ class SimulationEntryAllocations:
         self,
         *,
         function: Callable[..., T],
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
     ) -> T:
         """Replay original pure callback stages with their real captures retained."""
-        from _lcm.egm.validation_stages import (  # noqa: PLC0415
-            ValidationCaptureHasher,
-            prepare_validation_recipe,
-            validation_identity,
-        )
-        from _lcm.simulation.eager_stages import run_eager_stage  # noqa: PLC0415
-        from _lcm.simulation.process_grids import (  # noqa: PLC0415
-            _aval_schema,
-            _read_process_operand,
-        )
-        from lcm.exceptions import ExecutionPlanningError  # noqa: PLC0415
-
         # This is the existing exact referenced-binding walk, not a module scan.
         recorder = ValidationCaptureHasher(
             array_recorder=self._validation_capture_roots.append
@@ -432,15 +462,19 @@ class SimulationEntryAllocations:
             for stage, operands, outputs in recipe.stages:
                 result = run_eager_stage(
                     function=stage,
-                    arguments={
-                        "parameters": {
-                            f"operand_{i}": _read_process_operand(
-                                operand=operand, environment=environment
+                    arguments=frozendict(
+                        {
+                            "parameters": frozendict(
+                                {
+                                    f"operand_{i}": _read_process_operand(
+                                        operand=operand, environment=environment
+                                    )
+                                    for i, operand in enumerate(operands)
+                                }
                             )
-                            for i, operand in enumerate(operands)
                         }
-                    },
-                    static_arguments=MappingProxyType({}),
+                    ),
+                    static_arguments=frozendict({}),
                     operations=self.operations,
                     devices=self.devices,
                     required=required,
@@ -473,12 +507,17 @@ class SimulationEntryAllocations:
             if any(not isinstance(value, jax.Array) for value in leaves):
                 leaves = run_eager_stage(
                     function=validation_identity,
-                    arguments={
-                        "parameters": {
-                            f"operand_{i}": value for i, value in enumerate(leaves)
+                    arguments=frozendict(
+                        {
+                            "parameters": frozendict(
+                                {
+                                    f"operand_{i}": value
+                                    for i, value in enumerate(leaves)
+                                }
+                            )
                         }
-                    },
-                    static_arguments=MappingProxyType({}),
+                    ),
+                    static_arguments=frozendict({}),
                     operations=self.operations,
                     devices=self.devices,
                     required=required,
@@ -503,7 +542,7 @@ class SimulationEntryAllocations:
         self,
         *,
         function: Callable[..., T],
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
     ) -> T:
         """Materialize a pure array factory under the complete current inventory.
 
@@ -512,33 +551,6 @@ class SimulationEntryAllocations:
         The existing producer path admits the actual enclosing compiler record;
         the same entry retains the completed leaves before another factory runs.
         """
-        from _lcm.constraints.dynamic_bound import (  # noqa: PLC0415
-            _literal_bound_isfinite,
-        )
-        from _lcm.egm.validation_materialization import (  # noqa: PLC0415
-            _validation_bound_disagrees,
-            _validation_grid_first,
-            _validation_grid_max,
-        )
-        from _lcm.grids.materialization import (  # noqa: PLC0415
-            _grid_concatenate,
-            _grid_index,
-            _grid_linspace,
-            _grid_log,
-            _grid_logspace,
-            _grid_placeholder,
-            _grid_set_endpoint,
-        )
-        from _lcm.simulation.memory import (  # noqa: PLC0415
-            SimulationMemory,
-            run_simulation_producer,
-        )
-        from _lcm.solution.generation import canonical_generation_roots  # noqa: PLC0415
-        from _lcm.solution.model_authority import (  # noqa: PLC0415
-            _zeros_for_template,
-        )
-        from lcm.exceptions import ExecutionPlanningError  # noqa: PLC0415
-
         source = function.func if type(function) is partial else function
         if not any(
             source is candidate
@@ -597,7 +609,7 @@ class SimulationEntryAllocations:
         The canonical input mapping and earlier padded leaves remain owned for
         the whole loop. The caller publishes the returned mapping at handoff.
         """
-        original_n_agents = len(next(iter(initial_conditions.values())))
+        (original_n_agents,) = {len(array) for array in initial_conditions.values()}
         if multiple <= 1 or original_n_agents % multiple == 0:
             return initial_conditions, original_n_agents
         pad = multiple - original_n_agents % multiple
@@ -609,18 +621,18 @@ class SimulationEntryAllocations:
                 "jax.Array",
                 self.operations.dispatch(
                     function=_pad_initial_leaf,
-                    arguments={"array": array},
-                    static_arguments={"pad": pad},
+                    arguments=frozendict({"array": array}),
+                    static_arguments=frozendict({"pad": pad}),
                     agent_arg_names=(),
                     devices=(self.devices[0],),
                     live_footprint=self.snapshot,
-                    budget_devices=tuple(dict.fromkeys((*self.devices, *live.spans))),
+                    budget_devices=unique_in_order((*self.devices, *live.devices)),
                     budget_bytes=self.budget_bytes,
                 ),
             )
             self._pending.append(result)
             padded[name] = result
-        return cast("InitialConditions", MappingProxyType(padded)), original_n_agents
+        return cast("InitialConditions", frozendict(padded)), original_n_agents
 
     def update_solution(
         self,
@@ -635,7 +647,7 @@ class SimulationEntryAllocations:
     def close(self) -> None:
         """Release auxiliary owners after the receiving scope owns their trees."""
         self._stages.clear()
-        self.solve_parameter_views = MappingProxyType({})
+        self.solve_parameter_views = frozendict({})
         self._pending.clear()
         self.solution = None
         self.model_roots = ()

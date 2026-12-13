@@ -16,7 +16,7 @@ adapter or automatic migration across versions is not implied.
 A solver derives from `Solver` and implements the `capabilities` property and
 `build_period_kernels` method. The shipped solvers are frozen dataclasses because they
 carry numerical configuration; a solver with no configuration needs no fields. Solver
-API version 5 requires both declarations. Between them, a solver and its kernels answer
+API version 6 requires both declarations. Between them, a solver and its kernels answer
 the following questions.
 
 - **What can this configuration execute?** `capabilities` returns frozen
@@ -66,7 +66,11 @@ the following questions.
   a grouping solver builds once and hands every period in the group the object it built.
 
 - **What does one period publish?** Each kernel declares a native core-program graph
-  through `core_programs()` and returns a `KernelOutput` from its call.
+  through `core_programs()` and returns a `KernelOutput` from its call. A kernel with
+  several programs also implements `core_program_order()`, returning the tuple of their
+  names, each once; programs that do not read each other's internal outputs are planned
+  and dispatched in that order. The order in which the `core_programs()` keys are
+  written means nothing. A kernel with one program may omit `core_program_order()`.
 
 - **How is my decision replayed?** `SolutionKernels.replay_route` names how simulation
   obtains the solved decision: an `ExecutableReplayRoute`, or one of the two
@@ -78,12 +82,13 @@ the following questions.
 The solver below publishes one dense program whose value is the regime's own wealth
 grid, for its one member `"self"`. It is the shape every custom solver starts from:
 declare the program, build its arguments from the build context, return a
-`KernelOutput`.
+`KernelOutput`. Every mapping a solver hands the engine is a `frozendict`: the fields of
+`SolutionKernels`, what `core_programs()` and an argument builder return, and a
+program's `retained_artifact_payload_types`. Any other mapping is refused.
 
 ```python
 import dataclasses
 from collections.abc import Mapping
-from types import MappingProxyType
 
 from lcm.solvers import (
     CoreBuildContext,
@@ -107,18 +112,18 @@ def wealth_value(*, wealth: Float1D) -> Float2D:
     return wealth[:, None]
 
 
-def wealth_arguments(build: object) -> dict[str, object]:
+def wealth_arguments(build: object) -> frozendict[str, object]:
     """Bind the regime's wealth grid from the build context."""
-    return {"wealth": build.state_action_space.states["wealth"]}
+    return frozendict({"wealth": build.state_action_space.states["wealth"]})
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class WealthKernel:
     """A period kernel that dispatches its single declared program."""
 
-    programs: Mapping[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         return self.programs
 
     def with_fixed_params(self, *, fixed_flat_params: object) -> "WealthKernel":
@@ -179,9 +184,9 @@ class WealthSolver(Solver):
             disposition_reason="one_row_per_state_node",
         )
         return SolutionKernels(
-            period_kernels=MappingProxyType(
+            period_kernels=frozendict(
                 {
-                    period: WealthKernel(programs=MappingProxyType({"main": program}))
+                    period: WealthKernel(programs=frozendict({"main": program}))
                     for period in context.regimes_to_active_periods[context.regime_name]
                 }
             ),

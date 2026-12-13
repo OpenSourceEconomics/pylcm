@@ -1,8 +1,7 @@
 """Expose one independently owned marginal without duplicating its input locator."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, fields, replace
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.egm.carry import EGMCarry
@@ -24,27 +23,27 @@ class MarginalLeafArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         arguments = dict(self.inner(context))
         carries = dict(
             cast(
-                "Mapping[RegimeName, PytreeValue]",
+                "frozendict[RegimeName, PytreeValue]",
                 arguments["next_regime_to_continuation"],
             )
         )
         carry = carries[self.target]
         if not isinstance(carry, EGMCarry):
             raise TypeError("A marginal-leaf program requires an EGMCarry input.")
-        carries[self.target] = MappingProxyType(
+        carries[self.target] = frozendict(
             {
                 field.name: getattr(carry, field.name)
                 for field in fields(EGMCarry)
                 if field.name != "marginal_utility"
             }
         )
-        arguments["next_regime_to_continuation"] = MappingProxyType(carries)
+        arguments["next_regime_to_continuation"] = frozendict(carries)
         arguments[MARGINAL_ARGUMENT] = carry.marginal_utility
-        return MappingProxyType(arguments)
+        return frozendict(arguments)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -58,12 +57,12 @@ class MarginalLeafCore:
         marginal = cast("FloatND", arguments.pop(MARGINAL_ARGUMENT))
         carries = dict(
             cast(
-                "Mapping[RegimeName, PytreeValue]",
+                "frozendict[RegimeName, PytreeValue]",
                 arguments["next_regime_to_continuation"],
             )
         )
         residual = cast(
-            "Mapping[str, FloatND | EGMQueryData | None]", carries[self.target]
+            "frozendict[str, FloatND | EGMQueryData | None]", carries[self.target]
         )
         carries[self.target] = EGMCarry(
             endog_grid=cast("FloatND", residual["endog_grid"]),
@@ -74,7 +73,7 @@ class MarginalLeafCore:
             policy=cast("FloatND | None", residual["policy"]),
             query_data=cast("EGMQueryData | None", residual["query_data"]),
         )
-        arguments["next_regime_to_continuation"] = MappingProxyType(carries)
+        arguments["next_regime_to_continuation"] = frozendict(carries)
         return self.core(**arguments)
 
 

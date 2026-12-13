@@ -10,7 +10,6 @@ import functools
 import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, make_dataclass
-from types import MappingProxyType
 from typing import cast, no_type_check
 
 import jax
@@ -21,7 +20,8 @@ from dags import concatenate_functions
 
 from _lcm.grids.categorical import categorical
 from _lcm.identity_transition import _IdentityTransition
-from _lcm.regime_building.broadcast import merge_model_slots
+from _lcm.regime_building.broadcast import ModelSlotOrder, merge_model_slots
+from _lcm.regime_building.value_adapter import DeclaredDerivedCategoricals
 from _lcm.regime_law import RegimeLaws
 from _lcm.simulation.initial_conditions import MISSING_CAT_CODE
 from _lcm.transition_plans import OriginalLotteryLayout, signature_with_state
@@ -62,14 +62,11 @@ from lcm.typing import (
 # A declaration `_lower_next_output_reads` walks: a law or helper, a `Phased`
 # pair, or a mapping of declarations by name.
 type _DeclarationNode = (
-    UserFunction
-    | StochasticTransition
+    StateTransitionEntry
     | JointTransition
     | AgeSpecializedFunction
     | CollectiveUtility
-    | Phased
-    | Mapping[str, _DeclarationNode]
-    | None
+    | frozendict[str, _DeclarationNode]
 )
 
 
@@ -77,7 +74,7 @@ type _DeclarationNode = (
 class FixedComponentSplit:
     """A code bijection and the original observation domains of its carriers."""
 
-    grids: MappingProxyType[RegimeName, DiscreteGrid]
+    grids: frozendict[RegimeName, DiscreteGrid]
     """Original simulation grids by regime, before broadcast pruning."""
 
     rest_grid: DiscreteGrid
@@ -108,12 +105,12 @@ class FixedComponentLaw:
 def split_initial_conditions(
     *,
     initial_conditions: UserInitialConditions | pd.DataFrame,
-    splits: Mapping[str, FixedComponentSplit],
-    user_regimes: Mapping[str, Regime],
+    splits: frozendict[str, FixedComponentSplit],
+    user_regimes: frozendict[str, Regime],
     regime_names_to_ids: RegimeNamesToIds,
 ) -> UserInitialConditions | pd.DataFrame:
     """Split active observations on the host before canonical numeric uploads."""
-    present = [name for name in splits if name in initial_conditions]
+    present = sorted(name for name in splits if name in initial_conditions)
     if not present:
         return initial_conditions
     is_frame = isinstance(initial_conditions, pd.DataFrame)
@@ -167,27 +164,28 @@ def split_initial_conditions(
                 np.asarray(grid.categories)[positions] if is_frame else positions
             )
             out[f"{name}_{suffix}"] = factor
-    return out if isinstance(out, pd.DataFrame) else MappingProxyType(out)
+    return out if isinstance(out, pd.DataFrame) else frozendict(out)
 
 
 def factor_fixed_components(
     *,
-    regimes: Mapping[str, Regime],
+    model_order: ModelSlotOrder,
+    regimes: frozendict[str, Regime],
     laws: RegimeLaws,
     fixed_params: UserParams,
-    states: Mapping[StateName, StateEntry],
-    state_transitions: Mapping[StateName, StateTransitionEntry],
-    functions: Mapping[FunctionName, FunctionEntry],
-    constraints: Mapping[FunctionName, ConstraintEntry],
-    actions: Mapping[ActionName, ActionEntry],
-    derived_categoricals: Mapping[FunctionName, DiscreteGrid],
+    states: frozendict[StateName, StateEntry],
+    state_transitions: frozendict[StateName, StateTransitionEntry],
+    functions: frozendict[FunctionName, FunctionEntry],
+    constraints: frozendict[FunctionName, ConstraintEntry],
+    actions: frozendict[ActionName, ActionEntry],
+    derived_categoricals: DeclaredDerivedCategoricals,
 ) -> tuple[
-    Mapping[str, Regime],
+    frozendict[str, Regime],
     UserParams,
-    Mapping[StateName, StateEntry],
-    Mapping[StateName, StateTransitionEntry],
-    Mapping[FunctionName, FunctionEntry],
-    MappingProxyType[StateName, FixedComponentSplit],
+    frozendict[StateName, StateEntry],
+    frozendict[StateName, StateTransitionEntry],
+    frozendict[FunctionName, FunctionEntry],
+    frozendict[StateName, FixedComponentSplit],
 ]:
     """Inventory declarations, then lower each grid and law in its original slot.
 
@@ -199,13 +197,14 @@ def factor_fixed_components(
         return (
             regimes,
             fixed_params,
-            states,
-            state_transitions,
-            functions,
-            MappingProxyType({}),
+            frozendict(states),
+            frozendict(state_transitions),
+            frozendict(functions),
+            frozendict({}),
         )
     # Resolve masks and the exactly-one-level rule without changing ownership.
     merged, _ = merge_model_slots(
+        model_order=model_order,
         user_regimes=regimes,
         laws=laws,
         model_slots={
@@ -234,10 +233,12 @@ def factor_fixed_components(
             | set(regime.state_transitions)
         )
     splits, parts = _create_splits(regimes=merged, groups=groups, occupied=occupied)
-    next_outputs = {
-        f"next_{name}": _recombine(name=f"next_{name}", code_by_parts=parts[name])
-        for name in splits
-    }
+    next_outputs = frozendict(
+        {
+            f"next_{name}": _recombine(name=f"next_{name}", code_by_parts=parts[name])
+            for name in splits
+        }
+    )
     model_states = dict(states)
     # Renaming must keep the original insertion slot. Canonical edge lowering
     # uses declaration order for lottery axes; pop-and-append permutes a mixed
@@ -255,13 +256,16 @@ def factor_fixed_components(
     for regime_name, regime in regimes.items():
         regime_states = dict(regime.states)
         state_laws = _lower_state_laws(
-            laws=regime.state_transitions,
+            laws=frozendict(regime.state_transitions),
             splits=splits,
             parts=parts,
             next_outputs=next_outputs,
         )
         regime_functions = {
-            name: _lower_next_output_reads(node=func, next_outputs=next_outputs)
+            name: cast(
+                "FunctionEntry",
+                _lower_next_output_reads(node=func, next_outputs=next_outputs),
+            )
             for name, func in regime.functions.items()
         }
         for name, split in splits.items():
@@ -274,24 +278,37 @@ def factor_fixed_components(
                 regime_functions[name] = _recombine(
                     name=name, code_by_parts=parts[name]
                 )
-        new_regimes[regime_name] = dataclasses.replace(
-            regime,
+        new_regimes[regime_name] = regime.rebuild(
+            state_order=tuple(
+                f"{name}_rest" if name in splits else name
+                for name in regime.state_order
+            ),
             states=regime_states,
             state_transitions=state_laws,
             functions=regime_functions,
-            joint_transitions=_lower_next_output_reads(
-                node=regime.joint_transitions, next_outputs=next_outputs
+            # Rewriting output dependencies preserves every kernel's kind.
+            joint_transitions=cast(
+                "frozendict[RegimeName, frozendict[str, JointTransition | Phased]]",
+                _lower_next_output_reads(
+                    node=frozendict(
+                        {
+                            target: frozendict(kernels)
+                            for target, kernels in regime.joint_transitions.items()
+                        }
+                    ),
+                    next_outputs=next_outputs,
+                ),
             ),
         )
     return (
-        MappingProxyType(new_regimes),
+        frozendict(new_regimes),
         rename_split_params(params=fixed_params, splits=splits),
-        MappingProxyType(model_states),
-        MappingProxyType(model_laws),
+        frozendict(model_states),
+        frozendict(model_laws),
         # Lowering keeps each declaration's kind and replaces only its leaves.
         cast(
-            "Mapping[FunctionName, FunctionEntry]",
-            MappingProxyType(
+            "frozendict[FunctionName, FunctionEntry]",
+            frozendict(
                 {
                     name: _lower_next_output_reads(node=func, next_outputs=next_outputs)
                     for name, func in functions.items()
@@ -304,10 +321,10 @@ def factor_fixed_components(
 
 def _lower_state_laws(
     *,
-    laws: Mapping[StateName, StateTransitionEntry],
-    splits: Mapping[str, FixedComponentSplit],
-    parts: Mapping[str, np.ndarray],
-    next_outputs: Mapping[str, Callable[..., DiscreteState]],
+    laws: frozendict[StateName, StateTransitionEntry],
+    splits: frozendict[str, FixedComponentSplit],
+    parts: frozendict[str, np.ndarray],
+    next_outputs: frozendict[str, Callable[..., DiscreteState]],
 ) -> dict[StateName, StateTransitionEntry]:
     """Normalize the original graph before decomposing any annotated producer.
 
@@ -336,7 +353,9 @@ def _lower_state_laws(
 
 
 def _lower_next_output_reads(  # noqa: PLR0911 — one return per declaration kind
-    *, node: _DeclarationNode, next_outputs: Mapping[str, Callable[..., DiscreteState]]
+    *,
+    node: _DeclarationNode,
+    next_outputs: frozendict[str, Callable[..., DiscreteState]],
 ) -> _DeclarationNode:
     """Substitute original next-state reads with their deterministic decode DAG.
 
@@ -353,7 +372,7 @@ def _lower_next_output_reads(  # noqa: PLR0911 — one return per declaration ki
             ),
         )
     if isinstance(node, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 name: _lower_next_output_reads(node=child, next_outputs=next_outputs)
                 for name, child in node.items()
@@ -400,7 +419,7 @@ def _build_with_next_outputs(
     age: float,
     *,
     build: Callable[[float], UserFunction],
-    next_outputs: Mapping[str, Callable[..., DiscreteState]],
+    next_outputs: frozendict[str, Callable[..., DiscreteState]],
 ) -> UserFunction:
     """Decode next-state reads in an age-specialized helper's concrete DAG."""
     # Lowering a function yields a function.
@@ -411,7 +430,7 @@ def _build_with_next_outputs(
 
 
 def rename_split_params(
-    *, params: UserParams, splits: Mapping[str, FixedComponentSplit]
+    *, params: UserParams, splits: frozendict[str, FixedComponentSplit]
 ) -> UserParams:
     """Retain original transition parameter names at the public boundary."""
     if not splits:
@@ -429,12 +448,14 @@ def rename_split_params(
                 regime_params[target] = _rename_law_params(
                     params=target_params, splits=splits
                 )
-        renamed[regime_name] = MappingProxyType(regime_params)
-    return cast("UserParams", MappingProxyType(renamed))
+        renamed[regime_name] = frozendict(regime_params)
+    return cast("UserParams", frozendict(renamed))
 
 
 def _rename_law_params(
-    *, params: Mapping[str, UserParamsNode], splits: Mapping[str, FixedComponentSplit]
+    *,
+    params: UserParams,
+    splits: frozendict[str, FixedComponentSplit],
 ) -> dict[str, UserParamsNode]:
     """Rename function slots without inspecting their parameter payloads."""
     renamed = dict(params)
@@ -450,9 +471,9 @@ def _rename_law_params(
 
 def _fail_if_value_grid_is_factored(
     *,
-    groups: Mapping[StateName, tuple[int, ...]],
-    regimes: Mapping[str, Regime],
-    states: Mapping[StateName, StateEntry],
+    groups: frozendict[StateName, tuple[int, ...]],
+    regimes: frozendict[str, Regime],
+    states: frozendict[StateName, StateEntry],
 ) -> None:
     """Raise if a state with a fixed component is declared as a value grid.
 
@@ -486,9 +507,9 @@ def _fail_if_value_grid_is_factored(
 
 def _collect_groups(
     *,
-    regimes: Mapping[str, Regime],
-    state_transitions: Mapping[StateName, StateTransitionEntry],
-) -> MappingProxyType[StateName, tuple[int, ...]]:
+    regimes: frozendict[str, Regime],
+    state_transitions: frozendict[StateName, StateTransitionEntry],
+) -> frozendict[StateName, tuple[int, ...]]:
     """Require one declared grouping across all law leaves."""
     groups: dict[str, tuple[int, ...]] = {}
     for laws in (
@@ -508,17 +529,17 @@ def _collect_groups(
                             "differs "
                             "between declarations; one state needs one grouping."
                         )
-    return MappingProxyType(groups)
+    return frozendict(groups)
 
 
 def _create_splits(
     *,
-    regimes: Mapping[str, Regime],
-    groups: Mapping[str, tuple[int, ...]],
+    regimes: frozendict[str, Regime],
+    groups: frozendict[str, tuple[int, ...]],
     occupied: set[str],
 ) -> tuple[
-    MappingProxyType[StateName, FixedComponentSplit],
-    MappingProxyType[StateName, np.ndarray],
+    frozendict[StateName, FixedComponentSplit],
+    frozendict[StateName, np.ndarray],
 ]:
     """Resolve every original carrier before replacing any grid or law."""
     splits: dict[str, FixedComponentSplit] = {}
@@ -559,13 +580,13 @@ def _create_splits(
         for rest, codes in enumerate(table):
             rest_of_code[codes] = rest
         splits[name] = FixedComponentSplit(
-            grids=MappingProxyType(grids),
+            grids=frozendict(grids),
             rest_grid=DiscreteGrid(_labels(prefix=f"{name}_rest", n=table.shape[0])),
             fixed_grid=DiscreteGrid(_labels(prefix=f"{name}_fixed", n=table.shape[1])),
             rest_of_code=tuple(int(code) for code in rest_of_code),
             fixed_of_code=grouping,
         )
-    return MappingProxyType(splits), MappingProxyType(parts)
+    return frozendict(splits), frozendict(parts)
 
 
 def _read_initial_codes(
@@ -608,7 +629,7 @@ def _law_leaves(
     if isinstance(law, Phased):
         return _law_leaves(law.solve) + _law_leaves(law.simulate)
     if isinstance(law, Mapping):
-        return tuple(leaf for value in law.values() for leaf in _law_leaves(value))
+        return tuple(leaf for value in law.values() for leaf in _law_leaves(value))  # noqa: MOR002 - the leaves are only checked for one shared grouping
     return (law,)
 
 
@@ -633,7 +654,7 @@ def _lower_law(
         # Each per-target leaf lowers to a leaf, so the mapping stays per-target.
         return cast(
             "StateTransitionEntry",
-            MappingProxyType(
+            frozendict(
                 {
                     target: _lower_law(
                         law=leaf, name=name, split=split, code_by_parts=code_by_parts

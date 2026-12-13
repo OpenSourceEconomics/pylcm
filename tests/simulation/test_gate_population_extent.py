@@ -1,6 +1,6 @@
 """RT3: native JAX regression tests. NOT RUN by the reviewer.
 
-Run in the declared Python >=3.14 / JAX >=0.11.1 project environment. This is a
+Run in the declared Python >=3.15 / JAX >=0.11.1 project environment. This is a
 unit regression for a legitimate stateless/scalar gate call. The additional
 public Model.simulate acceptance cases are specified in TEST-STRATEGY.md; this
 unit test is not represented as a completed public-model regression campaign.

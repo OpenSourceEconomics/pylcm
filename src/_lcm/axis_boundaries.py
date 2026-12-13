@@ -15,12 +15,14 @@ type PartitionEffect = Literal[
     "feasibility",
 ]
 
-_EFFECT_CODES: dict[PartitionEffect, int] = {
-    "continuous_kink": 0,
-    "jump": 1,
-    "flat_budget": 2,
-    "feasibility": 3,
-}
+_EFFECT_CODES: frozendict[PartitionEffect, int] = frozendict(
+    {
+        "continuous_kink": 0,
+        "jump": 1,
+        "flat_budget": 2,
+        "feasibility": 3,
+    }
+)
 
 
 @dataclass(frozen=True, kw_only=True)

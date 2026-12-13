@@ -183,9 +183,7 @@ def _two_axis_model(*, reverse: bool) -> Model:
             ),
         ),
     }
-    if reverse:
-        groups = dict(reversed(tuple(groups.items())))
-    names = tuple(groups)
+    names = ("other", "income") if reverse else ("income", "other")
     child = regimes["child"]
     regimes["child"] = child.replace(
         functions={**child.functions, "resources": _two_shock_resources},

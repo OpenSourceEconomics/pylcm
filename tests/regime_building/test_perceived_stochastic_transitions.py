@@ -371,7 +371,7 @@ def test_both_phase_variants_get_their_own_metadata_entry() -> None:
         functions={"utility": utility},
     )
     entries = collect_stochastic_state_transitions(
-        user_regime=live, user_regimes={"live": live}
+        user_regime=live, user_regimes=frozendict({"live": live})
     )
     by_phase = {entry.phase: entry for entry in entries.values()}
     assert set(by_phase) == {"solve", "simulate"}
@@ -389,7 +389,7 @@ def test_bare_law_keeps_its_unqualified_key_and_no_phase() -> None:
         functions={"utility": utility},
     )
     entries = collect_stochastic_state_transitions(
-        user_regime=live, user_regimes={"live": live}
+        user_regime=live, user_regimes=frozendict({"live": live})
     )
     assert set(entries) == {"next_good"}
     assert entries["next_good"].phase is None

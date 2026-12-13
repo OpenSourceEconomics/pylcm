@@ -294,9 +294,10 @@ def test_declarations_reject_positional_arguments(
     kwargs: dict[str, int | str | UserFunction | Mapping[AgeSelector, RegimeName]],
 ) -> None:
     """Declaration constructors take keyword arguments only."""
-    first, *rest = kwargs.values()
-    with pytest.raises(TypeError, match="positional"):
-        call(first, **dict(zip(list(kwargs)[1:], rest, strict=True)))
+    for key, positional in kwargs.items():
+        remaining = {name: item for name, item in kwargs.items() if name != key}
+        with pytest.raises(TypeError, match="positional"):
+            call(positional, **remaining)
 
 
 def _until_periods(

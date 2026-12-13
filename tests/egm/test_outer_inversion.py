@@ -11,7 +11,7 @@ where an ULP of error leaves the domain. Requiring target-local reproduction at
 interior nodes would reject ordinary candidate banks that remain inside it.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from fractions import Fraction
 
 import jax.numpy as jnp
@@ -189,7 +189,7 @@ def _targets(**overrides: float) -> Callable[..., dict[str, FloatND]]:
 
 def _certify(
     *,
-    func: Callable[..., Mapping[str, FloatND]],
+    func: Callable[..., dict[str, FloatND]],
     domain: tuple[float, float] = (0.0, 20.0),
 ) -> DeclaredOuterInverse:
     return certify_declared_outer_inverse(

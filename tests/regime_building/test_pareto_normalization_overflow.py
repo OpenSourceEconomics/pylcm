@@ -23,11 +23,13 @@ def _working_float_max() -> float:
     return float(jnp.finfo(jnp.zeros(()).dtype).max)
 
 
-def _normalized(declared: dict[str, float]) -> dict[str, float]:
+def _normalized(
+    *, declared: dict[str, float], member_order: tuple[str, ...] = ("f", "m")
+) -> dict[str, float]:
     """Compute the normalized share of each member in `declared`."""
     built = build_pareto_weights(
         objective=ParetoObjective(weights=dict(declared)),
-        members=tuple(declared),
+        members=member_order,
         state_names=frozenset(),
     )
     return {name: float(share) for name, share in built.compute().items()}
@@ -35,7 +37,7 @@ def _normalized(declared: dict[str, float]) -> dict[str, float]:
 
 def _equal_weights_at(value: float) -> dict[str, float]:
     """Compute normalized weights for two members declared equal at `value`."""
-    return _normalized({"f": value, "m": value})
+    return _normalized(declared={"f": value, "m": value})
 
 
 def test_weights_at_the_format_maximum_normalize_to_one_half() -> None:
@@ -74,7 +76,7 @@ def test_unequal_weights_keep_their_declared_ratio(
     *, name: str, expected: float
 ) -> None:
     """Normalization preserves the ratio the modeller declared."""
-    weights = _normalized({"f": 3.0, "m": 1.0})
+    weights = _normalized(declared={"f": 3.0, "m": 1.0})
 
     aaae(weights[name], expected, decimal=DECIMAL_PRECISION)
 
@@ -89,7 +91,9 @@ def test_equal_weights_at_the_format_maximum_share_evenly_at_any_household_size(
     every size in this range exercises the overflow, not just the pair.
     """
     names = [f"s{index}" for index in range(n_members)]
-    weights = _normalized(dict.fromkeys(names, _working_float_max()))
+    weights = _normalized(
+        declared=dict.fromkeys(names, _working_float_max()), member_order=tuple(names)
+    )
 
     aaae(
         [weights[name] for name in names],
@@ -109,16 +113,18 @@ def test_relabelling_the_household_leaves_every_share_untouched(
     """
     maximum = _working_float_max()
     declared = {"f": maximum, "m": maximum / 2, "k": maximum / 4}
-    expected = _normalized(declared)
+    members = ("f", "m", "k")
+    expected = _normalized(declared=declared, member_order=members)
 
-    reordered = _normalized({name: declared[name] for name in [*declared][:]})
-    permuted_names = [[*declared][index] for index in order]
-    permuted = _normalized({name: declared[name] for name in permuted_names})
+    permuted_names = tuple(members[index] for index in order)
+    changed = {name: declared[name] for name in permuted_names}
+    reordered = _normalized(declared=changed, member_order=members)
+    permuted = _normalized(declared=changed, member_order=permuted_names)
 
     assert reordered == expected
     aaae(
-        [permuted[name] for name in declared],
-        [expected[name] for name in declared],
+        [permuted[name] for name in members],
+        [expected[name] for name in members],
         decimal=DECIMAL_PRECISION,
     )
 
@@ -130,7 +136,7 @@ def test_weights_far_below_overflow_are_left_exactly_where_they_were() -> None:
     reproduce the ratio a plain division already gave: two thirds and one third.
     """
     maximum = _working_float_max()
-    weights = _normalized({"f": maximum / 8, "m": maximum / 16})
+    weights = _normalized(declared={"f": maximum / 8, "m": maximum / 16})
 
     aaae(
         [weights["f"], weights["m"]],

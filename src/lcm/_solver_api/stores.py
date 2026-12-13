@@ -2,7 +2,6 @@
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     cast,
@@ -42,9 +41,7 @@ type _ValueEntry = _SolutionValue | _LazyEntry
 if TYPE_CHECKING:
     type _FloatValueBoundary = FloatND
     type _RegimeValuesBoundary = Mapping[RegimeName, FloatND]
-    type _MaterializedValuesBoundary = MappingProxyType[
-        int, MappingProxyType[str, FloatND]
-    ]
+    type _MaterializedValuesBoundary = frozendict[int, frozendict[str, FloatND]]
     type _ValueStoreBoundary = ValueStore
     type _ValueEntriesInput = (
         Mapping[_ValueCoordinate, _ValueEntry]
@@ -79,7 +76,7 @@ def _traverse_public_mapping_items[K, V](
     if not isinstance(mapping, Mapping):
         raise TypeError(f"{label} must be a mapping.")
     try:
-        items = tuple(mapping.items())
+        items = tuple(mapping.items())  # noqa: MOR002 - items are hashed into a store
     except Exception as error:
         raise TypeError(f"{label} cannot be traversed as mapping items.") from error
     for item in items:
@@ -186,10 +183,10 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
     load state never reads a numerical payload.
     """
 
-    _entries: MappingProxyType[_ValueCoordinate, _LazyEntry] = field(repr=False)
-    _regimes_by_step: MappingProxyType[int, tuple[RegimeName, ...]] = field(repr=False)
+    _entries: frozendict[_ValueCoordinate, _LazyEntry] = field(repr=False)
+    _regimes_by_step: frozendict[int, tuple[RegimeName, ...]] = field(repr=False)
 
-    def __init__(self, _entries: _ValueEntriesInput = MappingProxyType({})) -> None:
+    def __init__(self, _entries: _ValueEntriesInput = frozendict({})) -> None:
         # `__post_init__` replaces the supplied mapping with its canonical form.
         object.__setattr__(self, "_entries", _entries)
         self.__post_init__()
@@ -260,11 +257,11 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
                         value=value,
                         array_copier=array_copier,
                     )
-        object.__setattr__(self, "_entries", MappingProxyType(entries))
+        object.__setattr__(self, "_entries", frozendict(entries))
         object.__setattr__(
             self,
             "_regimes_by_step",
-            MappingProxyType(
+            frozendict(
                 {step: tuple(regimes) for step, regimes in regimes_by_step.items()}
             ),
         )
@@ -274,12 +271,12 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
         if step not in self._regimes_by_step:
             raise KeyError(
                 f"No values stored for step {step}; stored steps: "
-                f"{tuple(self._regimes_by_step)!r}."
+                f"{tuple(sorted(self._regimes_by_step))!r}."
             )
         return _ValueStepView(store=self, step=step)
 
     def __iter__(self) -> Iterator[int]:
-        return iter(self._regimes_by_step)
+        return iter(sorted(self._regimes_by_step))
 
     def __len__(self) -> int:
         return len(self._regimes_by_step)
@@ -349,7 +346,7 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
         jax.block_until_ready(
             [
                 entry.value
-                for entry in self._entries.values()
+                for entry in self._entries.values()  # noqa: MOR002 - readiness barrier waits on every buffer
                 if type(entry) is _CanonicalValueEntry
             ]
         )
@@ -389,9 +386,9 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
                 by_kind.setdefault(type(entry), []).append(entry)
         for kind, entries in by_kind.items():
             kind._admit_joint_materialization(entries=tuple(entries))  # noqa: SLF001
-        return MappingProxyType(
+        return frozendict(
             {
-                step: MappingProxyType(
+                step: frozendict(
                     {
                         regime: self._load(
                             step=step,
@@ -420,7 +417,7 @@ class ArtifactStore(Mapping[ArtifactRef, ArtifactPayload]):
     # Callers pass any mapping. ``__post_init__`` is the one admission boundary and
     # stores a read-only copy, so the runtime annotation check does not traverse the
     # key view.
-    _entries: _ArtifactEntriesInput = field(default=MappingProxyType({}), repr=False)
+    _entries: _ArtifactEntriesInput = field(default=frozendict({}), repr=False)
 
     def __post_init__(self) -> None:
         # One item traversal; each raw address is an exact ``ArtifactRef`` and unique
@@ -433,7 +430,7 @@ class ArtifactStore(Mapping[ArtifactRef, ArtifactPayload]):
             if ref in entries:
                 raise ValueError(f"ArtifactStore address {ref!r} appears twice.")
             entries[ref] = payload
-        object.__setattr__(self, "_entries", MappingProxyType(entries))
+        object.__setattr__(self, "_entries", frozendict(entries))
 
     def __getitem__(self, ref: ArtifactRef) -> ArtifactPayload:
         ref = _require_exact_artifact_ref(ref)
@@ -457,7 +454,7 @@ class ArtifactStore(Mapping[ArtifactRef, ArtifactPayload]):
 
     def project(
         self, key: ArtifactKey
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, ArtifactPayload]]:
+    ) -> frozendict[int, frozendict[RegimeName, ArtifactPayload]]:
         """Project one artifact schema to an immutable nested step mapping."""
         key = _require_exact_artifact_key(key)
         projected: dict[int, dict[RegimeName, ArtifactPayload]] = {}
@@ -465,9 +462,9 @@ class ArtifactStore(Mapping[ArtifactRef, ArtifactPayload]):
             _require_exact_artifact_ref(ref)
             if _same_exact_artifact_contract(actual=ref.key, expected=key):
                 projected.setdefault(ref.step, {})[ref.regime] = self[ref]
-        return MappingProxyType(
+        return frozendict(
             {
-                step: MappingProxyType(regime_to_payload)
+                step: frozendict(regime_to_payload)
                 for step, regime_to_payload in sorted(projected.items())
             }
         )

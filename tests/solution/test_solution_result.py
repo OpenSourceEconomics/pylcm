@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import NoReturn, NotRequired, TypedDict, Unpack, cast
 
 import cloudpickle
@@ -110,32 +110,32 @@ class _KernelKwargs(TypedDict):
     regime: backward_induction.Regime
     regime_name: backward_induction.RegimeName
     period: int
-    compiled_cores: MappingProxyType[str, backward_induction.PlannedCore]
+    compiled_cores: frozendict[str, backward_induction.PlannedCore]
     capture_target: backward_induction.PeriodCaptureTarget | None
     state_action_space: backward_induction.StateActionSpace
     flat_params: FlatParams
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: MappingProxyType[backward_induction.RegimeName, FloatND]
-    next_regime_to_continuation: MappingProxyType[
+    next_regime_to_V_arr: frozendict[backward_induction.RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
     logger: backward_induction.logging.Logger
-    next_edge_to_V_arr: MappingProxyType[backward_induction._EdgeKey, FloatND]
-    period_solution: Mapping[backward_induction.RegimeName, FloatND]
+    next_edge_to_V_arr: frozendict[backward_induction._EdgeKey, FloatND]
+    period_solution: dict[backward_induction.RegimeName, FloatND]
     retain_replay: bool
     selected_artifact_keys: frozenset[ArtifactKey]
     period_capture: NotRequired[backward_induction.CaptureContext | None]
-    captured_admission: NotRequired[Mapping[str, Mapping[str, int | None]]]
+    captured_admission: NotRequired[frozendict[str, frozendict[str, int | None]]]
 
 
 class _SimulationKwargs(TypedDict):
     flat_params: FlatParams
     initial_conditions: simulation_module.InitialConditions
-    regimes: MappingProxyType[simulation_module.RegimeName, simulation_module.Regime]
+    regimes: frozendict[simulation_module.RegimeName, simulation_module.Regime]
     regime_names_to_ids: simulation_module.RegimeNamesToIds
     logger: simulation_module.logging.Logger
-    period_to_regime_to_V_arr: MappingProxyType[
-        int, MappingProxyType[simulation_module.RegimeName, FloatND]
+    period_to_regime_to_V_arr: frozendict[
+        int, frozendict[simulation_module.RegimeName, FloatND]
     ]
     ages: simulation_module.TimeAxis
     simulation_output_dtypes: Mapping[str, simulation_module.pd.CategoricalDtype]
@@ -277,8 +277,8 @@ def test_artifact_store_is_immutable_and_projects_one_artifact_type() -> None:
     assert dict(store) == refs
     projected = store.project(policy)
     assert projected == {0: {"alive": "p0"}, 1: {"alive": "p1"}}
-    assert isinstance(projected, MappingProxyType)
-    assert all(isinstance(inner, MappingProxyType) for inner in projected.values())
+    assert isinstance(projected, frozendict)
+    assert all(isinstance(inner, frozendict) for inner in projected.values())
     with pytest.raises(TypeError):
         projected[0]["alive"] = "changed"  # ty: ignore[invalid-assignment]
 
@@ -303,7 +303,7 @@ def test_solution_result_keeps_values_explicit_and_immutable() -> None:
     np.testing.assert_array_equal(result.value(step=0, regime="alive"), [1.0, 2.0])
     assert isinstance(result.values, ValueStore)
     assert isinstance(result.values[0], Mapping)
-    assert isinstance(result.omissions, MappingProxyType)
+    assert isinstance(result.omissions, frozendict)
     with pytest.raises(TypeError):
         result.values[0]["alive"] = jnp.asarray([9.0])  # ty: ignore[invalid-assignment]
 
@@ -392,8 +392,8 @@ def test_flat_param_fingerprint_frames_marker_like_path_components() -> None:
     array = jnp.asarray([1.0], dtype=jnp.float32)
     flat_params = cast(
         "FlatParams",
-        MappingProxyType(
-            {"alive": MappingProxyType({"array": array})},
+        frozendict(
+            {"alive": frozendict({"array": array})},
         ),
     )
 
@@ -741,7 +741,7 @@ def test_model_archive_with_dict_fixed_component_splits_restores_them_read_only(
 
     restored = cloudpickle.loads(cloudpickle.dumps(model))
 
-    assert isinstance(restored._fixed_component_splits, MappingProxyType)
+    assert isinstance(restored._fixed_component_splits, frozendict)
 
 
 def test_retained_finite_nnbegm_result_replay_matches_automatic_solve() -> None:
@@ -967,9 +967,9 @@ def test_solution_result_rejects_constructor_bypassed_nested_value_mapping() -> 
     model, params, initial_conditions = _small_grid_search_inputs()
     solution = model.solve(params=params, log_level="off")
     malformed = replace(solution)
-    bypassed_values = MappingProxyType(
+    bypassed_values = frozendict(
         {
-            period: MappingProxyType(dict(regime_to_value))
+            period: frozendict(regime_to_value)
             for period, regime_to_value in solution.values.items()
         }
     )
@@ -1779,7 +1779,9 @@ def test_value_frame_preserves_state_named_member(
                 states={"member": grid},
                 functions={
                     "utility": (
-                        CollectiveUtility(utilities={"f": utility, "m": utility})
+                        CollectiveUtility(
+                            utilities={"m": utility, "f": utility}, tie_order=("f", "m")
+                        )
                         if collective
                         else utility
                     )
@@ -1885,7 +1887,7 @@ def test_value_frame_keeps_members_beside_an_action_named_member() -> None:
                 actions={"member": DiscreteGrid(Choice)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": utility_f, "m": utility_m}
+                        utilities={"m": utility_m, "f": utility_f}, tie_order=("f", "m")
                     )
                 },
             )
@@ -2006,7 +2008,8 @@ def test_value_frame_categorical_action_does_not_relabel_members(
                         else _choice_from_action
                     ),
                     "utility": CollectiveUtility(
-                        utilities={name: utilities[name] for name in member_names}
+                        utilities={name: utilities[name] for name in member_names},
+                        tie_order=member_names,
                     ),
                 },
             )
@@ -2106,12 +2109,14 @@ def _solve_scalar_and_collective_model() -> SolutionResult:
 
     model = Model(
         regimes={
-            "alone": Regime(functions={"utility": _seven}),
             "couple": Regime(
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _three, "m": _five})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _five, "f": _three}, tie_order=("f", "m")
+                    )
                 }
             ),
+            "alone": Regime(functions={"utility": _seven}),
         },
         ages=AgeGrid(exact_values=(18,)),
         edges={},

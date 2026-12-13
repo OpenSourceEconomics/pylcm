@@ -21,10 +21,9 @@ accumulates more than one target ULP while remaining inside the represented
 domain. The optional stricter rule therefore remains outside this merge repair.
 """
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
@@ -41,13 +40,7 @@ from lcm.typing import (
     ScalarFloat,
     ValueND,
 )
-
-if TYPE_CHECKING:
-    from _lcm.typing import EconFunctionArg
-else:
-    # `_lcm.typing` imports this module through the published policies, so the
-    # alias is not importable here at runtime.
-    type EconFunctionArg = object
+lazy from _lcm.typing import EconFunctionArg
 
 __all__ = [
     "DeclaredOuterInverse",
@@ -97,7 +90,7 @@ class OuterInversion:
 
 def certify_declared_outer_inverse(
     *,
-    func: Callable[..., Mapping[str, FloatND]],
+    func: Callable[..., dict[str, FloatND]],
     arg_names: tuple[ReferenceName, ...],
     abstract_args: Iterable[jax.ShapeDtypeStruct],
     outer_action_name: ActionName,
@@ -180,7 +173,7 @@ class _OuterPostDecisionTarget:
     Its `__name__` is the target's, so the certificate's diagnostics name it.
     """
 
-    func: Callable[..., Mapping[str, FloatND]]
+    func: Callable[..., dict[str, FloatND]]
     """The resolved post-decision DAG, returning a mapping of targets."""
 
     arg_names: tuple[ReferenceName, ...]

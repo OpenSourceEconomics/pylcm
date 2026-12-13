@@ -1244,7 +1244,7 @@ def _staged_regimes(
 def _staged_model(
     *,
     clock: Literal["staged", "hand", "age"],
-    stages: Mapping[str, tuple[RegimeName, ...]] | None = None,
+    stages: tuple[tuple[str, tuple[RegimeName, ...]], ...] | None = None,
     edges: Mapping[RegimeName, Mapping[RegimeName, PeriodSelector] | lcm.Transition]
     | None = None,
     regimes: Mapping[RegimeName, lcm.Regime] | None = None,
@@ -1283,7 +1283,7 @@ def _staged_model(
     )
     return lcm.Model(
         **horizon,
-        stages={"work": ("working",), "spend": ("spending", "final")}
+        stages=(("work", ("working",)), ("spend", ("spending", "final")))
         if stages is None
         else stages,
         regimes=_staged_regimes(clock=clock) if regimes is None else regimes,
@@ -1415,7 +1415,7 @@ def test_stages_of_an_age_model_read_the_age_of_the_period() -> None:
 
 
 class _StagedChange(TypedDict, total=False):
-    stages: Mapping[str, tuple[RegimeName, ...]]
+    stages: tuple[tuple[str, tuple[RegimeName, ...]], ...]
     edges: Mapping[RegimeName, Mapping[RegimeName, PeriodSelector]]
     regimes: Mapping[RegimeName, lcm.Regime]
     shocks: Mapping[str, ShockGroup]
@@ -1496,9 +1496,9 @@ def _out_of_stage_order(case: str) -> _StagedChange:
             ),
         )
     changes: dict[str, _StagedChange] = {  # ty: ignore[invalid-assignment]
-        "missing": {"stages": {"work": ("working",), "spend": ("spending",)}},
+        "missing": {"stages": (("work", ("working",)), ("spend", ("spending",)))},
         "repeated": {
-            "stages": {"work": ("working", "final"), "spend": ("spending", "final")}
+            "stages": (("work", ("working", "final")), ("spend", ("spending", "final")))
         },
         "composition_action": {"regimes": regimes},
         "observes": {
@@ -1536,7 +1536,7 @@ def _out_of_stage_order(case: str) -> _StagedChange:
             },
         },
         "beyond": {
-            "stages": {"work": ("working", "final"), "spend": ("spending",)},
+            "stages": (("work", ("working", "final")), ("spend", ("spending",))),
             "edges": {
                 "working": {
                     "working": lcm.PeriodRange(exclusive_stop=_N_ECONOMIC_PERIODS - 1),
@@ -1681,7 +1681,9 @@ def _carried_shock_model(*, staged: bool) -> lcm.Model:
     e_grid = lcm.LinSpacedGrid(start=-1.0, stop=1.0, n_points=3)
     return lcm.Model(
         n_periods=2,
-        stages={"decide": ("source",), "land": ("dest", "final")} if staged else None,
+        stages=(("decide", ("source",)), ("land", ("dest", "final")))
+        if staged
+        else None,
         regimes={
             "source": lcm.Regime(
                 functions={"utility": _carried_source_utility},
@@ -1845,7 +1847,7 @@ def _pass_through_shock_model(
     """
     return lcm.Model(
         n_periods=2,
-        stages={"decide": ("source", "through"), "land": ("dest", "final")},
+        stages=(("decide", ("source", "through")), ("land", ("dest", "final"))),
         regimes={
             "source": lcm.Regime(
                 functions={"utility": _carried_source_utility},
@@ -2008,7 +2010,7 @@ def _consent_shock_model(*, single_f_reads: bool) -> lcm.Model:
     """
     return lcm.Model(
         n_periods=2,
-        stages={"meet": ("single_m", "single_f"), "live": ("couple",)},
+        stages=(("meet", ("single_m", "single_f")), ("live", ("couple",))),
         regimes={
             "single_m": lcm.Regime(
                 functions={"utility": _single_m_utility},
@@ -2037,7 +2039,8 @@ def _consent_shock_model(*, single_f_reads: bool) -> lcm.Model:
             "couple": lcm.Regime(
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"f": _couple_f_utility, "m": _couple_m_utility}
+                        utilities={"m": _couple_m_utility, "f": _couple_f_utility},
+                        tie_order=("f", "m"),
                     )
                 }
             ),
@@ -2141,11 +2144,11 @@ def test_a_gated_edge_that_skips_a_stage_asks_for_the_pass_through() -> None:
     ):
         lcm.Model(
             n_periods=1,
-            stages={
-                "search": ("search",),
-                "train": ("trainee",),
-                "consume": ("employed", "unemployed"),
-            },
+            stages=(
+                ("search", ("search",)),
+                ("train", ("trainee",)),
+                ("consume", ("employed", "unemployed")),
+            ),
             regimes={
                 "search": lcm.Regime(
                     actions={"effort": lcm.DiscreteGrid(values=jnp.asarray([0, 1]))},
@@ -2259,6 +2262,7 @@ def _player_regime(
                         for player in players
                     }
                 ),
+                tie_order=players,
             )
         },
     )
@@ -2331,7 +2335,7 @@ def _game(
     both_move = lcm.Periods(values=tuple(p for p in range(last) if p not in b_rests))
     return lcm.Model(
         n_periods=_GAME_PERIODS,
-        stages={"a": ("a_moves",), "b": ("b_moves", "b_last")},
+        stages=(("a", ("a_moves",)), ("b", ("b_moves", "b_last"))),
         regimes={
             "a_moves": _player_regime(
                 mover="a", next_pot=_pot_after_take, mover_weight=mover_weight
@@ -2440,7 +2444,8 @@ def _marriage() -> lcm.Model:
             state_transitions={"wealth": _wealth_kept},
             functions={
                 "utility": lcm.CollectiveUtility(
-                    utilities={"f": _match_quality, "m": _match_quality}
+                    utilities={"m": _match_quality, "f": _match_quality},
+                    tie_order=("f", "m"),
                 )
             },
             composition_action=lcm.CompositionAction(
@@ -2461,9 +2466,10 @@ def _marriage() -> lcm.Model:
                 "consumption": _shared_consumption,
                 "utility": lcm.CollectiveUtility(
                     utilities={
-                        "f": _half_of_consumption_utility,
                         "m": _half_of_consumption_utility,
-                    }
+                        "f": _half_of_consumption_utility,
+                    },
+                    tie_order=("f", "m"),
                 ),
             },
         ),
@@ -2471,7 +2477,8 @@ def _marriage() -> lcm.Model:
             states={"wealth": couple_wealth},
             functions={
                 "utility": lcm.CollectiveUtility(
-                    utilities={"f": _final_couple_utility, "m": _final_couple_utility}
+                    utilities={"m": _final_couple_utility, "f": _final_couple_utility},
+                    tie_order=("f", "m"),
                 )
             },
         ),
@@ -2493,10 +2500,10 @@ def _marriage() -> lcm.Model:
     at_end = lcm.Periods(values=(last - 1,))
     return lcm.Model(
         n_periods=_N_ECONOMIC_PERIODS,
-        stages={
-            "part": ("couple_sep", "couple_final", "single_final"),
-            "spend": ("couple", "single"),
-        },
+        stages=(
+            ("part", ("couple_sep", "couple_final", "single_final")),
+            ("spend", ("couple", "single")),
+        ),
         regimes=regimes,
         regime_id_class=MarriageId,
         initial_nodes=lcm.InitialNodes(by_period={0: ("couple_sep", "single")}),
@@ -2533,7 +2540,7 @@ def _saver_grid_by_age(age: float) -> lcm.LinSpacedGrid:
 
 def _saver(
     *,
-    stages: Mapping[str, tuple[RegimeName, ...]] | None,
+    stages: tuple[tuple[str, tuple[RegimeName, ...]], ...] | None,
     grid_by_period: bool = False,
     discount_factor: float | None = 0.9,
     by_age: bool = False,
@@ -2599,10 +2606,10 @@ def _saver(
     )
 
 
-_SAVER_SITS_OUT_FIRST = {
-    "wait": ("idle", "rest"),
-    "spend": ("single", "single_final"),
-}
+_SAVER_SITS_OUT_FIRST = (
+    ("wait", ("idle", "rest")),
+    ("spend", ("single", "single_final")),
+)
 
 
 def _hand_saver_values(*, landing: int) -> dict[int, np.ndarray]:
@@ -2648,11 +2655,7 @@ def test_a_crossing_edge_reads_the_grid_of_the_period_it_lands_in(
     period. The same recursion reading on the grid of the source's period is far
     from the model's values.
     """
-    stages = (
-        dict(reversed(_SAVER_SITS_OUT_FIRST.items()))
-        if by_age
-        else _SAVER_SITS_OUT_FIRST
-    )
+    stages = tuple(reversed(_SAVER_SITS_OUT_FIRST)) if by_age else _SAVER_SITS_OUT_FIRST
     values = (
         _saver(stages=stages, grid_by_period=True, by_age=by_age)
         .solve(params={}, log_level="off")
@@ -2682,11 +2685,11 @@ def test_a_landing_in_the_same_period_is_not_discounted(
     """
     staged = _staged_model(
         clock="staged",
-        stages={
-            "work": ("working",),
-            "rest": ("idle",),
-            "spend": ("spending", "final"),
-        },
+        stages=(
+            ("work", ("working",)),
+            ("rest", ("idle",)),
+            ("spend", ("spending", "final")),
+        ),
         regimes={
             **_staged_regimes(clock="staged"),
             "idle": lcm.Regime(functions={"utility": _waiting}),
@@ -2722,11 +2725,11 @@ def test_a_crossing_edge_discounts_once_whatever_it_skips(
     period. Without a fixed discount factor, the factor is a parameter of the
     declared regime that discounts.
     """
-    stages = {
-        "spend": ("single", "single_final"),
-        "wait": ("idle",),
-        "rest": ("rest",),
-    }
+    stages = (
+        ("spend", ("single", "single_final")),
+        ("wait", ("idle",)),
+        ("rest", ("rest",)),
+    )
     params: UserParams = (
         {"single": {"koopmans_aggregator": {"discount_factor": 0.5}}}
         if discount_factor is None
@@ -2844,7 +2847,7 @@ def test_a_source_applies_its_certainty_equivalent_once_to_a_later_stage(
     always = lcm.PeriodRange()
     model = lcm.Model(
         n_periods=1,
-        stages={"draw": ("source",), "wait": ("idle",), "land": ("high", "low")},
+        stages=(("draw", ("source",)), ("wait", ("idle",)), ("land", ("high", "low"))),
         regimes={
             "source": lcm.Regime(
                 functions={"utility": _one},
@@ -2977,7 +2980,7 @@ def _plan_model(
     last = _N_ECONOMIC_PERIODS - 1
     return lcm.Model(
         n_periods=_N_ECONOMIC_PERIODS,
-        stages={"pick": ("choosing",), "spend": ("spending", "final")},
+        stages=(("pick", ("choosing",)), ("spend", ("spending", "final"))),
         regimes={
             "choosing": lcm.Regime(
                 states={"wealth": wealth},
@@ -3208,7 +3211,7 @@ def _passing_through(
     """A consumption choice whose edge passes through a regime without utility."""
     return lcm.Model(
         n_periods=_N_ECONOMIC_PERIODS,
-        stages={"act": ("acting", "final"), "hand": ("passing",)},
+        stages=(("act", ("acting", "final")), ("hand", ("passing",))),
         regimes={
             "acting": _acting(utility=acting_utility),
             "passing": lcm.Regime(
@@ -3347,11 +3350,11 @@ def _relaying(*, zero_utility: bool = False) -> lcm.Model:
     """
     return lcm.Model(
         n_periods=_N_ECONOMIC_PERIODS,
-        stages={
-            "open": ("idle", "acting"),
-            "hand": ("passing", "final"),
-            "close": ("closing",),
-        },
+        stages=(
+            ("open", ("idle", "acting")),
+            ("hand", ("passing", "final")),
+            ("close", ("closing",)),
+        ),
         regimes={
             "idle": _keeping(zero_utility=zero_utility),
             "acting": _acting(),
@@ -3407,7 +3410,11 @@ def test_a_utility_is_checked_against_the_crossings_of_its_own_period_only() -> 
     """
     model = lcm.Model(
         n_periods=_N_ECONOMIC_PERIODS,
-        stages={"open": ("first", "final"), "hand": ("relay",), "close": ("last",)},
+        stages=(
+            ("open", ("first", "final")),
+            ("hand", ("relay",)),
+            ("close", ("last",)),
+        ),
         regimes={
             "first": _acting(),
             "relay": _keeping(),
@@ -3494,7 +3501,7 @@ def _entered_through(
     grid = lcm.LinSpacedGrid(start=1.0, stop=5.0, n_points=5)
     return lcm.Model(
         n_periods=2,
-        stages={"early": ("named",), "late": ("deciding", "through")},
+        stages=(("early", ("named",)), ("late", ("deciding", "through"))),
         regimes={
             "named": lcm.Regime(
                 states={"wealth": grid}, functions={"utility": _named_utility}
@@ -3636,7 +3643,7 @@ def _composition_loop(*, entered_from_u: RegimeName | None) -> lcm.Model:
     }
     return lcm.Model(
         n_periods=2,
-        stages={"early": ("named",), "late": ("u", "a", "b")},
+        stages=(("early", ("named",)), ("late", ("u", "a", "b"))),
         regimes={
             "named": lcm.Regime(
                 states={"wealth": grid}, functions={"utility": _named_utility}
@@ -3814,14 +3821,14 @@ def _paid(*, share: FloatND) -> FloatND:
 def _settling_couple() -> lcm.Model:
     """A couple that may separate at a transfer in the first stage of a period."""
     household = lcm.CollectiveUtility(
-        utilities={"a": _couple_utility, "b": _couple_utility}
+        utilities={"b": _couple_utility, "a": _couple_utility}, tie_order=("a", "b")
     )
     return lcm.Model(
         n_periods=2,
-        stages={
-            "together": ("couple", "single_a", "single_b"),
-            "after": ("later", "end"),
-        },
+        stages=(
+            ("together", ("couple", "single_a", "single_b")),
+            ("after", ("later", "end")),
+        ),
         regimes={
             "couple": lcm.Regime(
                 functions={"utility": household},
@@ -3833,6 +3840,7 @@ def _settling_couple() -> lcm.Model:
                                 start=0.0, stop=1.0, n_points=5
                             ),
                             default=_half_reading_period,
+                            increasing_favours="a",
                         )
                     ),
                     destinations={
@@ -3925,6 +3933,7 @@ def _landing_settlement() -> lcm.MutualConsent:
             name="share",
             candidates=lcm.LinSpacedGrid(start=0.0, stop=1.0, n_points=5),
             default=_half,
+            increasing_favours="a",
         )
     )
 
@@ -3935,14 +3944,16 @@ def _half() -> FloatND:
 
 type LandingRule = lcm.PCOnActions | lcm.PCOnWeight | lcm.MutualConsent
 
-_LANDING_TOPOLOGIES: dict[str, dict[str, tuple[RegimeName, ...]] | None] = {
-    "adjacent": {"decide": ("couple", "idle"), "land": ("single_a", "single_b")},
-    "skipped": {
-        "decide": ("couple",),
-        "wait": ("idle",),
-        "land": ("single_a", "single_b"),
-    },
-    "split": {"decide": ("couple", "idle", "single_a"), "land": ("single_b",)},
+_LANDING_TOPOLOGIES: dict[
+    str, tuple[tuple[str, tuple[RegimeName, ...]], ...] | None
+] = {
+    "adjacent": (("decide", ("couple", "idle")), ("land", ("single_a", "single_b"))),
+    "skipped": (
+        ("decide", ("couple",)),
+        ("wait", ("idle",)),
+        ("land", ("single_a", "single_b")),
+    ),
+    "split": (("decide", ("couple", "idle", "single_a")), ("land", ("single_b",))),
     "unstaged": None,
 }
 
@@ -3994,7 +4005,8 @@ def _landing_couple(
                 "utility": lcm.CollectiveUtility(
                     utilities=dict(reversed(utilities.items()))
                     if permuted
-                    else utilities
+                    else utilities,
+                    tie_order=("b", "a") if permuted else ("a", "b"),
                 )
             },
             constraints=stay,
@@ -4143,7 +4155,7 @@ def test_later_stage_destination_requires_feasibility_at_each_possible_shock(
     "rule",
     [
         lcm.PCOnActions(tie="leave"),
-        lcm.PCOnWeight(state="mu", tie="leave"),
+        lcm.PCOnWeight(state="mu", tie="leave", increasing_favours="a"),
         _landing_settlement(),
     ],
     ids=_rule_id,
@@ -4343,13 +4355,14 @@ def test_a_later_stage_destination_solved_on_an_endogenous_grid_is_refused() -> 
     ):
         lcm.Model(
             n_periods=2,
-            stages={"decide": ("couple",), "spend": ("single", "final")},
+            stages=(("decide", ("couple",)), ("spend", ("single", "final"))),
             regimes={
                 "couple": lcm.Regime(
                     states={"wealth": wealth},
                     functions={
                         "utility": lcm.CollectiveUtility(
-                            utilities={"a": _landed_wealth, "b": _landed_wealth}
+                            utilities={"b": _landed_wealth, "a": _landed_wealth},
+                            tie_order=("a", "b"),
                         )
                     },
                     composition_action=lcm.CompositionAction(
@@ -4471,7 +4484,7 @@ def _period_reader(kind: str) -> tuple[lcm.Model, UserParams, RegimeName, set[in
         regimes["idle"] = regimes["working"]
         model = _staged_model(
             clock="staged",
-            stages={"work": ("working", "idle"), "spend": ("spending", "final")},
+            stages=(("work", ("working", "idle")), ("spend", ("spending", "final"))),
             regimes=regimes,
             regime_id_class=IdleId,
             edges={
@@ -4776,7 +4789,10 @@ def _skip_model(
     stages[f"stage_{source_stage}"].append("choose")
     stages[f"stage_{target_stage}"].append("end")
     for name in ("wait_a", "wait_b"):
-        empty = next((s for s, names in stages.items() if not names), "stage_0")
+        empty = next(
+            (f"stage_{i}" for i in range(n_stages) if not stages[f"stage_{i}"]),
+            "stage_0",
+        )
         stages[empty].append(name)
     bits = {"a": lcm.DiscreteGrid(Labor), "b": lcm.DiscreteGrid(Labor)}
     origin = 60 + source_period if by_age else source_period
@@ -4788,7 +4804,9 @@ def _skip_model(
     starts = {origin: ("choose", "wait_a", "wait_b")}
     return lcm.Model(
         **horizon,
-        stages={stage: tuple(names) for stage, names in stages.items()},
+        stages=tuple(
+            (f"stage_{i}", tuple(stages[f"stage_{i}"])) for i in range(n_stages)
+        ),
         regimes={
             "choose": lcm.Regime(
                 states=bits,
@@ -5030,11 +5048,16 @@ def test_a_time_only_availability_is_proved_at_the_period_of_its_step(
     stages: dict[str, list[RegimeName]] = {f"stage_{j}": [] for j in range(n_stages)}
     stages[f"stage_{source_stage}"].extend(("source", "destination"))
     for name in ("idle_a", "idle_b"):
-        empty = next((s for s, names in stages.items() if not names), "stage_0")
+        empty = next(
+            (f"stage_{i}" for i in range(n_stages) if not stages[f"stage_{i}"]),
+            "stage_0",
+        )
         stages[empty].append(name)
     model = lcm.Model(
         ages=lcm.AgeGrid(start=60, inclusive_stop=60 + period, step="Y"),
-        stages={stage: tuple(names) for stage, names in stages.items()},
+        stages=tuple(
+            (f"stage_{i}", tuple(stages[f"stage_{i}"])) for i in range(n_stages)
+        ),
         regimes={
             "source": lcm.Regime(
                 functions={"utility": _waiting},
@@ -5107,7 +5130,7 @@ def _stay_or_cross_model(*, koopmans_aggregator: lcm.LinearAggregator) -> lcm.Mo
     bits = {"a": lcm.DiscreteGrid(Labor), "b": lcm.DiscreteGrid(Labor)}
     return lcm.Model(
         ages=lcm.AgeGrid(start=60, inclusive_stop=61, step="Y"),
-        stages={"stage_0": ("choose",), "stage_1": ("end",)},
+        stages=(("stage_0", ("choose",)), ("stage_1", ("end",))),
         regimes={
             "choose": lcm.Regime(
                 states=bits,
@@ -5165,16 +5188,16 @@ class OnwardChoice:
 
 _ONWARD_INSIDE_A = 5.25
 
-_ONWARD_TOPOLOGIES: dict[str, dict[str, tuple[RegimeName, ...]]] = {
-    "three_stages": {
-        "decide": ("couple", "idle"),
-        "land": ("single_a", "single_b"),
-        "late": ("alone",),
-    },
-    "same_stage": {
-        "decide": ("couple", "idle"),
-        "land": ("single_a", "single_b", "alone"),
-    },
+_ONWARD_TOPOLOGIES: dict[str, tuple[tuple[str, tuple[RegimeName, ...]], ...]] = {
+    "three_stages": (
+        ("decide", ("couple", "idle")),
+        ("land", ("single_a", "single_b")),
+        ("late", ("alone",)),
+    ),
+    "same_stage": (
+        ("decide", ("couple", "idle")),
+        ("land", ("single_a", "single_b", "alone")),
+    ),
 }
 
 
@@ -5266,7 +5289,8 @@ def _onward_couple(*, topology: str, by_hand: bool) -> lcm.Model:
                 states={"wealth": _couple_wealth_grid()},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"a": _onward_inside_a, "b": _seven}
+                        utilities={"b": _seven, "a": _onward_inside_a},
+                        tie_order=("a", "b"),
                     )
                 },
                 constraints={"allowed": _onward_couple_may_stay},
@@ -5407,3 +5431,12 @@ def test_a_member_goes_on_through_its_destinations_composition_action(
         n_ulp=_SKIP_ULP,
         operand_magnitude=8.0,
     )
+
+
+def test_stage_labels_are_unique() -> None:
+    """A repeated stage name would make the public step lookup ambiguous."""
+    with pytest.raises(ModelInitializationError, match="Duplicate stage"):
+        _staged_model(
+            clock="staged",
+            stages=(("work", ("working",)), ("work", ("spending", "final"))),
+        )

@@ -5,7 +5,6 @@ import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial, partialmethod
-from types import MappingProxyType
 from typing import Unpack, cast
 
 import jax
@@ -87,12 +86,12 @@ class _ResolvedCopies:
 @dataclass(frozen=True, kw_only=True)
 class _ModelUploadInventory[Operand: _OperandValue]:
     expected: DeviceBufferFootprint
-    original: Callable[..., MappingProxyType[ReferenceName, Operand]]
+    original: Callable[..., frozendict[ReferenceName, Operand]]
     calls: list[bool]
 
     def __call__(
         self, **arguments: Unpack[OperandPlacement[Operand]]
-    ) -> MappingProxyType[ReferenceName, Operand]:
+    ) -> frozendict[ReferenceName, Operand]:
         live = arguments["live_footprint"]
         assert isinstance(live, DeviceBufferFootprint)
         missing = resident_bytes_by_device(
@@ -332,7 +331,7 @@ def test_profiled_padding_refuses_before_dispatch_and_rechecks_retained_outputs(
     """The real padding profile is reused, while each call admits current owners."""
     source = jax.device_put(np.array([1.0, 2.0, -0.0], dtype=np.float32))
     owner = _owner(budget=2**20, arrays=(source,))
-    initial = MappingProxyType({"wealth": source})
+    initial = frozendict({"wealth": source})
     padded, count = owner.pad(initial_conditions=initial, multiple=4)
     assert count == 3
     np.testing.assert_array_equal(
@@ -374,9 +373,9 @@ def test_parameter_memo_and_wrapper_occurrences_keep_their_original_contract() -
     second_wrapper = UserSequenceLeaf([value])
     flat = cast(
         "FlatParams",
-        MappingProxyType(
+        frozendict(
             {
-                "alive": MappingProxyType(
+                "alive": frozendict(
                     {
                         "utility__first": value,
                         "utility__shared": value,
@@ -404,7 +403,7 @@ def test_parameter_memo_and_wrapper_occurrences_keep_their_original_contract() -
 def test_no_padding_and_aligned_boolean_inputs_keep_identity() -> None:
     """No-op contracts do not allocate a replacement mapping or Boolean leaf."""
     source = jax.device_put(np.array([True, False, True]))
-    initial = MappingProxyType({"regime_id": jnp.array([0, 0, 0], dtype=jnp.int32)})
+    initial = frozendict({"regime_id": jnp.array([0, 0, 0], dtype=jnp.int32)})
     owner = _owner(budget=2**20, arrays=(source,))
     result = owner(value=source, dtype=np.dtype(np.bool_), name="flag")
     assert result is source
@@ -426,7 +425,7 @@ def test_original_dtype_refusals_happen_before_the_writer_runs() -> None:
         )
     invalid = cast(
         "FlatParams",
-        MappingProxyType({"alive": MappingProxyType({"utility__bad": np.array([1j])})}),
+        frozendict({"alive": frozendict({"utility__bad": np.array([1j])})}),
     )
     with pytest.raises(InvalidParamsError, match="alive__utility__bad"):
         cast_params_to_canonical_dtypes(invalid, array_writer=writer)
@@ -445,7 +444,7 @@ def test_profile_cache_does_not_prolong_closed_entry_owners() -> None:
     """Ready padding outputs are call-owned, and compiled profiles retain no arrays."""
     source = jax.device_put(np.array([1, 2, 3], dtype=np.int32))
     owner = _owner(budget=2**20, arrays=(source,))
-    initial = MappingProxyType({"state": source})
+    initial = frozendict({"state": source})
     padded, _ = owner.pad(initial_conditions=initial, multiple=4)
     operations = owner.operations
     references = (weakref.ref(source), weakref.ref(padded["state"]), weakref.ref(owner))

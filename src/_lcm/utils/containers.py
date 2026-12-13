@@ -1,19 +1,21 @@
 """Container helpers the engine uses to keep its own data immutable.
 
 `ensure_containers_are_immutable` converts nested mappings and sequences into
-their frozen forms. The remaining helpers —
-`find_duplicates`, `invert_regime_ids`, `first_non_none` — are the small
-lookups several build stages share.
+their frozen forms. `values_in_order` and `key_by_names` move between a
+mapping and positions, taking the order from an explicit tuple of names: a
+mapping carries names and no order, and JAX returns one sorted by key. The
+remaining helpers — `find_duplicates`, `invert_regime_ids`, `first_non_none` —
+are the small lookups several build stages share.
 """
 
 from collections import Counter
-from collections.abc import Iterable, Mapping
-from itertools import chain
-from types import MappingProxyType
-from typing import TypeVar, cast, overload
+from collections.abc import Callable, Hashable, Iterable, Mapping
+from typing import Protocol, TypeVar, cast, overload, runtime_checkable
 
 from _lcm.params.mapping_leaf import LeafEntry
+from _lcm.typing import FrozenJSONValue, JaxDict, JSONValue
 from lcm.params import UserMappingLeaf, UserSequenceLeaf
+from lcm.phased import Phased
 from lcm.typing import ScalarInt
 
 T = TypeVar("T")
@@ -23,40 +25,134 @@ T = TypeVar("T")
 type _ContainerValue = object  # noqa: PAN001 - callers nest any leaf, and the conversion changes the container type at every level
 
 
+@runtime_checkable
+class _Items[K, V](Protocol):
+    """The input boundary needs only the supplied key-value pairs."""
+
+    def items(self) -> Iterable[tuple[K, V]]: ...
+
+
 def ensure_containers_are_immutable[K, V](
-    value: Mapping[K, V],
-) -> MappingProxyType[K, V]:
+    value: _Items[K, V],
+) -> frozendict[K, V]:
     """Recursively convert mutable containers to immutable equivalents.
 
     Conversions:
-        - dict/Mapping -> MappingProxyType
+        - dict/Mapping -> frozendict
         - list -> tuple
         - set -> frozenset
 
     This utility ensures deep immutability of nested data structures. Values that
-    are already immutable (MappingProxyType, tuple, frozenset) are returned as-is.
+    are already immutable throughout are returned as-is.
 
     Args:
         value: Any Mapping to convert.
 
     Returns:
-        A MappingProxyType containing the mapping's items, with all nested containers
+        A frozendict containing the mapping's items, with all nested containers
         converted to their immutable equivalents.
 
     """
-    return cast("MappingProxyType[K, V]", _make_immutable(value))
+    if isinstance(value, frozendict):
+        return cast("frozendict[K, V]", _make_immutable(value))
+    return frozendict((k, cast("V", _make_immutable(v))) for k, v in value.items())
+
+
+def freeze_json(value: _Items[str, JSONValue]) -> frozendict[str, FrozenJSONValue]:
+    """Snapshot a decoded JSON object, including nested arrays and objects."""
+    return frozendict((key, _freeze_json_value(child)) for key, child in value.items())
+
+
+def _freeze_json_value(value: JSONValue) -> FrozenJSONValue:
+    if value is None or isinstance(value, str | int | float):
+        return value
+    if isinstance(value, _Items):
+        return freeze_json(value)
+    return tuple(_freeze_json_value(child) for child in value)
+
+
+def by_position[Item](
+    *,
+    items: Iterable[Item],
+    position: Callable[[Item], int | ScalarInt | tuple[int, ...]],
+) -> list[Item]:
+    """Collect items by a unique position such as a regime ID.
+
+    Ties would make a stable sort depend on the input traversal.
+
+    Raises:
+        ValueError: Two items were assigned the same position.
+    """
+    indexed: dict[tuple[int, ...], Item] = {}
+    for item in items:
+        rank = position(item)
+        index = rank if isinstance(rank, tuple) else (int(rank),)
+        if index in indexed:
+            msg = f"Position {index} is assigned more than once."
+            raise ValueError(msg)
+        indexed[index] = item
+    return [indexed[index] for index in sorted(indexed)]
+
+
+def unique_in_order[Item: Hashable](items: Iterable[Item]) -> tuple[Item, ...]:
+    """Keep the first occurrence of each item in a declared sequence."""
+    seen: set[Item] = set()
+    result: list[Item] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return tuple(result)
+
+
+def values_in_order[K, V](
+    *, mapping: JaxDict[K, V], names: tuple[K, ...]
+) -> tuple[V, ...]:
+    """Return the values of `mapping` in the order of `names`.
+
+    Args:
+        mapping: Mapping whose values are wanted.
+        names: Tuple of names that fixes the positions; exactly the keys of
+            `mapping`, each once.
+
+    Returns:
+        Tuple of the values, one per name.
+
+    Raises:
+        KeyError: If a name is not a key of `mapping`.
+        ValueError: If `mapping` has a key outside `names` or a name repeats.
+
+    """
+    values = tuple(mapping[name] for name in names)
+    if len(mapping) != len(names) or len(set(names)) != len(names):
+        raise ValueError(
+            f"names {names} must be exactly the mapping's keys {frozenset(mapping)}, "
+            "each once"
+        )
+    return values
+
+
+def key_by_names[K, V](
+    *, names: tuple[K, ...], values: Iterable[V]
+) -> frozendict[K, V]:
+    """Key positional `values` by the name at the same position of `names`.
+
+    Raises:
+        ValueError: If `values` and `names` differ in length.
+
+    """
+    return frozendict(zip(names, values, strict=True))
 
 
 def find_duplicates(*containers: Iterable[T]) -> set[T]:
     """Return elements that appear more than once across all containers."""
-    combined = chain.from_iterable(containers)
-    counts = Counter(combined)
+    counts = Counter(*container for container in containers)
     return {v for v, count in counts.items() if count > 1}
 
 
 def invert_regime_ids[K](
-    mapping: Mapping[K, ScalarInt],
-) -> MappingProxyType[int, K]:
+    mapping: frozendict[K, ScalarInt],
+) -> frozendict[int, K]:
     """Return the inverse of a regime-name → id mapping, with Python-`int` keys.
 
     `@categorical` assigns `jnp.int32` scalars to class attributes, so
@@ -66,7 +162,7 @@ def invert_regime_ids[K](
     (`id → name`) is usable wherever JAX promotion isn't already
     happening.
     """
-    return MappingProxyType({int(v): k for k, v in mapping.items()})
+    return frozendict({int(v): k for k, v in mapping.items()})
 
 
 def first_non_none(*args: T | None) -> T:
@@ -96,16 +192,34 @@ def _make_immutable(value: _ContainerValue) -> _ContainerValue:
     """Recursively convert a value to its immutable equivalent.
 
     A frozen params leaf entry is again a leaf entry: mappings become
-    `MappingProxyType`, lists become tuples, and leaves are returned as they are.
+    `frozendict`, lists become tuples, and leaves are returned as they are.
     """
     if isinstance(value, (UserMappingLeaf, UserSequenceLeaf)):
         return value  # already immutable by construction
-    if isinstance(value, (MappingProxyType, tuple, frozenset)):
-        return value
+    if isinstance(value, Phased):
+        solve = _make_immutable(value.solve)
+        simulate = (
+            solve if value.simulate is value.solve else _make_immutable(value.simulate)
+        )
+        return (
+            value
+            if solve is value.solve and simulate is value.simulate
+            else Phased(solve=solve, simulate=simulate)
+        )
     if isinstance(value, Mapping):
-        return MappingProxyType({k: _make_immutable(v) for k, v in value.items()})
+        children = {key: _make_immutable(child) for key, child in value.items()}
+        unchanged = isinstance(value, frozendict) and all(
+            child is value[key] for key, child in children.items()
+        )
+        return value if unchanged else frozendict(children)
+    if type(value) is tuple or isinstance(value, list):
+        items = tuple(_make_immutable(child) for child in value)
+        return (
+            value
+            if type(value) is tuple
+            and all(child is value[i] for i, child in enumerate(items))
+            else items
+        )
     if isinstance(value, set):
         return frozenset(_make_immutable(v) for v in value)
-    if isinstance(value, list):
-        return tuple(_make_immutable(v) for v in value)
     return value

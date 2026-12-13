@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import FrozenInstanceError, dataclass
-from types import MappingProxyType
 from typing import TypedDict, cast
 
 import jax
@@ -428,8 +427,8 @@ def test_plan_rebuilds_nested_mappings_and_tuples_without_mutation() -> None:
     stored = _stored_value()
     destination = jax.sharding.make_single_device_sharding(jax.devices()[0])
     working = (stored,)
-    inner = MappingProxyType({"unused": jnp.zeros(()), "working": working})
-    arguments = MappingProxyType(
+    inner = frozendict({"unused": jnp.zeros(()), "working": working})
+    arguments = frozendict(
         {
             "before": jnp.zeros(()),
             ValueInputChannel.NEXT_REGIME_VALUE.value: inner,
@@ -446,11 +445,14 @@ def test_plan_rebuilds_nested_mappings_and_tuples_without_mutation() -> None:
 
     result = apply_value_transfer_plan(arguments=arguments, plan=(transfer,))
 
-    assert isinstance(result, MappingProxyType)
-    assert tuple(result) == tuple(arguments)
+    assert isinstance(result, frozendict)
+    assert result.keys() == arguments.keys()
+    assert result["before"] is arguments["before"]
+    assert result["after"] == arguments["after"]
     rebuilt_inner = result[ValueInputChannel.NEXT_REGIME_VALUE.value]
-    assert isinstance(rebuilt_inner, MappingProxyType)
-    assert tuple(rebuilt_inner) == tuple(inner)
+    assert isinstance(rebuilt_inner, frozendict)
+    assert rebuilt_inner.keys() == inner.keys()
+    assert rebuilt_inner["unused"] is inner["unused"]
     assert rebuilt_inner is not inner
     rebuilt_working = rebuilt_inner["working"]
     assert isinstance(rebuilt_working, tuple)
@@ -488,12 +490,8 @@ def _dataclass_plan_result[Breakpoints, Policy](
         stored_template=stored,
         source_sharding=jax.sharding.make_single_device_sharding(jax.devices()[0]),
     )
-    arguments = MappingProxyType(
-        {
-            ValueInputChannel.NEXT_REGIME_VALUE.value: MappingProxyType(
-                {"working": payload}
-            )
-        }
+    arguments = frozendict(
+        {ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"working": payload})}
     )
     result = cast(
         "Mapping[str, Mapping[str, _CarryPayload[Breakpoints, Policy]]]",
@@ -580,12 +578,14 @@ def test_plan_rejects_missing_channel_or_mapping_path() -> None:
     transfer = _resolve_aligned(value=stored)
 
     with pytest.raises(KeyError, match="input argument"):
-        apply_value_transfer_plan(arguments={}, plan=(transfer,))
+        apply_value_transfer_plan(arguments=frozendict({}), plan=(transfer,))
     with pytest.raises(KeyError, match="mapping path"):
         apply_value_transfer_plan(
-            arguments={
-                ValueInputChannel.NEXT_REGIME_VALUE.value: {"retired": stored},
-            },
+            arguments=frozendict(
+                {
+                    ValueInputChannel.NEXT_REGIME_VALUE.value: {"retired": stored},
+                }
+            ),
             plan=(transfer,),
         )
 

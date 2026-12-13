@@ -432,13 +432,14 @@ def generated(seed: int) -> Problem:
 
     rng = random.Random(seed)
     periods = rng.randint(3, 6)
+    state_names = ("s0", "s1")
     states: dict[str, Domain] = {
-        f"s{k}": {"values": list(range(rng.randint(2, 3)))} for k in range(2)
+        name: {"values": list(range(rng.randint(2, 3)))} for name in state_names
     }
     active = []
     largest_atom = 1
     for age in range(periods):
-        axes = [name for name in states if rng.randrange(3) == 0]
+        axes = [name for name in state_names if rng.randrange(3) == 0]
         active.append(" + ".join(f"{age + 1} * {name}" for name in axes) or "0")
         size = 1
         for name in axes:

@@ -107,6 +107,7 @@ from lcm_examples.mahler_yum_2024 import (
     work_disutility,
     working_net_income,
 )
+lazy from lcm_examples.mahler_yum_2024 import MAHLER_YUM_MODEL
 
 N_HABIT_GRID = 17
 N_EFFORT_GRID = 17
@@ -467,8 +468,6 @@ def create_mahler_yum_model(
     compiler reports the workspace a budget would admit.
     """
     if implementation == "brute":
-        from lcm_examples.mahler_yum_2024 import MAHLER_YUM_MODEL  # noqa: PLC0415
-
         return MAHLER_YUM_MODEL
     if implementation != "paper":
         msg = (

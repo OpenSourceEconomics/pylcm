@@ -839,9 +839,10 @@ may change the Pareto weight or enter a separation destination, which an unroute
 action values `"Q"`, their feasibility `"F"`, the flow utility `"U"` and the
 certainty-equivalent continuation `"CE"`. Each kept one fills the field of that name
 over the (possibly restricted) action grid, with one leading row per state and one axis
-per action in the order of `actions`; the others stay `None`, as all four do by default.
-All come from the one kernel evaluation the decision maximizes over, and keeping them
-leaves `actions` and `value` unchanged. `Q`, `U` and `CE` end in the member axis.
+per action in `PolicyLookup.action_names` order. This tuple also gives the axis order
+when taste shocks leave `actions` unset. Unrequested intermediates stay `None`. All come
+from the one kernel evaluation the decision maximizes over, and keeping them leaves
+`actions` and `value` unchanged. `Q`, `U` and `CE` end in the member axis.
 
 `Q`, `U` and `CE` are raw: an infeasible entry holds what the action would have, so a
 `Q` entry can exceed `value`, and `value` is the max of `Q` over the entries `F` admits.

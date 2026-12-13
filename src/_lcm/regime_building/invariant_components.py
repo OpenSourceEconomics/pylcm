@@ -27,7 +27,6 @@ so it does not depend on which states are sharded.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal
 
 from _lcm.engine import GridRecomputationRoute, Regime
@@ -76,7 +75,7 @@ class InvariantPhaseAnalysis:
     phase: Phase
     """The analysed phase."""
 
-    carrying_periods: MappingProxyType[RegimeName, tuple[int, ...]]
+    carrying_periods: frozendict[RegimeName, tuple[int, ...]]
     """Per regime carrying the state in this phase, its active periods."""
 
     preserving_edges: tuple[RegimeEdge, ...]
@@ -125,14 +124,14 @@ class InvariantComponent:
 
 def analyze_invariant_components(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     reachability: ModelReachability,
     initial_nodes: frozenset[tuple[UserAge, RegimeName]],
     ages: TimeAxis,
-    fixed_component_splits: Mapping[StateName, FixedComponentSplit],
-) -> MappingProxyType[StateName, InvariantComponent]:
+    fixed_component_splits: frozendict[StateName, FixedComponentSplit],
+) -> frozendict[StateName, InvariantComponent]:
     """Analyse every identity-law state of a built model.
 
     Args:
@@ -151,10 +150,12 @@ def analyze_invariant_components(
         Immutable mapping of each candidate state, in name order, to its analysis.
 
     """
-    specs = {
-        name: normalize_regime_phases(regime, law=laws[name])
-        for name, regime in user_regimes.items()
-    }
+    specs = frozendict(
+        {
+            name: normalize_regime_phases(regime, law=laws[name])
+            for name, regime in user_regimes.items()
+        }
+    )
     period_of_age = _period_by_age(ages)
     generated = {
         f"{name}_fixed": (name, split) for name, split in fixed_component_splits.items()
@@ -194,13 +195,13 @@ def analyze_invariant_components(
             solve=analyses["solve"],
             simulate=analyses["simulate"],
         )
-    return MappingProxyType(components)
+    return frozendict(components)
 
 
 def fail_if_invariant_blocking_is_unsafe(
     *,
-    components: Mapping[StateName, InvariantComponent],
-    block_widths: Mapping[StateName, int],
+    components: frozendict[StateName, InvariantComponent],
+    block_widths: frozendict[StateName, int],
     phase: Phase,
 ) -> None:
     """Refuse an explicit invariant blocking request the analysis does not support.
@@ -262,7 +263,7 @@ def fail_if_invariant_blocking_is_unsafe(
 
 
 def _identity_law_states(
-    specs: Mapping[RegimeName, PhasedRegimeSpec],
+    specs: frozendict[RegimeName, PhasedRegimeSpec],
 ) -> frozenset[StateName]:
     """Return every state some phase slice gives the identity law toward a target."""
     return frozenset(
@@ -281,16 +282,18 @@ def _analyze_phase(
     *,
     phase: Phase,
     state_name: StateName,
-    specs: Mapping[RegimeName, PhasedRegimeSpec],
-    regimes: Mapping[RegimeName, Regime],
+    specs: frozendict[RegimeName, PhasedRegimeSpec],
+    regimes: frozendict[RegimeName, Regime],
     reachability: PhaseReachability,
     ages: TimeAxis,
 ) -> InvariantPhaseAnalysis:
     """Classify every retained edge and value channel of one phase."""
-    slices = {
-        name: spec.solution if phase == "solve" else spec.simulation
-        for name, spec in specs.items()
-    }
+    slices = frozendict(
+        {
+            name: spec.solution if phase == "solve" else spec.simulation
+            for name, spec in specs.items()
+        }
+    )
     carriers = frozenset(
         name
         for name, phase_slice in slices.items()
@@ -329,7 +332,7 @@ def _analyze_phase(
     )
     return InvariantPhaseAnalysis(
         phase=phase,
-        carrying_periods=MappingProxyType(
+        carrying_periods=frozendict(
             {
                 name: tuple(
                     step
@@ -348,16 +351,16 @@ def _analyze_phase(
 def _grid_refusals(
     *,
     state_name: StateName,
-    slices: Mapping[RegimeName, RegimePhaseSpec],
+    slices: frozendict[RegimeName, RegimePhaseSpec],
     carriers: frozenset[RegimeName],
 ) -> list[str]:
     """Require one discrete grid, the canonical code mapping, across all carriers."""
     grids = {name: slices[name].grid_states[state_name] for name in sorted(carriers)}
     refusals = [
-        f"regime {name} holds {state_name!r} on {type(grid).__name__}, not a discrete "
-        "grid, so its codes cannot be blocked"
-        for name, grid in grids.items()
-        if not isinstance(grid, DiscreteGrid)
+        f"regime {name} holds {state_name!r} on {type(grids[name]).__name__}, not a "
+        "discrete grid, so its codes cannot be blocked"
+        for name in sorted(carriers)
+        if not isinstance(grids[name], DiscreteGrid)
     ]
     domains = {
         (tuple(grid.categories), tuple(grid.codes))
@@ -394,7 +397,7 @@ def _channel_refusals(
     *,
     phase: Phase,
     state_name: StateName,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     carriers: frozenset[RegimeName],
 ) -> tuple[str, ...]:
     """Refuse every non-continuation value channel that touches a carrier."""
@@ -420,7 +423,7 @@ def _channel_refusals(
 
 
 def _first_grid(
-    *, specs: Mapping[RegimeName, PhasedRegimeSpec], state_name: StateName
+    *, specs: frozendict[RegimeName, PhasedRegimeSpec], state_name: StateName
 ) -> Grid | AgeSpecializedGrid | None:
     """Return the state's grid in the first carrier, solve phase before simulate."""
     return next(

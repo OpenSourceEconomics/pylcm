@@ -1,9 +1,9 @@
 """Test Regime class validation."""
 
+import dataclasses
 import inspect
 import re
-from collections.abc import Callable
-from types import MappingProxyType
+from collections.abc import Callable, Mapping
 from typing import Literal
 
 import jax.numpy as jnp
@@ -19,6 +19,7 @@ from _lcm.regime_building.transitions import (
 )
 from _lcm.regime_law import RegimeLawDeclaration, bind_regime_law
 from _lcm.user_regime_validation import validate_regime_law
+from _lcm.utils.containers import ensure_containers_are_immutable
 from _lcm.utils.error_messages import path_segment_name_errors
 from lcm import (
     AgeRange,
@@ -290,7 +291,8 @@ def test_member_name_must_be_a_valid_path_segment(name: str) -> None:
         UserRegime(
             functions={
                 "utility": CollectiveUtility(
-                    utilities={name: utility, "partner": utility}
+                    utilities={name: utility, "partner": utility},
+                    tie_order=(name, "partner"),
                 )
             },
             states={"wealth": WEALTH_GRID},
@@ -619,9 +621,9 @@ def test_regime_has_no_activity_argument() -> None:
 def _finalize(regime: UserRegime, *, law: RegimeLawDeclaration) -> UserRegime:
     """Run the completeness validation the model applies to a regime and its law."""
     return finalize_regimes(
-        user_regimes={"regime": regime},
-        laws={"regime": bind_regime_law(law)},
-        derived_categoricals={},
+        user_regimes=frozendict({"regime": regime}),
+        laws=frozendict({"regime": bind_regime_law(law)}),
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["regime"]
@@ -809,11 +811,11 @@ def test_discrete_state_grid_without_explicit_transition_raises() -> None:
 def test_collect_state_transitions_missing_state_raises() -> None:
     """collect_state_transitions raises RegimeInitializationError for missing state."""
 
-    states = MappingProxyType({"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)})
+    states = frozendict({"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)})
     with pytest.raises(
         RegimeInitializationError, match="has no entry in state_transitions"
     ):
-        collect_state_transitions(states=states, state_transitions={})
+        collect_state_transitions(states=states, state_transitions=frozendict())
 
 
 def test_regime_with_fixed_states_only() -> None:
@@ -1036,3 +1038,191 @@ def test_model_keeps_category_grids_in_every_declaration_slot(
         scope=scope,
     )
     assert set(model.user_regimes) == {"alive", "dead"}
+
+
+@categorical(ordered=False)
+class _LayoutRegime:
+    alive: ScalarInt
+
+
+def _layout_utility(
+    *,
+    z_state: ContinuousState,
+    a_state: ContinuousState,
+    z_action: ContinuousAction,
+    a_action: ContinuousAction,
+) -> FloatND:
+    """Two off-diagonal action pairs tie when z_state is zero."""
+    return z_action + a_action - 2 * z_action * a_action + z_state * z_action + a_state
+
+
+def _z_guard(z_action: ContinuousAction) -> BoolND:
+    return z_action >= 0
+
+
+def _a_guard(a_action: ContinuousAction) -> BoolND:
+    return a_action >= 0
+
+
+def test_explicit_layouts_override_slot_traversal() -> None:
+    """An explicit layout applies to a plain dict as well as a frozen one."""
+    actions = {"a_action": CONSUMPTION_GRID, "z_action": CONSUMPTION_GRID}
+    states = {"a_state": WEALTH_GRID, "z_state": WEALTH_GRID}
+    constraints = {"a_guard": _a_guard, "z_guard": _z_guard}
+    regime = UserRegime(
+        functions={"utility": _layout_utility},
+        states=states,
+        state_order=("z_state", "a_state"),
+        actions=actions,
+        action_order=("z_action", "a_action"),
+        constraints=constraints,
+        constraint_order=("z_guard", "a_guard"),
+    )
+    for declared in (
+        regime,
+        regime.replace(actions=actions, action_order=("z_action", "a_action")),
+        dataclasses.replace(regime, states=states, constraints=constraints),
+    ):
+        assert declared.state_order == ("z_state", "a_state")
+        assert declared.action_order == ("z_action", "a_action")
+        assert declared.constraint_order == ("z_guard", "a_guard")
+
+
+@pytest.mark.parametrize("order", [("missing",), ("a_action", "a_action")])
+def test_explicit_layout_rejects_mismatched_names(*, order: tuple[str, ...]) -> None:
+    """Validation runs before a mapping can hide an invalid declaration."""
+    with pytest.raises(RegimeInitializationError, match="each slot entry exactly once"):
+        UserRegime(
+            functions={"utility": _layout_utility},
+            actions={"a_action": CONSUMPTION_GRID, "z_action": CONSUMPTION_GRID},
+            action_order=order,
+        )
+
+
+def test_changing_slot_names_requires_a_new_layout() -> None:
+    """Direct dataclass replacement inherits an order unless explicitly changed."""
+    regime = UserRegime(
+        functions={"utility": _layout_utility},
+        actions={"a_action": CONSUMPTION_GRID},
+    )
+    actions = {"z_action": CONSUMPTION_GRID, "a_action": CONSUMPTION_GRID}
+    with pytest.raises(RegimeInitializationError, match="each slot entry exactly once"):
+        dataclasses.replace(regime, actions=actions)
+    public = regime.replace(actions=actions)
+    explicit = dataclasses.replace(
+        regime, actions=actions, action_order=("z_action", "a_action")
+    )
+    assert public.action_order == explicit.action_order == ("z_action", "a_action")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_regime_replacement_preserves_unchanged_layouts(*, reverse: bool) -> None:
+    """Only a newly supplied slot takes its order from a new declaration."""
+    names = ("a", "z") if reverse else ("z", "a")
+    guards = {"a": _a_guard, "z": _z_guard}
+    regime = UserRegime(
+        states={f"{name}_state": WEALTH_GRID for name in names},
+        actions={f"{name}_action": CONSUMPTION_GRID for name in names},
+        constraints={f"{name}_guard": guards[name] for name in names},
+        functions={"utility": _layout_utility},
+    )
+    state_order = tuple(f"{name}_state" for name in names)
+    action_order = tuple(f"{name}_action" for name in names)
+    constraint_order = tuple(f"{name}_guard" for name in names)
+    for slot, order in (
+        ("states", state_order),
+        ("actions", action_order),
+        ("constraints", constraint_order),
+    ):
+        values = getattr(regime, slot)
+        rebuilt = frozendict({name: values[name] for name in reversed(order)})
+        assert tuple(rebuilt) != order
+        object.__setattr__(regime, slot, rebuilt)
+    for replaced in (
+        regime.replace(description="renamed"),
+        dataclasses.replace(regime, functions=dict(regime.functions)),
+    ):
+        assert replaced.state_order == state_order
+        assert replaced.action_order == action_order
+        assert replaced.constraint_order == constraint_order
+        changed = replaced.replace(
+            actions=dict.fromkeys(reversed(action_order), CONSUMPTION_GRID)
+        )
+        assert changed.action_order == tuple(reversed(action_order))
+        assert changed.state_order == state_order
+        assert changed.constraint_order == constraint_order
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("broadcast", [False, True])
+def test_model_uses_authored_axes_for_tied_choices(
+    *, monkeypatch: pytest.MonkeyPatch, reverse: bool, broadcast: bool
+) -> None:
+    """Frozen transports may reorder their keys without moving a policy axis."""
+    names = ("a", "z") if reverse else ("z", "a")
+    states = tuple(f"{name}_state" for name in names)
+    actions = tuple(f"{name}_action" for name in names)
+    guards = tuple(f"{name}_guard" for name in names)
+    changed: set[tuple[str, ...]] = set()
+
+    def permute[V](value: Mapping[str, V]) -> frozendict[str, V]:
+        frozen = ensure_containers_are_immutable(value)
+        for order in (states, actions, guards):
+            if frozen.keys() == set(order):
+                changed.add(order)
+                permuted = frozendict({name: frozen[name] for name in reversed(order)})
+                assert tuple(permuted) != order
+                return permuted
+        return frozen
+
+    monkeypatch.setattr(
+        "lcm.model.ensure_containers_are_immutable"
+        if broadcast
+        else "lcm.regime.ensure_containers_are_immutable",
+        permute,
+    )
+    grid = LinSpacedGrid(start=0, stop=1, n_points=2)
+    grids = {"z_state": grid, "a_state": LinSpacedGrid(start=0, stop=2, n_points=3)}
+    checks = {"z_guard": _z_guard, "a_guard": _a_guard}
+    state_grids = {name: grids[name] for name in states}
+    action_grids = dict.fromkeys(actions, grid)
+    constraints = {name: checks[name] for name in guards}
+    regime = UserRegime(
+        functions={"utility": _layout_utility},
+        states={} if broadcast else state_grids,
+        actions={} if broadcast else action_grids,
+        constraints={} if broadcast else constraints,
+    )
+    model = Model(
+        n_periods=1,
+        regimes={"alive": regime},
+        regime_id_class=_LayoutRegime,
+        edges={},
+        initial_nodes=InitialNodes(by_period={0: "alive"}),
+        states=state_grids if broadcast else {},
+        actions=action_grids if broadcast else {},
+        constraints=constraints if broadcast else {},
+    )
+    assert changed == {states, actions, guards}
+    assert model.state_names(regime_name="alive") == states
+    assert model.user_regimes["alive"].constraint_order == guards
+    solution = model.solve(params={}, log_level="off")
+    lookup = model.lookup_policy(
+        params={},
+        solution=solution,
+        period=0,
+        regime_name="alive",
+        states={"z_state": jnp.array([0.0, 1.0]), "a_state": jnp.array([0.0, 0.0])},
+        keep_intermediates=("Q",),
+    )
+    assert lookup.action_names == actions
+    assert lookup.Q is not None
+    assert lookup.Q.shape == (2, 2, 2, 1)
+    assert lookup.actions is not None
+    # The first maximizing pair in product order is (0, 1) at the tie.
+    # A positive z_state makes z_action=1 the unique winner in either order.
+    np.testing.assert_array_equal(
+        lookup.actions[actions[0]], [0, int(reverse is False)]
+    )
+    np.testing.assert_array_equal(lookup.actions[actions[1]], [1, int(reverse)])
+    np.testing.assert_array_equal(lookup.value, [[1], [2]])

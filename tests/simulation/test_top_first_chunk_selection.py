@@ -5,7 +5,7 @@ The real candidate validation, byte summation and scalar receipts remain in use.
 """
 
 from collections.abc import Callable, Mapping
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 
 import jax
 import pytest
@@ -58,13 +58,13 @@ class _Profiler:
         self.runtime = SimpleNamespace(
             execution=SimpleNamespace(
                 device_memory_bytes=budget,
-                axis_widths=MappingProxyType(pins),
-                axis_width_ceilings=MappingProxyType({}),
+                axis_widths=frozendict(pins),
+                axis_width_ceilings=frozendict({}),
                 device_memory_cap_note=lambda: "",
             )
         )
-        self.regimes: MappingProxyType[str, Regime] = MappingProxyType({})
-        self.resident = dict.fromkeys(self.devices, 5)
+        self.regimes: frozendict[str, Regime] = frozendict({})
+        self.resident = frozendict.fromkeys(self.devices, 5)
         self.cost = cost or (lambda _n, _a: 30)
         self.malformed = malformed
         self.calls: list[tuple[int, int]] = []
@@ -96,9 +96,9 @@ class _Profiler:
         return SimulationChunkProfile(
             n_agents=n_agents + int(self.malformed == "extent"),
             padded_population=-(-self.population // n_agents) * n_agents,
-            axis_widths=MappingProxyType(actual_widths),
-            fixed_reservation=MappingProxyType(costs),
-            output_reservation=MappingProxyType(dict.fromkeys(self.devices, 5)),
+            axis_widths=frozendict(actual_widths),
+            fixed_reservation=frozendict(costs),
+            output_reservation=frozendict(dict.fromkeys(self.devices, 5)),
             stages=(_stage(devices=stage_devices),),
             host_stages=host_stages,
         )
@@ -344,7 +344,7 @@ def test_missing_budget_refuses_before_any_profile() -> None:
 def test_admission_is_rechecked_when_current_residency_changes() -> None:
     profiler = _Profiler()
     assert _select(profiler=profiler).profile.n_agents == 12
-    profiler.resident = dict.fromkeys(profiler.devices, 90)
+    profiler.resident = frozendict.fromkeys(profiler.devices, 90)
     with pytest.raises(ExecutionPlanningError, match="no anchor map fits"):
         _select(profiler=profiler)
     assert profiler.calls == [(12, 8), (12, 8), (2, 8), (2, 4)]

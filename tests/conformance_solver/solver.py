@@ -4,7 +4,6 @@ import dataclasses
 import functools
 import logging
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal, Self, cast
 
 import jax
@@ -266,9 +265,9 @@ def _terminal_value_and_counter() -> tuple[FloatND, Counter]:  # noqa: PAN006 - 
 class _TerminalArgumentBuilder:
     """Build the empty dynamic argument map for the terminal scalar core."""
 
-    def __call__(self, _context: CoreBuildContext) -> Mapping[str, jax.Array]:
+    def __call__(self, _context: CoreBuildContext) -> frozendict[str, jax.Array]:
         """Return the terminal core's public empty argument view."""
-        return MappingProxyType({})
+        return frozendict({})
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -277,14 +276,14 @@ class _ArgumentBuilder:
 
     regime_name: RegimeName
 
-    def __call__(self, context: CoreBuildContext) -> Mapping[str, jax.Array]:
+    def __call__(self, context: CoreBuildContext) -> frozendict[str, jax.Array]:
         """Read only public state, action, and continuation views."""
         state_action_space = cast("StateActionSpace", context.state_action_space)
         continuation = cast(
             "Counter",  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
             context.next_regime_to_continuation[self.regime_name],
         )
-        return MappingProxyType(
+        return frozendict(
             {
                 "wealth": state_action_space.states["wealth"],
                 "productivity": state_action_space.states["productivity"],
@@ -298,11 +297,17 @@ class _ArgumentBuilder:
 class _PeriodKernel:
     """Uniform period adapter dispatching one retention-scoped core."""
 
-    programs: Mapping[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
+    order: tuple[str, ...] = ()
+    """The programs' names in the order the kernel declares; empty for one program."""
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the core graph consumed by the common planner."""
         return self.programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the declared order of the programs."""
+        return self.order
 
     def with_fixed_params(
         self,
@@ -315,10 +320,10 @@ class _PeriodKernel:
     def __call__[Ignored, AgeAxis, CoreResult](
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., CoreResult]],
+        compiled_cores: frozendict[str, Callable[..., CoreResult]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,  # noqa: ARG002
         period: int,
         ages: AgeAxis,  # noqa: ARG002
@@ -330,7 +335,7 @@ class _PeriodKernel:
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
-            flat_params=MappingProxyType({}),
+            flat_params=frozendict({}),
             period=period,
             ages=None,
         )
@@ -408,9 +413,9 @@ class TerminalCounterSolver(Solver):
             disposition_reason="scalar_terminal_counter",
             scope=ProgramScope.VALUES_ONLY,
         )
-        kernels = MappingProxyType(
+        kernels = frozendict(
             {
-                period: _PeriodKernel(programs=MappingProxyType({"values": program}))
+                period: _PeriodKernel(programs=frozendict({"values": program}))
                 for period in context.regimes_to_active_periods[context.regime_name]
             }
         )
@@ -421,7 +426,7 @@ class TerminalCounterSolver(Solver):
                 artifact_key=COUNTER_KEY,
             ),
             replay_route=DeclaredReplay.GRID_RECOMPUTATION,
-            artifact_authorities=MappingProxyType({COUNTER_KEY: counter_authority}),
+            artifact_authorities=frozendict({COUNTER_KEY: counter_authority}),
         )
 
 
@@ -450,7 +455,7 @@ class _SnapshotObservation:
     """Host-only evidence of immutable authority and exact transported values."""
 
     metadata_identity: int
-    authority_identities: tuple[tuple[ArtifactKey, int], ...]
+    authority_identities: frozenset[tuple[ArtifactKey, int]]
     payload_type: type[Policy]
     values: np.ndarray
     device_ids: tuple[int, ...]
@@ -461,7 +466,7 @@ def _observe_snapshot(snapshot: ReplayRouteSnapshot) -> _SnapshotObservation:
     policy = cast("Policy", snapshot.artifacts[POLICY_KEY])
     return _SnapshotObservation(
         metadata_identity=id(snapshot.metadata),
-        authority_identities=tuple(
+        authority_identities=frozenset(
             (key, id(authority)) for key, authority in snapshot.authorities.items()
         ),
         payload_type=type(policy),
@@ -811,10 +816,12 @@ class ReferenceSolver(Solver):
             disposition=CoreExecutionDisposition.PLANNED,
             scope=ProgramScope.REPLAY,
             retained_artifact_keys=(POLICY_KEY, OPTIONAL_REPLAY_KEY),
-            retained_artifact_payload_types={
-                POLICY_KEY: Policy,
-                OPTIONAL_REPLAY_KEY: jax.Array,
-            },
+            retained_artifact_payload_types=frozendict(
+                {
+                    POLICY_KEY: Policy,
+                    OPTIONAL_REPLAY_KEY: jax.Array,
+                }
+            ),
             replaces_program="values",
         )
         scratch_program = CoreProgram(
@@ -833,18 +840,19 @@ class ReferenceSolver(Solver):
             disposition=CoreExecutionDisposition.PLANNED,
             scope=ProgramScope.ARTIFACT,
             retained_artifact_keys=(SCRATCH_KEY,),
-            retained_artifact_payload_types={SCRATCH_KEY: jax.Array},
+            retained_artifact_payload_types=frozendict({SCRATCH_KEY: jax.Array}),
         )
-        kernels = MappingProxyType(
+        kernels = frozendict(
             {
                 period: _PeriodKernel(
-                    programs=MappingProxyType(
+                    programs=frozendict(
                         {
-                            "values": values_program,
-                            "replay": replay_program,
                             "scratch": scratch_program,
+                            "replay": replay_program,
+                            "values": values_program,
                         }
-                    )
+                    ),
+                    order=("values", "replay", "scratch"),
                 )
                 for period in context.regimes_to_active_periods[context.regime_name]
             }
@@ -856,7 +864,7 @@ class ReferenceSolver(Solver):
                 artifact_key=COUNTER_KEY,
             ),
             replay_route=route,
-            artifact_authorities=MappingProxyType(
+            artifact_authorities=frozendict(
                 {
                     COUNTER_KEY: counter_authority,
                     POLICY_KEY: policy_authority,
@@ -885,7 +893,7 @@ def _target_value_core(
     *,
     wealth: Float1D,
     productivity: Float1D,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     next_count: FloatND,
 ) -> tuple[FloatND, Counter]:  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
     """Add the best next-period value of every target to the wealth grid.
@@ -911,19 +919,19 @@ class _TargetValueArgumentBuilder:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, jax.Array | Mapping[RegimeName, FloatND]]:
+    ) -> frozendict[str, jax.Array | frozendict[RegimeName, FloatND]]:
         """Read public states, the counter, and the declared targets' values."""
         state_action_space = cast("StateActionSpace", context.state_action_space)
         continuation = cast(
             "Counter",  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
             context.next_regime_to_continuation[self.regime_name],
         )
-        return MappingProxyType(
+        return frozendict(
             {
                 "wealth": state_action_space.states["wealth"],
                 "productivity": state_action_space.states["productivity"],
                 "next_count": continuation.count,
-                "next_regime_to_V_arr": MappingProxyType(
+                "next_regime_to_V_arr": frozendict(
                     {
                         target: cast("FloatND", context.next_regime_to_V_arr[target])
                         for target in self.target_regimes
@@ -1020,15 +1028,13 @@ class TargetValueSolver(Solver):
                 disposition_reason="one_row_per_state_node",
                 scope=ProgramScope.VALUES_ONLY,
             )
-            kernels[period] = _PeriodKernel(
-                programs=MappingProxyType({"values": program})
-            )
+            kernels[period] = _PeriodKernel(programs=frozendict({"values": program}))
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=counter_template,
                 artifact_key=COUNTER_KEY,
             ),
             replay_route=DeclaredReplay.GRID_RECOMPUTATION,
-            artifact_authorities=MappingProxyType({COUNTER_KEY: counter_authority}),
+            artifact_authorities=frozendict({COUNTER_KEY: counter_authority}),
         )

@@ -626,3 +626,15 @@ def test_native_linear_expectation_does_not_read_unrelated_current_state() -> No
             for e in errors
         )
     ), errors
+
+
+def test_mapping_order_does_not_change_constraint_consumers() -> None:
+    source = snapshot()
+    regime = source["user_regimes"]["original"]["fields"]
+    (first,) = regime["constraints"].values()
+    second = function("def second(choice):\n    return choice == 0\n", ["choice"])
+    regime["constraint_order"] = ["second", "first"]
+    regime["constraints"] = {"first": first, "second": second}
+    expected = normalize_declarations(source)["cells"]
+    regime["constraints"] = {"second": second, "first": first}
+    assert normalize_declarations(source)["cells"] == expected

@@ -21,7 +21,7 @@ stored profile under the deciding member's choice probabilities, as in
 """
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ClassVar, NamedTuple, cast
 
@@ -114,6 +114,7 @@ def household_argmax_and_readout(
     stored = jnp.reshape(readout, (-1, n_members))
     feasible = jnp.ravel(jnp.broadcast_to(where, selection.shape[:-1]))
     objective = _weighted_sum(
+        members=tuple(str(m) for m in range(n_members)),
         member_Q={str(m): objectives[m] for m in range(n_members)},
         weights={str(m): weights[m] for m in range(n_members)},
     )
@@ -276,7 +277,7 @@ class _DecoupledQOverA:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg | PRNGKeyND,
     ) -> BoundedArgmaxOutput | BoundedMaxOutput:
         """Return `(index, value)` or `(value, empty)` at this cell."""

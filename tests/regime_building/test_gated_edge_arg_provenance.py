@@ -44,7 +44,6 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from inspect import signature
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -70,13 +69,13 @@ from _lcm.regime_building.Q_and_F import (
     SAME_PERIOD_V_ARG,
     evaluate_projected_readers,
 )
-from _lcm.regime_law import RegimeLawDeclaration
 from _lcm.simulation.gated_routing import (
     bind_provenance_params,
     route_gated_edges,
     substitute_gated_edge_continuations,
 )
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.typing import (
     FlatParams,
     FlatRegimeParams,
@@ -104,7 +103,7 @@ from lcm import (
 from lcm.ages import AgeGrid
 from lcm.exceptions import ModelInitializationError
 from lcm.koopmans_aggregation import LinearAggregator
-from lcm.transition import StochasticTransition
+from lcm.transition import StochasticTransition, TransitionLaw
 from lcm.typing import (
     BoolND,
     ContinuousState,
@@ -155,12 +154,12 @@ def _u_identity(x: ContinuousState) -> FloatND:
 
 # A topology's regimes and the law `Model(edges=...)` binds for each.
 type _Spec = tuple[
-    dict[str, Regime], dict[RegimeName, RegimeLawDeclaration | Transition]
+    dict[str, Regime], dict[RegimeName, TransitionLaw | Transition | None]
 ]
 
 
 def _split(
-    bound: Mapping[str, tuple[Regime, RegimeLawDeclaration | Transition]],
+    bound: Mapping[str, tuple[Regime, TransitionLaw | Transition | None]],
 ) -> _Spec:
     """Separate each regime from its law between regimes (`None` if terminal)."""
     return (
@@ -172,24 +171,31 @@ def _split(
 def _process(
     *,
     regimes_dict: Mapping[str, Regime],
-    laws: Mapping[RegimeName, RegimeLawDeclaration | Transition],
+    laws: Mapping[RegimeName, TransitionLaw | Transition | None],
     ages: AgeGrid,
-) -> tuple[MappingProxyType[RegimeName, InternalRegime], RegimeNamesToIds]:
+) -> tuple[frozendict[RegimeName, InternalRegime], RegimeNamesToIds]:
     """Finalize and process the regimes under their bound laws."""
-    regime_names_to_ids = MappingProxyType(
-        {name: jnp.int32(i) for i, name in enumerate(regimes_dict)}
+    regime_names_to_ids = frozendict(
+        {name: jnp.int32(i) for i, name in enumerate(("src", "target", "fallback"))}
     )
     bound = bind_laws(laws)
     finalized = finalize_regimes(
-        user_regimes=regimes_dict,
+        user_regimes=frozendict(regimes_dict),
         laws=bound,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized, laws=bound, ages=ages
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
+            user_regimes=finalized,
+            laws=bound,
+            ages=ages,
         ),
         user_regimes=finalized,
         ages=ages,
@@ -202,7 +208,7 @@ def _process(
 def _solve_fixture(
     *, spec: _Spec, flat_params: FlatParams
 ) -> tuple[
-    MappingProxyType[RegimeName, InternalRegime],
+    frozendict[RegimeName, InternalRegime],
     RegimeNamesToIds,
     PeriodToRegimeToVArr,
 ]:
@@ -219,16 +225,17 @@ def _solve_fixture(
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
     return regimes, regime_names_to_ids, solution
 
 
 def _same_period_mappings(
     *,
-    regimes: MappingProxyType[RegimeName, InternalRegime],
+    regimes: frozendict[RegimeName, InternalRegime],
     flat_params: FlatParams,
     solution: PeriodToRegimeToVArr,
-) -> MappingProxyType[RegimeName, MappingProxyType[RegimeName, FloatND]]:
+) -> frozendict[RegimeName, frozendict[RegimeName, FloatND]]:
     base_state_action_spaces = {
         name: regime.solution.state_action_space(regime_params=flat_params[name])  # ty: ignore[invalid-argument-type]
         for name, regime in regimes.items()
@@ -238,8 +245,8 @@ def _same_period_mappings(
         regime_name="src",
         regimes=regimes,
         period=0,
-        next_regime_to_V_arr=solution[1],
-        base_state_action_spaces=base_state_action_spaces,
+        next_regime_to_V_arr=frozendict(solution[1]),
+        base_state_action_spaces=frozendict(base_state_action_spaces),
         period_to_regime_to_V_arr=solution,
         flat_params=flat_params,
     )
@@ -260,9 +267,9 @@ _PROJ_TARGET_SHIFT = 9.0
 
 def _target_bound_call(
     *,
-    func: Callable[..., MappingProxyType[StateName, FloatND]],
+    func: Callable[..., frozendict[StateName, FloatND]],
     kwargs: Mapping[str, ParamsLeaf | FlatRegimeParams],
-) -> MappingProxyType[StateName, FloatND]:
+) -> frozendict[StateName, FloatND]:
     """A projector call bound from the TARGET namespace, for contrast.
 
     A local copy of a `_call_with_accepted_kwargs` helper of the form
@@ -347,22 +354,16 @@ def _make_projector_regimes() -> _Spec:
 
 
 def _projector_flat_params() -> FlatParams:
-    return MappingProxyType(
+    return frozendict(
         {
-            "src": MappingProxyType(
+            "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "edges": MappingProxyType(
-                {
-                    "src": MappingProxyType(
-                        {_PROJ_SHIFT_QNAME: jnp.asarray(_PROJ_SRC_SHIFT)}
-                    )
-                }
+            "edges": frozendict(
+                {"src": frozendict({_PROJ_SHIFT_QNAME: jnp.asarray(_PROJ_SRC_SHIFT)})}
             ),
-            "target": MappingProxyType(
-                {_PROJ_SHIFT_QNAME: jnp.asarray(_PROJ_TARGET_SHIFT)}
-            ),
-            "fallback": MappingProxyType({}),
+            "target": frozendict({_PROJ_SHIFT_QNAME: jnp.asarray(_PROJ_TARGET_SHIFT)}),
+            "fallback": frozendict(),
         }
     )
 
@@ -432,7 +433,7 @@ def test_simulate_projector_equals_the_solve_folds_projected_coordinate() -> Non
 
 def _same_period_wbar(
     *,
-    regimes: MappingProxyType[RegimeName, InternalRegime],
+    regimes: frozendict[RegimeName, InternalRegime],
     flat_params: FlatParams,
     solution: PeriodToRegimeToVArr,
 ) -> FloatND:
@@ -459,7 +460,7 @@ def _same_period_wbar(
     }
     engine_values = {
         **supplied,
-        EDGE_REF_V_ARG: MappingProxyType(dict(solution[1])),
+        EDGE_REF_V_ARG: frozendict(solution[1]),
         EDGE_REF_PARAMS_ARG: flat_params,
     }
     edge_fold = edge.fold_at(period=1).combine
@@ -488,7 +489,7 @@ def _same_period_wbar(
             for reader in edge_fold.projected_readers
             for arg in reader.state_args
         },
-        other_values={  # ty: ignore[invalid-argument-type]
+        other_values={
             arg: engine_values[arg]
             for reader in edge_fold.projected_readers
             for arg in reader.other_args
@@ -508,7 +509,7 @@ def _same_period_wbar(
 
 def _same_period_channels(
     *,
-    regimes: MappingProxyType[RegimeName, InternalRegime],
+    regimes: frozendict[RegimeName, InternalRegime],
     flat_params: FlatParams,
     solution: PeriodToRegimeToVArr,
 ) -> FloatND:
@@ -518,11 +519,15 @@ def _same_period_channels(
         regime_name="src",
         regimes=regimes,
         period=0,
-        next_regime_to_V_arr=solution[1],
-        base_state_action_spaces={
-            name: regime.solution.state_action_space(regime_params=flat_params[name])  # ty: ignore[invalid-argument-type]
-            for name, regime in regimes.items()
-        },
+        next_regime_to_V_arr=frozendict(solution[1]),
+        base_state_action_spaces=frozendict(
+            {
+                name: regime.solution.state_action_space(
+                    regime_params=flat_params[name]  # ty: ignore[invalid-argument-type]
+                )
+                for name, regime in regimes.items()
+            }
+        ),
         period_to_regime_to_V_arr=solution,
         flat_params=flat_params,
     )
@@ -547,10 +552,10 @@ def test_router_writes_the_fold_consistent_fallback_state() -> None:
         regimes=regimes, flat_params=flat_params, solution=solution
     )
 
-    next_states = MappingProxyType(
+    next_states = frozendict(
         {
-            "target": MappingProxyType({"x": jnp.array([_REALIZED_X])}),
-            "fallback": MappingProxyType({"z": jnp.array([-999.0])}),
+            "target": frozendict({"x": jnp.array([_REALIZED_X])}),
+            "fallback": frozendict({"z": jnp.array([-999.0])}),
         }
     )
     states, routed_ids, _routed_roles, _closed_masks = route_gated_edges(
@@ -660,13 +665,13 @@ def test_leg_fallback_reader_reads_the_fallback_regimes_own_runtime_grid() -> No
     `__same_period_ref__z__points`, which nothing supplies, makes the fold
     uncallable.
     """
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "src": MappingProxyType(
+            "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": MappingProxyType({}),
-            "fallback": MappingProxyType({"z__points": jnp.asarray(_FALLBACK_POINTS)}),
+            "target": frozendict(),
+            "fallback": frozendict({"z__points": jnp.asarray(_FALLBACK_POINTS)}),
         }
     )
     regimes, _ids, solution = _solve_fixture(
@@ -769,15 +774,13 @@ def test_leg_fallback_projection_naming_a_target_helper_is_rejected() -> None:
     The projection would otherwise evaluate the helper's `target_scale` from the
     source's namespace when it writes the routed row's fallback state.
     """
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "src": MappingProxyType(
+            "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": MappingProxyType(
-                {"target_scale": jnp.asarray(_HELPER_TARGET_SCALE)}
-            ),
-            "fallback": MappingProxyType({}),
+            "target": frozendict({"target_scale": jnp.asarray(_HELPER_TARGET_SCALE)}),
+            "fallback": frozendict(),
         }
     )
     with pytest.raises(
@@ -822,7 +825,7 @@ def _pool_unrelated_helper(*, wealth: FloatND, shift: float) -> FloatND:
     return wealth * shift
 
 
-_FENCE_DAG_POOL = MappingProxyType(
+_FENCE_DAG_POOL = frozendict(
     {
         "wage": _pool_wage,
         "labor_income": _pool_labor_income,
@@ -1041,16 +1044,16 @@ def test_gate_arg_shadowed_by_state_only_target_node_is_rejected() -> None:
     `threshold` parameter and evaluating `x > 0.9` where the source meant
     `> 0.1`. The build must raise rather than silently misbind.
     """
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "src": MappingProxyType(
+            "src": frozendict(
                 {
                     "koopmans_aggregator__discount_factor": jnp.asarray(_BETA),
                     "threshold": jnp.asarray(0.1),
                 }
             ),
-            "target": MappingProxyType({}),
-            "fallback": MappingProxyType({}),
+            "target": frozendict(),
+            "fallback": frozendict(),
         }
     )
     with pytest.raises(
@@ -1161,13 +1164,13 @@ def _make_gate_param_aliases_target_state_regimes(
 
 def test_gate_reading_a_target_state_solves() -> None:
     """A gate reading target state `x` solves from a source that does not have `x`."""
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "src": MappingProxyType(
+            "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": MappingProxyType({}),
-            "fallback": MappingProxyType({}),
+            "target": frozendict(),
+            "fallback": frozendict(),
         }
     )
     _solve_fixture(
@@ -1352,13 +1355,13 @@ def test_gate_arguments_spelled_like_engine_names_are_bound_apart_from_them(
 def test_target_state_aliasing_the_engine_v_arg_is_rejected() -> None:
     """A target STATE named `SAME_PERIOD_V_ARG` is rejected: it would share one
     fold leaf with the engine value mapping."""
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "src": MappingProxyType(
+            "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": MappingProxyType({}),
-            "fallback": MappingProxyType({}),
+            "target": frozendict(),
+            "fallback": frozendict(),
         }
     )
     with pytest.raises(
@@ -1396,19 +1399,15 @@ def test_gate_param_named_like_an_engine_argument_solves_from_its_slot(
     *, gate: UserFunction, name: str
 ) -> None:
     """A gate parameter is supplied at its `target__predicate__<name>` edge slot."""
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "src": MappingProxyType(
+            "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": MappingProxyType({}),
-            "fallback": MappingProxyType({}),
-            "edges": MappingProxyType(
-                {
-                    "src": MappingProxyType(
-                        {f"target__predicate__{name}": jnp.asarray(0.1)}
-                    )
-                }
+            "target": frozendict(),
+            "fallback": frozendict(),
+            "edges": frozendict(
+                {"src": frozendict({f"target__predicate__{name}": jnp.asarray(0.1)})}
             ),
         }
     )

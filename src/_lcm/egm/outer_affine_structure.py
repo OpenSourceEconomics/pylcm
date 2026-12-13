@@ -18,7 +18,7 @@ map actually moves three units of stock per unit of action. The walk reads the
 arithmetic rather than its derivative, so it sees the term AD drops.
 """
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -145,7 +145,7 @@ def certify_outer_coefficient(
 
 
 def _coefficient_of(
-    *, var: Var | Literal, carried: Mapping[Var, Fraction]
+    *, var: Var | Literal, carried: dict[Var, Fraction]
 ) -> Fraction | None:
     """Return a variable's coefficient, treating a jaxpr `Literal` as untainted.
 
@@ -162,7 +162,7 @@ class _RefusedError(Exception):
 
 
 def _walk(
-    *, jaxpr: Jaxpr, tainted: Mapping[Var, Fraction], func_name: FunctionName
+    *, jaxpr: Jaxpr, tainted: dict[Var, Fraction], func_name: FunctionName
 ) -> dict[Var, Fraction]:
     """Propagate exact coefficients forward through one jaxpr's equations."""
     carried: dict[Var, Fraction] = dict(tainted)

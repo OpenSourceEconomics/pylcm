@@ -6,7 +6,6 @@ table a rule receives.
 """
 
 import math
-from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
@@ -22,13 +21,13 @@ type EnvTable = tb.Table | tb.ETable | tb.Weight
 
 type Env = dict[StepId, EnvTable]
 
-type Grids = Mapping[VarName, ValueND]
+type Grids = frozendict[VarName, ValueND]
 
 # The loop blocks a step runs in: per looped axis its start and width.
-type Blocks = Mapping[VarName, tuple[ScalarInt | int, int]]
+type Blocks = frozendict[VarName, tuple[ScalarInt | int, int]]
 
 # Each target's next-period value, over its states.
-type ValueInputs = Mapping[RegimeName, FloatND]
+type ValueInputs = frozendict[RegimeName, FloatND]
 
 # A program's inputs, laid out like GridSearch's CoreProgram arguments.
 type ProgramArguments = dict[ReferenceName, ArgumentTree]
@@ -47,10 +46,10 @@ def evaluate(
     `fn`'s body is materialized, only the output (which the planner charges).
     """
     if not scope:
-        return jnp.asarray(fn(values={}, period=period))
+        return jnp.asarray(fn(values=frozendict(), period=period))
     f = jax.vmap(
         lambda *xs: jnp.asarray(
-            fn(values=dict(zip(scope, xs, strict=True)), period=period)
+            fn(values=frozendict(zip(scope, xs, strict=True)), period=period)
         )
     )
     sizes = tuple(int(grids[v].shape[0]) for v in scope)

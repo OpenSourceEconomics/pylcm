@@ -190,16 +190,6 @@ def _build_model(
         edges={"source": {"target": 20}},
         certainty_equivalent=certainty_equivalent,
         regimes={
-            "source": Regime(
-                state_transitions={
-                    "income": {"target": _make_entry(rare_entry)},
-                    **{
-                        name: {"target": StochasticTransition(func=_draw_probabilities)}
-                        for name in axis_names
-                    },
-                },
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={
                     "income": UniformIIDProcess(start=0.0, stop=2.0, n_points=3),
@@ -212,6 +202,16 @@ def _build_model(
                         else _income_utility_of_four_draws
                     )
                 },
+            ),
+            "source": Regime(
+                state_transitions={
+                    "income": {"target": _make_entry(rare_entry)},
+                    **{
+                        name: {"target": StochasticTransition(func=_draw_probabilities)}
+                        for name in axis_names
+                    },
+                },
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),

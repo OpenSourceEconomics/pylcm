@@ -1,7 +1,6 @@
 """Canonical DC query predicates authenticate the producer's actual period pools."""
 
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -56,7 +55,7 @@ def test_dc_query_authority_authenticates_full_constraints_and_actual_numeric_po
     if change == "missing_predicate":
         phase = replace(
             phase,
-            query_constraint_functions=MappingProxyType(
+            query_constraint_functions=frozendict(
                 {
                     target: function
                     for target, function in query_constraints.items()
@@ -67,14 +66,14 @@ def test_dc_query_authority_authenticates_full_constraints_and_actual_numeric_po
     elif change == "predicate":
         phase = replace(
             phase,
-            query_constraint_functions=MappingProxyType(
+            query_constraint_functions=frozendict(
                 {**query_constraints, "borrowing": _foreign_borrowing}
             ),
         )
     elif change == "base_lower":
         phase = replace(
             phase,
-            _continuation_functions=MappingProxyType(
+            _continuation_functions=frozendict(
                 {**phase.continuation_functions, lower_target: _foreign_floor}
             ),
         )
@@ -83,18 +82,18 @@ def test_dc_query_authority_authenticates_full_constraints_and_actual_numeric_po
         functions, constraints = phase.feasibility_pools_by_period[0]
         phase = replace(
             phase,
-            feasibility_pools_by_period=MappingProxyType(
+            feasibility_pools_by_period=frozendict(
                 {
                     **phase.feasibility_pools_by_period,
                     0: (
-                        MappingProxyType({**functions, lower_target: _foreign_floor}),
+                        frozendict({**functions, lower_target: _foreign_floor}),
                         constraints,
                     ),
                 }
             ),
         )
         assert phase.query_constraint_functions is original_query_constraints
-    model_regimes = MappingProxyType(
+    model_regimes = frozendict(
         {**model._regimes, "child": replace(regime, solution=phase)}
     )
     assert model.ages is not None
@@ -130,10 +129,10 @@ def test_dc_query_authority_rejects_deleted_numeric_floor_despite_saved_fallback
     assert query_constraints is not None
     assert lower_target not in query_constraints
     original_lower = phase.continuation_functions[lower_target]
-    supplemental = MappingProxyType({**query_constraints, lower_target: original_lower})
+    supplemental = frozendict({**query_constraints, lower_target: original_lower})
     assert supplemental[lower_target] is original_lower
     if pool == "base":
-        actual_functions = MappingProxyType(
+        actual_functions = frozendict(
             {
                 target: function
                 for target, function in phase.continuation_functions.items()
@@ -149,7 +148,7 @@ def test_dc_query_authority_rejects_deleted_numeric_floor_despite_saved_fallback
     else:
         functions, constraints = phase.feasibility_pools_by_period[0]
         assert functions[lower_target] is original_lower
-        actual_functions = MappingProxyType(
+        actual_functions = frozendict(
             {
                 target: function
                 for target, function in functions.items()
@@ -160,14 +159,14 @@ def test_dc_query_authority_rejects_deleted_numeric_floor_despite_saved_fallback
         phase = replace(
             phase,
             query_constraint_functions=supplemental,
-            feasibility_pools_by_period=MappingProxyType(
+            feasibility_pools_by_period=frozendict(
                 {
                     **phase.feasibility_pools_by_period,
                     0: (actual_functions, constraints),
                 }
             ),
         )
-    model_regimes = MappingProxyType(
+    model_regimes = frozendict(
         {**model._regimes, "child": replace(regime, solution=phase)}
     )
     assert model.ages is not None

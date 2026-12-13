@@ -115,7 +115,7 @@ def _build_pair_model() -> Model:
         actions={"effort": DiscreteGrid(category_class=_Effort)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _no_felicity, "m": _no_felicity}
+                utilities={"m": _no_felicity, "f": _no_felicity}, tie_order=("f", "m")
             )
         },
     )
@@ -125,7 +125,8 @@ def _build_pair_model() -> Model:
         actions={"effort": DiscreteGrid(category_class=_Effort)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _pair_felicity_f, "m": _pair_felicity_m}
+                utilities={"m": _pair_felicity_m, "f": _pair_felicity_f},
+                tie_order=("f", "m"),
             )
         },
         constraints={"ir_f": _wife_participates},
@@ -135,14 +136,15 @@ def _build_pair_model() -> Model:
         actions={"effort": DiscreteGrid(category_class=_Effort)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _no_felicity_on_w, "m": _no_felicity_on_w}
+                utilities={"m": _no_felicity_on_w, "f": _no_felicity_on_w},
+                tie_order=("f", "m"),
             )
         },
     )
     staying_put = StochasticTransition(func=_probability_of_staying_put)
     leaving = StochasticTransition(func=_probability_of_leaving)
     return Model(
-        regimes={"couple": couple, "pair": pair, "pair_terminal": pair_terminal},
+        regimes={"pair_terminal": pair_terminal, "pair": pair, "couple": couple},
         ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
         regime_id_class=_PairRegimeId,
         initial_nodes={0: "couple"},

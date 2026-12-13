@@ -87,7 +87,8 @@ def _model(*, three_codes: bool) -> Model:
                 states={"z": DiscreteGrid(_Ternary if three_codes else _Binary)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _stay_value, "m": _stay_value}
+                        utilities={"f": _stay_value, "m": _stay_value},
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(

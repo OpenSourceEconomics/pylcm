@@ -13,7 +13,6 @@ import dataclasses
 import inspect
 import itertools
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Unpack, cast, get_args, get_type_hints
 
 import jax
@@ -146,10 +145,10 @@ def test_kernel_output_is_public_dependency_safe_and_defensively_immutable() -> 
     source.clear()
 
     assert output.continuations == {key: "payload"}
-    assert isinstance(output.continuations, MappingProxyType)
-    assert isinstance(output.solve_time_artifacts, MappingProxyType)
-    assert isinstance(output.replay, MappingProxyType)
-    assert isinstance(output.auxiliary, MappingProxyType)
+    assert isinstance(output.continuations, frozendict)
+    assert isinstance(output.solve_time_artifacts, frozendict)
+    assert isinstance(output.replay, frozendict)
+    assert isinstance(output.auxiliary, frozendict)
     with pytest.raises(TypeError):
         output.continuations[key] = "changed"  # ty: ignore[invalid-assignment]
 
@@ -634,7 +633,8 @@ def _make_dissolution_model() -> tuple[Model, UserParams]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -644,7 +644,8 @@ def _make_dissolution_model() -> tuple[Model, UserParams]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_married_ir_f, "m": _u_married_ir_m}
+                utilities={"m": _u_married_ir_m, "f": _u_married_ir_f},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -653,7 +654,8 @@ def _make_dissolution_model() -> tuple[Model, UserParams]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -672,13 +674,13 @@ def _make_dissolution_model() -> tuple[Model, UserParams]:
     )
     model = Model(
         regimes={
-            "married": married,
-            "married_ir": married_ir,
-            "married_terminal": married_terminal,
-            "single_f": single_f,
-            "single_f_terminal": single_f_terminal,
-            "single_m": single_m,
             "single_m_terminal": single_f_terminal.replace(),
+            "single_m": single_m,
+            "single_f_terminal": single_f_terminal,
+            "single_f": single_f,
+            "married_terminal": married_terminal,
+            "married_ir": married_ir,
+            "married": married,
         },
         ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
         regime_id_class=DissolutionRegimeId,

@@ -315,11 +315,13 @@ def _discrete_envelope_step(
         next_liquid=grids.next_liquid,
         marginal_return=grids.marginal_return,
         choices=(
-            {
-                "coh_slopes": jnp.ones(1),
-                "coh_intercepts": jnp.reshape(intercept, (1,)),
-                "breakpoints": jnp.zeros((0,)),
-            },
+            frozendict(
+                {
+                    "coh_slopes": jnp.ones(1),
+                    "coh_intercepts": jnp.reshape(intercept, (1,)),
+                    "breakpoints": jnp.zeros((0,)),
+                }
+            ),
         ),
         arithmetic=arithmetic,
     )

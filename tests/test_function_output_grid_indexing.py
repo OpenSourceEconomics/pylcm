@@ -98,9 +98,9 @@ def _finalized_regime(**kwargs: Unpack[RegimeReplacement]) -> UserRegime:
     """Finalize a single regime, running the model's completeness validation."""
     regime = UserRegime(**kwargs)
     return finalize_regimes(
-        user_regimes={"regime": regime},
-        laws={"regime": _NON_TERMINAL_LAW},
-        derived_categoricals={},
+        user_regimes=frozendict({"regime": regime}),
+        laws=frozendict({"regime": _NON_TERMINAL_LAW}),
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["regime"]

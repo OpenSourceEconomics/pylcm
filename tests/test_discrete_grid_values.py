@@ -16,7 +16,6 @@ precision.
 import math
 from fractions import Fraction
 from functools import partial, wraps
-from types import MappingProxyType
 from typing import Never, TypedDict, cast
 
 import jax
@@ -266,7 +265,7 @@ def test_value_grid_tolerance_enters_the_model_fingerprint() -> None:
 
 
 _WEALTH = DiscreteGrid(values=np.array([10, 11, 12]))
-_VALUE_GRIDS = MappingProxyType({"wealth": _WEALTH})
+_VALUE_GRIDS = frozendict({"wealth": _WEALTH})
 
 
 def _identity_wealth(*, wealth: DiscreteState) -> DiscreteState:
@@ -342,7 +341,7 @@ def test_adapted_function_publishes_code_annotations() -> None:
 def test_function_reading_no_value_grid_is_left_alone() -> None:
     """A function that reads no value grid is returned unchanged."""
     adapted = adapt_user_function(
-        func=_reads_next_wealth, value_grids=MappingProxyType({}), encode=None
+        func=_reads_next_wealth, value_grids=frozendict(), encode=None
     )
     assert adapted is _reads_next_wealth
 
@@ -363,19 +362,21 @@ def test_model_refuses_one_name_with_different_values() -> None:
     """A variable declared with values must carry the same values everywhere."""
     with pytest.raises(RegimeInitializationError, match="same values"):
         collect_value_grids(
-            regimes={
-                "a": UserRegime(
-                    states={"wealth": _WEALTH},
-                    state_transitions={"wealth": _identity_wealth},
-                    functions={"utility": _zero_utility},
-                ),
-                "b": UserRegime(
-                    states={"wealth": DiscreteGrid(values=np.array([0, 1, 2]))},
-                    state_transitions={"wealth": _identity_wealth},
-                    functions={"utility": _zero_utility},
-                ),
-            },
-            derived_categoricals={},
+            regimes=frozendict(
+                {
+                    "a": UserRegime(
+                        states={"wealth": _WEALTH},
+                        state_transitions={"wealth": _identity_wealth},
+                        functions={"utility": _zero_utility},
+                    ),
+                    "b": UserRegime(
+                        states={"wealth": DiscreteGrid(values=np.array([0, 1, 2]))},
+                        state_transitions={"wealth": _identity_wealth},
+                        functions={"utility": _zero_utility},
+                    ),
+                }
+            ),
+            derived_categoricals=frozendict(),
         )
 
 
@@ -1163,8 +1164,10 @@ def test_a_model_level_derived_value_grid_counts_for_the_refusals() -> None:
     )
     with pytest.raises(RegimeInitializationError, match=r"condition.*enough"):
         collect_value_grids(
-            regimes={"working": working},
-            derived_categoricals={"bonus": DiscreteGrid(values=np.array([10, 20]))},
+            regimes=frozendict({"working": working}),
+            derived_categoricals=frozendict(
+                {"bonus": DiscreteGrid(values=np.array([10, 20]))}
+            ),
         )
 
 
@@ -1555,7 +1558,11 @@ def _household(*, m_utility: UserFunction | Phased) -> UserRegime:
         states={"wealth": LinSpacedGrid(start=1.0, stop=3.0, n_points=3)},
         state_transitions={"wealth": fixed_transition("wealth")},
         actions={"work": DiscreteGrid(category_class=_Work)},
-        functions={"utility": CollectiveUtility(utilities={"f": _u_f, "m": m_utility})},
+        functions={
+            "utility": CollectiveUtility(
+                utilities={"m": m_utility, "f": _u_f}, tie_order=("f", "m")
+            )
+        },
     )
 
 
@@ -1568,7 +1575,9 @@ def test_phased_member_utility_without_value_grids_builds_and_solves(
     terminal = UserRegime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=3.0, n_points=3)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _u_terminal, "m": _u_terminal})
+            "utility": CollectiveUtility(
+                utilities={"m": _u_terminal, "f": _u_terminal}, tie_order=("f", "m")
+            )
         },
     )
     model = Model(
@@ -1638,7 +1647,8 @@ def test_phased_member_utility_beside_a_value_grid_elsewhere_builds(
                 states={"wealth": wealth},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _u_terminal, "m": _u_terminal}
+                        utilities={"m": _u_terminal, "f": _u_terminal},
+                        tie_order=("f", "m"),
                     )
                 },
             ),
@@ -2793,9 +2803,10 @@ def _couple_regime(*, values: bool, terminal: bool) -> UserRegime:
             functions={
                 "utility": CollectiveUtility(
                     utilities={
-                        "f": convert(_income_utility_terminal),
                         "m": convert(_income_utility_terminal),
-                    }
+                        "f": convert(_income_utility_terminal),
+                    },
+                    tie_order=("f", "m"),
                 )
             },
         )
@@ -2806,9 +2817,10 @@ def _couple_regime(*, values: bool, terminal: bool) -> UserRegime:
         functions={
             "utility": CollectiveUtility(
                 utilities={
-                    "f": convert(_income_utility_f),
                     "m": convert(_income_utility_m),
+                    "f": convert(_income_utility_f),
                 },
+                tie_order=("f", "m"),
                 objective=ParetoObjective(weights={"f": convert(_weight_f), "m": 0.5}),
             )
         },

@@ -221,7 +221,7 @@ _CASES = {
 }
 
 
-@pytest.fixture(scope="module", params=tuple(_CASES), ids=tuple(_CASES))
+@pytest.fixture(scope="module", params=tuple(_CASES))
 def seam(request: pytest.FixtureRequest) -> _Seam:
     kind, parameter = _CASES[request.param]
     centres = (
@@ -308,7 +308,7 @@ def _segment_centres(
     )
 
 
-@pytest.fixture(scope="module", params=tuple(_NODE_STEPS), ids=tuple(_NODE_STEPS))
+@pytest.fixture(scope="module", params=tuple(_NODE_STEPS))
 def node_seam(request: pytest.FixtureRequest) -> _Seam:
     persistence = _node_persistence(_NODE_STEPS[request.param])
     query = Fraction(persistence) * 4
@@ -524,7 +524,7 @@ def test_period_kernel_at_a_child_node_agrees_with_the_oracle(
         (0, (6.0, 10.0), (10.0, 12.0)),
         (1, (6.0, 10.0), (10.0, 12.0)),
     ],
-    ids=tuple(_NODE_STEPS),
+    ids=("below-node", "on-node", "above-node"),
 )
 def test_node_reference_centres(
     *,

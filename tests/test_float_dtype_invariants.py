@@ -57,10 +57,12 @@ def test_canonicalize_initial_conditions_casts_user_float64_to_canonical(
 def test_build_initial_states_casts_user_int_to_canonical(x64_disabled: None) -> None:
     """A continuous initial state given as int32 lands at `canonical_float_dtype()`."""
     model = get_model(n_periods=3)
-    initial_states = {
-        "wealth": jnp.asarray([20, 50], dtype=jnp.int32),
-        "age": jnp.asarray([18, 18], dtype=jnp.int32),
-    }
+    initial_states = frozendict(
+        {
+            "wealth": jnp.asarray([20, 50], dtype=jnp.int32),
+            "age": jnp.asarray([18, 18], dtype=jnp.int32),
+        }
+    )
     states_per_regime = build_initial_states(
         initial_states=initial_states,
         regimes=model._regimes,
@@ -75,7 +77,7 @@ def test_build_initial_states_missing_continuous_fallback_dtype_is_canonical(
     model = get_model(n_periods=3)
     # Supply a placeholder state to set n_agents without touching `wealth`.
     states_per_regime = build_initial_states(
-        initial_states={"placeholder": jnp.asarray([0.0, 0.0])},
+        initial_states=frozendict({"placeholder": jnp.asarray([0.0, 0.0])}),
         regimes=model._regimes,
     )
     assert states_per_regime["working_life"]["wealth"].dtype == canonical_float_dtype()
@@ -91,7 +93,7 @@ def test_build_initial_states_missing_continuous_fallback_values_are_nan(
     """
     model = get_model(n_periods=3)
     states_per_regime = build_initial_states(
-        initial_states={"placeholder": jnp.asarray([0.0, 0.0])},
+        initial_states=frozendict({"placeholder": jnp.asarray([0.0, 0.0])}),
         regimes=model._regimes,
     )
     assert bool(jnp.all(jnp.isnan(states_per_regime["working_life"]["wealth"])))

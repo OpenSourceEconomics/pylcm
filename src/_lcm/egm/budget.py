@@ -14,7 +14,7 @@ user-declared constraint.
 """
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from dags import get_annotations, with_signature
 from dags.annotations import ensure_annotations_are_strings
@@ -31,14 +31,9 @@ from _lcm.typing import (
     StateOrActionName,
 )
 from lcm.solvers import DCEGM, EGM, NBEGM, NEGM, NNBEGM
-
-if TYPE_CHECKING:
-    from _lcm.solution.nbegm import _BoundNBEGM
-    from _lcm.solution.nnbegm import _BoundNNBEGM
-else:
-    _BoundNBEGM = NBEGM
-    _BoundNNBEGM = NNBEGM
 from lcm.typing import BoolND, FloatND
+lazy from _lcm.solution.nbegm import _BoundNBEGM
+lazy from _lcm.solution.nnbegm import _BoundNNBEGM
 
 # Solvers whose 1-D liquid step enforces the borrowing limit intrinsically.
 INTRINSIC_BUDGET_SOLVERS = (EGM, DCEGM, NEGM, NBEGM, NNBEGM)

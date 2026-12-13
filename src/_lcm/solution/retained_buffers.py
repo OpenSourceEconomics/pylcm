@@ -19,10 +19,8 @@ models' global state are outside this known payload inventory. Canonical descrip
 metadata contains no payload arrays. Host NumPy storage is not JAX device storage.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from fractions import Fraction
-from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 import jax
@@ -53,20 +51,33 @@ from lcm._solver_api.entries import (
 from lcm._solver_api.result import SolutionResult
 from lcm._solver_api.stores import ArtifactStore, ValueStore
 from lcm.exceptions import ExecutionPlanningError
+lazy from _lcm.egm.upper_envelope.segment_envelope import OwnedEnvelope
+lazy from _lcm.persistence import solution as persistence
+lazy from _lcm.simulation.replay_inputs import PreparedReplayReader
+lazy from _lcm.solution.feasibility import (
+    BoundInputStatus,
+    ContinuationReadCounts,
+    QueryInputStatus,
+)
+lazy from _lcm.typing import ArtifactPayload
+lazy from lcm._solver_api.identity import ArtifactKey
+lazy from lcm.solver_api import ArtifactRef
+lazy from lcm.typing import RegimeName
 
 if TYPE_CHECKING:
-    from _lcm.simulation.replay_inputs import PreparedReplayReader
-    from _lcm.typing import ArtifactPayload
-    from lcm._solver_api.identity import ArtifactKey
-    from lcm.solver_api import ArtifactRef
-    from lcm.typing import RegimeName
+    from _lcm.typing import PeriodToRegimeToSimulationPolicy, PeriodToRegimeToVArr
+    from lcm._solver_api.result import _SolutionValuesInput
+    from lcm._solver_api.stores import _ArtifactEntriesInput
 
     type _SolutionInput = SolutionResult
     # A value the budget walk reaches: a store, entry, authority, owned view or
     # prepared reader, a payload or inert metadata, or a container of those.
     type _RetainedValue = (
         ArtifactPayload
-        | ValueStore
+        | _SolutionValuesInput
+        | _ArtifactEntriesInput
+        | PeriodToRegimeToVArr
+        | PeriodToRegimeToSimulationPolicy
         | ArtifactStore
         | _LazyEntry
         | authority_module.ArtifactAuthority
@@ -79,12 +90,12 @@ if TYPE_CHECKING:
         | Fraction
         | tuple[_RetainedValue, ...]
         | list[_RetainedValue]
-        | Mapping[int, _RetainedValue]
-        | Mapping[RegimeName, _RetainedValue]
-        | Mapping[tuple[int, RegimeName], _RetainedValue]
-        | Mapping[tuple[str, str], _RetainedValue]
-        | Mapping[ArtifactRef, _RetainedValue]
-        | Mapping[ArtifactKey, _RetainedValue]
+        | frozendict[int, _RetainedValue]
+        | frozendict[RegimeName, _RetainedValue]
+        | frozendict[tuple[int, RegimeName], _RetainedValue]
+        | frozendict[tuple[str, str], _RetainedValue]
+        | frozendict[ArtifactRef, _RetainedValue]
+        | frozendict[ArtifactKey, _RetainedValue]
         | None
     )
 else:
@@ -134,8 +145,8 @@ def retained_solution_buffers(*, solution: _SolutionInput) -> tuple[jax.Array, .
         collector.collect(store)
     collector.collect(solution._artifact_authority)  # noqa: SLF001
     collector.collect(solution._engine_view)  # noqa: SLF001
-    collector.collect(solution._consumed_views)  # noqa: SLF001
-    return tuple(collector.arrays.values())
+    collector.collect(frozendict(solution._consumed_views))  # noqa: SLF001
+    return tuple(collector.arrays.values())  # noqa: MOR002 - buffer roots for memory accounting
 
 
 def retained_artifact_authority_buffers(
@@ -144,7 +155,7 @@ def retained_artifact_authority_buffers(
     """Borrow both original identity-bound template banks without copying."""
     collector = _RetainedBuffers()
     collector.collect_authority(authority)
-    return tuple(collector.arrays.values())
+    return tuple(collector.arrays.values())  # noqa: MOR002 - buffer roots for memory accounting
 
 
 @dataclass(kw_only=True)
@@ -180,9 +191,7 @@ class _RetainedBuffers:
         elif (lazy_entries := lazy_entries_of_view(view_id=id(value))) is not None:
             # Reading an entry would load it; the stored entries are what it holds.
             self.collect(lazy_entries)
-        elif type(value) in (dict, MappingProxyType) and isinstance(
-            value, dict | MappingProxyType
-        ):
+        elif type(value) in (dict, frozendict) and isinstance(value, dict | frozendict):
             for child in value.values():
                 self.collect(child)
         elif type(value) in (tuple, list) and isinstance(value, tuple | list):
@@ -228,9 +237,6 @@ class _RetainedBuffers:
         """
         if type(entry) in (_ComponentValueEntry, HostValueEntry):
             return
-        # The archive imports solution ownership; resolve this type only at call time.
-        from _lcm.persistence import solution as persistence  # noqa: PLC0415
-
         if type(entry) in (persistence.DiskValueEntry, persistence.DiskPolicyEntry):
             return
         if type(entry) is not persistence._LazyHdf5Entry:  # noqa: SLF001
@@ -271,17 +277,6 @@ class _RetainedBuffers:
 
     def collect_reader(self, value: _RetainedValue) -> None:
         """Read built-in future carries and prepared roots without building readers."""
-        # Model imports the ownership boundary before simulation readers are complete.
-        from _lcm.egm.upper_envelope.segment_envelope import (  # noqa: PLC0415
-            OwnedEnvelope,
-        )
-        from _lcm.simulation.replay_inputs import PreparedReplayReader  # noqa: PLC0415
-        from _lcm.solution.feasibility import (  # noqa: PLC0415
-            BoundInputStatus,
-            ContinuationReadCounts,
-            QueryInputStatus,
-        )
-
         if type(value) in (
             OwnedEnvelope,
             BoundInputStatus,

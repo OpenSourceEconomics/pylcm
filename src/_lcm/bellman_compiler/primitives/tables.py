@@ -17,7 +17,7 @@ import functools
 import itertools
 import operator
 import string
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 import jax
@@ -45,7 +45,7 @@ MAX_REGIME_MASS_DEVIATION = 1e-3
 type Axes = tuple[VarName, ...]
 
 # Per interpolated axis position: its coordinate array and that array's axes.
-type Coordinates = Mapping[int, tuple[FloatND | IntND, Axes]]
+type Coordinates = frozendict[int, tuple[FloatND | IntND, Axes]]
 
 # The axes an argmax is indexed by and, per reduced axis, the index table.
 type ArgmaxTables = tuple[Axes, dict[VarName, IntND]]
@@ -510,7 +510,7 @@ def read_along(*, wt: Weight, x: ETable, out_axes: Axes) -> ETable:
     out = read_linear(
         values=_value(finalize(x)),
         axes=x.axes,
-        coords={k: (wt.coord, wt.axes[:-1])},
+        coords=frozendict({k: (wt.coord, wt.axes[:-1])}),
         out_axes=out_axes,
         pinned=[k] if wt.pinned else [],
     )

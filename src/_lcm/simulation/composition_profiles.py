@@ -1,7 +1,7 @@
 """Inventory the actual original-choice, route and revealed-action programs."""
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import cast
 
 import jax
@@ -12,9 +12,13 @@ from _lcm.execution.core_program import CoreBuildContext
 from _lcm.regime_building.collective import role_code
 from _lcm.simulation.chunk_operations import _regime_mask
 from _lcm.simulation.chunk_profile_inventory import ChunkProfileInventory, abstract_tree
-from _lcm.simulation.composition_actions import route_original_agents
+from _lcm.simulation.composition_actions import (
+    apply_retained_state_updates,
+    route_original_agents,
+)
 from _lcm.simulation.composition_replay import (
     _answer_status,
+    _categorical_names,
     _final_decision,
     _moving_actor_rows,
     _original_bases,
@@ -39,13 +43,14 @@ from _lcm.solution.backward_induction import (
     CompilationWave,
     _resolve_compilation_workers,
 )
+from _lcm.solution.host_values import DeclaredValues
 from _lcm.time import TimeAxis
 from _lcm.typing import FlatParams, PytreeValue, RegimeNamesToIds, ShapeDtypePytree
+from _lcm.utils.containers import by_position
 from lcm.exceptions import ExecutionPlanningError
-from lcm.shocks import Discrete
 from lcm.typing import RegimeName
 
-type _Carrier = Mapping[str, Mapping[str, jax.ShapeDtypeStruct]]
+type _Carrier = frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]
 type _Answer = tuple[jax.ShapeDtypeStruct, ...]
 type _Frame = tuple[ShapeDtypePytree, ...]
 type _RouteOutput = tuple[
@@ -60,27 +65,27 @@ type _RouteOutput = tuple[
 def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered owner walk
     *,
     inventory: ChunkProfileInventory,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     period: int,
     states: _Carrier,
     regime_ids: jax.ShapeDtypeStruct,
     roles: jax.ShapeDtypeStruct,
     regime_names_to_ids: RegimeNamesToIds,
     flat_params: FlatParams,
-    values: Mapping[int, Mapping[str, jax.Array | jax.ShapeDtypeStruct]],
+    values: DeclaredValues,
     ages: TimeAxis,
     key: jax.ShapeDtypeStruct,
     taste_key: jax.ShapeDtypeStruct | None,
     n_agents: int,
-    widths: Mapping[str, int],
+    widths: frozendict[str, int],
     logger: logging.Logger,
     max_compilation_workers: int | None = None,
-    current_iid_override_schema: CurrentIIDOverrideSchema = (),
+    current_iid_override_schema: CurrentIIDOverrideSchema = frozendict(),
 ) -> tuple[
     _Carrier,
     jax.ShapeDtypeStruct,
     jax.ShapeDtypeStruct,
-    Mapping[str, PreparedDecisionProfile],
+    frozendict[str, PreparedDecisionProfile],
 ]:
     """Compile independent frontiers of composition decisions, then adopt profiles.
 
@@ -89,14 +94,21 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     output layouts and the resulting bases are known. The ordered inventory
     adopts actual compiled outputs and complete reports from the shared cache.
     """
-    actors = {
-        name: regime
-        for name, regime in regimes.items()
-        if period in regime.simulation.composition_queries
-    }
+    actors = frozendict(
+        {
+            name: regime
+            for name, regime in regimes.items()
+            if period in regime.simulation.composition_queries
+        }
+    )
     if not actors:
-        return states, regime_ids, roles, {}
-    bindings = composition_action_bindings(actors=actors, period=period)
+        return states, regime_ids, roles, frozendict()
+    actor_order = tuple(
+        by_position(items=actors, position=lambda name: actors[name].regime_id)
+    )
+    bindings = composition_action_bindings(
+        actors=actors, period=period, actor_order=actor_order
+    )
     devices = inventory.runtime.agent_devices
     agent = agent_operand_sharding(devices=devices)
     shared = simulation_value_sharding(stored_sharding=agent, devices=devices)
@@ -117,28 +129,30 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             "jax.ShapeDtypeStruct",
             inventory.operation(
                 function=function,
-                arguments={
-                    "key": root,
-                    "address_words": jax.ShapeDtypeStruct(
-                        (8,), np.uint32, sharding=shared
-                    ),
-                    "agent_start": jax.ShapeDtypeStruct(
-                        (2,), np.uint32, sharding=shared
-                    ),
-                    "last_real_agent": jax.ShapeDtypeStruct(
-                        (2,), np.uint32, sharding=shared
-                    ),
-                    "period": jax.ShapeDtypeStruct((), np.uint32, sharding=shared),
-                },
-                static_arguments={"agent_count": n_agents},
+                arguments=frozendict(
+                    {
+                        "key": root,
+                        "address_words": jax.ShapeDtypeStruct(
+                            (8,), np.uint32, sharding=shared
+                        ),
+                        "agent_start": jax.ShapeDtypeStruct(
+                            (2,), np.uint32, sharding=shared
+                        ),
+                        "last_real_agent": jax.ShapeDtypeStruct(
+                            (2,), np.uint32, sharding=shared
+                        ),
+                        "period": jax.ShapeDtypeStruct((), np.uint32, sharding=shared),
+                    }
+                ),
+                static_arguments=frozendict({"agent_count": n_agents}),
                 agent_outputs=True,
             ),
         )
 
     keys = {
         shock: window(function=draw_window_keys, root=key)
-        for binding in bindings.values()
-        for shock in binding.group.shocks
+        for _, binding in bindings
+        for shock in binding.group.order
     }
     tastes = {
         name: window(
@@ -147,12 +161,10 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         for name, regime in actors.items()
         if regime.has_taste_shocks
     }
-    params = {name: dict(flat_params.get(name, {})) for name in bindings}
+    params = {name: dict(flat_params.get(name, {})) for name, _ in bindings}
     overrides = current_iid_override_prototype(
         schema=current_iid_override_schema,
-        names=tuple(
-            shock for binding in bindings.values() for shock in binding.group.shocks
-        ),
+        names=tuple(shock for _, binding in bindings for shock in binding.group.order),
         n_agents=n_agents,
         sharding=agent,
     )
@@ -176,39 +188,47 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         arguments = queries.arguments(
             context=CoreBuildContext(
                 state_action_space=context.state_action_space,
-                next_regime_to_V_arr=values.get(period + 1, {}),
-                next_regime_to_continuation={},
+                next_regime_to_V_arr=frozendict(values.get(period + 1, {})),
+                next_regime_to_continuation=frozendict(),
                 flat_params=flat_params,
                 period=period,
                 ages=ages,
-                same_period_regime_to_V_arr=values.get(period, {}),
-                edge_regime_to_V_arr=values.get(period + 1, {}),
+                same_period_regime_to_V_arr=frozendict(values.get(period, {})),
+                edge_regime_to_V_arr=frozendict(values.get(period + 1, {})),
             ),
             fixed_flat_params=plan.fixed_flat_params,
         )
-        inputs = {
-            "states": columns[name],
-            "keys": keys,
-            "overrides": overrides,
-            "_holders": holders,
-            **(
-                {}
-                if family == "exit_full"
-                else {
-                    "taste_keys": {queries.root: tastes[name]} if name in tastes else {}
-                }
-            ),
-            "query_arguments": {
-                query: {
-                    key: abstract_tree(tree=value, sharding=shared)
-                    for key, value in row.items()
-                }
-                for query, row in arguments.items()
-            },
-            "group_params": abstract_tree(tree=params, sharding=shared),
-            **({"held_bases": bases} if bases is not None else {}),
-            **({"produced": produced} if produced is not None else {}),
-        }
+        inputs = frozendict(
+            {
+                "states": columns[name],
+                "keys": keys,
+                "overrides": overrides,
+                "_holders": holders,
+                **(
+                    {}
+                    if family == "exit_full"
+                    else {
+                        "taste_keys": {queries.root: tastes[name]}
+                        if name in tastes
+                        else {}
+                    }
+                ),
+                "query_arguments": frozendict(
+                    {
+                        query: frozendict(
+                            {
+                                key: abstract_tree(tree=value, sharding=shared)
+                                for key, value in row.items()
+                            }
+                        )
+                        for query, row in arguments.items()
+                    }
+                ),
+                "group_params": abstract_tree(tree=params, sharding=shared),
+                **({"held_bases": bases} if bases is not None else {}),
+                **({"produced": produced} if produced is not None else {}),
+            }
+        )
         program = getattr(regime.simulation.programs, family)[period]
         if wave is not None:
             # The prepass discards these lowered-only descriptors. Ordered
@@ -226,7 +246,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     widths=concrete_widths,
                     wave=wave,
                     label=(
-                        f"{name} {family} (period {period}, widths={concrete_widths!r})"
+                        f"{name} {family} (period {period}, "
+                        f"widths={dict(concrete_widths)!r})"
                     ),
                 ),
             )
@@ -253,25 +274,29 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     ) -> None:
         inventory.operation(
             function=_answer_status,
-            arguments={
-                "valid": answer[3],
-                "support": answer[2],
-                "law_valid": frame[6],
-                "holders": holders,
-            },
+            arguments=frozendict(
+                {
+                    "valid": answer[3],
+                    "support": answer[2],
+                    "law_valid": frame[6],
+                    "holders": holders,
+                }
+            ),
         )
         if landings:
             inventory.operation(
                 function=_query_reached_landing_totals,
-                arguments={"counts": answer[4], "holders": holders},
+                arguments=frozendict({"counts": answer[4], "holders": holders}),
             )
 
     originals: dict[str, tuple[_Answer, _Frame]] = {}
     projections = {}
     adjustments = {}
     routes = []
-    full_holders = {}
-    for name, regime in actors.items():
+    state_updates = []
+    sources = []
+    for name in actor_order:
+        regime = actors[name]
         queries = regime.simulation.composition_queries[period].full
         if queries is None:
             continue
@@ -279,17 +304,19 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             "jax.ShapeDtypeStruct",
             inventory.operation(
                 function=_regime_mask,
-                arguments={"regime_ids": regime_ids, "regime_id": codes[name]},
+                arguments=frozendict(
+                    {"regime_ids": regime_ids, "regime_id": codes[name]}
+                ),
                 agent_arg_names=("regime_ids",),
                 agent_outputs=True,
             ),
         )
-        full_holders[name] = holders
-    if full_holders:
+        sources.append((name, queries, holders))
+    if sources:
         with _compilation_wave(
             max_compilation_workers=max_compilation_workers, logger=logger
         ) as wave:
-            for name, holders in full_holders.items():
+            for name, _, holders in sources:
                 native(
                     name=name,
                     family="exit_full",
@@ -297,11 +324,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     holders=holders,
                     wave=wave,
                 )
-    for name, regime in actors.items():
-        queries = regime.simulation.composition_queries[period].full
-        if queries is None:
-            continue
-        holders = full_holders[name]
+    for name, queries, holders in sources:
+        regime = actors[name]
         output = native(name=name, family="exit_full", columns=states, holders=holders)
         answer, frame = cast("_Answer", output[0]), cast("_Frame", output[1])
         originals[name] = (answer, frame)
@@ -311,49 +335,53 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             holders=holders,
             landings=bool(queries.landing_checks),
         )
-        projected = cast("Mapping[str, ShapeDtypePytree]", output[2])
-        paid = cast("Mapping[str, ShapeDtypePytree]", output[3])
-        for identifier, members in queries.definitions[
-            queries.root
-        ].composition_action_targets.items():
-            for member, query in members.items():
-                target = queries.definitions[query].read
-                address = f"{name}:{query}"
-                projections[address], adjustments[address] = (
-                    projected[query],
-                    paid[query],
+        projected = cast("dict[str, ShapeDtypePytree]", output[2])
+        paid = cast("dict[str, ShapeDtypePytree]", output[3])
+        root = queries.definitions[queries.root]
+        if root.state_updates:
+            address = f"{name}:{queries.root}"
+            projections[address] = projected[queries.root]
+            state_updates.append((name, address))
+        for identifier, member, query in root.composition_routes:
+            target = queries.definitions[query].read
+            address = f"{name}:{query}"
+            projections[address], adjustments[address] = (
+                projected[query],
+                paid[query],
+            )
+            destination = regimes[target.target]
+            routes.append(
+                (
+                    name,
+                    target.target,
+                    identifier,
+                    None if member == "self" else regime.member_names_to_ids[member],
+                    role_code(
+                        name=target.role or None,
+                        role_ids=destination.member_names_to_ids,
+                    ),
+                    address,
                 )
-                destination = regimes[target.target]
-                routes.append(
-                    (
-                        name,
-                        target.target,
-                        identifier,
-                        None
-                        if member == "self"
-                        else regime.member_names_to_ids[member],
-                        role_code(
-                            name=target.role or None,
-                            role_ids=destination.member_names_to_ids,
-                        ),
-                        address,
-                    )
-                )
+            )
     decisions = {name: answer[1] for name, (answer, _) in originals.items()}
     final_ids, final_roles, final_states, moved, paid = cast(
         "_RouteOutput",
         inventory.operation(
             function=route_original_agents,
-            arguments={
-                "original_regime_ids": regime_ids,
-                "original_roles": roles,
-                "original_states": states,
-                "decisions": decisions,
-                "projections": projections,
-                "adjustments": adjustments,
-                "regime_ids": codes,
-            },
-            static_arguments={"routes": tuple(routes)},
+            arguments=frozendict(
+                {
+                    "original_regime_ids": regime_ids,
+                    "original_roles": roles,
+                    "original_states": states,
+                    "decisions": decisions,
+                    "projections": projections,
+                    "adjustments": adjustments,
+                    "regime_ids": codes,
+                }
+            ),
+            static_arguments=frozendict(
+                {"state_updates": tuple(state_updates), "routes": tuple(routes)}
+            ),
             agent_arg_names=(
                 "original_regime_ids",
                 "original_roles",
@@ -365,43 +393,60 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             agent_outputs=True,
         ),
     )
+    source_order = tuple(name for name, _, _ in sources)
     bases = inventory.operation(
         function=_original_bases,
-        arguments={
-            "regime_ids": regime_ids,
-            "bases": {name: frame[2] for name, (_, frame) in originals.items()},
-            "regime_names_to_ids": codes,
-        },
+        static_arguments=frozendict({"source_order": source_order}),
+        arguments=frozendict(
+            {
+                "regime_ids": regime_ids,
+                "bases": {name: frame[2] for name, (_, frame) in originals.items()},
+                "regime_names_to_ids": codes,
+            }
+        ),
         agent_arg_names=("regime_ids", "bases"),
         agent_outputs=True,
     )
     produced = inventory.operation(
         function=_original_produced,
-        arguments={
-            "regime_ids": regime_ids,
-            "availability": {name: frame[7] for name, (_, frame) in originals.items()},
-            "regime_names_to_ids": codes,
-        },
-        static_arguments={
-            "physical_names": tuple(
-                (name, tuple(cast("Mapping[str, jax.ShapeDtypeStruct]", frame[0])))
-                for name, (_, frame) in originals.items()
-            ),
-        },
+        arguments=frozendict(
+            {
+                "regime_ids": regime_ids,
+                "availability": {
+                    name: frame[7] for name, (_, frame) in originals.items()
+                },
+                "regime_names_to_ids": codes,
+            }
+        ),
+        static_arguments=frozendict(
+            {
+                "physical_names": tuple(
+                    (
+                        name,
+                        actors[name]
+                        .simulation.composition_queries[period]
+                        .original_physical_names,
+                    )
+                    for name in source_order
+                ),
+            }
+        ),
         agent_arg_names=("regime_ids", "availability"),
         agent_outputs=True,
     )
     moving_holders = {}
-    for name in actors:
+    for name in actor_order:
         holders = cast(
             "jax.ShapeDtypeStruct",
             inventory.operation(
                 function=_moving_actor_rows,
-                arguments={
-                    "moved": moved,
-                    "regime_ids": final_ids,
-                    "regime_id": codes[name],
-                },
+                arguments=frozendict(
+                    {
+                        "moved": moved,
+                        "regime_ids": final_ids,
+                        "regime_id": codes[name],
+                    }
+                ),
                 agent_arg_names=("moved", "regime_ids"),
                 agent_outputs=True,
             ),
@@ -421,7 +466,9 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 wave=wave,
             )
     prepared = {}
-    for name, regime in actors.items():
+    updated_states = dict(final_states)
+    for name in actor_order:
+        regime = actors[name]
         holders = moving_holders[name]
         output = native(
             name=name,
@@ -442,10 +489,27 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 .landing_checks
             ),
         )
+        selected_states = cast("dict[str, jax.ShapeDtypeStruct]", output[2])
+        if selected_states:
+            updated_states[name] = cast(
+                "frozendict[str, jax.ShapeDtypeStruct]",
+                inventory.operation(
+                    function=apply_retained_state_updates,
+                    arguments=frozendict(
+                        {
+                            "states": final_states[name],
+                            "updates": selected_states,
+                            "holders": holders,
+                        }
+                    ),
+                    agent_arg_names=("states", "updates", "holders"),
+                    agent_outputs=True,
+                ),
+            )
         source_answer, source_frame = originals.get(name, (answer, frame))
         names = regime.simulation.composition_queries[period].physical_names
-        source_physical = cast("Mapping[str, jax.ShapeDtypeStruct]", source_frame[0])
-        target_physical = cast("Mapping[str, jax.ShapeDtypeStruct]", frame[0])
+        source_physical = cast("dict[str, jax.ShapeDtypeStruct]", source_frame[0])
+        target_physical = cast("dict[str, jax.ShapeDtypeStruct]", frame[0])
         reporting_sources = {name} | {
             source for source, target, *_ in routes if target == name
         }
@@ -453,42 +517,46 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             "PreparedDecisionProfile",
             inventory.operation(
                 function=_final_decision,
-                arguments={
-                    "moved": moved,
-                    "roles": final_roles,
-                    "paid": paid,
-                    "source_indices": source_answer[1],
-                    "source_value": source_answer[0],
-                    "source_physical": {key: source_physical[key] for key in names},
-                    "target_indices": answer[1],
-                    "target_value": answer[0],
-                    "target_physical": {key: target_physical[key] for key in names},
-                    "original_regime_ids": regime_ids,
-                    "regime_names_to_ids": codes,
-                    "original_physical": {
-                        source: original[0]
-                        for source, (_, original) in originals.items()
-                        if source in reporting_sources
-                    },
-                    "original_available": {
-                        source: original[7]
-                        for source, (_, original) in originals.items()
-                        if source in reporting_sources
-                    },
-                },
-                static_arguments={
-                    "actor_name": name,
-                    "categorical_names": tuple(
-                        shock
-                        for binding in bindings.values()
-                        for shock, law in binding.group.shocks.items()
-                        if isinstance(law, Discrete)
-                    ),
-                    "member_ids": tuple(
-                        role_code(name=member, role_ids=regime.member_names_to_ids)
-                        for member in regime.members
-                    ),
-                },
+                arguments=frozendict(
+                    {
+                        "moved": moved,
+                        "roles": final_roles,
+                        "paid": paid,
+                        "source_indices": source_answer[1],
+                        "source_value": source_answer[0],
+                        "source_physical": {key: source_physical[key] for key in names},
+                        "target_indices": answer[1],
+                        "target_value": answer[0],
+                        "target_physical": {key: target_physical[key] for key in names},
+                        "original_regime_ids": regime_ids,
+                        "regime_names_to_ids": codes,
+                        "original_physical": {
+                            source: original[0]
+                            for source, (_, original) in originals.items()
+                            if source in reporting_sources
+                        },
+                        "original_available": {
+                            source: original[7]
+                            for source, (_, original) in originals.items()
+                            if source in reporting_sources
+                        },
+                    }
+                ),
+                static_arguments=frozendict(
+                    {
+                        "actor_name": name,
+                        "categorical_names": _categorical_names(
+                            actors=actors,
+                            source_order=source_order,
+                            period=period,
+                            bindings=bindings,
+                        ),
+                        "member_ids": tuple(
+                            role_code(name=member, role_ids=regime.member_names_to_ids)
+                            for member in regime.members
+                        ),
+                    }
+                ),
                 agent_arg_names=(
                     "moved",
                     "roles",
@@ -506,7 +574,7 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 agent_outputs=True,
             ),
         )
-    return final_states, final_ids, final_roles, prepared
+    return frozendict(updated_states), final_ids, final_roles, frozendict(prepared)
 
 
 def _compilation_wave(

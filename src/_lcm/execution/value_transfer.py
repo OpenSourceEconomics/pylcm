@@ -12,7 +12,6 @@ import math
 from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import StrEnum
-from types import MappingProxyType
 from typing import Protocol, TypedDict, cast, runtime_checkable
 
 import jax
@@ -30,6 +29,7 @@ from _lcm.typing import (
     ArgumentTree,
     DataclassInstance,
     HostArray,
+    JaxDict,
     RegimeName,
     StateName,
 )
@@ -79,7 +79,7 @@ class TransferOperationClass(StrEnum):
     COLLECTIVE = "collective"
 
 
-_OPERATION_CLASS_BY_KIND = MappingProxyType(
+_OPERATION_CLASS_BY_KIND = frozendict(
     {
         ValueTransferKind.ALIGNED_LOCAL: TransferOperationClass.LOCAL,
         ValueTransferKind.COPY_TO_SOURCE_LAYOUT: TransferOperationClass.DEVICE_COPY,
@@ -820,13 +820,13 @@ def apply_value_transfer(
     return copied
 
 
-def apply_value_transfer_plan(
+def apply_value_transfer_plan[T: ArgumentTree](
     *,
-    arguments: Mapping[str, ArgumentTree],
+    arguments: JaxDict[str, T],
     plan: Iterable[ResolvedValueTransfer],
     cache: TransferCache | None = None,
     on_materialized: MaterializedTransferObserver | None = None,
-) -> MappingProxyType[str, ArgumentTree]:
+) -> frozendict[str, ArgumentTree]:
     """Apply a transfer plan to an immutable copy of a core-argument tree.
 
     `arguments` may be the plain keyword dict an executable call receives; the
@@ -842,7 +842,7 @@ def apply_value_transfer_plan(
 
     A source locator is the read's named argument, or ``channel.value`` when it
     names none, followed by ``path``. Each locator may occur once in a plan.
-    Mappings are rebuilt in their original iteration order and frozen; tuples
+    Mappings are rebuilt by key and frozen; tuples
     remain tuples. Other containers are unsupported, so lowering and runtime
     dispatch cannot silently disagree about traversal.
     """
@@ -851,7 +851,7 @@ def apply_value_transfer_plan(
         raise TypeError(msg)
     transfers = tuple(plan)
     seen: set[tuple[str, tuple[str | int, ...]]] = set()
-    result = MappingProxyType(dict(arguments))
+    result: frozendict[str, ArgumentTree] = frozendict(arguments)
     for transfer in transfers:
         if not isinstance(transfer, ResolvedValueTransfer):
             msg = "A value-transfer plan may contain only ResolvedValueTransfer items."
@@ -876,9 +876,9 @@ def apply_value_transfer_plan(
             cache=cache,
             on_materialized=on_materialized,
         )
-        updated = dict(result)
+        updated = dict[str, ArgumentTree](result)
         updated[root] = replaced
-        result = MappingProxyType(updated)
+        result = frozendict(updated)
     return result
 
 
@@ -994,7 +994,7 @@ def _replace_transfer_leaf(
             cache=cache,
             on_materialized=on_materialized,
         )
-        return MappingProxyType(updated)
+        return frozendict(updated)
     if isinstance(node, tuple):
         if type(segment) is not int:
             msg = (
@@ -1008,8 +1008,8 @@ def _replace_transfer_leaf(
                 f"{traversed!r}."
             )
             raise IndexError(msg)
-        updated = list(node)
-        updated[segment] = _replace_transfer_leaf(
+        elements = list(node)
+        elements[segment] = _replace_transfer_leaf(
             node=node[segment],
             path=rest,
             transfer=transfer,
@@ -1017,7 +1017,7 @@ def _replace_transfer_leaf(
             cache=cache,
             on_materialized=on_materialized,
         )
-        return tuple(updated)
+        return tuple(elements)
     if is_dataclass(node) and not isinstance(node, type):
         return _replace_dataclass_field(
             node=node,

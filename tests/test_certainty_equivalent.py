@@ -2171,7 +2171,7 @@ class _HalvedLinearExpectation(LinearExpectation):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],  # noqa: ARG002
+        params: dict[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         return 0.5 * jnp.sum(weights * values, axis=-1) / jnp.sum(weights, axis=-1)
 
@@ -2185,7 +2185,7 @@ class _CompleteHalvedLinearExpectation(LinearExpectation):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],
+        params: dict[str, FloatND],
     ) -> FloatND:
         return 0.5 * super().aggregate(values=values, weights=weights, params=params)
 
@@ -2195,7 +2195,7 @@ class _CompleteHalvedLinearExpectation(LinearExpectation):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: dict[str, FloatND],
     ) -> FloatND:
         return 0.5 * super().aggregate_scaled(
             values=values,
@@ -2411,7 +2411,7 @@ class _OrdinaryOnlyMean(CertaintyEquivalent):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],  # noqa: ARG002
+        params: dict[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         return jnp.sum(weights * values, axis=-1) / jnp.sum(weights, axis=-1)
 
@@ -2426,7 +2426,7 @@ class _ScaledAwareMean(_OrdinaryOnlyMean):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: dict[str, FloatND],
     ) -> FloatND:
         return LinearExpectation().aggregate_scaled(
             values=values, coefficients=coefficients, shifts=shifts, params=params

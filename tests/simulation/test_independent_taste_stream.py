@@ -1,7 +1,6 @@
 """A taste seed couples counterfactual draws without fixing their state stream."""
 
 import importlib
-from collections.abc import Mapping
 from typing import Literal, cast
 
 import jax
@@ -38,15 +37,15 @@ def test_taste_toggle_keeps_scheduled_named_shock_draws() -> None:
     for enabled in (False, True):
         model = Model(
             regimes={
+                "done": Regime(
+                    states={"shock": process},
+                    functions={"utility": lambda shock: shock},
+                ),
                 "alive": Regime(
                     states={"shock": process},
                     actions={"work": DiscreteGrid(taste_shocks_toy.WorkChoice)},
                     functions={"utility": lambda shock, work: shock + work},
                     taste_shocks=ExtremeValueTasteShocks() if enabled else None,
-                ),
-                "done": Regime(
-                    states={"shock": process},
-                    functions={"utility": lambda shock: shock},
                 ),
             },
             n_periods=2,
@@ -89,7 +88,7 @@ def _capture_decision_keys(*, monkeypatch: pytest.MonkeyPatch) -> list[np.ndarra
         programs: SimulationPrograms,
         family: str,
         period: int,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         n_agents: int,
     ) -> PytreeValue:
         if family == "decision" and "taste_shock_key" in arguments:

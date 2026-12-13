@@ -20,7 +20,7 @@ channel the read consumes.
 """
 
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import TypedDict, Unpack
 
 import numpy as np
@@ -67,18 +67,18 @@ type _SignatureLaw = Callable[..., dict[ReferenceName, ArgumentTree]]
 
 class _ChannelInputs(TypedDict):
     regime_transition: _SignatureLaw
-    target_laws: Mapping[RegimeName, tuple[_SignatureLaw, ...]]
-    target_weight_laws: Mapping[RegimeName, _SignatureLaw | None]
-    target_resources_arg_names: Mapping[RegimeName, frozenset[str]]
+    target_laws: frozendict[RegimeName, tuple[_SignatureLaw, ...]]
+    target_weight_laws: frozendict[RegimeName, _SignatureLaw | None]
+    target_resources_arg_names: frozendict[RegimeName, frozenset[str]]
     discount_factor_dag: _SignatureLaw
     interval_schedule_dags: tuple[_SignatureLaw, ...]
 
 
 class _ChannelOverrides(TypedDict, total=False):
     regime_transition: _SignatureLaw
-    target_laws: Mapping[RegimeName, tuple[_SignatureLaw, ...]]
-    target_weight_laws: Mapping[RegimeName, _SignatureLaw | None]
-    target_resources_arg_names: Mapping[RegimeName, frozenset[str]]
+    target_laws: frozendict[RegimeName, tuple[_SignatureLaw, ...]]
+    target_weight_laws: frozendict[RegimeName, _SignatureLaw | None]
+    target_resources_arg_names: frozendict[RegimeName, frozenset[str]]
     discount_factor_dag: _SignatureLaw
     interval_schedule_dags: tuple[_SignatureLaw, ...]
 
@@ -191,15 +191,19 @@ def _reads(*names: ReferenceName) -> _SignatureLaw:
 
 _QUIET: _ChannelInputs = {
     "regime_transition": _reads("age"),
-    "target_laws": {
-        "alive": (_reads("savings", "kind"),),
-        "dead": (_reads("savings"),),
-    },
-    "target_weight_laws": {"alive": _reads("age"), "dead": None},
-    "target_resources_arg_names": {
-        "alive": frozenset({"liquid", "income"}),
-        "dead": frozenset({"liquid"}),
-    },
+    "target_laws": frozendict(
+        {
+            "alive": (_reads("savings", "kind"),),
+            "dead": (_reads("savings"),),
+        }
+    ),
+    "target_weight_laws": frozendict({"alive": _reads("age"), "dead": None}),
+    "target_resources_arg_names": frozendict(
+        {
+            "alive": frozenset({"liquid", "income"}),
+            "dead": frozenset({"liquid"}),
+        }
+    ),
     "discount_factor_dag": _reads("kind"),
     "interval_schedule_dags": (_reads("liquid", "kind"),),
 }
@@ -207,28 +211,36 @@ _QUIET: _ChannelInputs = {
 _CHANNEL_CASES: dict[str, _ChannelOverrides] = {
     "regime_transition": {"regime_transition": _reads("age", "work")},
     "target_law": {
-        "target_laws": {
-            **_QUIET["target_laws"],
-            "dead": (_reads("savings", "work"),),
-        },
+        "target_laws": frozendict(
+            {
+                **_QUIET["target_laws"],
+                "dead": (_reads("savings", "work"),),
+            }
+        ),
     },
     "cliff_target_map": {
-        "target_laws": {
-            **_QUIET["target_laws"],
-            "alive": (_reads("savings", "kind", "work"),),
-        },
+        "target_laws": frozendict(
+            {
+                **_QUIET["target_laws"],
+                "alive": (_reads("savings", "kind", "work"),),
+            }
+        ),
     },
     "stochastic_state_weight": {
-        "target_weight_laws": {
-            **_QUIET["target_weight_laws"],
-            "alive": _reads("age", "work"),
-        },
+        "target_weight_laws": frozendict(
+            {
+                **_QUIET["target_weight_laws"],
+                "alive": _reads("age", "work"),
+            }
+        ),
     },
     "child_resources": {
-        "target_resources_arg_names": {
-            **_QUIET["target_resources_arg_names"],
-            "alive": frozenset({"liquid", "income", "work"}),
-        },
+        "target_resources_arg_names": frozendict(
+            {
+                **_QUIET["target_resources_arg_names"],
+                "alive": frozenset({"liquid", "income", "work"}),
+            }
+        ),
     },
     "discount_factor": {"discount_factor_dag": _reads("kind", "work")},
     "interval_schedule_variable": {

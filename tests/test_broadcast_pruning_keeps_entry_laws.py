@@ -135,7 +135,7 @@ def _model_level_model() -> Model:
     """The same model with `health` promoted to a model-level state."""
     return _build(
         regimes={"working": _working_regime(), "retired": _retired_regime()},
-        states={"health": DiscreteGrid(category_class=_Health)},
+        states=frozendict({"health": DiscreteGrid(category_class=_Health)}),
     )
 
 
@@ -219,7 +219,7 @@ def test_an_unkeyed_entry_law_survives_toward_a_retaining_target() -> None:
             ),
             "retired": _retired_regime(),
         },
-        states={"health": DiscreteGrid(category_class=_Health)},
+        states=frozendict({"health": DiscreteGrid(category_class=_Health)}),
     )
     working = model.user_regimes["working"]
 
@@ -239,7 +239,7 @@ def test_an_identity_law_goes_with_the_state_it_fixes() -> None:
             ),
             "retired": _retired_regime(functions={"utility": _bequest_utility}),
         },
-        states={"health": DiscreteGrid(category_class=_Health)},
+        states=frozendict({"health": DiscreteGrid(category_class=_Health)}),
     )
     working = model.user_regimes["working"]
 
@@ -255,7 +255,7 @@ def test_a_keyed_law_is_dropped_when_no_target_retains_the_state() -> None:
             "working": _working_regime(),
             "retired": _retired_regime(functions={"utility": _bequest_utility}),
         },
-        states={"health": DiscreteGrid(category_class=_Health)},
+        states=frozendict({"health": DiscreteGrid(category_class=_Health)}),
     )
     working = model.user_regimes["working"]
 
@@ -286,10 +286,12 @@ def test_a_kept_entry_law_leaves_no_dangling_reference() -> None:
             ),
             "retired": _retired_regime(),
         },
-        states={
-            "health": DiscreteGrid(category_class=_Health),
-            "endowment": LinSpacedGrid(start=0.0, stop=1.0, n_points=3),
-        },
+        states=frozendict(
+            {
+                "health": DiscreteGrid(category_class=_Health),
+                "endowment": LinSpacedGrid(start=0.0, stop=1.0, n_points=3),
+            }
+        ),
     )
     working = model.user_regimes["working"]
 
@@ -320,7 +322,7 @@ def test_an_entry_law_reading_the_state_itself_keeps_the_state() -> None:
             ),
             "retired": _retired_regime(),
         },
-        states={"health": DiscreteGrid(category_class=_Health)},
+        states=frozendict({"health": DiscreteGrid(category_class=_Health)}),
     )
 
     assert model.pruned_variables["working"] == frozenset()

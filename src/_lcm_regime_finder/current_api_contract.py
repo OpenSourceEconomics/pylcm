@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import functools
 from inspect import Signature
-from types import CodeType, FunctionType, MappingProxyType, ModuleType, UnionType
+from types import CodeType, FunctionType, ModuleType, UnionType
 from typing import TypeAliasType
 from .callable_identity import _code_digest, note_lost_source
 from .records import JSONValue
@@ -28,16 +28,21 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = 'ac9412b0bd814db5e201a38846fc7cc07dc789d0f9fb4e6fc4d32bdc038749dd'
+_TRANSITION_FILE = 'd0c8f6b58c30bbccdbfa6673284ec3c8cd1e3b2c9a28fbdd4b3b6492cbc41d14'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
-# third lands each edge at its target's next occurrence in `resolve_demand`.
+# third lands each edge at its target's next occurrence in `resolve_demand`; the
+# fourth takes the regime names as a set; the fifth annotates its laws as
+# `frozendict`; the sixth annotates the keyword arguments `_read` takes as a `dict`.
 _SCHEDULES_FILES = (
     'b9b26eacf800b5be94f84ba493e4f4686b9ac5b81610303a2ac38b8a1bee8d27',
     '4e7ccbe7dbacb185351281459b8175715e8e2c1408cf53442fae77ae35a55501',
-    'f3ff9e4be38b96b04c519bed2c4cc1cdccbeb15ba2257e8585c92d6803671f39',
+    'dae75a4b903e91ad8a464146c5bef71d4b9320a8cf408c4f9a9c63e30b737774',
+    'e9ccb9f3112256835793d6fee7f64652741b9ba703bb06de2a38274ff044e008',
+    '4c54020709d30dd2844645294cb0241a0136e41b1916f7f6b6406615fca7f0d7',
+    '747831f0f704b437939484f98e9efa0163c4ff5c37598dedf65695567eb4058f',
 )
-_AUTHORITIES = {
+_AUTHORITIES = frozendict({
     '_lcm.regime_building.schedules._PeriodDispatch': (
         ('e20e034a51b1280119819b4215d3e19cbae960e7f1baba2c10ea731e1b94b4f7',
          ('a6d5b3e9a861607d4e77f1b686e54ef817811db3b30dc8dbe474fd433ca6c64e',)),
@@ -61,60 +66,63 @@ _AUTHORITIES = {
         (_TRANSITION_FILE,),
     ),
     'lcm.temporal._TemporalDecorator': (
-        'c73722027a1fcdf9b30823e45e5e6111f3b05aa44045505fbab2a6abae4a92ad',
-        ('4d4c9125844b0e0612a28eeb20288dbcc0d2591a0a91c89f12f4528605e415a0',),
+        'ae9c6cbeb2d0d37169d22fc388ce6f246c5cd67c5010fc07cfdc7bd27f403ba2',
+        ('f77240585c442ef52a3966de97a5fd2d4ba1d03a47c6fb1a286044ee61729eee',),
     ),
     '_lcm.regime_building.value_adapter.ValueAdapter': (
-        ('a48b54b7ba830047d6aa6f669e82775d80d687dc6576ea9e4d2d3e9104e5860d',
-         ('9cbc7092263d5d39998fe546120e9313b83a81d63e1f31181c0cfe7ecc8ee32b',)),
+        ('23a580f312bb25e5eab9352cfb7b3d8a273d5abc0d03f228c7fcf9cfb316f057',
+         ('1c6b01ae4b8b785ede75b72778292fe43c1f8b7a15da05d4053957f7988b52e8',
+          '6d17a8999ddb1d3d23c64e238500de767ffd78a6acb95e2e0893bb86c27eec2f')),
         ('46d796380a1afe65bf0c94fe9264db510394599c4a34f2adcfd949e94849c5b5',
          ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',)),
     ),
     '_lcm.output_roles.InRole': (
         'debd4c4c4de6800dcdb328f4909cdecf033df81ff76e8433f048c439aeae794b',
-        ('e96af24d2583b8cb734f26a3503c6d592d6cc1f35cc461732833ace7d97ecfd4',),
+        ('ebf358d4bd5bb76046cd102fd9b871f4688e38a20740ca4da46aa0b28b4d45d3',),
     ),
     '_lcm.utils.functools._WrappedCallable': (
         'd873f3c4cd5c0ac4254ea31e5bffba5181e4b520d0bef9be200c5667021529d9',
-        ('f0bac3bd822f157e43b08b2f677aca8142fa0e60e101cfd6af5a2e69327132dd',),
+        ('ca550f3f21acaa036ed88b4352a0c0ad56ac1a3255a54546bcdc96197ee042ff',),
     ),
     '_lcm.output_roles.OutputRole': (
         '8a528a29ed7f27c87d1bebd2de6fe42276af2cedc8d986758ef2cc8988f57e4f',
-        ('e96af24d2583b8cb734f26a3503c6d592d6cc1f35cc461732833ace7d97ecfd4',),
+        ('ebf358d4bd5bb76046cd102fd9b871f4688e38a20740ca4da46aa0b28b4d45d3',),
     ),
     # The finder reads `targets`, `law`, `gates` and `arrivals` of this class;
     # `validate_original_types` refuses a non-empty `roles`.
     "lcm.transition.Transition": (
-        "19ba1410538e08c95e5b289ffc1591702faeab1f6d5b230dd6237a28de4ae926",
+        "15a71ffc7516ce6bcc9d5c8accf1a7fdfef89a352d2a84ba655e6d5b6203fcec",
         (_TRANSITION_FILE,),
     ),
-}
+})
 
-_NATIVE_CALL_SOURCES = MappingProxyType({
+_NATIVE_CALL_SOURCES = frozendict({
     '_lcm.regime_building.value_adapter.ValueAdapter': frozenset({
-        ('9cbc7092263d5d39998fe546120e9313b83a81d63e1f31181c0cfe7ecc8ee32b',
+        ('1c6b01ae4b8b785ede75b72778292fe43c1f8b7a15da05d4053957f7988b52e8',
+         'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
+        ('6d17a8999ddb1d3d23c64e238500de767ffd78a6acb95e2e0893bb86c27eec2f',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',
          '991053e32d97e7ea21bf0cb93648389d63d2cb6133e858de90074786457ed618'),
     }),
     '_lcm.output_roles.InRole': frozenset({
-        ('e96af24d2583b8cb734f26a3503c6d592d6cc1f35cc461732833ace7d97ecfd4',
+        ('ebf358d4bd5bb76046cd102fd9b871f4688e38a20740ca4da46aa0b28b4d45d3',
          '7a5565d7bde4bd3bdf2053a6de0ded841594fb997e7e409690becb26a50c1b4a'),
     }),
 })
 
-_CONVERTER_SOURCES = MappingProxyType({
+_CONVERTER_SOURCES = frozendict({
     'as_bool': '0ecd2a5840b9b6f7d96bbe11863df469be7bfffbd7a84006ada8daa79a7c11ba',
     'as_canonical_float': 'ef6ed4b3697c23cb57c944670ecdee2982143e2517e21a891cd289001b62b2b9',
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
 })
 _CONVERTER_FILE = 'ad663c3461f511b64bdbad3fc9741d1ee54e18c2c3df52555cbb6c1a2cace29e'
-_TEMPORAL_FILE = '4d4c9125844b0e0612a28eeb20288dbcc0d2591a0a91c89f12f4528605e415a0'
-_TEMPORAL_FACTORY = 'ce0fe5eb97d9ba8983f58a3d2fe4ec573269d0213a7b5324b86f0e6e9dab1aac'
+_TEMPORAL_FILE = 'f77240585c442ef52a3966de97a5fd2d4ba1d03a47c6fb1a286044ee61729eee'
+_TEMPORAL_FACTORY = 'd02518d4dc773dfd14f399d4dba039cc188240313946a1d8e3b47b0d9b426100'
 _TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
 _TEMPORAL_CODE_CONTRACT = 'source-bound-native-temporal-template/v1'
 
-_SCHEDULE_CALLS = MappingProxyType({
+_SCHEDULE_CALLS = frozendict({
     '_lcm.regime_building.schedules._PeriodDispatch': frozenset({
         ('a6d5b3e9a861607d4e77f1b686e54ef817811db3b30dc8dbe474fd433ca6c64e', '1bd55955bb84d7c82e795f10fb7af96251135a20d696fc6e1b45eda0483f5c5e'),
         *((file, 'eafb6be26a9b656e4b328b329e5f477d0583afe6e0868504616bedd39692d843')
@@ -266,7 +274,7 @@ def inspect_native_input_authority(value: object, raw: object) -> dict[str, JSON
         adapters = getattr(module, '_ADAPTERS', None)
         dtype_module = sys.modules.get('_lcm.dtypes')
         expected = {'FLOAT': 'as_canonical_float', 'BOOL': 'as_bool', 'CODE': 'as_code'}
-        if (not isinstance(adapters, dict) or set(adapters) != set(role_class)
+        if (type(adapters) is not frozendict or set(adapters) != set(role_class)
                 or any(adapters[getattr(role_class, key)] is not getattr(dtype_module, target, None)
                        for key, target in expected.items())):
             return None
@@ -482,7 +490,7 @@ def _native_cached_array_class(
     if type(metaclass) is not type or type(base) is not metaclass or type(resolved) is not metaclass:
         return False
     fields, bases, mro = (type.__getattribute__(resolved, name) for name in ('__dict__', '__bases__', '__mro__'))
-    return (type(fields) is MappingProxyType and all(type(key) is str for key in fields)
+    return (type(fields) is type(vars(type)) and all(type(key) is str for key in fields)
             and type(bases) is tuple and len(bases) == 1 and bases[0] is base
             and type(mro) is tuple and len(mro) == 3 and mro[0] is resolved and mro[1] is base and mro[2] is object
             and set(fields) == {'dtype', 'array_type', 'dim_str', 'dtypes', 'dims', 'index_variadic', '__module__', '__doc__'}
@@ -535,7 +543,7 @@ def inspect_native_first_array_return(
         return None
     try:
         source = Path(filename).read_bytes().replace(b'\r\n', b'\n')
-        if hashlib.sha256(source).hexdigest() != 'ce6c96e1640806276d8f6d9ef9f5a3c7887b1a7b1b551df25f0ea01e6501669e':
+        if hashlib.sha256(source).hexdigest() != 'bd28e1cbdaea3ee5d31bd4a4df742d1f0c69716b61d0bb20ae62f8f2ead72b85':
             return None
         evaluator = _native_array_alias_evaluator(alias, native_typing, source, filename, name='ValueND', dtype_name='Shaped')
         if evaluator is None:
@@ -765,11 +773,11 @@ def inspect_temporal_input_authority(
         target_signature, signature = inspect.signature(target), inspect.signature(value)
         if type(target_signature) is not Signature or type(signature) is not Signature:
             return None
-        target_names = tuple(target_signature.parameters)
+        target_names = tuple(target_signature.parameters)  # noqa: MOR002 - signature declares parameter order
         exposed = (*target_names, 'period') if 'period' not in target_names else target_names
         if (any(p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) or p.default is not p.empty
                 for p in target_signature.parameters.values())
-                or parameters != exposed or tuple(signature.parameters) != exposed
+                or parameters != exposed or tuple(signature.parameters) != exposed  # noqa: MOR002 - signature declares parameter order
                 or any(p.kind != p.KEYWORD_ONLY or p.default is not p.empty for p in signature.parameters.values())
                 or closure['passes_period'] != ('period' in target_names)
                 or not set(names) <= set(target_names) or set(names) & {'age', 'period'}):
@@ -781,7 +789,7 @@ def inspect_temporal_input_authority(
             'actual_code_sha256': hashlib.sha256(actual_code).hexdigest(),
             'temporal_names': [name for name in names if isinstance(name, str)],
         }
-        return MappingProxyType(authority), target, signature
+        return frozendict(authority), target, signature
     except (AttributeError, OSError, TypeError, ValueError) as error:
         note_lost_source('lcm.temporal._TemporalDecorator.__call__', error)
         return None
@@ -834,7 +842,7 @@ def inspect_native_floatnd_alias(value: object) -> dict[str, JSONValue] | None:
     try:
         source, file_hash = _source_file(filename)
         _, array_hash = _source_file(array_filename)
-        if (file_hash not in {'ce6c96e1640806276d8f6d9ef9f5a3c7887b1a7b1b551df25f0ea01e6501669e',
+        if (file_hash not in {'bd28e1cbdaea3ee5d31bd4a4df742d1f0c69716b61d0bb20ae62f8f2ead72b85',
                              '5335c3c4cdfdcc48c231bd7ba3e44285d93be331242d77404d7778f977fe6c99'}
                 or array_hash != 'e63908f56c995f24cbed97d9ba820c8b5fd98bc0301dfb4095cde3ab7d5dd1e4'):
             return None

@@ -1,7 +1,6 @@
 """Common taste shocks follow semantic time/domain and global row addresses."""
 
 from fractions import Fraction
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -36,8 +35,8 @@ class _LargerChoice:
     wait: ScalarInt
 
 
-def _domain() -> MappingProxyType[str, DiscreteGrid]:
-    return MappingProxyType({"enrollment": DiscreteGrid(category_class=_Choice)})
+def _domain() -> frozendict[str, DiscreteGrid]:
+    return frozendict({"enrollment": DiscreteGrid(category_class=_Choice)})
 
 
 def _words(value: int) -> np.ndarray:
@@ -68,16 +67,18 @@ def _oracle_keys(
 def test_addresses_name_destination_taste_streams() -> None:
     short = taste_stream.build_taste_stream_addresses(
         ages=AgeGrid(exact_values=(1, Fraction(3, 2), 2)),
-        discrete_actions_by_regime={"student": _domain()},
+        discrete_actions_by_regime=frozendict({"student": _domain()}),
     )
     long = taste_stream.build_taste_stream_addresses(
         ages=AgeGrid(exact_values=(0, 1, Fraction(3, 2), 2, 3)),
-        discrete_actions_by_regime={"other": _domain(), "counterfactual": _domain()},
+        discrete_actions_by_regime=frozendict(
+            {"other": _domain(), "counterfactual": _domain()}
+        ),
     )
     assert short[(1, "student")] != long[(2, "counterfactual")]
     assert long[(2, "counterfactual")] != long[(2, "other")]
     assert short[(0, "student")] == short[(1, "student")]
-    assert isinstance(short, MappingProxyType)
+    assert isinstance(short, frozendict)
     assert len(short[(0, "student")]) == 8
 
 
@@ -87,10 +88,10 @@ def test_numeric_age_equality_ignores_integer_fraction_representation() -> None:
     assert type(integer.exact_values[0]) is int
     assert type(rational.exact_values[0]) is Fraction
     first = taste_stream.build_taste_stream_addresses(
-        ages=integer, discrete_actions_by_regime={"same": _domain()}
+        ages=integer, discrete_actions_by_regime=frozendict({"same": _domain()})
     )
     second = taste_stream.build_taste_stream_addresses(
-        ages=rational, discrete_actions_by_regime={"same": _domain()}
+        ages=rational, discrete_actions_by_regime=frozendict({"same": _domain()})
     )
     assert first[(0, "same")] == second[(0, "same")]
 
@@ -103,10 +104,10 @@ def test_age_labels_do_not_change_a_computational_period_address() -> None:
     assert first_age != second_age
     np.testing.assert_array_equal(first.values, second.values)
     first_addresses = taste_stream.build_taste_stream_addresses(
-        ages=first, discrete_actions_by_regime={"same": _domain()}
+        ages=first, discrete_actions_by_regime=frozendict({"same": _domain()})
     )
     second_addresses = taste_stream.build_taste_stream_addresses(
-        ages=second, discrete_actions_by_regime={"same": _domain()}
+        ages=second, discrete_actions_by_regime=frozendict({"same": _domain()})
     )
     assert first_addresses[(0, "same")] == second_addresses[(0, "same")]
 
@@ -128,11 +129,11 @@ def test_discrete_domain_edits_preserve_named_taste_addresses(change: str) -> No
         altered = {"b": original["b"], "a": original["a"]}
     first = taste_stream.build_taste_stream_addresses(
         ages=AgeGrid(exact_values=(1,)),
-        discrete_actions_by_regime={"same": original},
+        discrete_actions_by_regime=frozendict({"same": frozendict(original)}),
     )
     second = taste_stream.build_taste_stream_addresses(
         ages=AgeGrid(exact_values=(1,)),
-        discrete_actions_by_regime={"same": altered},
+        discrete_actions_by_regime=frozendict({"same": frozendict(altered)}),
     )
     assert first[(0, "same")] == second[(0, "same")]
 
@@ -210,14 +211,14 @@ def test_cached_ordinary_keys_follow_current_threefry_partition_mode() -> None:
         with jax.threefry_partitionable(partitionable):
             expected_carry, expected = generate_simulation_keys(
                 key=key,
-                names=["taste_shock"],
+                names=("taste_shock",),
                 n_initial_states=8,
                 agent_slice=slice(4, 8),
                 original_n_agents=7,
             )
             actual_carry, actual = generate_simulation_keys(
                 key=key,
-                names=["taste_shock"],
+                names=("taste_shock",),
                 n_initial_states=8,
                 agent_slice=slice(4, 8),
                 original_n_agents=7,

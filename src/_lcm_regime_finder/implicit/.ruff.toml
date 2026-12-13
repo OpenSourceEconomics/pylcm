@@ -1,2 +1,2 @@
 extend = "../.ruff.toml"
-target-version = "py314"
+target-version = "py315"

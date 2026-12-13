@@ -217,7 +217,7 @@ def test_a_fixed_euler_point_width_is_the_width_the_plan_selects(*, width: int) 
     """A width `axis_widths` fixes is the tile width the plan hands the core."""
     axis = _euler_point_axis()
     (candidate,) = workspace_width_candidates(
-        axes=(axis,), fixed_widths={EULER_POINT_AXIS: width}
+        axes=(axis,), fixed_widths=frozendict({EULER_POINT_AXIS: width})
     )
 
     assert candidate[EULER_POINT_AXIS] == width

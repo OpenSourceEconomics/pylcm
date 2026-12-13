@@ -11,9 +11,6 @@ These checks run once per phase while the model builds, over Python-level
 descriptors and function signatures, so they cost nothing on the traced path.
 """
 
-from collections.abc import Mapping
-from types import MappingProxyType
-
 from dags import get_annotations
 from dags.tree.tree_utils import QNAME_DELIMITER
 
@@ -39,8 +36,8 @@ def fail_if_transition_namespaces_are_mixed(
     source_regime_name: RegimeName,
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
-    processed_functions: MappingProxyType[str, UserFunction],
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]],
+    processed_functions: frozendict[str, UserFunction],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
 ) -> None:
     """Check one phase's transition laws against the two-namespace contract.
 
@@ -90,14 +87,14 @@ def fail_if_transition_namespaces_are_mixed(
             bundle=bundle,
             plan=plan,
             processed_functions=processed_functions,
-            target_state_names=set(all_grids.get(target, MappingProxyType({}))),
+            target_state_names=set(all_grids.get(target, frozendict({}))),
         )
 
 
 def _functions_feeding(
     *,
-    roots: Mapping[str, UserFunction],
-    candidates: Mapping[str, UserFunction],
+    roots: dict[str, UserFunction],
+    candidates: frozendict[str, UserFunction],
 ) -> dict[str, UserFunction]:
     """Return the unqualified functions the roots read, directly or through others.
 
@@ -112,7 +109,7 @@ def _functions_feeding(
 
     """
     found: dict[str, UserFunction] = {}
-    frontier = list(roots.values())
+    frontier = list(roots.values())  # noqa: MOR002 - worklist of a closure collected by name
     while frontier:
         func = frontier.pop()
         for arg in get_annotations(func):
@@ -130,7 +127,7 @@ def _fail_if_joint_node_scopes_are_crossed(
     source_regime_name: RegimeName,
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
-    processed_functions: MappingProxyType[str, UserFunction],
+    processed_functions: frozendict[str, UserFunction],
 ) -> None:
     """Reject a target output DAG that reads another target's local node."""
     all_local_nodes = frozenset(
@@ -222,7 +219,7 @@ def _fail_if_a_basis_law_is_incomplete(
     *,
     source_regime_name: RegimeName,
     target: RegimeName,
-    bundle: MappingProxyType[TransitionFunctionName, UserFunction],
+    bundle: frozendict[TransitionFunctionName, UserFunction],
     plan: TargetTransitionPlan,
 ) -> None:
     """Check that each declared entry has all three of its parts, and only those."""
@@ -262,9 +259,9 @@ def _fail_if_a_read_next_state_has_no_value(
     *,
     source_regime_name: RegimeName,
     target: RegimeName,
-    bundle: MappingProxyType[TransitionFunctionName, UserFunction],
+    bundle: frozendict[TransitionFunctionName, UserFunction],
     plan: TargetTransitionPlan,
-    processed_functions: MappingProxyType[str, UserFunction],
+    processed_functions: frozendict[str, UserFunction],
     target_state_names: set[StateOrActionName],
 ) -> None:
     """Check that every `next_<state>` a law reads is produced and not a draw."""

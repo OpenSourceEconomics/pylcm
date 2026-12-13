@@ -7,7 +7,6 @@ built-in solvers so that no kernel can fall back to an engine-side adapter or re
 """
 
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import Unpack
 
 import pytest
@@ -49,9 +48,7 @@ def test_every_shipped_period_kernel_is_core_program_graph_aware(
     kernels: list[CoreProgramGraphAware] = []
     original = backward_induction.core_program_graph
 
-    def recording(
-        *, kernel: CoreProgramGraphAware
-    ) -> MappingProxyType[str, CoreProgram]:
+    def recording(*, kernel: CoreProgramGraphAware) -> frozendict[str, CoreProgram]:
         kernels.append(kernel)
         return original(kernel=kernel)
 
@@ -86,11 +83,11 @@ def test_every_compiled_core_is_a_planned_core(
         *,
         compiled: Callable[P, PytreeValue],
         layout: backward_induction.ResolvedOutputLayout,
-        tile_widths: backward_induction.Mapping[str, int],
+        tile_widths: frozendict[str, int],
         input_transfer_plan: tuple[backward_induction.ResolvedValueTransfer, ...] = (),
-        internal_input_templates: backward_induction.Mapping[
+        internal_input_templates: frozendict[
             backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
-        ] = MappingProxyType({}),
+        ] = frozendict({}),
         donated_arguments: tuple[str, ...] = (),
         name: str,
     ) -> PlannedCore:
@@ -161,7 +158,7 @@ def test_unplanned_programs_without_declared_accesses_declare_no_reads(
     """A program the engine does not plan and that declares no value reads is
     flagged so the caller pins whatever it may reach conservatively."""
     declared, declares_no_reads = _classify_dispatch_value_artifacts(
-        programs={"main": _metadata(disposition=disposition)}
+        programs=(("main", _metadata(disposition=disposition)),)
     )
 
     assert (declared, declares_no_reads) == ((), True)
@@ -176,7 +173,7 @@ def test_unplanned_programs_with_declared_accesses_declare_exactly_those_values(
     access = _access()
 
     declared, declares_no_reads = _classify_dispatch_value_artifacts(
-        programs={"main": _metadata(disposition=disposition, accesses=(access,))}
+        programs=(("main", _metadata(disposition=disposition, accesses=(access,))),)
     )
 
     assert (declared, declares_no_reads) == ((access.target,), False)

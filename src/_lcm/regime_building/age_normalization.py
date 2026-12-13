@@ -28,9 +28,8 @@ periods with genuinely different grids.
 
 import dataclasses
 import inspect
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable, KeysView
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import NoReturn, TypeVar, cast, overload
 
 import numpy as np
@@ -77,6 +76,7 @@ from _lcm.typing import (
     StateName,
     TransitionFunction,
 )
+from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import RegimeInitializationError
 from lcm.phased import Phased
 from lcm.regime import ConstraintEntry, FunctionEntry, StateEntry
@@ -102,8 +102,8 @@ class PeriodizedUserFunction:
     """
 
     representative: UserFunction
-    concrete_by_period: MappingProxyType[int, UserFunction]
-    signature_by_period: MappingProxyType[int, Hashable]
+    concrete_by_period: frozendict[int, UserFunction]
+    signature_by_period: frozendict[int, Hashable]
 
     def resolve(self, period: int) -> UserFunction:
         """Return the concrete callable for `period`."""
@@ -132,8 +132,8 @@ class PeriodizedEconFunction:
     """
 
     representative: EconFunction
-    function_by_signature: MappingProxyType[Hashable, EconFunction]
-    signature_by_period: MappingProxyType[int, Hashable]
+    function_by_signature: frozendict[Hashable, EconFunction]
+    signature_by_period: frozendict[int, Hashable]
 
     def resolve(self, period: int) -> EconFunction:
         """Return the processed function for `period`."""
@@ -187,11 +187,11 @@ class AgeGridSchedule:
     are age-specialized.
     """
 
-    by_period: MappingProxyType[
+    by_period: frozendict[
         int,
-        MappingProxyType[RegimeName, MappingProxyType[StateName, ResolvedAgeGrid]],
+        frozendict[RegimeName, frozendict[StateName, ResolvedAgeGrid]],
     ]
-    specialized_states_by_regime: MappingProxyType[RegimeName, frozenset[StateName]]
+    specialized_states_by_regime: frozendict[RegimeName, frozenset[StateName]]
 
     def grid_signature(
         self,
@@ -222,7 +222,7 @@ class PeriodRegimes:
     target's representative-age declaration is not the one the child solved.
     """
 
-    by_period: MappingProxyType[int, MappingProxyType[RegimeName, FinalizedUserRegime]]
+    by_period: frozendict[int, frozendict[RegimeName, FinalizedUserRegime]]
     """Per period, every regime with its age markers resolved at that period.
 
     A regime that declares no marker, or is inactive at the period, keeps its
@@ -230,7 +230,7 @@ class PeriodRegimes:
     next occurrence.
     """
 
-    function_signatures: MappingProxyType[int, MappingProxyType[RegimeName, Hashable]]
+    function_signatures: frozendict[int, frozendict[RegimeName, Hashable]]
     """Per period, the user-declared `AgeSpecializedFunction.signature(age)`
     values of each regime declaring a function marker, active at the period."""
 
@@ -239,8 +239,8 @@ class PeriodRegimes:
 class AgeNormalizationResult:
     """Output of `normalize_age_specialization`."""
 
-    representative_user_regimes: MappingProxyType[RegimeName, FinalizedUserRegime]
-    phased_specs: MappingProxyType[RegimeName, PhasedRegimeSpec]
+    representative_user_regimes: frozendict[RegimeName, FinalizedUserRegime]
+    phased_specs: frozendict[RegimeName, PhasedRegimeSpec]
     grid_schedule: AgeGridSchedule | None
     period_regimes: PeriodRegimes | None
 
@@ -260,8 +260,8 @@ def periodized_node_signature(*, node: PeriodizableNode, period: int) -> Hashabl
 
 
 def resolve_periodized_nodes(
-    *, mapping: Mapping[str, PeriodizableNode], period: int
-) -> Mapping[str, PeriodizableNode]:
+    *, mapping: frozendict[str, PeriodizableNode], period: int
+) -> frozendict[str, PeriodizableNode]:
     """Resolve every periodized function in a flat mapping at `period`.
 
     Returns the input unchanged when it holds no periodized node, so an
@@ -272,7 +272,7 @@ def resolve_periodized_nodes(
         for node in mapping.values()
     ):
         return mapping
-    return MappingProxyType(
+    return frozendict(
         {
             name: resolve_periodized_node(node=node, period=period)
             for name, node in mapping.items()
@@ -282,11 +282,11 @@ def resolve_periodized_nodes(
 
 def resolve_periodized_pools_by_period(
     *,
-    functions: Mapping[str, PeriodizableNode],
-    constraints: Mapping[str, PeriodizableNode],
+    functions: frozendict[str, PeriodizableNode],
+    constraints: frozendict[str, PeriodizableNode],
     periods: tuple[int, ...],
-) -> MappingProxyType[
-    int, tuple[Mapping[str, PeriodizableNode], Mapping[str, PeriodizableNode]]
+) -> frozendict[
+    int, tuple[frozendict[str, PeriodizableNode], frozendict[str, PeriodizableNode]]
 ]:
     """Resolve a function pool and a constraint pool at each of `periods`.
 
@@ -295,7 +295,7 @@ def resolve_periodized_pools_by_period(
     """
     pools_by_signature: dict[
         Hashable,
-        tuple[Mapping[str, PeriodizableNode], Mapping[str, PeriodizableNode]],
+        tuple[frozendict[str, PeriodizableNode], frozendict[str, PeriodizableNode]],
     ] = {}
     pools_by_period = {}
     for period in periods:
@@ -309,7 +309,7 @@ def resolve_periodized_pools_by_period(
                 resolve_periodized_nodes(mapping=constraints, period=period),
             )
         pools_by_period[period] = pools_by_signature[signature]
-    return MappingProxyType(pools_by_period)
+    return frozendict(pools_by_period)
 
 
 def resolve_periodized_tree(
@@ -317,15 +317,15 @@ def resolve_periodized_tree(
 ) -> NodeTree[PeriodizableNode]:
     """Resolve periodized leaves recursively while preserving mapping structure."""
     if not any(
-        isinstance(node, (Mapping, PeriodizedUserFunction, PeriodizedEconFunction))
+        isinstance(node, (frozendict, PeriodizedUserFunction, PeriodizedEconFunction))
         for node in tree.values()
     ):
         return tree
-    return MappingProxyType(
+    return frozendict(
         {
             name: (
                 resolve_periodized_tree(tree=node, period=period)
-                if isinstance(node, Mapping)
+                if isinstance(node, frozendict)
                 else resolve_periodized_node(node=node, period=period)
             )
             for name, node in tree.items()
@@ -338,7 +338,7 @@ def periodized_tree_signature(
 ) -> Hashable:
     """Fingerprint a (possibly nested) mapping of nodes at `period`.
 
-    Recurse into `Mapping` values and emit sorted `(path, signature)` pairs, so a
+    Recurse into `frozendict` values and emit sorted `(path, signature)` pairs, so a
     periodized node nested under one key cannot collide with one under another.
     Mirrors the structure of pylcm's nested transition trees.
     """
@@ -452,29 +452,29 @@ def group_periods_by_key(
 
 
 def expand_groups_to_periods(
-    *, grouped_periods: Mapping[K, list[int]], built_by_group: Mapping[K, T]
-) -> MappingProxyType[int, T]:
+    *, grouped_periods: dict[K, list[int]], built_by_group: dict[K, T]
+) -> frozendict[int, T]:
     """Map each period back to the compiled object built for its group."""
     result: dict[int, T] = {}
     for group_key, periods in grouped_periods.items():
         for period in periods:
             result[period] = built_by_group[group_key]
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def continuation_group_key(
     *,
     phase_reachability: PhaseReachability,
     source_regime_name: RegimeName,
-    functions: Mapping[str, PeriodizableNode],
-    constraints: Mapping[str, PeriodizableNode],
+    functions: frozendict[str, PeriodizableNode],
+    constraints: frozendict[str, PeriodizableNode],
     grid_schedule: AgeGridSchedule | None,
     continuation_info: (
-        Callable[[int], MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        Callable[[int], frozendict[RegimeName, VInterpolationInfo]] | None
     ) = None,
-    continuation_functions: Mapping[str, PeriodizableNode] | None = None,
-    gated_reference_regimes: Mapping[RegimeName, tuple[RegimeName, ...]] = (
-        MappingProxyType({})
+    continuation_functions: frozendict[str, PeriodizableNode] | None = None,
+    gated_reference_regimes: frozendict[RegimeName, tuple[RegimeName, ...]] = (
+        frozendict({})
     ),
 ) -> _ContinuationGroupKey:
     """Build the per-period grouping key shared by Q_and_F construction and diagnostics.
@@ -534,19 +534,19 @@ class _ContinuationGroupKey:
     """Static reachability graph for the phase."""
     source_regime_name: RegimeName
     """Name of the regime whose periods are grouped."""
-    functions: Mapping[str, PeriodizableNode]
+    functions: frozendict[str, PeriodizableNode]
     """Mapping of function names to functions, for the policy signature."""
-    constraints: Mapping[str, PeriodizableNode]
+    constraints: frozendict[str, PeriodizableNode]
     """Mapping of constraint names to functions, for the policy signature."""
     grid_schedule: AgeGridSchedule | None
     """Age-grid schedule, or `None` when no state is age-specialized."""
     continuation_info: (
-        Callable[[int], MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        Callable[[int], frozendict[RegimeName, VInterpolationInfo]] | None
     )
     """Per-period continuation interpolation info, or `None` to omit the partition."""
-    continuation_functions: Mapping[str, PeriodizableNode] | None
+    continuation_functions: frozendict[str, PeriodizableNode] | None
     """The perceived continuation pool when it differs from `functions`."""
-    gated_reference_regimes: Mapping[RegimeName, tuple[RegimeName, ...]]
+    gated_reference_regimes: frozendict[RegimeName, tuple[RegimeName, ...]]
     """Mapping of gated-edge targets to the regimes the edge's gate and legs read."""
 
     def __call__(self, *, period: int) -> tuple[tuple[RegimeName, ...], Hashable]:
@@ -560,17 +560,15 @@ class _ContinuationGroupKey:
         # Beside each continuation target, the grids a gated edge into that
         # target reads: its leg fallbacks are interpolated
         # at `period + 1` too, and a reference regime need not be a target.
-        read_regimes = tuple(
-            dict.fromkeys(
-                [
-                    *complete,
-                    *(
-                        reference
-                        for target in complete
-                        for reference in self.gated_reference_regimes.get(target, ())
-                    ),
-                ]
-            )
+        read_regimes = unique_in_order(
+            [
+                *complete,
+                *(
+                    reference
+                    for target in complete
+                    for reference in self.gated_reference_regimes.get(target, ())
+                ),
+            ]
         )
         continuation_sig = continuation_grid_signature_from_schedule(
             grid_schedule=self.grid_schedule,
@@ -602,10 +600,10 @@ class _ContinuationGroupKey:
 def continuation_info_lookup(
     *,
     period_to_regime_v_interp: (
-        Mapping[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     ),
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
-) -> Callable[[int], MappingProxyType[RegimeName, VInterpolationInfo]]:
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
+) -> Callable[[int], frozendict[RegimeName, VInterpolationInfo]]:
     """Build the per-period continuation-info lookup shared by solve and diagnostics.
 
     Uses each target's grid at period `t+1` where age-specialized (from the
@@ -624,19 +622,17 @@ class _ContinuationInfoLookup:
     """Per-period continuation info, on the `t+1` grid where age-specialized."""
 
     period_to_regime_v_interp: (
-        Mapping[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     )
     """Per-period interpolation info from the schedule, or `None` when age-invariant."""
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo]
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo]
     """Representative-grid interpolation info per regime."""
 
-    def __call__(self, period: int) -> MappingProxyType[RegimeName, VInterpolationInfo]:
+    def __call__(self, period: int) -> frozendict[RegimeName, VInterpolationInfo]:
         if self.period_to_regime_v_interp is None:
             return self.regime_to_v_interpolation_info
-        per_period = self.period_to_regime_v_interp.get(
-            period + 1, cast("MappingProxyType[RegimeName, VInterpolationInfo]", {})
-        )
-        return MappingProxyType(
+        per_period = self.period_to_regime_v_interp.get(period + 1, frozendict())
+        return frozendict(
             {
                 regime_name: per_period.get(regime_name, info)
                 for regime_name, info in self.regime_to_v_interpolation_info.items()
@@ -647,14 +643,14 @@ class _ContinuationInfoLookup:
 @dataclass(frozen=True, kw_only=True)
 class _ResolvedFunctionMarker:
     representative: UserFunction
-    concrete_by_period: MappingProxyType[int, UserFunction]
-    signature_by_period: MappingProxyType[int, Hashable]
+    concrete_by_period: frozendict[int, UserFunction]
+    signature_by_period: frozendict[int, Hashable]
 
 
 @dataclass(frozen=True, kw_only=True)
 class _ResolvedGridMarker:
     representative: ContinuousGrid
-    concrete_by_period: MappingProxyType[int, ResolvedAgeGrid]
+    concrete_by_period: frozendict[int, ResolvedAgeGrid]
 
 
 def _resolve_function_marker(
@@ -697,8 +693,8 @@ def _resolve_function_marker(
     representative_period = active_periods[0]
     return _ResolvedFunctionMarker(
         representative=concrete_by_period[representative_period],
-        concrete_by_period=MappingProxyType(concrete_by_period),
-        signature_by_period=MappingProxyType(signature_by_period),
+        concrete_by_period=frozendict(concrete_by_period),
+        signature_by_period=frozendict(signature_by_period),
     )
 
 
@@ -795,7 +791,7 @@ def _resolve_grid_marker(
     representative_period = active_periods[0]
     return _ResolvedGridMarker(
         representative=concrete_by_period[representative_period].grid,
-        concrete_by_period=MappingProxyType(concrete_by_period),
+        concrete_by_period=frozendict(concrete_by_period),
     )
 
 
@@ -947,7 +943,7 @@ def _representative_regime(
         )
         for name, spec in user_regime.states.items()
     }
-    return user_regime.replace(
+    return user_regime.rebuild(
         functions=functions,
         constraints=constraints,
         states=states,
@@ -956,16 +952,16 @@ def _representative_regime(
 
 def _periodize_functions[V](
     *,
-    mapping: Mapping[FunctionName, V],
+    mapping: frozendict[FunctionName, V],
     function_cache: dict[int, _ResolvedFunctionMarker],
-) -> MappingProxyType[FunctionName, V | PeriodizedUserFunction]:
+) -> frozendict[FunctionName, V | PeriodizedUserFunction]:
     """Replace every age-function marker in a phase-slice mapping.
 
     Phase slices come from `normalize_regime_phases`, so `Phased` is already
     resolved: a value is either a plain callable or a bare `AgeSpecializedFunction`.
     Each marker becomes a `PeriodizedUserFunction` built from the cache.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: (
                 _periodized_from_marker(function_cache[id(value)])
@@ -991,13 +987,13 @@ def _periodize_constraints(
     a periodized declaration beside a condition still closed over the marker.
     """
     periodized = _periodize_functions(
-        mapping={
-            name: constraint.declaration for name, constraint in constraints.items()
-        },
+        mapping=frozendict(
+            {name: constraint.declaration for name, constraint in constraints.items()}
+        ),
         function_cache=function_cache,
     )
     return normalize_constraints(
-        constraints=cast("Mapping[FunctionName, ConstraintLike]", periodized)
+        constraints=cast("frozendict[FunctionName, ConstraintLike]", periodized)
     )
 
 
@@ -1034,7 +1030,7 @@ def _rewrite_phase_slice(
         constraints=_periodize_constraints(
             constraints=phase_slice.constraints, function_cache=function_cache
         ),
-        grid_states=MappingProxyType(grid_states),
+        grid_states=frozendict(grid_states),
     )
 
 
@@ -1107,7 +1103,7 @@ def _fill_sat_out_steps[Entry](
     *,
     table: dict[int, dict[RegimeName, Entry]],
     ages: TimeAxis,
-    names: tuple[RegimeName, ...],
+    names: KeysView[RegimeName],
 ) -> None:
     """Give each regime, at a step it sits out, its entry at its next occurrence.
 
@@ -1123,11 +1119,11 @@ def _fill_sat_out_steps[Entry](
 
 def normalize_age_specialization(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
-    phased_specs: Mapping[RegimeName, PhasedRegimeSpec],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
+    phased_specs: frozendict[RegimeName, PhasedRegimeSpec],
     ages: TimeAxis,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
 ) -> AgeNormalizationResult:
     """Resolve every age-specialized marker into concrete model-creation objects.
 
@@ -1156,7 +1152,7 @@ def normalize_age_specialization(
     representative: dict[RegimeName, FinalizedUserRegime] = {}
     rewritten_specs: dict[RegimeName, PhasedRegimeSpec] = {}
     schedule_by_period: dict[
-        int, dict[RegimeName, MappingProxyType[StateName, ResolvedAgeGrid]]
+        int, dict[RegimeName, frozendict[StateName, ResolvedAgeGrid]]
     ] = {}
     specialized_states_by_regime: dict[RegimeName, frozenset[StateName]] = {}
     any_grid = False
@@ -1221,9 +1217,11 @@ def normalize_age_specialization(
                 )
             )
             if function_cache:
-                signatures_at_period.setdefault(period, {})[regime_name] = tuple(
-                    resolved.signature_by_period.get(period)
-                    for resolved in function_cache.values()
+                signatures_at_period.setdefault(period, {})[regime_name] = frozendict(
+                    {
+                        marker_id: resolved.signature_by_period.get(period)
+                        for marker_id, resolved in function_cache.items()
+                    }
                 )
         rewritten_specs[regime_name] = PhasedRegimeSpec(
             solution=_rewrite_phase_slice(
@@ -1252,32 +1250,28 @@ def normalize_age_specialization(
                 for state_name in specialized_states
             }
             for period in active_periods:
-                schedule_by_period.setdefault(period, {})[regime_name] = (
-                    MappingProxyType(
-                        {
-                            state_name: grid_cache[id(marker)].concrete_by_period[
-                                period
-                            ]
-                            for state_name, marker in state_to_marker.items()
-                        }
-                    )
+                schedule_by_period.setdefault(period, {})[regime_name] = frozendict(
+                    {
+                        state_name: grid_cache[id(marker)].concrete_by_period[period]
+                        for state_name, marker in state_to_marker.items()
+                    }
                 )
 
-    _fill_sat_out_steps(table=schedule_by_period, ages=ages, names=tuple(user_regimes))
-    _fill_sat_out_steps(table=regimes_at_period, ages=ages, names=tuple(user_regimes))
+    _fill_sat_out_steps(table=schedule_by_period, ages=ages, names=user_regimes.keys())
+    _fill_sat_out_steps(table=regimes_at_period, ages=ages, names=user_regimes.keys())
     _fill_sat_out_steps(
-        table=signatures_at_period, ages=ages, names=tuple(user_regimes)
+        table=signatures_at_period, ages=ages, names=user_regimes.keys()
     )
 
     grid_schedule = (
         AgeGridSchedule(
-            by_period=MappingProxyType(
+            by_period=frozendict(
                 {
-                    period: MappingProxyType(regimes)
+                    period: frozendict(regimes)
                     for period, regimes in schedule_by_period.items()
                 }
             ),
-            specialized_states_by_regime=MappingProxyType(specialized_states_by_regime),
+            specialized_states_by_regime=frozendict(specialized_states_by_regime),
         )
         if any_grid
         else None
@@ -1285,15 +1279,15 @@ def normalize_age_specialization(
 
     period_regimes = (
         PeriodRegimes(
-            by_period=MappingProxyType(
+            by_period=frozendict(
                 {
-                    period: MappingProxyType(representative | resolved)
+                    period: frozendict(representative | resolved)
                     for period, resolved in regimes_at_period.items()
                 }
             ),
-            function_signatures=MappingProxyType(
+            function_signatures=frozendict(
                 {
-                    period: MappingProxyType(signatures)
+                    period: frozendict(signatures)
                     for period, signatures in signatures_at_period.items()
                 }
             ),
@@ -1303,8 +1297,8 @@ def normalize_age_specialization(
     )
 
     return AgeNormalizationResult(
-        representative_user_regimes=MappingProxyType(representative),
-        phased_specs=MappingProxyType(rewritten_specs),
+        representative_user_regimes=frozendict(representative),
+        phased_specs=frozendict(rewritten_specs),
         grid_schedule=grid_schedule,
         period_regimes=period_regimes,
     )

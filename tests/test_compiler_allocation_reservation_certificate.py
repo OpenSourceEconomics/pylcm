@@ -4,7 +4,6 @@ import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 from shutil import copyfile
-from types import MappingProxyType
 
 import pytest
 
@@ -30,9 +29,7 @@ def allocation_mutations() -> Mapping[str, Mapping[str, str]]:
     population = direct_flow.allocation_reservation_mutation_specs(
         repo_root=Path(__file__).parents[1]
     )
-    return MappingProxyType(
-        {name: MappingProxyType(dict(spec)) for name, spec in population.items()}
-    )
+    return frozendict({name: frozendict(spec) for name, spec in population.items()})
 
 
 def test_allocation_controls_are_complete_and_disjoint() -> None:

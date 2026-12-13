@@ -36,7 +36,10 @@ continuous-state law `next_<state> = base + shock` in `state_transitions`. Both 
 refer to functions of the source regime. The shock may read next period's stochastic
 draws; the base must not read them. `conditioners` declares the finite integer or
 Boolean support of every source function or discrete variable that the shock reads. Its
-other inputs must be draws, time coordinates, or parameters.
+other inputs must be draws, time coordinates, or parameters. The averaged value carries
+one axis per conditioner, in the order in which the shock's signature, and the
+signatures of the helpers it reads, declare them; the order of the `conditioners` keys
+plays no part.
 
 The solve averages the target's value over the shock on the merged points
 `{a_j - shock_k}`, where `a_j` are the target's continuous-state nodes, and reads that
@@ -214,11 +217,13 @@ renormalizes mass. `model.graph.edges` retains declared support;
 
 ## Joint transitions
 
-`JointTransition(*, support_size, support, probabilities, outputs)` declares one or more
-next states driven by one shared draw; all four are keyword-only. `support` is a literal
-pytree of joint nodes or a callable returning one, `probabilities` returns a vector of
-length `support_size`, and each `outputs` entry projects a sampled joint node into one
-target state.
+`JointTransition(*, support_size, support, probabilities, outputs, output_order=())`
+declares next states driven by one shared draw. All arguments are keyword-only. For
+multiple outputs, list each state exactly once in `output_order`.
+
+`support` is a literal pytree of joint nodes or a callable returning one,
+`probabilities` returns a vector of length `support_size`, and each `outputs` entry
+projects a sampled joint node into one target state.
 
 Joint laws occupy the separate `Regime.joint_transitions` slot. Its public shape is a
 mapping from target regime, to local joint-node name, to the `JointTransition`:
@@ -234,6 +239,7 @@ source = Regime(
                     "health": health_nodes,
                 },
                 probabilities=joint_probabilities,
+                output_order=("wealth", "health"),
                 outputs={
                     "wealth": next_wealth,
                     "health": next_health,

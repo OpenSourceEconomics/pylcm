@@ -8,7 +8,7 @@ import pathlib
 import platform
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import make_dataclass
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import TYPE_CHECKING, NotRequired, Protocol, cast
 
 import jax
@@ -55,7 +55,7 @@ from _lcm.typing import (
 )
 from lcm.ages import AgeGrid
 from lcm.collective import Gate
-from lcm.transition import Transition, TransitionLaw
+from lcm.transition import Transition, TransitionLaw, snapshot_transition_containers
 from lcm.tuning import _array_ulp_gap
 from lcm.typing import (
     FloatND,
@@ -288,8 +288,8 @@ def assert_general_values_agree(
     expected: Mapping[int, Mapping[RegimeName, FloatND | NDArray[np.floating]]],
 ) -> None:
     """Require exact value coordinates and metadata, with at most eight ULP per cell."""
-    assert {period: tuple(regimes) for period, regimes in got.items()} == {
-        period: tuple(regimes) for period, regimes in expected.items()
+    assert {period: frozenset(regimes) for period, regimes in got.items()} == {
+        period: frozenset(regimes) for period, regimes in expected.items()
     }
     for period, regimes in expected.items():
         for regime, value in regimes.items():
@@ -762,7 +762,7 @@ class ExecuteWithPendingWorkKwargs(TypedDict, closed=True):
 
     owner: PendingSolveWork
     compiled: jax.stages.Compiled
-    arguments: Mapping[ReferenceName, PytreeValue]
+    arguments: dict[ReferenceName, PytreeValue]
     transfers: tuple[ResolvedValueTransfer, ...]
     cache: TransferCache | None
     donates: bool
@@ -777,34 +777,46 @@ class ApplyValueTransferKwargs(TypedDict, closed=True):
 
 
 def bind_laws(
-    declared: Mapping[RegimeName, RegimeLawDeclaration | Transition],
+    declared: Mapping[RegimeName, TransitionLaw | Transition | None],
 ) -> RegimeLaws:
     """Bind each regime's declared law the way `Model(edges=...)` binds it.
 
     `declared` maps every regime to its law between regimes, `None` for a terminal
-    regime, or to a `Transition` whose gates travel with it.
+    regime, or to a `Transition` whose gates travel with it. Like `Model`, the
+    law's mappings are frozen first.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: (
                 bind_regime_law(
-                    law.law,
-                    gated_edges={
-                        target: gated_edge_from_gate(gate)
-                        for target, gate in law.gates.items()
-                    },
+                    _frozen_law(law.law),
+                    gated_edges=frozendict(
+                        {
+                            target: gated_edge_from_gate(gate)
+                            for target, gate in law.gates.items()
+                        }
+                    ),
                 )
                 if isinstance(law, Transition)
-                else bind_regime_law(law)
+                else bind_regime_law(_frozen_law(law))
             )
             for name, law in declared.items()
         }
     )
 
 
+def _frozen_law(law: TransitionLaw | None) -> RegimeLawDeclaration:
+    """A declared law with its mappings frozen, as `Model` holds it."""
+    # The snapshot turns every per-target mapping into a `frozendict`.
+    if law is None:
+        return None
+    return cast("RegimeLawDeclaration", snapshot_transition_containers(law))
+
+
 def build_prepared_structure(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    regime_order: tuple[RegimeName, ...],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
     ages: AgeGrid,
 ) -> PreparedModelStructure:
@@ -816,16 +828,18 @@ def build_prepared_structure(
     regime's law as `Model(edges=...)` binds it (see `bind_laws`); the
     structure carries the engine laws demand lowers them to.
     """
-    # Regime codes follow the regimes' order, as in `Model`.
-    laws = MappingProxyType({name: laws[name] for name in user_regimes})
-    schedules = resolve_regime_schedules(laws=laws, ages=ages)
+    schedules = resolve_regime_schedules(
+        laws=laws, ages=ages, regime_order=regime_order
+    )
     lowered = lower_demanded_transitions(
         schedules=schedules,
-        declared_transitions={name: law.transition for name, law in laws.items()},
-        code_by_name={name: code for code, name in enumerate(laws)},
+        declared_transitions=frozendict(
+            {name: law.transition for name, law in laws.items()}
+        ),
+        code_by_name=frozendict({name: code for code, name in enumerate(regime_order)}),
     )
     # Lowering keeps the law; source-owned gates stay attached.
-    bound = MappingProxyType(
+    bound = frozendict(
         {
             name: bind_regime_law(
                 transition,
@@ -835,6 +849,7 @@ def build_prepared_structure(
         }
     )
     return prepare_model_structure(
+        regime_names_by_id=regime_order,
         user_regimes=user_regimes,
         laws=bound,
         ages=ages,
@@ -847,27 +862,31 @@ def build_prepared_structure(
         support_by_phase=schedules.support_by_phase,
         gated_source_periods=gated_source_periods(schedules=schedules),
         # The bound laws stand in for the declarations a `Model` would hold.
-        declared_transitions={
-            name: (
-                Transition(
-                    targets=dict.fromkeys(laws, 0),
-                    law=cast("TransitionLaw", law.transition),
-                    gates={
-                        target: Gate(
-                            predicate=edge.gate,
-                            routes=edge.legs,
-                            off_grid=edge.off_grid,
-                        )
-                        for target, edge in law.gated_edges.items()
-                    },
-                ),
-            )
-            for name, law in bound.items()
-            if not law.terminal
-        },
+        declared_transitions=frozendict(
+            {
+                name: (
+                    Transition(
+                        targets=dict.fromkeys(laws, 0),
+                        law=cast("TransitionLaw", law.transition),
+                        gates={
+                            target: Gate(
+                                predicate=edge.gate,
+                                routes=edge.legs,
+                                off_grid=edge.off_grid,
+                            )
+                            for target, edge in law.gated_edges.items()
+                        },
+                    ),
+                )
+                for name, law in bound.items()
+                if not law.terminal
+            }
+        ),
         demanded_edge_laws=demanded_declared_laws(
             schedules=schedules,
-            declared_transitions={name: law.transition for name, law in laws.items()},
+            declared_transitions=frozendict(
+                {name: law.transition for name, law in laws.items()}
+            ),
         ),
         declared_edge_vocabulary=create_edge_vocabulary(user_regimes=user_regimes),
     )
@@ -1007,9 +1026,9 @@ class AttachResolvedOutputLayoutKwargs(TypedDict, closed=True):
 
     compiled: Callable[..., PytreeValue]
     layout: ResolvedOutputLayout
-    tile_widths: Mapping[str, int]
+    tile_widths: frozendict[str, int]
     input_transfer_plan: NotRequired[tuple[ResolvedValueTransfer, ...]]
-    internal_input_templates: NotRequired[Mapping[ReferenceName, ShapeDtypePytree]]
+    internal_input_templates: NotRequired[frozendict[ReferenceName, ShapeDtypePytree]]
     donated_arguments: NotRequired[tuple[str, ...]]
     name: str
 
@@ -1027,12 +1046,13 @@ if TYPE_CHECKING:
 
 
 class ResidentInventoryKwargs(TypedDict, closed=True):
-    regimes: MappingProxyType[RegimeName, Regime]
+    order: tuple[_CoreTriple, ...]
+    regimes: frozendict[RegimeName, Regime]
     ledger: PlannedInputLiveness[_InputDispatch, ValueArtifactAddress]
     templates: SolveInputMappings
-    program_metadata: Mapping[_CoreTriple, _ProgramExecutionMetadata]
+    program_metadata: frozendict[_CoreTriple, _ProgramExecutionMetadata]
     device_ids: tuple[int, ...]
-    fixed_bytes: NotRequired[MappingProxyType[int, int]]
+    fixed_bytes: NotRequired[frozendict[int, int]]
 
 
 @pytest.fixture(scope="session")

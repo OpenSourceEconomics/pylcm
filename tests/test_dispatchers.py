@@ -1,6 +1,5 @@
 import itertools
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -183,7 +182,7 @@ def expected_productmap_f() -> FloatND:
         "c": jnp.linspace(1, 5, 5),
     }
 
-    helper = jnp.array(list(itertools.product(*grids.values()))).T
+    helper = jnp.array(list(itertools.product(grids["a"], grids["b"], grids["c"]))).T
     return allow_args(f)(*helper).reshape(10, 7, 5)
 
 
@@ -224,7 +223,7 @@ def test_productmap_with_positional_args(
         "called with positional arguments."
     )
     with pytest.raises(ValueError, match=match):
-        decorated(*setup_productmap_f.values())  # ty: ignore[missing-argument]
+        decorated(*(setup_productmap_f[name] for name in ("a", "b", "c")))  # ty: ignore[missing-argument]
 
 
 def test_productmap_change_arg_order(
@@ -247,7 +246,7 @@ def test_productmap_with_all_arguments_mapped_some_len_one() -> None:
         "c": jnp.linspace(1, 5, 5),
     }
 
-    helper = jnp.array(list(itertools.product(*grids.values()))).T
+    helper = jnp.array(list(itertools.product(grids["a"], grids["b"], grids["c"]))).T
 
     expected = allow_args(f)(*helper).reshape(1, 1, 5)
 
@@ -327,7 +326,7 @@ def setup_spacemap() -> tuple[dict[str, FloatND], dict[str, FloatND]]:
         "c": jnp.array([7.0, 8, 9, 10]),
     }
 
-    helper = jnp.array(list(itertools.product(*combination_values.values()))).T
+    helper = jnp.array(list(itertools.product(combination_values["c"]))).T
 
     combination_grid = {
         "c": helper[0],
@@ -347,7 +346,9 @@ def expected_spacemap() -> FloatND:
     }
 
     all_grids = {**value_grid, **combination_grid}
-    helper = jnp.array(list(itertools.product(*all_grids.values()))).T
+    helper = jnp.array(
+        list(itertools.product(all_grids["a"], all_grids["b"], all_grids["c"]))
+    ).T
 
     return allow_args(f)(*helper).reshape(3, 2, 4)
 
@@ -411,9 +412,9 @@ def test_vmap_1d() -> None:
 def test_vmap_1d_co_maps_pytree_argument_leading_axis_with_variable() -> None:
     """A co-mapped pytree argument is sliced along each leaf's leading axis in
     lockstep with the mapped variable, so the body sees only the matching slice."""
-    table = MappingProxyType({"r": jnp.arange(6).reshape(3, 2)})
+    table = frozendict({"r": jnp.arange(6).reshape(3, 2)})
 
-    def func(*, idx: IntND, table: MappingProxyType[str, IntND]) -> IntND:  # noqa: ARG001
+    def func(*, idx: IntND, table: frozendict[str, IntND]) -> IntND:  # noqa: ARG001
         # `table["r"]` is already the per-idx slice (shape (2,)); a leftover
         # leading axis would make this the full (3, 2) and break the stack.
         return table["r"]
@@ -421,7 +422,7 @@ def test_vmap_1d_co_maps_pytree_argument_leading_axis_with_variable() -> None:
     mapped = vmap_1d(
         func=func,
         variables=("idx",),
-        co_mapped_in_axes=MappingProxyType({"table": 0}),
+        co_mapped_in_axes=frozendict({"table": 0}),
     )
     got = mapped(idx=jnp.arange(3), table=table)
 

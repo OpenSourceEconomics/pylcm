@@ -4,7 +4,7 @@ import inspect
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import wraps
-from typing import TYPE_CHECKING, SupportsFloat, cast, no_type_check
+from typing import SupportsFloat, cast, no_type_check
 
 import jax
 import jax.numpy as jnp
@@ -14,13 +14,8 @@ from beartype import beartype
 from _lcm.beartype_conf import PARAMS_CONF
 from lcm.exceptions import InvalidParamsError
 from lcm.typing import AgeLabel, PeriodLabel, ValueND
-
-if TYPE_CHECKING:
-    from _lcm.typing import EconFunctionArg
-else:
-    # The engine's typing module imports `lcm.typing`, which imports this module
-    # before the engine's aliases exist; the wrapper's arguments are not checked.
-    type EconFunctionArg = object
+lazy from _lcm.typing import EconFunctionArg
+lazy from lcm.typing import Period
 
 # The static labels of a `TimeVarying`: its periods and its ages, one of them set.
 type _Labels = tuple[tuple[PeriodLabel, ...] | None, tuple[AgeLabel, ...] | None]
@@ -86,18 +81,20 @@ class TimeVarying:
         selected label that appears more than once in `labels`.
         """
         if period_to_label is not None and age_to_label is None:
-            kind, mapping = "period", period_to_label
+            periods = _profile_coordinates(mapping=period_to_label, kind="period")
+            ages = None
+            selected = tuple(period_to_label[period] for period in periods)
         elif age_to_label is not None and period_to_label is None:
-            kind, mapping = "age", age_to_label
+            periods = None
+            ages = _profile_coordinates(mapping=age_to_label, kind="age")
+            selected = tuple(age_to_label[age] for age in ages)
         else:
             raise ValueError(
                 "Profile requires exactly one of period_to_label and age_to_label."
             )
-        keys = tuple(mapping)
-        _validate_time_labels(labels=keys, kind=kind, name="Profile")
         if values.ndim == 0 or values.shape[0] != len(labels):
             raise ValueError("Profile leading axis length must match its labels.")
-        required = set(mapping.values())
+        required = set(selected)
         positions: dict[Hashable, int] = {}
         for index, label in enumerate(labels):
             if label not in required:
@@ -109,7 +106,8 @@ class TimeVarying:
         if missing:
             raise ValueError(f"Profile is missing mapped labels {list(missing)[:8]}.")
         indices = np.asarray(
-            [positions[label] for label in mapping.values()], dtype=np.intp
+            [positions[label] for label in selected],
+            dtype=np.intp,
         )
         # A NumPy profile keeps its dtype, so model validation sees the exact values.
         gathered = (
@@ -117,9 +115,15 @@ class TimeVarying:
             if isinstance(values, np.ndarray)
             else jnp.take(values, indices, axis=0)
         )
-        if period_to_label is not None:
-            return cls(values=gathered, periods=tuple(period_to_label))
-        return cls(values=gathered, ages=keys)
+        return cls(values=gathered, periods=periods, ages=ages)
+
+
+def _profile_coordinates[T: AgeLabel](
+    *, mapping: Mapping[T, Hashable], kind: str
+) -> tuple[T, ...]:
+    """Check all coordinates before comparing them in chronological order."""
+    _validate_time_labels(labels=tuple(mapping), kind=kind, name="Profile")  # noqa: MOR002 - validation checks every coordinate before sorting
+    return tuple(sorted(mapping))
 
 
 class UnlabelledTimeParameterWarning(UserWarning):
@@ -143,8 +147,6 @@ class _TemporalDecorator:
     names: tuple[str, ...]
 
     def __call__[R](self, func: Callable[..., R]) -> Callable[..., R]:
-        from lcm.typing import Period  # noqa: PLC0415
-
         original = inspect.signature(func)
         if not self.names or len(set(self.names)) != len(self.names):
             raise ValueError("time_varying_params requires distinct parameter names.")
@@ -158,7 +160,7 @@ class _TemporalDecorator:
             )
         parameters = [
             p.replace(kind=inspect.Parameter.KEYWORD_ONLY)
-            for p in original.parameters.values()
+            for p in original.parameters.values()  # noqa: MOR002 - signature order
         ]
         if "period" not in original.parameters:
             parameters.append(

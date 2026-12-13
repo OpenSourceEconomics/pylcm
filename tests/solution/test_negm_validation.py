@@ -18,7 +18,6 @@ The cases mutate the valid kinked-toy NEGM regime one rule at a time:
 
 import dataclasses
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -66,7 +65,7 @@ _NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
 
 _VALID = negm_kinked_toy.build_alive_regime()
 # The single regime's law: one no model has bound.
-_LAWS = MappingProxyType({"alive": _NON_TERMINAL_LAW})
+_LAWS = frozendict({"alive": _NON_TERMINAL_LAW})
 
 
 def _validate(regime: UserRegime) -> None:
@@ -374,9 +373,9 @@ def test_negm_regime_rejects_nonlinear_certainty_equivalent() -> None:
     regime = _VALID.replace(certainty_equivalent=PowerMean())
     with pytest.raises(RegimeInitializationError, match="does not support a nonlinear"):
         finalize_regimes(
-            user_regimes={"alive": regime},
+            user_regimes=frozendict({"alive": regime}),
             laws=_LAWS,
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )
@@ -398,9 +397,9 @@ def test_user_defined_resources_with_a_declared_outer_cost_is_rejected() -> None
     )
     with pytest.raises(ModelInitializationError, match="pylcm composes"):
         finalize_regimes(
-            user_regimes={"alive": regime},
+            user_regimes=frozendict({"alive": regime}),
             laws=_LAWS,
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )
@@ -417,9 +416,9 @@ def test_missing_resources_base_with_a_declared_outer_cost_is_rejected() -> None
     )
     with pytest.raises(ModelInitializationError, match="resources_before_outer_cost"):
         finalize_regimes(
-            user_regimes={"alive": regime},
+            user_regimes=frozendict({"alive": regime}),
             laws=_LAWS,
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )
@@ -444,9 +443,9 @@ def test_finalize_composes_resources_as_base_minus_outer_cost() -> None:
     )
 
     finalized = finalize_regimes(
-        user_regimes={"alive": regime},
+        user_regimes=frozendict({"alive": regime}),
         laws=_LAWS,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["alive"]
@@ -477,9 +476,9 @@ def test_finalize_composes_resources_with_a_phased_base() -> None:
     )
 
     finalized = finalize_regimes(
-        user_regimes={"alive": regime},
+        user_regimes=frozendict({"alive": regime}),
         laws=_LAWS,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["alive"]

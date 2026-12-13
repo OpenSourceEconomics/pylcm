@@ -113,7 +113,9 @@ def _role_model() -> Model:
             "couple": Regime(
                 states={"x": DiscreteGrid(_Binary)},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _wife, "m": _husband})
+                    "utility": CollectiveUtility(
+                        utilities={"f": _wife, "m": _husband}, tie_order=("f", "m")
+                    )
                 },
             ),
         },
@@ -167,7 +169,8 @@ def _twin_regimes() -> dict[RegimeName, Regime]:
             state_transitions={} if last else {"wealth": fixed_transition("wealth")},
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _twin_wife, "m": _twin_husband}
+                    utilities={"f": _twin_wife, "m": _twin_husband},
+                    tie_order=("f", "m"),
                 )
             },
             shocks=("match",),
@@ -254,10 +257,12 @@ def _renegotiating_couples(*, grid_m: type[_Binary | _Three]) -> Model:
     for name, grid in (("couple_u", _Three), ("couple_m", grid_m)):
         regimes[name] = replace(
             couple,
+            state_order=(*couple.state_order, "theta"),
             states={**couple.states, "theta": DiscreteGrid(grid)},
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _renegotiating_wife, "m": _twin_husband}
+                    utilities={"f": _renegotiating_wife, "m": _twin_husband},
+                    tie_order=("f", "m"),
                 )
             },
             state_transitions={
@@ -265,7 +270,8 @@ def _renegotiating_couples(*, grid_m: type[_Binary | _Three]) -> Model:
                 "theta": fixed_transition("theta"),
             },
             composition_action=replace(
-                couple.composition_action, rule=PCOnWeight(state="theta")
+                couple.composition_action,
+                rule=PCOnWeight(state="theta", increasing_favours="f"),
             ),
         )
     return _twin_model(regimes)
@@ -328,14 +334,18 @@ def _value_reader_model() -> Model:
             ),
             "formation": Regime(
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _eight, "m": _seven})
+                    "utility": CollectiveUtility(
+                        utilities={"f": _eight, "m": _seven}, tie_order=("f", "m")
+                    )
                 }
             ),
             "counterparty": Regime(functions={"utility": _three}),
             "done": Regime(functions={"utility": _five}),
             "couple_done": Regime(
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _ten, "m": _twenty})
+                    "utility": CollectiveUtility(
+                        utilities={"f": _ten, "m": _twenty}, tie_order=("f", "m")
+                    )
                 }
             ),
             "target": Regime(functions={"utility": _five}),

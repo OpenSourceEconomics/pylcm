@@ -112,3 +112,10 @@ def test_vector_schedule_checks_each_result_before_dtype_promotion() -> None:
     _vector_model(floating_source_probabilities).solve(params={}, log_level="off")
     with pytest.raises(InvalidFunctionOutputError):
         _vector_model(boolean_source_probabilities).solve(params={}, log_level="off")
+
+
+def test_schedule_laws_follow_time_even_for_reversed_cases() -> None:
+    early = DeterministicTransition(func=integer_selector)
+    late = StochasticTransition(func=floating_sink_probabilities)
+    schedule = ByAge(cases={1: late, 0: early})
+    assert schedule.laws == (early, late)

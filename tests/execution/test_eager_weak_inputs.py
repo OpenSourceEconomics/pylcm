@@ -134,7 +134,9 @@ def test_declared_internal_weak_value_uses_the_same_strong_binding() -> None:
     source = jax.device_put(jnp.asarray(3.0), target)
     adapter = make_eager_core(
         program=internal_eager_program(function=lambda produced: produced),
-        internal_input_templates={"produced": jax.ShapeDtypeStruct((), source.dtype)},
+        internal_input_templates=frozendict(
+            {"produced": jax.ShapeDtypeStruct((), source.dtype)}
+        ),
         execution_sharding=target,
     )
     actual = cast("ValueND", adapter(produced=source))

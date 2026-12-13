@@ -1,8 +1,7 @@
 """DataFrame assembly for `SimulationResult.to_dataframe`."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from functools import partial
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -30,16 +29,15 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import by_position, unique_in_order
 from lcm.processes import JointNormalIIDProcess
 from lcm.typing import BoolND, FloatND, FunctionName, IntND
 
 
 def _create_flat_dataframe(
     *,
-    raw_results: MappingProxyType[
-        RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]
-    ],
-    regimes: MappingProxyType[RegimeName, Regime],
+    raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     metadata: ResultMetadata,
     additional_targets: tuple[FunctionName, ...] | None,
@@ -59,9 +57,7 @@ def _create_flat_dataframe(
         _process_regime(
             regime_name=name,
             regime=regimes.get(name),
-            joint_normals=metadata.regime_to_joint_normals.get(
-                name, MappingProxyType({})
-            ),
+            joint_normals=metadata.regime_to_joint_normals.get(name, frozendict({})),
             regime_results=raw_results[name],
             regime_states=metadata.regime_to_states[name],
             regime_actions=metadata.regime_to_actions[name],
@@ -123,7 +119,7 @@ def _create_flat_dataframe(
 def _member_value_column_names(
     *,
     regime_names: tuple[RegimeName, ...],
-    regime_to_members: Mapping[RegimeName, tuple[str, ...]],
+    regime_to_members: frozendict[RegimeName, tuple[str, ...]],
 ) -> list[str]:
     """Name the per-member value columns in the order the regimes declare them.
 
@@ -157,10 +153,8 @@ def _process_regime(
     *,
     regime_name: RegimeName,
     regime: Regime | None,
-    joint_normals: MappingProxyType[
-        ProcessName, JointNormalIIDProcess
-    ] = MappingProxyType({}),
-    regime_results: MappingProxyType[int, PeriodRegimeSimulationData],
+    joint_normals: frozendict[ProcessName, JointNormalIIDProcess] = frozendict({}),
+    regime_results: frozendict[int, PeriodRegimeSimulationData],
     regime_states: tuple[str, ...],
     regime_actions: tuple[str, ...],
     publishes_nested_policy: bool,
@@ -189,18 +183,29 @@ def _process_regime(
     """
     period_dicts = [
         _extract_period_data(
-            result=result,
+            result=regime_results[period],
             period=period,
             regime_states=regime_states,
             regime_actions=regime_actions,
             publishes_nested_policy=publishes_nested_policy,
             publishes_role=publishes_role,
         )
-        for period, result in regime_results.items()
+        for period in sorted(regime_results)
     ]
 
     data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]] = dict(
-        _concatenate_and_filter(period_dicts)
+        _concatenate_and_filter(
+            period_dicts=period_dicts,
+            layout=(
+                "agent_id",
+                "period",
+                "value",
+                "own_member",
+                "nested_policy_fallback",
+                *regime_states,
+                *regime_actions,
+            ),
+        )
     )
 
     recorded_value = data.pop("value")
@@ -259,7 +264,7 @@ def _process_regime(
 def _project_joint_shocks(
     *,
     data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]],
-    joint_normals: MappingProxyType[ProcessName, JointNormalIIDProcess],
+    joint_normals: frozendict[ProcessName, JointNormalIIDProcess],
     regime_params: FlatRegimeParams,
     agent_batch_size: int | None,
 ) -> None:
@@ -356,7 +361,9 @@ def _extract_period_data(
 
 
 def _concatenate_and_filter(
+    *,
     period_dicts: list[dict[str, FloatND | IntND | BoolND]],
+    layout: tuple[str, ...],
 ) -> dict[str, np.ndarray]:
     """Concatenate period data on host and filter to in-regime agents.
 
@@ -373,10 +380,11 @@ def _concatenate_and_filter(
     The function mutates `period_dicts` (every dict is emptied on
     completion). The caller treats the list as consumed.
     """
-    keys = tuple(
-        dict.fromkeys(
-            key for data in period_dicts for key in data if key != "_in_regime"
-        )
+    # Extra shock columns can vary by period. Give them a stable display
+    # order after the common columns and declared state and action layouts.
+    available = {key for data in period_dicts for key in data if key != "_in_regime"}
+    keys = unique_in_order(key for key in layout if key in available) + tuple(
+        sorted(available.difference(layout))
     )
 
     mask_chunks: list[np.ndarray] = []
@@ -607,7 +615,7 @@ def _remap_codes_per_regime(
 def _roles_to_categorical(
     *,
     codes: pd.Series,
-    member_names_to_ids: Mapping[str, int],
+    member_names_to_ids: frozendict[str, int],
 ) -> pd.Categorical:
     """Label the role codes each row carries.
 
@@ -620,14 +628,17 @@ def _roles_to_categorical(
         member_names_to_ids: The model's role vocabulary.
 
     Returns:
-        The column as an unordered Categorical over the declared roles.
+        The column as an unordered Categorical over the declared roles, in
+        the order of their codes.
     """
-    names = list(member_names_to_ids)
-    positions = {code: names.index(name) for name, code in member_names_to_ids.items()}
+    # The categories follow the role codes, never the vocabulary's key order.
+    names = by_position(
+        items=member_names_to_ids, position=member_names_to_ids.__getitem__
+    )
     raw = codes.to_numpy()
     labels = np.full(raw.shape, -1, dtype=np.int64)
-    for code, position in positions.items():
-        labels[raw == code] = position
+    for position, name in enumerate(names):
+        labels[raw == member_names_to_ids[name]] = position
     return pd.Categorical.from_codes(  # ty: ignore[invalid-explicit-return]
         labels, categories=pd.Index(names), ordered=False
     )

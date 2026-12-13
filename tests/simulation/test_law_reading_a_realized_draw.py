@@ -66,25 +66,25 @@ def _wealth_from_realized_health(next_health: DiscreteState) -> ScalarFloat:
 def model() -> Model:
     return Model(
         regimes={
-            "source": Regime(
-                states={
-                    "wealth": _WEALTH,
-                    "health": DiscreteGrid(category_class=Health),
-                },
-                state_transitions={
-                    "health": StochasticTransition(func=_health_probs),
-                    "wealth": Phased(
-                        solve=_keep_wealth, simulate=_wealth_from_realized_health
-                    ),
-                },
-                functions={"utility": _wealth_utility},
-            ),
             "target": Regime(
                 states={
                     "wealth": _WEALTH,
                     "health": DiscreteGrid(category_class=Health),
                 },
                 functions={"utility": _wealth_and_health_utility},
+            ),
+            "source": Regime(
+                states={
+                    "wealth": _WEALTH,
+                    "health": DiscreteGrid(category_class=Health),
+                },
+                state_transitions={
+                    "wealth": Phased(
+                        solve=_keep_wealth, simulate=_wealth_from_realized_health
+                    ),
+                    "health": StochasticTransition(func=_health_probs),
+                },
+                functions={"utility": _wealth_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

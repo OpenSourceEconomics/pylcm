@@ -12,7 +12,6 @@ downstream can recover it.
 """
 
 from dataclasses import replace
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -119,8 +118,8 @@ def test_supplying_a_value_function_of_the_wrong_rank_is_rejected() -> None:
 
     per_period = {period: dict(regimes) for period, regimes in solution.values.items()}
     per_period[0]["couple"] = jnp.zeros((2, 2, 2, 2))
-    corrupted_values = MappingProxyType(
-        {period: MappingProxyType(regimes) for period, regimes in per_period.items()}
+    corrupted_values = frozendict(
+        {period: frozendict(regimes) for period, regimes in per_period.items()}
     )
     corrupted = replace(solution, values=corrupted_values)
 

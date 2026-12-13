@@ -4,7 +4,6 @@ from collections.abc import Mapping
 from dataclasses import field
 from enum import Enum
 from pathlib import Path
-from types import MappingProxyType
 from typing import Annotated, Literal
 
 from annotated_types import Ge, Gt, Lt, MinLen
@@ -348,7 +347,8 @@ class ExecutionConfig:
     feasibility, and a collective regime's member values at its winner — which every
     device merges in partition order. Values equal the unpartitioned solve. The
     winning action is also the same, because both routes give a tie to the
-    members in declared order and then to the lowest action identity, and the
+    members in the order of `CollectiveUtility.tie_order` and then to the lowest
+    action identity, and the
     partition does not change identities. Feasible `-inf` stays distinct from
     an all-infeasible cell, and signed zeros and NaNs keep their usual
     conventions.
@@ -469,11 +469,11 @@ def _fail_if_value_storage_invalid(
 
 def _frozen_nested(
     mapping: Mapping[str, int | Mapping[str, int]],
-) -> MappingProxyType[str, int | MappingProxyType[str, int]]:
+) -> frozendict[str, int | frozendict[str, int]]:
     """Copy a validated mapping, and each mapping value, into read-only mappings."""
-    return MappingProxyType(
+    return frozendict(
         {
-            key: MappingProxyType(dict(value)) if isinstance(value, Mapping) else value
+            key: frozendict(value) if isinstance(value, Mapping) else value
             for key, value in mapping.items()
         }
     )

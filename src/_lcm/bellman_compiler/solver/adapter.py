@@ -27,8 +27,7 @@ whose state grid is not known at build is not supported.
 
 import dataclasses
 import logging
-from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable, Hashable
 from typing import Self, cast
 
 import jax.numpy as jnp
@@ -90,15 +89,15 @@ class _Arguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         # pylcm hands every core a solve context: its state space and ages are set
         sas = cast("StateActionSpace", context.state_action_space)
         ages = cast("TimeAxis", context.ages)
-        arguments = MappingProxyType(
+        arguments = frozendict(
             {
                 **dict(sas.states),
                 **dict(sas.actions),
-                "next_regime_to_V_arr": MappingProxyType(
+                "next_regime_to_V_arr": frozendict(
                     {t: context.next_regime_to_V_arr[t] for t in self.targets}
                 ),
                 "flat_params": context.flat_params,
@@ -106,20 +105,22 @@ class _Arguments:
                 "age": jnp.asarray(ages.values[context.period]),
             }
         )
-        return cast("Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]", arguments)
+        return cast(
+            "frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]", arguments
+        )
 
 
 @dataclasses.dataclass(frozen=True)
 class _Kernel:
     """A period kernel dispatching the group's factored program."""
 
-    programs: MappingProxyType[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
     lazy: LazyGroupProgram
 
     period_group_key: Hashable
     """The key pylcm groups this period's program under: one per program object."""
 
-    def core_programs(self) -> MappingProxyType[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the kernel's program: the values."""
         return self.programs
 
@@ -134,7 +135,7 @@ class _Kernel:
         return self
 
     def with_composition_contexts(
-        self, *, contexts: Mapping[RegimeName, SolverBuildContext], period: int
+        self, *, contexts: frozendict[RegimeName, SolverBuildContext], period: int
     ) -> Self:
         """Solve the regime's composition action here, from every regime's context.
 
@@ -161,7 +162,7 @@ class _Kernel:
         }
         return dataclasses.replace(
             self,
-            programs=MappingProxyType(programs),
+            programs=frozendict(programs),
             lazy=lazy,
             period_group_key=_group_key(regime=regime, periods=lazy.periods),
         )
@@ -169,15 +170,15 @@ class _Kernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,  # noqa: ARG002
-        edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
+        edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,
     ) -> KernelOutput:
         if edge_regime_to_V_arr is not None:
             raise UnsupportedModelError(
@@ -256,14 +257,14 @@ def build_factored_kernels(
                 scope=ProgramScope.VALUES_ONLY,
             )
             kernels[period] = _Kernel(
-                programs=MappingProxyType({CORE: program}),
+                programs=frozendict({CORE: program}),
                 lazy=lazy,
                 period_group_key=_group_key(regime=regime, periods=tuple(periods)),
             )
             keys[period] = kernels[period].period_group_key
     return SolutionKernels(
-        period_kernels=MappingProxyType(kernels),
-        period_group_keys=MappingProxyType(keys),
+        period_kernels=frozendict(kernels),
+        period_group_keys=frozendict(keys),
         # simulation recomputes each agent's argmax over the action grids from the
         # stored values, as for GridSearch: memory per agent stays at its actions
         # times its next-period outcomes. The solve's factored order rounds

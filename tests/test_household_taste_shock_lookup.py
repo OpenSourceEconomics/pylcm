@@ -164,6 +164,7 @@ def _terminal_model(
                 objective=ParetoObjective(
                     weights={name: declared[name] for name in member_names}
                 ),
+                tie_order=member_names,
             )
         },
         constraints={"feasible": feasible} if layout != "discrete" else {},

@@ -81,6 +81,20 @@ def _next_income(matched_income: FloatND) -> FloatND:
     return matched_income
 
 
+@pytest.mark.parametrize(
+    "order", [(), ("wealth",), ("income", "income"), ("income", "x")]
+)
+def test_joint_output_order_requires_each_output_once(order: tuple[str, ...]) -> None:
+    with pytest.raises(RegimeInitializationError, match="output_order"):
+        JointTransition(
+            support_size=2,
+            support=jnp.asarray([0.0, 1.0]),
+            probabilities=_joint_probabilities,
+            outputs={"income": _next_income, "wealth": _next_wealth},
+            output_order=order,
+        )
+
+
 def _helper_model() -> Model:
     source = Regime(
         functions={
@@ -97,6 +111,7 @@ def _helper_model() -> Model:
                         "income": jnp.asarray([0.0, 1.0]),
                     },
                     probabilities=_joint_probabilities,
+                    output_order=("income", "wealth"),
                     outputs={
                         "wealth": _next_wealth,
                         "income": _next_income,
@@ -114,7 +129,7 @@ def _helper_model() -> Model:
     )
     return Model(
         edges={"source": {"target": 0}},
-        regimes={"source": source, "target": target},
+        regimes={"target": target, "source": source},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_OneTargetRegimeId,
         enable_jit=False,
@@ -142,6 +157,9 @@ def _helper_params() -> UserParams:
 def test_joint_output_helpers_inherit_node_and_sibling_output_namespace() -> None:
     """Transition helpers inherit the target's node and next-output namespace."""
     model = _helper_model()
+    source = model._regimes["source"]
+    for phase in (source.solution, source.simulation):
+        assert phase.transition_plans["target"].output_order == ("income", "wealth")
 
     assert model._params_template["source"]["matched_wealth"] == {}
     assert model._params_template["source"]["matched_income"] == {}
@@ -203,7 +221,7 @@ def test_nontransition_consumers_cannot_read_a_joint_node(
     ):
         Model(
             edges={"source": {"target": 0}},
-            regimes={"source": source, "target": target},
+            regimes={"target": target, "source": source},
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_OneTargetRegimeId,
             enable_jit=False,
@@ -242,7 +260,7 @@ def test_joint_probabilities_cannot_read_a_joint_node() -> None:
     ):
         Model(
             edges={"source": {"target": 0}},
-            regimes={"source": source, "target": target},
+            regimes={"target": target, "source": source},
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_OneTargetRegimeId,
             enable_jit=False,
@@ -305,9 +323,9 @@ def test_joint_node_is_scoped_to_its_declared_target() -> None:
                 )
             },
             regimes={
-                "source": source,
-                "target_a": target_a,
                 "target_b": target_b,
+                "target_a": target_a,
+                "source": source,
             },
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_TwoTargetRegimeId,
@@ -339,7 +357,9 @@ def test_regime_declares_phased_sees_nested_joint_transition_variants() -> None:
             }
         },
     )
-    law = bind_regime_law({"target": StochasticTransition(func=_certain_target)})
+    law = bind_regime_law(
+        frozendict({"target": StochasticTransition(func=_certain_target)})
+    )
 
     assert regime_declares_phased(regime, law=law)
 
@@ -351,7 +371,9 @@ def test_identity_invariant_nested_joint_transition_is_not_phased() -> None:
         functions={"utility": lambda: jnp.asarray(0.0)},
         joint_transitions={"target": {"match": Phased(solve=kernel, simulate=kernel)}},
     )
-    law = bind_regime_law({"target": StochasticTransition(func=_certain_target)})
+    law = bind_regime_law(
+        frozendict({"target": StochasticTransition(func=_certain_target)})
+    )
 
     assert not regime_declares_phased(regime, law=law)
 
@@ -402,7 +424,7 @@ def test_joint_support_cannot_read_runtime_transition_values(
     with pytest.raises(InvalidNameError, match=message):
         Model(
             edges={"source": {"target": 0}},
-            regimes={"source": source, "target": target},
+            regimes={"target": target, "source": source},
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_OneTargetRegimeId,
             enable_jit=False,
@@ -442,7 +464,7 @@ def test_joint_probabilities_cannot_read_a_next_output() -> None:
     ):
         Model(
             edges={"source": {"target": 0}},
-            regimes={"source": source, "target": target},
+            regimes={"target": target, "source": source},
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_OneTargetRegimeId,
             enable_jit=False,
@@ -492,7 +514,7 @@ def test_callable_phased_support_keeps_one_static_schema() -> None:
     )
     model = Model(
         edges={"source": {"target": 0}},
-        regimes={"source": source, "target": target},
+        regimes={"target": target, "source": source},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_OneTargetRegimeId,
         enable_jit=False,
@@ -519,20 +541,35 @@ def test_callable_phased_support_keeps_one_static_schema() -> None:
         )
 
 
-@pytest.mark.parametrize("hash_seed", [0, 1, 2])
-def test_joint_lottery_axes_follow_declaration_order_across_hash_seeds(
-    hash_seed: int,
+@pytest.mark.parametrize(
+    ("written_order", "hash_seed"),
+    [
+        (("alpha", "beta", "gamma"), 0),
+        (("beta", "alpha", "gamma"), 1),
+        (("alpha", "gamma", "beta"), 2),
+    ],
+)
+def test_joint_lottery_axes_follow_the_target_state_layout(
+    *, written_order: tuple[str, str, str], hash_seed: int
 ) -> None:
-    """Independent joint lotteries retain their declared node order in each process."""
+    """Joint lotteries are ordered by the target's state layout, not as written.
+
+    Each kernel takes the position of its earliest output among the target's
+    states (`g`, `a`, `b`), so `gamma`, `alpha`, `beta` in every written order of
+    `joint_transitions` and under every hash seed.
+    """
     root = Path(__file__).resolve().parents[2]
     script = textwrap.dedent("""
         import json
+        from dataclasses import replace
+        from unittest.mock import patch
         from typing import Any
         import jax.numpy as jnp
         from lcm import (
             AgeGrid, JointTransition, LinSpacedGrid, Model, Regime, categorical,
         )
         from lcm.typing import FloatND, ScalarInt
+        from _lcm import transition_checks
         from _lcm.regime_building import Q_and_F
 
         @categorical(ordered=False)
@@ -552,6 +589,17 @@ def test_joint_lottery_axes_follow_declaration_order_across_hash_seeds(
             return jnp.asarray([0.25, 0.75])
         def p3() -> FloatND:
             return jnp.asarray([0.25, 0.25, 0.5])
+        kernels = {
+            'gamma': JointTransition(support_size=4,
+                support=jnp.arange(4, dtype=float), probabilities=p4,
+                outputs={'g': gamma_output}),
+            'alpha': JointTransition(support_size=2,
+                support=jnp.arange(2, dtype=float), probabilities=p2,
+                outputs={'a': alpha_output}),
+            'beta': JointTransition(support_size=3,
+                support=jnp.arange(3, dtype=float), probabilities=p3,
+                outputs={'b': beta_output}),
+        }
         observed = []
         original = Q_and_F._build_target_continuation
         def observe(**kwargs: Any) -> Any:
@@ -561,21 +609,13 @@ def test_joint_lottery_axes_follow_declaration_order_across_hash_seeds(
             return result
         Q_and_F._build_target_continuation = observe
         try:
-            Model(
+            model = Model(
                 edges={'source': {'target': 0}},
                 regimes={
                     'source': Regime(
                         functions={'utility': lambda: 0.0},
                         joint_transitions={'target': {
-                            'gamma': JointTransition(support_size=4,
-                                support=jnp.arange(4, dtype=float), probabilities=p4,
-                                outputs={'g': gamma_output}),
-                            'alpha': JointTransition(support_size=2,
-                                support=jnp.arange(2, dtype=float), probabilities=p2,
-                                outputs={'a': alpha_output}),
-                            'beta': JointTransition(support_size=3,
-                                support=jnp.arange(3, dtype=float), probabilities=p3,
-                                outputs={'b': beta_output}),
+                            name: kernels[name] for name in WRITTEN_ORDER
                         }},
                     ),
                     'target': Regime(
@@ -592,12 +632,42 @@ def test_joint_lottery_axes_follow_declaration_order_across_hash_seeds(
             )
         finally:
             Q_and_F._build_target_continuation = original
+        assert observed, 'The model must construct a target continuation'
+        phase = model._regimes['source'].solution
+        plan = phase.transition_plans['target']
+        reversed_lotteries = frozendict({
+            name: plan.lotteries[name] for name in reversed(plan.lottery_order)
+        })
+        assert tuple(reversed_lotteries) != plan.lottery_order
+        functions, constraints = phase.feasibility_pools_by_period[0]
+        with patch.object(
+            transition_checks, 'productmap', wraps=transition_checks.productmap
+        ) as product:
+            transition_checks._build_off_grid_cell(
+                functions=functions, constraints=constraints,
+                constraint_order=phase.constraint_order,
+                bundle=phase.transitions['target'],
+                transition_plans=frozendict({
+                    'target': replace(plan, lotteries=reversed_lotteries)
+                }),
+                target='target', law=phase.compute_regime_transition_probs,
+                states=('g', 'a', 'b'),
+            )
+            observed.append(list(product.call_args.kwargs['variables']))
         print('LOTTERY_AXES=' + json.dumps(observed))
     """)
     pixi = shutil.which("pixi")
     assert pixi is not None
     completed = subprocess.run(  # noqa: S603 - fixed, repository-owned test script
-        [pixi, "run", "-e", "tests-cpu", "python", "-c", script],
+        [
+            pixi,
+            "run",
+            "-e",
+            "tests-cpu",
+            "python",
+            "-c",
+            f"WRITTEN_ORDER = {written_order!r}\n{script}",
+        ],
         cwd=root,
         env={
             **os.environ,
@@ -618,8 +688,9 @@ def test_joint_lottery_axes_follow_declaration_order_across_hash_seeds(
     ]
     assert len(lines) == 1, completed.stdout
     observed = json.loads(lines[0].removeprefix("LOTTERY_AXES="))
-    assert observed, "The public model must construct a target continuation"
+    assert len(observed) >= 2, "Both continuation and off-grid axes are required"
     assert all(order == ["gamma", "alpha", "beta"] for order in observed), (
+        written_order,
         hash_seed,
         observed,
     )

@@ -27,13 +27,17 @@ from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
 from lcm.typing import ContinuousState, DiscreteState, UserFunction
 
-type _StateLaw = UserFunction | Phased | Mapping[RegimeName, UserFunction | Phased]
+type _StateLaw = UserFunction | Phased | frozendict[RegimeName, UserFunction | Phased]
+# A regime's states and state laws as declared: the public `Regime` fields, or
+# the same slots of any regime-like declaration the params template walks.
+type RegimeStates = frozendict[StateName, JointStateEntry]
+type RegimeStateTransitions = frozendict[StateName, _StateLaw | None]
 
 
 def collect_state_transitions(
     *,
-    states: Mapping[StateName, JointStateEntry],
-    state_transitions: Mapping[StateName, _StateLaw | None],
+    states: RegimeStates,
+    state_transitions: RegimeStateTransitions,
     joint_output_names: Collection[StateName] = (),
     phase: Literal["solve", "simulate"] | None = None,
 ) -> dict[TransitionFunctionName, UserFunction | Phased]:
@@ -97,7 +101,8 @@ def _select_phase(
 ) -> _StateLaw | None:
     """Select one phase for evaluation, or retain both for parameter discovery."""
     if isinstance(law, Phased) and phase is not None:
-        return law.solve if phase == "solve" else law.simulate
+        selected = law.solve if phase == "solve" else law.simulate
+        return frozendict(selected) if isinstance(selected, Mapping) else selected
     return law
 
 

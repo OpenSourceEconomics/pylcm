@@ -83,14 +83,14 @@ def _build_model(*, entry_value: float, enable_jit: bool) -> Model:
 
     return Model(
         regimes={
+            "target": Regime(
+                states={"shock": _target_process()},
+                functions={"utility": _squared_shock_utility},
+            ),
             "source": Regime(
                 state_transitions={"shock": {"target": _enter_at}},
                 functions={"utility": _zero_utility},
                 certainty_equivalent=PowerMean(),
-            ),
-            "target": Regime(
-                states={"shock": _target_process()},
-                functions={"utility": _squared_shock_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -194,18 +194,18 @@ def test_a_state_dependent_entry_outside_the_support_fails_loudly() -> None:
 
     model = Model(
         regimes={
+            "target": Regime(
+                states={"shock": _target_process()},
+                functions={"utility": _squared_shock_utility},
+            ),
             "source": Regime(
                 # The top of this grid lies outside the target's `(0, 1, 2)`.
                 states={"wealth": LinSpacedGrid(start=1.0, stop=9.0, n_points=3)},
                 state_transitions={
-                    "shock": {"target": _enter_at_wealth},
                     "wealth": fixed_transition("wealth"),
+                    "shock": {"target": _enter_at_wealth},
                 },
                 functions={"utility": _zero_utility},
-            ),
-            "target": Regime(
-                states={"shock": _target_process()},
-                functions={"utility": _squared_shock_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -251,14 +251,14 @@ def test_a_linear_payoff_entry_interpolates_to_its_own_value(
 
     model = Model(
         regimes={
+            "target": Regime(
+                states={"shock": _target_process()},
+                functions={"utility": _one_plus_shock},
+            ),
             "source": Regime(
                 state_transitions={"shock": {"target": _enter_at_half}},
                 functions={"utility": _zero_utility},
                 certainty_equivalent=PowerMean(),
-            ),
-            "target": Regime(
-                states={"shock": _target_process()},
-                functions={"utility": _one_plus_shock},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -297,6 +297,10 @@ def test_a_non_power_quasi_arithmetic_mean_also_sees_one_value() -> None:
 
     model = Model(
         regimes={
+            "target": Regime(
+                states={"shock": _target_process()},
+                functions={"utility": _squared_shock_utility},
+            ),
             "source": Regime(
                 state_transitions={"shock": {"target": _enter_at}},
                 functions={"utility": _zero_utility},
@@ -304,10 +308,6 @@ def test_a_non_power_quasi_arithmetic_mean_also_sees_one_value() -> None:
                     transform=_negative_exponential,
                     inverse=_inverse_negative_exponential,
                 ),
-            ),
-            "target": Regime(
-                states={"shock": _target_process()},
-                functions={"utility": _squared_shock_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -353,6 +353,13 @@ def test_two_declared_entries_into_one_target_interpolate_jointly() -> None:
 
     model = Model(
         regimes={
+            "target": Regime(
+                states={
+                    "shock": _target_process(),
+                    "other": UniformIIDProcess(n_points=2, start=0.0, stop=1.0),
+                },
+                functions={"utility": _product_utility},
+            ),
             "source": Regime(
                 state_transitions={
                     "shock": {"target": _enter_first},
@@ -360,13 +367,6 @@ def test_two_declared_entries_into_one_target_interpolate_jointly() -> None:
                 },
                 functions={"utility": _zero_utility},
                 certainty_equivalent=PowerMean(),
-            ),
-            "target": Regime(
-                states={
-                    "shock": _target_process(),
-                    "other": UniformIIDProcess(n_points=2, start=0.0, stop=1.0),
-                },
-                functions={"utility": _product_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -418,17 +418,17 @@ def test_a_declared_entry_and_a_drawn_process_are_aggregated_differently() -> No
 
     model = Model(
         regimes={
-            "source": Regime(
-                state_transitions={"shock": {"target": _enter_at}},
-                functions={"utility": _zero_utility},
-                certainty_equivalent=PowerMean(),
-            ),
             "target": Regime(
                 states={
                     "shock": _target_process(),
                     "extra": UniformIIDProcess(n_points=2, start=1.0, stop=3.0),
                 },
                 functions={"utility": _sum_utility},
+            ),
+            "source": Regime(
+                state_transitions={"shock": {"target": _enter_at}},
+                functions={"utility": _zero_utility},
+                certainty_equivalent=PowerMean(),
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

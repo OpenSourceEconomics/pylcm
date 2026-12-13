@@ -34,6 +34,8 @@ from _lcm.typing import InitialConditions, PeriodToRegimeToVArr
 from lcm.period_capture import CapturedPeriodReplay, PeriodCapture, PeriodCaptureRecord
 from lcm.solver_api import SolutionResult
 from lcm.typing import UserParams
+lazy from lcm.model import Model
+lazy from lcm.result import SimulationResult
 
 __all__ = [
     "CapturedPeriodReplay",
@@ -51,10 +53,8 @@ __all__ = [
     "save_solution",
 ]
 
-if TYPE_CHECKING:
-    from lcm.model import Model
-    from lcm.result import SimulationResult
 
+if TYPE_CHECKING:
     # Type-checker view: full precision.
     type _ModelOrNone = Model | None
     type _SimulationResultOrNone = SimulationResult | None

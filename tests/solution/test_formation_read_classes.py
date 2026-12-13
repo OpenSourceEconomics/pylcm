@@ -18,7 +18,6 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -30,8 +29,9 @@ from dags import with_signature
 from _lcm import composition_queries, policy_queries, query_information
 from _lcm.policy_queries import QueryKind, QueryNode
 from _lcm.regime_building import Q_and_F
+from _lcm.simulation.current_iid_entry import _mapped_entry_frames
 from _lcm.solution.contract import SolverBuildContext
-from _lcm.typing import PytreeValue, QAndFKwargs
+from _lcm.typing import PytreeValue, QAndFKwargs, QueryArguments
 from lcm import (
     CollectiveUtility,
     CompositionAction,
@@ -300,10 +300,12 @@ def _model(
         for member in ("f", "m")
     }
     regimes["couple"] = Regime(
-        states={"experience_f": experience, "experience_m": experience},
-        actions={"work_f": work, "work_m": work},
+        states={"experience_m": experience, "experience_f": experience},
+        actions={"work_m": work, "work_f": work},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _couple_f, "m": _couple_m}),
+            "utility": CollectiveUtility(
+                utilities={"m": _couple_m, "f": _couple_f}, tie_order=("f", "m")
+            ),
             "consumption": _consumption,
         },
         state_transitions={
@@ -339,6 +341,7 @@ def _model(
     if lasting_match:
         regimes["couple_terminal"] = replace(
             regimes["couple_terminal"],
+            state_order=(*regimes["couple"].state_order, "last_match"),
             states={
                 **regimes["couple"].states,
                 "last_match": LinSpacedGrid(start=-1.0, stop=1.0, n_points=2),
@@ -351,11 +354,12 @@ def _model(
     marriage = {
         f"marriage_from_{member}": ShockGroup(
             shocks={
-                f"offer_{member}": Discrete(categories=_Offer, probs=offer_probs),
                 f"offered_{'m' if member == 'f' else 'f'}": Discrete(
                     categories=_Offered, probs=offered_probs
                 ),
-            }
+                f"offer_{member}": Discrete(categories=_Offer, probs=offer_probs),
+            },
+            order=(f"offer_{member}", f"offered_{'m' if member == 'f' else 'f'}"),
         )
         for member in ("f", "m")
     }
@@ -468,7 +472,7 @@ def test_each_caller_prices_a_couple_once_per_read_class(
     assert 3 * rows[("single_f", "PARTICIPATING", "couple")] == _N_EXP * 48
 
 
-def _definitions(*, model: Model, root: RegimeName) -> Mapping[str, QueryNode]:
+def _definitions(*, model: Model, root: RegimeName) -> frozendict[str, QueryNode]:
     kernel = model._regimes[root].solution.period_kernels[0]
     assert isinstance(kernel, policy_queries._PolicyQueryKernel)
     return kernel.definitions
@@ -483,6 +487,35 @@ def _key(
         if node.read.kind is kind and node.read.target == target
     )
     return key
+
+
+def test_observation_axes_survive_lookup_reordering_and_partial_entry() -> None:
+    """A supplied match retains its three rows even without the two wage rows."""
+    definitions = _definitions(model=_model(n_match=3), root="single_f")
+    root = _key(definitions=definitions, kind=QueryKind.FULL, target="single_f")
+    node = definitions[root]
+    assert node.observation_groups == ("wage_m", "match")
+    assert node.observation_counts == (2, 3)
+    reordered = replace(
+        node,
+        observation_sources=frozendict(
+            {group: node.observation_sources[group] for group in ("match", "wage_m")}
+        ),
+    )
+    queries = policy_queries.ScalarPolicyQueries(
+        definitions=frozendict({**definitions, root: reordered}), root=root, period=0
+    )
+    selected = _mapped_entry_frames(
+        queries=queries,
+        groups=("match",),
+        names=("match",),
+        kinds=("physical",),
+        seeded=False,
+    ).queries.definitions[root]
+    assert selected.observation_groups == ("match",)
+    assert selected.observation_counts == (3,)
+    assert selected.observation_aliases.keys() == {"match"}
+    assert reordered.observation_groups == node.observation_groups
 
 
 def test_read_columns_follow_projections_guards_copies_and_descendants() -> None:
@@ -541,21 +574,23 @@ def test_an_unattributable_physical_read_keeps_every_caller_row() -> None:
         )
         for state in node.read.projection
     }
-    definitions[name] = replace(node, read=replace(node.read, projection=projection))
+    definitions[name] = replace(
+        node, read=replace(node.read, projection=frozendict(projection))
+    )
     every = frozenset(
         query_information._parent_sources(
-            parent=definitions[root], definitions=definitions
+            parent=definitions[root], definitions=frozendict(definitions)
         )
     )
     assert (
         query_information.read_columns(
-            name=name, ancestor=root, definitions=definitions
+            name=name, ancestor=root, definitions=frozendict(definitions)
         )
         == every
     )
     assert (
         query_information.ancestor_classes(
-            name=name, ancestor=root, definitions=definitions
+            name=name, ancestor=root, definitions=frozendict(definitions)
         )
         is None
     )
@@ -578,7 +613,9 @@ def _every_row_values(
     """Every query at every caller row, in scalar branches: the reference."""
     with monkeypatch.context() as patch:
         patch.setattr(policy_queries, "map_lanes", _scalar_lanes)
+        patch.setattr(query_information, "map_lanes", _scalar_lanes)
         patch.setattr(query_information, "pinned_support", lambda **_: None)
+        patch.setattr(policy_queries, "pinned_support", lambda **_: None)
         patch.setattr(query_information, "ancestor_classes", lambda **_: None)
         patch.setattr(query_information, "own_stay_classes", lambda **_: None)
         patch.setattr(query_information, "continuation_members", lambda **_: None)
@@ -678,8 +715,8 @@ def _root_stay_maps(
         *,
         node: QueryNode,
         period: int,
-        arguments: Mapping[str, PytreeValue],
-        dependencies: Mapping[str, policy_queries.PolicyAnswer],
+        arguments: QueryArguments,
+        dependencies: query_information.Dependencies,
         participate: bool = True,
         **actions: PytreeValue,
     ) -> policy_queries.StayTable:
@@ -695,6 +732,7 @@ def _root_stay_maps(
         )
 
     monkeypatch.setattr(policy_queries, "map_lanes", counted_map)
+    monkeypatch.setattr(query_information, "map_lanes", counted_map)
     monkeypatch.setattr(policy_queries, "_query_action", counted_action)
     _solve(model)
     return counts
@@ -747,7 +785,7 @@ def test_stay_reads_are_the_stay_problem_s_shocks() -> None:
 class _ContinuationKwargs(TypedDict):
     """Arguments of one continuation evaluation."""
 
-    next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
     zero: FloatND
     states_actions_params: QAndFKwargs
 
@@ -1072,10 +1110,10 @@ def test_an_unset_chunk_width_fills_one_step_with_the_widest_query(
         *,
         root_context: SolverBuildContext,
         period: int,
-        definitions: Mapping[str, QueryNode],
+        definitions: frozendict[str, QueryNode],
         root: str,
         chunk_size: int,
-        outside_tables: Mapping[str, tuple[Mapping[str, QueryNode], str]],
+        outside_tables: frozendict[str, tuple[frozendict[str, QueryNode], str]],
     ) -> policy_queries._PolicyQueryKernel:
         requested[definitions[root].read.target] = chunk_size
         return build(

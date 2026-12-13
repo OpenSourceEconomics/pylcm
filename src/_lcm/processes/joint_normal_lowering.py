@@ -1,8 +1,6 @@
 """Lower a joint Gaussian into Cartesian coordinates and named DAG outputs."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import ClassVar, cast, no_type_check
 
 import jax
@@ -53,24 +51,30 @@ type JointFunctionEntry = UserFunction | Phased | CollectiveUtility | None
 
 def lower_joint_normal_processes(
     *,
-    states: Mapping[StateName, JointStateEntry],
-    functions: Mapping[FunctionName, JointFunctionEntry],
+    states: frozendict[StateName, JointStateEntry],
+    state_order: tuple[StateName, ...],
+    functions: frozendict[FunctionName, JointFunctionEntry],
     other_names: frozenset[str],
 ) -> tuple[
-    Mapping[
+    frozendict[
         StateName, Grid | Phased | AgeSpecializedGrid | PeriodSpecializedGrid | None
     ],
-    Mapping[FunctionName, JointFunctionEntry],
+    frozendict[FunctionName, JointFunctionEntry],
+    tuple[StateName, ...],
 ]:
     """Expand joint declarations without changing scalar-process regimes."""
     expanded_states = {}
     expanded_functions = dict(functions)
     occupied = set(states) | set(functions) | set(other_names)
-    for group, declaration in states.items():
+    expanded_order: list[StateName] = []
+    for group in state_order:
+        declaration = states[group]
         if not isinstance(declaration, JointNormalIIDProcess):
+            expanded_order.append(group)
             expanded_states[group] = declaration
             continue
         latent_names = coordinate_names(group=group, process=declaration)
+        expanded_order.extend(latent_names)
         generated_names = set(declaration.states) | set(latent_names)
         if (
             group in set(functions) | set(other_names)
@@ -97,7 +101,11 @@ def lower_joint_normal_processes(
             expanded_functions[name] = _output_function(
                 group=group, dimension=dimension
             )
-    return MappingProxyType(expanded_states), MappingProxyType(expanded_functions)
+    return (
+        frozendict(expanded_states),
+        frozendict(expanded_functions),
+        tuple(expanded_order),
+    )
 
 
 def coordinate_names(
@@ -110,10 +118,10 @@ def coordinate_names(
 
 
 def joint_normal_declarations(
-    grids: Mapping[StateName, Grid],
-) -> MappingProxyType[ProcessName, JointNormalIIDProcess]:
+    grids: frozendict[StateName, Grid],
+) -> frozendict[ProcessName, JointNormalIIDProcess]:
     """Collect the joint laws carried by scalar internal coordinate grids."""
-    return MappingProxyType(
+    return frozendict(
         {
             grid.group: grid.joint
             for grid in grids.values()
@@ -124,7 +132,7 @@ def joint_normal_declarations(
 
 def validate_joint_normal_params(
     *,
-    grids: Mapping[StateName, Grid],
+    grids: frozendict[StateName, Grid],
     params: FlatRegimeParams,
     regime_name: RegimeName,
 ) -> None:
@@ -166,8 +174,8 @@ def validate_joint_normal_params(
 def lower_joint_normal_initial_conditions(
     *,
     initial_conditions: UserInitialConditions | pd.DataFrame,
-    grids_by_regime: Mapping[RegimeName, Mapping[StateName, Grid]],
-    params_by_regime: Mapping[RegimeName, FlatRegimeParams],
+    grids_by_regime: frozendict[RegimeName, frozendict[StateName, Grid]],
+    params_by_regime: frozendict[RegimeName, FlatRegimeParams],
     regime_names_to_ids: RegimeNamesToIds,
     accept_coordinates: bool = False,
 ) -> UserInitialConditions | pd.DataFrame:
@@ -276,7 +284,7 @@ def lower_joint_normal_initial_conditions(
         return out.drop(columns=list(consumed - retained))
     for name in consumed - retained:
         out.pop(name)
-    return MappingProxyType(out)
+    return frozendict(out)
 
 
 def _is_given_as_coordinates(
@@ -374,7 +382,7 @@ def _physical_to_standard(
     return standard
 
 
-_LAW_ARGUMENTS = MappingProxyType({"mean": "_law_mean", "cov": "_law_cov"})
+_LAW_ARGUMENTS = frozendict({"mean": "_law_mean", "cov": "_law_cov"})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -399,13 +407,13 @@ def _joint_function(
     # start with `_`, which no state, action, function or parameter may, so no
     # economic name can capture them; `_lcm_law_arguments` binds each public
     # field to its argument for parameter discovery and renaming.
-    law_arguments = {
-        field: argument
-        for field, argument in _LAW_ARGUMENTS.items()
-        if getattr(process, field) is None
-    }
+    law_arguments = {}
     arguments = dict.fromkeys(names, "ContinuousState")
-    arguments.update(dict.fromkeys(law_arguments.values(), "FloatND"))
+    for field in ("mean", "cov"):
+        if getattr(process, field) is None:
+            argument = _LAW_ARGUMENTS[field]
+            law_arguments[field] = argument
+            arguments[argument] = "FloatND"
 
     # The DAG publishes the precise scalar-coordinate signature on this variadic body.
     @no_type_check
@@ -418,7 +426,7 @@ def _joint_function(
         )
 
     setattr(joint_function, "_lcm_joint_normal_output", True)  # noqa: B010 - function metadata marker
-    setattr(joint_function, "_lcm_law_arguments", MappingProxyType(law_arguments))  # noqa: B010 - parameter binding metadata
+    setattr(joint_function, "_lcm_law_arguments", frozendict(law_arguments))  # noqa: B010 - parameter binding metadata
     return cast("UserFunction", joint_function)
 
 

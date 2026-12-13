@@ -11,9 +11,8 @@ needs, which returns the winning action alongside the value.
 import functools
 import inspect
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import ClassVar, cast
 
 import jax
@@ -54,6 +53,7 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.dispatchers import productmap, tiled_productmap, vmap_1d
 from _lcm.utils.functools import allow_args, allow_only_kwargs
 from lcm.typing import BoolND, FloatND, IntND, ReferenceName, ScalarFloat
@@ -118,7 +118,7 @@ def get_max_Q_over_a(
     n_discrete_action_axes: int = 0,
     has_taste_shocks: bool = False,
     co_map_state_names: tuple[StateName, ...] = (),
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...] = (),
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...] = (),
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
     cell_width_keyword: str | None = None,
@@ -206,7 +206,7 @@ def get_max_Q_over_a(
     # A Pareto weight is evaluated at the cell, so its free parameters ride in
     # this kernel's own signature alongside `Q_and_F`'s.
     extra_param_names = list(
-        dict.fromkeys((*extra_param_names, *pareto_weights.param_names))
+        unique_in_order((*extra_param_names, *pareto_weights.param_names))
     )
 
     bound_summary = bool(has_action_integrity(function=Q_and_F))
@@ -300,7 +300,7 @@ def get_max_Q_over_a(
         mapped = vmap_1d(
             func=mapped,
             variables=(state_name,),
-            co_mapped_in_axes=MappingProxyType({"next_regime_to_V_arr": v_arr_in_axes}),
+            co_mapped_in_axes=frozendict({"next_regime_to_V_arr": v_arr_in_axes}),
             callable_with="only_args",
             bound_summary=bound_summary,
         )
@@ -338,7 +338,7 @@ class _SmoothedMaxQOverA:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> BoundedMaxOutput:
         """Return each member's expected maximum and the dissolution flag."""
@@ -407,7 +407,7 @@ class _HardMaxQOverA:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> BoundedMaxOutput:
         """Return each member's value at the cell and the dissolution flag."""
@@ -431,6 +431,7 @@ class _HardMaxQOverA:
         action_axes = tuple(range(F_arr.ndim))
         member_Q = {name: Q_arr[..., index] for index, name in enumerate(self.members)}
         values, dissolution = collective_readout(
+            members=self.members,
             member_Q=member_Q,
             feasibility=F_arr,
             weights=_evaluate_pareto_weights(
@@ -456,7 +457,7 @@ def get_streaming_max_Q_over_a(
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
     co_map_state_names: tuple[StateName, ...] = (),
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...] = (),
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...] = (),
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
     action_width_keyword: str = "_lcm_action_block_width",
@@ -482,7 +483,7 @@ def get_streaming_max_Q_over_a(
         co_map_v_arr_in_axes=co_map_v_arr_in_axes,
     )
     extra_param_names = list(
-        dict.fromkeys(
+        unique_in_order(
             (
                 *_get_extra_param_names(
                     Q_and_F=Q_and_F,
@@ -559,7 +560,7 @@ def get_streaming_max_Q_over_a(
         mapped = vmap_1d(
             func=mapped,
             variables=(state_name,),
-            co_mapped_in_axes=MappingProxyType({"next_regime_to_V_arr": v_arr_in_axes}),
+            co_mapped_in_axes=frozendict({"next_regime_to_V_arr": v_arr_in_axes}),
             callable_with="only_args",
             bound_summary=bound_summary,
         )
@@ -604,7 +605,7 @@ class _StreamedMaxQOverA:
     def __call__(
         self,
         *,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> BoundedMaxOutput:
         """Return each member's value at the cell and the dissolution flag."""
@@ -685,7 +686,7 @@ def get_action_partitioned_max_Q_over_a(
         state_names=state_names,
     )
     extra_param_names = list(
-        dict.fromkeys((*extra_param_names, *pareto_weights.param_names))
+        unique_in_order((*extra_param_names, *pareto_weights.param_names))
     )
     # The keyword order differs from the streamed builder's call on purpose:
     # that call is a certified mutation anchor and must stay unique.
@@ -784,7 +785,7 @@ class _ActionPartitionedMaxQOverA:
     def __call__(
         self,
         *,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> BoundedMaxOutput:
         """Return every member's value and the dissolution flag after the merge."""
@@ -820,7 +821,7 @@ class _ActionPartitionedMaxQOverA:
 
 
 def _arguments_named[V](
-    *, arguments: Mapping[ReferenceName, V], names: frozenset[str]
+    *, arguments: dict[ReferenceName, V], names: frozenset[str]
 ) -> dict[ReferenceName, V]:
     """Return the entries of `arguments` whose names `names` lists."""
     return {name: value for name, value in arguments.items() if name in names}
@@ -900,7 +901,7 @@ def _fail_if_streaming_co_map_layout_is_invalid(
     *,
     state_names: tuple[StateName, ...],
     co_map_state_names: tuple[StateName, ...],
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...],
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...],
 ) -> None:
     """Validate the complete named-axis contract of the streamed co-map.
 
@@ -929,7 +930,7 @@ def _fail_if_streaming_co_map_layout_is_invalid(
             "Streaming co-map continuation in_axes must name at least one target."
         )
     inconsistent_target_names = [
-        (state_name, tuple(target_axes))
+        (state_name, tuple(sorted(target_axes)))
         for state_name, target_axes in zip(
             co_map_state_names, co_map_v_arr_in_axes, strict=True
         )
@@ -946,8 +947,8 @@ def _fail_if_streaming_co_map_layout_is_invalid(
         for state_name, target_axes in zip(
             co_map_state_names, co_map_v_arr_in_axes, strict=True
         )
-        for target, axis in target_axes.items()
-        if axis is not None
+        for target in sorted(target_names)
+        if (axis := target_axes[target]) is not None
         and (not isinstance(axis, int) or isinstance(axis, bool) or axis != 0)
     ]
     if invalid:
@@ -1026,7 +1027,7 @@ def get_argmax_and_max_Q_over_a(
     # A Pareto weight is evaluated at the cell, so its free parameters ride in
     # this kernel's own signature alongside `Q_and_F`'s.
     extra_param_names = list(
-        dict.fromkeys((*extra_param_names, *pareto_weights.param_names))
+        unique_in_order((*extra_param_names, *pareto_weights.param_names))
     )
 
     bound_summary = bool(has_action_integrity(function=Q_and_F))
@@ -1107,7 +1108,7 @@ class _TasteShockArgmaxQOverA:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg | PRNGKeyND,
     ) -> BoundedArgmaxOutput:
         """Return the flat index of the drawn action and its noise-free value."""
@@ -1209,7 +1210,7 @@ class _HardMaxArgmaxQOverA:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> BoundedArgmaxOutput:
         """Return the flat index of the chosen action and the value it attains."""
@@ -1231,6 +1232,7 @@ class _HardMaxArgmaxQOverA:
         action_axes = tuple(range(F_arr.ndim))
         member_Q = {name: Q_arr[..., index] for index, name in enumerate(self.members)}
         argmax_flat, values, _dissolution = collective_argmax_and_readout(
+            members=self.members,
             member_Q=member_Q,
             feasibility=F_arr,
             weights=_evaluate_pareto_weights(

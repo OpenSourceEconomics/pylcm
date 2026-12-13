@@ -80,15 +80,17 @@ def _binding(
         shocks=("innovation",),
     )
     return create_shock_registry(
-        shocks={
-            "innovation": ShockGroup(
-                shocks={"eps": Discrete(categories=_Outcome, probs=probabilities)},
-                nodes=Product(),
-            )
-        },
-        regimes={"alive": regime},
-        legacy_regimes={"alive": regime},
-        model_states={},
+        shocks=frozendict(
+            {
+                "innovation": ShockGroup(
+                    shocks={"eps": Discrete(categories=_Outcome, probs=probabilities)},
+                    nodes=Product(),
+                )
+            }
+        ),
+        regimes=frozendict({"alive": regime}),
+        legacy_regimes=frozendict({"alive": regime}),
+        model_states=frozendict(),
     ).bindings["alive", "solve", "innovation"]
 
 
@@ -110,9 +112,9 @@ def test_formation_only_declaration_is_not_a_raw_read() -> None:
         target="alive",
         physical_inputs=frozenset(),
         source_physical_inputs=frozenset({"eps"}),
-        projection={"state": _changed},
-        source_bindings={"innovation": binding},
-        target_bindings={"innovation": binding},
+        projection=frozendict({"state": _changed}),
+        source_bindings=frozendict({"innovation": binding}),
+        target_bindings=frozendict({"innovation": binding}),
         source_domains=binding.state_domains,
         target_domains=binding.state_domains,
     )
@@ -156,9 +158,9 @@ def test_continuous_identity_is_not_a_grid_node_comparison(
             target="alive",
             physical_inputs=frozenset({"eps"}),
             source_physical_inputs=frozenset({"eps"}),
-            projection={"state": project},
-            source_bindings={"innovation": binding},
-            target_bindings={"innovation": binding},
+            projection=frozendict({"state": project}),
+            source_bindings=frozendict({"innovation": binding}),
+            target_bindings=frozendict({"innovation": binding}),
             source_domains=binding.state_domains,
             target_domains=binding.state_domains,
         )
@@ -172,10 +174,10 @@ def test_effective_helper_composition_preserves_direct_return() -> None:
         target="alive",
         physical_inputs=frozenset({"eps"}),
         source_physical_inputs=frozenset({"eps"}),
-        projection={"state": _identity_through_helper},
-        projection_functions={"mapped": _identity},
-        source_bindings={"innovation": binding},
-        target_bindings={"innovation": binding},
+        projection=frozendict({"state": _identity_through_helper}),
+        projection_functions=frozendict({"mapped": _identity}),
+        source_bindings=frozendict({"innovation": binding}),
+        target_bindings=frozendict({"innovation": binding}),
         source_domains=binding.state_domains,
         target_domains=binding.state_domains,
     )
@@ -190,9 +192,11 @@ def test_discrete_identity_checks_the_complete_code_domain(*, preserves: bool) -
         "target": "alive",
         "physical_inputs": frozenset({"eps"}),
         "source_physical_inputs": frozenset({"eps"}),
-        "projection": {"state": _finite_identity if preserves else _finite_swap},
-        "source_bindings": {"innovation": binding},
-        "target_bindings": {"innovation": binding},
+        "projection": frozendict(
+            {"state": _finite_identity if preserves else _finite_swap}
+        ),
+        "source_bindings": frozendict({"innovation": binding}),
+        "target_bindings": frozendict({"innovation": binding}),
         "source_domains": binding.state_domains,
         "target_domains": binding.state_domains,
     }
@@ -218,9 +222,9 @@ def test_matching_codes_with_different_value_domains_are_refused() -> None:
             target="alive",
             physical_inputs=frozenset({"eps"}),
             source_physical_inputs=frozenset({"eps"}),
-            projection={"state": _identity},
-            source_bindings={"innovation": source},
-            target_bindings={"innovation": target},
+            projection=frozendict({"state": _identity}),
+            source_bindings=frozendict({"innovation": source}),
+            target_bindings=frozendict({"innovation": target}),
             source_domains=source.state_domains,
             target_domains=target.state_domains,
         )
@@ -237,13 +241,13 @@ def test_matching_parameter_values_cannot_replace_binding_identity() -> None:
             target="alive",
             physical_inputs=frozenset({"eps"}),
             source_physical_inputs=frozenset({"eps"}),
-            projection={"state": _identity},
-            source_bindings={"innovation": binding},
-            target_bindings={"innovation": binding},
+            projection=frozendict({"state": _identity}),
+            source_bindings=frozendict({"innovation": binding}),
+            target_bindings=frozendict({"innovation": binding}),
             source_domains=binding.state_domains,
             target_domains=binding.state_domains,
-            source_parameter_paths={"innovation__p": ("source", "p")},
-            target_parameter_paths={"innovation__p": ("target", "p")},
+            source_parameter_paths=frozendict({"innovation__p": ("source", "p")}),
+            target_parameter_paths=frozendict({"innovation__p": ("target", "p")}),
         )
 
 
@@ -255,9 +259,9 @@ def test_target_only_hidden_category_has_no_source_partition() -> None:
         target="alive",
         physical_inputs=frozenset({"eps"}),
         source_physical_inputs=frozenset(),
-        projection={"state": _changed},
-        source_bindings={"innovation": binding},
-        target_bindings={"innovation": binding},
+        projection=frozendict({"state": _changed}),
+        source_bindings=frozendict({"innovation": binding}),
+        target_bindings=frozendict({"innovation": binding}),
         source_domains=binding.state_domains,
         target_domains=binding.state_domains,
     )
@@ -284,8 +288,10 @@ def test_phase_specific_law_helper_bindings_must_match() -> None:
         shocks={"eps": Discrete(categories=_Outcome, probs=_helper_probabilities)},
         nodes=Product(),
     )
-    source = replace(base, group=group, functions={"share": _share})
-    target = replace(base, group=group, functions={"share": _different_share})
+    source = replace(base, group=group, functions=frozendict({"share": _share}))
+    target = replace(
+        base, group=group, functions=frozendict({"share": _different_share})
+    )
     with pytest.raises(
         ShockDeclarationError, match=r"'eps'.*'alive'.*functions or parameters"
     ):
@@ -294,9 +300,9 @@ def test_phase_specific_law_helper_bindings_must_match() -> None:
             target="alive",
             physical_inputs=frozenset({"eps"}),
             source_physical_inputs=frozenset({"eps"}),
-            projection={"state": _identity},
-            source_bindings={"innovation": source},
-            target_bindings={"innovation": target},
+            projection=frozendict({"state": _identity}),
+            source_bindings=frozendict({"innovation": source}),
+            target_bindings=frozendict({"innovation": target}),
             source_domains=source.state_domains,
             target_domains=target.state_domains,
         )
@@ -318,9 +324,9 @@ def test_effectful_projection_is_not_an_identity_proof() -> None:
             target="alive",
             physical_inputs=frozenset({"eps"}),
             source_physical_inputs=frozenset({"eps"}),
-            projection={"state": _effectful_identity},
-            source_bindings={"innovation": binding},
-            target_bindings={"innovation": binding},
+            projection=frozendict({"state": _effectful_identity}),
+            source_bindings=frozendict({"innovation": binding}),
+            target_bindings=frozendict({"innovation": binding}),
             source_domains=binding.state_domains,
             target_domains=binding.state_domains,
         )
@@ -349,9 +355,9 @@ def test_large_finite_domains_need_a_direct_identity_proof(*, direct: bool) -> N
         "target": "alive",
         "physical_inputs": frozenset({"eps"}),
         "source_physical_inputs": frozenset({"eps"}),
-        "projection": {"state": _identity if direct else _bitwise_identity},
-        "source_bindings": {"innovation": binding},
-        "target_bindings": {"innovation": binding},
+        "projection": frozendict({"state": _identity if direct else _bitwise_identity}),
+        "source_bindings": frozendict({"innovation": binding}),
+        "target_bindings": frozendict({"innovation": binding}),
         "source_domains": binding.state_domains,
         "target_domains": binding.state_domains,
     }
@@ -473,11 +479,12 @@ def _dissolving_pair(*, law: Law, rule: str = "unilateral") -> Model:
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": _wife_stay_bargained if bargained else _wife_stay,
                             "m": _husband_stay_bargained
                             if bargained
                             else _husband_stay,
-                        }
+                            "f": _wife_stay_bargained if bargained else _wife_stay,
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
@@ -485,7 +492,7 @@ def _dissolving_pair(*, law: Law, rule: str = "unilateral") -> Model:
                         "f": Destination(regime="alone_f", projection=projection),
                         "m": Destination(regime="alone_m", projection=projection),
                     },
-                    rule=PCOnWeight(state="theta", tie="leave")
+                    rule=PCOnWeight(state="theta", tie="leave", increasing_favours="f")
                     if bargained
                     else PCOnActions(tie="leave"),
                     available=_bonus_seen if rule == "available" else None,
@@ -493,11 +500,11 @@ def _dissolving_pair(*, law: Law, rule: str = "unilateral") -> Model:
                 shocks=("bonuses",),
             ),
             "alone_f": Regime(
-                states={"assets": landing, "skill": skill},
+                states={"skill": skill, "assets": landing},
                 functions={"utility": _alone_f},
             ),
             "alone_m": Regime(
-                states={"assets": landing, "skill": skill},
+                states={"skill": skill, "assets": landing},
                 functions={"utility": _alone_m},
                 shocks=("bonuses",),
             ),
@@ -533,11 +540,11 @@ def _formation(*, law: Law) -> Model:
     return Model(
         regimes={
             "single_f": Regime(
-                states={"assets": assets, "skill": skill},
+                states={"skill": skill, "assets": assets},
                 functions={"utility": _single},
             ),
             "single_m": Regime(
-                states={"assets": assets, "skill": skill},
+                states={"skill": skill, "assets": assets},
                 functions={"utility": _single_seeing_bonus},
                 shocks=("bonuses",),
                 composition_action=CompositionAction(
@@ -558,10 +565,10 @@ def _formation(*, law: Law) -> Model:
                 ),
             ),
             "couple": Regime(
-                states={"assets": IrregSpacedGrid(points=_ASSETS / 2), "skill": skill},
+                states={"skill": skill, "assets": IrregSpacedGrid(points=_ASSETS / 2)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _couple_f, "m": _alone_m}
+                        utilities={"m": _alone_m, "f": _couple_f}, tie_order=("f", "m")
                     )
                 },
                 shocks=("bonuses",),
@@ -718,9 +725,11 @@ def _destination_law_formation(*, shock: str) -> Model:
                 states={"edu": binary}, functions={"utility": _single_man}
             ),
             "couple": Regime(
-                states={"edu_f": binary, "edu_m": binary},
+                states={"edu_m": binary, "edu_f": binary},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": wife, "m": husband})
+                    "utility": CollectiveUtility(
+                        utilities={"m": husband, "f": wife}, tie_order=("f", "m")
+                    )
                 },
                 shocks=("jobs_m",),
             ),
@@ -896,7 +905,9 @@ def _separating_pair(
             "couple": Regime(
                 states={"x": _X},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _land_f, "m": _land_m})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _land_m, "f": _land_f}, tie_order=("f", "m")
+                    )
                 },
                 shocks=("gg",),
             )
@@ -930,7 +941,9 @@ def _separating_pair(
             "pair": Regime(
                 states={"y": _X} if source_state else {},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _stay, "m": _stay})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _stay, "f": _stay}, tie_order=("f", "m")
+                    )
                 },
                 composition_action=CompositionAction(
                     destinations=destinations,
@@ -966,9 +979,7 @@ def test_observed_group_with_different_laws_at_two_landings_is_refused(
             rf"projection \{{'x': '_to_zero'\}}.*member 'm' into '{other}' with "
             r"projection \{'x': '_to_one'\}.*reads state 'x'.*same law at landing.*"
             r"draw 'gg' in 'pair'"
-        )
-        if order == "fm"
-        else r"member 'm' into .*'_to_one'.*member 'f' into .*'_to_zero'",
+        ),
     ):
         _separating_pair(layout=layout, projections=(_to_zero, _to_one), order=order)
 
@@ -1048,6 +1059,7 @@ def test_observed_group_law_read_at_two_transfers_names_the_member_and_transfer(
         name="s",
         candidates=LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
         default=_no_transfer,
+        increasing_favours="f",
     )
     with pytest.raises(RegimeInitializationError) as error:
         _separating_pair(
@@ -1111,7 +1123,9 @@ def _consent_formation() -> Model:
             "couple": Regime(
                 states={"x": _X},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _land_f, "m": _land_m})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _land_m, "f": _land_f}, tie_order=("f", "m")
+                    )
                 },
                 shocks=("gg",),
             ),
@@ -1206,7 +1220,8 @@ def _proved_two_period_model() -> Model:
                 state_transitions=transitions,
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _stay_payoff, "m": _stay_payoff}
+                        utilities={"m": _stay_payoff, "f": _stay_payoff},
+                        tie_order=("f", "m"),
                     ),
                     "second_high": _second_high_in_pair,
                 },
@@ -1234,7 +1249,8 @@ def _proved_two_period_model() -> Model:
                 states=states,
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _last_payoff, "m": _last_payoff}
+                        utilities={"m": _last_payoff, "f": _last_payoff},
+                        tie_order=("f", "m"),
                     )
                 },
             ),
@@ -1247,11 +1263,11 @@ def _proved_two_period_model() -> Model:
             "single": {"single_last": Periods(values=(0,))},
         },
         shocks={
-            "own_group": ShockGroup(
-                shocks={"own": Discrete(categories=_Outcome, probs=(0.5, 0.5))}
-            ),
             "second_group": ShockGroup(
                 shocks={"second": Discrete(categories=_Outcome, probs=_second_probs)}
+            ),
+            "own_group": ShockGroup(
+                shocks={"own": Discrete(categories=_Outcome, probs=(0.5, 0.5))}
             ),
         },
     )

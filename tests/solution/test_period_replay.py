@@ -16,7 +16,6 @@ import os
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import Never, NotRequired, TypedDict, Unpack
 
 import cloudpickle
@@ -307,7 +306,7 @@ def test_a_gated_edge_source_replays_to_the_value_the_solve_published(
 
 
 class _SelectProgramsKwargs(TypedDict):
-    graph: Mapping[str, CoreProgram]
+    graph: frozendict[str, CoreProgram]
     retain_replay: bool
     selected_artifact_keys: frozenset[ArtifactKey]
     collect_continuation_read_counts: NotRequired[bool]
@@ -348,7 +347,7 @@ def test_replay_lowers_the_scope_the_solve_dispatched(
 
     def record_select(
         **kwargs: Unpack[_SelectProgramsKwargs],
-    ) -> MappingProxyType[str, CoreProgram]:
+    ) -> frozendict[str, CoreProgram]:
         observed.append((kwargs["retain_replay"], kwargs["selected_artifact_keys"]))
         return real_select(**kwargs)
 
@@ -665,7 +664,7 @@ def test_public_capture_from_separately_warmed_gpu_cache_requires_native_metadat
     )
 
     def observe(
-        *, compiled_cores: Mapping[str, PlannedCore]
+        *, compiled_cores: frozendict[str, PlannedCore]
     ) -> dict[str, dict[str, str]]:
         for name, core in compiled_cores.items():
             assert isinstance(core.compiled, jax.stages.Compiled)
@@ -1037,8 +1036,8 @@ def test_captured_admission_records_round_trip_as_read_only_views(
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
     assert (type(records), type(rebuilt), dict(rebuilt)) == (
-        MappingProxyType,
-        MappingProxyType,
+        frozendict,
+        frozendict,
         dict(records),
     )
 

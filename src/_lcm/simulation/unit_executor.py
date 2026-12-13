@@ -1,8 +1,7 @@
 """Keep one regime unit's budget context outside the persistent runtime cache."""
 
 import dataclasses
-from collections.abc import Callable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable
 
 import jax
 
@@ -33,8 +32,8 @@ class SimulationUnitExecutor:
     runtime: SimulationRuntime
     live_footprint: Callable[[], DeviceBufferFootprint]
     budget_devices: tuple[jax.Device, ...]
-    axis_widths: MappingProxyType[str, int] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({})
+    axis_widths: frozendict[str, int] = dataclasses.field(
+        default_factory=lambda: frozendict({})
     )
     on_output: Callable[[PytreeValue], None] | None = None
     _outputs: list[DeviceBufferFootprint] = dataclasses.field(
@@ -74,7 +73,7 @@ class SimulationUnitExecutor:
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
     ) -> PytreeValue:

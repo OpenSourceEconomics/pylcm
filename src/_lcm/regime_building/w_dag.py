@@ -16,20 +16,25 @@ This module exposes:
   dependencies count as "used".
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import no_type_check
 
 from dags import concatenate_functions
 
-from _lcm.typing import EconFunction, EconFunctionArg, FunctionName, QAndFKwargs
+from _lcm.typing import (
+    EconFunctionArg,
+    EconFunctionsMapping,
+    FunctionName,
+    QAndFKwargs,
+)
 from _lcm.utils.functools import get_union_of_args
 from lcm.typing import FloatND, IntND, ReferenceName, UserFunction
 
 
 def get_dag_targets_consumed_by_W(
     *,
-    functions: Mapping[FunctionName, EconFunction],
+    functions: EconFunctionsMapping,
     koopmans_aggregator: UserFunction | None,
 ) -> frozenset[FunctionName]:
     """Return names of regime functions whose outputs W consumes.
@@ -57,7 +62,7 @@ def get_dag_targets_consumed_by_W(
 
 def _get_build_W_kwargs(
     *,
-    functions: Mapping[FunctionName, EconFunction],
+    functions: EconFunctionsMapping,
     koopmans_aggregator: UserFunction,
 ) -> _BuildWKwargs:
     """Return a closure that builds `W_kwargs` from `states_actions_params`.

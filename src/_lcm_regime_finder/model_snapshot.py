@@ -18,18 +18,18 @@ import sys
 import textwrap
 import types
 from typing import Any
-from .records import JSONValue
+from .records import JSONValue, Record
 
 
 
 
-def source_function(value: Any, *, depth: int = 0, seen: frozenset[int] = frozenset()) -> dict[str, Any]:
+def source_function(value: object, *, depth: int = 0, seen: frozenset[int] = frozenset()) -> Record:
     """Capture real callable/library identities and frozen bindings; never call a law."""
     from .callable_identity import capture_callable
     return capture_callable(value, normalize, depth=depth, seen=seen)
 
 
-def normalize(value: Any, *, depth: int = 0, seen: frozenset[int] = frozenset()) -> Any:
+def normalize(value: object, *, depth: int = 0, seen: frozenset[int] = frozenset()) -> Any:
     """Capture a frozen value graph, sharing repeated callback records locally."""
     from .callable_identity import capture_session, current_capture_session
     own = current_capture_session() is None
@@ -42,7 +42,7 @@ def normalize(value: Any, *, depth: int = 0, seen: frozenset[int] = frozenset())
     return result
 
 
-def _normalize(value: Any, *, depth: int = 0, seen: frozenset[int] = frozenset()) -> Any:
+def _normalize(value: Any, *, depth: int = 0, seen: frozenset[int] = frozenset()) -> JSONValue:
     from .callable_identity import current_capture_session
     session = current_capture_session()
     if session is not None:
@@ -118,7 +118,7 @@ def _normalize(value: Any, *, depth: int = 0, seen: frozenset[int] = frozenset()
         if all(isinstance(k, str) for k in value):
             return {k: normalize(v, depth=depth + 1, seen=visited) for k, v in value.items()}
         return {"kind": "mapping", "items": [[normalize(k, depth=depth + 1, seen=visited),
-                                                 normalize(v, depth=depth + 1, seen=visited)] for k, v in value.items()]}
+                                                 normalize(v, depth=depth + 1, seen=visited)] for k, v in value.items()]}  # noqa: MOR002 - capture source entries at the serialization boundary
     if isinstance(value, (tuple, list, set, frozenset)):
         result = [normalize(v, depth=depth + 1, seen=visited) for v in value]
         if isinstance(value, (set, frozenset)):
@@ -234,7 +234,7 @@ def _capture_cached_specializations(model, captured, *, declarations=None):
                 attach(original, record[slot][key], values)
 
 
-def read_model(model: Any, *, checkpoint=None, capture_limits=None, structural_store=None) -> dict[str, Any]:
+def read_model(model: Any, *, checkpoint=None, capture_limits=None, structural_store=None) -> Record:
     """Inspect an already constructed Model, emitting topology before callbacks.
 
     ``checkpoint`` receives JSON-safe original-graph/progress records. The
@@ -344,7 +344,7 @@ def read_model(model: Any, *, checkpoint=None, capture_limits=None, structural_s
     result["specialization_execution"] = "NOT_RUN; cached native period functions inspected; absent construction products remain unresolved"
     result["test_defined_callbacks"] = [
         {"file": record["source_file"], "qualname": record.get("qualname"), "sha256": record.get("source_sha256")}
-        for record in session.records.values() if "/tests/" in (record.get("source_file") or "")]
+        for key in sorted(session.records) for record in (session.records[key],) if "/tests/" in (record.get("source_file") or "")]
     if checkpoint is not None:
         checkpoint({"stage": "capture_complete" if capture_report["status"] == "COMPLETE" else "capture_incomplete",
                     "capture_report": result["capture_report"],
@@ -352,7 +352,7 @@ def read_model(model: Any, *, checkpoint=None, capture_limits=None, structural_s
     return result
 
 
-def _refuse_stages(stages: Any) -> None:
+def _refuse_stages(stages: object) -> None:
     """Refuse a model whose periods hold several decisions, which no layout reads."""
     if stages:
         raise ValueError(
@@ -361,9 +361,9 @@ def _refuse_stages(stages: Any) -> None:
         )
 
 
-def read_declarations(spec: Any, *, production_metadata: dict | None = None,
-                      semantic_contract: dict | None = None,
-                      specialization_metadata: dict | None = None) -> dict[str, Any]:
+def read_declarations(spec: object, *, production_metadata: Record | None = None,
+                      semantic_contract: Record | None = None,
+                      specialization_metadata: Record | None = None) -> Record:
     """Public pre-program metadata contract, independent of builder syntax.
 
     Pass actual declaration objects/mappings returned by any factory. This

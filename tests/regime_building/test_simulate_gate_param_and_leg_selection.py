@@ -26,7 +26,6 @@ exactly as exposed as a two-leg one.
 """
 
 import dataclasses
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -36,7 +35,6 @@ import pytest
 from _lcm.engine import Regime as EngineRegime
 from _lcm.regime_building.collective import NO_ROLE
 from _lcm.regime_building.Q_and_F import SAME_PERIOD_V_ARG
-from _lcm.regime_law import RegimeLawDeclaration
 from _lcm.simulation.gated_routing import (
     _call_vmapped_with_accepted_kwargs,
     route_gated_edges,
@@ -44,6 +42,7 @@ from _lcm.simulation.gated_routing import (
 )
 from _lcm.simulation.simulate import _initial_own_member
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.typing import FlatRegimeParams, PeriodToRegimeToVArr, RegimeNamesToIds
 from _lcm.utils.logging import get_logger
 from lcm import (
@@ -60,7 +59,7 @@ from lcm import (
 )
 from lcm.ages import AgeGrid
 from lcm.exceptions import InvalidInitialConditionsError
-from lcm.transition import StochasticTransition
+from lcm.transition import StochasticTransition, TransitionLaw
 from lcm.typing import (
     BoolND,
     ContinuousState,
@@ -134,7 +133,7 @@ def _make_f3_regimes() -> dict[str, Regime]:
     }
 
 
-def _make_f3_laws() -> dict[RegimeName, RegimeLawDeclaration | Transition]:
+def _make_f3_laws() -> dict[RegimeName, TransitionLaw | Transition | None]:
     """`src` routes into the stateless target, falling back to a stateless regime."""
     return {
         "src": Transition(
@@ -164,9 +163,9 @@ def _make_f3_laws() -> dict[RegimeName, RegimeLawDeclaration | Transition]:
 
 
 def _solve_f3_fixture() -> tuple[
-    MappingProxyType[RegimeName, EngineRegime],
+    frozendict[RegimeName, EngineRegime],
     RegimeNamesToIds,
-    MappingProxyType[RegimeName, FlatRegimeParams],
+    frozendict[RegimeName, FlatRegimeParams],
     PeriodToRegimeToVArr,
 ]:
     regimes_dict = _make_f3_regimes()
@@ -174,15 +173,15 @@ def _solve_f3_fixture() -> tuple[
         regimes_dict=regimes_dict,
         laws=_make_f3_laws(),
         ages=_AGES,
-        regime_names=list(regimes_dict),
+        regime_names=("src", "stateless_target", "stateless_fallback"),
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "src": MappingProxyType(
+            "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "stateless_target": MappingProxyType({}),
-            "stateless_fallback": MappingProxyType({}),
+            "stateless_target": frozendict({}),
+            "stateless_fallback": frozendict({}),
         }
     )
     _bi_result = solve(
@@ -194,6 +193,7 @@ def _solve_f3_fixture() -> tuple[
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
     return regimes, regime_names_to_ids, flat_params, solution
 
@@ -220,18 +220,18 @@ def test_stateless_gated_target_routes_without_vmap_axis_size_error() -> None:
         regime_name="src",
         regimes=regimes,
         period=0,
-        next_regime_to_V_arr=solution[1],
-        base_state_action_spaces=base_state_action_spaces,
+        next_regime_to_V_arr=frozendict(solution[1]),
+        base_state_action_spaces=frozendict(base_state_action_spaces),
         period_to_regime_to_V_arr=solution,
         flat_params=flat_params,
     )
     assert "stateless_target" in same_period_mappings
 
     n_agents = 3
-    next_states = MappingProxyType(
+    next_states = frozendict(
         {
-            "stateless_target": MappingProxyType({}),
-            "stateless_fallback": MappingProxyType({}),
+            "stateless_target": frozendict({}),
+            "stateless_fallback": frozendict({}),
         }
     )
     _states, routed_ids, _routed_roles, _closed_masks = route_gated_edges(
@@ -275,8 +275,8 @@ def test_vmap_without_axis_size_fails_for_a_stateless_target() -> None:
         regime_name="src",
         regimes=regimes,
         period=0,
-        next_regime_to_V_arr=solution[1],
-        base_state_action_spaces=base_state_action_spaces,
+        next_regime_to_V_arr=frozendict(solution[1]),
+        base_state_action_spaces=frozendict(base_state_action_spaces),
         period_to_regime_to_V_arr=solution,
         flat_params=flat_params,
     )
@@ -294,7 +294,7 @@ def test_vmap_without_axis_size_fails_for_a_stateless_target() -> None:
     result = _call_vmapped_with_accepted_kwargs(
         func=evaluator,
         batched_kwargs={},
-        static_kwargs=static,
+        static_kwargs=frozendict(static),
         axis_size=4,
     )
     assert np.asarray(result).shape == (4,)
@@ -304,7 +304,7 @@ def test_vmap_without_axis_size_fails_for_a_stateless_target() -> None:
 
 
 def _dissolution_setup() -> tuple[
-    MappingProxyType[RegimeName, EngineRegime], RegimeNamesToIds
+    frozendict[RegimeName, EngineRegime], RegimeNamesToIds
 ]:
     """The two-member dissolution miniature, as canonical regimes."""
     _ages, regimes, regime_names_to_ids, *_rest = _solve_dissolution()
@@ -313,14 +313,14 @@ def _dissolution_setup() -> tuple[
 
 def _seed(
     *,
-    regimes: MappingProxyType[RegimeName, EngineRegime],
+    regimes: frozendict[RegimeName, EngineRegime],
     regime_names_to_ids: RegimeNamesToIds,
     regime_name: RegimeName,
     role: int | None,
 ) -> Int1D:
     """Read the seeded roles of a one-agent cohort starting in `regime_name`."""
     return _initial_own_member(
-        initial_conditions=MappingProxyType(
+        initial_conditions=frozendict(
             {
                 "regime_id": jnp.asarray(
                     [regime_names_to_ids[regime_name]], dtype=jnp.int32
@@ -343,7 +343,7 @@ def test_a_one_member_collective_source_rejects_a_role_it_does_not_have() -> Non
     """
     regimes, regime_names_to_ids = _dissolution_setup()
     wife_only = dataclasses.replace(regimes["married"], members=("f",))
-    regimes = MappingProxyType({**regimes, "married": wife_only})
+    regimes = frozendict({**regimes, "married": wife_only})
 
     with pytest.raises(InvalidInitialConditionsError, match="married"):
         _seed(

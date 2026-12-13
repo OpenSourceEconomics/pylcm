@@ -11,8 +11,7 @@ of that period and the setup of the next one, where it is read.
 """
 
 import logging
-from collections.abc import Callable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable
 from typing import Literal
 
 import jax
@@ -111,8 +110,7 @@ def test_a_held_reroute_outcome_measures_every_array_field(
     )
     assert observed
     assert all(
-        explicit != MappingProxyType({}) and held == explicit
-        for held, explicit in observed
+        explicit != frozendict({}) and held == explicit for held, explicit in observed
     )
 
 
@@ -151,9 +149,9 @@ def _record_entry_operations(
         *,
         memory: SimulationMemory | None,
         function: Callable[..., T],
-        arguments: Mapping[ReferenceName, PytreeValue],
+        arguments: frozendict[ReferenceName, PytreeValue],
         agent_arg_names: tuple[ReferenceName, ...] = (),
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
     ) -> T:
         result = original_run(
@@ -354,7 +352,8 @@ def _build_model(
                 actions={"work": DiscreteGrid(category_class=Work)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _PAIR_F[payoff_name], "m": _pair_m}
+                        utilities={"m": _pair_m, "f": _PAIR_F[payoff_name]},
+                        tie_order=("f", "m"),
                     )
                 },
                 constraints={"participation_f": _PAIR_F_FEASIBLE[payoff_name]},

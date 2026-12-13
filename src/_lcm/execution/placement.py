@@ -17,8 +17,7 @@ requests always yield the same placement.
 
 import dataclasses
 import math
-from collections.abc import Hashable, Mapping, Sequence
-from types import MappingProxyType
+from collections.abc import Hashable, Sequence
 
 from _lcm.typing import RegimeName
 from lcm.exceptions import ExecutionPlanningError
@@ -55,7 +54,7 @@ class PlacementRequest:
 class SubmeshPlacement:
     """The device ids each regime's nodes run on."""
 
-    device_ids_by_regime: MappingProxyType[RegimeName, tuple[int, ...]]
+    device_ids_by_regime: frozendict[RegimeName, tuple[int, ...]]
     """Device ids per regime, ascending; one id for a single-device regime."""
 
     n_devices: int
@@ -156,7 +155,7 @@ def plan_submesh_placement(
         device_ids[request.regime_name] = (device,)
         footprint[device] += request.template_bytes
     return SubmeshPlacement(
-        device_ids_by_regime=MappingProxyType(device_ids), n_devices=n_devices
+        device_ids_by_regime=frozendict(device_ids), n_devices=n_devices
     )
 
 
@@ -185,7 +184,7 @@ def _device_block_size(*, request: PlacementRequest, n_devices: int) -> int:
 class _FootprintRank:
     """Rank devices by planned footprint, then by id; a key for `min`."""
 
-    footprint: Mapping[int, int]
+    footprint: dict[int, int]
     """Bytes already planned for each device id."""
 
     def __call__(self, device: int) -> tuple[int, int]:

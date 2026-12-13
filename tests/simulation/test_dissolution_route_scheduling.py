@@ -211,7 +211,7 @@ def _self_route_model(
                 actions={"work": DiscreteGrid(category_class=Work)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _utility, "m": _utility}
+                        utilities={"m": _utility, "f": _utility}, tie_order=("f", "m")
                     )
                 },
                 constraints={"feasible": feasible},
@@ -307,14 +307,23 @@ def test_a_self_route_decides_again_at_its_clipped_projected_state() -> None:
     )
 
 
+@categorical(ordered=False)
+class BFirstRouteId:
+    source: ScalarInt
+    b: ScalarInt
+    a: ScalarInt
+    c: ScalarInt
+
+
 def test_a_forward_reroute_inside_a_cycle_acts_in_a_fallback_that_has_not_run() -> None:
-    """`a` and `b` fall back to each other; `b` is declared first and runs first.
+    """`a` and `b` fall back to each other; `b` has the lower ID and runs first.
 
     An empty landing in `b` is routed forward into `a`, which has not run yet
     this period, so the household acts there at its realised wage.
     """
     model = build_chain_model(
-        order=("source", "b", "a", "c"),
+        order=("source", "a", "b", "c"),
+        regime_id_class=BFirstRouteId,
         close_a=False,
         constrain_b=True,
         b_fallback="a",

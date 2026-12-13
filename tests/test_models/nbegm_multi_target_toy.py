@@ -231,7 +231,7 @@ def build_model(
     )
     return Model(
         edges={"alive_a": living_edges, "alive_b": living_edges},
-        regimes={"alive_a": make(), "alive_b": make(), "dead": dead},
+        regimes={"dead": dead, "alive_b": make(), "alive_a": make()},
         ages=ages,
         regime_id_class=RegimeId,
         initial_nodes={ages.exact_values[0]: "alive_a"},

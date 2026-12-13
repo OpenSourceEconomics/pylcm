@@ -4,7 +4,6 @@ import functools
 import logging
 from collections.abc import Callable
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -220,7 +219,7 @@ def scalar_context_output(
     assert isinstance(kernel, _EGMPeriodKernel)
     program = kernel.core_programs()["main"]
     output = kernel(
-        compiled_cores={"main": program.function},
+        compiled_cores=frozendict({"main": program.function}),
         **context,
         logger=logging.getLogger(__name__),
     )
@@ -751,10 +750,14 @@ def test_dynamic_egm_parent_requires_feature_child_record() -> None:
     _, kernel, context = parent_context()
     child = context["next_regime_to_continuation"]["saving"]
     assert isinstance(child, EGMCarry)
-    context["next_regime_to_continuation"] = {"saving": replace(child, query_data=None)}
+    context["next_regime_to_continuation"] = frozendict(
+        {"saving": replace(child, query_data=None)}
+    )
     with pytest.raises(TypeError, match="model-bound scalar query lacks"):
         kernel(
-            compiled_cores={"main": kernel.core_programs()["main"].function},
+            compiled_cores=frozendict(
+                {"main": kernel.core_programs()["main"].function}
+            ),
             **context,
             logger=logging.getLogger(__name__),
         )
@@ -772,7 +775,7 @@ def test_dynamic_egm_parent_requires_inherited_integrity_record() -> None:
 
     with pytest.raises(TypeError, match="model-owned declaration slots"):
         kernel(
-            compiled_cores={"main": drop_records},
+            compiled_cores=frozendict({"main": drop_records}),
             **context,
             logger=logging.getLogger(__name__),
         )
@@ -799,9 +802,9 @@ def test_dynamic_egm_source_integrity_precedes_child_coverage(
             data.corner_kind.shape, QueryNodeKind.PAD, dtype=jnp.int32
         ),
     )
-    context["next_regime_to_continuation"] = {
-        "saving": replace(child, query_data=damaged)
-    }
+    context["next_regime_to_continuation"] = frozendict(
+        {"saving": replace(child, query_data=damaged)}
+    )
     original = ScalarEGMQuery.evaluate_floor
     calls = []
 
@@ -824,7 +827,9 @@ def test_dynamic_egm_source_integrity_precedes_child_coverage(
         match=r"parent_borrowing.*nonfinite borrowing floor.*parent.*period 0",
     ):
         kernel(
-            compiled_cores={"main": kernel.core_programs()["main"].function},
+            compiled_cores=frozendict(
+                {"main": kernel.core_programs()["main"].function}
+            ),
             **context,
             logger=logging.getLogger(__name__),
         )
@@ -857,11 +862,13 @@ def test_dynamic_egm_parent_requires_its_installed_reader_declaration(
         if damage == "drop":
             replacement = None
         elif damage == "foreign_target":
-            replacement = {0: {"done": offered}}
+            replacement = frozendict({0: frozendict({"done": offered})})
         elif damage == "foreign_period":
-            replacement = {1: {"saving": offered}}
+            replacement = frozendict({1: frozendict({"saving": offered})})
         else:
-            replacement = {0: {"saving": ContinuationCapabilities(value=True)}}
+            replacement = frozendict(
+                {0: frozendict({"saving": ContinuationCapabilities(value=True)})}
+            )
         return replace(built, continuation_reader_capabilities=replacement)
 
     monkeypatch.setattr(_BoundEGM, "build_period_kernels", damaged_build)
@@ -914,7 +921,7 @@ def test_dynamic_egm_parent_composes_child_marginal_once(
 
     monkeypatch.setattr(step_module, "invert_euler", measured_invert)
     kernel(
-        compiled_cores={"main": kernel.core_programs()["main"].function},
+        compiled_cores=frozendict({"main": kernel.core_programs()["main"].function}),
         **context,
         logger=logging.getLogger(__name__),
     )
@@ -944,7 +951,9 @@ def test_dynamic_egm_parent_rejects_foreign_runtime_period() -> None:
     context["period"] = 1
     with pytest.raises(TypeError, match=r"period.*authority"):
         kernel(
-            compiled_cores={"main": kernel.core_programs()["main"].function},
+            compiled_cores=frozendict(
+                {"main": kernel.core_programs()["main"].function}
+            ),
             **context,
             logger=logging.getLogger(__name__),
         )
@@ -1000,12 +1009,12 @@ def test_dynamic_egm_unreached_demand_keeps_raw_capability_requirement() -> None
     graph = parent.solution.reachability
     declared = parent.solution.continuation_reader_capabilities
     assert declared is not None
-    other_edge = {0: {"done": declared[0]["saving"]}}
+    other_edge = frozendict({0: frozendict({"done": declared[0]["saving"]})})
     graph = replace(
         graph,
         targets_by_period=(
-            MappingProxyType({**graph.targets_by_period[0], "parent": ("done",)}),
-            MappingProxyType({**graph.targets_by_period[1], "parent": ("saving",)}),
+            frozendict({**graph.targets_by_period[0], "parent": ("done",)}),
+            frozendict({**graph.targets_by_period[1], "parent": ("saving",)}),
         ),
     )
     regimes = {
@@ -1024,7 +1033,7 @@ def test_dynamic_egm_unreached_demand_keeps_raw_capability_requirement() -> None
     ):
         _fail_if_a_continuation_demand_is_unmet(
             demands=(("parent", "saving", EGM_CONTINUATION),),
-            canonical_regimes=regimes,
+            canonical_regimes=frozendict(regimes),
             user_regimes=model.user_regimes,
         )
 
@@ -1372,7 +1381,7 @@ def test_dynamic_egm_parent_corner_keeps_derivative_channels_distinct(
 
     monkeypatch.setattr(step_module, "invert_euler", measured_invert)
     output = kernel(
-        compiled_cores={"main": kernel.core_programs()["main"].function},
+        compiled_cores=frozendict({"main": kernel.core_programs()["main"].function}),
         **context,
         logger=logging.getLogger(__name__),
     )

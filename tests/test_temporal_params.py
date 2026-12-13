@@ -730,6 +730,7 @@ def test_age_profile_mapping_keeps_each_age_with_its_row_in_any_key_order() -> N
         values=jnp.array([3.0, 5.0]), labels=(41, 42), age_to_label={41: 42, 40: 41}
     )
     hand_built = lcm.TimeVarying(values=jnp.array([3.0, 5.0]), ages=(40, 41))
+    assert profile.ages == hand_built.ages
     by_age = dict(zip(profile.ages or (), profile.values.tolist(), strict=True))
     assert by_age == dict(
         zip(hand_built.ages or (), hand_built.values.tolist(), strict=True)

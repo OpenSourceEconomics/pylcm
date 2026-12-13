@@ -4,7 +4,7 @@ import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Literal, cast
 
 import jax
@@ -35,7 +35,7 @@ from _lcm.policy_queries import (
 )
 from _lcm.regime_building.Q_and_F import CanonicalActionKernel, EvaluatedQAndF
 from _lcm.solution.fingerprint import _semantic_fingerprint
-from _lcm.typing import FlatParams, PytreeValue
+from _lcm.typing import FlatParams, PytreeValue, QueryArguments, QueryKey
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -186,7 +186,9 @@ def _household(
                 },
                 actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _female, "m": _male})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _male, "f": _female}, tie_order=("f", "m")
+                    )
                 },
                 composition_action=CompositionAction(
                     destinations={
@@ -317,11 +319,12 @@ def test_query_only_temporal_params_cover_the_consuming_phase_date(
                     functions={
                         "utility": CollectiveUtility(
                             utilities={
+                                "m": _male,
                                 "f": lcm.Phased(
                                     solve=_dated_female, simulate=_dated_replay_female
                                 ),
-                                "m": _male,
-                            }
+                            },
+                            tie_order=("f", "m"),
                         )
                     },
                 ),
@@ -480,6 +483,12 @@ def _offer_model(
     wealth = LinSpacedGrid(start=0, stop=1, n_points=2)
     return Model(
         regimes={
+            "single_m": Regime(
+                states={"wealth": wealth},
+                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
+                functions={"utility": _hidden_offer},
+                shocks=("offers",),
+            ),
             "single_f": Regime(
                 states={"wealth": wealth},
                 functions={"utility": _stay_with_offer if shared else _stay},
@@ -495,12 +504,6 @@ def _offer_model(
                     rule=PCOnActions(),
                     observes=("offer",) if observed else (),
                 ),
-            ),
-            "single_m": Regime(
-                states={"wealth": wealth},
-                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
-                functions={"utility": _hidden_offer},
-                shocks=("offers",),
             ),
         },
         regime_id_class=_Singles,
@@ -566,14 +569,15 @@ def test_scalar_query_prices_hidden_frame_without_hindsight(*, observed: bool) -
     plan = target.context.current_iid_plans[0]
     assert plan is not None
     draw = CurrentIIDDrawPlan(
-        bindings={name: binding for name, binding, _ in plan.bindings}
+        group_order=tuple(name for name, _, _ in plan.bindings),
+        bindings=frozendict({name: binding for name, binding, _ in plan.bindings}),
     )
     arguments = scalar.arguments(
         context=CoreBuildContext(
             state_action_space=kernel.root_context.state_action_space,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=kernel.root_context.ages,
         ),
@@ -629,6 +633,12 @@ def test_hidden_target_taste_is_priced_at_logsum_then_drawn_when_acting() -> Non
     wealth = LinSpacedGrid(start=0, stop=1, n_points=2)
     model = Model(
         regimes={
+            "single_m": Regime(
+                states={"wealth": wealth},
+                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
+                functions={"utility": _taste_target},
+                taste_shocks=ExtremeValueTasteShocks(),
+            ),
             "single_f": Regime(
                 states={"wealth": wealth},
                 functions={"utility": _taste_stay},
@@ -640,12 +650,6 @@ def test_hidden_target_taste_is_priced_at_logsum_then_drawn_when_acting() -> Non
                     },
                     rule=PCOnActions(),
                 ),
-            ),
-            "single_m": Regime(
-                states={"wealth": wealth},
-                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
-                functions={"utility": _taste_target},
-                taste_shocks=ExtremeValueTasteShocks(),
             ),
         },
         regime_id_class=_Singles,
@@ -660,30 +664,33 @@ def test_hidden_target_taste_is_priced_at_logsum_then_drawn_when_acting() -> Non
     kernel = model._regimes["single_f"].solution.period_kernels[0]
     assert isinstance(kernel, _PolicyQueryKernel)
     definitions, root = bind_composition_query_graph(
-        contexts={
-            node.read.target: node.context for node in kernel.definitions.values()
-        },
+        contexts=frozendict(
+            {node.read.target: node.context for node in kernel.definitions.values()}
+        ),
         canonical_regimes=model._regimes,
         root="single_m",
         period=0,
         kind=QueryKind.PARTICIPATING,
     )
     scalar = ScalarPolicyQueries(definitions=definitions, root=root, period=0)
-    arguments = dict(
+    built = cast(
+        "frozendict[QueryKey, QueryArguments]",
         scalar.arguments(
             context=CoreBuildContext(
                 state_action_space=definitions[root].context.state_action_space,
-                next_regime_to_V_arr={},
-                next_regime_to_continuation={},
-                flat_params={},
+                next_regime_to_V_arr=frozendict(),
+                next_regime_to_continuation=frozendict(),
+                flat_params=frozendict(),
                 period=0,
                 ages=kernel.root_context.ages,
             ),
             fixed_flat_params=kernel.fixed_flat_params,
-        )
+        ),
     )
     key = jax.random.key(3)
-    arguments[root] = {**arguments[root], "taste_shock_key": key}
+    arguments = frozendict(
+        {**built, root: frozendict({**built[root], "taste_shock_key": key})}
+    )
     value, action, support, valid, landings = jax.jit(scalar)(
         states={"wealth": jnp.asarray(0.0)}, arguments=arguments
     )
@@ -710,6 +717,12 @@ def _joint_information_model(*, observes: tuple[str, ...], correlated: bool) -> 
     wealth = LinSpacedGrid(start=0, stop=1, n_points=2)
     return Model(
         regimes={
+            "single_m": Regime(
+                states={"wealth": wealth},
+                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
+                functions={"utility": _joint_value},
+                shocks=("joint",),
+            ),
             "single_f": Regime(
                 states={"wealth": wealth},
                 functions={"utility": _quarter},
@@ -723,16 +736,11 @@ def _joint_information_model(*, observes: tuple[str, ...], correlated: bool) -> 
                     observes=observes,
                 ),
             ),
-            "single_m": Regime(
-                states={"wealth": wealth},
-                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
-                functions={"utility": _joint_value},
-                shocks=("joint",),
-            ),
         },
         shocks={
             "joint": ShockGroup(
                 shocks={"x": Normal(mu=0, sigma=1), "y": Normal(mu=0, sigma=1)},
+                order=("y", "x"),
                 **({"correlation": ((1.0, 0.5), (0.5, 1.0))} if correlated else {}),
                 nodes=UserNodes(
                     nodes=np.asarray([[-1.0, -1.0], [1.0, 1.0]]),
@@ -885,14 +893,6 @@ def _rule_model(
     target = Destination(regime="single_m", projection={"wealth": _wealth})
     return Model(
         regimes={
-            "single_f": Regime(
-                states={"wealth": wealth},
-                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
-                functions={"utility": _strict_stay},
-                composition_action=CompositionAction(
-                    destinations={"self": target}, rule=rule, available=available
-                ),
-            ),
             "single_m": Regime(
                 states={"wealth": wealth},
                 actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))}
@@ -900,6 +900,14 @@ def _rule_model(
                 else {},
                 functions={"utility": _taste_target if target_taste else _single_tie},
                 taste_shocks=ExtremeValueTasteShocks() if target_taste else None,
+            ),
+            "single_f": Regime(
+                states={"wealth": wealth},
+                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
+                functions={"utility": _strict_stay},
+                composition_action=CompositionAction(
+                    destinations={"self": target}, rule=rule, available=available
+                ),
             ),
         },
         regime_id_class=_Singles,
@@ -933,7 +941,7 @@ def test_strict_tie_has_empty_participating_policy_and_full_composition_action()
         (QueryKind.FULL, 2, True),
     ]:
         definitions, root = bind_composition_query_graph(
-            contexts=contexts,
+            contexts=frozendict(contexts),
             canonical_regimes=model._regimes,
             root="single_f",
             period=0,
@@ -943,9 +951,9 @@ def test_strict_tie_has_empty_participating_policy_and_full_composition_action()
         arguments = scalar.arguments(
             context=CoreBuildContext(
                 state_action_space=kernel.root_context.state_action_space,
-                next_regime_to_V_arr={},
-                next_regime_to_continuation={},
-                flat_params={},
+                next_regime_to_V_arr=frozendict(),
+                next_regime_to_continuation=frozendict(),
+                flat_params=frozendict(),
                 period=0,
                 ages=kernel.root_context.ages,
             ),
@@ -1031,7 +1039,8 @@ def test_formation_requires_target_policy_information_at_the_actual_choice(
             shocks=("offers",),
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _female_offer, "m": _male_offer}
+                    utilities={"m": _male_offer, "f": _female_offer},
+                    tie_order=("f", "m"),
                 )
             },
         ),
@@ -1072,6 +1081,7 @@ def test_statically_false_composition_needs_no_inactive_destination_context() ->
     """A proof of false guards the same missing context admitted by graph validation."""
     model = Model(
         regimes={
+            "single_m": Regime(functions={"utility": _one}),
             "single_f": Regime(
                 functions={"utility": _one},
                 composition_action=CompositionAction(
@@ -1082,7 +1092,6 @@ def test_statically_false_composition_needs_no_inactive_destination_context() ->
                     available=_never_available,
                 ),
             ),
-            "single_m": Regime(functions={"utility": _one}),
         },
         regime_id_class=_Singles,
         n_periods=3,
@@ -1149,6 +1158,9 @@ def test_outside_choice_ignores_padded_query_lanes(*, n_points: int) -> None:
     wealth = LinSpacedGrid(start=0.0, stop=1.0, n_points=n_points)
     model = Model(
         regimes={
+            "single_m": Regime(
+                states={"wealth": wealth}, functions={"utility": _single}
+            ),
             "single_f": Regime(
                 states={"wealth": wealth},
                 actions={
@@ -1163,9 +1175,6 @@ def test_outside_choice_ignores_padded_query_lanes(*, n_points: int) -> None:
                     },
                     rule=PCOnActions(),
                 ),
-            ),
-            "single_m": Regime(
-                states={"wealth": wealth}, functions={"utility": _single}
             ),
         },
         regime_id_class=_Singles,
@@ -1274,7 +1283,8 @@ def test_nested_information_uses_each_ancestors_transfer_operands(
             states={"wealth": wealth},
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _information_wealth, "m": _information_wealth}
+                    utilities={"m": _information_wealth, "f": _information_wealth},
+                    tie_order=("f", "m"),
                 )
             },
             shocks=("middle_noise",),
@@ -1373,9 +1383,7 @@ def test_leaf_composition_action_projection_does_not_capture_a_dag() -> None:
             contexts={"owner": SimpleNamespace(functions={"unrelated": _wealth})},
             canonical_regimes={
                 "owner": SimpleNamespace(
-                    regime_params_template=MappingProxyType(
-                        {"projection": MappingProxyType({})}
-                    )
+                    regime_params_template=frozendict({"projection": frozendict({})})
                 )
             },
             aliases={},
@@ -1404,9 +1412,7 @@ def test_destination_projection_keeps_computed_inputs_and_parameter_aliases() ->
             contexts={"owner": SimpleNamespace(functions={"resources": resources})},
             canonical_regimes={
                 "owner": SimpleNamespace(
-                    regime_params_template=MappingProxyType(
-                        {"projection": MappingProxyType({})}
-                    )
+                    regime_params_template=frozendict({"projection": frozendict({})})
                 )
             },
             aliases={("owner", "wealth"): "cash"},
@@ -1428,9 +1434,7 @@ def test_callable_composition_action_projection_keeps_fingerprint_admission() ->
             contexts={"owner": SimpleNamespace(functions={})},
             canonical_regimes={
                 "owner": SimpleNamespace(
-                    regime_params_template=MappingProxyType(
-                        {"projection": MappingProxyType({})}
-                    )
+                    regime_params_template=frozendict({"projection": frozendict({})})
                 )
             },
             aliases={},
@@ -1501,7 +1505,7 @@ def test_own_raw_and_full_evaluate_canonical_problem_once(  # noqa: PLR0915 - ke
         numerical_calls.append(float(value[0]))
 
     def observed_evaluation(
-        *, function: CanonicalActionKernel, arguments: Mapping[str, PytreeValue]
+        *, function: CanonicalActionKernel, arguments: QueryArguments
     ) -> EvaluatedQAndF:
         evaluated = evaluate(function=function, arguments=arguments)
         if function is canonical:
@@ -1522,8 +1526,8 @@ def test_own_raw_and_full_evaluate_canonical_problem_once(  # noqa: PLR0915 - ke
     def observed_eligible(
         self: composition_queries._CompositionReducer,
         *,
-        operands: Mapping[str, PytreeValue],
-        payoffs: Mapping[str, FloatND],
+        operands: dict[str, PytreeValue],
+        payoffs: dict[str, FloatND],
         active: BoolND,
     ) -> tuple[BoolND, BoolND]:
         result = eligible(self, operands=operands, payoffs=payoffs, active=active)
@@ -1543,9 +1547,9 @@ def test_own_raw_and_full_evaluate_canonical_problem_once(  # noqa: PLR0915 - ke
     operands = builder.operands(
         CoreBuildContext(
             state_action_space=kernel.root_context.state_action_space,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=kernel.root_context.ages,
         )
@@ -1638,17 +1642,17 @@ def _sharing_chunk_arguments(
 ) -> Mapping[str, PytreeValue]:
 
     flat_params: FlatParams = (
-        MappingProxyType({})
+        frozendict({})
         if level is None
-        else MappingProxyType({"single_f": MappingProxyType({"utility__level": level})})
+        else frozendict({"single_f": frozendict({"utility__level": level})})
     )
     return cast(
         "Mapping[str, PytreeValue]",
         cast("_ChunkArguments", kernel.programs["_chunks"].argument_builder).operands(
             CoreBuildContext(
                 state_action_space=kernel.root_context.state_action_space,
-                next_regime_to_V_arr={},
-                next_regime_to_continuation={},
+                next_regime_to_V_arr=frozendict(),
+                next_regime_to_continuation=frozendict(),
                 flat_params=flat_params,
                 period=0,
                 ages=kernel.root_context.ages,
@@ -1689,7 +1693,7 @@ def test_static_single_sharing_preserves_uninstrumented_chunks(
             build_policy_query_kernel(
                 root_context=source.root_context,
                 period=0,
-                definitions=definitions.copy(),
+                definitions=frozendict(definitions),
                 root=source.root,
                 chunk_size=chunk_size,
             ).with_fixed_params(fixed_flat_params=source.fixed_flat_params)
@@ -1704,9 +1708,9 @@ def test_static_single_sharing_preserves_uninstrumented_chunks(
         with jax.disable_jit(disable=not compiled):
             output = run(
                 bank=jnp.zeros((padded, 1)),
-                states=cast("Mapping[str, FloatND | IntND]", arguments["states"]),
+                states=cast("frozendict[str, FloatND | IntND]", arguments["states"]),
                 query_arguments=cast(
-                    "Mapping[str, Mapping[str, PytreeValue]]",
+                    "frozendict[QueryKey, QueryArguments]",
                     arguments["query_arguments"],
                 ),
             )
@@ -1744,7 +1748,9 @@ def test_static_single_sharing_requires_exact_provenance(changed: str) -> None:
     assert root.own_raw is not None
     raw = definitions[root.own_raw]
     if changed == "projection":
-        raw = replace(raw, read=replace(raw.read, projection={"wealth": _wealth}))
+        raw = replace(
+            raw, read=replace(raw.read, projection=frozendict({"wealth": _wealth}))
+        )
     elif changed == "guard":
         raw = replace(raw, available=_positive_wealth)
     elif changed == "context":
@@ -1753,7 +1759,8 @@ def test_static_single_sharing_requires_exact_provenance(changed: str) -> None:
         raw = replace(
             raw,
             read=replace(
-                raw.read, operand_paths={"extra": ("single_f", "utility__level")}
+                raw.read,
+                operand_paths=frozendict({"extra": ("single_f", "utility__level")}),
             ),
         )
     elif changed == "role":
@@ -1762,7 +1769,7 @@ def test_static_single_sharing_requires_exact_provenance(changed: str) -> None:
         definitions[kernel.root] = replace(root, own_raw=None)
     definitions[root.own_raw] = raw
     assert not _own_raw_evaluation_sources(
-        root=kernel.root, definitions=definitions, period=0
+        root=kernel.root, definitions=frozendict(definitions), period=0
     )
 
 
@@ -1789,12 +1796,13 @@ def test_static_single_sharing_retains_guard_and_projection_fallback(
     if not guarded:
         own = definitions[root.own_raw]
         definitions[root.own_raw] = replace(
-            own, read=replace(own.read, projection={"wealth": _reversed_wealth})
+            own,
+            read=replace(own.read, projection=frozendict({"wealth": _reversed_wealth})),
         )
     kernel = build_policy_query_kernel(
         root_context=source.root_context,
         period=0,
-        definitions=definitions,
+        definitions=frozendict(definitions),
         root=source.root,
         chunk_size=2,
     ).with_fixed_params(fixed_flat_params=source.fixed_flat_params)
@@ -1984,7 +1992,8 @@ def _household_model(
                 state_transitions={"wage": _moved_wage if with_move else _keep},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": source_utility, "m": source_utility},
+                        utilities={"m": source_utility, "f": source_utility},
+                        tie_order=("f", "m"),
                         objective=ParetoObjective(weights={"f": 0.0, "m": 1.0}),
                     )
                 },
@@ -1992,7 +2001,9 @@ def _household_model(
             "pair": Regime(
                 states={"wage": grid},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _wife, "m": _husband})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _husband, "f": _wife}, tie_order=("f", "m")
+                    )
                 },
                 shocks=pair_shocks,
                 composition_action=CompositionAction(
@@ -2307,7 +2318,7 @@ def _formation_model(*, rule: Literal["extrapolate", "clip_state"]) -> Model:
                 states={"wage": grid},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _couple_f, "m": _couple_m}
+                        utilities={"m": _couple_m, "f": _couple_f}, tie_order=("f", "m")
                     )
                 },
                 composition_action=CompositionAction(

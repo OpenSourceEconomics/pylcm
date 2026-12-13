@@ -595,7 +595,7 @@ def _build_model(
         )
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_RegimeId,
         edges={
@@ -731,7 +731,7 @@ def _post_decision_model() -> Model:
         functions={"utility": _post_decision_bequest},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_RegimeId,
         initial_nodes={0: "alive"},
@@ -973,8 +973,8 @@ def _dead_branch_model(*, forbid_work: bool) -> Model:
     alive = ConsumptionSavingsRegime(
         states={"wealth": wealth_grid, "status": status_grid},
         actions={
-            "consumption": LinSpacedGrid(start=0.25, stop=20.0, n_points=40),
             "work": DiscreteGrid(_Work),
+            "consumption": LinSpacedGrid(start=0.25, stop=20.0, n_points=40),
         },
         state_transitions={"wealth": _next_wealth, "status": _next_status},
         functions={
@@ -999,7 +999,7 @@ def _dead_branch_model(*, forbid_work: bool) -> Model:
         functions={"utility": _status_terminal_utility},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
         regime_id_class=_RegimeId,
         edges={

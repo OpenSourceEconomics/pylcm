@@ -16,7 +16,6 @@ base call sees both.
 import functools
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -286,12 +285,8 @@ def test_the_adjuster_builder_binds_the_first_outer_node() -> None:
 def test_with_fixed_params_rebinds_both_roles() -> None:
     kernel, _ = _kernel("finite")
     graph = core_program_graph(kernel=kernel)
-    fixed = MappingProxyType(
-        {
-            kernel.regime_name: MappingProxyType(
-                {"discount_factor": jax.numpy.asarray(0.9)}
-            )
-        }
+    fixed = frozendict(
+        {kernel.regime_name: frozendict({"discount_factor": jax.numpy.asarray(0.9)})}
     )
 
     bound_graph = core_program_graph(

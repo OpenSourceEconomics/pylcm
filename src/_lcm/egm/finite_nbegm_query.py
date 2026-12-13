@@ -38,6 +38,7 @@ from lcm.typing import (
     ScalarInt,
     StateName,
 )
+lazy from _lcm.egm.continuation import _blend_passive_axes
 
 
 def read_finite_nbegm_choices(
@@ -59,8 +60,6 @@ def read_finite_nbegm_choices(
     collect_continuation_read_counts: bool,
 ) -> FiniteNEGMQueryResult | tuple[FiniteNEGMQueryResult, ContinuationReadCounts]:
     """Validate each native O tuple and fold nodewise before passive interpolation."""
-    from _lcm.egm.continuation import _blend_passive_axes  # noqa: PLC0415
-
     authority = query.model.authority
     outer, topology, role_queries = _validate_finite_nbegm_query_rows(
         query=query,

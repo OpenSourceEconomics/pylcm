@@ -6,7 +6,7 @@ it does not extend to ordinary operand uploads or value transfers. CPU execution
 charges assembly against its selected CPU device as every other operation does.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import cast
 
 import jax
@@ -26,7 +26,9 @@ def concatenate_arrays(
     if memory is None:
         return _concatenate_arrays(arrays=arrays)
     return _run_assembly(
-        memory=memory, arguments={"arrays": arrays}, static_arguments={}
+        memory=memory,
+        arguments=frozendict({"arrays": arrays}),
+        static_arguments=frozendict({}),
     )
 
 
@@ -44,8 +46,8 @@ def slice_array(
         return _slice_array(array=array, start=start, stop=stop)
     return _run_assembly(
         memory=memory,
-        arguments={"array": array},
-        static_arguments={"start": start, "stop": stop},
+        arguments=frozendict({"array": array}),
+        static_arguments=frozendict({"start": start, "stop": stop}),
     )
 
 
@@ -57,8 +59,8 @@ def take_rows(
         return _take_rows(array=array, rows=rows)
     return _run_assembly(
         memory=memory,
-        arguments={"array": array, "rows": rows},
-        static_arguments={},
+        arguments=frozendict({"array": array, "rows": rows}),
+        static_arguments=frozendict({}),
         function=_take_rows,
     )
 
@@ -66,8 +68,8 @@ def take_rows(
 def _run_assembly(
     *,
     memory: SimulationMemory,
-    arguments: Mapping[ReferenceName, ValueND | HostArray | tuple[ValueND, ...]],
-    static_arguments: Mapping[str, StaticArgument],
+    arguments: frozendict[ReferenceName, ValueND | HostArray | tuple[ValueND, ...]],
+    static_arguments: frozendict[str, StaticArgument],
     function: Callable[..., jax.Array] | None = None,
 ) -> jax.Array:
     """Apply the CPU-host exclusion only to the final assembly bodies here.
@@ -76,7 +78,7 @@ def _run_assembly(
     """
     if function is None:
         function = _slice_array if "array" in arguments else _concatenate_arrays
-    agent_arg_names = tuple(name for name in arguments if name != "rows")
+    agent_arg_names = tuple(name for name in ("array", "arrays") if name in arguments)
     leaves = jax.tree.leaves({name: arguments[name] for name in agent_arg_names})
     devices = set().union(*(leaf.devices() for leaf in leaves))
     host_assembly = len(devices) == 1 and next(iter(devices)).platform == "cpu"

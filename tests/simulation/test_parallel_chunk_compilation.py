@@ -3,7 +3,7 @@
 import re
 import threading
 from collections import Counter
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from typing import Never, TypedDict, Unpack
 from weakref import WeakKeyDictionary
 
@@ -98,7 +98,8 @@ def _readable_key(key: Hashable) -> tuple[Hashable, ...]:
     small model.
     """
     _, arguments, specialization, *_ = key  # ty: ignore[not-iterable]
-    return (tuple(name for name, _ in arguments), *specialization[:2])
+    n_agents, widths = specialization[:2]
+    return (tuple(sorted(arguments)), n_agents, tuple(sorted(widths.items())))
 
 
 def _simulate_and_observe(  # noqa: C901, PLR0915 - keep scoped observers at the real public boundary
@@ -168,7 +169,7 @@ def _simulate_and_observe(  # noqa: C901, PLR0915 - keep scoped observers at the
 
     # keyword-only-exempt: library-callback=_SimulationCandidateCompiler.lower
     def observe_candidate_lower(
-        self: _SimulationCandidateCompiler, widths: Mapping[str, int]
+        self: _SimulationCandidateCompiler, widths: frozendict[str, int]
     ) -> jax.stages.Lowered:
         lowered = candidate_lower(self, widths)
         if planning[0]:
@@ -207,7 +208,7 @@ def _simulate_and_observe(  # noqa: C901, PLR0915 - keep scoped observers at the
         *,
         executable: jax.stages.Compiled,
         key: Hashable,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
     ) -> None:
         publish(self, executable=executable, key=key, widths=widths)
         if planning[0] and id(executable) in compiled_names:
@@ -506,7 +507,7 @@ def test_composition_action_frontiers_refuse_compile_and_report_failures(  # noq
 
     # keyword-only-exempt: library-callback=_SimulationCandidateCompiler.lower
     def record_lower(
-        self: _SimulationCandidateCompiler, widths: Mapping[str, int]
+        self: _SimulationCandidateCompiler, widths: frozendict[str, int]
     ) -> jax.stages.Lowered:
         lowered = lower(self, widths)
         lowered_names[lowered] = self.program.name
@@ -545,7 +546,7 @@ def test_composition_action_frontiers_refuse_compile_and_report_failures(  # noq
         *,
         executable: jax.stages.Compiled,
         key: Hashable,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
     ) -> None:
         try:
             publish(self, executable=executable, key=key, widths=widths)

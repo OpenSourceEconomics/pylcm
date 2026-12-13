@@ -21,11 +21,11 @@ edge:
 import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import Literal, cast
+from typing import Annotated, Literal, cast
 
 import numpy as np
 import pandas as pd
+from beartype.vale import IsInstance
 from dags.tree import qname_from_tree_path
 from jax import Array
 
@@ -37,7 +37,12 @@ from _lcm.params.processing import (
     find_param_candidates,
 )
 from _lcm.processes.base import _ContinuousStochasticProcess
-from _lcm.regime_building.schedules import RegimeTransitionLaw
+from _lcm.regime_building.schedules import (
+    CaseLaw,
+    PhaseLaw,
+    ProbabilityCell,
+    RegimeTransitionLaw,
+)
 from _lcm.regime_law import RegimeLaw, RegimeLaws, bind_regime_law
 from _lcm.typing import (
     EconFunctionArg,
@@ -57,12 +62,9 @@ from lcm.regime import Regime as UserRegime
 from lcm.regime import StateTransitionEntry
 from lcm.temporal import TimeVarying
 from lcm.transition import (
-    AgeCaseLaw,
     ByAge,
     JointTransition,
-    PhaseTransitionLaw,
     StochasticTransition,
-    TargetLawCell,
 )
 from lcm.typing import ReferenceName, UserFunction, UserParams, UserParamsLeaf
 
@@ -70,7 +72,12 @@ type Side = Literal["solve", "simulate"]
 # A joint kernel as a regime declares it toward one target: one kernel for both
 # phases, or a `Phased` pair of kernels.
 type _JointDeclaration = JointTransition | Phased
-type _JointDeclarations = Mapping[RegimeName, Mapping[str, _JointDeclaration]]
+# A regime's joint kernels by target and kernel name, as `Regime` holds them: a
+# public `Mapping` that the regime freezes on construction.
+type _JointDeclarations = Annotated[
+    frozendict[RegimeName, frozendict[str, _JointDeclaration]],
+    IsInstance[frozendict],
+]
 
 
 # A value flowing through a fixed DAG: a parameter leaf, or whatever a user function
@@ -83,7 +90,7 @@ type _FixedValue = EconFunctionArg | HostArray | np.generic
 class FixedRegimeSupport:
     """Keep the reduced declarations and exact consumed fixed-key provenance."""
 
-    user_regimes: MappingProxyType[RegimeName, UserRegime]
+    user_regimes: frozendict[RegimeName, UserRegime]
     """Regimes without the declarations toward removed edges."""
 
     laws: RegimeLaws
@@ -92,16 +99,14 @@ class FixedRegimeSupport:
     consumed_param_keys: frozenset[str]
     """Supplied flat keys used to prove a removed cell constant and zero."""
 
-    removed_edge_reads: MappingProxyType[
-        RegimeName, MappingProxyType[str, tuple[RegimeName, ...]]
-    ]
+    removed_edge_reads: frozendict[RegimeName, frozendict[str, tuple[RegimeName, ...]]]
     """Per regime, each state or action read by a declaration removed with its
     zero edge, and the targets of those edges; used only in error messages."""
 
 
 def prune_fixed_regime_support(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     fixed_params: UserParams,
 ) -> FixedRegimeSupport:
@@ -116,9 +121,7 @@ def prune_fixed_regime_support(
     consumed: set[str] = set()
     result: dict[RegimeName, UserRegime] = {}
     pruned_laws: dict[RegimeName, RegimeLaw] = {}
-    removed_edge_reads: dict[
-        RegimeName, MappingProxyType[str, tuple[RegimeName, ...]]
-    ] = {}
+    removed_edge_reads: dict[RegimeName, frozendict[str, tuple[RegimeName, ...]]] = {}
     for name, regime in user_regimes.items():
         transition, removed, law_keys = _prune_regime_transition(
             regime_name=name,
@@ -156,15 +159,17 @@ def prune_fixed_regime_support(
             _states_covered_only_by_removed_joints(
                 regime=regime, joint_transitions=joint_transitions
             ),
-            MappingProxyType({}),
+            frozendict({}),
         )
         variables = set(regime.states) | set(regime.actions)
-        removed_edge_reads[name] = MappingProxyType(
+        removed_edge_reads[name] = frozendict(
             {
                 variable: tuple(
                     sorted(target for target, read in reads.items() if variable in read)
                 )
-                for variable in sorted(variables & set().union(*reads.values()))
+                for variable in sorted(
+                    variables & {name for read in reads.values() for name in read}
+                )
             }
         )
         result[name] = regime.replace(
@@ -176,10 +181,10 @@ def prune_fixed_regime_support(
             gated_edges=laws[name].gated_edges,
         )
     return FixedRegimeSupport(
-        user_regimes=MappingProxyType(result),
-        laws=MappingProxyType(pruned_laws),
+        user_regimes=frozendict(result),
+        laws=frozendict(pruned_laws),
         consumed_param_keys=frozenset(consumed),
-        removed_edge_reads=MappingProxyType(removed_edge_reads),
+        removed_edge_reads=frozendict(removed_edge_reads),
     )
 
 
@@ -188,8 +193,8 @@ def _prune_regime_transition(
     regime_name: RegimeName,
     regime: UserRegime,
     law: RegimeLaw,
-    fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
-) -> tuple[RegimeTransitionLaw, MappingProxyType[Side, frozenset[str]], frozenset[str]]:
+    fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
+) -> tuple[RegimeTransitionLaw, frozendict[Side, frozenset[str]], frozenset[str]]:
     """Remove zero cells, keeping a joint-lottery edge in both phases or neither.
 
     A joint kernel is declared once for both phases, so its edge can leave the
@@ -211,7 +216,7 @@ def _prune_regime_transition(
             consumed=consumed,
             protected=protected,
         )
-        removed: MappingProxyType[Side, frozenset[str]] = MappingProxyType(
+        removed: frozendict[Side, frozenset[str]] = frozendict(
             {
                 side: _targets(law=law.transition, side=side)
                 - _targets(law=transition, side=side)
@@ -247,7 +252,14 @@ def _states_covered_only_by_removed_joints(
     return tuple(
         sorted(
             state
-            for state in _joint_outputs(regime.joint_transitions)
+            for state in _joint_outputs(
+                frozendict(
+                    {
+                        target: frozendict(kernels)
+                        for target, kernels in regime.joint_transitions.items()
+                    }
+                )
+            )
             - _joint_outputs(joint_transitions)
             if state in regime.states
             and state not in regime.state_transitions
@@ -272,10 +284,10 @@ def _trim_joint_transitions(
     removed: frozenset[str],
     regime_name: RegimeName,
     regime: UserRegime,
-    fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
+    fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     consumed: set[str],
     reads: dict[RegimeName, set[str]],
-) -> MappingProxyType[RegimeName, Mapping[str, _JointDeclaration]]:
+) -> _JointDeclarations:
     """Omit joint kernels toward targets removed in both phases at every age."""
     node_names = frozenset(
         kernel_name
@@ -307,9 +319,9 @@ def _trim_joint_transitions(
                             reads=reads.setdefault(target, set()),
                         )
                     )
-    return MappingProxyType(
+    return frozendict(
         {
-            target: kernels
+            target: frozendict(kernels)
             for target, kernels in regime.joint_transitions.items()
             if target not in removed
         }
@@ -321,14 +333,15 @@ def _prune_law(
     law: RegimeTransitionLaw,
     regime_name: RegimeName,
     regime: UserRegime,
-    fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
+    fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     consumed: set[str],
     protected: frozenset[str],
 ) -> RegimeTransitionLaw:
     if isinstance(law, ByAge):
         return law.with_mapped_laws(
             func=lambda case: _prune_case(
-                law=case,
+                # `ByAge` freezes its cases, so each is a case law.
+                law=cast("CaseLaw", case),
                 regime_name=regime_name,
                 regime=regime,
                 fixed_flat=fixed_flat,
@@ -350,13 +363,13 @@ def _prune_law(
 
 def _prune_case(
     *,
-    law: AgeCaseLaw,
+    law: CaseLaw,
     regime_name: RegimeName,
     regime: UserRegime,
-    fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
+    fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     consumed: set[str],
     protected: frozenset[str],
-) -> AgeCaseLaw:
+) -> CaseLaw:
     if isinstance(law, Phased):
         return Phased(
             solve=_prune_phase(
@@ -378,7 +391,7 @@ def _prune_case(
                 protected=protected,
             ),
         )
-    if not isinstance(law, Mapping):
+    if not isinstance(law, frozendict):
         return law
     # A shared law can read phase-specific helpers, so its structural zeros
     # must be proved independently in each phase.
@@ -407,15 +420,15 @@ def _prune_case(
 
 def _prune_phase(
     *,
-    law: PhaseTransitionLaw,
+    law: PhaseLaw,
     side: Side,
     regime_name: RegimeName,
     regime: UserRegime,
-    fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
+    fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     consumed: set[str],
     protected: frozenset[str],
-) -> PhaseTransitionLaw:
-    if not isinstance(law, Mapping):
+) -> PhaseLaw:
+    if not isinstance(law, frozendict):
         return law
     return _prune_cells(
         law=law,
@@ -430,15 +443,15 @@ def _prune_phase(
 
 def _prune_cells(
     *,
-    law: Mapping[RegimeName, TargetLawCell],
+    law: frozendict[RegimeName, ProbabilityCell],
     side: Side,
     regime_name: RegimeName,
     regime: UserRegime,
-    fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
+    fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     consumed: set[str],
     protected: frozenset[str],
-) -> Mapping[RegimeName, TargetLawCell]:
-    retained: dict[RegimeName, TargetLawCell] = {}
+) -> frozendict[RegimeName, ProbabilityCell]:
+    retained: dict[RegimeName, ProbabilityCell] = {}
     removed_keys: set[str] = set()
     for target, cell in law.items():
         evaluated = (
@@ -475,7 +488,7 @@ def _prune_cells(
         # validator; it must not become an empty law or a terminal regime.
         return law
     consumed.update(removed_keys)
-    return MappingProxyType(retained)
+    return frozendict(retained)
 
 
 def _evaluate_fixed_function(
@@ -484,7 +497,7 @@ def _evaluate_fixed_function(
     path: tuple[str, ...],
     side: Side,
     regime: UserRegime,
-    fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
+    fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     ancestors: tuple[str, ...],
     materializer: DatedGenerationMaterializer | None = None,
 ) -> tuple[_FixedValue, frozenset[str]] | None:
@@ -518,7 +531,9 @@ def _evaluate_fixed_function(
         value = (
             func(**arguments)
             if materializer is None
-            else materializer.evaluate_validation(function=func, arguments=arguments)
+            else materializer.evaluate_validation(
+                function=func, arguments=frozendict(arguments)
+            )
         )
     except Exception as error:
         if materializer is not None and isinstance(error, ExecutionPlanningError):
@@ -542,7 +557,7 @@ def _resolve_fixed_argument(
     path: tuple[str, ...],
     side: Side,
     regime: UserRegime,
-    fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
+    fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     ancestors: tuple[str, ...],
     materializer: DatedGenerationMaterializer | None = None,
 ) -> tuple[_FixedValue, frozenset[str]] | None:
@@ -615,10 +630,10 @@ def _canonicalize_fixed_leaf(
     canonical = cast_params_to_canonical_dtypes(
         cast(
             "FlatParams",
-            MappingProxyType({regime_name: MappingProxyType({qname: value})}),
+            frozendict({regime_name: frozendict({qname: value})}),
         ),
         array_writer=materializer,
-        roles={qname_from_tree_path((regime_name, qname)): role},
+        roles=frozendict({qname_from_tree_path((regime_name, qname)): role}),
     )
     # The cast input holds one regime level only, so no edge level comes back.
     return cast("FlatRegimeParams", canonical[regime_name])[qname]
@@ -628,11 +643,14 @@ def _targets(*, law: RegimeTransitionLaw, side: Side) -> frozenset[str]:
     """Collect one phase's target names across every age case."""
     if isinstance(law, ByAge):
         return frozenset(
-            target for case in law.laws for target in _targets(law=case, side=side)
+            target
+            for case in law.laws
+            # `ByAge` freezes its cases, so each is a case law.
+            for target in _targets(law=cast("CaseLaw", case), side=side)
         )
     if isinstance(law, Phased):
         return _targets(law=law.solve if side == "solve" else law.simulate, side=side)
-    if isinstance(law, Mapping):
+    if isinstance(law, frozendict):
         return frozenset(law)
     if isinstance(law, str):
         return frozenset((law,))
@@ -642,11 +660,11 @@ def _targets(*, law: RegimeTransitionLaw, side: Side) -> frozenset[str]:
 def _trim_state_law(
     *,
     law: StateTransitionEntry,
-    removed: Mapping[Side, frozenset[str]],
+    removed: frozendict[Side, frozenset[str]],
     regime_name: RegimeName,
     state: StateName,
     regime: UserRegime,
-    fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
+    fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     consumed: set[str],
     reads: dict[RegimeName, set[str]],
 ) -> StateTransitionEntry:
@@ -694,7 +712,7 @@ def _trim_state_side(
 ) -> StateTransitionEntry:
     """Keep a bare law, or the explicit target cells still needed in this phase."""
     if isinstance(law, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {target: cell for target, cell in law.items() if target not in removed}
         )
     return law
@@ -708,7 +726,7 @@ def _record_removed_state_keys(
     state: StateName,
     side: Side,
     regime: UserRegime,
-    fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
+    fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     consumed: set[str],
     reads: dict[RegimeName, set[str]],
 ) -> None:
@@ -737,7 +755,7 @@ def _get_declared_fixed_keys(
     path: tuple[str, ...],
     side: Side,
     regime: UserRegime,
-    fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
+    fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     ancestors: tuple[str, ...],
     non_params: frozenset[str] = frozenset(),
     reads: set[str],

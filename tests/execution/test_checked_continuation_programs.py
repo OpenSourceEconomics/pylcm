@@ -3,7 +3,6 @@
 import inspect
 from collections.abc import Mapping
 from dataclasses import replace
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -62,8 +61,8 @@ def _checked_core(
 
 def _arguments(
     context: CoreBuildContext,  # noqa: ARG001
-) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
-    return {"value": jnp.asarray(7.0)}
+) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    return frozendict({"value": jnp.asarray(7.0)})
 
 
 def _program(*, name: str = "main", replay: bool = False) -> CoreProgram:
@@ -76,9 +75,9 @@ def _program(*, name: str = "main", replay: bool = False) -> CoreProgram:
         disposition=CoreExecutionDisposition.PLANNED,
         scope=ProgramScope.REPLAY if replay else ProgramScope.VALUES_ONLY,
         retained_artifact_keys=(SIMULATION_POLICY,) if replay else (),
-        retained_artifact_payload_types={SIMULATION_POLICY: EGMSimPolicy}
-        if replay
-        else {},
+        retained_artifact_payload_types=frozendict(
+            {SIMULATION_POLICY: EGMSimPolicy} if replay else {}
+        ),
         replaces_program="main" if replay else None,
         internal_outputs=(InternalOutputSpec(label="value", path=(0,)),),
     )
@@ -131,7 +130,7 @@ def test_checked_selection_preserves_retention_builder_and_internal_locators(
     """Selection changes the function and container paths before materialization."""
     main = _with_checked(program=_program())
     replay = _with_checked(program=_program(name="replay", replay=True))
-    graph = MappingProxyType({"main": main, "replay": replay})
+    graph = frozendict({"main": main, "replay": replay})
     expected_name = "replay" if retain_replay else "main"
     disabled = _select(graph=graph, retain_replay=retain_replay, enabled=False)
     selected = _select(graph=graph, retain_replay=retain_replay, enabled=True)
@@ -148,9 +147,9 @@ def test_checked_selection_preserves_retention_builder_and_internal_locators(
         program=program,
         context=CoreBuildContext(
             state_action_space=None,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=None,
         ),
@@ -175,10 +174,12 @@ def test_checked_internal_outputs_keep_unique_producer_labels(
     with pytest.raises(ValueError, match=r"[Ll]abel|[Dd]uplicate"):
         core_program_graph(
             kernel=_DCEGMPeriodKernel(
-                _core_programs={
-                    "main": _with_checked(program=_program(), labels=labels),
-                    "replay": _program(name="replay", replay=True),
-                },
+                _core_programs=frozendict(
+                    {
+                        "main": _with_checked(program=_program(), labels=labels),
+                        "replay": _program(name="replay", replay=True),
+                    }
+                ),
                 regime_name="source",
                 stateful_targets=frozenset(),
                 transition_target_names=(),
@@ -190,19 +191,21 @@ def test_checked_internal_outputs_keep_unique_producer_labels(
 def test_fixed_parameters_bind_both_declared_functions(*, retain_replay: bool) -> None:
     """Checked and unchecked functions receive source and qualified target params."""
     kernel = _DCEGMPeriodKernel(
-        _core_programs={
-            "main": _with_checked(program=_program()),
-            "replay": _with_checked(program=_program(name="replay", replay=True)),
-        },
+        _core_programs=frozendict(
+            {
+                "main": _with_checked(program=_program()),
+                "replay": _with_checked(program=_program(name="replay", replay=True)),
+            }
+        ),
         regime_name="source",
         stateful_targets=frozenset(),
         transition_target_names=("target",),
     )
     bound = kernel.with_fixed_params(
-        fixed_flat_params=MappingProxyType(
+        fixed_flat_params=frozendict(
             {
-                "source": MappingProxyType({"scale": jnp.asarray(3.0)}),
-                "target": MappingProxyType({"offset": jnp.asarray(11.0)}),
+                "source": frozendict({"scale": jnp.asarray(3.0)}),
+                "target": frozendict({"offset": jnp.asarray(11.0)}),
             }
         )
     )

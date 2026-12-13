@@ -40,23 +40,23 @@ from tests.test_models.deterministic.retirement_only import (
 
 
 class _LoweringKeysKwargs(TypedDict):
-    resolved_programs: Mapping[
+    resolved_programs: dict[
         backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
     ]
-    internal_templates: Mapping[
+    internal_templates: dict[
         backward_induction._CoreCandidate,
-        Mapping[backward_induction.ReferenceName, backward_induction.ShapeDtypePytree],
+        frozendict[
+            backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
+        ],
     ]
-    layouts: Mapping[
+    layouts: dict[
         backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout
     ]
-    donations: Mapping[
+    donations: dict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]
-    regimes: backward_induction.MappingProxyType[
-        backward_induction.RegimeName, backward_induction.Regime
-    ]
+    regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     argument_keys: NotRequired[dict[backward_induction._CoreTriple, Hashable] | None]
 

@@ -186,6 +186,7 @@ def _pair_group() -> ShockGroup:
             "first": Normal(mu=0.0, sigma=1.0),
             "second": Normal(mu=0.0, sigma=0.5),
         },
+        order=("second", "first"),
         nodes=Product(first=GaussHermite(n=2), second=GaussHermite(n=2)),
     )
 
@@ -235,7 +236,7 @@ def _pair_model(
     )
 
 
-def _definitions(*, model: Model, root: RegimeName) -> Mapping[str, QueryNode]:
+def _definitions(*, model: Model, root: RegimeName) -> frozendict[str, QueryNode]:
     kernel = model._regimes[root].solution.period_kernels[0]
     assert isinstance(kernel, policy_queries._PolicyQueryKernel)
     return kernel.definitions
@@ -262,9 +263,9 @@ def _reason(*, model: Model, root: RegimeName, key: str) -> str:
         key=key,
         definitions=_definitions(model=model, root=root),
         canonical_regimes=model._regimes,
-        value_periods_by_regime={
-            name: regime.active_periods for name, regime in model._regimes.items()
-        },
+        value_periods_by_regime=frozendict(
+            {name: regime.active_periods for name, regime in model._regimes.items()}
+        ),
     )
     return result.reason if isinstance(result, UnalignedOutsideRead) else ""
 
@@ -397,7 +398,10 @@ _CASES = {
 }
 
 
-@pytest.mark.parametrize(("model", "reason"), list(_CASES.values()), ids=list(_CASES))
+@pytest.mark.parametrize(
+    ("model", "reason"),
+    [pytest.param(*case, id=label) for label, case in _CASES.items()],
+)
 def test_a_projection_is_aligned_exactly_when_it_lands_on_the_grid(
     *, model: Callable[[], Model], reason: str | None
 ) -> None:
@@ -532,10 +536,12 @@ def _marriage_model() -> Model:
                 functions={"utility": _experience_utility},
             ),
             "couple": Regime(
-                states={"experience_f": knots, "experience_m": knots},
+                states={"experience_m": knots, "experience_f": knots},
                 actions={"work": DiscreteGrid(values=jnp.arange(2))},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _wife, "m": _husband})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _husband, "f": _wife}, tie_order=("f", "m")
+                    )
                 },
                 composition_action=CompositionAction(
                     destinations={
@@ -557,7 +563,8 @@ def _marriage_model() -> Model:
                 shocks={
                     "offer": Discrete(categories=_Offer, probs=(0.4, 0.6)),
                     "offered_m": Discrete(categories=_Offered, probs=(0.5, 0.5)),
-                }
+                },
+                order=("offered_m", "offer"),
             )
         },
         regime_id_class=_Marriage,

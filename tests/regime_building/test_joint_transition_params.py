@@ -53,7 +53,9 @@ def test_joint_kernel_params_follow_role_and_output_ownership() -> None:
             }
         },
     )
-    law = bind_regime_law({"target": StochasticTransition(func=_target_probability)})
+    law = bind_regime_law(
+        frozendict({"target": StochasticTransition(func=_target_probability)})
+    )
 
     template = create_regime_params_template(user_regime=regime, law=law)
 

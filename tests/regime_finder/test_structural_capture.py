@@ -5,7 +5,6 @@ from dataclasses import dataclass
 import importlib.util
 import json
 from pathlib import Path
-from types import MappingProxyType
 import tempfile
 
 from _lcm_regime_finder.structural_store import (
@@ -25,7 +24,7 @@ from tests.regime_finder.test_round6_capture import FakeModel, callback_with_bin
 @dataclass(frozen=True)
 class ReachabilityFixture:
     members: tuple[str, ...]
-    by_node: MappingProxyType[tuple[int, str], frozenset[tuple[int, ...]]]
+    by_node: frozendict[tuple[int, str], frozenset[tuple[int, ...]]]
     union: tuple[tuple[int, ...], ...]
 
 
@@ -78,7 +77,7 @@ def test_complete_typed_reachability_includes_small_sets_and_mapping_keys() -> N
     equal = tuple([0, 1])
     source = ReachabilityFixture(
         ("first", "second"),
-        MappingProxyType(
+        frozendict(
             {
                 (0, "a"): frozenset({first}),
                 (1, "a"): frozenset({equal}),

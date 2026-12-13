@@ -6,7 +6,6 @@ node, a coordinate on a target grid, a runtime parameter) behind one signature:
 """
 
 import inspect
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol, cast, runtime_checkable
 
@@ -77,7 +76,7 @@ class Composed:
         *,
         lowering: LoweringState,
         target: FunctionName,
-        extra: Mapping[FunctionName, Function] | None = None,
+        extra: frozendict[FunctionName, Function] | None = None,
         block: RegimeName | None = None,
     ) -> None:
         funcs = lowering.funcs
@@ -134,7 +133,8 @@ class Realiser:
 
     plan: CurrentIIDPlan
     ctx: ModelContext
-    vars: Mapping[VarName, Var]
+    vars: dict[VarName, Var]
+    """The lowering's variables, filled while it lowers."""
 
     def __call__(
         self, *, values: VarValues, period: Period
@@ -267,16 +267,16 @@ class LoweringState(Protocol):
     def ctx(self) -> ModelContext: ...
 
     @property
-    def funcs(self) -> Mapping[FunctionName, Function]: ...
+    def funcs(self) -> frozendict[FunctionName, Function]: ...
 
     @property
-    def vars(self) -> Mapping[VarName, Var]: ...
+    def vars(self) -> dict[VarName, Var]: ...
 
     @property
     def fed(self) -> frozenset[str]: ...
 
     @property
-    def feeds(self) -> Mapping[RegimeName, Mapping[VarName, Feed]]: ...
+    def feeds(self) -> dict[RegimeName, dict[VarName, Feed]]: ...
 
     @property
     def realise(self) -> Realiser | None: ...

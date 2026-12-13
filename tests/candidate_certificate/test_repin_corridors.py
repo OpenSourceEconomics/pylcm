@@ -117,12 +117,12 @@ def test_repin_floor_source_digest_authenticates_exact_overloads(
     ]
     assert functions[-1].decorator_list == []
     assert module._relevant_imports(tree=tree, names={"overload"}) == [
-        "from typing import TYPE_CHECKING, Literal, cast, no_type_check, overload"
+        "from typing import Literal, cast, no_type_check, overload"
     ]
     bindings = module._scope_binding_counts(tree.body)
     assert bindings["overload"] == 1
     assert bindings["get_floor_source"] == 3
-    expected = "d7ab7aceedff9f318bebe82eee38fccdd496bb636d9054e26c499a1dfcb6e403"
+    expected = "dae108673b302265cd2f43bf9b92bddc9ce8316f79e170486ae186e1e89c092d"
     assert pin.pinned == expected
     assert module._callable_ast_sha256(functions[-1]) == expected
 

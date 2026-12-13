@@ -40,8 +40,8 @@ def test_runtime_ownership_falls_back_without_compiling_or_consuming_the_source(
     def with_physical_conflict(
         **kwargs: Unpack[_SelectKwargs],
     ) -> tuple[
-        backward_induction.MappingProxyType[str, backward_induction.PlannedCore],
-        backward_induction.MappingProxyType[
+        frozendict[str, backward_induction.PlannedCore],
+        frozendict[
             backward_induction._CoreTriple,
             tuple[backward_induction.ResolvedDonation, ...],
         ],

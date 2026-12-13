@@ -7,7 +7,6 @@ kept selection and the exhaustion message.
 
 import logging
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal
 
 import pytest
@@ -55,12 +54,15 @@ def _walk(
     axes: tuple[ReducedAxis, ...],
     admitted: Callable[[Mapping[str, int]], bool],
     policy: WidthSearchPolicy,
-    fixed_widths: Mapping[str, int] = MappingProxyType({}),
+    fixed_widths: frozendict[str, int] = frozendict({}),
     hint: Mapping[str, int] | None = None,
 ) -> tuple[list[dict[str, int]], BoundedWidthSelector]:
     """Run one selector to completion; return its proposals and the selector."""
     selector = BoundedWidthSelector(
-        axes=axes, fixed_widths=fixed_widths, policy=policy, hint=hint
+        axes=axes,
+        fixed_widths=fixed_widths,
+        policy=policy,
+        hint=None if hint is None else frozendict(hint),
     )
     proposals: list[dict[str, int]] = []
     while (widths := selector.propose()) is not None:
@@ -167,7 +169,7 @@ def test_bounded_width_selector_never_moves_a_fixed_axis() -> None:
         axes=(_axis(name="a", extent=64), _axis(name="b", extent=64)),
         admitted=_refuse_everything,
         policy=_bounded(),
-        fixed_widths={"b": 4},
+        fixed_widths=frozendict({"b": 4}),
     )
 
     assert {widths["b"] for widths in proposals} == {4}

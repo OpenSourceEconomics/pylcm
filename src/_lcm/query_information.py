@@ -10,7 +10,7 @@ import hashlib
 import inspect
 import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import NoReturn, cast
 
@@ -45,7 +45,14 @@ from _lcm.probability import (
 )
 from _lcm.shock_registry import ShockBinding
 from _lcm.simulation.random_address import inverse_cdf_index
-from _lcm.typing import PytreeValue, QAndFKwargs
+from _lcm.typing import (
+    JaxDict,
+    ProjectionOperands,
+    PytreeValue,
+    QAndFKwargs,
+    QueryArguments,
+    QueryKey,
+)
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import vary_carry_like_body
 from _lcm.utils.functools import call_with_declared_arguments
@@ -58,17 +65,34 @@ from lcm.shocks import (
     QuasiMonteCarlo,
     ShockGroupName,
     ShockName,
+    _ordered_laws,
 )
 from lcm.typing import BoolND, FloatND, IntND
+lazy from _lcm.composition_queries import _Available
+lazy from _lcm.current_iid import law_informativeness, law_parameters
+lazy from _lcm.outside_values import read_outside_value
+lazy from _lcm.policy_queries import (
+    _PHYSICAL_CONTEXTS,
+    _PROJECTION,
+    _mapped_query_states,
+    _observation_available,
+    _observation_inputs,
+    _query_availability,
+    _query_cell,
+    _query_landing_checks,
+    map_lanes,
+    query_arguments,
+    stay_table,
+)
+lazy from _lcm.utils.functools import ComposedProjection
 
-type SourceStates = Mapping[str, FloatND | IntND]
-type Frames = Mapping[str, CurrentIIDDrawFrame]
-type QueryArguments = Mapping[str, PytreeValue]
-type Dependencies = Mapping[str, PolicyAnswer]
+type SourceStates = JaxDict[str, FloatND | IntND]
+type Frames = dict[str, CurrentIIDDrawFrame]
+type Dependencies = dict[QueryKey, PolicyAnswer]
 # The node of each shock group a frame enumerates, per row of the frame.
-type Codes = Mapping[ShockGroupName, IntND]
+type Codes = dict[ShockGroupName, IntND]
 # Each ancestor's codes at the row its descendants are evaluated for, by query key.
-type FrameCodes = Mapping[str, Codes]
+type FrameCodes = dict[QueryKey, Codes]
 
 
 def support_size(*, node: QueryNode, period: int) -> int:
@@ -89,7 +113,7 @@ def draw_rows(*, node: QueryNode) -> int:
     return rule.n + (node.draw_condition is not None)
 
 
-def default_chunk_size(*, definitions: Mapping[str, QueryNode]) -> int:
+def default_chunk_size(*, definitions: frozendict[QueryKey, QueryNode]) -> int:
     """Return the source cells per chunk that fill one step with the widest query.
 
     A step holds chunk-times-row-batch lanes. A graph whose widest query has few
@@ -215,12 +239,12 @@ def _composition_action_available(
     *,
     predicate: Callable[..., PytreeValue],
     arguments: QAndFKwargs,
-    physical: Mapping[ShockName, FloatND | IntND],
+    physical: JaxDict[ShockName, FloatND | IntND],
 ) -> BoolND:
     """Whether the composition action is available at each node of one group's
     realisation."""
 
-    def at_node(shocks: Mapping[ShockName, FloatND | IntND]) -> BoolND:
+    def at_node(shocks: JaxDict[ShockName, FloatND | IntND]) -> BoolND:
         return jnp.asarray(
             call_with_declared_arguments(
                 function=predicate, operands={**arguments, **shocks}
@@ -238,7 +262,7 @@ def _has_local_information(*, node: QueryNode, period: int) -> bool:
 
 
 def has_information(
-    *, node: QueryNode, definitions: Mapping[str, QueryNode], period: int
+    *, node: QueryNode, definitions: frozendict[QueryKey, QueryNode], period: int
 ) -> bool:
     """Whether this producer or its producing context has current node support."""
     if period != node.read.period:
@@ -271,15 +295,15 @@ def _row(*, frame: CurrentIIDDrawFrame, row: jax.Array) -> CurrentIIDDrawFrame:
 
 def _physical_row(
     *, frame: CurrentIIDDrawFrame, row: IntND
-) -> Mapping[ShockName, FloatND | IntND]:
+) -> JaxDict[ShockName, FloatND | IntND]:
     """The physical shocks of one row of `frame`."""
     return {name: value[row] for name, value in frame.physical.items()}
 
 
 def _map_product(
     *,
-    point: Callable[[Mapping[ShockName, FloatND | IntND], IntND], PolicyAnswer],
-    physical: Mapping[ShockName, FloatND | IntND],
+    point: Callable[[JaxDict[ShockName, FloatND | IntND], IntND], PolicyAnswer],
+    physical: JaxDict[ShockName, FloatND | IntND],
     groups: tuple[tuple[int, tuple[ShockName, ...]], ...],
     size: int,
 ) -> PolicyAnswer:
@@ -289,8 +313,6 @@ def _map_product(
     fastest. A group's shock is read off its own axis of that product, so it varies
     only in its group's map. The answers come back flattened in row order.
     """
-    from _lcm.policy_queries import map_lanes  # noqa: PLC0415
-
     counts = tuple(count for count, _ in groups)
     strides = tuple(math.prod(counts[axis + 1 :]) for axis in range(len(counts)))
     owner = {
@@ -381,8 +403,8 @@ def _batch_metadata(*, frame: CurrentIIDDrawFrame, size: int) -> CurrentIIDDrawF
 
 
 def _bindings(
-    *, node: QueryNode, definitions: Mapping[str, QueryNode], period: int
-) -> Mapping[ShockGroupName, ShockBinding]:
+    *, node: QueryNode, definitions: frozendict[QueryKey, QueryNode], period: int
+) -> frozendict[ShockGroupName, ShockBinding]:
     plan = node.context.current_iid_plans.get(period)
     bindings = (
         {} if plan is None else {name: binding for name, binding, _ in plan.bindings}
@@ -395,22 +417,24 @@ def _bindings(
         bindings[group] = next(
             binding for name, binding, _ in target_plan.bindings if name == group
         )
-    return bindings
+    return frozendict(bindings)
 
 
 def _parent_sources(
-    *, parent: QueryNode, definitions: Mapping[str, QueryNode]
-) -> Mapping[ShockName, tuple[ShockGroupName, ShockBinding, bool]]:
+    *, parent: QueryNode, definitions: frozendict[QueryKey, QueryNode]
+) -> frozendict[ShockName, tuple[ShockGroupName, ShockBinding, bool]]:
     """Each shock of a parent row frame, its producing law, and whether observed."""
-    return {
-        shock: (group, binding, group in parent.observation_sources)
-        for group, binding in _bindings(
-            node=parent, definitions=definitions, period=parent.read.period
-        ).items()
-        for shock in binding.group.shocks
-        if group not in parent.observation_sources
-        or shock in parent.read.policy_information
-    }
+    return frozendict(
+        {
+            shock: (group, binding, group in parent.observation_sources)
+            for group, binding in _bindings(
+                node=parent, definitions=definitions, period=parent.read.period
+            ).items()
+            for shock in binding.group.shocks
+            if group not in parent.observation_sources
+            or shock in parent.read.policy_information
+        }
+    )
 
 
 def _refuse_pinning(*, name: str, group: ShockGroupName, reason: str) -> NoReturn:
@@ -421,7 +445,7 @@ def _refuse_pinning(*, name: str, group: ShockGroupName, reason: str) -> NoRetur
 
 
 def _pinned_columns(
-    *, name: str, definitions: Mapping[str, QueryNode]
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[int, ...]:
     """Plan columns whose every shock the caller's row frame fixes.
 
@@ -463,7 +487,7 @@ def _pinned_columns(
 
 
 def pinned_support(
-    *, name: str, definitions: Mapping[str, QueryNode]
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[IntND, IntND] | None:
     """Representative support rows and the gather spreading them over every row.
 
@@ -477,7 +501,7 @@ def pinned_support(
 
 
 def _pinned_rows(
-    *, name: str, definitions: Mapping[str, QueryNode]
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """`pinned_support` as host arrays, for indexing at build and trace time."""
     node = definitions[name]
@@ -505,7 +529,7 @@ type _FactorColumn = tuple[np.ndarray, np.ndarray | None]
 
 
 def representative_columns(
-    *, name: str, definitions: Mapping[str, QueryNode]
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[_FactorColumn, ...] | None:
     """The factor layout that lets `name` weight its representatives alone.
 
@@ -607,7 +631,7 @@ def _plan(*, node: QueryNode) -> CurrentIIDPlan | None:
 
 
 def _frame_shocks(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[ShockName]:
     """Shocks a query's information frame carries to its descendants."""
     node = definitions[key]
@@ -617,7 +641,9 @@ def _frame_shocks(
 
 
 def _callable_reads(
-    *, function: Callable[..., PytreeValue], definitions: Mapping[str, QueryNode]
+    *,
+    function: Callable[..., PytreeValue],
+    definitions: frozendict[QueryKey, QueryNode],
 ) -> frozenset[_FrameCell] | None:
     """Frame shocks a bound projection or guard reads; None when not attributable.
 
@@ -625,17 +651,13 @@ def _callable_reads(
     and through the parent projection helpers it applies first. Any other
     callable that takes the physical frames could read anything.
     """
-    from _lcm.composition_queries import _Available  # noqa: PLC0415
-    from _lcm.policy_queries import _PHYSICAL_CONTEXTS  # noqa: PLC0415
-    from _lcm.utils.functools import ComposedProjection  # noqa: PLC0415
-
     target = inspect.unwrap(function)
     if isinstance(target, _Available):
-        helpers: tuple[Callable[..., PytreeValue], ...] = target.predicates
+        helpers: Iterable[Callable[..., PytreeValue]] = target.predicates
         cells: frozenset[_FrameCell] = frozenset()
     elif isinstance(target, ComposedProjection):
         frame = _frame_shocks(key=target.source, definitions=definitions)
-        helpers = tuple(target.projection.values())
+        helpers = target.projection.values()
         cells = frozenset(
             (target.source, name)
             for name in inspect.signature(target.function).parameters
@@ -654,7 +676,7 @@ def _callable_reads(
 
 
 def _guard_reads(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[_FrameCell] | None:
     available = definitions[key].available
     if available is None:
@@ -665,7 +687,7 @@ def _guard_reads(
 def _projection_reads(
     *,
     key: str,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     states: frozenset[str] | None = None,
 ) -> frozenset[_FrameCell] | None:
     cells: frozenset[_FrameCell] = frozenset()
@@ -680,7 +702,7 @@ def _projection_reads(
 
 
 def _copied_cells(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[_FrameCell]:
     """Parent frame cells whose values a query's own rows copy."""
     node = definitions[key]
@@ -702,7 +724,7 @@ def _copied_cells(
 def _observation_reads(
     *,
     key: str,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     groups: frozenset[ShockGroupName] | None = None,
 ) -> frozenset[_FrameCell] | None:
     """Frame cells that realise a query's observed shock groups; None if unknown.
@@ -728,7 +750,7 @@ def _observation_reads(
 def _reads(
     *,
     key: str,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     states: frozenset[str] | None,
     copies: bool = True,
 ) -> frozenset[_FrameCell] | None:
@@ -746,7 +768,7 @@ def _reads(
 
 
 def _own_reads(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[_FrameCell] | None:
     """Frame cells one query's own evaluation reads, its descendants aside.
 
@@ -762,7 +784,7 @@ def _own_reads(
 
 
 def _frame_determinants(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[_FrameCell] | None:
     """Frame cells that fix every value of a query's own frame below its caller.
 
@@ -782,7 +804,7 @@ def _frame_determinants(
 
 
 def read_columns(
-    *, name: str, ancestor: str, definitions: Mapping[str, QueryNode]
+    *, name: str, ancestor: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[ShockName]:
     """Shocks of an ancestor's frame that a query or any of its descendants reads.
 
@@ -820,7 +842,10 @@ def read_columns(
 
 
 def _closed_reads(
-    *, pending: list[_FrameCell], ancestor: str, definitions: Mapping[str, QueryNode]
+    *,
+    pending: list[_FrameCell],
+    ancestor: str,
+    definitions: frozendict[QueryKey, QueryNode],
 ) -> set[_FrameCell] | None:
     """Frame cells that fix the given ones, followed up to an ancestor's frame.
 
@@ -876,7 +901,7 @@ def _closed_reads(
 
 
 def continuation_columns(
-    *, name: str, ancestor: str, definitions: Mapping[str, QueryNode]
+    *, name: str, ancestor: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[ShockName] | None:
     """Shocks of an ancestor's frame that fix a query's continuation and its guards.
 
@@ -933,7 +958,11 @@ def continuation_columns(
 
 
 def continuation_members(
-    *, name: str, ancestor: str, rows: np.ndarray, definitions: Mapping[str, QueryNode]
+    *,
+    name: str,
+    ancestor: str,
+    rows: np.ndarray,
+    definitions: frozendict[QueryKey, QueryNode],
 ) -> tuple[tuple[ShockName, ...], np.ndarray] | None:
     """Equal groups of an ancestor's rows that share a query's continuation.
 
@@ -969,12 +998,11 @@ def _shock_codes(
     A continuous shock's value may mix every continuous base of its group, so it
     is named by all of them.
     """
-    shocks = binding.group.shocks
-    if isinstance(shocks[shock], Discrete):
+    if isinstance(binding.group.shocks[shock], Discrete):
         return np.asarray(nodes.discrete_codes[shock])
     continuous = [
         axis
-        for axis, law in enumerate(shocks.values())
+        for axis, (_, law) in enumerate(_ordered_laws(group=binding.group))
         if not isinstance(law, Discrete)
     ]
     base = np.asarray(nodes.base_nodes)[:, continuous]
@@ -982,7 +1010,10 @@ def _shock_codes(
 
 
 def _support_codes(
-    *, key: str, definitions: Mapping[str, QueryNode], shocks: tuple[ShockName, ...]
+    *,
+    key: str,
+    definitions: frozendict[QueryKey, QueryNode],
+    shocks: tuple[ShockName, ...],
 ) -> np.ndarray:
     """Per support row of a query, the node code of each named frame shock."""
     node = definitions[key]
@@ -1001,9 +1032,8 @@ def _support_codes(
                 codes = _shock_codes(binding=binding, nodes=nodes, shock=shock)
                 column = (0, codes[np.asarray(indices)[:, position]])
                 break
-        for axis, (group, producer) in enumerate(
-            node.observation_sources.items(), start=1
-        ):
+        for axis, group in enumerate(node.observation_groups, start=1):
+            producer = node.observation_sources[group]
             if column is None and shock in bindings[group].group.shocks:
                 nodes = next(
                     support
@@ -1028,7 +1058,10 @@ def _support_codes(
 
 
 def _drawn_codes(
-    *, key: str, definitions: Mapping[str, QueryNode], shocks: tuple[ShockName, ...]
+    *,
+    key: str,
+    definitions: frozendict[QueryKey, QueryNode],
+    shocks: tuple[ShockName, ...],
 ) -> np.ndarray:
     """Per row of a drawn query, a code of each named frame shock.
 
@@ -1075,7 +1108,10 @@ def _drawn_codes(
 
 
 def _row_classes(
-    *, key: str, shocks: frozenset[ShockName], definitions: Mapping[str, QueryNode]
+    *,
+    key: str,
+    shocks: frozenset[ShockName],
+    definitions: frozendict[QueryKey, QueryNode],
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Classes of a query's row positions that agree on the named frame shocks.
 
@@ -1110,7 +1146,7 @@ def _row_classes(
 
 
 def ancestor_classes(
-    *, name: str, ancestor: str, definitions: Mapping[str, QueryNode]
+    *, name: str, ancestor: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Classes of an ancestor's rows that a query cannot tell apart.
 
@@ -1128,15 +1164,13 @@ def ancestor_classes(
 
 
 def stay_read_shocks(
-    *, name: str, definitions: Mapping[str, QueryNode]
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[ShockName] | None:
     """Own frame shocks a query's action problem reads; None if not attributable.
 
     The action problem reads shocks by name: through its Q/F function and through
     projection helpers that take the query's own physical inputs.
     """
-    from _lcm.policy_queries import _PHYSICAL_CONTEXTS  # noqa: PLC0415
-
     node = definitions[name]
     frame = _frame_shocks(key=name, definitions=definitions)
     function = node.context.Q_and_F_functions[node.read.period]
@@ -1149,7 +1183,7 @@ def stay_read_shocks(
 
 
 def own_stay_classes(
-    *, name: str, definitions: Mapping[str, QueryNode]
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Classes of a query's own rows its action problem cannot tell apart.
 
@@ -1178,11 +1212,11 @@ class InformationQueryCell:
 
     name: str
     node: QueryNode
-    definitions: Mapping[str, QueryNode]
+    definitions: frozendict[QueryKey, QueryNode]
     period: int
     fixed: QueryArguments
-    projection_operands: QueryArguments
-    information_arguments: Mapping[str, QueryArguments]
+    projection_operands: ProjectionOperands
+    information_arguments: frozendict[QueryKey, QueryArguments]
     realised_root: str | None = None
     root_frame: CurrentIIDDrawFrame | None = None
     row_batch: int = _ROW_BATCH
@@ -1288,7 +1322,7 @@ class InformationQueryCell:
     def _map_own(
         self,
         *,
-        point: Callable[[Mapping[ShockName, FloatND | IntND], IntND], PolicyAnswer],
+        point: Callable[[JaxDict[ShockName, FloatND | IntND], IntND], PolicyAnswer],
         frame: CurrentIIDDrawFrame,
     ) -> PolicyAnswer:
         """Evaluate each distinct own row once: one answer per representative.
@@ -1298,8 +1332,6 @@ class InformationQueryCell:
         own lane map, so a term reading only some groups is computed over those
         groups' nodes alone.
         """
-        from _lcm.policy_queries import map_lanes  # noqa: PLC0415
-
         pinned = self._pinned(name=self.name)
         size = self._axis(name=self.name, node=self.node)
         positions = jnp.arange(size, dtype=jnp.int32)
@@ -1345,7 +1377,7 @@ class InformationQueryCell:
             return None
         indices = np.asarray(plan.indices)
         groups = tuple(
-            (int(np.unique(indices[:, column]).size), tuple(binding.group.shocks))
+            (int(np.unique(indices[:, column]).size), binding.group.order)
             for column, (_, binding, _) in enumerate(plan.bindings)
         )
         shocks = {shock for _, members in groups for shock in members}
@@ -1379,8 +1411,6 @@ class InformationQueryCell:
         shocks from its first entry (`_hold`). Nothing that follows from them
         alone then varies across the group, so the group computes it once.
         """
-        from _lcm.policy_queries import map_lanes  # noqa: PLC0415
-
         pinned = self._pinned(name=name)
         classes = self._classes(name=self.name, ancestor=name)
         rows = (
@@ -1459,27 +1489,23 @@ class InformationQueryCell:
         source: SourceStates,
         frames: Frames,
     ) -> BoolND:
-        from _lcm.policy_queries import (  # noqa: PLC0415
-            _PHYSICAL_CONTEXTS,
-            _PROJECTION,
-            _query_availability,
-        )
-
         if node.available is None:
             return jnp.asarray(a=True)
-        available = {
-            **(
-                self.projection_operands
-                if node is self.node
-                else cast("QueryArguments", fixed[_PROJECTION])
-            ),
-            **source,
-            "period": fixed["period"],
-            "age": fixed["age"],
-            _PHYSICAL_CONTEXTS: {
-                name: frame.physical for name, frame in frames.items()
-            },
-        }
+        available = frozendict(
+            {
+                **(
+                    self.projection_operands
+                    if node is self.node
+                    else cast("ProjectionOperands", fixed[_PROJECTION])
+                ),
+                **source,
+                "period": fixed["period"],
+                "age": fixed["age"],
+                _PHYSICAL_CONTEXTS: {
+                    name: frame.physical for name, frame in frames.items()
+                },
+            }
+        )
         return _query_availability(node=node, available=available)
 
     def _law_arguments(
@@ -1492,25 +1518,21 @@ class InformationQueryCell:
         guard: BoolND,
     ) -> QAndFKwargs:
         """The operands a query's shock laws read: its arguments and mapped states."""
-        from _lcm.policy_queries import (  # noqa: PLC0415
-            _PHYSICAL_CONTEXTS,
-            _PROJECTION,
-            _mapped_query_states,
+        available = frozendict(
+            {
+                **(
+                    self.projection_operands
+                    if node is self.node
+                    else cast("ProjectionOperands", fixed[_PROJECTION])
+                ),
+                **source,
+                "period": fixed["period"],
+                "age": fixed["age"],
+                _PHYSICAL_CONTEXTS: {
+                    name: frame.physical for name, frame in frames.items()
+                },
+            }
         )
-
-        available = {
-            **(
-                self.projection_operands
-                if node is self.node
-                else cast("QueryArguments", fixed[_PROJECTION])
-            ),
-            **source,
-            "period": fixed["period"],
-            "age": fixed["age"],
-            _PHYSICAL_CONTEXTS: {
-                name: frame.physical for name, frame in frames.items()
-            },
-        }
         mapped = _mapped_query_states(node=node, available=available, guard=guard)
         return cast("QAndFKwargs", {**fixed, **mapped})
 
@@ -1573,7 +1595,7 @@ class InformationQueryCell:
     def _realise(
         self,
         *,
-        node: QueryNode,
+        key: QueryKey,
         fixed: QueryArguments,
         source: SourceStates,
         frames: Frames,
@@ -1587,9 +1609,7 @@ class InformationQueryCell:
         index, which need not be the node of the caller's values it holds. A
         realised root holds realised shocks, not nodes, and names none.
         """
-        key = next(
-            name for name, candidate in self.definitions.items() if candidate is node
-        )
+        node = self.definitions[key]
         if key == self.realised_root:
             if self.root_frame is None:
                 raise ValueError(
@@ -1653,7 +1673,7 @@ class InformationQueryCell:
                     node.read.price_information
                     & (frozenset() if previous is None else previous.physical.keys())
                 ),
-                source_bindings={}
+                source_bindings=frozendict()
                 if parent is None
                 else _bindings(
                     node=self.definitions[parent],
@@ -1670,6 +1690,7 @@ class InformationQueryCell:
                 codes,
             )
         return self._observations(
+            key=key,
             node=node,
             primary=_batch_metadata(frame=frame, size=factors.shape[1]),
             factors=factors,
@@ -1773,6 +1794,7 @@ class InformationQueryCell:
     def _observations(
         self,
         *,
+        key: QueryKey,
         node: QueryNode,
         primary: CurrentIIDDrawFrame,
         factors: FloatND,
@@ -1787,9 +1809,6 @@ class InformationQueryCell:
         each row then meets the one observation row its uniforms select. Each
         row names its primary row's nodes and the observed node it meets.
         """
-        key = next(
-            name for name, candidate in self.definitions.items() if candidate is node
-        )
         extents = (factors.shape[1], *node.observation_counts)
 
         def point(flat: IntND) -> tuple[CurrentIIDDrawFrame, FloatND, Codes]:
@@ -1801,9 +1820,8 @@ class InformationQueryCell:
             frame = _row(frame=primary, row=rows[0])
             terms = [factors[:, rows[0]]]
             named = {group: code[rows[0]] for group, code in codes.items()}
-            for axis, (group, producer) in enumerate(
-                node.observation_sources.items(), start=1
-            ):
+            for axis, group in enumerate(node.observation_groups, start=1):
+                producer = node.observation_sources[group]
                 target = self.definitions[producer]
                 fixed = self.information_arguments[producer]
                 chosen, weights, named[group] = self._observer_row(
@@ -1848,8 +1866,6 @@ class InformationQueryCell:
                 terms.append(weights)
             return frame, jnp.concatenate(terms), named
 
-        from _lcm.policy_queries import map_lanes  # noqa: PLC0415
-
         frame, weights, named = map_lanes(
             function=point,
             operands=jnp.arange(
@@ -1882,28 +1898,20 @@ class InformationQueryCell:
         the weights gain the factor that scales the node's mass to the group
         total.
         """
-        from _lcm.current_iid import (  # noqa: PLC0415
-            law_informativeness,
-            law_parameters,
-        )
-        from _lcm.policy_queries import (  # noqa: PLC0415
-            _PHYSICAL_CONTEXTS,
-            _observation_available,
-            _observation_inputs,
-        )
-
         plan = target.context.current_iid_plans[target.read.period]
         if plan is None:
             raise ValueError("An observation needs an actual producing law.")
         binding, nodes = next(
             (binding, nodes) for name, binding, nodes in plan.bindings if name == group
         )
-        available = {
-            **source,
-            _PHYSICAL_CONTEXTS: {
-                name: frame.physical for name, frame in frames.items()
-            },
-        }
+        available = frozendict(
+            {
+                **source,
+                _PHYSICAL_CONTEXTS: {
+                    name: frame.physical for name, frame in frames.items()
+                },
+            }
+        )
 
         drawn = jnp.issubdtype(row.dtype, jnp.floating)
         active = _observation_available(
@@ -2035,7 +2043,7 @@ class InformationQueryCell:
 
         def admitted() -> PolicyAnswer:
             frame, factors, named = self._realise(
-                node=node, fixed=fixed, source=source, frames=frames, guard=guard
+                key=name, fixed=fixed, source=source, frames=frames, guard=guard
             )
             if not _has_local_information(node=node, period=node.read.period):
                 return self._ancestors(
@@ -2106,8 +2114,6 @@ class InformationQueryCell:
                 node=self.definitions[name], period=self.definitions[name].read.period
             )
         )
-        from _lcm.policy_queries import _query_landing_checks  # noqa: PLC0415
-
         members = self.node.value_shape
         kept = self._kept_shape()
         return (
@@ -2138,13 +2144,6 @@ class InformationQueryCell:
         The table holds no participation, which reads the row's composition action
         payoffs; the cell adds it at each row.
         """
-        from _lcm.policy_queries import (  # noqa: PLC0415
-            _PHYSICAL_CONTEXTS,
-            map_lanes,
-            query_arguments,
-            stay_table,
-        )
-
         if self.name == self.realised_root:
             return None
         classes = own_stay_classes(name=self.name, definitions=self.definitions)
@@ -2167,14 +2166,16 @@ class InformationQueryCell:
                 guard=live,
                 source=source,
                 node=self.node,
-                fixed={
-                    **self.fixed,
-                    **physical,
-                    _PHYSICAL_CONTEXTS: {
-                        **{name: frame.physical for name, frame in frames.items()},
-                        self.name: physical,
-                    },
-                },
+                fixed=frozendict(
+                    {
+                        **self.fixed,
+                        **physical,
+                        _PHYSICAL_CONTEXTS: {
+                            **{name: frame.physical for name, frame in frames.items()},
+                            self.name: physical,
+                        },
+                    }
+                ),
                 projection_operands=self.projection_operands,
             )
             return stay_table(
@@ -2208,24 +2209,22 @@ class InformationQueryCell:
         row realises. A stored outside read gathers its value from its table at
         those nodes and realises no rows of its own.
         """
-        from _lcm.policy_queries import _PHYSICAL_CONTEXTS, _query_cell  # noqa: PLC0415
-
         if self.outside is not None:
-            from _lcm.outside_values import read_outside_value  # noqa: PLC0415
-
             answer = read_outside_value(
                 node=self.node,
                 table=self.outside,
                 live=live,
-                available={
-                    **self.projection_operands,
-                    **source,
-                    "period": self.fixed["period"],
-                    "age": self.fixed["age"],
-                    _PHYSICAL_CONTEXTS: {
-                        name: frame.physical for name, frame in frames.items()
-                    },
-                },
+                available=frozendict(
+                    {
+                        **self.projection_operands,
+                        **source,
+                        "period": self.fixed["period"],
+                        "age": self.fixed["age"],
+                        _PHYSICAL_CONTEXTS: {
+                            name: frame.physical for name, frame in frames.items()
+                        },
+                    }
+                ),
                 codes=codes,
             )
             return (
@@ -2241,7 +2240,7 @@ class InformationQueryCell:
 
         def admitted() -> PolicyAnswer:
             frame, factors, _ = self._realise(
-                node=self.node,
+                key=self.name,
                 fixed=self.fixed,
                 source=source,
                 frames=frames,
@@ -2257,7 +2256,7 @@ class InformationQueryCell:
 
             # keyword-only-exempt: library-callback=_map_own
             def point(
-                shocks: Mapping[ShockName, FloatND | IntND], at: IntND
+                shocks: JaxDict[ShockName, FloatND | IntND], at: IntND
             ) -> PolicyAnswer:
                 local = _has_local_information(
                     node=self.node, period=self.node.read.period
@@ -2286,14 +2285,19 @@ class InformationQueryCell:
                     projected,
                     node=self.node,
                     period=self.node.read.period,
-                    fixed={
-                        **self.fixed,
-                        **physical,
-                        _PHYSICAL_CONTEXTS: {
-                            **{name: frame.physical for name, frame in frames.items()},
-                            self.name: physical,
-                        },
-                    },
+                    fixed=frozendict(
+                        {
+                            **self.fixed,
+                            **physical,
+                            _PHYSICAL_CONTEXTS: {
+                                **{
+                                    name: frame.physical
+                                    for name, frame in frames.items()
+                                },
+                                self.name: physical,
+                            },
+                        }
+                    ),
                     projection_operands=self.projection_operands,
                     stay=None
                     if stay is None

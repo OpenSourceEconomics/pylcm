@@ -6,7 +6,6 @@ import pickle
 from collections.abc import Callable
 from dataclasses import make_dataclass
 from fractions import Fraction
-from types import MappingProxyType
 from typing import TypedDict, cast
 
 import jax
@@ -66,12 +65,12 @@ class _Category:
 def test_get_category_codes_returns_each_category_code() -> None:
     """Each category of a validated class maps to its integer code, in order."""
     codes = get_category_codes(_Category)
-    assert [(name, int(code)) for name, code in codes.items()] == [("a", 0), ("b", 1)]
+    assert {name: int(code) for name, code in codes.items()} == {"a": 0, "b": 1}
 
 
 def test_get_category_codes_returns_a_read_only_mapping() -> None:
     """The category codes come back read-only."""
-    assert type(get_category_codes(_Category)) is MappingProxyType
+    assert type(get_category_codes(_Category)) is frozendict
 
 
 def test_validate_discrete_grid_empty() -> None:

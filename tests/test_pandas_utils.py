@@ -1,7 +1,6 @@
 """Tests for _lcm.pandas_utils and categorical.to_categorical_dtype."""
 
 import dataclasses
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -12,7 +11,10 @@ from jax import Array
 from pandas.api.types import CategoricalDtype
 
 from _lcm.pandas_utils import (
+    _age_level_mapping,
     _build_discrete_grid_lookup,
+    _grid_level_mapping,
+    _map_level,
     _scheduled_consumer,
     array_from_series,
     convert_series_in_params,
@@ -64,6 +66,23 @@ class Occupation:
     white_collar: ScalarInt
 
 
+def test_level_code_lookups_hold_immutable_snapshots() -> None:
+    age = _age_level_mapping(AgeGrid(start=60, inclusive_stop=62, step="Y"))
+    occupation = _grid_level_mapping(
+        name="occupation", grid=DiscreteGrid(category_class=Occupation)
+    )
+    for mapping, labels, expected in (
+        (age, (62.0, 60.0, 62.0, 61.0), (2, 0, 2, 1)),
+        (occupation, ("white_collar", "blue_collar", "white_collar"), (1, 0, 1)),
+    ):
+        assert isinstance(
+            getattr(mapping.get_code_from_label, "__self__", None), frozendict
+        )
+        np.testing.assert_array_equal(
+            _map_level(mapping=mapping, level_values=pd.Index(labels)), expected
+        )
+
+
 def test_to_categorical_dtype_returns_correct_type() -> None:
     result = Health.to_categorical_dtype()  # ty: ignore[missing-attribute]
     assert isinstance(result, CategoricalDtype)
@@ -97,27 +116,31 @@ def test_to_categorical_dtype_ordered() -> None:
 
 
 def test_build_discrete_grid_lookup_basic() -> None:
-    regimes = {
-        "a": UserRegime(
-            states={"health": DiscreteGrid(category_class=Health)},
-            functions={"utility": lambda: 0.0},
-        ),
-    }
+    regimes = frozendict(
+        {
+            "a": UserRegime(
+                states={"health": DiscreteGrid(category_class=Health)},
+                functions={"utility": lambda: 0.0},
+            ),
+        }
+    )
     lookup = _build_discrete_grid_lookup(regimes)
     assert "health" in lookup
     assert lookup["health"].categories == ("bad", "good")
 
 
 def test_build_discrete_grid_lookup_ignores_continuous() -> None:
-    regimes = {
-        "a": UserRegime(
-            states={
-                "health": DiscreteGrid(category_class=Health),
-                "wealth": LinSpacedGrid(start=0, stop=100, n_points=10),
-            },
-            functions={"utility": lambda: 0.0},
-        ),
-    }
+    regimes = frozendict(
+        {
+            "a": UserRegime(
+                states={
+                    "health": DiscreteGrid(category_class=Health),
+                    "wealth": LinSpacedGrid(start=0, stop=100, n_points=10),
+                },
+                functions={"utility": lambda: 0.0},
+            ),
+        }
+    )
     lookup = _build_discrete_grid_lookup(regimes)
     assert "wealth" not in lookup
     assert "health" in lookup
@@ -129,16 +152,18 @@ def test_build_discrete_grid_lookup_inconsistent_raises() -> None:
         sick: ScalarInt
         healthy: ScalarInt
 
-    regimes = {
-        "a": UserRegime(
-            states={"health": DiscreteGrid(category_class=Health)},
-            functions={"utility": lambda: 0.0},
-        ),
-        "b": UserRegime(
-            states={"health": DiscreteGrid(category_class=HealthAlt)},
-            functions={"utility": lambda: 0.0},
-        ),
-    }
+    regimes = frozendict(
+        {
+            "a": UserRegime(
+                states={"health": DiscreteGrid(category_class=Health)},
+                functions={"utility": lambda: 0.0},
+            ),
+            "b": UserRegime(
+                states={"health": DiscreteGrid(category_class=HealthAlt)},
+                functions={"utility": lambda: 0.0},
+            ),
+        }
+    )
     with pytest.raises(ValueError, match="Inconsistent DiscreteGrid"):
         _build_discrete_grid_lookup(regimes)
 
@@ -1148,14 +1173,18 @@ def test_convert_series_with_derived_categoricals() -> None:
         )
 
     # With derived_categoricals on the regime, it succeeds
-    updated_regimes = {
-        name: (
-            dataclasses.replace(r, derived_categoricals={"labor_supply": labor_grid})
-            if name == "retirement"
-            else r
-        )
-        for name, r in model.user_regimes.items()
-    }
+    updated_regimes = frozendict(
+        {
+            name: (
+                dataclasses.replace(
+                    r, derived_categoricals={"labor_supply": labor_grid}
+                )
+                if name == "retirement"
+                else r
+            )
+            for name, r in model.user_regimes.items()
+        }
+    )
     result = convert_series_in_params(
         flat_params=internal,
         user_regimes=updated_regimes,
@@ -1448,7 +1477,7 @@ def test_resolve_categoricals_conflict_raises() -> None:
     )
     with pytest.raises(ValueError, match="conflicts with model grid"):
         _resolve_categoricals(
-            user_regimes={"working_life": conflicting_regime},
+            user_regimes=frozendict({"working_life": conflicting_regime}),
             regime_name="working_life",
         )
 
@@ -1570,12 +1599,14 @@ def test_resolve_categoricals_includes_derived_when_no_regime_name() -> None:
         a: ScalarInt
         b: ScalarInt
 
-    updated_regimes = {
-        name: dataclasses.replace(
-            r, derived_categoricals={"extra": DiscreteGrid(category_class=ExtraVar)}
-        )
-        for name, r in model.user_regimes.items()
-    }
+    updated_regimes = frozendict(
+        {
+            name: dataclasses.replace(
+                r, derived_categoricals={"extra": DiscreteGrid(category_class=ExtraVar)}
+            )
+            for name, r in model.user_regimes.items()
+        }
+    )
     grids = _resolve_categoricals(
         user_regimes=updated_regimes,
         regime_name=None,
@@ -1614,7 +1645,7 @@ def test_build_discrete_grid_lookup_unwraps_carried_state() -> None:
     The carried value is a categorical state in simulation output, so its
     label/code mapping must be discoverable like any other discrete grid.
     """
-    lookup = _build_discrete_grid_lookup({"a": _occupation_pair_regime()})
+    lookup = _build_discrete_grid_lookup(frozendict({"a": _occupation_pair_regime()}))
     assert "occupation" in lookup
     assert lookup["occupation"].categories == ("blue_collar", "white_collar")
 
@@ -1631,8 +1662,8 @@ def test_initial_conditions_map_discrete_pair_labels_to_codes() -> None:
     )
     conditions = initial_conditions_from_dataframe(
         df=df,
-        user_regimes={"a": _occupation_pair_regime()},
-        regime_names_to_ids=MappingProxyType({"a": jnp.int32(0)}),
+        user_regimes=frozendict({"a": _occupation_pair_regime()}),
+        regime_names_to_ids=frozendict({"a": jnp.int32(0)}),
     )
     assert jnp.array_equal(
         conditions["occupation"],
@@ -1687,32 +1718,38 @@ def test_convert_series_resolves_joint_support_probability_and_output_roles() ->
     )
     ages = AgeGrid(start=20, inclusive_stop=21, step="Y")
     age_index = pd.Index([20.0, 21.0], name="age")
-    flat_params = {
-        "source": {
-            "target__match__support__support_shift": pd.Series(
-                [1.0, 2.0], index=age_index
-            ),
-            "target__match__probabilities__probability_by_period": pd.Series(
-                [0.25, 0.75], index=age_index
-            ),
-            "target__next_wealth__output_shift": pd.Series([3.0, 4.0], index=age_index),
-            # A scalar joint-output parameter coexists with Series leaves and must
-            # pass through without being mistaken for a target-regime function.
-            "target__next_wealth__scalar_offset": 0.5,
+    flat_params = frozendict(
+        {
+            "source": frozendict(
+                {
+                    "target__match__support__support_shift": pd.Series(
+                        [1.0, 2.0], index=age_index
+                    ),
+                    "target__match__probabilities__probability_by_period": pd.Series(
+                        [0.25, 0.75], index=age_index
+                    ),
+                    "target__next_wealth__output_shift": pd.Series(
+                        [3.0, 4.0], index=age_index
+                    ),
+                    # Keep this scalar joint output beside the Series leaves.
+                    # It does not name a target-regime function.
+                    "target__next_wealth__scalar_offset": 0.5,
+                }
+            )
         }
-    }
+    )
 
     converted = convert_series_in_params(
         flat_params=flat_params,
         ages=ages,
-        user_regimes={"source": source, "target": target},
-        laws={"source": _NON_TERMINAL_LAW},
-        regime_names_to_ids=MappingProxyType(
+        user_regimes=frozendict({"source": source, "target": target}),
+        laws=frozendict({"source": _NON_TERMINAL_LAW}),
+        regime_names_to_ids=frozendict(
             {"source": jnp.int32(0), "target": jnp.int32(1)}
         ),
-        declared_transitions=MappingProxyType({}),
+        declared_transitions=frozendict({}),
         declared_vocabulary=create_edge_vocabulary(
-            user_regimes={"source": source, "target": target}
+            user_regimes=frozendict({"source": source, "target": target})
         ),
     )["source"]
 
@@ -1771,16 +1808,18 @@ def test_joint_output_series_uses_the_explicit_target_for_its_outcome_axis() -> 
     series = pd.Series([0.9, 0.1, 0.2, 0.8], index=index)
 
     converted = convert_series_in_params(
-        flat_params={"source": {"target__next_health__transition_matrix": series}},
+        flat_params=frozendict(
+            {"source": frozendict({"target__next_health__transition_matrix": series})}
+        ),
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
-        user_regimes={"source": source, "target": target},
-        laws={"source": _NON_TERMINAL_LAW},
-        regime_names_to_ids=MappingProxyType(
+        user_regimes=frozendict({"source": source, "target": target}),
+        laws=frozendict({"source": _NON_TERMINAL_LAW}),
+        regime_names_to_ids=frozendict(
             {"source": jnp.int32(0), "target": jnp.int32(1)}
         ),
-        declared_transitions=MappingProxyType({}),
+        declared_transitions=frozendict({}),
         declared_vocabulary=create_edge_vocabulary(
-            user_regimes={"source": source, "target": target}
+            user_regimes=frozendict({"source": source, "target": target})
         ),
     )["source"]["target__next_health__transition_matrix"]
 

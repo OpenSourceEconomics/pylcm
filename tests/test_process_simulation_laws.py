@@ -5,7 +5,6 @@ import itertools
 import math
 from collections.abc import Callable
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax
@@ -20,6 +19,7 @@ from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.regime_building import Q_and_F as q_and_f
 from _lcm.regime_building.next_state import _create_continuous_stochastic_next_func
 from _lcm.regime_building.processing import _get_weights_func_for_process
+from _lcm.transition_plans import TargetTransitionPlans
 from _lcm.typing import (
     ArrayTree,
     EconFunctionsMapping,
@@ -96,7 +96,7 @@ def _draw(process: _ContinuousStochasticProcess) -> StochasticNextFunction:
     return _create_continuous_stochastic_next_func(
         target_regime_name="alive",
         next_state_name="next_income",
-        all_grids=MappingProxyType({"alive": MappingProxyType({"income": process})}),
+        all_grids=frozendict({"alive": frozendict({"income": process})}),
     )
 
 
@@ -1115,6 +1115,7 @@ def _build_literal_process_corners(
     *,
     functions: EconFunctionsMapping,
     period_targets: tuple[RegimeName, ...],
+    transition_plans: TargetTransitionPlans,
     build: Callable[..., _EdgeBuildResult],
 ) -> tuple[q_and_f._ComputeCE, ...]:
     """Enumerate original row substitutions independently of the index/loop program."""
@@ -1125,16 +1126,21 @@ def _build_literal_process_corners(
         if name.startswith(prefixes)
         and isinstance(rows := getattr(func, "edge_rows", None), q_and_f.EdgeRows)
     }
+    names = tuple(
+        transition_plans[target].lotteries[axis].weight_name
+        for target in period_targets
+        for axis in transition_plans[target].lottery_order
+        if transition_plans[target].lotteries[axis].weight_name in edges
+    )
+    assert set(names) == set(edges)
     corners = []
     for choices in itertools.product((False, True), repeat=len(edges)):
         corner = build(
-            functions=MappingProxyType(
+            functions=frozendict(
                 dict(functions)
                 | {
-                    name: rows.neighbour
-                    for (name, rows), use_neighbour in zip(
-                        edges.items(), choices, strict=True
-                    )
+                    name: edges[name].neighbour
+                    for name, use_neighbour in zip(names, choices, strict=True)
                     if use_neighbour
                 }
             ),
@@ -1160,6 +1166,7 @@ def test_process_edges_build_one_reusable_corner_program(
         *,
         functions: EconFunctionsMapping,
         period_targets: tuple[RegimeName, ...],
+        transition_plans: TargetTransitionPlans,
         phase: Literal["solution", "simulation"],
         build: Callable[..., _EdgeBuildResult],
     ) -> _EdgeBuildResult:
@@ -1175,6 +1182,7 @@ def test_process_edges_build_one_reusable_corner_program(
         result = original(
             functions=functions,
             period_targets=period_targets,
+            transition_plans=transition_plans,
             phase=phase,
             build=counted,
         )
@@ -1211,12 +1219,17 @@ def test_process_edge_program_builds_each_target_twice(
         *,
         functions: EconFunctionsMapping,
         period_targets: tuple[RegimeName, ...],
+        transition_plans: TargetTransitionPlans,
         phase: Literal["solution", "simulation"],
         build: Callable[..., _EdgeBuildResult],
     ) -> _EdgeBuildResult:
         before = target_builds
         result = original_edges(
-            functions=functions, period_targets=period_targets, phase=phase, build=build
+            functions=functions,
+            period_targets=period_targets,
+            transition_plans=transition_plans,
+            phase=phase,
+            build=build,
         )
         if phase == "simulation" and set(period_targets) == {"left", "right"}:
             observations.append(target_builds - before)
@@ -1269,11 +1282,16 @@ def test_linear_process_edges_read_only_each_targets_local_corners(
         *,
         functions: EconFunctionsMapping,
         period_targets: tuple[RegimeName, ...],
+        transition_plans: TargetTransitionPlans,
         phase: Literal["solution", "simulation"],
         build: Callable[..., _EdgeBuildResult],
     ) -> _EdgeBuildResult:
         result = original_edges(
-            functions=functions, period_targets=period_targets, phase=phase, build=build
+            functions=functions,
+            period_targets=period_targets,
+            transition_plans=transition_plans,
+            phase=phase,
+            build=build,
         )
         if phase == "simulation" and set(period_targets) == {"left", "right"}:
             assert isinstance(result[0], q_and_f._ComputeCE)
@@ -1287,7 +1305,7 @@ def test_linear_process_edges_read_only_each_targets_local_corners(
     _fork_model(
         certainty_equivalent=certainty_equivalent, two_coordinates=two_coordinates
     )
-    values = MappingProxyType(
+    values = frozendict(
         {
             "left": jnp.asarray(
                 [[5.0, 3.0], [3.0, 5.0]] if two_coordinates else [1.0, 2.0]
@@ -1302,7 +1320,7 @@ def test_linear_process_edges_read_only_each_targets_local_corners(
         captured[0](
             next_regime_to_V_arr=values,
             zero=jnp.asarray(0.0),
-            states_actions_params=MappingProxyType(
+            states_actions_params=frozendict(
                 {
                     "income": jnp.asarray(3.0),
                     **({"wage": jnp.asarray(3.0)} if two_coordinates else {}),
@@ -1325,11 +1343,16 @@ def test_process_edge_corners_keep_nonfinite_and_zero_semantics(
         *,
         functions: EconFunctionsMapping,
         period_targets: tuple[RegimeName, ...],
+        transition_plans: TargetTransitionPlans,
         phase: Literal["solution", "simulation"],
         build: Callable[..., _EdgeBuildResult],
     ) -> _EdgeBuildResult:
         result = original(
-            functions=functions, period_targets=period_targets, phase=phase, build=build
+            functions=functions,
+            period_targets=period_targets,
+            transition_plans=transition_plans,
+            phase=phase,
+            build=build,
         )
         if phase == "simulation" and set(period_targets) == {"left", "right"}:
             assert isinstance(result[0], q_and_f._ComputeCE)
@@ -1337,6 +1360,7 @@ def test_process_edge_corners_keep_nonfinite_and_zero_semantics(
                 (
                     result[0],
                     _build_literal_process_corners(
+                        transition_plans=transition_plans,
                         functions=functions,
                         period_targets=period_targets,
                         build=build,
@@ -1372,7 +1396,7 @@ def test_process_edge_corners_keep_nonfinite_and_zero_semantics(
         np.testing.assert_array_equal(rows, np.eye(2, dtype=dtype))
         left = [-np.inf, 1.0] if case == "negative-inf" else [-0.0, 0.0]
         right = [2.0, 2.0] if case == "negative-inf" else [0.0, -0.0]
-    values = MappingProxyType(
+    values = frozendict(
         {
             "left": jnp.asarray(left, dtype=dtype)[..., None],
             "right": jnp.asarray(right, dtype=dtype)[..., None],
@@ -1380,11 +1404,11 @@ def test_process_edge_corners_keep_nonfinite_and_zero_semantics(
     )
 
     def evaluate(corner: q_and_f._ComputeCE) -> NDArray[np.float32 | np.float64]:
-        def read(next_values: MappingProxyType[RegimeName, FloatND]) -> FloatND:
+        def read(next_values: frozendict[RegimeName, FloatND]) -> FloatND:
             aggregate = corner(
                 next_regime_to_V_arr=next_values,
                 zero=jnp.asarray(0.0, dtype=dtype),
-                states_actions_params=MappingProxyType({"income": 3.0 * nodes[-1]}),
+                states_actions_params=frozendict({"income": 3.0 * nodes[-1]}),
             )
             assert isinstance(aggregate, tuple)
             return aggregate[0][..., 0]
@@ -1433,6 +1457,7 @@ def test_process_edges_retain_the_original_cartesian_corners(
         *,
         functions: EconFunctionsMapping,
         period_targets: tuple[RegimeName, ...],
+        transition_plans: TargetTransitionPlans,
         phase: Literal["solution", "simulation"],
         build: Callable[..., _EdgeBuildResult],
     ) -> _EdgeBuildResult:
@@ -1448,6 +1473,7 @@ def test_process_edges_retain_the_original_cartesian_corners(
         result = original(
             functions=functions,
             period_targets=period_targets,
+            transition_plans=transition_plans,
             phase=phase,
             build=counted,
         )
@@ -1458,6 +1484,7 @@ def test_process_edges_retain_the_original_cartesian_corners(
                 (
                     result[0],
                     _build_literal_process_corners(
+                        transition_plans=transition_plans,
                         functions=functions,
                         period_targets=period_targets,
                         build=build,
@@ -1478,7 +1505,7 @@ def test_process_edges_retain_the_original_cartesian_corners(
     extension = compute.edge_extension
     assert extension is not None
     assert len(literal_corners) == (16 if two_coordinates else 4)
-    values = MappingProxyType(
+    values = frozendict(
         {
             "left": jnp.asarray(
                 [[5.0, 3.0], [3.0, 5.0]] if two_coordinates else [1.0, 2.0]
@@ -1488,7 +1515,7 @@ def test_process_edges_retain_the_original_cartesian_corners(
             )[..., None],
         }
     )
-    states = MappingProxyType(
+    states = frozendict(
         {
             "income": jnp.asarray(3.0),
             **({"wage": jnp.asarray(3.0)} if two_coordinates else {}),
@@ -1526,7 +1553,7 @@ def test_process_edges_retain_the_original_cartesian_corners(
         ):
             # keyword-only-exempt: library-callback=jax.jvp
             def evaluate(
-                next_values: MappingProxyType[RegimeName, FloatND],
+                next_values: frozendict[RegimeName, FloatND],
                 *,
                 read: Callable[..., q_and_f.ContinuationAggregate] = read,
             ) -> FloatND:
@@ -1634,7 +1661,7 @@ def test_process_edge_program_observes_another_targets_row(
                 replace(rows, neighbour=left_neighbour),
                 raising=False,
             )
-            functions = MappingProxyType(
+            functions = frozendict(
                 dict(functions) | {"weight_left__next_income": left_row}
             )
             result = functools.partial(func, *args, **kwargs)(functions=functions)
@@ -1662,14 +1689,14 @@ def test_process_edge_program_observes_another_targets_row(
             else functools.partial(extension.read_corner, index=index)
         )
         result = read(
-            next_regime_to_V_arr=MappingProxyType(
+            next_regime_to_V_arr=frozendict(
                 {
                     "left": jnp.asarray([[1.0], [2.0]]),
                     "right": jnp.asarray([[1.0], [4.0]]),
                 }
             ),
             zero=jnp.asarray(0.0),
-            states_actions_params=MappingProxyType({"income": jnp.asarray(3.0)}),
+            states_actions_params=frozendict({"income": jnp.asarray(3.0)}),
         )
         assert isinstance(result, tuple)
         return result[0][..., 0]

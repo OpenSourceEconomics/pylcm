@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 from beartype import beartype
 
@@ -23,8 +22,8 @@ class PeriodCandidate:
     """Zero-based step of the solve; see `Model.step_of`."""
     core: str
     """Named core selected by the solve's retention policy."""
-    widths: Mapping[str, int]
-    """Exact execution-axis widths; copied to an immutable mapping."""
+    widths: frozendict[str, int]
+    """Exact execution-axis widths, by axis name."""
 
     def __post_init__(self) -> None:
         if type(self.step) is not int or self.step < 0:
@@ -35,7 +34,6 @@ class PeriodCandidate:
             raise ExecutionPlanningError("Candidate regime and core must be nonempty.")
         if any(type(width) is not int or width <= 0 for width in self.widths.values()):
             raise ExecutionPlanningError("Candidate widths must be positive integers.")
-        object.__setattr__(self, "widths", MappingProxyType(dict(self.widths)))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -46,7 +44,7 @@ class LoweredPeriodCandidate:
     Current preparation may initialize a backend and allocate zero templates.
     """
 
-    manifest: MappingProxyType[str, LoweringDescriptor | JSONValue]
+    manifest: frozendict[str, LoweringDescriptor | JSONValue]
     """Copied descriptor facts, including explicit unavailable measurements.
 
     Construction freezes every value into a read-only `LoweringDescriptor`.
@@ -58,7 +56,7 @@ class LoweredPeriodCandidate:
         object.__setattr__(
             self,
             "manifest",
-            MappingProxyType(
+            frozendict(
                 {key: _freeze_descriptor(value) for key, value in self.manifest.items()}
             ),
         )
@@ -73,7 +71,7 @@ def _freeze_descriptor(value: LoweringDescriptor | JSONValue) -> LoweringDescrip
     ):
         return value
     if isinstance(value, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 _freeze_descriptor(key): _freeze_descriptor(child)
                 for key, child in value.items()

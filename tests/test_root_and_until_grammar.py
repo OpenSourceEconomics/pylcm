@@ -174,3 +174,24 @@ def test_until_rejects_a_positional_stop() -> None:
     """The stop is a keyword argument, never positional."""
     with pytest.raises(TypeError, match="positional"):
         ByAge.until(62, law="law", then="then")  # ty: ignore[missing-argument, too-many-positional-arguments]
+
+
+def test_tied_selector_starts_have_a_stable_declaration_order() -> None:
+    """Laws are observable before a grid rejects overlapping selectors."""
+    short = AgeRange(exclusive_stop=61)
+    long = AgeRange(exclusive_stop=62)
+    first = ByAge(
+        cases={short: "a", long: "b", 60: "c", (60, 61): "d", range(60, 62): "e"}
+    )
+    second = ByAge(
+        cases={range(60, 62): "e", (60, 61): "d", 60: "c", long: "b", short: "a"}
+    )
+
+    assert first.laws == second.laws
+    assert set(first.laws[:2]) == {"a", "b"}
+    ages = AgeGrid(start=60, inclusive_stop=62, step="Y")
+    with pytest.raises(RegimeInitializationError, match="overlaps") as left:
+        first.resolve(ages)
+    with pytest.raises(RegimeInitializationError, match="overlaps") as right:
+        second.resolve(ages)
+    assert str(left.value) == str(right.value)

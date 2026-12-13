@@ -6,7 +6,7 @@ Run alone in a fresh four-CPU-device process.
 from collections.abc import Callable, Mapping
 from functools import partialmethod
 from pathlib import Path
-from types import MappingProxyType, MethodType
+from types import MethodType
 from typing import Never, NotRequired, TypedDict, Unpack
 
 import jax
@@ -30,13 +30,13 @@ from _lcm.simulation.residency import (
     measure_buffer_footprint,
     resident_bytes_by_device,
 )
+from _lcm.solution.host_values import StoredPolicies, StoredValues
 from _lcm.time import TimeAxis
 from _lcm.typing import (
     ArrayTree,
     FlatParams,
     PytreeValue,
     RegimeNamesToIds,
-    SimulationPolicy,
 )
 from _lcm.utils.logging import LogLevel
 from lcm import NormalIIDProcess
@@ -54,16 +54,16 @@ from lcm.typing import (
 
 
 class PrepareChunkArguments(TypedDict):
-    regimes: MappingProxyType[RegimeName, EngineRegime]
+    regimes: frozendict[RegimeName, EngineRegime]
     flat_params: FlatParams
-    values: Mapping[int, Mapping[RegimeName, jax.Array]]
+    values: StoredValues
     ages: TimeAxis
-    initial_conditions: Mapping[str, jax.Array]
+    initial_conditions: frozendict[str, jax.Array]
     regime_names_to_ids: RegimeNamesToIds
     original_population: int
     independent_taste: bool
     log_level: LogLevel
-    policies: NotRequired[Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None]
+    policies: NotRequired[StoredPolicies | None]
     process_grid_resolver: NotRequired[ProcessGridResolver | None]
     max_compilation_workers: NotRequired[int | None]
     group_sizes: NotRequired[tuple[int, ...] | None]
@@ -71,14 +71,14 @@ class PrepareChunkArguments(TypedDict):
 
 class RequiredBytesArguments(TypedDict):
     profile: SimulationChunkProfile
-    resident: Mapping[jax.Device, int]
+    resident: frozendict[jax.Device, int]
     devices: tuple[jax.Device, ...]
 
 
 class HeadroomArguments(TypedDict):
     live: DeviceBufferFootprint
-    destination_bytes: Mapping[jax.Device, int]
-    scratch_bytes: Mapping[jax.Device, int]
+    destination_bytes: frozendict[jax.Device, int]
+    scratch_bytes: frozendict[jax.Device, int]
     budget_bytes: int
     devices: tuple[jax.Device, ...]
     budget_note: NotRequired[str]
@@ -86,24 +86,24 @@ class HeadroomArguments(TypedDict):
 
 class DispatchArguments(TypedDict):
     function: Callable[..., PytreeValue]
-    arguments: Mapping[ReferenceName, PytreeValue]
+    arguments: frozendict[ReferenceName, PytreeValue]
     agent_arg_names: tuple[ReferenceName, ...]
     devices: tuple[jax.Device, ...]
     live_footprint: Callable[[], DeviceBufferFootprint]
     budget_devices: tuple[jax.Device, ...]
     budget_bytes: int
-    static_arguments: NotRequired[Mapping[str, StaticArgument]]
+    static_arguments: NotRequired[frozendict[str, StaticArgument]]
     agent_outputs: NotRequired[bool]
 
 
 class ActionGridArguments(TypedDict):
     action_names: tuple[ActionName, ...]
-    grids: MappingProxyType[ActionName, FloatND | IntND]
+    grids: frozendict[ActionName, FloatND | IntND]
     retained_arrays: ArrayTree
 
 
 class ProcessStageArguments(TypedDict):
-    parameters: Mapping[ParameterName, process_grids.ProcessValue]
+    parameters: frozendict[ParameterName, process_grids.ProcessValue]
     n_points: int
     required: jax.sharding.Sharding
     stage: NotRequired[process_grids._GridStage]
@@ -141,7 +141,7 @@ def test_numeric_entry_stages_and_pads_on_the_first_actual_device(
     )
     initial = canonicalize_initial_conditions(
         initial_conditions={"regime_id": source},
-        regimes=MappingProxyType({}),
+        regimes=frozendict({}),
         array_writer=owner,
     )
     owner.publish(stage="initial", tree=initial)
@@ -152,7 +152,7 @@ def test_numeric_entry_stages_and_pads_on_the_first_actual_device(
     np.testing.assert_array_equal(padded["regime_id"], [0, 1, 2, 3, 4, 5, 6, 6, 6])
     owner.publish(stage="initial", tree=padded)
     placed = place_simulation_arguments(
-        arguments=padded,
+        arguments=frozendict(padded),
         agent_arg_names=("regime_id",),
         value_reads=(),
         devices=devices,
@@ -417,7 +417,7 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
     ) -> PreparedSimulationChunks:
         existing = resident_bytes_by_device(
             live=retained_footprint,
-            arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
             devices=(source_device,),
         )[source_device]
         assert 0 < existing < budget
@@ -433,7 +433,7 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
         assert (
             resident_bytes_by_device(
                 live=live,
-                arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+                arguments=DeviceBufferFootprint(spans=frozendict({})),
                 devices=(source_device,),
             )[source_device]
             == budget
@@ -543,7 +543,7 @@ def test_preflight_action_products_use_the_selected_entry_device(  # noqa: PLR09
                 ),
             )
             assert not any(missing.values())
-            nothing = DeviceBufferFootprint(spans=MappingProxyType({}))
+            nothing = DeviceBufferFootprint(spans=frozendict({}))
             complete = union_buffer_footprints(
                 footprints=(active_owners, active_sources)
             )
@@ -615,8 +615,10 @@ def test_preflight_action_products_use_the_selected_entry_device(  # noqa: PLR09
     assert source_accounting_checks == [True]
     assert len(products) == 1
     assert all(array.devices() == {entry_device} for array in products[0].values())
-    np.testing.assert_array_equal(products[0]["choice"], [0, 0, 0, 1, 1, 1])
-    np.testing.assert_array_equal(products[0]["saving"], [0, 1, 2, 0, 1, 2])
+    # Every action combination once; which action varies fastest is not pinned.
+    assert sorted(
+        zip(products[0]["choice"].tolist(), products[0]["saving"].tolist(), strict=True)
+    ) == [(choice, saving) for choice in (0, 1) for saving in (0, 1, 2)]
     np.testing.assert_array_equal(
         result.to_dataframe(use_categorical_codes=True)
         .iloc[0][["choice", "saving", "value"]]
@@ -668,10 +670,12 @@ def test_normal_stages_preserve_selected_mesh_and_cumulative_ownership(
         jax.make_mesh((len(devices),), ("support",), devices=devices), jax.P()
     )
     dtype = np.float64 if jax.config.x64_enabled else np.float32
-    parameters = {
-        name: jax.device_put(np.asarray(value, dtype=dtype), jax.devices()[0])
-        for name, value in (("mu", 2.0), ("sigma", 1.0), ("n_std", 2.0))
-    }
+    parameters = frozendict(
+        {
+            name: jax.device_put(np.asarray(value, dtype=dtype), jax.devices()[0])
+            for name, value in (("mu", 2.0), ("sigma", 1.0), ("n_std", 2.0))
+        }
+    )
     owner = process_grids.SimulationProcessGrids(
         live_footprint=lambda: measure_buffer_footprint(tree=parameters),
         devices=devices,

@@ -109,13 +109,13 @@ def _inputs(
     grid = DiscreteGrid(category_class=_Health)
     model = Model(
         regimes={
+            "done": Regime(
+                states={"health": grid},
+                functions={"utility": _utility},
+            ),
             "alive": Regime(
                 states={"health": grid},
                 state_transitions={"health": StochasticTransition(func=law)},
-                functions={"utility": _utility},
-            ),
-            "done": Regime(
-                states={"health": grid},
                 functions={"utility": _utility},
             ),
         },

@@ -56,7 +56,6 @@ offending piece. The rules, in the order they are checked:
 import functools
 import inspect
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -115,6 +114,7 @@ from lcm.typing import (
     ScalarInt,
     UserFunction,
 )
+lazy from _lcm.solution.nnbegm import NNBEGM
 
 # A transition declaration as the EGM checks unpack it: a `state_transitions`
 # entry, a regime's engine-view law, or one case of an age schedule.
@@ -213,7 +213,7 @@ def validate_dcegm_regime(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     solution_reachability: PhaseReachability | None,
     shock_node_states: frozenset[StateName] = frozenset(),
@@ -343,10 +343,12 @@ def _fail_if_state_action_classification_invalid(
     the regime's solve functions are resolved.
     """
     continuous_states = _continuous_non_process_names(
-        grids=_solve_grids(slot=user_regime.states)
+        order=user_regime.state_order,
+        grids=_solve_grids(slot=frozendict(user_regime.states)),
     )
     continuous_actions = _continuous_non_process_names(
-        grids=_solve_grids(slot=user_regime.actions)
+        order=user_regime.action_order,
+        grids=_solve_grids(slot=frozendict(user_regime.actions)),
     )
 
     if solver.continuous_state not in continuous_states:
@@ -388,16 +390,15 @@ def _fail_if_required_functions_missing(
     a numerical inverse from `utility` (the iEGM path), so it is not required here.
     When supplied, it is validated against `jax.grad(utility)` separately.
     """
-    required: dict[FunctionName, str] = {
-        solver.post_decision_function: (
-            "the post-decision function (`liquid.post_decision_state`)"
+    required = (
+        (
+            solver.post_decision_function,
+            "the post-decision function (`liquid.post_decision_state`)",
         ),
-        solver.resources: "the resources function (`liquid.resources`)",
-    }
+        (solver.resources, "the resources function (`liquid.resources`)"),
+    )
     functions = _resolve_solve_functions(user_regime=user_regime)
-    missing = [
-        f"'{name}' — {role}" for name, role in required.items() if name not in functions
-    ]
+    missing = [f"'{name}' — {role}" for name, role in required if name not in functions]
     if missing:
         msg = (
             f"Regime '{regime_name}' uses the DCEGM solver but is missing "
@@ -469,8 +470,8 @@ def fail_if_declared_lower_bound_disagrees_with_the_grid(
     # declaration normalization accepts.
     normalized = normalize_constraints(
         constraints=cast(
-            "Mapping[FunctionName, ConstraintLike]",
-            dict(user_regime.decomposed_constraints),
+            "frozendict[FunctionName, ConstraintLike]",
+            user_regime.decomposed_constraints,
         )
     )
     for constraint_name, constraint in normalized.items():
@@ -534,7 +535,7 @@ def fail_if_declared_lower_bound_disagrees_with_the_grid(
 
 def fail_if_kernel_grids_withhold_their_points(
     *,
-    grids: Mapping[str, Grid],
+    grids: frozendict[str, Grid],
     regime_name: RegimeName,
     solver_name: str,
 ) -> None:
@@ -654,7 +655,7 @@ def fail_if_off_node_process_enters_utility(
     """
     off_node_states = {
         name
-        for name, grid in _solve_grids(slot=user_regime.states).items()
+        for name, grid in _solve_grids(slot=frozendict(user_regime.states)).items()
         if isinstance(grid, _ContinuousStochasticProcess)
         and grid.simulated_draws != "nodes"
     }
@@ -756,7 +757,8 @@ def _fail_if_passive_state_invalid(
     passive_names = [
         name
         for name in _continuous_non_process_names(
-            grids=_solve_grids(slot=user_regime.states)
+            order=user_regime.state_order,
+            grids=_solve_grids(slot=frozendict(user_regime.states)),
         )
         if name != solver.continuous_state
     ]
@@ -1086,7 +1088,7 @@ def _finite_nnbegm_target_message(
 def _fail_if_target_regime_incompatible(
     *,
     regime_name: RegimeName,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     solution_reachability: PhaseReachability,
     solver: _BoundDCEGM,
@@ -1096,10 +1098,6 @@ def _fail_if_target_regime_incompatible(
     Terminal targets are always allowed, and brute-force regimes may target
     DC-EGM regimes (they only consume the target's value-function array).
     """
-    from _lcm.solution.nnbegm import (  # noqa: PLC0415 - finalized family is read after solver modules initialize
-        NNBEGM,
-    )
-
     for target_name in solution_reachability.union_targets(source=regime_name):
         target = user_regimes[target_name]
         if laws[target_name].terminal:
@@ -1159,8 +1157,8 @@ def _fail_if_numeric_spot_checks_fail(
     rtol = 1e-6 if x64_enabled else 1e-3
 
     grids: dict[StateOrActionName, Grid] = {
-        **_solve_grids(slot=user_regime.states),
-        **_solve_grids(slot=user_regime.actions),
+        **_solve_grids(slot=frozendict(user_regime.states)),
+        **_solve_grids(slot=frozendict(user_regime.actions)),
     }
     euler_sample = _grid_sample(grid=grids[solver.continuous_state])
     action_sample = _grid_sample(grid=grids[solver.continuous_action])
@@ -1179,7 +1177,7 @@ def _fail_if_numeric_spot_checks_fail(
             _call_with_varied(
                 func=resources_func,
                 fixed=resources_kwargs,
-                varied={solver.continuous_state: w},
+                varied=frozendict({solver.continuous_state: w}),
             )
             for w in euler_items
         ]
@@ -1236,15 +1234,17 @@ def _fail_if_numeric_spot_checks_fail(
                 resources_value = _call_with_varied(
                     func=resources_func,
                     fixed=resources_kwargs,
-                    varied={solver.continuous_state: w},
+                    varied=frozendict({solver.continuous_state: w}),
                 )
                 post_value = _call_with_varied(
                     func=post_func,
                     fixed=post_kwargs,
-                    varied={
-                        solver.continuous_state: w,
-                        solver.continuous_action: c,
-                    },
+                    varied=frozendict(
+                        {
+                            solver.continuous_state: w,
+                            solver.continuous_action: c,
+                        }
+                    ),
                 )
                 expected = resources_value - c
                 if not _isclose(
@@ -1307,7 +1307,9 @@ def _fail_if_inverse_marginal_utility_inconsistent(
         )
         raise ModelInitializationError(msg)
 
-    utility_func = concatenate_felicity(functions=functions, utility_name=utility_name)
+    utility_func = concatenate_felicity(
+        functions=frozendict(functions), utility_name=utility_name
+    )
     if solver.continuous_action not in inspect.signature(utility_func).parameters:
         return
     # Run the concavity and round-trip checks at a few discrete-combo contexts,
@@ -1418,8 +1420,8 @@ def _fail_if_savings_stage_function_jumps_in_euler_state(
     base_atol = 1e-8 if x64_enabled else 1e-4
 
     grids: dict[StateOrActionName, Grid] = {
-        **_solve_grids(slot=user_regime.states),
-        **_solve_grids(slot=user_regime.actions),
+        **_solve_grids(slot=frozendict(user_regime.states)),
+        **_solve_grids(slot=frozendict(user_regime.actions)),
     }
     euler_points = jnp.sort(a=grids[solver.continuous_state].to_jax())
     euler_sample = _node_resolution_sample(grid_points=euler_points)
@@ -1562,7 +1564,7 @@ def _find_jump_at_node_resolution(
 def _law_values_on_sample(
     *,
     law_func: UserFunction,
-    context: Mapping[ReferenceName, ScalarFloat | ScalarInt],
+    context: frozendict[ReferenceName, ScalarFloat | ScalarInt],
     euler_state_name: StateName,
     post_decision_name: FunctionName,
     savings_value: ScalarFloat,
@@ -1594,7 +1596,7 @@ def _law_at_euler_state(
     state_value: ScalarFloat,
     *,
     law_func: UserFunction,
-    context: Mapping[ReferenceName, ScalarFloat | ScalarInt],
+    context: frozendict[ReferenceName, ScalarFloat | ScalarInt],
     euler_state_name: StateName,
     post_decision_name: FunctionName,
     savings_value: ScalarFloat,
@@ -1603,10 +1605,12 @@ def _law_at_euler_state(
     return _call_with_varied(
         func=law_func,
         fixed=context,
-        varied={
-            euler_state_name: state_value,
-            post_decision_name: savings_value,
-        },
+        varied=frozendict(
+            {
+                euler_state_name: state_value,
+                post_decision_name: savings_value,
+            }
+        ),
     )
 
 
@@ -1627,7 +1631,7 @@ def _combo_contexts(
     grids: dict[StateOrActionName, Grid],
     varied: set[str],
     n_contexts: int = 3,
-) -> tuple[MappingProxyType[ReferenceName, ScalarFloat | ScalarInt], ...]:
+) -> tuple[frozendict[ReferenceName, ScalarFloat | ScalarInt], ...]:
     """A few fixed-input contexts for every non-varied argument of `func`.
 
     Context `j` binds each non-varied argument to the `j`-th point of its
@@ -1645,7 +1649,7 @@ def _combo_contexts(
         else:
             return ()
     return tuple(
-        MappingProxyType(
+        frozendict(
             {
                 name: (sample[min(j, sample.shape[0] - 1)])
                 for name, sample in samples.items()
@@ -1657,8 +1661,8 @@ def _combo_contexts(
 
 def _solve_grids(
     *,
-    slot: Mapping[StateName, StateEntry] | Mapping[ActionName, ActionEntry],
-) -> MappingProxyType[StateOrActionName, Grid]:
+    slot: frozendict[StateName, StateEntry] | frozendict[ActionName, ActionEntry],
+) -> frozendict[StateOrActionName, Grid]:
     """Solve-phase grids of a `states` or `actions` slot.
 
     A `Phased` state is carried: derived (no grid axis) during backward
@@ -1667,21 +1671,22 @@ def _solve_grids(
     (model-level broadcast masks) carry no grid either; the effective regime
     the validation runs on has them resolved away.
     """
-    return MappingProxyType(
+    return frozendict(
         {name: grid for name, grid in slot.items() if isinstance(grid, Grid)}
     )
 
 
 def _continuous_non_process_names(
     *,
-    grids: Mapping[StateOrActionName, Grid],
+    order: tuple[StateOrActionName, ...],
+    grids: frozendict[StateOrActionName, Grid],
 ) -> tuple[StateOrActionName, ...]:
     """Names of continuous grids that are not stochastic processes."""
     return tuple(
         name
-        for name, grid in grids.items()
-        if isinstance(grid, ContinuousGrid)
-        and not isinstance(grid, _ContinuousStochasticProcess)
+        for name in order
+        if isinstance(grids.get(name), ContinuousGrid)
+        and not isinstance(grids[name], _ContinuousStochasticProcess)
     )
 
 
@@ -1746,16 +1751,16 @@ def _without(
     *,
     functions: dict[FunctionName, UserFunction],
     names: set[FunctionName],
-) -> MappingProxyType[FunctionName, UserFunction]:
+) -> frozendict[FunctionName, UserFunction]:
     """Return `functions` with `names` removed, so they become DAG leaves."""
-    return MappingProxyType(
+    return frozendict(
         {name: func for name, func in functions.items() if name not in names}
     )
 
 
 def _dag_ancestors(
     *,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     target_func: UserFunction,
 ) -> frozenset[str]:
     """Ancestors (function names and leaf inputs) of a standalone callable.
@@ -1794,7 +1799,7 @@ def _fixed_kwargs(
     func: UserFunction,
     grids: dict[StateOrActionName, Grid],
     varied: set[str],
-) -> MappingProxyType[ReferenceName, ScalarFloat | ScalarInt] | None:
+) -> frozendict[ReferenceName, ScalarFloat | ScalarInt] | None:
     """Fixed inputs (first grid point) for every non-varied argument of `func`.
 
     Returns `None` when an argument is neither varied nor a state/action —
@@ -1809,14 +1814,14 @@ def _fixed_kwargs(
             fixed[arg_name] = grids[arg_name].to_jax()[0]
         else:
             return None
-    return MappingProxyType(fixed)
+    return frozendict(fixed)
 
 
 def _call_with_varied(
     *,
     func: UserFunction,
-    fixed: Mapping[ReferenceName, ScalarFloat | ScalarInt],
-    varied: Mapping[ReferenceName, FloatND],
+    fixed: frozendict[ReferenceName, ScalarFloat | ScalarInt],
+    varied: frozendict[ReferenceName, FloatND],
 ) -> FloatND | IntND:
     """Call `func` with fixed kwargs plus the varied values it actually takes.
 

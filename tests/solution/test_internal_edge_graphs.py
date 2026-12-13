@@ -22,7 +22,6 @@ lowering unless it is.
 import pathlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -165,14 +164,14 @@ class _StateArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue]:
+    ) -> frozendict[ReferenceName, PytreeValue]:
         """Return the wealth row, plus the candidate row for a planned root."""
         state_action_space = context.state_action_space
         assert isinstance(state_action_space, StateActionSpace)
         x = state_action_space.states["wealth"][:, None]
         if not self.planned:
-            return {"x": x}
-        return {"x": x, "candidate": jnp.arange(_CANDIDATES, dtype=x.dtype)}
+            return frozendict({"x": x})
+        return frozendict({"x": x, "candidate": jnp.arange(_CANDIDATES, dtype=x.dtype)})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -181,10 +180,10 @@ class _NoArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue]:
+    ) -> frozendict[ReferenceName, PytreeValue]:
         """Return no arguments, ignoring the build context."""
         del context
-        return {}
+        return frozendict()
 
 
 def _spec(*, producer: CoreProgram, label: str) -> InternalOutputSpec:
@@ -214,7 +213,10 @@ class _GraphKernel:
     """Dispatch one program graph in producer order, threading its typed edges."""
 
     programs: Mapping[str, CoreProgram]
-    """The graph this kernel publishes, in its declaration order."""
+    """The graph this kernel publishes."""
+
+    declared: tuple[str, ...]
+    """The graph's keys in the order the kernel declares."""
 
     order: tuple[str, ...]
     """The graph's keys with every producer before its consumers."""
@@ -226,6 +228,10 @@ class _GraphKernel:
         """Return the graph as the sole execution authority."""
         return self.programs
 
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the graph's keys in the declared order."""
+        return self.declared
+
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _GraphKernel:
         """Return this kernel; its programs read no fixed regime params."""
         del fixed_flat_params
@@ -234,10 +240,10 @@ class _GraphKernel:
     def __call__[UnusedArgument](
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -312,13 +318,15 @@ class _GraphSolver(GridSearch):
             planned=self.planned,
             reverse=self.reverse,
         )
+        declared = _declared_order(graph_kind=self.graph_kind, depth=self.depth)
         kernel = _GraphKernel(
             programs=programs,
-            order=topological_program_order(graph=programs),
+            declared=declared,
+            order=topological_program_order(graph=frozendict(programs), order=declared),
             value_from=self.value_from,
         )
         return SolutionKernels(
-            period_kernels=MappingProxyType(
+            period_kernels=frozendict(
                 dict.fromkeys(
                     context.regimes_to_active_periods[context.regime_name], kernel
                 )
@@ -331,7 +339,7 @@ def _program(
     name: str,
     function: Callable[..., PytreeValue],
     builder: CoreArgumentBuilder,
-    internal_inputs: Mapping[str, InternalInputRef],
+    internal_inputs: frozendict[str, InternalInputRef],
     internal_outputs: tuple[InternalOutputSpec, ...],
     output_roles: OutputRoleTree,
     planned: bool,
@@ -381,21 +389,23 @@ def _chain(*, depth: int, planned: bool, reverse: bool) -> Mapping[str, CoreProg
             ),
             builder=_StateArguments(planned=planned) if is_root else _NoArguments(),
             internal_inputs=(
-                {}
+                frozendict()
                 if is_root
-                else {
-                    "upstream": InternalInputRef(
-                        producer=f"p{index - 1}", label="value"
-                    )
-                }
+                else frozendict(
+                    {
+                        "upstream": InternalInputRef(
+                            producer=f"p{index - 1}", label="value"
+                        )
+                    }
+                )
             ),
             internal_outputs=(InternalOutputSpec(label="value", path=()),),
             output_roles=VALUE,
             planned=planned and is_root,
         )
     if reverse:
-        return MappingProxyType(dict(reversed(tuple(programs.items()))))
-    return MappingProxyType(programs)
+        return frozendict(reversed(tuple(programs.items())))
+    return frozendict(programs)
 
 
 def _fork_join() -> Mapping[str, CoreProgram]:
@@ -404,7 +414,7 @@ def _fork_join() -> Mapping[str, CoreProgram]:
         name="root",
         function=_root_body,
         builder=_StateArguments(planned=False),
-        internal_inputs={},
+        internal_inputs=frozendict({}),
         internal_outputs=(InternalOutputSpec(label="value", path=()),),
         output_roles=VALUE,
         planned=False,
@@ -414,9 +424,9 @@ def _fork_join() -> Mapping[str, CoreProgram]:
             name=name,
             function=function,
             builder=_NoArguments(),
-            internal_inputs={
-                "upstream": InternalInputRef(producer="root", label="value")
-            },
+            internal_inputs=frozendict(
+                {"upstream": InternalInputRef(producer="root", label="value")}
+            ),
             internal_outputs=(InternalOutputSpec(label="value", path=()),),
             output_roles=VALUE,
             planned=False,
@@ -427,15 +437,17 @@ def _fork_join() -> Mapping[str, CoreProgram]:
         name="join",
         function=_join_body,
         builder=_NoArguments(),
-        internal_inputs={
-            "left": InternalInputRef(producer="left", label="value"),
-            "right": InternalInputRef(producer="right", label="value"),
-        },
+        internal_inputs=frozendict(
+            {
+                "left": InternalInputRef(producer="left", label="value"),
+                "right": InternalInputRef(producer="right", label="value"),
+            }
+        ),
         internal_outputs=(),
         output_roles=VALUE,
         planned=False,
     )
-    return MappingProxyType({"root": root, **branches, "join": join})
+    return frozendict({"root": root, **branches, "join": join})
 
 
 def _two_labels() -> Mapping[str, CoreProgram]:
@@ -444,7 +456,7 @@ def _two_labels() -> Mapping[str, CoreProgram]:
         name="pair",
         function=_pair_body,
         builder=_StateArguments(planned=False),
-        internal_inputs={},
+        internal_inputs=frozendict({}),
         internal_outputs=(
             InternalOutputSpec(label="value", path=(0,)),
             InternalOutputSpec(label="carry", path=(1,)),
@@ -456,15 +468,17 @@ def _two_labels() -> Mapping[str, CoreProgram]:
         name="sum",
         function=_pair_consumer,
         builder=_NoArguments(),
-        internal_inputs={
-            "first": InternalInputRef(producer="pair", label="value"),
-            "second": InternalInputRef(producer="pair", label="carry"),
-        },
+        internal_inputs=frozendict(
+            {
+                "first": InternalInputRef(producer="pair", label="value"),
+                "second": InternalInputRef(producer="pair", label="carry"),
+            }
+        ),
         internal_outputs=(),
         output_roles=VALUE,
         planned=False,
     )
-    return MappingProxyType({"pair": producer, "sum": consumer})
+    return frozendict({"pair": producer, "sum": consumer})
 
 
 def _nested_path() -> Mapping[str, CoreProgram]:
@@ -473,7 +487,7 @@ def _nested_path() -> Mapping[str, CoreProgram]:
         name="nested",
         function=_nested_body,
         builder=_StateArguments(planned=False),
-        internal_inputs={},
+        internal_inputs=frozendict({}),
         internal_outputs=(InternalOutputSpec(label="deep", path=(1, "inner", "deep")),),
         output_roles=(
             VALUE,
@@ -485,12 +499,14 @@ def _nested_path() -> Mapping[str, CoreProgram]:
         name="reader",
         function=_nested_consumer,
         builder=_NoArguments(),
-        internal_inputs={"deep": InternalInputRef(producer="nested", label="deep")},
+        internal_inputs=frozendict(
+            {"deep": InternalInputRef(producer="nested", label="deep")}
+        ),
         internal_outputs=(),
         output_roles=VALUE,
         planned=False,
     )
-    return MappingProxyType({"nested": producer, "reader": consumer})
+    return frozendict({"nested": producer, "reader": consumer})
 
 
 def _graph_programs(
@@ -507,6 +523,16 @@ def _graph_programs(
         return _nested_path()
     msg = f"Unknown test graph {graph_kind!r}."
     raise ValueError(msg)
+
+
+def _declared_order(*, graph_kind: str, depth: int) -> tuple[str, ...]:
+    """Return the program order the graph's kernel declares."""
+    return {
+        "chain": tuple(f"p{index}" for index in range(depth)),
+        "fork_join": ("root", "left", "right", "join"),
+        "two_labels": ("pair", "sum"),
+        "nested_path": ("nested", "reader"),
+    }[graph_kind]
 
 
 def _model(

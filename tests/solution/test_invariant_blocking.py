@@ -10,7 +10,6 @@ unsupported request is refused before anything is dispatched.
 import collections
 import logging
 from collections.abc import Collection, Hashable, Mapping
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import jax
@@ -64,9 +63,9 @@ class _SpaceKwargs(TypedDict):
 
 class _WidthKwargs(TypedDict):
     axes: tuple[ReducedAxis | TiledOutputAxis, ...]
-    fixed_widths: NotRequired[Mapping[str, int]]
+    fixed_widths: NotRequired[frozendict[str, int]]
     budget_bytes: NotRequired[int | None]
-    width_ceilings: NotRequired[Mapping[str, int]]
+    width_ceilings: NotRequired[frozendict[str, int]]
     covered_axes: NotRequired[Collection[str]]
 
 
@@ -263,7 +262,7 @@ def test_execution_config_invariant_block_widths_are_frozen() -> None:
     """The request is held in an immutable mapping."""
     config = ExecutionConfig(invariant_block_widths={"pref_type": 1})
 
-    assert isinstance(config.invariant_block_widths, MappingProxyType)
+    assert isinstance(config.invariant_block_widths, frozendict)
 
 
 @pytest.mark.parametrize(
@@ -338,8 +337,8 @@ def test_blocked_solve_preserves_values_with_between_grid_continuations(
     got = _values(model=model, params=params)
     expected = _values(model=reference, params=params)
 
-    assert {period: tuple(regimes) for period, regimes in got.items()} == {
-        period: tuple(regimes) for period, regimes in expected.items()
+    assert {period: frozenset(regimes) for period, regimes in got.items()} == {
+        period: frozenset(regimes) for period, regimes in expected.items()
     }
     for period, regimes in expected.items():
         for regime, value in regimes.items():
@@ -406,7 +405,7 @@ def test_blocked_simulation_preserves_structure_with_between_grid_continuations(
 
 
 def test_block_programs_keep_the_original_type_codes() -> None:
-    """Each block program of a carrier is bound to one original code, in order."""
+    """Each block program of a carrier is bound to a distinct original code."""
     model = _independent_types_model(execution_config=_blocked())
     graph = core_program_graph(
         kernel=model._regimes["working"].solution.period_kernels[0]
@@ -414,11 +413,12 @@ def test_block_programs_keep_the_original_type_codes() -> None:
 
     bindings = [program.invariant_binding for program in graph.values()]
 
-    assert [
+    assert len(bindings) == _N_TYPES
+    assert {
         (binding.state_name, binding.code)
         for binding in bindings
         if binding is not None
-    ] == [("pref_type", code) for code in range(_N_TYPES)]
+    } == {("pref_type", code) for code in range(_N_TYPES)}
     assert None not in bindings
 
 
@@ -698,30 +698,32 @@ def _household_model(*, execution_config: ExecutionConfig) -> Model:
     return Model(
         regimes={
             "working": Regime(
-                states={"pref_type": pref_type, "wealth": wealth},
+                states={"wealth": wealth, "pref_type": pref_type},
                 state_transitions={
-                    "pref_type": fixed_transition("pref_type"),
                     "wealth": _next_wealth,
+                    "pref_type": fixed_transition("pref_type"),
                 },
                 actions={"consumption": wealth},
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": _household_utility_f,
                             "m": _household_utility_m,
-                        }
+                            "f": _household_utility_f,
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
                 constraints={"affordable": _affordable},
             ),
             "terminal": Regime(
-                states={"pref_type": pref_type, "wealth": wealth},
+                states={"wealth": wealth, "pref_type": pref_type},
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": _household_bequest_f,
                             "m": _household_bequest_m,
-                        }
+                            "f": _household_bequest_f,
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
             ),
@@ -814,10 +816,10 @@ def _two_carrier_regime() -> Regime:
     pref_type = DiscreteGrid(category_class=independent_types.PrefType)
     wealth = LinSpacedGrid(start=0, stop=10, n_points=11)
     return Regime(
-        states={"pref_type": pref_type, "wealth": wealth},
+        states={"wealth": wealth, "pref_type": pref_type},
         state_transitions={
-            "pref_type": fixed_transition("pref_type"),
             "wealth": _next_wealth,
+            "pref_type": fixed_transition("pref_type"),
         },
         actions={"consumption": wealth},
         functions={"utility": _two_carrier_utility},
@@ -831,17 +833,17 @@ def _two_carrier_model(*, execution_config: ExecutionConfig) -> Model:
     return Model(
         edges={name: {name: (0,), "terminal": (1,)} for name in ("left", "right")},
         regimes={
-            "left": _two_carrier_regime(),
-            "right": _two_carrier_regime(),
             "terminal": Regime(
                 states={
+                    "wealth": LinSpacedGrid(start=0, stop=10, n_points=11),
                     "pref_type": DiscreteGrid(
                         category_class=independent_types.PrefType
                     ),
-                    "wealth": LinSpacedGrid(start=0, stop=10, n_points=11),
                 },
                 functions={"utility": _typed_bequest},
             ),
+            "right": _two_carrier_regime(),
+            "left": _two_carrier_regime(),
         },
         ages=ages,
         regime_id_class=_TwoCarrierRegimeId,

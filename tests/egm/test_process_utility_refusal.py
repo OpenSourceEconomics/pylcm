@@ -123,7 +123,7 @@ def _model(*, solver: str, shock: _Process, enters: str) -> Model:
     )
     done = Regime(states={"wealth": _SAVINGS_GRID}, functions={"utility": _log_wealth})
     return Model(
-        regimes={"alive": alive, "done": done},
+        regimes={"done": done, "alive": alive},
         n_periods=3,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={"alive": {"alive": Periods(values=(0,)), "done": Periods(values=(1,))}},

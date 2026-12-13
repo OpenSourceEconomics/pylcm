@@ -31,16 +31,25 @@
     {
       "path": "foerster/model.py",
       "original_bundle_path": "project/examples/foersterUntyingKnotHow2024/current/src/lcm_zoo/foersterUntyingKnotHow2024/model.py",
-      "sha256": "050a1be629e7275d16bf110d10ccfffeef0d27c4859d7d5c54934fd9b40a302d",
-      "bytes": 69514,
-      "copy": "BYTE_IDENTICAL"
+      "sha256": "6c6a1708f7f94801cabfa6760fc215d91bdfbbff2dcad037d27e53b7351ff43f",
+      "bytes": 69539,
+      "copy": "ADAPTED_FOR_PYTHON_315_API",
+      "original_sha256": "050a1be629e7275d16bf110d10ccfffeef0d27c4859d7d5c54934fd9b40a302d",
+      "original_bytes": 69514,
+      "adaptation": "Added tie_order=names in _collective; all other source bytes are unchanged from original_sha256."
     },
     {
       "path": "pylcm_api/processing.py",
       "original_bundle_path": "project/pylcm-api/_lcm/regime_building/processing.py",
-      "sha256": "7ca2cd36b305e1e4d9d36f069a3b56fd4ef30bf806eb850bde20f2a641eaf012",
-      "bytes": 473565,
-      "copy": "BYTE_IDENTICAL"
+      "sha256": "c21b075628da48b5e32e61a765c1531e01ff8dea1a5ce88523975163e38c4f89",
+      "bytes": 2128,
+      "copy": "BYTE_IDENTICAL_EXCERPT",
+      "original_sha256": "7ca2cd36b305e1e4d9d36f069a3b56fd4ef30bf806eb850bde20f2a641eaf012",
+      "original_bytes": 473565,
+      "original_lines": [
+        3581,
+        3619
+      ]
     }
   ],
   "native_source_execution": "NOT_RUN"

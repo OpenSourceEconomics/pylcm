@@ -106,14 +106,14 @@ def _regime_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     for message, expression in {
         "regime evaluator must bind the complete producer": (
             "function = partial(_regime_probability_law, "
-            "grid_names=tuple(grid_args), func=func)"
+            "grid_names=tuple((name for name in inspect.signature(func).parameters if name in grid_args)), func=func)"
         ),
         "budgeted regime evaluator must use admitted producer": (
             "_evaluate_admitted_transition_producer(function=function, "
             "arguments=arguments, memory=memory)"
         ),
         "regime evaluator must preserve every output mapping": (
-            "return (MappingProxyType(probabilities), MappingProxyType(point))"
+            "return (frozendict(probabilities), frozendict(point))"
         ),
     }.items():
         if expression not in evaluator_source:
@@ -217,6 +217,12 @@ def _regime_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
         or _keyword(call=shared_evaluations[0], name="memory") != "memory"
     ):
         errors.append("feasible-row regime law must receive current memory")
+    if (
+        len(shared_evaluations) != 1
+        or _keyword(call=shared_evaluations[0], name="grid_names")
+        != "unique_in_order((name for function in (law, feasibility) for name in inspect.signature(function).parameters if name in grids))"
+    ):
+        errors.append("feasibility axes must follow law and constraint signatures")
     feasible_outputs = {
         (_keyword(call=call, name="memory"), _keyword(call=call, name="outputs"))
         for call in _calls(node=feasible_owner, name="_set_transition_outputs")
@@ -239,7 +245,7 @@ def _regime_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     feasible_evaluator_source = ast.unparse(feasible_evaluator)
     for message, expression in {
         "feasible-row evaluator must bind the complete producer": (
-            "function = partial(_feasible_rows_law, grid_names=tuple(grid_args), "
+            "function = partial(_feasible_rows_law, grid_names=grid_names, "
             "law=law, feasibility=feasibility)"
         ),
         "budgeted feasible-row evaluator must use admitted producer": (
@@ -283,6 +289,18 @@ def test_regime_transition_admission_contract_is_complete() -> None:
 @pytest.mark.parametrize(
     ("definition", "old", "new", "expected"),
     [
+        (
+            "_evaluate_on_feasible_rows",
+            "for function in (law, feasibility)",
+            "for function in (feasibility, law)",
+            "feasibility axes must follow law and constraint signatures",
+        ),
+        (
+            "_evaluate_regime_probability_law",
+            "name for name in inspect.signature(func).parameters if name in grid_args",
+            "name for name in grid_args",
+            "regime evaluator must bind the complete producer",
+        ),
         (
             "_validate_transition_sequence",
             "        process_grid_resolver=process_grid_resolver,\n        memory=memory,\n    )\n    validate_state_transitions_all_periods(",

@@ -89,7 +89,9 @@ def test_taste_allocations_use_the_profile_and_refuse_tiny_budgets_before_dispat
     assert len(calls) == 1
     profile = next(iter(memory.operations.cache.values()))
     assert profile.executable is calls[0]
-    assert profile.peak_bytes == compiler_peak_bytes(compiled=calls[0], widths={})
+    assert profile.peak_bytes == compiler_peak_bytes(
+        compiled=calls[0], widths=frozendict({})
+    )
     assert profile.peak_bytes > 0
 
     memory.close_unit()

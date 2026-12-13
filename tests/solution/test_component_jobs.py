@@ -24,12 +24,12 @@ from _lcm.egm.upper_envelope._exact_affine import ffi
 from _lcm.engine import PERSISTED_FIELD_NAMES
 from _lcm.persistence.solution import _array_checksum
 from _lcm.simulation.current_iid_entry import SuppliedEntryFrames
-from _lcm.simulation.current_iid_overrides import SimulationInitialConditionsInput
+from _lcm.solution.component_fragments import read_fragment, write_fragment
 from _lcm.typing import FlatParams, InitialConditions, PytreeValue
 from lcm import InvariantBlockSchedule, Model
 from lcm.exceptions import ExecutionPlanningError, SolutionIntegrityError
 from lcm.result import SimulationResult
-from lcm.shocks import PhysicalValues
+from lcm.shocks import PhysicalValues, SimulationInitialConditionsInput
 from lcm.solver_api import SolutionResult
 from lcm.typing import RegimeName, UserParams
 from tests.simulation import test_type_grouped_simulation as life_cycle
@@ -38,6 +38,46 @@ from tests.solution import test_block_major_lifetime as lifetime
 pytestmark = pytest.mark.coverage(backends=("cpu",), precisions="both")
 
 type CompleteCampaign = tuple[Path, Model, UserParams, SimulationResult]
+
+
+def test_fragment_publication_uses_plan_order(tmp_path: Path) -> None:
+    """The writer and reader agree even when both storage levels are reversed."""
+    path = tmp_path / "fragment.h5"
+    coordinates = ((0, "z"), (0, "a"), (1, "z"))
+    codes = (8, 3)
+    values = {
+        code: frozendict(
+            {
+                (step, regime): np.array([code, step, int(regime == "z")])
+                for step, regime in reversed(coordinates)
+            }
+        )
+        for code in reversed(codes)
+    }
+    write_fragment(
+        path=path,
+        header=frozendict(
+            {
+                "plan_sha256": "digest",
+                "plan_id": "id",
+                "job": 0,
+                "codes": list(codes),
+                "identity": {},
+                "execution": {},
+            }
+        ),
+        coordinates=coordinates,
+        values=frozendict(values),
+        panel=None,
+    )
+    fragment = read_fragment(path=path)
+    assert fragment.coordinates == coordinates
+    assert fragment.codes == codes
+    for code in codes:
+        for coordinate in coordinates:
+            np.testing.assert_array_equal(
+                fragment.values[code][coordinate], values[code][coordinate]
+            )
 
 
 def _model(*, enable_jit: bool = True) -> Model:
@@ -85,13 +125,15 @@ def test_component_plan_rejects_supplied_entry_frames_before_publication(
             canonical,
             flat_params,
             SuppliedEntryFrames(
-                entries={
-                    "income": PhysicalValues(
-                        values=np.zeros(
-                            len(initial["wealth"]), dtype=canonical_float_dtype()
+                entries=frozendict(
+                    {
+                        "income": PhysicalValues(
+                            values=np.zeros(
+                                len(initial["wealth"]), dtype=canonical_float_dtype()
+                            )
                         )
-                    )
-                },
+                    }
+                ),
                 flat_params=flat_params,
             ),
         )
@@ -112,9 +154,9 @@ def test_component_plan_rejects_supplied_entry_frames_before_publication(
 
 
 type _LeafBytes = tuple[str, tuple[int, ...], bytes]
-type _ValueBytes = tuple[tuple[int, RegimeName, _LeafBytes], ...]
-type _RawOrder = tuple[tuple[RegimeName, tuple[int, ...]], ...]
-type _RawBytes = tuple[_RawOrder, jax.tree_util.PyTreeDef, tuple[_LeafBytes, ...]]
+type _ValueBytes = frozenset[tuple[int, RegimeName, _LeafBytes]]
+type _RawKeys = frozenset[tuple[RegimeName, frozenset[int]]]
+type _RawBytes = tuple[_RawKeys, jax.tree_util.PyTreeDef, tuple[_LeafBytes, ...]]
 type _ColumnBytes = tuple[Hashable, str, str, tuple[int, ...], bytes | str]
 type _PanelBytes = tuple[
     tuple[Hashable | None, ...], tuple[str, ...], str, tuple[_ColumnBytes, ...]
@@ -131,7 +173,7 @@ def _complete_result_bytes[Result](
     if not isinstance(solution, SolutionResult):
         msg = "A complete component result includes a SolutionResult."
         raise TypeError(msg)
-    values = tuple(
+    values = frozenset(
         (period, regime, lifetime._leaf_bytes(value))
         for period, regimes in solution.values.items()
         for regime, value in regimes.items()
@@ -139,10 +181,11 @@ def _complete_result_bytes[Result](
     if simulation is None:
         return values, None
     leaves, structure = jax.tree.flatten(simulation.raw_results)
-    raw_order = tuple(
-        (regime, tuple(periods)) for regime, periods in simulation.raw_results.items()
+    raw_keys = frozenset(
+        (regime, frozenset(periods))
+        for regime, periods in simulation.raw_results.items()
     )
-    raw = raw_order, structure, tuple(lifetime._leaf_bytes(leaf) for leaf in leaves)
+    raw = raw_keys, structure, tuple(lifetime._leaf_bytes(leaf) for leaf in leaves)
     frame = simulation.to_dataframe()
     columns = []
     for name in frame.columns:
@@ -223,6 +266,11 @@ def test_collected_jobs_equal_complete_single_process_result_bitwise(
     """Three component jobs preserve every value, raw leaf and agent's panel."""
     component_jobs = importlib.import_module("lcm.component_jobs")
     directory, model, params, reference = complete_campaign
+    plan = component_jobs.load_component_job_plan(directory=directory)
+    config = plan.identity["solve_config"]
+    assert isinstance(config, frozendict)
+    assert isinstance(config["axis_widths_by_regime"], frozendict)
+    assert isinstance(config["sharded_states"], tuple)
     collected = component_jobs.collect_component_jobs(
         model=model, params=params, directory=directory, log_level="off"
     )

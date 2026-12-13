@@ -166,7 +166,8 @@ def get_model(
         functions={
             "consumption": _consumption,
             "utility": CollectiveUtility(
-                utilities={"f": _couple_utility_f, "m": _couple_utility_m}
+                utilities={"m": _couple_utility_m, "f": _couple_utility_f},
+                tie_order=("f", "m"),
             ),
         },
         composition_action=CompositionAction(
@@ -188,9 +189,10 @@ def get_model(
             "consumption": _consumption,
             "utility": CollectiveUtility(
                 utilities={
-                    "f": _terminal_utility_collective,
                     "m": _terminal_utility_collective,
-                }
+                    "f": _terminal_utility_collective,
+                },
+                tie_order=("f", "m"),
             ),
         },
     )

@@ -1,7 +1,6 @@
 """The complete public profile prepares the same stages actual chunks dispatch."""
 
 import importlib
-from types import MappingProxyType
 from typing import Unpack, cast
 
 import jax
@@ -54,8 +53,8 @@ def test_profile_preserves_same_kind_categorical_storage_dtype(
     """Same-kind integer updates retain the carrier's canonical integer storage."""
     model = Model(
         regimes={
-            "alive": Regime(functions={"utility": _flag_utility}),
             "done": Regime(functions={"utility": _flag_utility}),
+            "alive": Regime(functions={"utility": _flag_utility}),
         },
         states={"flag": DiscreteGrid(_Flag)},
         state_transitions={
@@ -107,17 +106,17 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
     runtime = next(iter(regimes.values())).simulation.programs.executor
     assert isinstance(runtime, SimulationRuntime)
     layout = jax.sharding.make_single_device_sharding(runtime.agent_devices[0])
-    before = MappingProxyType(
+    before = frozendict(
         {
-            name: MappingProxyType(
+            name: frozendict(
                 {"wealth": jax.ShapeDtypeStruct((2,), jnp.int32, sharding=layout)}
             )
             for name in regimes
         }
     )
-    updates = MappingProxyType(
+    updates = frozendict(
         {
-            name: MappingProxyType(
+            name: frozendict(
                 {"wealth": jax.ShapeDtypeStruct((2,), jnp.float32, sharding=layout)}
             )
             for name in regimes
@@ -125,11 +124,13 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
     )
     merge = runtime.operations.prepare_abstract(
         function=_advance_states_for_agents,
-        arguments={
-            "states_per_regime": before,
-            "next_states_per_regime": updates,
-            "agent_indices": jax.ShapeDtypeStruct((2,), jnp.bool_, sharding=layout),
-        },
+        arguments=frozendict(
+            {
+                "states_per_regime": before,
+                "next_states_per_regime": updates,
+                "agent_indices": jax.ShapeDtypeStruct((2,), jnp.bool_, sharding=layout),
+            }
+        ),
         agent_arg_names=(
             "states_per_regime",
             "next_states_per_regime",
@@ -140,7 +141,7 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
     columns = merge.executable.out_info["alive"]
     assert columns["wealth"].dtype == jnp.float32
     flat_params = model._process_params(params)
-    base_spaces = MappingProxyType(
+    base_spaces = frozendict(
         {
             name: each.solution.state_action_space(
                 regime_params=regime_kernel_params(flat_params, regime_name=name)
@@ -169,7 +170,7 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
         values=engine_view.values,
         ages=model.ages,
         n_agents=2,
-        widths={"agent": 2},
+        widths=frozendict({"agent": 2}),
         columns=columns,
         ordinary_key=jax.ShapeDtypeStruct((), jax.random.key(0).dtype, sharding=layout),
         taste_key=None,
@@ -190,7 +191,7 @@ def test_profiled_public_chunks_need_no_additional_core_compilation(
         ages=base.ages,
         regime_id_class=_LifecycleRegimeId,
         execution_config=ExecutionConfig(
-            axis_widths={"agent": 2}, device_memory_bytes=2**32
+            axis_widths=frozendict({"agent": 2}), device_memory_bytes=2**32
         ),
         initial_nodes=initial_nodes_of(model=base),
     )

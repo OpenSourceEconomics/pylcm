@@ -8,11 +8,10 @@ when/otherwise piece sets, piecewise-affine schedules — and validates coverage
 the solver resolves the collected registry into its per-case specification.
 """
 
-from collections.abc import Mapping
+import inspect
 from dataclasses import dataclass
-from types import MappingProxyType
 
-from _lcm.typing import FunctionName
+from _lcm.typing import EconFunctionsMapping, FunctionName
 from lcm.case_piece import CaseBoundary, PieceMeta, PiecewiseAffineMeta
 from lcm.exceptions import NBEGMCaseError
 from lcm.phased import Phased
@@ -37,17 +36,52 @@ class PieceSet:
 class NBEGMRegistry:
     """Collected case-piece metadata of one regime's function pool."""
 
-    boundaries: MappingProxyType[FunctionName, CaseBoundary]
+    boundaries: frozendict[FunctionName, CaseBoundary]
     """Immutable mapping of predicate name to its structured comparison."""
-    piece_sets: tuple[PieceSet, ...]
-    """Tuple of fully-covered split outputs, one per (output, predicate)."""
-    piecewise_affine_schedules: tuple[PiecewiseAffineMeta, ...]
-    """Tuple of declared piecewise-affine schedules, one per schedule output."""
+    piece_sets: frozenset[PieceSet]
+    """Set of fully-covered split outputs, one per (output, predicate)."""
+    piecewise_affine_schedules: frozendict[FunctionName, PiecewiseAffineMeta]
+    """Schedules keyed by the producer that declares them."""
+
+    def ordered_schedules(
+        self, *, functions: EconFunctionsMapping, budget_target: FunctionName
+    ) -> tuple[PiecewiseAffineMeta, ...]:
+        """Visit each schedule at its first use in the budget's signature tree.
+
+        A shared dependency owns one interval source. The build and query routes
+        must agree on source positions even if their pools were rebuilt separately.
+        """
+        schedules = self.piecewise_affine_schedules
+        if not schedules:
+            return ()
+        if len(schedules) == 1:
+            (only,) = schedules.values()
+            return (only,)
+        visited: set[FunctionName] = set()
+        ordered: list[PiecewiseAffineMeta] = []
+
+        def visit(name: FunctionName) -> None:
+            if name in visited or name not in functions:
+                return
+            visited.add(name)
+            if name in schedules:
+                ordered.append(schedules[name])
+            for argument in inspect.signature(functions[name]).parameters:
+                visit(argument)
+
+        visit(budget_target)
+        if len(ordered) != len(schedules):
+            msg = (
+                f"Multiple schedules require a dependency path from "
+                f"the budget target {budget_target!r} to every schedule."
+            )
+            raise NBEGMCaseError(msg)
+        return tuple(ordered)
 
 
 def collect_nbegm_metadata(
     *,
-    functions: Mapping[FunctionName, UserFunction | Phased | None],
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
 ) -> NBEGMRegistry:
     """Collect and validate the case-piece metadata of a function pool.
 
@@ -73,7 +107,7 @@ def collect_nbegm_metadata(
     piece_sets = _collect_piece_sets(functions=resolved, boundaries=boundaries)
     schedules = _collect_piecewise_affine_schedules(resolved)
     return NBEGMRegistry(
-        boundaries=MappingProxyType(boundaries),
+        boundaries=boundaries,
         piece_sets=piece_sets,
         piecewise_affine_schedules=schedules,
     )
@@ -81,8 +115,8 @@ def collect_nbegm_metadata(
 
 def resolve_declaration_pool(
     *,
-    functions: Mapping[FunctionName, UserFunction | Phased | None],
-) -> dict[FunctionName, UserFunction]:
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
+) -> frozendict[FunctionName, UserFunction]:
     """Return the callable solve-phase pool the NB-EGM declarations live on.
 
     `Regime.functions` legitimately holds `Phased` entries (a solve/simulate
@@ -116,14 +150,14 @@ def resolve_declaration_pool(
             )
             raise NBEGMCaseError(msg)
         resolved[name] = entry
-    return resolved
+    return frozendict(resolved)
 
 
 def _collect_piecewise_affine_schedules(
-    functions: Mapping[FunctionName, UserFunction],
-) -> tuple[PiecewiseAffineMeta, ...]:
+    functions: frozendict[FunctionName, UserFunction],
+) -> frozendict[FunctionName, PiecewiseAffineMeta]:
     """Read every declared piecewise-affine schedule, one per schedule output."""
-    schedules: list[PiecewiseAffineMeta] = []
+    schedules: dict[FunctionName, PiecewiseAffineMeta] = {}
     declaring_function: dict[FunctionName, FunctionName] = {}
     for name, func in functions.items():
         meta: PiecewiseAffineMeta | None = getattr(
@@ -149,13 +183,13 @@ def _collect_piecewise_affine_schedules(
             )
             raise NBEGMCaseError(msg)
         declaring_function[meta.output] = name
-        schedules.append(meta)
-    return tuple(schedules)
+        schedules[name] = meta
+    return frozendict(schedules)
 
 
 def _collect_boundaries(
-    functions: Mapping[FunctionName, UserFunction],
-) -> dict[FunctionName, CaseBoundary]:
+    functions: frozendict[FunctionName, UserFunction],
+) -> frozendict[FunctionName, CaseBoundary]:
     """Read every structured case boundary in the function pool."""
     boundaries: dict[FunctionName, CaseBoundary] = {}
     for name, func in functions.items():
@@ -166,31 +200,39 @@ def _collect_boundaries(
         )
         if isinstance(boundary, CaseBoundary):
             boundaries[name] = boundary
-    return boundaries
+    return frozendict(boundaries)
 
 
 def _collect_piece_sets(
     *,
-    functions: Mapping[FunctionName, UserFunction],
-    boundaries: Mapping[FunctionName, CaseBoundary],
-) -> tuple[PieceSet, ...]:
+    functions: frozendict[FunctionName, UserFunction],
+    boundaries: frozendict[FunctionName, CaseBoundary],
+) -> frozenset[PieceSet]:
     """Group pieces by (output, predicate) and require both sides exactly once."""
-    boundary_name_by_identity = {
-        id(boundary): name for name, boundary in boundaries.items()
-    }
+    boundary_names_by_identity: dict[int, set[FunctionName]] = {}
+    for name, boundary in boundaries.items():
+        boundary_names_by_identity.setdefault(id(boundary), set()).add(name)
     sides: dict[tuple[FunctionName, FunctionName], dict[str, FunctionName]] = {}
     for name, func in functions.items():
         meta: PieceMeta | None = getattr(func, "__lcm_piece__", None)
         if meta is None:
             continue
-        predicate_name = boundary_name_by_identity.get(id(meta.predicate))
-        if predicate_name is None:
+        predicate_names = boundary_names_by_identity.get(id(meta.predicate))
+        if predicate_names is None:
             msg = (
                 f"Piece {name!r} splits {meta.output!r} on a case boundary that "
                 "is not present in the regime's function mapping. Add that exact "
                 "`lcm.case_boundary(...)` object to `functions`."
             )
             raise NBEGMCaseError(msg)
+        if len(predicate_names) != 1:
+            msg = (
+                f"Piece {name!r} references a case boundary declared under multiple "
+                f"names {sorted(predicate_names)!r}. Give each referenced boundary "
+                "one name so its parameter namespace is unambiguous."
+            )
+            raise NBEGMCaseError(msg)
+        (predicate_name,) = predicate_names
         key = (meta.output, predicate_name)
         bucket = sides.setdefault(key, {})
         if meta.side in bucket:
@@ -202,7 +244,7 @@ def _collect_piece_sets(
             raise NBEGMCaseError(msg)
         bucket[meta.side] = name
 
-    piece_sets: list[PieceSet] = []
+    piece_sets: dict[FunctionName, PieceSet] = {}
     for (output, predicate_name), bucket in sides.items():
         missing = {"when", "otherwise"} - set(bucket)
         if missing:
@@ -213,12 +255,13 @@ def _collect_piece_sets(
                 f"{side}={predicate_name})`."
             )
             raise NBEGMCaseError(msg)
-        piece_sets.append(
-            PieceSet(
-                output=output,
-                predicate_name=predicate_name,
-                when_func=bucket["when"],
-                otherwise_func=bucket["otherwise"],
-            )
+        if output in piece_sets:
+            msg = f"Output {output!r} is split by more than one case boundary."
+            raise NBEGMCaseError(msg)
+        piece_sets[output] = PieceSet(
+            output=output,
+            predicate_name=predicate_name,
+            when_func=bucket["when"],
+            otherwise_func=bucket["otherwise"],
         )
-    return tuple(piece_sets)
+    return frozenset(piece_sets.values())

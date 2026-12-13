@@ -41,29 +41,36 @@ from lcm.typing import (
 )
 
 # Regime fields the IR understands. Every other field must hold its default.
-_DEFAULT_FIELDS = {
-    "taste_shocks": "EV1 taste shocks",
-    "koopmans_aggregator": "a custom Koopmans aggregator",
-    "certainty_equivalent": "a certainty equivalent",
-    "shocks": "current-period shocks (ShockGroup)",
-    "composition_action": "a composition action (exit, entry)",
-}
+_DEFAULT_FIELDS = frozendict(
+    {
+        "taste_shocks": "EV1 taste shocks",
+        "koopmans_aggregator": "a custom Koopmans aggregator",
+        "certainty_equivalent": "a certainty equivalent",
+        "shocks": "current-period shocks (ShockGroup)",
+        "composition_action": "a composition action (exit, entry)",
+    }
+)
 
 # Regime fields the IR reads. A field pylcm adds or renames is refused, not ignored.
-_LOWERED_FIELDS = {
-    "states",
-    "joint_transitions",
-    "state_transitions",
-    "actions",
-    "functions",
-    "constraints",
-    "output_only_functions",
-    "derived_categoricals",
-    "solver",
-    "description",
-    "members",
-    "pareto_objective",
-}
+_LOWERED_FIELDS = frozenset(
+    {
+        "state_order",
+        "action_order",
+        "constraint_order",
+        "states",
+        "joint_transitions",
+        "state_transitions",
+        "actions",
+        "functions",
+        "constraints",
+        "output_only_functions",
+        "derived_categoricals",
+        "solver",
+        "description",
+        "members",
+        "pareto_objective",
+    }
+)
 
 # Grids and processes lowered natively; anything else is refused.
 _NATIVE_GRIDS = (

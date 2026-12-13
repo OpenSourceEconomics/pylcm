@@ -3,7 +3,6 @@
 import functools
 import inspect
 from collections.abc import Iterator, Mapping, Sequence
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.model_graph import GraphEdges
@@ -13,6 +12,7 @@ from _lcm.regime_building.schedules import RegimeTransitionLaw
 from _lcm.regime_law import RegimeLaws
 from _lcm.shock_registry import _iter_declared_callables
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, format_age
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.functools import is_user_function
 from lcm.composition_actions import CompositionAction, Consent
 from lcm.consumption_savings_regime import _EGMFamilyRegime
@@ -37,6 +37,7 @@ from lcm.transition import (
     PeriodSpecializedGrid,
 )
 from lcm.typing import RegimeName, UserAge, UserFunction
+lazy from lcm.transition import ByPeriod
 
 # A declaration the walk visits: a regime slot value or a regime law, or a
 # mapping of them.
@@ -47,7 +48,7 @@ type _Declaration = (
     | ActionEntry
     | StateTransitionEntry
     | RegimeTransitionLaw
-    | Mapping[str, _Declaration]
+    | frozendict[str, _Declaration]
 )
 
 
@@ -67,11 +68,9 @@ def _declarations(value: _Declaration) -> Iterator[_Declaration]:
 
 
 def validate_time_declarations(
-    *, regimes: Mapping[str, Regime], laws: RegimeLaws, ages: TimeAxis
+    *, regimes: frozendict[str, Regime], laws: RegimeLaws, ages: TimeAxis
 ) -> None:
     """Keep period and age markers distinct, and temporal slots as parameters."""
-    from lcm.transition import ByPeriod  # noqa: PLC0415
-
     for name, regime in regimes.items():
         functions = {**regime.decomposed_functions, **regime.decomposed_constraints}
         wired = (
@@ -83,47 +82,46 @@ def validate_time_declarations(
         )
         # Broadcast states without a law can still be pruned; inspect declarations
         # without collecting a complete transition DAG at this early boundary.
-        for declaration in _declarations(
-            {
-                "functions": functions,
-                "states": regime.states,
-                "actions": regime.actions,
-                "transitions": regime.state_transitions,
-                "law": laws[name].transition,
-            }
+        for entry in (
+            *functions.values(),
+            *regime.states.values(),
+            *regime.actions.values(),
+            *regime.state_transitions.values(),
+            laws[name].transition,
         ):
-            if isinstance(
-                declaration, (AgeSpecializedFunction, AgeSpecializedGrid, ByAge)
-            ):
-                is_period = isinstance(
-                    declaration,
-                    (PeriodSpecializedFunction, PeriodSpecializedGrid, ByPeriod),
-                )
-                if is_period != (coordinate_kind(ages) == "period"):
-                    raise ModelInitializationError(
-                        f"Regime {name!r}: {type(declaration).__name__} has the "
-                        "wrong coordinate kind for a "
-                        f"{coordinate_kind(ages)} model."
+            for declaration in _declarations(entry):
+                if isinstance(
+                    declaration, (AgeSpecializedFunction, AgeSpecializedGrid, ByAge)
+                ):
+                    is_period = isinstance(
+                        declaration,
+                        (PeriodSpecializedFunction, PeriodSpecializedGrid, ByPeriod),
                     )
-            if is_user_function(declaration):
-                conflicts = temporal_parameter_names(declaration) & wired
-                if conflicts:
-                    raise ModelInitializationError(
-                        f"Regime {name!r}: temporal parameter(s) "
-                        f"{sorted(conflicts)} name a state or DAG node; "
-                        "only parameter arguments may be declared."
-                    )
+                    if is_period != (coordinate_kind(ages) == "period"):
+                        raise ModelInitializationError(
+                            f"Regime {name!r}: {type(declaration).__name__} has the "
+                            "wrong coordinate kind for a "
+                            f"{coordinate_kind(ages)} model."
+                        )
+                if is_user_function(declaration):
+                    conflicts = temporal_parameter_names(declaration) & wired
+                    if conflicts:
+                        raise ModelInitializationError(
+                            f"Regime {name!r}: temporal parameter(s) "
+                            f"{sorted(conflicts)} name a state or DAG node; "
+                            "only parameter arguments may be declared."
+                        )
 
 
 def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes' edges and composition actions
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     laws: RegimeLaws,
     edges: GraphEdges,
     time: ModelTime,
-    shocks: Mapping[ShockGroupName, ShockGroup],
+    shocks: frozendict[ShockGroupName, ShockGroup],
     koopmans_aggregator: UserFunction,
-) -> tuple[MappingProxyType[RegimeName, frozenset[int]], frozenset[RegimeName]]:
+) -> tuple[frozendict[RegimeName, frozenset[int]], frozenset[RegimeName]]:
     """Refuse declarations that break the order of the stages within a period.
 
     An edge lands at its target's next occurrence: in a later stage of the source's
@@ -157,7 +155,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
 
     """
     if not time.stages:
-        return MappingProxyType({}), frozenset()
+        return frozendict({}), frozenset()
     stage_of = time.stage_of
     names = [name for name, _ in time.stages]
     problems: list[str] = []
@@ -327,7 +325,9 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
         )
         nonlinear[name] = [
             func
-            for func in koopmans_aggregator_variants(declaration=effective)
+            for func in koopmans_aggregator_variants(
+                declaration=effective, members=regime.members
+            )
             if not isinstance(func, LinearAggregator)
         ]
         if set(by_age) - within_ages and not has_utility[name] and nonlinear[name]:
@@ -388,7 +388,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
     if problems:
         raise ModelInitializationError(
             "The model's stages are inconsistent: "
-            + "; ".join(dict.fromkeys(problems))
+            + "; ".join(unique_in_order(problems))
             + "."
         )
 
@@ -448,7 +448,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
         for name in regimes
         if not has_utility[name] and not laws[name].terminal and may_omit_utility(name)
     )
-    return MappingProxyType(linked), without_utility
+    return frozendict(linked), without_utility
 
 
 _OWN_ADDITIVE = (
@@ -458,7 +458,9 @@ _OWN_ADDITIVE = (
 )
 
 
-def _drawn(*, regime: Regime, shocks: Mapping[ShockGroupName, ShockGroup]) -> set[str]:
+def _drawn(
+    *, regime: Regime, shocks: frozendict[ShockGroupName, ShockGroup]
+) -> set[str]:
     """Return the shocks of the groups `regime` draws."""
     return {
         shock

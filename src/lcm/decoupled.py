@@ -5,8 +5,8 @@ user-facing `Regime`, the regime validators and the regime-building code can
 all import it without an import cycle.
 """
 
+import itertools
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Final, Literal
 
 from beartype import beartype
@@ -36,7 +36,7 @@ class Decoupled:
     caveats, and the beta-delta explanation notebook works it through.
     """
 
-    __slots__ = ("objective", "value")
+    __slots__ = ("_objective", "_value")
 
     @beartype(conf=REGIME_CONF)
     def __init__(
@@ -46,10 +46,20 @@ class Decoupled:
         value: UserFunction,
     ) -> None:
         _fail_if_an_objective_variant_is_not_an_aggregator(objective=objective)
-        self.objective: Final[UserFunction | Phased[UserFunction, UserFunction]] = (
+        self._objective: Final[UserFunction | Phased[UserFunction, UserFunction]] = (
             objective
         )
-        self.value: Final[UserFunction] = value
+        self._value: Final[UserFunction] = value
+
+    @property
+    def objective(self) -> UserFunction | Phased[UserFunction, UserFunction]:
+        """The declaration used to rank actions."""
+        return self._objective
+
+    @property
+    def value(self) -> UserFunction:
+        """The aggregator whose value is stored at the chosen action."""
+        return self._value
 
     def __repr__(self) -> str:
         return f"Decoupled(objective={self.objective!r}, value={self.value!r})"
@@ -78,9 +88,7 @@ type KoopmansDeclaration = (
 
 def resolve_koopmans_aggregator(
     *, declaration: KoopmansDeclaration, phase: Literal["solve", "simulate"]
-) -> tuple[
-    UserFunction | MappingProxyType[str, UserFunction] | None, UserFunction | None
-]:
+) -> tuple[UserFunction | frozendict[str, UserFunction] | None, UserFunction | None]:
     """Return the value aggregator and the objective aggregator one phase runs.
 
     The objective aggregator is `None` unless the slot declares a
@@ -103,7 +111,7 @@ def resolve_koopmans_aggregator(
     if declaration is None:
         return None, None
     if isinstance(declaration, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 member: _phase_variant(value=value, phase=phase)
                 for member, value in declaration.items()
@@ -115,6 +123,7 @@ def resolve_koopmans_aggregator(
 def koopmans_aggregator_variants(
     *,
     declaration: KoopmansDeclaration,
+    members: tuple[str, ...],
     phase: Literal["solve", "simulate"] | None = None,
 ) -> tuple[UserFunction, ...]:
     """Return every aggregator the slot runs, in one phase or in both.
@@ -125,6 +134,7 @@ def koopmans_aggregator_variants(
 
     Args:
         declaration: The regime's `koopmans_aggregator` slot.
+        members: The regime layout for a member-specific declaration.
         phase: Restrict to the variants this phase runs; `None` for both.
 
     Returns:
@@ -134,16 +144,20 @@ def koopmans_aggregator_variants(
     phases: tuple[Literal["solve", "simulate"], ...] = (
         ("solve", "simulate") if phase is None else (phase,)
     )
-    found: dict[int, UserFunction] = {}
+    found: list[UserFunction] = []
     for current in phases:
         value, objective = resolve_koopmans_aggregator(
             declaration=declaration, phase=current
         )
-        values = tuple(value.values()) if isinstance(value, Mapping) else (value,)
-        for func in (*values, objective):
-            if func is not None:
-                found.setdefault(id(func), func)
-    return tuple(found.values())
+        values = (
+            tuple(value[name] for name in members)
+            if isinstance(value, Mapping)
+            else (value,)
+        )
+        for func in itertools.chain(values, (objective,)):
+            if func is not None and all(func is not prior for prior in found):
+                found.append(func)
+    return tuple(found)
 
 
 def _phase_variant(

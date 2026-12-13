@@ -1,7 +1,6 @@
 """Discrete variables whose categories are combinations of characteristics."""
 
 from collections.abc import Callable, Iterable
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -71,9 +70,8 @@ def test_characteristics_use_bool_and_int32_dtypes(
     assert STATUS[name].dtype == dtype
 
 
-def test_characteristics_list_characteristics_in_row_order() -> None:
-    """The columns appear in the order the first row lists them."""
-    assert tuple(STATUS) == ("has_job", "on_di", "di_years")
+def test_characteristics_exposes_each_named_column() -> None:
+    assert set(STATUS) == {"has_job", "on_di", "di_years"}
 
 
 @pytest.mark.parametrize(("name", "value"), [("di_years", 5), ("has_job", False)])
@@ -105,8 +103,12 @@ def _columns_extra_category() -> None:
     )
 
 
-def _columns_in_wrong_order() -> None:
-    characteristics(category_class=_Two, by_category={"b": {"x": 1}, "a": {"x": 2}})
+def test_row_positions_follow_category_codes() -> None:
+    columns = characteristics(
+        category_class=_Two, by_category={"b": {"x": 1}, "a": {"x": 2}}
+    )
+    np.testing.assert_array_equal(columns["x"], [2, 1])
+    assert int(category_with(columns, x=1)) == int(_Two.b)
 
 
 def _columns_with_differing_characteristics() -> None:
@@ -164,7 +166,6 @@ def _columns_holding_the_missing_code() -> None:
     [
         (_columns_missing_category, r"exactly the categories.*lists \['a'\]"),
         (_columns_extra_category, r"lists \['a', 'b', 'c'\]"),
-        (_columns_in_wrong_order, r"declaration order, but lists \['b', 'a'\]"),
         (_columns_with_differing_characteristics, r"`b`.*\['y'\].*\['x'\]"),
         (_columns_without_characteristics, "at least one characteristic"),
         (_columns_with_a_float_in_a_later_row, r"`x`.*int.*float"),
@@ -447,10 +448,8 @@ def test_category_with_int64_neighbourhoods_of_every_characteristic(
             2**31: MISSING_CAT_CODE,
             2**32 - 1: MISSING_CAT_CODE,
         }
-        np.testing.assert_array_equal(
-            np.asarray(found)[[values.index(value) for value in literal]],
-            np.array(list(literal.values())),
-        )
+        for value, expected_code in literal.items():
+            assert np.asarray(found)[values.index(value)] == expected_code
 
 
 @pytest.mark.parametrize("mode", ["eager", "jit", "vmap", "jit_vmap"])
@@ -748,7 +747,7 @@ def test_published_characteristics_appear_as_additional_targets() -> None:
     np.testing.assert_array_equal(frame["status_di_years"], np.array([0, 0, 1, 2]))
 
 
-def _float_characteristics() -> MappingProxyType[str, np.ndarray]:
+def _float_characteristics() -> frozendict[str, np.ndarray]:
     return characteristics(
         category_class=_Two,
         by_category={

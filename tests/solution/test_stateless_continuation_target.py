@@ -93,7 +93,7 @@ def _solve_with_bequest(bequest: float) -> Mapping[int, Mapping[str, FloatND]]:
 
     gone = Regime(functions={"utility": _bequest})
     model = Model(
-        regimes={"alive": alive, "gone": gone},
+        regimes={"gone": gone, "alive": alive},
         edges={
             "alive": Transition(targets={"alive": 20, "gone": (20, 21)}, law=alive_law)
         },
@@ -185,7 +185,7 @@ def _solve_with_an_unreachable_stateless_regime(
     gone = Regime(functions={"utility": _ten})
     limbo = Regime(functions={"utility": _limbo_bequest})
     model = Model(
-        regimes={"alive": alive, "gone": gone, "limbo": limbo},
+        regimes={"limbo": limbo, "gone": gone, "alive": alive},
         edges={
             "alive": Transition(targets={"alive": 20, "gone": (20, 21)}, law=alive_law)
         },
@@ -254,7 +254,7 @@ def _solve_with_process_only_target(
         functions={"utility": _level_plus_shock},
     )
     model = Model(
-        regimes={"alive": alive, "gone": retired},
+        regimes={"gone": retired, "alive": alive},
         edges={
             "alive": Transition(targets={"alive": 20, "gone": (20, 21)}, law=alive_law)
         },

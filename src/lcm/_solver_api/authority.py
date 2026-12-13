@@ -4,11 +4,11 @@ canonicalization, and lazy canonical entries."""
 import dataclasses
 import functools
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from threading import RLock
-from types import GetSetDescriptorType, MappingProxyType, MemberDescriptorType
+from types import GetSetDescriptorType, MemberDescriptorType
 from typing import (
     Literal,
     Protocol,
@@ -137,14 +137,12 @@ class _ArtifactAuthorityPickleState:
     descriptor: ArtifactDescriptor
     payload_runtime_type: ArtifactRuntimeType
     template_snapshot: _CanonicalArtifactTemplate | None
-    # The mappings are the canonical authority's read-only proxies, typed like the
-    # `ArtifactAuthority` fields, whose constructor also accepts plain dicts.
-    container_runtime_types: Mapping[TreePath, ArtifactRuntimeType]
-    leaves: Mapping[TreePath, LeafAuthority]
+    container_runtime_types: frozendict[TreePath, ArtifactRuntimeType]
+    leaves: frozendict[TreePath, LeafAuthority]
     axes: tuple[AxisAuthority, ...]
     state_roles: tuple[str, ...]
     action_roles: tuple[str, ...]
-    categorical_domains: Mapping[str, CategoryDomain]
+    categorical_domains: frozendict[str, CategoryDomain]
     consumer_route: ReplayRouteIdentity | None
     applicable: bool
     required: bool
@@ -233,13 +231,6 @@ class ArtifactAuthority:
         if any(type(axis) is not AxisAuthority for axis in axes):
             raise TypeError("ArtifactAuthority axes must be exact AxisAuthorities.")
         if not _same_exact_artifact_contract(
-            actual=self.descriptor.leaf_descriptors,
-            expected=tuple(leaf.descriptor for leaf in leaves.values()),
-        ):
-            raise ValueError(
-                "Artifact descriptive leaves differ from model leaf authority."
-            )
-        if not _same_exact_artifact_contract(
             actual=self.descriptor.named_axes,
             expected=tuple(axis.descriptor for axis in axes),
         ):
@@ -289,7 +280,7 @@ class ArtifactAuthority:
             raise ValueError(
                 "Artifact descriptive requiredness differs from authority."
             )
-        _validate_axes_and_leaves(axes=axes, leaves=tuple(leaves.values()))
+        _validate_axes_and_leaves(axes=axes, leaves=leaves.values())
 
         template = self.template
         template_snapshot: _CanonicalArtifactTemplate | None = None
@@ -316,14 +307,19 @@ class ArtifactAuthority:
                 containers=containers,
                 leaves=leaves,
             )
-        object.__setattr__(
-            self, "container_runtime_types", MappingProxyType(containers)
+        _fail_if_leaf_descriptors_differ(
+            descriptor=self.descriptor,
+            leaves=leaves,
+            leaf_paths=()
+            if template_snapshot is None
+            else template_snapshot.leaf_paths,
         )
-        object.__setattr__(self, "leaves", MappingProxyType(leaves))
+        object.__setattr__(self, "container_runtime_types", frozendict(containers))
+        object.__setattr__(self, "leaves", frozendict(leaves))
         object.__setattr__(self, "axes", axes)
         object.__setattr__(self, "state_roles", state_roles)
         object.__setattr__(self, "action_roles", action_roles)
-        object.__setattr__(self, "categorical_domains", MappingProxyType(categories))
+        object.__setattr__(self, "categorical_domains", frozendict(categories))
         object.__setattr__(self, "template", template)
         _bind_artifact_authority_template(
             authority=self,
@@ -365,12 +361,17 @@ class _ArtifactAuthorityTemplateBinding:
     authority_ref: weakref.ReferenceType[ArtifactAuthority]
     template: ArtifactPayload | None
     payload_runtime_type: ArtifactRuntimeType
-    # The bound authority's own read-only proxies, compared by identity, so typed
-    # like its fields, whose constructor also accepts plain dicts.
-    container_runtime_types: Mapping[TreePath, ArtifactRuntimeType]
-    leaves: Mapping[TreePath, LeafAuthority]
+    container_runtime_types: frozendict[TreePath, ArtifactRuntimeType]
+    leaves: frozendict[TreePath, LeafAuthority]
     snapshot: _CanonicalArtifactTemplate | None
     public_template_leaves: tuple[jax.Array, ...]
+
+
+def _sealed_mapping[K, V](value: Mapping[K, V]) -> frozendict[K, V]:
+    """Retain the exact binding frozen by the authority constructor."""
+    if not isinstance(value, frozendict):
+        raise TypeError("Sealed authority mappings must be frozen.")
+    return value
 
 
 _ARTIFACT_AUTHORITY_TEMPLATE_LOCK = RLock()
@@ -450,8 +451,8 @@ def _bind_artifact_authority_template(
         authority_ref=authority_ref,
         template=authority.template,
         payload_runtime_type=authority.payload_runtime_type,
-        container_runtime_types=authority.container_runtime_types,
-        leaves=authority.leaves,
+        container_runtime_types=_sealed_mapping(authority.container_runtime_types),
+        leaves=_sealed_mapping(authority.leaves),
         snapshot=snapshot,
         public_template_leaves=public_template_leaves,
     )
@@ -527,9 +528,13 @@ def _artifact_authority_template_snapshot(
         plan=plan,
         leaves=public_template_leaves,
     )
-    if len(public_template_leaves) != len(leaves):
+    if len(public_template_leaves) != len(leaves) or not _same_paths(
+        paths=snapshot.leaf_paths, leaves=leaves
+    ):
         raise TypeError("Artifact authority public leaf binding is inconsistent.")
-    for path, public_leaf in zip(leaves, public_template_leaves, strict=True):
+    for path, public_leaf in zip(
+        snapshot.leaf_paths, public_template_leaves, strict=True
+    ):
         declaration = leaves[path]
         if (
             public_leaf.is_deleted()
@@ -653,7 +658,7 @@ def _collect_container_types(  # noqa: C901
 
 def _container_types_from_tree(
     *, tree: jax.tree_util.PyTreeDef, leaf_paths: tuple[TreePath, ...]
-) -> MappingProxyType[TreePath, ArtifactRuntimeType]:
+) -> frozendict[TreePath, ArtifactRuntimeType]:
     """Derive exact container classes from a PyTreeDef and its ordered leaf paths."""
     containers: dict[TreePath, ArtifactRuntimeType] = {}
 
@@ -662,7 +667,7 @@ def _container_types_from_tree(
     )
     if consumed != len(leaf_paths):
         raise TypeError("Artifact PyTree paths do not cover its leaves exactly.")
-    return MappingProxyType(containers)
+    return frozendict(containers)
 
 
 def _same_container_runtime_types(
@@ -704,7 +709,7 @@ def _check_approved_artifact_containers(
 
 
 def _validate_axes_and_leaves(
-    *, axes: tuple[AxisAuthority, ...], leaves: tuple[LeafAuthority, ...]
+    *, axes: tuple[AxisAuthority, ...], leaves: Iterable[LeafAuthority]
 ) -> None:
     """Bind every leaf dimension to one exact named authoritative axis."""
     axes_by_name = {axis.name: axis for axis in axes}
@@ -863,7 +868,7 @@ def _frozen_dataclass_layout(  # noqa: C901, PLR0911, PLR0912
         tuple[str, ...],
         tuple[bool, ...],
         GetSetDescriptorType | None,
-        MappingProxyType[str, MemberDescriptorType],
+        frozendict[str, MemberDescriptorType],
     ]
     | None
 ):
@@ -947,7 +952,7 @@ def _frozen_dataclass_layout(  # noqa: C901, PLR0911, PLR0912
         tuple(field_names),
         tuple(stored_in_dict),
         dict_descriptor,
-        MappingProxyType(slot_descriptors),
+        frozendict(slot_descriptors),
     )
 
 
@@ -1679,7 +1684,7 @@ def _validate_cached_artifact_template(  # noqa: C901, PLR0912
 
     owned_tree = _snapshot_pytree_def(snapshot.tree)
     paths = tuple(snapshot.leaf_paths)
-    if paths != tuple(leaves):
+    if not _same_paths(paths=paths, leaves=leaves):
         raise TypeError("Artifact cached TreePaths differ from leaf authority.")
     if owned_tree.num_leaves != len(snapshot.leaves):
         raise TypeError("Artifact cached tree and leaf counts differ.")
@@ -1784,7 +1789,7 @@ def _canonicalize_declared_template_snapshot(
     except Exception as error:
         raise TypeError("Artifact template flatten callback failed.") from error
     paths = tuple(_normalize_jax_tree_path(path) for path, _leaf in with_paths)
-    if paths != tuple(leaves):
+    if not _same_paths(paths=paths, leaves=leaves):
         raise ValueError("Artifact template TreePaths differ from leaf authority.")
     actual_containers = _container_types_from_tree(tree=tree, leaf_paths=paths)
     if not _same_container_runtime_types(actual=actual_containers, expected=containers):
@@ -1852,7 +1857,7 @@ def _snapshot_artifact_template_once(
     template: ArtifactPayload,
     payload_runtime_type: ArtifactRuntimeType,
     array_copier: _ArrayCopier | None = None,
-) -> tuple[_CanonicalArtifactTemplate, MappingProxyType[TreePath, ArtifactRuntimeType]]:
+) -> tuple[_CanonicalArtifactTemplate, frozendict[TreePath, ArtifactRuntimeType]]:
     """Observe an engine template once and derive its owned numerical layout."""
     if not _payload_has_runtime_type(
         payload=template,
@@ -1924,6 +1929,35 @@ def _snapshot_artifact_template_once(
     )
 
 
+def _same_paths(
+    *, paths: tuple[TreePath, ...], leaves: Mapping[TreePath, LeafAuthority]
+) -> bool:
+    """Whether the flattened TreePaths are exactly the paths `leaves` is keyed by."""
+    return len(paths) == len(leaves) and leaves.keys() == set(paths)
+
+
+def _fail_if_leaf_descriptors_differ(
+    *,
+    descriptor: ArtifactDescriptor,
+    leaves: Mapping[TreePath, LeafAuthority],
+    leaf_paths: tuple[TreePath, ...],
+) -> None:
+    """Require the descriptor to list each leaf at its flatten position.
+
+    Positions come from `leaf_paths`, the template's flatten order; `leaves` is
+    read by path only.
+    """
+    if not _same_paths(paths=leaf_paths, leaves=leaves) or not (
+        _same_exact_artifact_contract(
+            actual=descriptor.leaf_descriptors,
+            expected=tuple(leaves[path].descriptor for path in leaf_paths),
+        )
+    ):
+        raise ValueError(
+            "Artifact descriptive leaves differ from model leaf authority."
+        )
+
+
 def _validate_artifact_authority_declarations(  # noqa: C901, PLR0912
     *,
     descriptor: ArtifactDescriptor,
@@ -1962,13 +1996,6 @@ def _validate_artifact_authority_declarations(  # noqa: C901, PLR0912
     if any(type(axis) is not AxisAuthority for axis in axes):
         raise TypeError("ArtifactAuthority axes must be exact AxisAuthorities.")
     if not _same_exact_artifact_contract(
-        actual=descriptor.leaf_descriptors,
-        expected=tuple(leaf.descriptor for leaf in leaves.values()),
-    ):
-        raise ValueError(
-            "Artifact descriptive leaves differ from model leaf authority."
-        )
-    if not _same_exact_artifact_contract(
         actual=descriptor.named_axes,
         expected=tuple(axis.descriptor for axis in axes),
     ):
@@ -2003,7 +2030,7 @@ def _validate_artifact_authority_declarations(  # noqa: C901, PLR0912
         raise TypeError("Artifact applicability and requiredness must be exact bools.")
     if descriptor.required is not required:
         raise ValueError("Artifact descriptive requiredness differs from authority.")
-    _validate_axes_and_leaves(axes=axes, leaves=tuple(leaves.values()))
+    _validate_axes_and_leaves(axes=axes, leaves=leaves.values())
 
 
 def _artifact_authority_from_template_snapshot(
@@ -2011,14 +2038,12 @@ def _artifact_authority_from_template_snapshot(
     descriptor: ArtifactDescriptor,
     payload_runtime_type: ArtifactRuntimeType,
     template_snapshot: _CanonicalArtifactTemplate | None,
-    container_runtime_types: Mapping[TreePath, ArtifactRuntimeType] = MappingProxyType(
-        {}
-    ),
-    leaves: Mapping[TreePath, LeafAuthority] = MappingProxyType({}),
+    container_runtime_types: Mapping[TreePath, ArtifactRuntimeType] = frozendict({}),
+    leaves: Mapping[TreePath, LeafAuthority] = frozendict({}),
     axes: tuple[AxisAuthority, ...] = (),
     state_roles: tuple[str, ...] = (),
     action_roles: tuple[str, ...] = (),
-    categorical_domains: Mapping[str, CategoryDomain] = MappingProxyType({}),
+    categorical_domains: Mapping[str, CategoryDomain] = frozendict({}),
     consumer_route: ReplayRouteIdentity | None = None,
     applicable: bool = True,
     required: bool = False,
@@ -2074,6 +2099,11 @@ def _artifact_authority_from_template_snapshot(
             leaves=copied_leaves,
             array_copier=array_copier,
         )
+    _fail_if_leaf_descriptors_differ(
+        descriptor=descriptor,
+        leaves=copied_leaves,
+        leaf_paths=() if canonical_snapshot is None else canonical_snapshot.leaf_paths,
+    )
 
     authority = object.__new__(ArtifactAuthority)
     object.__setattr__(authority, "descriptor", descriptor)
@@ -2082,16 +2112,16 @@ def _artifact_authority_from_template_snapshot(
     object.__setattr__(
         authority,
         "container_runtime_types",
-        MappingProxyType(containers),
+        frozendict(containers),
     )
-    object.__setattr__(authority, "leaves", MappingProxyType(copied_leaves))
+    object.__setattr__(authority, "leaves", frozendict(copied_leaves))
     object.__setattr__(authority, "axes", copied_axes)
     object.__setattr__(authority, "state_roles", copied_state_roles)
     object.__setattr__(authority, "action_roles", copied_action_roles)
     object.__setattr__(
         authority,
         "categorical_domains",
-        MappingProxyType(categories),
+        frozendict(categories),
     )
     object.__setattr__(authority, "consumer_route", consumer_route)
     object.__setattr__(authority, "applicable", applicable)
@@ -2158,12 +2188,12 @@ def _artifact_authority_pickle_state(
         descriptor=canonical.descriptor,
         payload_runtime_type=canonical.payload_runtime_type,
         template_snapshot=_artifact_authority_template_snapshot(canonical),
-        container_runtime_types=canonical.container_runtime_types,
-        leaves=canonical.leaves,
+        container_runtime_types=_sealed_mapping(canonical.container_runtime_types),
+        leaves=_sealed_mapping(canonical.leaves),
         axes=canonical.axes,
         state_roles=canonical.state_roles,
         action_roles=canonical.action_roles,
-        categorical_domains=canonical.categorical_domains,
+        categorical_domains=_sealed_mapping(canonical.categorical_domains),
         consumer_route=canonical.consumer_route,
         applicable=canonical.applicable,
         required=canonical.required,

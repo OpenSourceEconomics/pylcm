@@ -98,16 +98,16 @@ def _inputs(
     )
     model = Model(
         regimes={
+            "done": Regime(
+                states={"wealth": LinSpacedGrid(start=1, stop=2, n_points=2)},
+                functions={"utility": _terminal_utility},
+            ),
             "alive": Regime(
                 states={"wealth": LinSpacedGrid(start=1, stop=2, n_points=2)},
                 state_transitions={"wealth": lcm.fixed_transition("wealth")},
                 actions={"saving": LinSpacedGrid(start=0, stop=1, n_points=n_actions)},
                 functions={"utility": _utility},
                 constraints=constraints,
-            ),
-            "done": Regime(
-                states={"wealth": LinSpacedGrid(start=1, stop=2, n_points=2)},
-                functions={"utility": _terminal_utility},
             ),
         },
         regime_id_class=_RegimeId,
@@ -401,4 +401,4 @@ def test_preflight_accepts_a_cohort_shorter_than_the_agent_mesh() -> None:
     result = model.simulate(
         params=params, initial_conditions=initial, log_level="debug"
     )
-    np.testing.assert_allclose(result.raw_results["alive"][0].V_arr, [2.0])
+    np.testing.assert_allclose(result.raw_results["alive"][0].V_arr[..., 0], [2.0])

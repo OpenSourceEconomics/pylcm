@@ -8,10 +8,9 @@ import os
 import threading
 import uuid
 import weakref
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping
 from difflib import SequenceMatcher
 from pathlib import Path
-from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     NotRequired,
@@ -28,6 +27,7 @@ import pandas as pd
 from beartype import beartype
 from beartype.roar import BeartypeCallHintViolation
 from dags.tree import qname_from_tree_path
+lazy from networkx import DiGraph
 
 from _lcm.beartype_conf import MODEL_CONF, PARAMS_CONF, SIMULATION_INPUT_CONF
 from _lcm.current_iid_node_adapter import NodeAxisAdapter, adapt_declaration
@@ -85,10 +85,6 @@ from _lcm.params.processing import (
 )
 from _lcm.params.regime_template import EdgeVocabulary, create_edge_vocabulary
 from _lcm.params.sequence_leaf import UserSequenceLeaf
-from _lcm.persistence.snapshots import (
-    _save_simulate_snapshot,
-    _save_solve_snapshot,
-)
 from _lcm.persistence.solution import (
     BlockedSolutionArchive,
     StreamedSolutionArchive,
@@ -112,16 +108,12 @@ from _lcm.regime_building.action_partitioning import (
     fail_if_action_partition_route_is_unsupported,
 )
 from _lcm.regime_building.broadcast import (
+    ModelSlotOrder,
     ModelSlots,
     merge_model_slots,
     prune_broadcast_variables,
     split_post_decision_states,
     validate_model_slots,
-)
-from _lcm.regime_building.composite_states import (
-    CompositeLowering,
-    lower_composite_initial_conditions,
-    lower_composite_states,
 )
 from _lcm.regime_building.finalize import (
     FinalizedUserRegime,
@@ -171,13 +163,14 @@ from _lcm.simulation.chunk_admission import prepare_simulation_chunks
 from _lcm.simulation.compile import bind_simulation_runtime
 from _lcm.simulation.current_iid_entry import SeededEntryFrames, SuppliedEntryFrames
 from _lcm.simulation.current_iid_overrides import (
-    ShockPathsInput,
-    SimulationInitialConditionsInput,
     resolve_current_iid_overrides,
     split_current_iid_inputs,
 )
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
-from _lcm.simulation.entry_inputs import capture_simulation_entry_inputs
+from _lcm.simulation.entry_inputs import (
+    EntryCallerInputs,
+    capture_simulation_entry_inputs,
+)
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.initial_conditions import (
     canonicalize_initial_conditions,
@@ -315,6 +308,7 @@ from _lcm.solution.solve_phase_records import CallId, new_call_id, solve_phase
 from _lcm.solution.structural_blueprints import StructuralBlueprintCache
 from _lcm.time import (
     ModelTime,
+    Stages,
     describe_step,
     period_of_step,
     stage_of_step,
@@ -346,7 +340,10 @@ from _lcm.user_regime_validation import (
     validate_regimes,
 )
 from _lcm.utils.containers import (
+    by_position,
     ensure_containers_are_immutable,
+    key_by_names,
+    unique_in_order,
 )
 from _lcm.utils.error_messages import format_messages
 from _lcm.utils.logging import (
@@ -411,6 +408,8 @@ from lcm.shocks import (
     ShockGroup,
     ShockGroupName,
     ShockName,
+    ShockPathsInput,
+    SimulationInitialConditionsInput,
 )
 from lcm.solver_api import (
     EGM_CONTINUATION,
@@ -465,6 +464,8 @@ from lcm.typing import (
     IntND,
     ParameterName,
     Phase,
+    PolicyActionGrids,
+    PolicyStates,
     PRNGKey,
     ReferenceName,
     StageName,
@@ -479,12 +480,22 @@ from lcm.typing import (
     ValueND,
     _UserFacingTemplateNode,
 )
+lazy from _lcm.current_iid import CORRELATION_SUPPORT_ARGUMENT, resolve_group_params
+lazy from _lcm.persistence.snapshots import (
+    _save_simulate_snapshot,
+    _save_solve_snapshot,
+)
+lazy from _lcm.regime_building.composite_states import (
+    CompositeLowering,
+    lower_composite_initial_conditions,
+    lower_composite_states,
+)
+lazy from lcm.graphs import digraph
 
 _PARAM_NAME_SIMILARITY_THRESHOLD = 0.8
 
-if TYPE_CHECKING:
-    from networkx import DiGraph
 
+if TYPE_CHECKING:
     type _TemporalGraphBoundary = DiGraph
     type _SolutionResultBoundary = SolutionResult
     type _ArtifactStoreBoundary = ArtifactStore
@@ -507,20 +518,12 @@ def _same_exactly_typed(
     )
 
 
-# The caller inputs a budgeted public call owns: a simulation's initial
-# conditions, or a policy lookup's states and action grids.
-type _EntryInputs = (
-    SimulationInitialConditionsInput
-    | pd.DataFrame
-    | tuple[Mapping[StateName, jax.Array], Mapping[ActionName, jax.Array] | None]
-)
-
 # The caller's array owners a solve keeps charged while it runs, in groups; a group
 # resolved from a consumed solution holds per-period trees.
 type _RetainedInputArrays = tuple[tuple[PytreeByPeriod, ...], ...]
 
-type _PeriodToRegimeToReplayReader = MappingProxyType[
-    int, MappingProxyType[RegimeName, PreparedReplayReader]
+type _PeriodToRegimeToReplayReader = frozendict[
+    int, frozendict[RegimeName, PreparedReplayReader]
 ]
 
 # Engine replay inputs resolved from one consumed solution.
@@ -558,40 +561,38 @@ class _PickledModel(TypedDict):
     _time: NotRequired[ModelTime]
     fixed_params: UserParams
     _edges: ModelEdges
-    _declared_transitions: MappingProxyType[RegimeName, tuple[Transition, ...]]
+    _declared_transitions: frozendict[RegimeName, tuple[Transition, ...]]
     # An archive may hold the splits as a dict; restoration freezes them.
     _fixed_component_splits: Mapping[StateName, FixedComponentSplit]
     _composite_states: NotRequired[Mapping[StateName, CompositeLowering]]
     _solution_model_instance_id: NotRequired[str]
-    _declared_edge_vocabulary: MappingProxyType[RegimeName, EdgeVocabulary]
-    _cells_without_edges: MappingProxyType[tuple[RegimeName, int], DroppedCells]
+    _declared_edge_vocabulary: frozendict[RegimeName, EdgeVocabulary]
+    _cells_without_edges: frozendict[tuple[RegimeName, int], DroppedCells]
     _post_decision_state_names: NotRequired[frozenset[str]]
     _shock_timing: NotRequired[Mapping[RegimeName, ShockTiming]]
     _post_decision_shocks: NotRequired[
-        Mapping[RegimeName, Mapping[StateName, _IIDProcess]]
+        frozendict[RegimeName, frozendict[StateName, _IIDProcess]]
     ]
     _process_code_reads: NotRequired[
-        Mapping[RegimeName, Mapping[StateName, _ContinuousStochasticProcess]]
+        frozendict[RegimeName, frozendict[StateName, _ContinuousStochasticProcess]]
     ]
-    pruned_variables: MappingProxyType[RegimeName, frozenset[str]]
-    _user_regimes: MappingProxyType[RegimeName, FinalizedUserRegime]
+    pruned_variables: frozendict[RegimeName, frozenset[str]]
+    _user_regimes: frozendict[RegimeName, FinalizedUserRegime]
     regime_names_to_ids: RegimeNamesToIds
     _execution: ResolvedExecution
     reachability: ModelReachability
     _graph: ModelGraph
-    _query_periods_by_phase: MappingProxyType[
-        str, MappingProxyType[RegimeName, tuple[int, ...]]
-    ]
+    _query_periods_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]]
     _shock_registry: NotRequired[ShockRegistry]
     _node_axis_adapter: NotRequired[NodeAxisAdapter]
     _params_template: ParamsTemplate
     _param_name_candidates: NotRequired[
-        MappingProxyType[RegimeName, MappingProxyType[ReferenceName, str]]
+        frozendict[RegimeName, frozendict[ReferenceName, str]]
     ]
-    _regimes: NotRequired[MappingProxyType[RegimeName, Regime]]
-    member_names_to_ids: MappingProxyType[str, int]
+    _regimes: NotRequired[frozendict[RegimeName, Regime]]
+    member_names_to_ids: frozendict[str, int]
     enable_jit: bool
-    simulation_output_dtypes: MappingProxyType[str, pd.CategoricalDtype]
+    simulation_output_dtypes: frozendict[str, pd.CategoricalDtype]
     _model_structure_fingerprint: NotRequired[str]
 
 
@@ -695,7 +696,7 @@ def _materialize_artifact_projection(
     required_only: bool = False,
     array_copier: _ArrayCopier | None = None,
     array_writer: SimulationEntryAllocations | None = None,
-) -> MappingProxyType[int, MappingProxyType[RegimeName, ArtifactPayload]]:
+) -> frozendict[int, frozendict[RegimeName, ArtifactPayload]]:
     """Materialize one consumed replay projection into an immutable snapshot."""
     projected: dict[int, dict[RegimeName, ArtifactPayload]] = {}
     for ref in store:
@@ -739,9 +740,9 @@ def _materialize_artifact_projection(
                 f"Artifact {ref!r} mismatched_payload: cannot be canonicalized: {error}"
             ) from error
         projected.setdefault(ref.step, {})[ref.regime] = canonical
-    return MappingProxyType(
+    return frozendict(
         {
-            period: MappingProxyType(regime_to_payload)
+            period: frozendict(regime_to_payload)
             for period, regime_to_payload in sorted(projected.items())
         }
     )
@@ -754,8 +755,17 @@ def _constructor_container_children(value: object) -> tuple[object, ...]:  # noq
     if isinstance(value, UserMappingLeaf | UserSequenceLeaf):
         return (value.data,)
     if isinstance(value, Mapping):
-        return tuple(item for pair in value.items() for item in pair)
-    if isinstance(value, tuple | list | set | frozenset):
+        # Compare bindings by key identity while retaining both original objects.
+        return tuple(
+            item
+            for pair in by_position(
+                items=value.items(), position=lambda pair: id(pair[0])
+            )
+            for item in pair
+        )
+    if isinstance(value, set | frozenset):
+        return tuple(sorted(value, key=id))
+    if isinstance(value, tuple | list):
         return tuple(value)
     return ()
 
@@ -825,20 +835,20 @@ class _ModelConstructorInputs:
     description: str = ""
     ages: AgeGrid | None = None
     n_periods: int | None = None
-    stages: Mapping[StageName, Sequence[RegimeName]] | None = None
+    stages: Stages | None = None
     regimes: Mapping[RegimeName, UserRegime]
     regime_id_class: type[DataclassInstance]
-    shocks: Mapping[ShockGroupName, ShockGroup] = MappingProxyType({})
+    shocks: Mapping[ShockGroupName, ShockGroup] = frozendict({})
     enable_jit: bool = True
     durable_identity: bool = True
-    fixed_params: UserParams = MappingProxyType({})
-    derived_categoricals: Mapping[FunctionName, DiscreteGrid] = MappingProxyType({})
-    functions: Mapping[FunctionName, FunctionEntry] = MappingProxyType({})
-    constraints: Mapping[FunctionName, ConstraintEntry] = MappingProxyType({})
+    fixed_params: UserParams = frozendict({})
+    derived_categoricals: Mapping[FunctionName, DiscreteGrid] = frozendict({})
+    functions: Mapping[FunctionName, FunctionEntry] = frozendict({})
+    constraints: Mapping[FunctionName, ConstraintEntry] = frozendict({})
     output_only_functions: tuple[FunctionName, ...] = ()
-    states: Mapping[StateName, StateEntry] = MappingProxyType({})
-    state_transitions: Mapping[StateName, StateTransitionEntry] = MappingProxyType({})
-    actions: Mapping[ActionName, ActionEntry] = MappingProxyType({})
+    states: Mapping[StateName, StateEntry] = frozendict({})
+    state_transitions: Mapping[StateName, StateTransitionEntry] = frozendict({})
+    actions: Mapping[ActionName, ActionEntry] = frozendict({})
     koopmans_aggregator: UserFunction = LinearAggregator()
     certainty_equivalent: CertaintyEquivalent = LinearExpectation()
     execution_config: ExecutionConfig = dataclasses.field(
@@ -846,8 +856,9 @@ class _ModelConstructorInputs:
     )
     initial_nodes: UserInitialNodes
     edges: DeclaredModelEdges
-    composite_states: Mapping[StateName, CompositeState] = MappingProxyType({})
+    composite_states: Mapping[StateName, CompositeState] = frozendict({})
 
+    _slot_order: ModelSlotOrder = dataclasses.field(init=False)
     _container_bindings: tuple[
         _ConstructorContainerBinding
         | _ConstructorNumericBinding
@@ -860,6 +871,15 @@ class _ModelConstructorInputs:
 
     def __post_init__(self) -> None:
         """Retain and seal declaration bindings without copying numerical operands."""
+        object.__setattr__(
+            self,
+            "_slot_order",
+            ModelSlotOrder(
+                states=tuple(self.states),  # noqa: MOR002 - public declaration boundary
+                actions=tuple(self.actions),  # noqa: MOR002 - public declaration boundary
+                constraints=tuple(self.constraints),  # noqa: MOR002 - public declaration boundary
+            ),
+        )
         for name in (
             "regimes",
             "shocks",
@@ -877,7 +897,9 @@ class _ModelConstructorInputs:
             )
         object.__setattr__(self, "edges", snapshot_transition_containers(self.edges))
         inputs = tuple(
-            getattr(self, item.name) for item in dataclasses.fields(self) if item.init
+            getattr(self, item.name)
+            for item in dataclasses.fields(self)
+            if item.init or item.name == "_slot_order"
         )
         object.__setattr__(self, "_input_bindings", inputs)
         object.__setattr__(
@@ -887,7 +909,9 @@ class _ModelConstructorInputs:
     def check_retained(self) -> None:
         """Check raw retained bindings and contents before any declaration effects."""
         current_inputs = tuple(
-            getattr(self, item.name) for item in dataclasses.fields(self) if item.init
+            getattr(self, item.name)
+            for item in dataclasses.fields(self)
+            if item.init or item.name == "_slot_order"
         )
         if any(
             left is not right
@@ -921,6 +945,7 @@ class _ModelConstructorInputs:
         """Check retained inputs before the common declaration factory reads them."""
         self.check_retained()
         return model._prepare_declarations(  # noqa: SLF001 - canonical generation owns this private lifecycle handoff
+            model_order=self._slot_order,
             description=self.description,
             ages=self.ages,
             n_periods=self.n_periods,
@@ -982,8 +1007,8 @@ class _SolutionPreparation:
 # A block-major solve publishes no value array through the engine outputs: its
 # values are retained on the host, and no other artifact is published.
 _VALUES_RETAINED_ON_THE_HOST = BackwardInductionResult(
-    value_functions=MappingProxyType({}),
-    simulation_policies=MappingProxyType({}),
+    value_functions=frozendict({}),
+    simulation_policies=frozendict({}),
 )
 
 
@@ -1005,7 +1030,7 @@ class Model:
     regime_names_to_ids: RegimeNamesToIds
     """Immutable mapping from each declared regime's name to its integer code."""
 
-    member_names_to_ids: MappingProxyType[str, int]
+    member_names_to_ids: frozendict[str, int]
     """Immutable mapping from member names to integer role codes.
 
     One vocabulary for the whole model, covering every collective regime's
@@ -1013,6 +1038,12 @@ class Model:
     a model with no collective regime. This is the vocabulary
     `initial_conditions["own_member"]` is written in, and the one the
     published `own_member` column is labelled from."""
+
+    @property
+    def _regime_names_by_id(self) -> tuple[RegimeName, ...]:
+        """The regime names in the order of their ids, not of `regimes`."""
+        ids = self.regime_names_to_ids
+        return tuple(by_position(items=ids, position=ids.__getitem__))
 
     @property
     def n_periods(self) -> int:
@@ -1047,7 +1078,7 @@ class Model:
         return stage_of_step(ages=self._time, step=step)
 
     @property
-    def user_regimes(self) -> MappingProxyType[RegimeName, FinalizedUserRegime]:
+    def user_regimes(self) -> frozendict[RegimeName, FinalizedUserRegime]:
         """Return the finalized regimes, in user vocabulary.
 
         Plain `lcm.regime.Regime` instances, complete (Koopmans aggregator
@@ -1059,7 +1090,7 @@ class Model:
             return self._user_regimes
         return self._node_axis_adapter.present_regimes(regimes=self._user_regimes)
 
-    _user_regimes: MappingProxyType[RegimeName, FinalizedUserRegime]
+    _user_regimes: frozendict[RegimeName, FinalizedUserRegime]
     """The finalized regimes as the model runs them, node states of adapted
     shock groups included."""
 
@@ -1070,7 +1101,7 @@ class Model:
             return frozenset()
         return frozenset(self._node_axis_adapter.processes)
 
-    pruned_variables: MappingProxyType[RegimeName, frozenset[str]]
+    pruned_variables: frozendict[RegimeName, frozenset[str]]
     """Per regime, the broadcast states and actions pruned because no root
     computation of either phase reads them (directly or through a law of
     motion toward a reachable target that keeps them)."""
@@ -1082,7 +1113,7 @@ class Model:
     """Immutable admissible starts, keyed by the model's exact time coordinate."""
 
     @property
-    def shocks(self) -> Mapping[ShockGroupName, ShockGroup]:
+    def shocks(self) -> frozendict[ShockGroupName, ShockGroup]:
         """Return immutable model-level IID shock-group declarations."""
         if self._node_axis_adapter is not None:
             return self._node_axis_adapter.declared_groups
@@ -1092,7 +1123,7 @@ class Model:
     def _current_shock_names(self) -> frozenset[ShockName]:
         """Name the shocks realised before a choice; post-decision draws are not."""
         return frozenset(self._shock_registry.innovations).difference(
-            *self._post_decision_shocks.values()
+            name for names in self._post_decision_shocks.values() for name in names
         )
 
     _shock_registry: ShockRegistry
@@ -1106,7 +1137,7 @@ class Model:
         """Return the immutable declared and effective model graph."""
         return self._graph
 
-    _regimes: MappingProxyType[RegimeName, Regime]
+    _regimes: frozendict[RegimeName, Regime]
     """Canonical, processed regimes used by solve and simulate.
 
     Private: the canonical form is engine-internal. User code should read
@@ -1122,14 +1153,10 @@ class Model:
     _params_template: ParamsTemplate
     """Template for the model parameters."""
 
-    _query_periods_by_phase: MappingProxyType[
-        str, MappingProxyType[RegimeName, tuple[int, ...]]
-    ]
+    _query_periods_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]]
     """Exact phase query dates retained independently of stored Full and actors."""
 
-    _param_name_candidates: MappingProxyType[
-        RegimeName, MappingProxyType[ReferenceName, str]
-    ]
+    _param_name_candidates: frozendict[RegimeName, frozendict[ReferenceName, str]]
     """Declared names and their categories, retained before variable pruning."""
 
     _post_decision_state_names: frozenset[str]
@@ -1140,10 +1167,10 @@ class Model:
     """
     _shock_timing: Mapping[RegimeName, ShockTiming]
     """Per regime, which shocks carry an axis and which are integrated out."""
-    _post_decision_shocks: Mapping[RegimeName, Mapping[StateName, _IIDProcess]]
+    _post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]]
     """Each regime's post-decision shocks, retained for path validation."""
-    _process_code_reads: Mapping[
-        RegimeName, Mapping[StateName, _ContinuousStochasticProcess]
+    _process_code_reads: frozendict[
+        RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
     ]
     """Per regime, the processes whose node position `<name>_code` its readers take."""
 
@@ -1164,7 +1191,7 @@ class Model:
 
     """Runtime-only declaration custody before a genuine execution is installed."""
 
-    _simulate_runtime_regimes: dict[int, MappingProxyType[RegimeName, Regime]]
+    _simulate_runtime_regimes: dict[int, frozendict[RegimeName, Regime]]
     """Program executors shared by calls with the same outer agent shape."""
 
     _shock_path_runtime_regimes: dict[
@@ -1175,7 +1202,7 @@ class Model:
             str,
             frozenset[tuple[RegimeName, frozenset[QualifiedName]]],
         ],
-        MappingProxyType[RegimeName, Regime],
+        frozendict[RegimeName, Regime],
     ]
     """Runtime regimes reading supplied shocks, by shape and supplied names."""
 
@@ -1205,30 +1232,26 @@ class Model:
         description: str = "",
         ages: AgeGrid | None = None,
         n_periods: int | None = None,
-        stages: Mapping[StageName, Sequence[RegimeName]] | None = None,
+        stages: Stages | None = None,
         regimes: Mapping[RegimeName, UserRegime],
         regime_id_class: type[DataclassInstance],
-        shocks: Mapping[ShockGroupName, ShockGroup] = MappingProxyType({}),
+        shocks: Mapping[ShockGroupName, ShockGroup] = frozendict({}),
         enable_jit: bool = True,
         durable_identity: bool = True,
-        fixed_params: UserParams = MappingProxyType({}),
-        derived_categoricals: Mapping[FunctionName, DiscreteGrid] = MappingProxyType(
-            {}
-        ),
-        functions: Mapping[FunctionName, FunctionEntry] = MappingProxyType({}),
-        constraints: Mapping[FunctionName, ConstraintEntry] = MappingProxyType({}),
+        fixed_params: UserParams = frozendict({}),
+        derived_categoricals: Mapping[FunctionName, DiscreteGrid] = frozendict({}),
+        functions: Mapping[FunctionName, FunctionEntry] = frozendict({}),
+        constraints: Mapping[FunctionName, ConstraintEntry] = frozendict({}),
         output_only_functions: tuple[FunctionName, ...] = (),
-        states: Mapping[StateName, StateEntry] = MappingProxyType({}),
-        state_transitions: Mapping[StateName, StateTransitionEntry] = MappingProxyType(
-            {}
-        ),
-        actions: Mapping[ActionName, ActionEntry] = MappingProxyType({}),
+        states: Mapping[StateName, StateEntry] = frozendict({}),
+        state_transitions: Mapping[StateName, StateTransitionEntry] = frozendict({}),
+        actions: Mapping[ActionName, ActionEntry] = frozendict({}),
         koopmans_aggregator: UserFunction = LinearAggregator(),
         certainty_equivalent: CertaintyEquivalent = LinearExpectation(),
         execution_config: ExecutionConfig = ExecutionConfig(),  # noqa: B008
         initial_nodes: UserInitialNodes,
         edges: DeclaredModelEdges,
-        composite_states: Mapping[StateName, CompositeState] = MappingProxyType({}),
+        composite_states: Mapping[StateName, CompositeState] = frozendict({}),
     ) -> None:
         """Initialize the Model.
 
@@ -1242,8 +1265,9 @@ class Model:
             n_periods: Positive number of periods, indexed from zero. This mode
                 has no age grid.
             stages: The decisions taken one after another within every period,
-                as an ordered mapping from stage names to the regimes of that
-                stage. Every regime is in exactly one stage; agents start in
+                as a tuple of (stage name, regime names) pairs in decision
+                order. Each stage name must be unique.
+                Every regime is in exactly one stage; agents start in
                 their regime's stage, and an edge lands at its target's next
                 occurrence, the first step of the target's stage after it.
                 Stages of one period are linked without discounting. `period`
@@ -1321,7 +1345,7 @@ class Model:
 
         """
         regimes, shocks, self._node_axis_adapter = adapt_declaration(
-            regimes=regimes, shocks=shocks
+            regimes=frozendict(regimes), shocks=frozendict(shocks)
         )
         self._constructor_inputs = _ModelConstructorInputs(
             description=description,
@@ -1368,41 +1392,39 @@ class Model:
     def _prepare_declarations(  # noqa: PLR0915
         self,
         *,
+        model_order: ModelSlotOrder,
         description: str = "",
         ages: AgeGrid | None = None,
         n_periods: int | None = None,
-        stages: Mapping[StageName, Sequence[RegimeName]] | None = None,
+        stages: Stages | None = None,
         regimes: Mapping[RegimeName, UserRegime],
         regime_id_class: type[DataclassInstance],
-        shocks: Mapping[ShockGroupName, ShockGroup] = MappingProxyType({}),
+        shocks: Mapping[ShockGroupName, ShockGroup] = frozendict({}),
         enable_jit: bool = True,
         durable_identity: bool = True,
-        fixed_params: UserParams = MappingProxyType({}),
-        derived_categoricals: Mapping[FunctionName, DiscreteGrid] = MappingProxyType(
-            {}
-        ),
-        functions: Mapping[FunctionName, FunctionEntry] = MappingProxyType({}),
-        constraints: Mapping[FunctionName, ConstraintEntry] = MappingProxyType({}),
+        fixed_params: UserParams = frozendict({}),
+        derived_categoricals: Mapping[FunctionName, DiscreteGrid] = frozendict({}),
+        functions: Mapping[FunctionName, FunctionEntry] = frozendict({}),
+        constraints: Mapping[FunctionName, ConstraintEntry] = frozendict({}),
         output_only_functions: tuple[FunctionName, ...] = (),
-        states: Mapping[StateName, StateEntry] = MappingProxyType({}),
-        state_transitions: Mapping[StateName, StateTransitionEntry] = MappingProxyType(
-            {}
-        ),
-        actions: Mapping[ActionName, ActionEntry] = MappingProxyType({}),
+        states: Mapping[StateName, StateEntry] = frozendict({}),
+        state_transitions: Mapping[StateName, StateTransitionEntry] = frozendict({}),
+        actions: Mapping[ActionName, ActionEntry] = frozendict({}),
         koopmans_aggregator: UserFunction = LinearAggregator(),
         certainty_equivalent: CertaintyEquivalent = LinearExpectation(),
         execution_config: ExecutionConfig = ExecutionConfig(),  # noqa: B008
         initial_nodes: UserInitialNodes,
         edges: DeclaredModelEdges,
-        composite_states: Mapping[StateName, CompositeState] = MappingProxyType({}),
+        composite_states: Mapping[StateName, CompositeState] = frozendict({}),
     ) -> _ModelDeclarationPreparation:
         """Normalize real declarations; this boundary publishes no Model programs."""
+        derived_categoricals = frozendict(derived_categoricals)
         # A composite state replaces its members by one generated state before
         # anything reads the regimes; a dense build supplies the member laws.
         regimes, self._composite_states, composite_consumed_params = (
             lower_composite_states(
-                composite_states=composite_states,
-                regimes=regimes,
+                composite_states=frozendict(composite_states),
+                regimes=frozendict(regimes),
                 fixed_params=fixed_params,
                 derived_categoricals=derived_categoricals,
                 build_dense_model=lambda: Model(
@@ -1418,11 +1440,13 @@ class Model:
                     fixed_params=fixed_params,
                     derived_categoricals=derived_categoricals,
                     functions=functions,
-                    constraints=constraints,
+                    constraints={
+                        name: constraints[name] for name in model_order.constraints
+                    },
                     output_only_functions=output_only_functions,
-                    states=states,
+                    states={name: states[name] for name in model_order.states},
                     state_transitions=state_transitions,
-                    actions=actions,
+                    actions={name: actions[name] for name in model_order.actions},
                     koopmans_aggregator=koopmans_aggregator,
                     certainty_equivalent=certainty_equivalent,
                     execution_config=execution_config,
@@ -1436,7 +1460,10 @@ class Model:
         self._identity_process_id = os.getpid()
         self.ages = ages
         self._time = ModelTime.from_inputs(
-            ages=ages, n_periods=n_periods, stages=stages, regime_names=tuple(regimes)
+            ages=ages,
+            n_periods=n_periods,
+            stages=stages,
+            regime_names=frozenset(regimes),
         )
         self.fixed_params = ensure_containers_are_immutable(fixed_params)
         # The graph declares every regime transition: bind each source's law
@@ -1445,10 +1472,12 @@ class Model:
         # The engine reads each joint normal declaration in its lowered form;
         # the caller's regimes keep the declarations as written.
         declared_shock_regimes = regimes
-        regimes = {
-            name: regime.lower_joint_normal_processes()
-            for name, regime in regimes.items()
-        }
+        regimes = frozendict(
+            {
+                name: regime.lower_joint_normal_processes()
+                for name, regime in regimes.items()
+            }
+        )
         laws, graph_edges = bind_edge_laws(
             edges=self._edges, regimes=regimes, ages=self._time
         )
@@ -1465,6 +1494,7 @@ class Model:
             factored_functions,
             self._fixed_component_splits,
         ) = factor_fixed_components(
+            model_order=model_order,
             regimes=regimes,
             laws=laws,
             fixed_params={
@@ -1472,11 +1502,11 @@ class Model:
                 for name, value in self.fixed_params.items()
                 if name not in shocks
             },
-            states=states,
-            state_transitions=state_transitions,
-            functions=functions,
-            constraints=constraints,
-            actions=actions,
+            states=frozendict(states),
+            state_transitions=frozendict(state_transitions),
+            functions=frozendict(functions),
+            constraints=frozendict(constraints),
+            actions=frozendict(actions),
             derived_categoricals=derived_categoricals,
         )
         self.fixed_params = ensure_containers_are_immutable(
@@ -1525,7 +1555,9 @@ class Model:
         # through pruning, validation and model-structure preparation; only
         # demanded laws are lowered to the engine's period-independent form.
         resolved_initial_nodes = resolve_initial_nodes(
-            initial_nodes=initial_nodes, regime_names=tuple(regimes), ages=self._time
+            initial_nodes=initial_nodes,
+            regime_names=frozenset(regimes),
+            ages=self._time,
         )
         regime_id_errors = validate_category_class(regime_id_class)
         if regime_id_errors:
@@ -1534,38 +1566,65 @@ class Model:
                 f"{format_messages(regime_id_errors)}"
             )
             raise ModelInitializationError(msg)
-        regime_names_to_ids = {
-            name: int(code)
-            for name, code in get_category_codes(regime_id_class).items()
-        }
+        regime_names_to_ids = frozendict(
+            {
+                name: int(code)
+                for name, code in get_category_codes(regime_id_class).items()
+            }
+        )
+        if splits := self._fixed_component_splits:
+            # The residual stays in place. Fixed components become broadcast
+            # states in first declaration order across the regime ID axis.
+            fixed_names = unique_in_order(
+                name
+                for regime_name in by_position(
+                    items=regimes, position=regime_names_to_ids.__getitem__
+                )
+                for name in (
+                    *model_order.states,
+                    *declared_shock_regimes[regime_name].state_order,
+                )
+                if name in splits
+            )
+            model_order = dataclasses.replace(
+                model_order,
+                states=(
+                    *(
+                        f"{name}_rest" if name in splits else name
+                        for name in model_order.states
+                    ),
+                    *(f"{name}_fixed" for name in fixed_names),
+                ),
+            )
         model_slots: ModelSlots = {
-            "functions": factored_functions,
-            "constraints": constraints,
-            "states": factored_states,
-            "state_transitions": state_transitions,
-            "actions": actions,
+            "functions": frozendict(factored_functions),
+            "constraints": frozendict(constraints),
+            "states": frozendict(factored_states),
+            "state_transitions": frozendict(state_transitions),
+            "actions": frozendict(actions),
         }
         validate_model_slots(model_slots=model_slots)
         merged_regimes, broadcast_variables = merge_model_slots(
+            model_order=model_order,
             user_regimes=regimes,
             laws=laws,
             model_slots=model_slots,
             output_only_functions=output_only_functions,
         )
-        merged_regimes, post_decision_shocks = lower_post_decision_shocks(
-            regimes=merged_regimes, laws=laws, groups=shocks
+        merged_regimes, post_decision_shocks, shock_order = lower_post_decision_shocks(
+            regimes=merged_regimes, laws=laws, groups=frozendict(shocks)
         )
         # A user function reads the period of the step the engine runs.
         clock_grids = (
-            {"period": StageClock(n_stages=self._time.n_stages)}
+            frozendict({"period": StageClock(n_stages=self._time.n_stages)})
             if self._time.n_stages > 1
-            else {}
+            else frozendict()
         )
         self._shock_registry = create_shock_registry(
-            shocks=shocks,
+            shocks=frozendict(shocks),
             regimes=merged_regimes,
             legacy_regimes=declared_shock_regimes,
-            model_states=states,
+            model_states=frozendict(states),
             laws=laws,
             clock_grids=clock_grids,
         )
@@ -1583,7 +1642,7 @@ class Model:
             laws=laws,
             edges=graph_edges,
             time=self._time,
-            shocks=shocks,
+            shocks=frozendict(shocks),
             koopmans_aggregator=koopmans_aggregator,
         )
         # What each regime declares before demand prunes any: a declared law
@@ -1599,11 +1658,18 @@ class Model:
             edges=graph_edges,
             ages=self._time,
             initial_nodes=resolved_initial_nodes,
-            fixed_params={
-                name: value
-                for name, value in self.fixed_params.items()
-                if name not in self.shocks
-            },
+            fixed_params=frozendict(
+                {
+                    name: value
+                    for name, value in self.fixed_params.items()
+                    if name not in self.shocks
+                }
+            ),
+            regime_order=tuple(
+                by_position(
+                    items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
+                )
+            ),
         )
         merged_regimes, schedules = prepared_graph.regimes, prepared_graph.schedules
         self._cells_without_edges = prepared_graph.cells_without_edges
@@ -1617,7 +1683,7 @@ class Model:
             code_by_name=regime_names_to_ids,
             n_stages=self._time.n_stages,
         )
-        laws = MappingProxyType(
+        laws = frozendict(
             {
                 name: bind_regime_law(
                     transition,
@@ -1628,14 +1694,16 @@ class Model:
         )
         # A regime no agent visits owes its backward problem only, so none of
         # its simulate-side declarations is required.
-        merged_regimes = {
-            name: (
-                regime
-                if schedules.simulation_context_periods_by_regime[name]
-                else project_onto_solve_phase(regime)
-            )
-            for name, regime in merged_regimes.items()
-        }
+        merged_regimes = frozendict(
+            {
+                name: (
+                    regime
+                    if schedules.simulation_context_periods_by_regime[name]
+                    else project_onto_solve_phase(regime)
+                )
+                for name, regime in merged_regimes.items()
+            }
+        )
         discrete_names = declared_discrete_names(
             regimes=merged_regimes, derived_categoricals=derived_categoricals
         ) | frozenset(self._shock_registry.discrete_grids)
@@ -1649,6 +1717,9 @@ class Model:
             active_periods_by_regime=schedules.context_periods_by_regime,
             visited_periods_by_regime=schedules.simulation_context_periods_by_regime,
             discrete_names=discrete_names,
+        )
+        state_orders = frozendict(
+            {name: regime.state_order for name, regime in pruned_regimes.items()}
         )
         pruned_regimes, post_decision_states = split_post_decision_states(
             user_regimes=pruned_regimes,
@@ -1665,11 +1736,11 @@ class Model:
         self._post_decision_state_names = frozenset(
             name for unread in post_decision_states.values() for name in unread
         )
-        post_decision_shock_processes: MappingProxyType[
-            RegimeName, MappingProxyType[StateName, _IIDProcess]
-        ] = MappingProxyType(
+        post_decision_shock_processes: frozendict[
+            RegimeName, frozendict[StateName, _IIDProcess]
+        ] = frozendict(
             {
-                name: MappingProxyType(
+                name: frozendict(
                     {
                         **post_decision_shocks.get(name, {}),
                         **post_decision_states.get(name, {}),
@@ -1679,11 +1750,24 @@ class Model:
             }
         )
         self._post_decision_shocks = post_decision_shock_processes
+        post_decision_order = frozendict(
+            {
+                name: (
+                    *(
+                        state
+                        for state in state_orders[name]
+                        if state in post_decision_states.get(name, {})
+                    ),
+                    *shock_order.get(name, ()),
+                )
+                for name in post_decision_shock_processes
+            }
+        )
         self._shock_timing = _shock_timing(
+            post_decision_order=post_decision_order,
             regimes=pruned_regimes,
             groups=shocks,
             post_decision_shocks=post_decision_shocks,
-            post_decision_states=post_decision_states,
         )
         # A regime law reads the values of value grids as every user function
         # does; it still returns regime codes or probabilities.
@@ -1707,14 +1791,16 @@ class Model:
             },
         )
         value_grids_by_regime = bind_reading_regimes(
-            value_grids={
-                **collect_adapter_grids(
-                    regimes=pruned_regimes,
-                    derived_categoricals=derived_categoricals,
-                ),
-                **self._shock_registry.discrete_grids,
-                **clock_grids,
-            },
+            value_grids=frozendict(
+                {
+                    **collect_adapter_grids(
+                        regimes=pruned_regimes,
+                        derived_categoricals=derived_categoricals,
+                    ),
+                    **self._shock_registry.discrete_grids,
+                    **clock_grids,
+                }
+            ),
             regimes=pruned_regimes,
         )
         adapters: AdapterMemo = {}
@@ -1756,14 +1842,16 @@ class Model:
             visited_periods_by_regime=schedules.simulation_context_periods_by_regime,
             removed_edge_reads=prepared_graph.removed_edge_reads,
             declared_function_regimes=declared_function_regimes,
-            generated_function_names={
-                regime_name: frozenset(
-                    name
-                    for name, split in self._fixed_component_splits.items()
-                    if regime_name in split.grids
-                )
-                for regime_name in self._user_regimes
-            },
+            generated_function_names=frozendict(
+                {
+                    regime_name: frozenset(
+                        name
+                        for name, split in self._fixed_component_splits.items()
+                        if regime_name in split.grids
+                    )
+                    for regime_name in self._user_regimes
+                }
+            ),
             declared_transitions=self._declared_transitions,
             shock_node_states=self._node_state_names,
         )
@@ -1804,6 +1892,7 @@ class Model:
             execution=self._execution, user_regimes=self._user_regimes, laws=laws
         )
         prepared_structure = prepare_model_structure(
+            regime_names_by_id=self._regime_names_by_id,
             original_periods_by_regime=schedules.visited_periods_by_regime,
             composition_action_function_demand=demanded_composition_action_function_paths(
                 regimes=self._user_regimes,
@@ -1825,13 +1914,16 @@ class Model:
                 declared_transitions=prepared_graph.declarations,
             ),
             declared_edge_vocabulary=declared_edge_vocabulary,
+            post_decision_order=post_decision_order,
             post_decision_shocks=post_decision_shock_processes,
             # The pruning candidates combine state and action names. Only the
             # model state slot establishes a state's diagnostic provenance.
-            broadcast_variables={
-                regime_name: names.intersection(factored_states)
-                for regime_name, names in broadcast_variables.items()
-            },
+            broadcast_variables=frozendict(
+                {
+                    regime_name: names.intersection(factored_states)
+                    for regime_name, names in broadcast_variables.items()
+                }
+            ),
         )
         self._query_periods_by_phase = prepared_structure.query_periods_by_phase
         self.reachability = dataclasses.replace(
@@ -1863,7 +1955,7 @@ class Model:
         )
         return _ModelDeclarationPreparation(
             prepared_structure=prepared_structure,
-            fixed_params=MappingProxyType(
+            fixed_params=frozendict(
                 {
                     name: value
                     for name, value in residual_fixed_params.items()
@@ -1884,7 +1976,7 @@ class Model:
     def _install_programs(
         self,
         *,
-        regimes: MappingProxyType[RegimeName, Regime],
+        regimes: frozendict[RegimeName, Regime],
         template: ParamsTemplate,
         prepared: _ModelDeclarationPreparation,
     ) -> None:
@@ -1903,14 +1995,17 @@ class Model:
             schedule=self._execution.invariant_block_schedule,
         )
         fail_if_endogenous_grid_reads_a_clipped_grid(
-            solvers={
-                name: regime.solver for name, regime in self._user_regimes.items()
-            },
-            grids={
-                name: (*regime.solution.grids.items(), *regime.simulation.grids.items())
+            solvers=frozendict(
+                (name, regime.solver) for name, regime in self._user_regimes.items()
+            ),
+            grids=frozendict(
+                (
+                    name,
+                    (*regime.solution.grids.items(), *regime.simulation.grids.items()),
+                )
                 for name, regime in self._regimes.items()
-            },
-            targets_by_regime=prepared.targets_by_regime,
+            ),
+            targets_by_regime=frozendict(prepared.targets_by_regime),
         )
         # The axis names a width may fix are what the core programs declare, so
         # this is the first point at which the declaration can be checked at all.
@@ -1944,7 +2039,7 @@ class Model:
         )
         self.member_names_to_ids = next(
             (regime.member_names_to_ids for regime in self._regimes.values()),
-            MappingProxyType({}),
+            frozendict({}),
         )
         self.enable_jit = prepared.enable_jit
         self.simulation_output_dtypes = _get_output_dtypes(
@@ -1971,7 +2066,7 @@ class Model:
             user_regimes=self._user_regimes,
             laws=self._graph.laws,
             regime_names_to_ids=self.regime_names_to_ids,
-            fixed_params=MappingProxyType(
+            fixed_params=frozendict(
                 {
                     name: regime.resolved_fixed_params
                     for name, regime in self._regimes.items()
@@ -2091,8 +2186,6 @@ class Model:
         the immutable model.graph declaration and contains no same-period edges.
         Conversion does not solve the model or prepare execution.
         """
-        from lcm.graphs import digraph  # noqa: PLC0415
-
         return digraph(self, phase=phase)
 
     def get_declarations(self) -> ModelDeclarations:
@@ -2121,7 +2214,7 @@ class Model:
     @property
     def declared_transitions(
         self,
-    ) -> MappingProxyType[Phase, MappingProxyType[RegimeName, Transition]]:
+    ) -> frozendict[Phase, frozendict[RegimeName, Transition]]:
         """Each source declared as a `Transition`, by phase and source.
 
         - Edges declared for both phases give both phases the same `Transition`.
@@ -2144,9 +2237,9 @@ class Model:
             "solve": self._graph.edges.solve,
             "simulate": self._graph.edges.simulate,
         }
-        return MappingProxyType(
+        return frozendict(
             {
-                phase: MappingProxyType(
+                phase: frozendict(
                     {
                         source: (
                             declaration
@@ -2339,10 +2432,10 @@ class Model:
         """
         self.__dict__.update(state)
         self._shock_registry = state.get("_shock_registry") or create_shock_registry(
-            shocks={},
+            shocks=frozendict(),
             regimes=self._user_regimes,
             legacy_regimes=self._user_regimes,
-            model_states={},
+            model_states=frozendict(),
         )
         self._param_name_candidates = state.get(
             "_param_name_candidates", _get_param_name_candidates(self._user_regimes)
@@ -2350,19 +2443,13 @@ class Model:
         self._post_decision_state_names = state.get(
             "_post_decision_state_names", frozenset()
         )
-        self._shock_timing = state.get("_shock_timing", MappingProxyType({}))
-        self._post_decision_shocks = state.get(
-            "_post_decision_shocks", MappingProxyType({})
-        )
-        self._process_code_reads = state.get(
-            "_process_code_reads", MappingProxyType({})
-        )
-        self._fixed_component_splits = MappingProxyType(
+        self._shock_timing = state.get("_shock_timing", frozendict({}))
+        self._post_decision_shocks = state.get("_post_decision_shocks", frozendict({}))
+        self._process_code_reads = state.get("_process_code_reads", frozendict({}))
+        self._fixed_component_splits = frozendict(
             dict(state["_fixed_component_splits"])
         )
-        self._composite_states = MappingProxyType(
-            dict(state.get("_composite_states", {}))
-        )
+        self._composite_states = frozendict(state.get("_composite_states", {}))
         if "durable_identity" not in state:
             self.durable_identity = True
         if "_time" not in state:
@@ -2666,7 +2753,7 @@ class Model:
                     )
             result = self._solve_from_flat_params(
                 flat_params=flat_params,
-                solve_parameter_views=MappingProxyType({}),
+                solve_parameter_views=frozendict({}),
                 retained_input_arrays=(),
                 validation_materializer=None,
                 generation=generation,
@@ -2734,7 +2821,7 @@ class Model:
             ages=self._time,
             execution=self._execution,
             enable_jit=self.enable_jit,
-            source_identity=source_identity,
+            source_identity=frozendict(source_identity),
             model_fingerprint=self._model_fingerprint(flat_params=flat_params),
             params_fingerprint=self._params_fingerprint(flat_params=flat_params),
             require_reference=require_reference,
@@ -2816,14 +2903,18 @@ class Model:
             retention=retention,
             persistable_artifact_refs=preparation.persistable_artifact_refs,
             program_fingerprint=preparation.program_fingerprint,
-            authority={
-                "model_identity": preparation.model_fingerprint,
-                "program_identity": preparation.program_fingerprint,
-                "parameter_identity": self._params_fingerprint(flat_params=flat_params),
-                "artifact_refs": describe_lowering_value(
-                    preparation.persistable_artifact_refs
-                ),
-            },
+            authority=frozendict(
+                {
+                    "model_identity": preparation.model_fingerprint,
+                    "program_identity": preparation.program_fingerprint,
+                    "parameter_identity": self._params_fingerprint(
+                        flat_params=flat_params
+                    ),
+                    "artifact_refs": describe_lowering_value(
+                        preparation.persistable_artifact_refs
+                    ),
+                }
+            ),
             logger=log,
         )
 
@@ -2832,7 +2923,7 @@ class Model:
         *,
         flat_params: FlatParams,
         generation: CanonicalModelGeneration | None = None,
-        solve_parameter_views: Mapping[RegimeName, FlatParams] = MappingProxyType({}),
+        solve_parameter_views: frozendict[RegimeName, FlatParams] = frozendict({}),
         params: UserParams,
         log: logging.Logger,
         retention: ResultRetention,
@@ -2902,7 +2993,7 @@ class Model:
         *,
         flat_params: FlatParams,
         generation: CanonicalModelGeneration | None = None,
-        solve_parameter_views: Mapping[RegimeName, FlatParams] = MappingProxyType({}),
+        solve_parameter_views: frozendict[RegimeName, FlatParams] = frozendict({}),
         params: UserParams,
         log: logging.Logger,
         retention: ResultRetention,
@@ -3080,6 +3171,7 @@ class Model:
                 internal_result=internal_result,
                 retention=preparation.retention,
                 regimes=self._regimes,
+                regime_names=self._regime_names_by_id,
                 user_regimes=self._user_regimes,
                 n_steps=self.n_steps,
                 model_instance_id=self._solution_model_instance_id,
@@ -3100,7 +3192,7 @@ class Model:
         *,
         preparation: _SolutionPreparation,
         flat_params: FlatParams,
-        solve_parameter_views: Mapping[RegimeName, FlatParams] = MappingProxyType({}),
+        solve_parameter_views: frozendict[RegimeName, FlatParams] = frozendict({}),
         log: logging.Logger,
         max_compilation_workers: int | None,
         process_grid_resolver: ProcessGridResolver | None,
@@ -3136,6 +3228,8 @@ class Model:
         selection = active_component_selection()
         schedule = ComponentSchedule(
             regimes=self._regimes,
+            regime_names=self._regime_names_by_id,
+            n_steps=self.n_steps,
             state_name=state_name,
             flat_params=flat_params,
             device_ids=self._execution.device_ids,
@@ -3176,7 +3270,7 @@ class Model:
         self,
         *,
         flat_params: FlatParams,
-        solve_parameter_views: Mapping[RegimeName, FlatParams] = MappingProxyType({}),
+        solve_parameter_views: frozendict[RegimeName, FlatParams] = frozendict({}),
         program_fingerprint: str,
         params: UserParams,
         log: logging.Logger,
@@ -3278,7 +3372,7 @@ class Model:
 
     def _runtime_regimes_for_shape(
         self, *, compile_batch_size: int
-    ) -> MappingProxyType[RegimeName, Regime]:
+    ) -> frozendict[RegimeName, Regime]:
         """Return the call-local regime copies sharing this shape's executor.
 
         The runtime binds only the model's regimes and execution, never a
@@ -3302,7 +3396,7 @@ class Model:
         supplied_paths: frozenset[StateName],
         node_axis_shocks: frozenset[StateName],
         flat_params: FlatParams,
-    ) -> MappingProxyType[RegimeName, Regime]:
+    ) -> frozendict[RegimeName, Regime]:
         """Return the runtime regimes with transitions reading the supplied shocks.
 
         Bound once per shape, supplied shock names and parameter names, so calls
@@ -3335,7 +3429,7 @@ class Model:
         self,
         *,
         params: UserParams,
-        inputs: _EntryInputs,
+        inputs: EntryCallerInputs,
         solution: _SolutionResultBoundary | None,
         random_roots: tuple[PRNGKey, ...] = (),
         data_roots: tuple[jax.Array, ...] = (),
@@ -3640,7 +3734,7 @@ class Model:
             authority = snapshot_solution_authority(
                 bind_declared_solution_authority(
                     authority=declared_authority,
-                    artifact_descriptors=metadata.artifact_descriptors,
+                    artifact_descriptors=frozendict(metadata.artifact_descriptors),
                     regimes=self._regimes,
                     flat_params=flat_params,
                     array_copier=array_copier,
@@ -3828,7 +3922,8 @@ class Model:
         metadata_defects: list[str] = []
         route_plugin_mismatches = tuple(
             regime_name
-            for regime_name, regime in self._regimes.items()
+            for regime_name in self._regime_names_by_id
+            for regime in (self._regimes[regime_name],)
             if regime.simulation.external_replay_route is not None
             and not _same_exact_artifact_contract(
                 actual=regime.simulation.external_replay_route.plugin_identity,
@@ -3905,11 +4000,11 @@ class Model:
             )
         if not _same_exactly_typed(
             actual=metadata.regime_names,
-            expected=tuple(self._regimes),
+            expected=self._regime_names_by_id,
         ):
             metadata_defects.append(
                 f"regime_names={metadata.regime_names!r} "
-                f"(expected {tuple(self._regimes)!r})"
+                f"(expected {self._regime_names_by_id!r})"
             )
         if type(metadata.retention) is not ResultRetention:
             metadata_defects.append("retention has the wrong exact type")
@@ -4371,8 +4466,8 @@ class Model:
                         f"({period}, {regime_name!r}): " + "; ".join(defects) + "."
                     )
                 snapshot = ReplayRouteSnapshot(
-                    artifacts=MappingProxyType(snapshot_artifacts),
-                    authorities=MappingProxyType(snapshot_authorities),
+                    artifacts=frozendict(snapshot_artifacts),
+                    authorities=frozendict(snapshot_authorities),
                     metadata=metadata,
                 )
                 try:
@@ -4387,9 +4482,9 @@ class Model:
                 readers.setdefault(period, {})[regime_name] = PreparedReplayReader(
                     route=route, snapshot=snapshot, context=build_context
                 )
-        return MappingProxyType(
+        return frozendict(
             {
-                period: MappingProxyType(regime_to_reader)
+                period: frozendict(regime_to_reader)
                 for period, regime_to_reader in readers.items()
             }
         )
@@ -4672,7 +4767,7 @@ class Model:
             ),
             data_roots=tuple(
                 value
-                for path in (shock_paths or {}).values()
+                for path in (shock_paths or {}).values()  # noqa: MOR002 - memory accounting retains all arrays without positional reads
                 if isinstance(
                     value := path.values  # noqa: PD011 - tagged numeric record
                     if isinstance(path, BaseInnovations | PhysicalValues)
@@ -4707,7 +4802,7 @@ class Model:
             if entry_allocations is not None:
                 generated_paths = tuple(
                     value
-                    for name, value in (shock_paths or {}).items()
+                    for name, value in (shock_paths or {}).items()  # noqa: MOR002 - memory accounting retains all arrays without positional reads
                     if name in self._node_state_names and isinstance(value, jax.Array)
                 )
                 if generated_paths:
@@ -4722,7 +4817,7 @@ class Model:
                     stage="initial",
                     tree=tuple(
                         value
-                        for value in initial_conditions.values()
+                        for value in initial_conditions.values()  # noqa: MOR002 - memory accounting retains all arrays without positional reads
                         if isinstance(value, jax.Array)
                     )
                     if isinstance(initial_conditions, Mapping)
@@ -4933,7 +5028,7 @@ class Model:
                     original_n_agents=original_n_agents,
                     supplied_frames=SeededEntryFrames(
                         entries=(
-                            MappingProxyType({})
+                            frozendict({})
                             if current_iid_overrides is None
                             else current_iid_overrides.entries
                         ),
@@ -4956,7 +5051,7 @@ class Model:
                     process_grid_resolver=process_grid_resolver,
                     producers=self._simulate_entry_operations,
                 )
-                padded_n_agents = len(next(iter(initial_conditions.values())))
+                padded_n_agents = len(initial_conditions["regime_id"])
             component_values: (
                 SolvingComponentValues | UploadedComponentValues | None
             ) = (
@@ -5001,9 +5096,9 @@ class Model:
                         validation_materializer=entry_allocations,
                     )
                 )
-                period_to_regime_to_V_arr = MappingProxyType({})
-                period_to_regime_to_sim_policy = MappingProxyType({})
-                period_to_regime_to_replay_reader = MappingProxyType({})
+                period_to_regime_to_V_arr = frozendict({})
+                period_to_regime_to_sim_policy = frozendict({})
+                period_to_regime_to_replay_reader = frozendict({})
             elif solution is None:
                 solve_params = (
                     flat_params
@@ -5016,7 +5111,7 @@ class Model:
                     flat_params=solve_params,
                     generation=generation,
                     solve_parameter_views=(
-                        MappingProxyType({})
+                        frozendict({})
                         if entry_allocations is None
                         else entry_allocations.solve_parameter_views
                     ),
@@ -5113,7 +5208,7 @@ class Model:
                         initial_conditions=initial_conditions,
                         regime_names_to_ids=self.regime_names_to_ids,
                         original_population=original_n_agents,
-                        current_iid_override_schema=()
+                        current_iid_override_schema=frozendict()
                         if current_iid_overrides is None
                         else current_iid_overrides.schema,
                         retained_footprint=entry_allocations.snapshot(),
@@ -5250,10 +5345,12 @@ class Model:
             "T",
             self._node_axis_adapter.node_axis_solution(
                 solution=solution,
-                state_names={
-                    name: self._axis_state_names(regime_name=name)
-                    for name in self.regime_names_to_ids
-                },
+                state_names=frozendict(
+                    {
+                        name: self._axis_state_names(regime_name=name)
+                        for name in self.regime_names_to_ids
+                    }
+                ),
             ),
         )
 
@@ -5323,7 +5420,10 @@ class Model:
 
         """
         failures = []
-        if next(iter(self._regimes.values())).simulation.programs.grouping is None:
+        if (
+            self._regimes[self._regime_names_by_id[0]].simulation.programs.grouping
+            is None
+        ):
             failures.append(
                 "the simulate phase may change the blocked state, so agents "
                 "cannot be grouped by its code"
@@ -5355,8 +5455,8 @@ class Model:
         solution: _SolutionResultBoundary,
         period: int,
         regime_name: RegimeName,
-        states: Mapping[StateName, jax.Array],
-        action_grids: Mapping[ActionName, jax.Array] | None = None,
+        states: PolicyStates,
+        action_grids: PolicyActionGrids | None = None,
         keep_intermediates: tuple[Intermediate, ...] = (),
         use_categorical_codes: bool = False,
     ) -> PolicyLookup:
@@ -5458,7 +5558,7 @@ class Model:
         solution = self._node_axis_solution(solution=solution)
         regime = self._regimes.get(regime_name)
         if regime is None:
-            msg = f"Unknown regime {regime_name!r}; known: {tuple(self._regimes)}."
+            msg = f"Unknown regime {regime_name!r}; known: {self._regime_names_by_id}."
             raise InvalidSimulationInputError(msg)
         step = self.step_of(period=period, regime_name=regime_name)
         if step not in regime.simulation.programs.decision:
@@ -5472,7 +5572,7 @@ class Model:
             solver=self._user_regimes[regime_name].solver,
         )
         value_grids = (
-            MappingProxyType({})
+            frozendict({})
             if use_categorical_codes
             else value_grids_by_regime(self._user_regimes)[regime_name]
         )
@@ -5496,14 +5596,7 @@ class Model:
                     use_categorical_codes=use_categorical_codes,
                 )
                 processed_params = flat_params
-                first_state = (
-                    np.asarray(next(iter(states.values()))) if states else None
-                )
-                if first_state is not None and first_state.ndim != 1:
-                    raise InvalidInitialConditionsError(
-                        "Joint normal policy inputs must be one-dimensional arrays."
-                    )
-                n_rows = len(first_state) if first_state is not None else 1
+                n_rows = _joint_policy_rows(states=states)
                 lowered = self._lower_joint_initial_conditions(
                     initial_conditions={
                         **states,
@@ -5522,10 +5615,10 @@ class Model:
                 }
             states = canonicalize_initial_conditions(
                 initial_conditions=lookup_inputs,
-                regimes=MappingProxyType({regime_name: regime}),
+                regimes=frozendict({regime_name: regime}),
                 array_writer=allocations,
             )
-            n_rows = len(next(iter(states.values()))) if states else 0
+            n_rows = max((len(column) for column in states.values()), default=0)
             if states:
                 # Rows split evenly over the agent devices, as simulated
                 # agents do: the last row is repeated and trimmed afterwards.
@@ -5554,7 +5647,7 @@ class Model:
                 keep_intermediates=frozenset(keep_intermediates),
                 n_query_rows=(
                     n_rows
-                    if states and len(next(iter(states.values()))) != n_rows
+                    if any(len(column) != n_rows for column in states.values())
                     else None
                 ),
                 use_categorical_codes=use_categorical_codes,
@@ -5563,7 +5656,7 @@ class Model:
                 return lookup
             return dataclasses.replace(
                 lookup,
-                actions=MappingProxyType(
+                actions=frozendict(
                     {
                         name: value_grids[name].decode(codes)
                         if name in value_grids
@@ -5583,8 +5676,8 @@ class Model:
         solution: _SolutionResultBoundary,
         period: int,
         regime_name: RegimeName,
-        states: Mapping[StateName, jax.Array],
-        action_grids: Mapping[ActionName, jax.Array] | None,
+        states: PolicyStates,
+        action_grids: PolicyActionGrids | None,
         allocations: SimulationEntryAllocations | None,
         keep_intermediates: frozenset[Intermediate],
         n_query_rows: int | None,
@@ -5628,7 +5721,7 @@ class Model:
         if self._owned_component_values(solution=solution) is not None:
             # A block-major result keeps its values on the host; its value
             # store assembles each value the lookup reads, when it reads it.
-            V_arrs = solution.values  # noqa: PD011
+            V_arrs = cast("ValueStore", solution.values)
         base = _build_base_state_action_spaces(
             regimes=self._regimes,
             flat_params=flat_params,
@@ -5650,7 +5743,7 @@ class Model:
         _fail_if_off_grid(
             kind="state",
             given=states,
-            declared=MappingProxyType(
+            declared=frozendict(
                 {name: base.states[name] for name in regime.solution.state_names}
             ),
             require_all=True,
@@ -5660,19 +5753,26 @@ class Model:
         _fail_if_off_grid(
             kind="action",
             given=action_grids or {},
-            declared=MappingProxyType(grids),
+            declared=frozendict(grids),
             require_all=False,
             check_range=True,
         )
-        grids.update({name: jnp.asarray(g) for name, g in (action_grids or {}).items()})
+        # A replacement grid lies on the declared grid, so it takes its dtype: a
+        # discrete action's codes stay int32 whatever integer type was supplied.
+        grids.update(
+            {
+                name: jnp.asarray(g, dtype=grids[name].dtype)
+                for name, g in (action_grids or {}).items()
+            }
+        )
         space = create_regime_state_action_space(
             regime=regime,
-            regime_states=MappingProxyType(
+            regime_states=frozendict(
                 {name: jnp.asarray(s) for name, s in states.items()}
             ),
             base=base,
         )
-        n_rows = len(next(iter(space.states.values()))) if space.states else 1
+        n_rows = max((len(column) for column in space.states.values()), default=1)
         runtime_regime = self._runtime_regimes_for_shape(compile_batch_size=n_rows)[
             regime_name
         ]
@@ -5731,12 +5831,12 @@ class Model:
             policy_actions, policy_value, accepted = _read_egm_policy_first(
                 regime=runtime_regime,
                 sim_policy=cast("EGMSimPolicy | NBEGMGridPolicy", sim_policy),
-                states=MappingProxyType(
-                    {name: jnp.asarray(s) for name, s in states.items()}
-                ),
+                states=frozendict({name: jnp.asarray(s) for name, s in states.items()}),
                 canonical_states=space.states,
                 action_names=space.action_names,
-                action_dtypes={n: jnp.asarray(g).dtype for n, g in grids.items()},
+                action_dtypes=frozendict(
+                    {n: jnp.asarray(g).dtype for n, g in grids.items()}
+                ),
                 next_regime_to_V_arr=next_V,
                 flat_params=regime_kernel_params(flat_params, regime_name=regime_name),
                 period=period,
@@ -5752,6 +5852,7 @@ class Model:
                     unit.close()
                 return _trim_lookup_rows(
                     lookup=PolicyLookup(
+                        action_names=space.action_names,
                         actions=policy_first[0],
                         value=policy_first[1],
                         Q=None,
@@ -5800,13 +5901,13 @@ class Model:
                         arguments=decision_arguments(
                             active_agents=np.ones(n_rows, dtype=np.bool_),
                             states=space.states,
-                            discrete_actions={
-                                n: grids[n] for n in space.discrete_actions
-                            },
-                            continuous_actions={
-                                n: grids[n] for n in space.continuous_actions
-                            },
-                            taste_keys={},
+                            discrete_actions=frozendict(
+                                {n: grids[n] for n in space.discrete_actions}
+                            ),
+                            continuous_actions=frozendict(
+                                {n: grids[n] for n in space.continuous_actions}
+                            ),
+                            taste_keys=frozendict({}),
                             next_values=next_V,
                             references=references,
                             params=regime_kernel_params(
@@ -5836,10 +5937,10 @@ class Model:
         by_role = dict(zip(roles, outputs, strict=True))
         # A taste-shock regime draws its discrete action, so the lookup decodes
         # the continuous action attaining each combination's `Qc` instead.
-        indices, decoded = (
-            (by_role[CONDITIONAL_ACTION_INDEX], space.continuous_actions)
+        indices, decoded_names = (
+            (by_role[CONDITIONAL_ACTION_INDEX], space.continuous_action_names)
             if regime.has_taste_shocks
-            else (by_role[ACTION_INDEX], space.actions)
+            else (by_role[ACTION_INDEX], space.action_names)
         )
         if policy_first is not None:
             # A row the policy read decided is never an empty grid row.
@@ -5852,24 +5953,28 @@ class Model:
             n_query_rows=n_query_rows,
             regime=regime,
             states=space.states,
-            regime_params={
-                **regime.resolved_fixed_params,
-                **regime_kernel_params(flat_params, regime_name=regime_name),
-            },
+            regime_params=frozendict(
+                {
+                    **regime.resolved_fixed_params,
+                    **regime_kernel_params(flat_params, regime_name=regime_name),
+                }
+            ),
             regime_name=regime_name,
             period=period,
         )
-        lookup_grids = MappingProxyType({n: grids[n] for n in decoded})
+        lookup_grids = tuple(grids[name] for name in decoded_names)
         if unit is None or allocations is None:
-            actions = _lookup_values_from_indices(
+            decoded_values = _lookup_values_from_indices(
                 flat_indices=indices, grids=lookup_grids
             )
         else:
-            actions = cast(
-                "MappingProxyType[ActionName, FloatND | IntND]",
+            decoded_values = cast(
+                "tuple[FloatND | IntND, ...]",
                 allocations.operations.dispatch(
                     function=_lookup_values_from_indices,
-                    arguments={"flat_indices": indices, "grids": lookup_grids},
+                    arguments=frozendict(
+                        {"flat_indices": indices, "grids": lookup_grids}
+                    ),
                     # The one row of a stateless query is not divisible across
                     # agent devices, so it is decoded replicated.
                     agent_arg_names=("flat_indices",) if space.states else (),
@@ -5883,12 +5988,13 @@ class Model:
                     budget_bytes=allocations.budget_bytes,
                 ),
             )
-            jax.block_until_ready(actions)
+            jax.block_until_ready(decoded_values)
             unit.close()
         value = by_role[DECISION_VALUE]
+        actions = key_by_names(names=decoded_names, values=decoded_values)
         if policy_first is not None:
             policy_actions, policy_value, accepted = policy_first
-            actions = MappingProxyType(
+            actions = frozendict(
                 {
                     name: jnp.where(accepted, policy_actions[name], grid_action)
                     for name, grid_action in actions.items()
@@ -5897,6 +6003,7 @@ class Model:
             value = jnp.where(accepted[..., None], policy_value, value)
         return _trim_lookup_rows(
             lookup=PolicyLookup(
+                action_names=space.action_names,
                 actions=None if regime.has_taste_shocks else actions,
                 value=value,
                 Q=by_role.get(ACTION_VALUES),
@@ -5916,7 +6023,7 @@ class Model:
 
     def initial_state_grids(
         self, *, regime_name: RegimeName
-    ) -> MappingProxyType[StateName, StateEntry]:
+    ) -> frozendict[StateName, StateEntry]:
         """Return immutable public state declarations for initial-condition recipes.
 
         Composite states expose their original member grids instead of the
@@ -5928,7 +6035,7 @@ class Model:
         regime = self.user_regimes.get(regime_name)
         if regime is None:
             raise InvalidSimulationInputError(
-                f"Unknown regime {regime_name!r}; known: {tuple(self.user_regimes)}."
+                f"Unknown regime {regime_name!r}; known: {self._regime_names_by_id}."
             )
         grids = dict(regime.states)
         for name, lowering in self._composite_states.items():
@@ -5936,7 +6043,7 @@ class Model:
                 continue
             grids.pop(name)
             grids.update(lowering.member_grids[regime_name])
-        return MappingProxyType(grids)
+        return frozendict(grids)
 
     def initial_state_names(self, *, regime_name: RegimeName) -> tuple[StateName, ...]:
         """Return physical per-agent state names for initial observations.
@@ -5948,20 +6055,27 @@ class Model:
         regime = self._regimes.get(regime_name)
         if regime is None:
             raise InvalidSimulationInputError(
-                f"Unknown regime {regime_name!r}; known: {tuple(self._regimes)}."
+                f"Unknown regime {regime_name!r}; known: {self._regime_names_by_id}."
             )
-        names = dict.fromkeys(regime.simulation.state_names)
-        for name, lowering in self._composite_states.items():
-            if name in names:
-                names.pop(name)
-                names.update(dict.fromkeys(lowering.members))
-        for group, process in joint_normal_declarations(
-            regime.simulation.grids
-        ).items():
-            for name in coordinate_names(group=group, process=process):
-                names.pop(name, None)
-            names.update(dict.fromkeys(process.states))
-        return tuple(name for name in names if name not in self._node_state_names)
+        expansions = {
+            coordinate: process.states
+            for group, process in joint_normal_declarations(
+                regime.simulation.grids
+            ).items()
+            for coordinate in coordinate_names(group=group, process=process)
+        }
+        names = []
+        for state in regime.simulation.state_names:
+            composite = self._composite_states.get(state)
+            physical = (
+                composite.members
+                if composite is not None
+                else expansions.get(state, (state,))
+            )
+            names.extend(
+                name for name in physical if name not in self._node_state_names
+            )
+        return unique_in_order(names)
 
     @beartype(conf=SIMULATION_INPUT_CONF)
     def initial_state_bounds(
@@ -6048,7 +6162,7 @@ class Model:
         """Return a regime's state names in its solve's value-array axis order."""
         regime = self._regimes.get(regime_name)
         if regime is None:
-            msg = f"Unknown regime {regime_name!r}; known: {tuple(self._regimes)}."
+            msg = f"Unknown regime {regime_name!r}; known: {self._regime_names_by_id}."
             raise InvalidSimulationInputError(msg)
         return tuple(regime.solution.state_names)
 
@@ -6076,20 +6190,20 @@ class Model:
         """
         regime = self._regimes.get(regime_name)
         if regime is None:
-            msg = f"Unknown regime {regime_name!r}; known: {tuple(self._regimes)}."
+            msg = f"Unknown regime {regime_name!r}; known: {self._regime_names_by_id}."
             raise InvalidSimulationInputError(msg)
         if period is not None and (
             type(period) is not int
             or self.step_of(period=period, regime_name=regime_name)
             not in regime.active_periods
         ):
-            valued = dict.fromkeys(
+            valued = unique_in_order(
                 step // self._time.n_stages for step in regime.active_periods
             )
             msg = (
                 f"State grid period must be an integer at which regime "
                 f"{regime_name!r} is valued; got {period!r}. "
-                f"Valued periods: {tuple(valued)}."
+                f"Valued periods: {valued}."
             )
             raise InvalidSimulationInputError(msg)
         states = regime.solution.state_action_space(
@@ -6306,9 +6420,7 @@ class Model:
             canonical,
             flat_params,
             SuppliedEntryFrames(
-                entries=MappingProxyType({})
-                if overrides is None
-                else overrides.entries,
+                entries=frozendict({}) if overrides is None else overrides.entries,
                 flat_params=flat_params,
             ),
         )
@@ -6343,18 +6455,23 @@ class Model:
         """Resolve named physical shocks before canonical entry allocation."""
         return lower_joint_normal_initial_conditions(
             initial_conditions=initial_conditions,
-            grids_by_regime={
-                name: regime.simulation.grids for name, regime in self._regimes.items()
-            },
-            params_by_regime={
-                name: MappingProxyType(
-                    {
-                        **regime.resolved_fixed_params,
-                        **regime_kernel_params(flat_params, regime_name=name),
-                    }
-                )
-                for name, regime in self._regimes.items()
-            },
+            grids_by_regime=frozendict(
+                {
+                    name: regime.simulation.grids
+                    for name, regime in self._regimes.items()
+                }
+            ),
+            params_by_regime=frozendict(
+                {
+                    name: frozendict(
+                        {
+                            **regime.resolved_fixed_params,
+                            **regime_kernel_params(flat_params, regime_name=name),
+                        }
+                    )
+                    for name, regime in self._regimes.items()
+                }
+            ),
             regime_names_to_ids=self.regime_names_to_ids,
             accept_coordinates=accept_coordinates,
         )
@@ -6373,7 +6490,7 @@ class Model:
             if not {"age", "regime_name"} <= set(initial_conditions.columns):
                 return
             names = initial_conditions["regime_name"].to_numpy()
-            known = np.isin(names, list(self.regime_names_to_ids))
+            known = np.isin(names, self._regime_names_by_id)
             self._fail_if_start_pairs_are_not_permitted(
                 codes=np.asarray(
                     [self.regime_names_to_ids[name] for name in names[known]],
@@ -6563,21 +6680,23 @@ class Model:
             reachability=self.reachability,
             use_categorical_codes=use_categorical_codes,
             query_periods_by_phase=self._query_periods_by_phase,
-            required_periods_by_regime={
-                name: tuple(
-                    sorted(
-                        set(regime.active_periods)
-                        | {
-                            period
-                            for period, active in enumerate(
-                                regime.simulation.reachability.active_regimes_by_period
-                            )
-                            if name in active
-                        }
+            required_periods_by_regime=frozendict(
+                {
+                    name: tuple(
+                        sorted(
+                            set(regime.active_periods)
+                            | {
+                                period
+                                for period, active in enumerate(
+                                    regime.simulation.reachability.active_regimes_by_period
+                                )
+                                if name in active
+                            }
+                        )
                     )
-                )
-                for name, regime in self._regimes.items()
-            },
+                    for name, regime in self._regimes.items()
+                }
+            ),
         )
         if array_writer is not None:
             # The completed mapping takes ownership of any admitted Series leaves
@@ -6597,8 +6716,6 @@ class Model:
         )
         ordinary_flat_params = flat_params
         if self.shocks:
-            from _lcm.current_iid import resolve_group_params  # noqa: PLC0415
-
             group_flat_params = cast(
                 "FlatParams",
                 resolve_group_params(
@@ -6618,13 +6735,11 @@ class Model:
                 for name, slots in group_flat_params.items()
                 if self.shocks[name].correlation is None
             }
-            from _lcm.current_iid import CORRELATION_SUPPORT_ARGUMENT  # noqa: PLC0415
-
             group_flat_params = cast(
                 "FlatParams",
-                MappingProxyType(
+                frozendict(
                     {
-                        name: MappingProxyType(
+                        name: frozendict(
                             {
                                 **slots,
                                 **(
@@ -6645,13 +6760,15 @@ class Model:
             group_flat_params = cast_params_to_canonical_dtypes(
                 group_flat_params,
                 array_writer=array_writer,
-                roles={
-                    qname_from_tree_path((name, slot)): role
-                    for name, slots in self._shock_registry.param_roles.items()
-                    for slot, role in slots.items()
-                },
+                roles=frozendict(
+                    {
+                        qname_from_tree_path((name, slot)): role
+                        for name, slots in self._shock_registry.param_roles.items()
+                        for slot, role in slots.items()
+                    }
+                ),
             )
-            flat_params = MappingProxyType({**flat_params, **group_flat_params})
+            flat_params = frozendict({**flat_params, **group_flat_params})
         _validate_param_types(flat_params)
         fail_if_nonpositive_taste_shock_scale(ordinary_flat_params)
         return flat_params
@@ -6668,7 +6785,7 @@ class Model:
             if not regime.active_periods:
                 continue
             for phase in (regime.solution, regime.simulation):
-                params = MappingProxyType(
+                params = frozendict(
                     {
                         **regime.resolved_fixed_params,
                         **regime_kernel_params(flat_params, regime_name=regime_name),
@@ -6709,7 +6826,7 @@ class Model:
 
 
 # The output role each intermediate a policy lookup can keep is published under.
-_INTERMEDIATE_ROLES: MappingProxyType[Intermediate, str] = MappingProxyType(
+_INTERMEDIATE_ROLES: frozendict[Intermediate, str] = frozendict(
     {
         "Q": ACTION_VALUES,
         "F": ACTION_FEASIBILITY,
@@ -6718,6 +6835,20 @@ _INTERMEDIATE_ROLES: MappingProxyType[Intermediate, str] = MappingProxyType(
         "Q_objective": OBJECTIVE_PROFILE,
     }
 )
+
+
+def _joint_policy_rows(*, states: PolicyStates) -> int:
+    """Require one common agent extent before expanding physical inputs."""
+    if any(np.ndim(column) != 1 for column in states.values()):
+        raise InvalidInitialConditionsError(
+            "Joint normal policy inputs must be one-dimensional arrays."
+        )
+    lengths = {len(column) for column in states.values()}
+    if len(lengths) > 1:
+        raise InvalidInitialConditionsError(
+            "Joint normal policy inputs must have matching lengths."
+        )
+    return max(lengths, default=1)
 
 
 def _fail_if_invalid_intermediates(
@@ -6738,7 +6869,7 @@ def _fail_if_invalid_intermediates(
     if unknown:
         msg = (
             f"keep_intermediates names unknown intermediates {unknown}; choose "
-            f"from {tuple(_INTERMEDIATE_ROLES)}."
+            f"from {tuple(sorted(_INTERMEDIATE_ROLES))}."
         )
         raise InvalidSimulationInputError(msg)
     repeated = sorted(
@@ -6832,9 +6963,9 @@ def _encode_lookup_values(
     given: Mapping[str, jax.Array],
     value_grids: Mapping[str, DiscreteGrid],
     kind: str,
-) -> MappingProxyType[str, jax.Array]:
+) -> frozendict[str, jax.Array]:
     """Replace the values of value-grid variables in a policy lookup by codes."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: jnp.asarray(
                 encode_grid_values(
@@ -6905,14 +7036,14 @@ def _float_role_identity(
     *,
     fixed_params: Mapping[ShockGroupName, UserParamsNode],
     roles: Mapping[ShockGroupName, Mapping[ParameterName, NumericRole]],
-) -> MappingProxyType[ShockGroupName, UserParamsNode]:
+) -> frozendict[ShockGroupName, UserParamsNode]:
     """Write each fixed float-role group leaf as the float its value denotes.
 
     The boundary cast turns an integer in a float-role slot into a float, so the
     semantic identity reads that slot as a float too: `mu=1` and `mu=1.0` fix one
     law. Every other leaf, an integer callback input included, is unchanged.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: (
                 {
@@ -6962,16 +7093,15 @@ def _note_near_miss_params(
         if isinstance(node, dict):
             _note_near_miss_params(template=node, candidates=candidates)
             continue
-        closest = max(
-            candidates,
-            key=lambda name: SequenceMatcher(None, arg_name, name).ratio(),
-            default=None,
+        # Break equal similarity scores by name in the displayed suggestion.
+        score, closest = max(
+            (
+                (SequenceMatcher(None, arg_name, name).ratio(), name)
+                for name in candidates
+            ),
+            default=(0.0, ""),
         )
-        if (
-            closest is not None
-            and SequenceMatcher(None, arg_name, closest).ratio()
-            >= _PARAM_NAME_SIMILARITY_THRESHOLD
-        ):
+        if score >= _PARAM_NAME_SIMILARITY_THRESHOLD:
             template[arg_name] = (
                 f"{node}  [close to {candidates[closest]} {closest!r}; typo?]"
             )
@@ -6986,8 +7116,8 @@ def _shock_timing(
     regimes: Mapping[RegimeName, UserRegime],
     groups: Mapping[ShockGroupName, ShockGroup],
     post_decision_shocks: Mapping[RegimeName, Mapping[ShockName, _IIDProcess]],
-    post_decision_states: Mapping[RegimeName, Mapping[StateName, _IIDProcess]],
-) -> MappingProxyType[RegimeName, ShockTiming]:
+    post_decision_order: frozendict[RegimeName, tuple[StateName, ...]],
+) -> frozendict[RegimeName, ShockTiming]:
     """Name, per regime, the shocks carrying an axis and those integrated out."""
     group_of = {shock: name for name, group in groups.items() for shock in group.shocks}
     timing: dict[RegimeName, ShockTiming] = {}
@@ -6997,27 +7127,27 @@ def _shock_timing(
             if isinstance(regime.shocks, Phased)
             else regime.shocks
         )
-        axis = tuple(dict.fromkeys(listed)) + tuple(
+        axis = unique_in_order(listed) + tuple(
             state
-            for state, grid in regime.states.items()
-            if isinstance(grid, _IIDProcess)
+            for state in regime.state_order
+            if isinstance(regime.states[state], _IIDProcess)
         )
-        integrated = tuple(
-            dict.fromkeys(
-                group_of[shock] for shock in post_decision_shocks.get(name, {})
-            )
-        ) + tuple(post_decision_states.get(name, {}))
+        local = post_decision_order.get(name, ())
+        shocks = post_decision_shocks.get(name, {})
+        integrated = unique_in_order(
+            group_of[shock] for shock in local if shock in shocks
+        ) + tuple(state for state in local if state not in shocks)
         timing[name] = (axis, integrated)
-    return MappingProxyType(timing)
+    return frozendict(timing)
 
 
 def _get_param_name_candidates(
     regimes: Mapping[RegimeName, UserRegime],
-) -> MappingProxyType[RegimeName, MappingProxyType[ReferenceName, str]]:
+) -> frozendict[RegimeName, frozendict[ReferenceName, str]]:
     """Keep each regime's declared state, action and callable names for typo notes."""
-    return MappingProxyType(
+    return frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {
                     **{
                         name: "state"
@@ -7046,7 +7176,7 @@ def _get_param_name_candidates(
 
 def _validate_sharded_state_capability(
     *,
-    user_regimes: MappingProxyType[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
     model_states: Mapping[StateName, StateEntry],
     sharded_states: frozenset[StateName],
@@ -7187,7 +7317,7 @@ def _supports_unsharded_continuous_process(grid: Grid) -> bool:
 def _with_action_partition_ceilings(
     *,
     execution: ResolvedExecution,
-    user_regimes: MappingProxyType[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
 ) -> ResolvedExecution:
     """Admit an `action_partitions` request and record its width ceilings.
@@ -7199,7 +7329,7 @@ def _with_action_partition_ceilings(
     """
     if not execution.action_partitions:
         return execution
-    fixed_widths_by_regime = MappingProxyType(
+    fixed_widths_by_regime = frozendict(
         {
             regime_name: execution.widths_for(regime_name=regime_name)
             for regime_name in execution.action_partitions
@@ -7226,7 +7356,7 @@ def _with_action_partition_ceilings(
 
 def _fail_if_a_sharded_state_is_pruned(
     *,
-    user_regimes: MappingProxyType[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     pruned_variables: Mapping[RegimeName, frozenset[str]],
     sharded_states: frozenset[StateName],
 ) -> None:
@@ -7356,8 +7486,8 @@ def _require_value_placement_headroom(
             scratch_bytes[device] = scratch_bytes.get(device, 0) + byte_count
     require_transfer_headroom(
         live=live,
-        destination_bytes=destination_bytes,
-        scratch_bytes=scratch_bytes,
+        destination_bytes=frozendict(destination_bytes),
+        scratch_bytes=frozendict(scratch_bytes),
         budget_bytes=budget_bytes,
         devices=resolve_budget_devices(execution_devices=devices, live=live),
         budget_note=budget_note,
@@ -7379,8 +7509,8 @@ def _fail_if_a_queried_state_has_no_feasible_action(
     has_actions: bool,
     n_query_rows: int | None,
     regime: Regime,
-    states: Mapping[StateName, FloatND | IntND],
-    regime_params: Mapping[QualifiedName, ParamsLeaf],
+    states: frozendict[StateName, FloatND | IntND],
+    regime_params: frozendict[QualifiedName, ParamsLeaf],
     regime_name: RegimeName,
     period: int,
 ) -> None:
@@ -7464,8 +7594,8 @@ def _admit_trimmed_lookup_rows(
             "jax.Array",
             allocations.operations.dispatch(
                 function=_leading_rows,
-                arguments={"array": array},
-                static_arguments={"n_rows": n_rows},
+                arguments=frozendict({"array": array}),
+                static_arguments=frozendict({"n_rows": n_rows}),
                 agent_arg_names=("array",),
                 devices=unit.runtime.agent_devices,
                 live_footprint=functools.partial(
@@ -7476,6 +7606,7 @@ def _admit_trimmed_lookup_rows(
                         tuple(
                             getattr(lookup, field.name)
                             for field in dataclasses.fields(lookup)
+                            if field.name != "action_names"
                         ),
                         kept,
                     ),
@@ -7496,12 +7627,12 @@ def _map_lookup_arrays(
     """Apply `func` to every array a lookup holds."""
 
     def apply(
-        each: jax.Array | Mapping[ActionName, jax.Array] | None,
-    ) -> jax.Array | MappingProxyType[ActionName, jax.Array] | None:
+        each: jax.Array | PolicyActionGrids | None,
+    ) -> jax.Array | frozendict[ActionName, jax.Array] | None:
         if each is None:
             return None
         if isinstance(each, Mapping):
-            return MappingProxyType({name: func(a) for name, a in each.items()})
+            return frozendict({name: func(a) for name, a in each.items()})
         return func(each)
 
     return dataclasses.replace(
@@ -7509,6 +7640,7 @@ def _map_lookup_arrays(
         **{
             field.name: apply(getattr(lookup, field.name))
             for field in dataclasses.fields(lookup)
+            if field.name != "action_names"
         },
     )
 

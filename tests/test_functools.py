@@ -1,7 +1,6 @@
 import inspect
 import re
 from functools import partial
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -9,6 +8,7 @@ from jax import vmap
 from numpy.testing import assert_array_almost_equal as aaae
 
 from _lcm.utils.functools import (
+    _split_bound_arguments,
     all_as_kwargs,
     allow_args,
     allow_only_kwargs,
@@ -16,6 +16,27 @@ from _lcm.utils.functools import (
     get_union_of_args,
 )
 from lcm.typing import IntND
+
+
+def test_positional_forwarding_follows_the_signature() -> None:
+    signature = inspect.Signature(
+        [
+            inspect.Parameter("z", inspect.Parameter.POSITIONAL_ONLY),
+            inspect.Parameter("a", inspect.Parameter.POSITIONAL_ONLY),
+            inspect.Parameter(
+                "optional", inspect.Parameter.POSITIONAL_OR_KEYWORD, default=0
+            ),
+        ]
+    )
+    bound = inspect.BoundArguments(signature, {"a": 2, "z": 7})
+    args, kwargs = _split_bound_arguments(
+        bound=bound,
+        n_positional=2,
+        original_signature=signature,
+        adapted_signature=signature,
+    )
+    assert args == (7, 2)
+    assert not kwargs
 
 
 def test_get_union_of_args() -> None:
@@ -76,7 +97,7 @@ def test_all_as_kwargs_empty_kwargs() -> None:
 def test_all_as_kwargs_returns_a_read_only_mapping() -> None:
     """The keyword view of the arguments cannot be mutated."""
     got = all_as_kwargs(args=(1,), kwargs={"b": 2}, arg_names=["a", "b"])
-    assert isinstance(got, MappingProxyType)
+    assert isinstance(got, frozendict)
 
 
 def test_convert_kwargs_to_args() -> None:

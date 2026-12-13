@@ -50,57 +50,57 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            python-version: '3.14'
+            python-version: '3.15'
             leg: fp64-linux
             shard: 1
             shards: 5
           - os: ubuntu-latest
-            python-version: '3.14'
+            python-version: '3.15'
             leg: fp64-linux
             shard: 2
             shards: 5
           - os: ubuntu-latest
-            python-version: '3.14'
+            python-version: '3.15'
             leg: fp64-linux
             shard: 3
             shards: 5
           - os: ubuntu-latest
-            python-version: '3.14'
+            python-version: '3.15'
             leg: fp64-linux
             shard: 4
             shards: 5
           - os: ubuntu-latest
-            python-version: '3.14'
+            python-version: '3.15'
             leg: fp64-linux
             shard: 5
             shards: 5
           - os: macos-latest
-            python-version: '3.14'
+            python-version: '3.15'
             leg: fp64-macos
             shard: 1
             shards: 4
           - os: macos-latest
-            python-version: '3.14'
+            python-version: '3.15'
             leg: fp64-macos
             shard: 2
             shards: 4
           - os: macos-latest
-            python-version: '3.14'
+            python-version: '3.15'
             leg: fp64-macos
             shard: 3
             shards: 4
           - os: macos-latest
-            python-version: '3.14'
+            python-version: '3.15'
             leg: fp64-macos
             shard: 4
             shards: 4
           - os: windows-latest
-            python-version: '3.14'
+            python-version: '3.15'
             leg: fp64-windows
             shard: 1
             shards: 2
           - os: windows-latest
-            python-version: '3.14'
+            python-version: '3.15'
             leg: fp64-windows
             shard: 2
             shards: 2
@@ -466,7 +466,7 @@ jobs:
   # The two exhaustive source-certificate campaigns verify Python AST, string,
   # path and hash properties of the certified corridor. Nothing in them executes
   # JAX or depends on the working precision, so their full mutation population
-  # runs ONCE here, on Linux/Python 3.14, instead of four times across the
+  # runs ONCE here, on Linux/Python 3.15, instead of four times across the
   # numerical matrix. Source bytes and the Python version are this lane's
   # authority, not the runner's OS. The platform-sensitive part -- line-ending
   # canonical hashing, nested-checkout path lookup, a clean acceptance and one
@@ -493,7 +493,7 @@ jobs:
   # full pass of the mutation runner, which with this campaign exceeds one job's
   # budget.
   tests-source-contract:
-    name: Run the source-only certificate campaign (Linux, 3.14)
+    name: Run the source-only certificate campaign (Linux, 3.15)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -618,7 +618,7 @@ jobs:
   # aggregation and spreads only the independent per-tree verifications over
   # the runner's four cores (`tests/candidate_certificate/runner_replay.py`).
   tests-source-certificate-standalone:
-    name: Run the standalone candidate certificate (Linux, 3.14)
+    name: Run the standalone candidate certificate (Linux, 3.15)
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -2904,7 +2904,7 @@ jobs:
   # `benchmarks/`, so this lane carries no execution-policy flags. The scaling
   # and discrete-control subprojects keep their own harnesses.
   tests-benchmarks:
-    name: Run the benchmark harness tests (Linux, 3.14)
+    name: Run the benchmark harness tests (Linux, 3.15)
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30

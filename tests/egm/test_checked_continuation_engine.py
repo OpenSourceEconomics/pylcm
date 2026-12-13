@@ -3,7 +3,6 @@
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import (
     Literal,
     NamedTuple,
@@ -72,7 +71,7 @@ type _CountMetadata = tuple[tuple[tuple[int, ...], str], ...]
 
 
 class _SelectInputs(TypedDict):
-    graph: Mapping[str, CoreProgram]
+    graph: frozendict[str, CoreProgram]
     retain_replay: bool
     selected_artifact_keys: NotRequired[frozenset[ArtifactKey]]
     collect_continuation_read_counts: NotRequired[bool]
@@ -83,7 +82,7 @@ class _ConsumeInputs(TypedDict):
     continuation_key: ArtifactKey | None
     regime_name: RegimeName
     period: int
-    artifact_authorities: NotRequired[Mapping[ArtifactKey, ArtifactAuthority]]
+    artifact_authorities: NotRequired[frozendict[ArtifactKey, ArtifactAuthority]]
 
 
 class _DcReadInputs(TypedDict):
@@ -122,7 +121,7 @@ class _ConsumeCall(Protocol):
         continuation_key: ArtifactKey | None,
         regime_name: RegimeName,
         period: int,
-        artifact_authorities: Mapping[ArtifactKey, ArtifactAuthority] = ...,
+        artifact_authorities: frozendict[ArtifactKey, ArtifactAuthority] = ...,
     ) -> ConsumedKernelOutput: ...
 
 
@@ -155,7 +154,7 @@ class _StepCall(Protocol):
         step: _EGMStep,
         /,
         *,
-        next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         _lcm_stochastic_node_width: int | None = None,
         _lcm_cell_width: int | None = None,
         _lcm_savings_point_width: int | None = None,
@@ -350,7 +349,7 @@ def _make_step_observer(
     def step(
         self: _EGMStep,
         *,
-        next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         _lcm_stochastic_node_width: int | None = None,
         _lcm_cell_width: int | None = None,
         _lcm_savings_point_width: int | None = None,

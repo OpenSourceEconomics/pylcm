@@ -289,7 +289,7 @@ def make_alive_dead_model(
         solver=GridSearch(),
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=ages,
         regime_id_class=RegimeId,
         states=dict(model_states) if model_states else {},

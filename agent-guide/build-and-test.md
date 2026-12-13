@@ -1,7 +1,7 @@
 ## Build & Test
 
 This project uses [pixi](https://pixi.sh/) for dependency management and task
-automation. Python 3.14+ is required.
+automation. Python 3.15+ is required.
 
 Name the environment on every task that several environments provide. The `tests` feature
 belongs to four of them (`tests-cpu`, `tests-cuda12`, `tests-cuda13`, `type-checking`),

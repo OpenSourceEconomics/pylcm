@@ -13,12 +13,11 @@ reads the user's coarseness off it.
 """
 
 import inspect
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
-from typing import Literal, cast, no_type_check
+from typing import Annotated, Literal, cast, no_type_check
 
 import jax.numpy as jnp
+from beartype.vale import IsInstance
 from dags import get_annotations
 from dags.annotations import ensure_annotations_are_strings
 
@@ -34,6 +33,7 @@ from _lcm.regime_building.value_adapter import (
     AdaptableEntry,
     AdapterGrid,
     AdapterMemo,
+    DeclaredDerivedCategoricals,
     StageClock,
     ValueAdapter,
     adapt_collective_utility,
@@ -49,6 +49,7 @@ from _lcm.user_regime_validation import (
     _validate_completeness,
     inherits_shipped_form,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.error_messages import format_messages
 from lcm.case_piece import CaseBoundary
 from lcm.collective import CollectiveUtility
@@ -75,12 +76,20 @@ from lcm.typing import (
     UserFunction,
     ValueND,
 )
+lazy from _lcm.egm.nbegm import collect_nbegm_metadata
 
 # A user `Regime` after model-build finalization. Runtime-equivalent to
 # `lcm.regime.Regime`; internal signatures use this alias to mark values
 # produced by `finalize_regimes` (model-level slots merged, completeness
 # validated).
 type FinalizedUserRegime = UserRegime
+
+# One slot of a `Regime` (`functions`, `states`, ...), as the regime holds it: a
+# public `Mapping` field that the regime freezes on construction.
+type _RegimeSlot = Annotated[
+    frozendict[str, AdaptableEntry],
+    IsInstance[frozendict],
+]
 
 
 def no_utility() -> FloatND:
@@ -128,16 +137,17 @@ def _linking(
 
 def finalize_regimes(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
-    derived_categoricals: Mapping[FunctionName, DiscreteGrid],
+    derived_categoricals: DeclaredDerivedCategoricals,
     koopmans_aggregator: UserFunction,
     certainty_equivalent: CertaintyEquivalent,
-    value_grids_by_regime: Mapping[RegimeName, Mapping[str, AdapterGrid]] | None = None,
+    value_grids_by_regime: frozendict[RegimeName, frozendict[str, AdapterGrid]]
+    | None = None,
     adapters: AdapterMemo | None = None,
-    linked: Mapping[RegimeName, frozenset[int]] = MappingProxyType({}),
+    linked: frozendict[RegimeName, frozenset[int]] = frozendict({}),
     without_utility: frozenset[RegimeName] = frozenset(),
-) -> MappingProxyType[RegimeName, FinalizedUserRegime]:
+) -> frozendict[RegimeName, FinalizedUserRegime]:
     """Finalize every user regime for the model build.
 
     Merges model-level `derived_categoricals` into each regime (a regime
@@ -180,9 +190,13 @@ def finalize_regimes(
     """
     _fail_if_a_joint_coordinate_is_a_discrete_state(user_regimes=user_regimes)
     _fail_if_continuation_slot_is_mixed(
-        user_regimes={
-            name: regime for name, regime in user_regimes.items() if name not in linked
-        },
+        user_regimes=frozendict(
+            {
+                name: regime
+                for name, regime in user_regimes.items()
+                if name not in linked
+            }
+        ),
         laws=laws,
         slot="koopmans_aggregator",
     )
@@ -256,9 +270,9 @@ def finalize_regimes(
         # them straight into `functions` would put the decomposition where the
         # declaration was. The write-back goes by provenance instead.
         engine_functions = cast(
-            "Mapping[FunctionName, UserFunction | Phased | None]",
+            "frozendict[FunctionName, UserFunction | Phased | None]",
             _adapt_slot(
-                slot=functions,
+                slot=frozendict(functions),
                 value_grids=value_grids,
                 encoded=frozenset(merged),
                 adapters=adapters,
@@ -274,36 +288,41 @@ def finalize_regimes(
             engine_functions=engine_functions,
             # A carried state's imputation returns the state's value.
             states=cast(
-                "Mapping[StateName, StateEntry]",
+                "frozendict[StateName, StateEntry]",
                 _adapt_slot(
-                    slot=declaring.states,
+                    slot=frozendict(declaring.states),
                     value_grids=value_grids,
                     encoded=frozenset(declaring.states),
                     adapters=adapters,
                 ),
             ),
             state_transitions=cast(
-                "Mapping[StateName, StateTransitionEntry]",
+                "frozendict[StateName, StateTransitionEntry]",
                 _adapt_slot(
-                    slot=user_regime.state_transitions,
+                    slot=frozendict(user_regime.state_transitions),
                     value_grids=value_grids,
                     encoded=frozenset(user_regime.state_transitions),
                     adapters=adapters,
                 ),
             ),
             joint_transitions=cast(
-                "Mapping[RegimeName, Mapping[str, JointTransition | Phased]]",
+                "frozendict[RegimeName, frozendict[str, JointTransition | Phased]]",
                 _adapt_slot(
-                    slot=declaring.joint_transitions,
+                    slot=frozendict(
+                        {
+                            target: frozendict(kernels)
+                            for target, kernels in declaring.joint_transitions.items()
+                        }
+                    ),
                     value_grids=value_grids,
                     encoded=frozenset(),
                     adapters=adapters,
                 ),
             ),
             constraints=cast(
-                "Mapping[FunctionName, ConstraintEntry]",
+                "frozendict[FunctionName, ConstraintEntry]",
                 _adapt_slot(
-                    slot=user_regime.constraints,
+                    slot=frozendict(user_regime.constraints),
                     value_grids=value_grids,
                     encoded=frozenset(),
                     adapters=adapters,
@@ -338,14 +357,14 @@ def finalize_regimes(
             )
         finalized._validate_finalized_structure(regime_name=regime_name)  # noqa: SLF001
         result[regime_name] = finalized
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def _adapt_composition_action(
     *,
     declaration: CompositionAction | None,
-    source_grids: Mapping[str, AdapterGrid],
-    grids_by_regime: Mapping[RegimeName, Mapping[str, AdapterGrid]],
+    source_grids: frozendict[str, AdapterGrid],
+    grids_by_regime: frozendict[RegimeName, frozendict[str, AdapterGrid]],
     adapters: AdapterMemo,
 ) -> CompositionAction | None:
     """Decode source reads and encode only projected destination-state outputs."""
@@ -363,8 +382,10 @@ def _adapt_composition_action(
         )
 
     def projection(
-        *, value: Mapping[str, UserFunction] | Phased, destination: RegimeName
-    ) -> Mapping[str, UserFunction] | Phased:
+        *,
+        value: frozendict[str, UserFunction] | Phased,
+        destination: RegimeName,
+    ) -> frozendict[str, UserFunction] | Phased:
         if isinstance(value, Phased):
             solve = projection(value=value.solve, destination=destination)
             return Phased(
@@ -373,7 +394,7 @@ def _adapt_composition_action(
                 if value.solve is value.simulate
                 else projection(value=value.simulate, destination=destination),
             )
-        return MappingProxyType(
+        return frozendict(
             {
                 name: adapt_user_function(
                     func=cast("UserFunction", _authored(function)),
@@ -395,7 +416,10 @@ def _adapt_composition_action(
             counterparty=replace(
                 counterparty,
                 projection=projection(
-                    value=counterparty.projection, destination=counterparty.regime
+                    value=counterparty.projection
+                    if isinstance(counterparty.projection, Phased)
+                    else frozendict(counterparty.projection),
+                    destination=counterparty.regime,
                 ),
             ),
         )
@@ -408,7 +432,7 @@ def _adapt_composition_action(
                 rule.transfer,
                 default=adapt_user_function(
                     func=rule.transfer.default,
-                    value_grids={"period": clock},
+                    value_grids=frozendict({"period": clock}),
                     encode=None,
                     adapters=adapters,
                 ),
@@ -422,7 +446,10 @@ def _adapt_composition_action(
             role: replace(
                 target,
                 projection=projection(
-                    value=target.projection, destination=target.regime
+                    value=target.projection
+                    if isinstance(target.projection, Phased)
+                    else frozendict(target.projection),
+                    destination=target.regime,
                 ),
                 utility_adjustment=adapted(target.utility_adjustment),
             )
@@ -434,8 +461,8 @@ def _adapt_composition_action(
 def _with_adapted_household(
     *,
     user_regime: UserRegime,
-    engine_functions: Mapping[FunctionName, UserFunction | Phased | None],
-    value_grids: Mapping[str, AdapterGrid],
+    engine_functions: frozendict[FunctionName, UserFunction | Phased | None],
+    value_grids: frozendict[str, AdapterGrid],
     adapters: AdapterMemo,
 ) -> UserRegime:
     """Return the regime whose collective utility declares the engine's bodies.
@@ -479,13 +506,13 @@ def _authored(
 
 def _adapt_slot(
     *,
-    slot: Mapping[str, AdaptableEntry],
-    value_grids: Mapping[str, AdapterGrid],
+    slot: _RegimeSlot,
+    value_grids: frozendict[str, AdapterGrid],
     encoded: frozenset[str],
     adapters: AdapterMemo,
-) -> MappingProxyType[str, AdaptableEntry]:
+) -> frozendict[str, AdaptableEntry]:
     """Adapt one regime slot; entries named in `encoded` return their grid's code."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: adapt_entry(
                 entry=entry,
@@ -501,7 +528,7 @@ def _adapt_slot(
 
 
 def _fail_if_a_joint_coordinate_is_a_discrete_state(
-    *, user_regimes: Mapping[RegimeName, UserRegime]
+    *, user_regimes: frozendict[RegimeName, UserRegime]
 ) -> None:
     """Reject a discrete state spelled like another regime's joint coordinate.
 
@@ -514,15 +541,17 @@ def _fail_if_a_joint_coordinate_is_a_discrete_state(
         name: (regime_name, group)
         for regime_name, regime in user_regimes.items()
         for group, process in joint_normal_declarations(
-            {
-                name: grid
-                for name, grid in regime.states.items()
-                if isinstance(grid, Grid)
-            }
+            frozendict(
+                {
+                    name: grid
+                    for name, grid in regime.states.items()
+                    if isinstance(grid, Grid)
+                }
+            )
         ).items()
         for name in coordinate_names(group=group, process=process)
     }
-    error_messages = [
+    error_messages = sorted(
         f"State '{name}' of regime '{regime_name}' is discrete, but regime "
         f"'{owners[name][0]}' names a coordinate of its joint normal process "
         f"'{owners[name][1]}' the same way, and both would share one "
@@ -533,7 +562,7 @@ def _fail_if_a_joint_coordinate_is_a_discrete_state(
         and isinstance(
             entry.simulate if isinstance(entry, Phased) else entry, DiscreteGrid
         )
-    ]
+    )
     if error_messages:
         raise RegimeInitializationError(format_messages(error_messages))
 
@@ -542,10 +571,8 @@ def _compose_case_piece_outputs(
     *, functions: dict[FunctionName, UserFunction | Phased | None]
 ) -> None:
     """Build each split output declared by a complete pair of case pieces."""
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-
-    registry = collect_nbegm_metadata(functions=functions)
-    producer_names = dict.fromkeys(
+    registry = collect_nbegm_metadata(functions=frozendict(functions))
+    producer_names = unique_in_order(
         name
         for piece_set in registry.piece_sets
         for name in (
@@ -587,9 +614,9 @@ def _build_case_output(
             predicate_name=piece_set.predicate_name,
             when_func=piece_set.when_func,
             otherwise_func=piece_set.otherwise_func,
-            argument_annotations={
-                name: _return_annotation(functions[name]) for name in producer_names
-            },
+            argument_annotations=tuple(
+                (name, _return_annotation(functions[name])) for name in producer_names
+            ),
             return_annotation=_case_output_annotation(
                 functions=functions,
                 output=piece_set.output,
@@ -611,8 +638,8 @@ class _ComposedCaseOutput:
     """Name of the piece owning the predicate's `True` side."""
     otherwise_func: FunctionName
     """Name of the piece owning the predicate's `False` side."""
-    argument_annotations: dict[str, str]
-    """Annotation of each producer, in signature order."""
+    argument_annotations: tuple[tuple[ReferenceName, str], ...]
+    """Each producer with its annotation, in signature order."""
     return_annotation: str
     """Annotation of the output."""
 
@@ -639,27 +666,30 @@ class _ComposedCaseOutput:
 def _with_inferred_case_annotations(
     *,
     function: UserFunction,
-    functions: Mapping[FunctionName, UserFunction | Phased | None],
+    functions: dict[FunctionName, UserFunction | Phased | None],
 ) -> UserFunction:
     """Fill only missing DAG annotations on an internal case-function proxy."""
     annotations = ensure_annotations_are_strings(get_annotations(function))
-    argument_annotations = {}
+    argument_annotations: list[tuple[ReferenceName, str]] = []
     for name in inspect.signature(function).parameters:
         inferred = _annotation_for_argument(functions=functions, name=name)
         declared = annotations.get(name)
-        argument_annotations[name] = (
-            inferred
-            if isinstance(function, Condition) and inferred != "no_annotation_found"
-            else declared
-            if declared not in {None, "no_annotation_found"}
-            else inferred
+        argument_annotations.append(
+            (
+                name,
+                inferred
+                if isinstance(function, Condition) and inferred != "no_annotation_found"
+                else declared
+                if declared not in {None, "no_annotation_found"}
+                else inferred,
+            )
         )
 
     return cast(
         "UserFunction",
         _AnnotatedCaseFunction(
             function=function,
-            argument_annotations=argument_annotations,
+            argument_annotations=tuple(argument_annotations),
             return_annotation=annotations.get("return", "no_annotation_found"),
         ),
     )
@@ -676,8 +706,8 @@ class _AnnotatedCaseFunction:
 
     function: UserFunction
     """The case function evaluated on each call."""
-    argument_annotations: dict[str, str]
-    """Annotation of each argument, in signature order."""
+    argument_annotations: tuple[tuple[ReferenceName, str], ...]
+    """Each argument with its annotation, in signature order."""
     return_annotation: str
     """Annotation of the return value."""
 
@@ -722,7 +752,7 @@ _PROTECTED_WRAPPER_ATTRIBUTES: frozenset[str] = frozenset(
 
 def _annotation_for_argument(
     *,
-    functions: Mapping[FunctionName, UserFunction | Phased | None],
+    functions: dict[FunctionName, UserFunction | Phased | None],
     name: str,
 ) -> str:
     """Return a concrete annotation used for a generated function argument."""
@@ -737,7 +767,7 @@ def _annotation_for_argument(
 
 def _case_output_annotation(
     *,
-    functions: Mapping[FunctionName, UserFunction | Phased | None],
+    functions: dict[FunctionName, UserFunction | Phased | None],
     output: str,
     branch_names: tuple[str, str],
 ) -> str:
@@ -844,10 +874,10 @@ class _ComposedResources:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={
-                self.base_name: self.base_annotation,
-                self.cost_name: self.cost_annotation,
-            },
+            args=(
+                (self.base_name, self.base_annotation),
+                (self.cost_name, self.cost_annotation),
+            ),
             return_annotation=self.base_annotation,
             name=self.resources_name,
         )
@@ -879,7 +909,7 @@ def _merge_derived_categoricals(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    derived_categoricals: Mapping[FunctionName, DiscreteGrid],
+    derived_categoricals: DeclaredDerivedCategoricals,
 ) -> dict[FunctionName, DiscreteGrid]:
     """Merge model-level derived categoricals into one regime's mapping.
 
@@ -901,7 +931,7 @@ def _merge_derived_categoricals(
 
 def _fail_if_continuation_slot_is_mixed(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     slot: Literal["koopmans_aggregator", "certainty_equivalent"],
 ) -> None:
@@ -933,25 +963,28 @@ def _fail_if_continuation_slot_is_mixed(
 def _publish_signature(
     *,
     target: _ComposedCaseOutput | _AnnotatedCaseFunction | _ComposedResources,
-    args: Mapping[ReferenceName, str],
+    args: tuple[tuple[ReferenceName, str], ...],
     return_annotation: str,
     name: str,
 ) -> None:
     """Publish a DAG-facing signature, annotations, and name on a callable instance.
 
     The instance is a frozen dataclass, so the attributes go through
-    `object.__setattr__`. `args` maps each argument name to its annotation
-    string; the DAG reads both the signature and `__annotations__`.
+    `object.__setattr__`. `args` pairs each argument name with its annotation
+    string, in signature order; the DAG reads both the signature and
+    `__annotations__`.
     """
     signature = inspect.Signature(
         [
             inspect.Parameter(
                 arg, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=annotation
             )
-            for arg, annotation in args.items()
+            for arg, annotation in args
         ],
         return_annotation=return_annotation,
     )
     object.__setattr__(target, "__signature__", signature)
-    object.__setattr__(target, "__annotations__", {**args, "return": return_annotation})
+    object.__setattr__(
+        target, "__annotations__", {**dict(args), "return": return_annotation}
+    )
     object.__setattr__(target, "__name__", name)

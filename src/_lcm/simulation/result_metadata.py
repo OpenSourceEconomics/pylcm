@@ -1,8 +1,6 @@
 """Metadata and discrete-output dtypes for `SimulationResult`."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
@@ -15,6 +13,7 @@ from _lcm.processes.joint_normal_lowering import (
 from _lcm.regime_building.processing import compute_merged_discrete_categories
 from _lcm.time import TimeAxis, stages_per_period, step_count
 from _lcm.typing import ActionName, ProcessName, RegimeName, RegimeNamesToIds, StateName
+from _lcm.utils.containers import by_position
 from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
 from lcm.processes import JointNormalIIDProcess
@@ -44,13 +43,13 @@ class ResultMetadata:
     n_agents: int
     """Number of agents simulated."""
 
-    regime_to_states: MappingProxyType[RegimeName, tuple[StateName, ...]]
+    regime_to_states: frozendict[RegimeName, tuple[StateName, ...]]
     """Immutable mapping of regime names to their state variable names."""
 
-    regime_to_actions: MappingProxyType[RegimeName, tuple[ActionName, ...]]
+    regime_to_actions: frozendict[RegimeName, tuple[ActionName, ...]]
     """Immutable mapping of regime names to their action variable names."""
 
-    regime_to_publishes_nested_policy: MappingProxyType[RegimeName, bool]
+    regime_to_publishes_nested_policy: frozendict[RegimeName, bool]
     """Whether each regime can publish a nested continuous-outer policy read.
 
     True exactly for regimes solved by NNBEGM, the only solver that constructs a
@@ -59,23 +58,21 @@ class ResultMetadata:
     user's dataframe.
     """
 
-    discrete_categories: MappingProxyType[str, tuple[CategoryValue, ...]]
+    discrete_categories: frozendict[str, tuple[CategoryValue, ...]]
     """Immutable mapping of discrete variable names to their categories.
 
     A category-class grid's string labels, or a value grid's numbers.
     """
 
-    discrete_ordered: MappingProxyType[str, bool]
+    discrete_ordered: frozendict[str, bool]
     """Immutable mapping of discrete variable names to their ordered flag."""
 
-    regime_discrete_categories: MappingProxyType[
+    regime_discrete_categories: frozendict[
         tuple[RegimeName, str], tuple[CategoryValue, ...]
     ]
     """Immutable mapping of (regime_name, var_name) to per-regime categories."""
 
-    regime_to_members: MappingProxyType[RegimeName, tuple[str, ...]] = MappingProxyType(
-        {}
-    )
+    regime_to_members: frozendict[RegimeName, tuple[str, ...]] = frozendict({})
     """Immutable mapping of regime names to their ordered member names.
 
     Captured at `SimulationResult.__init__` time (when `regimes` is always fully
@@ -84,7 +81,7 @@ class ResultMetadata:
     themselves — see `_lcm.simulation.result_dataframe._process_regime`.
     """
 
-    member_names_to_ids: MappingProxyType[str, int] = MappingProxyType({})
+    member_names_to_ids: frozendict[str, int] = frozendict({})
     """The model's role vocabulary: every member name, as a code.
 
     One mapping for the whole model rather than one per regime, so the
@@ -94,16 +91,16 @@ class ResultMetadata:
     column is then published as raw codes rather than labels.
     """
 
-    regime_to_joint_normals: MappingProxyType[
-        RegimeName, MappingProxyType[ProcessName, JointNormalIIDProcess]
-    ] = MappingProxyType({})
+    regime_to_joint_normals: frozendict[
+        RegimeName, frozendict[ProcessName, JointNormalIIDProcess]
+    ] = frozendict({})
     """Physical-output laws, independent of compiled regime workspaces.
 
     Fixed parameter leaves are frozen into each declaration. Runtime leaves are
     read from the result's flat parameters. Empty for artifacts predating joint laws.
     """
 
-    randomness: MappingProxyType[str, str] = MappingProxyType({})
+    randomness: frozendict[str, str] = frozendict({})
     """Address version, PRNG implementations and floating precision of this run.
 
     Empty for an archive that did not record its random experiment.
@@ -112,10 +109,10 @@ class ResultMetadata:
 
 def _get_output_dtypes(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
-    shocks: Mapping[ShockGroupName, ShockGroup],
-) -> MappingProxyType[str, pd.CategoricalDtype]:
+    shocks: frozendict[ShockGroupName, ShockGroup],
+) -> frozendict[str, pd.CategoricalDtype]:
     """Compute pandas CategoricalDtype for all discrete output columns.
 
     Merge ordered categories across regimes via topological sort. This must be
@@ -158,23 +155,23 @@ def _get_output_dtypes(
                 )
 
     dtypes["regime_name"] = pd.CategoricalDtype(
-        categories=list(regime_names_to_ids.keys()),
+        categories=by_position(
+            items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
+        ),
         ordered=False,
     )
 
-    return MappingProxyType(dtypes)
+    return frozendict(dtypes)
 
 
 def _compute_metadata(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
-    raw_results: MappingProxyType[
-        RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]
-    ],
-    simulation_output_dtypes: Mapping[str, pd.CategoricalDtype],
+    regimes: frozendict[RegimeName, Regime],
+    raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
+    simulation_output_dtypes: frozendict[str, pd.CategoricalDtype],
     ages: TimeAxis,
     nested_policy_regimes: frozenset[RegimeName] = frozenset(),
-    randomness: Mapping[str, str] = MappingProxyType({}),
+    randomness: frozendict[str, str] = frozendict({}),
 ) -> ResultMetadata:
     """Compute metadata from canonical regimes, raw results, and output dtypes.
 
@@ -182,7 +179,8 @@ def _compute_metadata(
     `NestedEGMSimPolicy`. It is a property of the solved MODEL, not of the
     simulated agents, so the dataframe schema it gates stays data-independent.
     """
-    regime_names = tuple(regimes.keys())
+    # The regime ids, not the written order of `regimes`, fix the output layout.
+    regime_names = tuple(simulation_output_dtypes["regime_name"].categories)
 
     all_states: set[StateName] = set()
     all_actions: set[ActionName] = set()
@@ -233,9 +231,8 @@ def _compute_metadata(
     regime_to_members = {
         regime_name: regime.members for regime_name, regime in regimes.items()
     }
-    member_names_to_ids = next(
-        (regime.member_names_to_ids for regime in regimes.values()),
-        MappingProxyType({}),
+    member_names_to_ids = (
+        regimes[regime_names[0]].member_names_to_ids if regime_names else frozendict()
     )
 
     n_agents = _get_n_agents(raw_results)
@@ -246,26 +243,24 @@ def _compute_metadata(
         action_names=tuple(sorted(all_actions)),
         n_periods=step_count(ages) // stages_per_period(ages),
         n_agents=n_agents,
-        regime_to_states=MappingProxyType(regime_to_states),
-        regime_to_actions=MappingProxyType(regime_to_actions),
-        regime_to_publishes_nested_policy=MappingProxyType(
-            regime_to_publishes_nested_policy
-        ),
-        discrete_categories=MappingProxyType(discrete_categories),
-        discrete_ordered=MappingProxyType(discrete_ordered),
-        regime_discrete_categories=MappingProxyType(regime_discrete_categories),
-        regime_to_members=MappingProxyType(regime_to_members),
+        regime_to_states=frozendict(regime_to_states),
+        regime_to_actions=frozendict(regime_to_actions),
+        regime_to_publishes_nested_policy=frozendict(regime_to_publishes_nested_policy),
+        discrete_categories=frozendict(discrete_categories),
+        discrete_ordered=frozendict(discrete_ordered),
+        regime_discrete_categories=frozendict(regime_discrete_categories),
+        regime_to_members=frozendict(regime_to_members),
         member_names_to_ids=member_names_to_ids,
-        regime_to_joint_normals=MappingProxyType(
+        regime_to_joint_normals=frozendict(
             {name: _output_joint_laws(regime) for name, regime in regimes.items()}
         ),
-        randomness=MappingProxyType(dict(randomness)),
+        randomness=frozendict(randomness),
     )
 
 
 def _output_joint_laws(
     regime: Regime,
-) -> MappingProxyType[ProcessName, JointNormalIIDProcess]:
+) -> frozendict[ProcessName, JointNormalIIDProcess]:
     """Capture only the physical laws needed after compiled regimes are released."""
     laws = {}
     for group, process in joint_normal_declarations(regime.simulation.grids).items():
@@ -280,17 +275,19 @@ def _output_joint_laws(
             if cov is not None
             else process.cov,
         )
-    return MappingProxyType(laws)
+    return frozendict(laws)
 
 
 def _get_n_agents(
-    raw_results: MappingProxyType[
-        RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]
-    ],
+    raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
 ) -> int:
     """Extract number of agents from raw results."""
-    for regime_results in raw_results.values():
-        if regime_results:
-            first_result = next(iter(regime_results.values()))
-            return len(first_result.in_regime)
-    return 0
+    counts = {
+        len(result.in_regime)
+        for regime_results in raw_results.values()
+        for result in regime_results.values()
+    }
+    if not counts:
+        return 0
+    (n_agents,) = counts
+    return n_agents

@@ -7,13 +7,28 @@
   is no `metal` pixi environment, so Apple-Silicon GPU acceleration is not installable
   from this project
 - Functions are JIT-compiled during Model initialization for performance
-- `MappingProxyType` is registered as a JAX pytree for use in JIT-compiled functions
+- `frozendict` is a JAX pytree; JAX flattens it in sorted key order, like a `dict`
+- A mapping carries names and no order. Wherever positions are needed (a stacked
+  axis, a splatted call, a tuple handed to a compiled program), take them from an
+  explicit tuple of names the owning object holds, with `values_in_order` and
+  `key_by_names` from `_lcm.utils.containers`. The `mapping-order` hook
+  (`tests/ci/mapping_order.py`) reports a mapping view feeding a splat, `tuple`,
+  `list`, an array constructor or `enumerate` under `src/`; a deliberate one
+  carries `# noqa: MORxxx - <reason>`. The same check covers direct iteration
+  and comprehensions over mappings and their views throughout the source tree.
+- Inside the engine (`src/_lcm`) an annotation names the concrete
+  `frozendict[K, V]`; `Mapping` and `MutableMapping` stay in the public package
+  `src/lcm`. The `engine-mapping-annotations` hook
+  (`tests/ci/engine_mapping_annotations.py`) rejects abstract mapping annotations
+  including casts and type aliases. Use the ABC for runtime checks and base
+  classes only. The check has no exemptions.
 
 ### Immutability
 
-- Internal data structures use `MappingProxyType` instead of `dict` for immutability
-- Type annotations use `Mapping` for read-only dict-like interfaces
-- User-provided dicts in `Regime` are automatically wrapped in `MappingProxyType`
+- Internal data structures use `frozendict` instead of `dict` for immutability
+- Public annotations (`src/lcm`) use `Mapping` for read-only dict-like interfaces;
+  engine annotations name `frozendict` (see the check above)
+- User-provided dicts in `Regime` are automatically wrapped in `frozendict`
 
 ### Type System
 
@@ -59,7 +74,7 @@ The shared pieces live in `_lcm/input_validation.py`:
   execution records `ValueError`.
 
 Every entry of a mapping or tuple field is validated. A record then copies its mappings
-into read-only `MappingProxyType`s in `__post_init__`, so the caller's later mutation
+into read-only `frozendict`s in `__post_init__`, so the caller's later mutation
 cannot reach it, and checks relations between fields there by raising `ValueError`.
 A grid, policy or other configured object is held with `InstanceOf[...]`: it keeps its
 identity and is never rebuilt from a dictionary.
@@ -116,7 +131,7 @@ generics without type arguments and aliases outside `type` statements; see
 - Google-style docstrings
 - All functions require type annotations
 - Pre-commit hooks ensure code quality
-- Never use `from __future__ import annotations` — this project requires Python 3.14+
+- Never use `from __future__ import annotations` — this project requires Python 3.15+
 
 ### Keyword-Only Arguments
 
@@ -195,10 +210,10 @@ Code structure should be self-evident from function names and ordering.
   `regime_transition_probs=regime_transition_probs` not `probs=regime_transition_probs`.
 - **Docstrings must match type annotations.** Use the type name from the annotation:
   - `Mapping[...]` → "Mapping of ..." in docstrings
-  - `MappingProxyType[...]` → "Immutable mapping of ..." in docstrings
+  - `frozendict[...]` → "Immutable mapping of ..." in docstrings
   - `tuple[...]` → "Tuple of ..." in docstrings
   - `list[...]` → "List of ..." in docstrings
-  - Never write "Dict" when the annotation is `Mapping` or `MappingProxyType`
+  - Never write "Dict" when the annotation is `Mapping` or `frozendict`
 - **Consistent naming across a file.** When multiple functions in the same file use the
   same concept (e.g., `arg_names`), use the same parameter name everywhere — don't
   introduce synonyms like `parameters`.

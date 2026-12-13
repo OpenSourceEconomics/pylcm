@@ -31,8 +31,11 @@ from tests.test_models.basic_discrete import (
 from tests.test_models.processes import get_model as get_process_model
 
 
-def test_regime_name_column_maps_to_regime_id_codes() -> None:
-    """`regime_name` column (strings) yields a `regime_id` dict entry of int codes."""
+@pytest.mark.parametrize("index", [(0, 1), (1, 0), (7, 7), ("first", "second")])
+def test_regime_name_column_maps_to_regime_id_codes(
+    *, index: tuple[int, int] | tuple[str, str]
+) -> None:
+    """Labels never act as offsets into the agent arrays."""
     model = get_basic_model()
     df = pd.DataFrame(
         {
@@ -42,6 +45,7 @@ def test_regime_name_column_maps_to_regime_id_codes() -> None:
             "age": [25.0, 25.0],
         }
     )
+    df.index = pd.Index(index)
     conditions = initial_conditions_from_dataframe(
         df=df,
         user_regimes=model.user_regimes,
@@ -51,6 +55,8 @@ def test_regime_name_column_maps_to_regime_id_codes() -> None:
         conditions["regime_id"],
         jnp.array([BasicRegimeId.working_life, BasicRegimeId.retirement]),
     )
+    assert jnp.array_equal(conditions["wealth"], jnp.array([10.0, 50.0]))
+    assert jnp.array_equal(conditions["health"], jnp.array([Health.bad, Health.good]))
     assert "regime_name" not in conditions
 
 

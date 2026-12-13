@@ -13,9 +13,9 @@ lazily; this module also hosts the grid shape-invariance traits (`_grid_traits` 
 `_GridTraits`) that the normalizer reuses to validate `AgeSpecializedGrid` families.
 """
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
-from typing import Final, cast
+from typing import Final
 
 import numpy as np
 
@@ -26,7 +26,7 @@ from lcm.typing import Float1D, UserFunction
 
 # A string-keyed mapping nesting `L` leaves to any depth, such as a regime's
 # transitions keyed by target regime and then by name.
-type NodeTree[L] = Mapping[str, L | NodeTree[L]]
+type NodeTree[L] = frozendict[str, L | NodeTree[L]]
 
 
 class _Invariant:
@@ -55,17 +55,15 @@ def _tree_signature[L](
 ) -> Hashable:
     """Fingerprint a (possibly nested) mapping of nodes via `leaf_signature`.
 
-    Recurse into `Mapping` values and emit sorted `(path, signature)` pairs, so a
+    Recurse into `frozendict` values and emit sorted `(path, signature)` pairs, so a
     marked node nested under one key cannot collide with one under another.
     """
     pairs: list[tuple[str, Hashable]] = []
     for key in sorted(tree):
         value = tree[key]
         signature = (
-            _tree_signature(
-                tree=cast("NodeTree[L]", value), leaf_signature=leaf_signature
-            )
-            if isinstance(value, Mapping)
+            _tree_signature(tree=value, leaf_signature=leaf_signature)
+            if isinstance(value, frozendict)
             else leaf_signature(value)
         )
         pairs.append((key, signature))

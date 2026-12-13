@@ -26,7 +26,6 @@ qualified name.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Protocol, cast, runtime_checkable
 
 import jax.numpy as jnp
@@ -158,18 +157,18 @@ def broadcast_to_template(
 
     frozen: dict[
         RegimeName,
-        MappingProxyType[QualifiedName, UserParamsLeaf]
-        | MappingProxyType[RegimeName, MappingProxyType[QualifiedName, UserParamsLeaf]],
-    ] = {k: MappingProxyType(v) for k, v in result.items()}
+        frozendict[QualifiedName, UserParamsLeaf]
+        | frozendict[RegimeName, frozendict[QualifiedName, UserParamsLeaf]],
+    ] = {k: frozendict(v) for k, v in result.items()}
     if EDGES in template:
-        frozen[EDGES] = MappingProxyType(
-            {source: MappingProxyType(v) for source, v in edge_result.items()}
+        frozen[EDGES] = frozendict(
+            {source: frozendict(v) for source, v in edge_result.items()}
         )
-    return cast("FlatParams", MappingProxyType(frozen))
+    return cast("FlatParams", frozendict(frozen))
 
 
 def _edge_slot_hints(
-    *, unknown: set[str], template_flat: Mapping[str, str]
+    *, unknown: set[str], template_flat: frozendict[str, str]
 ) -> tuple[str, ...]:
     """Point each unknown key written under a source regime at its edge slots.
 
@@ -209,7 +208,7 @@ def _edge_slot_hints(
 def materialize_granular_transition_params(
     *,
     flat_params: FlatParams,
-    expansions: Mapping[str, Mapping[str, tuple[str, ...]]],
+    expansions: dict[str, frozendict[str, tuple[str, ...]]],
 ) -> FlatParams:
     """Expand coarse transition-law params to their per-target qnames.
 
@@ -246,8 +245,8 @@ def materialize_granular_transition_params(
                     materialized[qname_from_tree_path((prefix, path[1]))] = value
             else:
                 materialized[param_qname] = value
-        result[regime_name] = MappingProxyType(materialized)
-    return MappingProxyType(result)
+        result[regime_name] = frozendict(materialized)
+    return frozendict(result)
 
 
 # keyword-only-exempt: primary-argument=flat_params
@@ -255,7 +254,7 @@ def cast_params_to_canonical_dtypes(
     flat_params: FlatParams,
     *,
     array_writer: CanonicalArrayWriter | None = None,
-    roles: Mapping[QualifiedName, NumericRole] = MappingProxyType({}),
+    roles: frozendict[QualifiedName, NumericRole] = frozendict({}),
 ) -> FlatParams:
     """Cast every numeric leaf of `flat_params` to its canonical pylcm dtype.
 
@@ -283,10 +282,10 @@ def cast_params_to_canonical_dtypes(
     # same object read as a float and as an integer gets one leaf per reading.
     memo: dict[tuple[int, bool], ParamsLeaf] = {}
 
-    return MappingProxyType(
+    return frozendict(
         {
             regime: (
-                MappingProxyType(
+                frozendict(
                     {
                         source: _cast_flat_leaves(
                             leaves=source_leaves,
@@ -317,12 +316,12 @@ def cast_params_to_canonical_dtypes(
 def _cast_flat_leaves(
     *,
     # User values, cast here; unvalidated until then.
-    leaves: Mapping[QualifiedName, UserParamsLeaf],
+    leaves: frozendict[QualifiedName, UserParamsLeaf],
     prefix: str,
     # Shared with `_cast_shared`, whose memo holds the canonical leaves.
     memo: dict[tuple[int, bool], ParamsLeaf],
     array_writer: CanonicalArrayWriter | None,
-    roles: Mapping[QualifiedName, NumericRole],
+    roles: frozendict[QualifiedName, NumericRole],
 ) -> FlatRegimeParams:
     """Cast one flat mapping's leaves, naming each by `prefix` and its key."""
     cast_leaves: dict[QualifiedName, ParamsLeaf] = {}
@@ -335,7 +334,7 @@ def _cast_flat_leaves(
             array_writer=array_writer,
             to_float=roles.get(name, NumericRole.AS_GIVEN).converts_to_float,
         )
-    return MappingProxyType(cast_leaves)
+    return frozendict(cast_leaves)
 
 
 def _cast_shared(
@@ -451,7 +450,7 @@ def _cast_leaves_to_canonical_dtype(  # noqa: C901, PLR0911
                     array_writer=array_writer,
                     to_float=to_float,
                 )
-                for i, v in enumerate(value.data)
+                for i, v in enumerate(value.data)  # noqa: MOR004 - UserSequenceLeaf.data is a sequence
             ]
         )
     if isinstance(value, pd.Series):
@@ -502,7 +501,7 @@ def _cast_leaves_to_canonical_dtype(  # noqa: C901, PLR0911
 def find_param_candidates(
     *,
     qname: QualifiedName,
-    params_flat: Mapping[QualifiedName, UserParamsLeaf],
+    params_flat: frozendict[QualifiedName, UserParamsLeaf],
 ) -> tuple[QualifiedName, ...]:
     """Find candidate matches for a template qname, most to least specific.
 
@@ -586,10 +585,10 @@ class ParameterTemplateSource(Protocol):
 
 def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and composition action namespaces
     *,
-    regimes: Mapping[RegimeName, ParameterTemplateSource],
-    query_periods_by_phase: Mapping[
-        str, Mapping[RegimeName, tuple[int, ...]]
-    ] = MappingProxyType({}),
+    regimes: frozendict[RegimeName, ParameterTemplateSource],
+    query_periods_by_phase: frozendict[
+        str, frozendict[RegimeName, tuple[int, ...]]
+    ] = frozendict({}),
 ) -> ParamsTemplate:
     """Create params_template from internal regimes and validate name uniqueness.
 
@@ -615,9 +614,7 @@ def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and compo
     """
     template: dict[
         RegimeName,
-        dict[
-            FunctionName | RegimeName, MappingProxyType[str, RegimeParamsTemplateNode]
-        ],
+        dict[FunctionName | RegimeName, frozendict[str, RegimeParamsTemplateNode]],
     ] = {}
     regime_names: set[RegimeName] = set(regimes)
     function_names: set[FunctionName] = set()
@@ -650,7 +647,7 @@ def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and compo
                 # A target branch: per-target transition params nested under
                 # the target regime's name.
                 for func_key, func_val in val.items():
-                    if not isinstance(func_val, Mapping):
+                    if not isinstance(func_val, frozendict):
                         raise InvalidNameError(
                             f"{key!r} in regime {name!r} is a regime name, so "
                             f"its entries must be per-target transition "
@@ -674,7 +671,7 @@ def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and compo
                             arg_names |= _validated_arg_names(
                                 func_name=f"{func_key}.{role}",
                                 params=cast(
-                                    "Mapping[str, RegimeParamsTemplateNode]",
+                                    "frozendict[str, RegimeParamsTemplateNode]",
                                     role_params,
                                 ),
                                 regime_name=name,
@@ -702,7 +699,7 @@ def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and compo
 
 
 def _edge_arg_names(
-    regimes: Mapping[RegimeName, ParameterTemplateSource],
+    regimes: frozendict[RegimeName, ParameterTemplateSource],
 ) -> frozenset[ParameterName]:
     """Return the argument names every source's edge slots read."""
     return frozenset(
@@ -713,32 +710,32 @@ def _edge_arg_names(
 
 
 def _edges_branch(
-    regimes: Mapping[RegimeName, ParameterTemplateSource],
-) -> MappingProxyType[str, MappingProxyType[RegimeName, EdgeParamsTemplate]]:
+    regimes: frozendict[RegimeName, ParameterTemplateSource],
+) -> frozendict[str, frozendict[RegimeName, EdgeParamsTemplate]]:
     """Return the template's `edges` branch, or nothing when no source has a slot."""
     sources = {
         name: regime.edge_params_template
         for name, regime in regimes.items()
         if regime.edge_params_template
     }
-    return MappingProxyType({EDGES: MappingProxyType(sources)} if sources else {})
+    return frozendict({EDGES: frozendict(sources)} if sources else {})
 
 
 def _leaf_paths(
-    branch: Mapping[str, RegimeParamsTemplateNode],
-) -> tuple[tuple[str, ...], ...]:
-    """Return the key path of every leaf below a nested template branch."""
-    return tuple(
+    branch: frozendict[str, RegimeParamsTemplateNode],
+) -> frozenset[tuple[str, ...]]:
+    """Return the key paths of all leaves below a nested template branch."""
+    return frozenset(
         (name, *path)
         for name, value in branch.items()
-        for path in (_leaf_paths(value) if isinstance(value, Mapping) else ((),))
+        for path in (_leaf_paths(value) if isinstance(value, frozendict) else ((),))
     )
 
 
 def _validated_arg_names(
     *,
     func_name: FunctionName,
-    params: Mapping[str, RegimeParamsTemplateNode],
+    params: frozendict[str, RegimeParamsTemplateNode],
     regime_name: RegimeName,
 ) -> frozenset[ReferenceName]:
     """Return a function entry's argument names, validating each leaf.
@@ -808,7 +805,7 @@ def _fail_if_template_names_invalid(
 
 
 def get_flat_param_names(
-    regime_params_template: Mapping[str, RegimeParamsTemplateNode],
+    regime_params_template: frozendict[str, RegimeParamsTemplateNode],
 ) -> frozenset[QualifiedName]:
     """Get all flat parameter names from a regime params template.
 

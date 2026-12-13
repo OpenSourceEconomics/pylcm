@@ -4,11 +4,12 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, cast
 
 from _lcm.typing import JSONValue
+from _lcm.utils.containers import unique_in_order
 from lcm.typing import ActionName, RegimeName, StateName
+lazy from _lcm_regime_finder.production_render import write_production_report
 
 # Where an analysis takes its dependency facts from.
 type FactsBackend = Literal["metadata", "dense", "implicit"]
@@ -186,8 +187,6 @@ class RegimeAnalysisResult:
         Raises:
             FileExistsError: If directory already exists.
         """
-        from _lcm_regime_finder.production_render import write_production_report  # noqa: PLC0415
-
         output = Path(directory)
         output.mkdir(parents=True)
         write_production_report(self.to_dict(), output)
@@ -195,7 +194,7 @@ class RegimeAnalysisResult:
 
 def _freeze(value: JSONValue) -> JSONValue:
     if isinstance(value, Mapping):
-        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+        return frozendict({key: _freeze(item) for key, item in value.items()})
     if isinstance(value, Sequence) and not isinstance(value, str):
         return tuple(_freeze(item) for item in value)
     return value
@@ -264,29 +263,28 @@ def result_from_report(
                     regime=str(lane["regime"]),
                     statuses=tuple(
                         (str(n), _integer(c))
-                        for n, c in _mapping(lane["statuses"]).items()
+                        for n, c in sorted(_mapping(lane["statuses"]).items())
                     ),
                 )
                 for lane in _rows(group["lanes"])
             )
             for block in _rows(group["blocks"]):
                 fibres = _rows(block["fibres"])
-                identifiers = tuple(
-                    dict.fromkeys(
-                        by_place[_integer(f["period"]), str(f["regime"])]
-                        for f in fibres
-                    )
+                identifiers = unique_in_order(
+                    by_place[_integer(f["period"]), str(f["regime"])] for f in fibres
                 )
                 regimes = tuple(sorted({str(f["regime"]) for f in fibres}))
                 result.append(
                     RegimeBlock(
                         regimes=regimes,
                         periods=tuple(_integer(t) for t in _sequence(block["periods"])),
-                        dates=tuple(dict.fromkeys(date(i) for i in identifiers)),
+                        dates=unique_in_order(date(i) for i in identifiers),
                         states=tuple(
-                            n for n in _mapping(block["states"]) if n != "regime"
+                            n
+                            for n in sorted(_mapping(block["states"]))
+                            if n != "regime"
                         ),
-                        actions=tuple(_mapping(block["actions"])),
+                        actions=tuple(sorted(_mapping(block["actions"]))),
                         cells=identifiers,
                         lanes=tuple(lane for lane in lanes if lane.regime in regimes),
                         cost=RegimeCost(
@@ -300,8 +298,12 @@ def result_from_report(
 
     original_cost = report.get("original_cost")
     groups: dict[str, list[str]] = {}
-    for identifier, cell in cells.items():
-        groups.setdefault(str(cell["regime"]), []).append(identifier)
+    regime_order: list[str] = []
+    for cell in _rows(declarations.get("cells", [])):
+        regime_name = str(cell["regime"])
+        if regime_name not in groups:
+            regime_order.append(regime_name)
+        groups.setdefault(regime_name, []).append(str(cell["id"]))
     original = RegimeCandidate(
         "retain-original",
         None,
@@ -318,22 +320,23 @@ def result_from_report(
                 periods=tuple(
                     sorted({_integer(cells[i]["period"]) for i in identifiers})
                 ),
-                dates=tuple(dict.fromkeys(date(i) for i in identifiers)),
-                states=tuple(
-                    dict.fromkeys(
-                        n for i in identifiers for n in _mapping(cells[i]["states"])
-                    )
+                dates=unique_in_order(date(i) for i in identifiers),
+                states=unique_in_order(
+                    str(n)
+                    for i in identifiers
+                    for n in _sequence(cells[i]["state_order"])
                 ),
-                actions=tuple(
-                    dict.fromkeys(
-                        n for i in identifiers for n in _mapping(cells[i]["actions"])
-                    )
+                actions=unique_in_order(
+                    str(n)
+                    for i in identifiers
+                    for n in _sequence(cells[i]["action_order"])
                 ),
                 cells=tuple(identifiers),
                 lanes=(),
                 cost=RegimeCost(work=0, storage=0, complexity=1),
             )
-            for regime, identifiers in groups.items()
+            for regime in regime_order
+            for identifiers in (groups[regime],)
         ),
         (RegimeCheck("preservation", "IDENTITY"),),
         ("Retain the supplied model unchanged.",),
@@ -378,7 +381,7 @@ def result_from_report(
         recommendation=recommendation,
         checks=tuple(
             RegimeCheck(key, str(value))
-            for key, value in _mapping(report.get("layers", {})).items()
+            for key, value in sorted(_mapping(report.get("layers", {})).items())
         ),
         cost_model=cost_model,
         facts_backend=cast("FactsBackend", report["facts_backend"]),

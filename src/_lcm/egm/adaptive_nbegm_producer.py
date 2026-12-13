@@ -1,10 +1,9 @@
 """Bind the genuine nested NB floor and preserve all executed native summaries."""
 
 import functools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -19,7 +18,6 @@ from _lcm.egm.outer_candidates import OuterCandidateResult
 from _lcm.egm.preferences import concatenate_regime_function
 from _lcm.execution.core_program import CoreArgumentBuilder, CoreBuildContext
 from _lcm.execution.output_layout import OutputRoleTree, StateAxesLeading
-from _lcm.solution.contract import PeriodKernel
 from _lcm.solution.feasibility import (
     BoundedResult,
     BoundInputStatus,
@@ -30,12 +28,10 @@ from _lcm.solution.feasibility import (
 from _lcm.typing import PytreeValue, ShapeDtypePytree
 from lcm.solver_api import KernelOutput
 from lcm.typing import BoolND, Float1D, Int1D, StateName
-
-if TYPE_CHECKING:
-    from _lcm.solution.nbegm import _RideAlongNBEGMPeriodKernel
-else:
-    # The numerical solver imports this module while its class body is loading.
-    _RideAlongNBEGMPeriodKernel = PeriodKernel
+lazy from _lcm.solution.nbegm import (
+    _NBEGMNestedKernelOutput,
+    _RideAlongNBEGMPeriodKernel,
+)
 
 _NATIVE_CONDITIONAL_ARITY = 3
 
@@ -69,11 +65,9 @@ class PreparedFloorArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         """Use one signature for lowering and the invocation-local runtime bank."""
-        return MappingProxyType(
-            {**self.inner(context), NESTED_FLOOR_INPUT: self.template}
-        )
+        return frozendict({**self.inner(context), NESTED_FLOOR_INPUT: self.template})
 
 
 def with_keeper_floor(
@@ -114,12 +108,9 @@ def prepare_nested_inner_kernels(
     keeper: _RideAlongNBEGMPeriodKernel,
     adjuster: _RideAlongNBEGMPeriodKernel,
     model: NBEGMQueryModel,
-    state_grids: Mapping[StateName, Float1D | Int1D],
+    state_grids: frozendict[StateName, Float1D | Int1D],
 ) -> tuple[_RideAlongNBEGMPeriodKernel, _RideAlongNBEGMPeriodKernel]:
     """Wrap native role programs without an extra floor-only program or solve."""
-    # Import after solver construction; the public solver facade stays acyclic.
-    from _lcm.solution.nbegm import _RideAlongNBEGMPeriodKernel  # noqa: PLC0415
-
     if not isinstance(keeper, _RideAlongNBEGMPeriodKernel) or not isinstance(
         adjuster, _RideAlongNBEGMPeriodKernel
     ):
@@ -177,8 +168,8 @@ def prepare_nested_inner_kernels(
             ),
         )
     return (
-        replace(keeper, _core_programs=MappingProxyType(keeper_programs)),
-        replace(adjuster, _core_programs=MappingProxyType(adjuster_programs)),
+        replace(keeper, _core_programs=frozendict(keeper_programs)),
+        replace(adjuster, _core_programs=frozendict(adjuster_programs)),
     )
 
 
@@ -195,8 +186,6 @@ def fold_executed_summaries(
     """OR every executed status and sum actual read counts, including rejected
     probes.
     """
-    from _lcm.solution.nbegm import _NBEGMNestedKernelOutput  # noqa: PLC0415
-
     if (
         not isinstance(keeper, _NBEGMNestedKernelOutput)
         or len(keeper.bound_status) != 1

@@ -15,7 +15,6 @@ import logging
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -112,12 +111,12 @@ def _wealth_value(*, wealth: Float1D) -> Float2D:
     return wealth[:, None]
 
 
-def _wealth_arguments(build: CoreBuildContext) -> Mapping[str, jax.Array]:
+def _wealth_arguments(build: CoreBuildContext) -> frozendict[str, jax.Array]:
     """Bind wealth from the public state-space contract the solver consumes."""
     state_action_space = build.state_action_space
     if not isinstance(state_action_space, StateActionSpace):
         raise TypeError("The wealth solver requires a StateActionSpace.")
-    return {"wealth": state_action_space.states["wealth"]}
+    return frozendict({"wealth": state_action_space.states["wealth"]})
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -140,10 +139,10 @@ class _GraphKernel:
     def __call__[AgeAxis, Unused](
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., object]],  # noqa: PAN001 - Extension programs publish opaque continuation artifacts.
+        compiled_cores: frozendict[str, Callable[..., object]],  # noqa: PAN001 - Extension programs publish opaque continuation artifacts.
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,  # noqa: ARG002
         period: int,
         ages: AgeAxis,  # noqa: ARG002
@@ -154,7 +153,7 @@ class _GraphKernel:
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
-            flat_params=MappingProxyType({}),
+            flat_params=frozendict({}),
             period=period,
             ages=None,
         )
@@ -194,11 +193,11 @@ class WealthSolver(Solver):
             disposition_reason="one_row_per_state_node",
         )
         kernels = {
-            period: _GraphKernel(programs=MappingProxyType({"main": program}))
+            period: _GraphKernel(programs=frozendict({"main": program}))
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             replay_route=DeclaredReplay.GRID_RECOMPUTATION,
         )
 
@@ -252,13 +251,13 @@ class TerminalPublisher(Solver):
         )
         kernels = {
             period: _GraphKernel(
-                programs=MappingProxyType({"main": program}),
+                programs=frozendict({"main": program}),
                 continuation_key=spec.artifact_key,
             )
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=spec,
             replay_route=DeclaredReplay.GRID_RECOMPUTATION,
         )
@@ -374,12 +373,12 @@ def _counting_value(*, wealth: Float1D, count: FloatND) -> tuple[Float2D, _Count
     return (wealth + count)[:, None], _Counter(count=count + 1.0)
 
 
-def _counting_arguments(build: CoreBuildContext) -> Mapping[str, jax.Array]:
+def _counting_arguments(build: CoreBuildContext) -> frozendict[str, jax.Array]:
     """Bind the solver's own count payload through its declared runtime type."""
     continuation = build.next_regime_to_continuation["alive"]
     if not isinstance(continuation, _Counter):
         raise TypeError("The counting solver requires its declared _Counter payload.")
-    return {**_wealth_arguments(build), "count": continuation.count}
+    return frozendict({**_wealth_arguments(build), "count": continuation.count})
 
 
 class _CountingSolver(Solver):
@@ -418,12 +417,12 @@ class _CountingSolver(Solver):
         )
         kernels = {
             period: _GraphKernel(
-                programs=MappingProxyType({"main": program}), continuation_key=_COUNTER
+                programs=frozendict({"main": program}), continuation_key=_COUNTER
             )
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=_Counter(count=jnp.zeros(())), artifact_key=_COUNTER
             ),
@@ -635,12 +634,12 @@ class _MislabellingSolver(Solver):
         )
         kernels = {
             period: _GraphKernel(
-                programs=MappingProxyType({"main": program}), continuation_key=_COUNTER
+                programs=frozendict({"main": program}), continuation_key=_COUNTER
             )
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=_Counter(count=jnp.zeros(())), artifact_key=_COUNTER
             ),
@@ -685,7 +684,7 @@ class _ValueOnlyPayload:
 
     def leaves(self) -> Mapping[tuple[str, ...], FloatND]:
         """Return the one published row by its path."""
-        return MappingProxyType({("rows",): self.rows})
+        return frozendict({("rows",): self.rows})
 
 
 class _ValueOnlySolver(WealthSolver):

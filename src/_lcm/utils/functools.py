@@ -9,15 +9,14 @@ and `dags` see the function they stand in for.
 """
 
 import inspect
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import TypeIs, TypeVar, cast
 
 import jax.numpy as jnp
 from jax import Array
 
-from _lcm.typing import PytreeValue
+from _lcm.typing import JaxDict, PytreeValue
 from lcm.typing import (
     FloatND,
     IntND,
@@ -43,7 +42,7 @@ _WRAPPER_ASSIGNMENTS: tuple[str, ...] = (
 
 
 def call_with_declared_arguments[T](
-    *, function: Callable[..., T], operands: Mapping[ReferenceName, PytreeValue]
+    *, function: Callable[..., T], operands: dict[ReferenceName, PytreeValue]
 ) -> T:
     """Call a bound helper using exactly its declared named operands."""
     return function(
@@ -66,7 +65,7 @@ class NamedOperand:
 class ComposedProjection:
     """Apply a bound helper after mapped states and its producing physical frame."""
 
-    projection: Mapping[ReferenceName, Callable[..., PytreeValue]]
+    projection: frozendict[ReferenceName, Callable[..., PytreeValue]]
     """Complete mapped state helpers consumed by this callback."""
     function: Callable[..., PytreeValue]
     """The canonically bound callback, preserving captured authored state."""
@@ -77,11 +76,14 @@ class ComposedProjection:
 
     def __call__(self, **operands: PytreeValue) -> UserFunctionResult:
         mapped = {
-            name: call_with_declared_arguments(function=helper, operands=operands)
-            for name, helper in self.projection.items()
+            name: call_with_declared_arguments(
+                function=self.projection[name], operands=operands
+            )
+            for name in inspect.signature(self.function).parameters
+            if name in self.projection
         }
         contexts = cast(
-            "Mapping[str, Mapping[ReferenceName, PytreeValue]]",
+            "dict[str,JaxDict[ReferenceName,PytreeValue]]",
             operands.get(self.context_argument, {}),
         )
         return cast(
@@ -112,7 +114,8 @@ def allow_only_kwargs(
 
     # Create new signature without positional-only arguments
     new_parameters = [
-        p.replace(kind=inspect.Parameter.KEYWORD_ONLY) for p in parameters.values()
+        p.replace(kind=inspect.Parameter.KEYWORD_ONLY)
+        for p in parameters.values()  # noqa: MOR002 - explicit signature order
     ]
     new_signature = signature.replace(parameters=new_parameters)
 
@@ -126,10 +129,10 @@ def allow_only_kwargs(
         "Callable[..., ReturnType]",
         _KeywordOnlyAdapter(
             func=func,
-            signature_parameter_names=tuple(parameters),
+            signature_parameter_names=tuple(parameters),  # noqa: MOR002 - explicit signature order
             keyword_only_names=tuple(
                 p.name
-                for p in parameters.values()
+                for p in parameters.values()  # noqa: MOR002 - explicit signature order
                 if p.kind == inspect.Parameter.KEYWORD_ONLY
             ),
             enforce=enforce,
@@ -144,7 +147,7 @@ def _split_bound_arguments[T](
     n_positional: int,
     original_signature: inspect.Signature,
     adapted_signature: inspect.Signature,
-) -> tuple[tuple[T, ...], MappingProxyType[ReferenceName, T]]:
+) -> tuple[tuple[T, ...], frozendict[ReferenceName, T]]:
     """Preserve how positional-or-keyword values reached the adapter."""
     positional_origins: set[str] = set()
     remaining_positional = n_positional
@@ -163,8 +166,11 @@ def _split_bound_arguments[T](
 
     forwarded_args: list[T] = []
     forwarded_kwargs: dict[ReferenceName, T] = {}
-    for name, value in bound.arguments.items():
-        kind = original_signature.parameters[name].kind
+    for name, parameter in original_signature.parameters.items():
+        if name not in bound.arguments:
+            continue
+        value = bound.arguments[name]
+        kind = parameter.kind
         if kind == inspect.Parameter.VAR_POSITIONAL:
             forwarded_args.extend(value)
         elif kind == inspect.Parameter.VAR_KEYWORD:
@@ -177,7 +183,7 @@ def _split_bound_arguments[T](
         else:
             forwarded_kwargs[name] = value
 
-    return tuple(forwarded_args), MappingProxyType(forwarded_kwargs)
+    return tuple(forwarded_args), frozendict(forwarded_kwargs)
 
 
 def allow_args(func: Callable[..., ReturnType]) -> Callable[..., ReturnType]:
@@ -207,7 +213,7 @@ def allow_args(func: Callable[..., ReturnType]) -> Callable[..., ReturnType]:
             if p.kind == inspect.Parameter.KEYWORD_ONLY
             else p
         )
-        for p in parameters.values()
+        for p in parameters.values()  # noqa: MOR002 - explicit signature order
     ]
     new_signature = signature.replace(parameters=new_parameters)
 
@@ -308,7 +314,7 @@ def all_as_kwargs[T](
     args: tuple[T, ...],
     kwargs: dict[ReferenceName, T],
     arg_names: list[ReferenceName],
-) -> MappingProxyType[ReferenceName, T]:
+) -> frozendict[ReferenceName, T]:
     """Return kwargs dictionary containing all arguments.
 
     Args:
@@ -320,9 +326,7 @@ def all_as_kwargs[T](
         A dictionary of all arguments.
 
     """
-    return MappingProxyType(
-        dict(zip(arg_names[: len(args)], args, strict=True)) | kwargs
-    )
+    return frozendict(dict(zip(arg_names[: len(args)], args, strict=True)) | kwargs)
 
 
 def convert_kwargs_to_args[T](

@@ -22,7 +22,7 @@ import inspect
 import types
 import typing
 from annotationlib import Format, ForwardRef
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from enum import Enum
 from typing import Self, TypeAliasType, cast
 
@@ -102,13 +102,15 @@ def callable_param_roles(
 
 
 def annotated_params(
-    *, params: Mapping[str, str], roles: Mapping[str, NumericRole]
-) -> dict[str, TemplateAnnotation]:
+    *, params: frozendict[str, str], roles: dict[str, NumericRole]
+) -> frozendict[str, TemplateAnnotation]:
     """Attach each parameter's role to its display text."""
-    return {
-        name: TemplateAnnotation(text, role=roles.get(name, NumericRole.AS_GIVEN))
-        for name, text in params.items()
-    }
+    return frozendict(
+        {
+            name: TemplateAnnotation(text, role=roles.get(name, NumericRole.AS_GIVEN))
+            for name, text in params.items()
+        }
+    )
 
 
 def merge_roles(*, name: str, left: NumericRole, right: NumericRole) -> NumericRole:
@@ -131,7 +133,7 @@ def merge_roles(*, name: str, left: NumericRole, right: NumericRole) -> NumericR
 
 
 def merge_template_params[Node](
-    *, left: Mapping[str, Node], right: Mapping[str, Node]
+    *, left: dict[str, Node], right: frozendict[str, Node]
 ) -> dict[str, Node]:
     """Union two consumers' parameters, merging the roles of a shared leaf.
 
@@ -159,9 +161,9 @@ def role_of_leaf(leaf: str) -> NumericRole:
 
 def template_roles(
     template: ParamsTemplate,
-) -> types.MappingProxyType[QualifiedName, NumericRole]:
+) -> frozendict[QualifiedName, NumericRole]:
     """Return the role of every slot of a params template, keyed by qualified name."""
-    return types.MappingProxyType(
+    return frozendict(
         {
             qname: role_of_leaf(leaf)
             for qname, leaf in flatten_regime_namespace(template).items()
@@ -211,7 +213,7 @@ def _has_prefix(*, dtype: object, prefixes: tuple[str, ...]) -> bool:  # noqa: P
 def _resolve(
     *,
     annotation: object,  # noqa: PAN001 - any annotation object
-    namespace: Mapping[str, object],  # noqa: PAN001 - a module namespace
+    namespace: dict[str, object],  # noqa: PAN001 - a module namespace
 ) -> object:  # noqa: PAN001 - any annotation object
     if isinstance(annotation, str):
         annotation = ForwardRef(annotation)

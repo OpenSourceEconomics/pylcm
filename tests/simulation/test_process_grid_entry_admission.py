@@ -47,9 +47,7 @@ from tests.simulation.test_budget_lifecycle import _LifecycleRegimeId
 
 
 class _ProcessStage(TypedDict):
-    parameters: process_grids.Mapping[
-        process_grids.ParameterName, process_grids.ProcessValue
-    ]
+    parameters: frozendict[process_grids.ParameterName, process_grids.ProcessValue]
     n_points: int
     required: process_grids.jax.sharding.Sharding
     stage: NotRequired[process_grids._GridStage]
@@ -122,6 +120,7 @@ def _inputs(
 ) -> tuple[Model, UserParams, UserInitialConditions]:
     model = Model(
         regimes={
+            "done": Regime(functions={"utility": _terminal_utility}),
             "alive": Regime(
                 states={"income": UniformIIDProcess(n_points=5, start=fixed_start)}
                 | ({} if companion is None else {"companion": companion}),
@@ -132,7 +131,6 @@ def _inputs(
                     else _utility_with_companion
                 },
             ),
-            "done": Regime(functions={"utility": _terminal_utility}),
         },
         regime_id_class=_LifecycleRegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),

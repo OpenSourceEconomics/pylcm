@@ -5,8 +5,7 @@ compiler report and existing workspace planner. This module holds no array cache
 or independent memory policy.
 """
 
-from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable, Hashable
 from typing import cast
 
 import jax
@@ -31,6 +30,7 @@ from _lcm.simulation.residency import (
 )
 from _lcm.solution.backward_induction import _lowering_key
 from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.utils.containers import unique_in_order
 from lcm.typing import ReferenceName
 
 type _StageOperand = _OperandLeaf | complex
@@ -50,8 +50,8 @@ def _abstract_stage_operand(
 def run_eager_stage[T: PytreeValue](
     *,
     function: Callable[..., T],
-    arguments: Mapping[ReferenceName, _OperandValue],
-    static_arguments: MappingProxyType[ReferenceName, StaticArgument],
+    arguments: frozendict[ReferenceName, _OperandValue],
+    static_arguments: frozendict[ReferenceName, StaticArgument],
     operations: ProfiledSimulationOperations,
     devices: tuple[jax.Device, ...],
     required: jax.sharding.Sharding,
@@ -65,7 +65,7 @@ def run_eager_stage[T: PytreeValue](
         device for device in devices if device in required.device_set
     )
     current = live_footprint()
-    budget_devices = tuple(dict.fromkeys((*devices, *current.spans)))
+    budget_devices = unique_in_order((*devices, *current.devices))
     placed = place_simulation_arguments(
         arguments=arguments,
         agent_arg_names=(),
@@ -77,13 +77,13 @@ def run_eager_stage[T: PytreeValue](
     )
     argument_buffers = measure_buffer_footprint(tree=placed)
     live = union_buffer_footprints(footprints=(live_footprint(), argument_buffers))
-    abstract: Mapping[ReferenceName, ShapeDtypePytree] = jax.tree.map(
-        _abstract_stage_operand, dict(placed)
+    abstract: frozendict[ReferenceName, ShapeDtypePytree] = frozendict(
+        jax.tree.map(_abstract_stage_operand, dict(placed))
     )
     compiler_key = _lowering_key(
         program_identity=program_identity,
         arguments=abstract,
-        specialization_key=tuple(static_arguments.items()),
+        specialization_key=static_arguments,
         layout_key=layout_identity,
     )
     external = resident_bytes_by_device(

@@ -10,7 +10,7 @@ reads. Co-map intersections with separate reference-value channels remain dense.
 """
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import NamedTuple, Protocol, cast, runtime_checkable
@@ -45,7 +45,11 @@ _INT32_MAX = 2_147_483_647
 _COLLECTIVE_BLOCK_NDIM = 2
 # A block is (values, feasible, ids); a collective block puts its objectives before
 # the member values.
+# The Pareto weight of each member: the dict the regime's weights evaluate to
+# inside the trace, or plain floats.
+type _MemberWeights = dict[str, FloatND] | dict[str, float]
 type _Block = tuple[jax.Array, ...]
+
 type _BoundedBlock = BoundedResult[_Block]
 type _ActionOutput = tuple[FloatND, BoolND]
 type _BoundedActionEvaluator = Callable[..., BoundedResult[_ActionOutput]]
@@ -111,7 +115,7 @@ def build_partitioned_streaming_max_Q_over_a(
     n_partitions: int,
     axis_name: str,
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
+    weights: _MemberWeights,
 ) -> _PartitionedStreamingHardMax:
     """Build the fixed-state hard max whose actions are shared by participants.
 
@@ -214,7 +218,7 @@ def build_streaming_collective_max_Q_over_a(
     action_names: tuple[ActionName, ...],
     block_width: int,
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
+    weights: _MemberWeights,
     publishes_identity: bool,
 ) -> Callable[..., CollectiveHardMaxResult | BoundedResult[CollectiveHardMaxResult]]:
     """Build the fixed-state collective hard-max callable.
@@ -271,7 +275,7 @@ def _bounded_hard_max(
     block_width: int,
     kwargs: dict[ReferenceName, QAndFArg],
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
+    weights: _MemberWeights,
     reduction: CollectiveHardMaxReduction,
 ) -> BoundedResult[CollectiveHardMaxResult]:
     """OR actual action-window validity beside the existing hard-max accumulator."""
@@ -391,7 +395,7 @@ class _PartitionedStreamingHardMax:
     n_partitions: int
     axis_name: str
     members: tuple[str, ...]
-    weights: Mapping[str, FloatND | float]
+    weights: _MemberWeights
     reduction: CollectiveHardMaxReduction
 
     def __call__(
@@ -509,7 +513,7 @@ class _StreamingCollectiveHardMax:
     action_names: tuple[ActionName, ...]
     block_width: int
     members: tuple[str, ...]
-    weights: Mapping[str, FloatND | float]
+    weights: _MemberWeights
     reduction: CollectiveHardMaxReduction
 
     def __call__(
@@ -710,7 +714,7 @@ def _evaluate_collective_block(
     block_index: jax.Array,
     evaluate_block: Callable[..., _Block | _BoundedBlock],
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
+    weights: _MemberWeights,
 ) -> _Block | _BoundedBlock:
     """Evaluate one padded collective block and put its objective first."""
     evaluated = evaluate_block(block_index=block_index)
@@ -731,10 +735,11 @@ def _household_objectives(
     *,
     member_values: jax.Array,
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
+    weights: _MemberWeights,
 ) -> jax.Array:
     """Return the collective objective of each action's trailing member values."""
     return _weighted_sum(
+        members=members,
         member_Q={
             name: member_values[..., index] for index, name in enumerate(members)
         },
@@ -926,7 +931,7 @@ def _reduce_collective_whole_product(
     action_names: tuple[ActionName, ...],
     n_actions: int,
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
+    weights: _MemberWeights,
     kwargs: dict[ReferenceName, QAndFArg],
     reduction: CollectiveHardMaxReduction,
 ) -> CollectiveHardMaxResult:
@@ -982,7 +987,7 @@ def _reduce_collective_no_action(
     *,
     Q_and_F: Callable[..., tuple[FloatND, BoolND]],
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
+    weights: _MemberWeights,
     kwargs: dict[ReferenceName, QAndFArg],
     reduction: CollectiveHardMaxReduction,
 ) -> CollectiveHardMaxResult:
@@ -996,6 +1001,7 @@ def _reduce_collective_no_action(
         n_members=len(members),
     )
     objective = _weighted_sum(
+        members=members,
         member_Q={name: member_values[index] for index, name in enumerate(members)},
         weights=weights,
     )

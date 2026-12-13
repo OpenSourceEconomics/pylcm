@@ -30,8 +30,7 @@ import dataclasses
 # construction, `width_frontier` the actual frontier function, `planner` the
 # workspace preparation, `memory_report` the backend memory request, and
 # `placement` the per-call binding whose *presence* the repeat must still show.
-from collections.abc import Callable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable
 from typing import Unpack
 
 import jax
@@ -115,7 +114,7 @@ def _install_counters(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
 
     # keyword-only-exempt: library-callback=_SimulationCandidateCompiler.__call__
     def counted_call(
-        self: _SimulationCandidateCompiler, widths: Mapping[str, int]
+        self: _SimulationCandidateCompiler, widths: frozendict[str, int]
     ) -> CompiledSimulationProgram:
         counts["lowering"] += 1
         return original_call(self, widths)
@@ -186,7 +185,7 @@ def _unit_runtime(*, width: int | None = None) -> SimulationRuntime:
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({} if width is None else {"agent": width}),
+            axis_widths=frozendict({} if width is None else {"agent": width}),
             device_memory_bytes=None,
         ),
         enable_jit=True,
@@ -197,13 +196,13 @@ def _unit_runtime(*, width: int | None = None) -> SimulationRuntime:
 _UNIT_AGENTS = 64
 
 
-def _unit_arguments(**overrides: PytreeValue) -> dict[ReferenceName, PytreeValue]:
+def _unit_arguments(**overrides: PytreeValue) -> frozendict[ReferenceName, PytreeValue]:
     """Bind one call's complete operands for the unit-level witness program."""
     arguments: dict[ReferenceName, PytreeValue] = {
         "state": jnp.arange(_UNIT_AGENTS, dtype=jnp.result_type(float))
     }
     arguments.update(overrides)
-    return arguments
+    return frozendict(arguments)
 
 
 def test_unbudgeted_path_admits_no_residency_or_chunk_accounting(
@@ -343,27 +342,27 @@ def test_a_repeat_binds_this_call_s_own_values(
     np.testing.assert_array_equal(np.asarray(result), np.asarray(shifted + 1))
 
 
-def _changed_dtype() -> dict[ReferenceName, PytreeValue]:
+def _changed_dtype() -> frozendict[ReferenceName, PytreeValue]:
     """Same population and shape, a different floating-point dtype."""
     return _unit_arguments(state=jnp.arange(_UNIT_AGENTS, dtype=jnp.float16))
 
 
-def _weak_typed() -> dict[ReferenceName, PytreeValue]:
+def _weak_typed() -> frozendict[ReferenceName, PytreeValue]:
     """Same shape and dtype as the working precision, but a weakly typed leaf."""
     return _unit_arguments(state=jnp.full(_UNIT_AGENTS, 1.0))
 
 
-def _extra_column() -> dict[ReferenceName, PytreeValue]:
+def _extra_column() -> frozendict[ReferenceName, PytreeValue]:
     """An additional optional argument column the previous call did not carry."""
     return _unit_arguments(spare=jnp.zeros(_UNIT_AGENTS, dtype=jnp.result_type(float)))
 
 
-def _typed_static_value() -> dict[ReferenceName, PytreeValue]:
+def _typed_static_value() -> frozendict[ReferenceName, PytreeValue]:
     """A typed static leaf whose value, not shape, changed."""
     return _unit_arguments(replay_address=1)
 
 
-def _prng_key() -> dict[ReferenceName, PytreeValue]:
+def _prng_key() -> frozendict[ReferenceName, PytreeValue]:
     """A leaf carrying an extended PRNG-key dtype."""
     return _unit_arguments(state=jax.random.key(0))
 
@@ -376,7 +375,7 @@ def _prng_key() -> dict[ReferenceName, PytreeValue]:
 def test_a_changed_signature_re_enters_the_validated_route(
     *,
     monkeypatch: pytest.MonkeyPatch,
-    changed: Callable[[], dict[ReferenceName, PytreeValue]],
+    changed: Callable[[], frozendict[ReferenceName, PytreeValue]],
 ) -> None:
     """Any abstract change other than a value falls back, never reusing the record."""
     program = _unit_program()

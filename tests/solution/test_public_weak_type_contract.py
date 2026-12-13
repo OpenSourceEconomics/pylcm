@@ -9,9 +9,8 @@ typed throughout or strongly typed throughout — publishes one subtree and is
 admitted.
 """
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal, Unpack
 
 import jax
@@ -118,7 +117,7 @@ def _width_dependent_scalar_body(
     return _reduced_row(x=x, candidate=candidate, width=width), scalar
 
 
-_PRODUCER_BODIES = MappingProxyType(
+_PRODUCER_BODIES = frozendict(
     {
         "weak": _weak_scalar_body,
         "strong": _strong_scalar_body,
@@ -153,11 +152,11 @@ class _StateAndCandidates:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue]:
+    ) -> frozendict[ReferenceName, PytreeValue]:
         """Return the wealth row and the candidate coordinate it reduces over."""
         assert context.state_action_space is not None
         x = context.state_action_space.states["wealth"]
-        return {"x": x, "candidate": jnp.arange(_CANDIDATES, dtype=x.dtype)}
+        return frozendict({"x": x, "candidate": jnp.arange(_CANDIDATES, dtype=x.dtype)})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -166,13 +165,13 @@ class _StateOnly:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue]:
+    ) -> frozendict[ReferenceName, PytreeValue]:
         """Return the wealth row alone."""
         assert context.state_action_space is not None
-        return {"x": context.state_action_space.states["wealth"]}
+        return frozendict({"x": context.state_action_space.states["wealth"]})
 
 
-def _programs(*, convention: str) -> Mapping[str, CoreProgram]:
+def _programs(*, convention: str) -> frozendict[str, CoreProgram]:
     """Declare a planned producer publishing a scalar and the consumer reading it."""
     producer = CoreProgram(
         name="source",
@@ -199,27 +198,31 @@ def _programs(*, convention: str) -> Mapping[str, CoreProgram]:
         function=_reader_body,
         argument_builder=_StateOnly(),
         requirements=CoreExecutionRequirements(
-            internal_inputs={
-                "scalar": InternalInputRef(producer="source", label="scalar")
-            }
+            internal_inputs=frozendict(
+                {"scalar": InternalInputRef(producer="source", label="scalar")}
+            )
         ),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
         disposition_reason="deliberately_dense:one_row_per_wealth_node",
     )
-    return MappingProxyType({"source": producer, "reader": reader})
+    return frozendict({"reader": reader, "source": producer})
 
 
 @dataclass(frozen=True, kw_only=True)
 class _ScalarEdgeKernel:
     """Dispatch the producer, then the consumer reading its published scalar."""
 
-    programs: Mapping[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
     """The two-program graph this kernel publishes."""
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the graph as the sole execution authority."""
         return self.programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the producer, then its reader."""
+        return ("source", "reader")
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _ScalarEdgeKernel:
         """Return this kernel; its programs read no fixed regime params."""
@@ -229,10 +232,10 @@ class _ScalarEdgeKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -284,7 +287,7 @@ class _ScalarEdgeSolver(GridSearch):
         """Share one kernel object across every active period of the regime."""
         kernel = _ScalarEdgeKernel(programs=_programs(convention=self.convention))
         return SolutionKernels(
-            period_kernels=MappingProxyType(
+            period_kernels=frozendict(
                 dict.fromkeys(
                     context.regimes_to_active_periods[context.regime_name], kernel
                 )
@@ -351,7 +354,7 @@ type _PlanningResult = tuple[
     dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
     dict[
         backward_induction._CoreCandidate,
-        Mapping[ReferenceName, backward_induction.ShapeDtypePytree],
+        frozendict[ReferenceName, backward_induction.ShapeDtypePytree],
     ],
     backward_induction.PlannedInputLiveness[
         backward_induction._InputDispatch, backward_induction.ValueArtifactAddress
@@ -360,7 +363,7 @@ type _PlanningResult = tuple[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ],
-    MappingProxyType[
+    frozendict[
         backward_induction._CoreTriple, backward_induction._ProgramExecutionMetadata
     ],
     backward_induction._LazyCandidateFrontier,

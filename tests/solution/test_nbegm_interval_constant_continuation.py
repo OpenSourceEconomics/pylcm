@@ -14,7 +14,7 @@ backward induction that would follow it.
 
 import inspect
 from collections.abc import Mapping
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import cast
 
 import jax.numpy as jnp
@@ -198,6 +198,6 @@ def test_constancy_probe_sweeps_each_discrete_arguments_actual_grid_codes() -> N
             liquid_name="liquid",
             regime_name="toy",
             probe_arguments=_ProbeArguments(
-                int_arg_values=MappingProxyType({"phase": (0, 1, 2, 3)})
+                int_arg_values=frozendict({"phase": (0, 1, 2, 3)})
             ),
         )

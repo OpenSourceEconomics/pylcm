@@ -206,8 +206,8 @@ def _slope_model() -> Model:
     alive = NestedConsumptionSavingsRegime(
         states={"liquid": original._LIQUID, "illiquid": original._STOCK},
         actions={
-            "consumption": original._CONSUMPTION,
             "investment": original._INVESTMENT,
+            "consumption": original._CONSUMPTION,
         },
         state_transitions={
             "liquid": original.next_liquid,
@@ -235,11 +235,11 @@ def _slope_model() -> Model:
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"liquid": original._LIQUID, "illiquid": original._STOCK},
                 functions={"utility": original.terminal},
             ),
+            "alive": alive,
         },
         ages=AgeGrid(exact_values=(10, 20)),
         edges={"alive": {"done": (10,)}},

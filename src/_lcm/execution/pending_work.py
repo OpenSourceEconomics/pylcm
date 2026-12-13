@@ -1,7 +1,6 @@
 """Call-local completion ownership for budgeted solve execution."""
 
 import sys
-from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from typing import Protocol, runtime_checkable
@@ -57,7 +56,7 @@ class PendingSolveWork:
     def record(self, *, outputs: PytreeValue, devices: AbstractSet[jax.Device]) -> None:
         """Own every returned array before a later output contract can raise."""
         arrays = tuple(
-            {
+            {  # noqa: MOR002 - identity-deduplicated owned arrays, a set in effect
                 id(leaf): leaf
                 for leaf in jax.tree.leaves(outputs)
                 if isinstance(leaf, jax.Array)
@@ -133,7 +132,7 @@ def execute_with_pending_work(
     *,
     owner: PendingSolveWork,
     compiled: jax.stages.Compiled,
-    arguments: Mapping[ReferenceName, PytreeValue],
+    arguments: dict[ReferenceName, PytreeValue],
     transfers: tuple[ResolvedValueTransfer, ...],
     cache: TransferCache | None,
     donates: bool,

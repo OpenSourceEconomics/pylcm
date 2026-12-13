@@ -227,6 +227,7 @@ def _model(
         functions = {"utility": _split_utility, "original_code": _original_code}
     return Model(
         regimes={
+            "dead": Regime(functions={"utility": _zero_utility}),
             "alive": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=1, stop=10, n_points=5),
@@ -240,7 +241,6 @@ def _model(
                     **laws,
                 },
             ),
-            "dead": Regime(functions={"utility": _zero_utility}),
         },
         ages=AgeGrid(start=0, inclusive_stop=4, step="Y"),
         regime_id_class=_RegimeId,
@@ -422,7 +422,7 @@ def test_fixed_component_lowering_covers_declarations_and_terminal(
         else {"utility": _zero_utility},
     )
     model = Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_RegimeId,
         states=model_states,
@@ -456,6 +456,9 @@ def test_fixed_component_lowering_keeps_unread_user_helper_validation(
     ):
         Model(
             regimes={
+                "dead": Regime(
+                    functions={"utility": _zero_utility, helper_name: _unit_helper}
+                ),
                 "alive": Regime(
                     states={"kind_health": DiscreteGrid(_KindHealth)},
                     state_transitions={
@@ -464,9 +467,6 @@ def test_fixed_component_lowering_keeps_unread_user_helper_validation(
                         )
                     },
                     functions={"utility": _code_utility},
-                ),
-                "dead": Regime(
-                    functions={"utility": _zero_utility, helper_name: _unit_helper}
                 ),
             },
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -525,6 +525,7 @@ def test_fixed_component_rejects_an_occupied_model_state_name() -> None:
     with pytest.raises(RegimeInitializationError, match="kind_health_fixed"):
         Model(
             regimes={
+                "dead": Regime(functions={"utility": _zero_utility}),
                 "alive": Regime(
                     states={"kind_health": DiscreteGrid(_KindHealth)},
                     state_transitions={
@@ -534,7 +535,6 @@ def test_fixed_component_rejects_an_occupied_model_state_name() -> None:
                     },
                     functions={"utility": _kind_and_group_utility},
                 ),
-                "dead": Regime(functions={"utility": _zero_utility}),
             },
             states={"kind_health_fixed": DiscreteGrid(_Kind)},
             state_transitions={
@@ -639,14 +639,14 @@ def test_fixed_component_transition_parameters_keep_their_public_names(
     }
     model = Model(
         regimes={
+            "dead": Regime(
+                states={"kind_health": DiscreteGrid(_KindHealth)},
+                functions={"utility": _code_utility},
+            ),
             "alive": Regime(
                 states={"kind_health": DiscreteGrid(_KindHealth)},
                 functions={"utility": _code_utility},
                 state_transitions={"kind_health": {"dead": law} if per_target else law},
-            ),
-            "dead": Regime(
-                states={"kind_health": DiscreteGrid(_KindHealth)},
-                functions={"utility": _code_utility},
             ),
         },
         fixed_params=named_params if fixed else {},
@@ -812,6 +812,7 @@ def test_fixed_component_generated_names_do_not_shadow_regime_slots(
     with pytest.raises(RegimeInitializationError, match="kind_health_fixed"):
         Model(
             regimes={
+                "dead": Regime(functions={"utility": _zero_utility}),
                 "alive": Regime(
                     states={"kind_health": DiscreteGrid(_KindHealth)},
                     state_transitions={
@@ -827,7 +828,6 @@ def test_fixed_component_generated_names_do_not_shadow_regime_slots(
                     if slot == "derived_categoricals"
                     else {},
                 ),
-                "dead": Regime(functions={"utility": _zero_utility}),
             },
             ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
             regime_id_class=_RegimeId,
@@ -857,11 +857,11 @@ def test_fixed_component_rejects_cross_state_identity_at_model_level() -> None:
     with pytest.raises(RegimeInitializationError, match="names must match"):
         Model(
             regimes={
+                "dead": Regime(functions={"utility": _zero_utility}),
                 "alive": Regime(
                     states={"kind_health": DiscreteGrid(_KindHealth)},
                     functions={"utility": _code_utility},
                 ),
-                "dead": Regime(functions={"utility": _zero_utility}),
             },
             state_transitions={
                 "kind_health": Phased(
@@ -887,6 +887,7 @@ def test_fixed_component_eager_sharding_with_a_state_absent_terminal() -> None:
     """Eager sharded reconstruction preserves values before dropping the state."""
     model = Model(
         regimes={
+            "dead": Regime(functions={"utility": _zero_utility}),
             "alive": Regime(
                 states={"kind_health": DiscreteGrid(_KindHealth)},
                 state_transitions={
@@ -896,7 +897,6 @@ def test_fixed_component_eager_sharding_with_a_state_absent_terminal() -> None:
                 },
                 functions={"utility": _code_utility},
             ),
-            "dead": Regime(functions={"utility": _zero_utility}),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_RegimeId,
@@ -1062,20 +1062,20 @@ def test_fixed_component_preserves_a_transition_reading_its_next_code(
     model = Model(
         regimes={
             "source": Regime(
-                states={"s": grid, "y": grid},
+                states={"y": grid, "s": grid},
                 state_transitions={
+                    "y": _next_output_from_landing
+                    if through_helper
+                    else _next_output_copy,
                     "s": StochasticTransition(
                         func=_next_output_law,
                         fixed_component=(0, 0, 1, 1) if annotated else None,
                     ),
-                    "y": _next_output_from_landing
-                    if through_helper
-                    else _next_output_copy,
                 },
                 functions=functions,
             ),
             "end": Regime(
-                states={"s": grid, "y": grid},
+                states={"y": grid, "s": grid},
                 functions={"utility": _next_output_utility},
             ),
         },
@@ -1156,20 +1156,20 @@ def test_fixed_component_preserves_next_code_probability_and_joint_consumers(
             "source": Regime(
                 states=states,
                 state_transitions={
-                    "s": fixed_transition("s"),
                     "t": StochasticTransition(
                         func=_consumer_probabilities, fixed_component=grouping
                     ),
+                    "s": fixed_transition("s"),
                 },
                 functions={"utility": utility},
             ),
             "middle": Regime(
                 states=states,
                 state_transitions={
+                    "t": fixed_transition("t"),
                     "s": StochasticTransition(
                         func=_consumer_identity_probabilities, fixed_component=grouping
                     ),
-                    "t": fixed_transition("t"),
                 },
                 functions={"utility": utility},
             ),

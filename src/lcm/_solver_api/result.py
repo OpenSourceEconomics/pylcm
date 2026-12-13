@@ -4,7 +4,6 @@ import ast
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
 )
@@ -31,6 +30,7 @@ from lcm._solver_api.stores import (
     _traverse_public_mapping_items,
 )
 from lcm.typing import FloatND, RegimeName
+lazy from lcm.persistence import save_solution
 
 if TYPE_CHECKING:
     from _lcm.solution.artifacts import OwnedSolutionView
@@ -79,12 +79,12 @@ class SolutionResult:
     """Payloads simulation replays decisions from, addressed by cell and key."""
     auxiliary_artifacts: ArtifactStore = field(default_factory=ArtifactStore)
     """Additional solver-published payloads, addressed by cell and key."""
-    omissions: _SolutionOmissionsInput = MappingProxyType({})
+    omissions: _SolutionOmissionsInput = frozendict({})
     """Why each accounted-for artifact that is absent was left out."""
     diagnostics: ArtifactStore = field(default_factory=ArtifactStore)
     """Solver diagnostics kept according to the solve's log level."""
-    _artifact_authority: MappingProxyType[ArtifactRef, ArtifactAuthority] = field(
-        default=MappingProxyType({}),
+    _artifact_authority: frozendict[ArtifactRef, ArtifactAuthority] = field(
+        default=frozendict({}),
         init=False,
         repr=False,
         compare=False,
@@ -137,7 +137,7 @@ class SolutionResult:
                     f"SolutionResult omission address {ref!r} appears twice."
                 )
             omissions[ref] = reason
-        object.__setattr__(self, "omissions", MappingProxyType(omissions))
+        object.__setattr__(self, "omissions", frozendict(omissions))
 
     def value(
         self,
@@ -153,8 +153,6 @@ class SolutionResult:
 
     def save(self, *, path: Path) -> Path:
         """Persist this complete result atomically to a versioned archive."""
-        from lcm.persistence import save_solution  # noqa: PLC0415
-
         return save_solution(solution=self, path=path)
 
     def value_array(

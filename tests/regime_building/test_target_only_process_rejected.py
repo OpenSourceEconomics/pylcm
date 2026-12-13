@@ -71,15 +71,15 @@ def _build_overlapping_model(*, coarse: bool, carry_process: bool = False) -> Mo
     return Model(
         edges=edges,
         regimes={
+            "target": Regime(
+                states={"shock": process},
+                functions={"utility": _shock_utility},
+            ),
             "source": Regime(
                 states=source_states,
                 functions={
                     "utility": _shock_utility if carry_process else _zero_utility
                 },
-            ),
-            "target": Regime(
-                states={"shock": process},
-                functions={"utility": _shock_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -97,12 +97,12 @@ def _target_only_process_model(
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={"shock": process},
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -210,11 +210,11 @@ def test_process_only_target_matches_equivalent_target_with_inert_nonprocess_law
         return Model(
             edges={"source": {"target": (20, 21)}},
             regimes={
-                "source": Regime(
+                "target": Regime(
                     states={"shock": process},
                     functions={"utility": _shock_utility},
                 ),
-                "target": Regime(
+                "source": Regime(
                     states={"shock": process},
                     functions={"utility": _shock_utility},
                 ),
@@ -235,19 +235,19 @@ def test_process_only_target_matches_equivalent_target_with_inert_nonprocess_law
         return Model(
             edges={"source": {"target": (20, 21)}},
             regimes={
-                "source": Regime(
-                    states={"shock": process},
-                    state_transitions={
-                        "extra": {"target": lambda: jnp.float32(0.0)},
-                    },
-                    functions={"utility": _shock_utility},
-                ),
                 "target": Regime(
                     states={
                         "shock": process,
                         "extra": LinSpacedGrid(start=0, stop=1, n_points=2),
                     },
                     functions={"utility": _shock_and_inert_utility},
+                ),
+                "source": Regime(
+                    states={"shock": process},
+                    state_transitions={
+                        "extra": {"target": lambda: jnp.float32(0.0)},
+                    },
+                    functions={"utility": _shock_utility},
                 ),
             },
             ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -285,15 +285,15 @@ def _explicit_entry_model(process: TauchenAR1Process) -> Model:
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
+            "target": Regime(
+                states={"shock": process},
+                functions={"utility": _shock_utility},
+            ),
             "source": Regime(
                 state_transitions={
                     "shock": {"target": lambda: jnp.float32(0)},
                 },
                 functions={"utility": _zero_utility},
-            ),
-            "target": Regime(
-                states={"shock": process},
-                functions={"utility": _shock_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -350,14 +350,14 @@ def test_target_only_nonprocess_state_without_entry_law_is_rejected() -> None:
         Model(
             edges={"source": {"target": (20, 21)}},
             regimes={
-                "source": Regime(
-                    functions={"utility": _zero_utility},
-                ),
                 "target": Regime(
                     states={
                         "shock": LinSpacedGrid(start=-1, stop=1, n_points=3),
                     },
                     functions={"utility": _shock_utility},
+                ),
+                "source": Regime(
+                    functions={"utility": _zero_utility},
                 ),
             },
             ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -398,7 +398,7 @@ def test_target_only_discrete_state_on_a_nonterminal_target_is_rejected() -> Non
                 "target": {"terminal": (20, 21, 22)},
             },
             regimes={
-                "source": Regime(
+                "terminal": Regime(
                     functions={"utility": _zero_utility},
                 ),
                 "target": Regime(
@@ -409,7 +409,7 @@ def test_target_only_discrete_state_on_a_nonterminal_target_is_rejected() -> Non
                     state_transitions={"shock": fixed_transition("shock")},
                     functions={"utility": _shock_utility},
                 ),
-                "terminal": Regime(
+                "source": Regime(
                     functions={"utility": _zero_utility},
                 ),
             },
@@ -430,15 +430,15 @@ def test_target_only_nonprocess_state_with_entry_law_solves() -> None:
     model = Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                state_transitions={"shock": {"target": _enter_shock}},
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={
                     "shock": LinSpacedGrid(start=-1, stop=1, n_points=3),
                 },
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                state_transitions={"shock": {"target": _enter_shock}},
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -474,15 +474,15 @@ def test_markov_entry_law_spreads_the_source_over_the_target_lottery() -> None:
     model = Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
+            "target": Regime(
+                states={"shock": DiscreteGrid(category_class=_Outcome)},
+                functions={"utility": _outcome_utility},
+            ),
             "source": Regime(
                 state_transitions={
                     "shock": {"target": StochasticTransition(func=_entry_probs)}
                 },
                 functions={"utility": _zero_utility},
-            ),
-            "target": Regime(
-                states={"shock": DiscreteGrid(category_class=_Outcome)},
-                functions={"utility": _outcome_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -525,15 +525,15 @@ def test_markov_entry_law_reads_the_source_age_and_its_own_params(
     model = Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
+            "target": Regime(
+                states={"shock": DiscreteGrid(category_class=_Outcome)},
+                functions={"utility": _outcome_utility},
+            ),
             "source": Regime(
                 state_transitions={
                     "shock": {"target": StochasticTransition(func=_entry_probs)}
                 },
                 functions={"utility": _zero_utility},
-            ),
-            "target": Regime(
-                states={"shock": DiscreteGrid(category_class=_Outcome)},
-                functions={"utility": _outcome_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

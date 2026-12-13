@@ -2,8 +2,7 @@
 
 import hashlib
 import logging
-from collections.abc import Hashable, Mapping
-from types import MappingProxyType
+from collections.abc import Hashable
 
 from _lcm.execution.execution_plan import ResolvedExecution
 from _lcm.regime_building.processing import Regime
@@ -19,7 +18,6 @@ from _lcm.solution.backward_induction import (
     _RankedCandidateSource,
     _reject_edge_fold_state_param_collisions,
     _trace_settings_key,
-    _width_key,
 )
 from _lcm.solution.continuation_arguments import MARGINAL_ARGUMENT
 from _lcm.solution.fingerprint import _semantic_fingerprint
@@ -38,14 +36,14 @@ from lcm.typing import RegimeName
 def lower_period_candidate(
     *,
     candidate: PeriodCandidate,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     execution: ResolvedExecution,
     retention: ResultRetention,
     persistable_artifact_refs: frozenset[ArtifactRef],
     program_fingerprint: str,
-    authority: Mapping[str, LoweringDescriptor],
+    authority: frozendict[str, LoweringDescriptor],
     logger: logging.Logger,
 ) -> LoweredPeriodCandidate:
     """Resolve the unchanged graph, then lower only the exact requested primary.
@@ -122,7 +120,7 @@ def lower_period_candidate(
             )
         ),
         "continuation": describe_lowering_value(
-            resolved.arguments.get(MARGINAL_ARGUMENT, MappingProxyType({}))
+            resolved.arguments.get(MARGINAL_ARGUMENT, frozendict({}))
         ),
         "requirements": describe_lowering_value(resolved.requirements),
         "specialization": describe_lowering_value(resolved.specialization_key),
@@ -157,7 +155,7 @@ def lower_period_candidate(
     )
     stablehlo = str(lowered.compiler_ir(dialect="stablehlo")).encode("utf-8")
     return LoweredPeriodCandidate(
-        manifest=MappingProxyType(
+        manifest=frozendict(
             {
                 **context,
                 "ir_sha256": hashlib.sha256(stablehlo).hexdigest(),
@@ -177,14 +175,14 @@ def _find_candidate_rank(
         raise ExecutionPlanningError(
             "Candidate is absent from the selected solve graph."
         )
-    widths = _width_key(widths=candidate.widths)
+    widths = candidate.widths
     for rank, entry in enumerate(bound):
         if entry[1] == widths:
             return rank
     remaining = frontier.frontiers.get(triple)
     if remaining is not None:
         for rank, entry_widths in enumerate(remaining.widths):
-            if _width_key(widths=entry_widths) == widths:
+            if entry_widths == widths:
                 return rank
     raise ExecutionPlanningError(
         "Candidate widths are absent from the ranked frontier."
@@ -196,7 +194,7 @@ def _initial_wave_fanout(
     rank: int,
     execution: ResolvedExecution,
     frontier: _LazyCandidateFrontier,
-    keys: Mapping[_CoreCandidate, Hashable],
+    keys: dict[_CoreCandidate, Hashable],
     selected: _CoreCandidate,
 ) -> int | None:
     """Count the provable first unbudgeted wave, otherwise report unavailable.
@@ -210,7 +208,9 @@ def _initial_wave_fanout(
     if rank != 0 or execution.device_memory_bytes is not None:
         return None
     source = _RankedCandidateSource(
-        frontier=frontier, positions=dict.fromkeys(frontier.candidates_by_triple, 0)
+        frontier=frontier,
+        order=frontier.order,
+        positions=dict.fromkeys(frontier.order, 0),
     )
     wave_candidates = {
         triple: source.candidate(triple=triple) for triple in source.pending()

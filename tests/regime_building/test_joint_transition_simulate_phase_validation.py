@@ -10,7 +10,6 @@ than continuing on an unvalidated law.
 """
 
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -203,13 +202,13 @@ def test_an_unresolvable_joint_argument_is_refused_in_debug() -> None:
         _evaluate_joint_weights(
             func=_weights,
             state_action_space=StateActionSpace(
-                states=MappingProxyType({}),
-                discrete_actions=MappingProxyType({}),
-                continuous_actions=MappingProxyType({}),
+                states=frozendict({}),
+                discrete_actions=frozendict({}),
+                continuous_actions=frozendict({}),
                 state_and_discrete_action_names=(),
             ),
-            extra_grids=MappingProxyType({}),
-            regime_params=MappingProxyType({}),
+            extra_grids=frozendict({}),
+            regime_params=frozendict({}),
             period=jnp.int32(0),
             age=jnp.int32(60),
             regime_name="working",

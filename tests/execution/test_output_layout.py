@@ -1,9 +1,7 @@
 """Tests for logical-output layout planning."""
 
 import functools
-from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -42,8 +40,8 @@ from lcm.typing import BoolND, FloatND
 class _GraphKernel:
     program: CoreProgram
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
-        return {"main": self.program}
+    def core_programs(self) -> frozendict[str, CoreProgram]:
+        return frozendict({"main": self.program})
 
 
 def _mesh() -> jax.sharding.Mesh:
@@ -160,7 +158,7 @@ def test_terminal_carry_decorator_delegates_grid_search_program_roles() -> None:
     program = CoreProgram(
         name="main",
         function=lambda x: x,
-        argument_builder=lambda _context: {},
+        argument_builder=lambda _context: frozendict({}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
@@ -398,12 +396,16 @@ def test_published_value_placement_is_asserted_not_repaired() -> None:
     core = PlannedCore(
         compiled=lambda **_kwargs: replicated,
         layout=layout,
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         name="main",
     )
 
     with pytest.raises(AssertionError, match="sharding"):
-        _publish_kernel_value(value=replicated, compiled_cores={"main": core})
+        _publish_kernel_value(
+            program_order=("main",),
+            value=replicated,
+            compiled_cores=frozendict({"main": core}),
+        )
 
 
 def _state_axes_roles() -> tuple[

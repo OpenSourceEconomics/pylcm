@@ -8,14 +8,15 @@ are those of device storage.
 """
 
 import weakref
+from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Literal, cast
 
 import jax
 import numpy as np
+from beartype.vale import Is
 
 from _lcm.execution.footprint import per_device_footprint
 from _lcm.typing import ArtifactPayload, SimulationPolicy
@@ -23,6 +24,8 @@ from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.identity import LoadState
 from lcm.exceptions import ExecutionPlanningError, ValueStorageError
 from lcm.typing import FloatND, RegimeName
+lazy from _lcm.typing import PeriodToRegimeToSimulationPolicy, PeriodToRegimeToVArr
+lazy from lcm._solver_api.stores import ValueStore
 
 # The memory kind a stored value lives in.
 HOST_MEMORY_KIND: Literal["pinned_host"] = "pinned_host"
@@ -40,24 +43,37 @@ type _OnDevice = jax.Array | SimulationPolicy
 type _StandIn = jax.ShapeDtypeStruct | SimulationPolicy
 
 
-# Annotations for any parameter that may receive a read-through view. A runtime
-# check samples one entry of a mapping, and sampling a view copies that value
-# onto the device, so at runtime they check nothing. Annotate such a parameter
-# with one of these, never with a precise mapping type.
+# Checking a view must not sample a value and copy it onto the device.
+# The shared runtime aliases check only the outer container or view class.
 if TYPE_CHECKING:
-    type StoredValues = Mapping[int, Mapping[RegimeName, jax.Array]]
+    type StoredValues = PeriodToRegimeToVArr
     """Stored values by period and regime, or a read-through view of them."""
-    type DeclaredValues = Mapping[
-        int, Mapping[RegimeName, jax.Array | jax.ShapeDtypeStruct]
-    ]
+    type DeclaredValues = (
+        PeriodToRegimeToVArr
+        | frozendict[int, frozendict[RegimeName, jax.Array | jax.ShapeDtypeStruct]]
+    )
     """Stored values, a view of them, or their planning stand-ins."""
-    type StoredPolicies = Mapping[int, Mapping[RegimeName, SimulationPolicy]]
+    type StoredPolicies = PeriodToRegimeToSimulationPolicy
     """Stored simulation policies, or a read-through view of them."""
+    type _ViewPeriod[V: _OnDevice] = _DeviceReadPeriod[V]
+    """One period of a read-through view."""
 else:
-    # A runtime check would sample a view's entry, copying it onto the device.
-    type StoredValues = object
-    type DeclaredValues = object
-    type StoredPolicies = object
+    # Resolve the classes at call time without sampling a lazy period or
+    # transferring its first value during annotation checks.
+    type _ViewPeriod[V] = Annotated[
+        object, Is[lambda view: isinstance(view, _DeviceReadPeriod)]
+    ]
+    type StoredValues = (
+        frozendict[int, object]
+        | Annotated[
+            object, Is[lambda view: isinstance(view, (_ViewPeriods, ValueStore))]
+        ]
+    )
+    type DeclaredValues = StoredValues
+    type StoredPolicies = (
+        frozendict[int, object]
+        | Annotated[object, Is[lambda view: isinstance(view, _ViewPeriods)]]
+    )
 
 
 # Where a host copy goes, as a failed copy names it.
@@ -65,8 +81,8 @@ _HOST_DESTINATION = "pinned host memory"
 
 
 def copy_values_to_host[T: jax.Array | SimulationPolicy](
-    *, period: int, values: Mapping[RegimeName, T]
-) -> MappingProxyType[RegimeName, T]:
+    *, period: int, values: dict[RegimeName, T]
+) -> frozendict[RegimeName, T]:
     """Start copying one period's arrays or policies to pinned host memory.
 
     Each array leaf keeps its sharding, so every device copies its own slice,
@@ -94,7 +110,7 @@ def copy_values_to_host[T: jax.Array | SimulationPolicy](
                 regime=regime_name,
                 destination=_HOST_DESTINATION,
             ) from error
-    return MappingProxyType(copies)
+    return frozendict(copies)
 
 
 def _to_pinned_host(value: jax.Array) -> jax.Array:
@@ -235,11 +251,12 @@ class _RecentDeviceCopies:
     def __init__(
         self,
         *,
-        stand_in: MappingProxyType[int, MappingProxyType[RegimeName, _StandIn]],
-        stored: Mapping[int, Mapping[RegimeName, _Stored]],
+        stand_in: frozendict[int, frozendict[RegimeName, _StandIn]],
+        stored: frozendict[int, frozendict[RegimeName, _Stored]],
     ) -> None:
         # A value read from disk early is a future until it is first read.
         self._copies: dict[int, dict[RegimeName, _OnDevice | Future]] = {}
+        self._recency: deque[int] = deque()
         self.stand_in = stand_in
         """The view's values as shapes on their device placement, for planners."""
         self.stored = stored
@@ -256,7 +273,7 @@ class _RecentDeviceCopies:
                 for regime, copy in copies.items()
                 if not isinstance(copy, Future)
             }
-            for copies in self._copies.values()
+            for copies in self._copies.values()  # noqa: MOR002 - retained buffers are counted without positional reads
         )
 
     def read(self, *, period: int, regime: RegimeName, stored: _Stored) -> _OnDevice:
@@ -297,11 +314,12 @@ class _RecentDeviceCopies:
     def _period(self, *, period: int) -> dict[RegimeName, _OnDevice | Future]:
         """Return one period's copies, dropping the least recent period for it."""
         if period in self._copies:
-            self._copies[period] = self._copies.pop(period)
+            self._recency.remove(period)
         else:
             while len(self._copies) >= _CACHED_PERIODS:
-                del self._copies[next(iter(self._copies))]
+                del self._copies[self._recency.popleft()]
             self._copies[period] = {}
+        self._recency.append(period)
         return self._copies[period]
 
 
@@ -330,23 +348,27 @@ def prefetch_from_view(
     copies.prefetch(period=period, regime=regime, stored=copies.stored[period][regime])
 
 
-class _DeviceReadPeriod(Mapping[RegimeName, _OnDevice]):
+class _DeviceReadPeriod[V: _OnDevice](Mapping[RegimeName, V]):
     """One period's stored arrays or policies, each handed out as a device copy."""
 
     def __init__(
         self,
         *,
         period: int,
-        stored: Mapping[RegimeName, _Stored],
+        stored: frozendict[RegimeName, _Stored],
         copies: _RecentDeviceCopies,
     ) -> None:
         self._period = period
         self._stored = stored
         self._copies = copies
 
-    def __getitem__(self, regime: RegimeName) -> _OnDevice:
-        return self._copies.read(
-            period=self._period, regime=regime, stored=self._stored[regime]
+    def __getitem__(self, regime: RegimeName) -> V:
+        # The copy of a stored `V` is a `V`; the shared cache holds both kinds.
+        return cast(
+            "V",
+            self._copies.read(
+                period=self._period, regime=regime, stored=self._stored[regime]
+            ),
         )
 
     def __contains__(self, regime: object) -> bool:
@@ -362,22 +384,20 @@ class _DeviceReadPeriod(Mapping[RegimeName, _OnDevice]):
 
 
 def policy_read_view(
-    *, policies: Mapping[int, Mapping[RegimeName, SimulationPolicy | _LazyEntry]]
-) -> MappingProxyType[int, MappingProxyType[RegimeName, SimulationPolicy]]:
+    *,
+    policies: frozendict[int, frozendict[RegimeName, SimulationPolicy | _LazyEntry]],
+) -> StoredPolicies:
     """Return stored simulation policies as a mapping that hands out device copies.
 
     It caches as `device_read_view` does, so the chunks of a period share one
     copy of each policy they read.
     """
-    return cast(
-        "MappingProxyType[int, MappingProxyType[RegimeName, SimulationPolicy]]",
-        device_read_view(values=policies),
-    )
+    return cast("StoredPolicies", device_read_view(values=policies))
 
 
-def stored_form[T](
-    values: Mapping[int, Mapping[RegimeName, T]],
-) -> Mapping[int, Mapping[RegimeName, T]]:
+def stored_form(
+    values: StoredPolicies,
+) -> StoredPolicies | frozendict[int, _LazyReadMapping[RegimeName, SimulationPolicy]]:
     """Return a read-through view's stored contents for a host-side check.
 
     Host-memory arrays come as they are; a lazy entry is read onto the CPU device
@@ -387,16 +407,15 @@ def stored_form[T](
     copies = _copies_of(view_id=id(values))
     if copies is None:
         return values
-    return MappingProxyType(
+    return frozendict(
         {
-            period: MappingProxyType(
-                _LazyReadMapping[RegimeName, T](
-                    # The view stores what it was built from, `T` or lazy entries.
-                    entries=cast(
-                        "Mapping[RegimeName, T | _LazyEntry]", regime_to_stored
-                    ),
-                    read=lambda entry: cast("T", _host_payload(entry)),
-                )
+            period: _LazyReadMapping[RegimeName, SimulationPolicy](
+                # The view stores what it was built from, policies or lazy entries.
+                entries=cast(
+                    "frozendict[RegimeName, SimulationPolicy | _LazyEntry]",
+                    regime_to_stored,
+                ),
+                read=lambda entry: cast("SimulationPolicy", _host_payload(entry)),
             )
             for period, regime_to_stored in copies.stored.items()
         }
@@ -409,8 +428,8 @@ def _host_payload(entry: _LazyEntry) -> ArtifactPayload:
 
 
 def device_read_view(
-    *, values: Mapping[int, Mapping[RegimeName, _Stored]]
-) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+    *, values: frozendict[int, frozendict[RegimeName, _Stored]]
+) -> StoredValues:
     """Return host-stored arrays as a mapping that hands out device copies.
 
     A value is copied when it is first read and kept while its period is one of
@@ -418,9 +437,9 @@ def device_read_view(
     at most four periods on the device and copies each period once per walk.
     """
     copies = _RecentDeviceCopies(
-        stand_in=MappingProxyType(
+        stand_in=frozendict(
             {
-                period: MappingProxyType(
+                period: frozendict(
                     {
                         regime: _device_stand_in(stored=value)
                         for regime, value in stored.items()
@@ -431,22 +450,21 @@ def device_read_view(
         ),
         stored=values,
     )
-    periods = _ViewPeriods(
-        {
-            period: MappingProxyType(
-                _DeviceReadPeriod(period=period, stored=stored, copies=copies)
-            )
-            for period, stored in values.items()
-        }
+    view = _ViewPeriods[jax.Array](
+        periods=frozendict(
+            {
+                period: _DeviceReadPeriod[jax.Array](
+                    period=period, stored=stored, copies=copies
+                )
+                for period, stored in values.items()
+            }
+        ),
+        copies=copies,
     )
-    periods.copies = copies
-    view = MappingProxyType(periods)
-    # Only the view holds `periods`, so this entry goes with the view even while
-    # one of its periods lives on, and a later object reusing its id finds
-    # nothing.
-    _VIEW_COPIES[id(view)] = periods
+    # The entry goes with the view, so a later object reusing its id finds nothing.
+    _VIEW_COPIES[id(view)] = view
     # A view of values hands out arrays; `policy_read_view` recasts its own.
-    return cast("MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]", view)
+    return view
 
 
 class _LazyReadMapping[K, V](Mapping[K, V]):
@@ -458,12 +476,10 @@ class _LazyReadMapping[K, V](Mapping[K, V]):
     def __init__(
         self,
         *,
-        entries: Mapping[K, V | _LazyEntry],
+        entries: frozendict[K, V | _LazyEntry],
         read: Callable[[_LazyEntry], V] | None = None,
     ) -> None:
-        self.entries: MappingProxyType[K, V | _LazyEntry] = MappingProxyType(
-            dict(entries)
-        )
+        self.entries = entries
         self._read = read
 
     def __getitem__(self, key: K) -> V:
@@ -486,17 +502,16 @@ class _LazyReadMapping[K, V](Mapping[K, V]):
 
 
 def lazy_read_view[K, V](
-    *, entries: Mapping[K, V | _LazyEntry]
-) -> MappingProxyType[K, V]:
+    *, entries: frozendict[K, V | _LazyEntry]
+) -> _LazyReadMapping[K, V]:
     """Return a mapping that reads each lazy entry, such as a policy on disk, on lookup.
 
     Nothing read is kept: each lookup reads the entry again, so the view holds
     no device memory.
     """
-    lazy = _LazyReadMapping[K, V](entries=entries)
-    view = MappingProxyType(lazy)
-    # Only the view reaches `lazy`, so this entry goes with the view.
-    _LAZY_VIEWS[id(view)] = lazy
+    view = _LazyReadMapping[K, V](entries=entries)
+    # The entry goes with the view.
+    _LAZY_VIEWS[id(view)] = view
     return view
 
 
@@ -505,7 +520,7 @@ def lazy_entries_of_view(
 ) -> tuple[ArtifactPayload | _LazyEntry, ...] | None:
     """The stored entries behind a lazy read view, by the view's id; else `None`."""
     lazy = _LAZY_VIEWS.get(view_id)
-    return None if lazy is None else tuple(lazy.entries.values())
+    return None if lazy is None else tuple(lazy.entries.values())  # noqa: MOR002 - stored entries for buffer accounting
 
 
 # The mapping behind every live lazy read view, by the view's id.
@@ -514,11 +529,29 @@ _LAZY_VIEWS: weakref.WeakValueDictionary[int, _LazyReadMapping] = (
 )
 
 
-class _ViewPeriods(dict[int, MappingProxyType[RegimeName, _OnDevice]]):
-    """The periods of one read-through view, which only the view holds."""
+class _ViewPeriods[V: _OnDevice](Mapping[int, _DeviceReadPeriod[V]]):
+    """A read-through view: its periods, each handing out device copies."""
 
-    copies: _RecentDeviceCopies
-    """The view's copy cache."""
+    def __init__(
+        self,
+        *,
+        # Unsubscripted: a runtime check of `_DeviceReadPeriod[V]` could read a
+        # period's entry, copying it onto the device.
+        periods: frozendict[int, _DeviceReadPeriod],
+        copies: _RecentDeviceCopies,
+    ) -> None:
+        self._periods = periods
+        self.copies = copies
+        """The view's copy cache."""
+
+    def __getitem__(self, period: int) -> _ViewPeriod[V]:
+        return self._periods[period]
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self._periods)
+
+    def __len__(self) -> int:
+        return len(self._periods)
 
 
 # The periods of every live read-through view, by the view's id.
@@ -580,7 +613,7 @@ def device_copies_of_view(*, view_id: int) -> tuple[jax.Array, ...] | None:
     return tuple(
         leaf
         for regime_to_copy in copies.held()
-        for copy in regime_to_copy.values()
+        for copy in regime_to_copy.values()  # noqa: MOR002 - device copies for buffer accounting
         for leaf in jax.tree.leaves(copy)
         if isinstance(leaf, jax.Array)
     )

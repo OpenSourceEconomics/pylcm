@@ -1,7 +1,6 @@
 """Original eager validator arithmetic and ownership under actual admission."""
 
 from functools import partial
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -9,6 +8,7 @@ import numpy as np
 import pytest
 from jax._src.api import Inline
 
+import _lcm.simulation.entry_allocations as entry_allocations_consumer
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.nbegm_probe_stages import probe_points
 from _lcm.egm.validation import (
@@ -62,10 +62,12 @@ def test_original_probe_stack_keeps_admitted_bytes_and_primitive(
     dtype = canonical_float_dtype()
     liquid_samples = jnp.asarray([0.25, 0.75], dtype=dtype)
     interval_samples = tuple(jnp.asarray(value, dtype=dtype) for value in intervals)
-    arguments = {
-        "liquid_samples": liquid_samples,
-        "interval_samples": interval_samples,
-    }
+    arguments = frozendict(
+        {
+            "liquid_samples": liquid_samples,
+            "interval_samples": interval_samples,
+        }
+    )
     function = partial(probe_points, with_grid_samples=with_grid_samples, dtype=dtype)
     expected = function(
         liquid_samples=liquid_samples, interval_samples=interval_samples
@@ -123,11 +125,13 @@ def _separate_dispatches(*, left: FloatND, right: FloatND, offset: FloatND) -> F
 def test_original_nested_jit_remains_a_separate_rounding_boundary() -> None:
     dtype = np.dtype(canonical_float_dtype())
     eps = jnp.finfo(dtype).eps
-    arguments = {
-        "left": jnp.asarray(dtype.type(1.0 + eps)),
-        "right": jnp.asarray(dtype.type(1.0 - eps)),
-        "offset": jnp.asarray(dtype.type(-1.0)),
-    }
+    arguments = frozendict(
+        {
+            "left": jnp.asarray(dtype.type(1.0 + eps)),
+            "right": jnp.asarray(dtype.type(1.0 - eps)),
+            "offset": jnp.asarray(dtype.type(-1.0)),
+        }
+    )
     expected = _separate_dispatches(**arguments)
     owner = _owner(roots=(*arguments.values(), expected))
     try:
@@ -154,10 +158,12 @@ def test_original_nextafter_keeps_bytes_dtype_and_weak_type(
     *, weak: bool, direction: float
 ) -> None:
     dtype = np.dtype(canonical_float_dtype())
-    arguments = {
-        "left": jnp.asarray(1.0, dtype=None if weak else dtype),
-        "right": jnp.asarray(direction, dtype=None if weak else dtype),
-    }
+    arguments = frozendict(
+        {
+            "left": jnp.asarray(1.0, dtype=None if weak else dtype),
+            "right": jnp.asarray(direction, dtype=None if weak else dtype),
+        }
+    )
     expected = _original_nextafter(**arguments)
     owner = _owner(roots=(*arguments.values(), expected))
     try:
@@ -189,7 +195,10 @@ def test_rebound_nextafter_refuses_before_callback_tracing(
         raise AssertionError("Callback tracing preceded rebound nextafter refusal.")
 
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
-    arguments = {"left": jnp.asarray(1.0), "right": jnp.asarray(2.0)}
+    monkeypatch.setattr(
+        entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
+    )
+    arguments = frozendict({"left": jnp.asarray(1.0), "right": jnp.asarray(2.0)})
     owner = _owner(roots=tuple(arguments.values()))
     try:
         with pytest.raises(ExecutionPlanningError, match="JAX_EARLY"):
@@ -222,11 +231,16 @@ def test_early_jit_origin_refuses_before_callback_tracing(
         raise AssertionError("Callback tracing preceded the original JIT refusal.")
 
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
-    arguments = {
-        "left": jnp.asarray(0.5),
-        "right": jnp.asarray(0.25),
-        "offset": jnp.asarray(-1.0),
-    }
+    monkeypatch.setattr(
+        entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
+    )
+    arguments = frozendict(
+        {
+            "left": jnp.asarray(0.5),
+            "right": jnp.asarray(0.25),
+            "offset": jnp.asarray(-1.0),
+        }
+    )
     owner = _owner(roots=tuple(arguments.values()))
     try:
         with pytest.raises(ExecutionPlanningError, match=r"JAX_EARLY|Original JIT"):
@@ -252,12 +266,16 @@ def test_canonical_multi_operation_early_jit_refuses_before_callback_tracing(
         raise AssertionError("Callback tracing preceded canonical EARLY refusal.")
 
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
+    monkeypatch.setattr(
+        entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
+    )
     value = jnp.asarray(0.5)
     owner = _owner(roots=(value,))
     try:
         with pytest.raises(ExecutionPlanningError, match="JAX_EARLY"):
             owner.evaluate_validation(
-                function=_multi_operation_canonical_log, arguments={"value": value}
+                function=_multi_operation_canonical_log,
+                arguments=frozendict({"value": value}),
             )
         assert not owner.operations.cache
         assert not owner._pending
@@ -275,7 +293,7 @@ def test_unsupported_later_primitive_refuses_before_any_dispatch() -> None:
     try:
         with pytest.raises(ExecutionPlanningError, match="unsupported eager primitive"):
             owner.evaluate_validation(
-                function=_unsupported_after_add, arguments={"value": value}
+                function=_unsupported_after_add, arguments=frozendict({"value": value})
             )
         assert not owner.operations.cache
         assert not owner._pending
@@ -298,12 +316,15 @@ def test_eager_trace_escape_refuses_before_callback_tracing(
         raise AssertionError("Callback tracing preceded the eager-escape refusal.")
 
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
+    monkeypatch.setattr(
+        entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
+    )
     value = jnp.asarray(0.25)
     owner = _owner(roots=(value,))
     try:
         with pytest.raises(ExecutionPlanningError, match="compile-time eager"):
             owner.evaluate_validation(
-                function=_eager_trace_escape, arguments={"value": value}
+                function=_eager_trace_escape, arguments=frozendict({"value": value})
             )
         assert not owner.operations.cache
         assert not owner._pending
@@ -331,11 +352,11 @@ def test_referenced_callback_array_survives_unrelated_publish(
     owner = _owner(roots=(value,))
     try:
         actual = owner.evaluate_validation(
-            function=_captured_array, arguments={"value": value}
+            function=_captured_array, arguments=frozendict({"value": value})
         )
         np.testing.assert_array_equal(actual, np.full(4096, 1.25))
         del actual
-        owner.publish(stage="params", tree=MappingProxyType({}))
+        owner.publish(stage="params", tree=frozendict({}))
         assert any(root is bias for root in jax.tree.leaves(owner.solve_input_roots()))
         owner.budget_bytes = bias.nbytes - 1
         with pytest.raises(ExecutionPlanningError, match="before allocation"):
@@ -353,7 +374,7 @@ def test_actual_first_stage_fits_and_later_allocation_refuses() -> None:
     value = jnp.asarray(0.25)
     probe = _owner(roots=(value,))
     result = probe.evaluate_validation(
-        function=_broad_then_add, arguments={"value": value}
+        function=_broad_then_add, arguments=frozendict({"value": value})
     )
     records = tuple(probe.operations.cache.values())
     first = records[0].memory.reservation_bytes
@@ -367,7 +388,7 @@ def test_actual_first_stage_fits_and_later_allocation_refuses() -> None:
     try:
         with pytest.raises((ExecutionPlanningError, WorkspaceBudgetError)):
             owner.evaluate_validation(
-                function=_broad_then_add, arguments={"value": value}
+                function=_broad_then_add, arguments=frozendict({"value": value})
             )
         assert not owner._pending
         np.testing.assert_array_equal(value, np.asarray(0.25))
@@ -394,7 +415,7 @@ def test_original_real_DCEGM_validator_keeps_outcome_and_diagnostic(
                 "inverse_marginal_utility": _wrong_inverse,
             }
         )
-    regimes = {**model.user_regimes, "saving": regime}
+    regimes = frozendict({**model.user_regimes, "saving": regime})
     laws = prepared.prepared_structure.laws
     validate = partial(
         validate_dcegm_regime,
@@ -421,7 +442,7 @@ def test_original_isnan_keeps_predicate_bytes_dtype_and_weak_type(
     *, weak: bool, value: float
 ) -> None:
     dtype = np.dtype(canonical_float_dtype())
-    arguments = {"value": jnp.asarray(value, dtype=None if weak else dtype)}
+    arguments = frozendict({"value": jnp.asarray(value, dtype=None if weak else dtype)})
     expected = jnp.isnan(arguments["value"])
     owner = _owner(roots=(*arguments.values(), expected))
     try:
@@ -462,7 +483,10 @@ def test_original_isnan_origin_refuses_before_callback_tracing(
         raise AssertionError("Callback tracing preceded original isnan refusal.")
 
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
-    arguments = {"value": jnp.asarray(0.5)}
+    monkeypatch.setattr(
+        entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
+    )
+    arguments = frozendict({"value": jnp.asarray(0.5)})
     owner = _owner(roots=tuple(arguments.values()))
     try:
         if mutation == "nan_policy":
@@ -514,7 +538,7 @@ def test_original_liquid_probe_transform_bytes_under_admission(
     try:
         actual = owner.evaluate_validation(
             function=partial(_evaluate_liquid_probe_program, program=program),
-            arguments={"points": points, "arguments": arguments},
+            arguments=frozendict({"points": points, "arguments": arguments}),
         )
         assert isinstance(actual, jax.Array)
         assert actual.shape == expected.shape

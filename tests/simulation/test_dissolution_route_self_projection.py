@@ -106,7 +106,8 @@ def _build_model(
             state_transitions={"x": _identity},
             functions={
                 "utility": CollectiveUtility(
-                    utilities=dict.fromkeys(member_order, _source_utility)
+                    utilities=dict.fromkeys(member_order, _source_utility),
+                    tie_order=member_order,
                 )
             },
         ),
@@ -114,7 +115,9 @@ def _build_model(
             states={"x": grid},
             actions={"work": work},
             functions={
-                "utility": CollectiveUtility(utilities={"f": _utility, "m": _utility})
+                "utility": CollectiveUtility(
+                    utilities={"m": _utility, "f": _utility}, tie_order=("f", "m")
+                )
             },
             constraints={"feasible": _feasible},
         ),

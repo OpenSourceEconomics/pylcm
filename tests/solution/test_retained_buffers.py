@@ -4,7 +4,6 @@ import importlib
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
-from types import MappingProxyType
 from typing import Never, cast
 from unittest.mock import Mock
 
@@ -153,14 +152,14 @@ def test_owned_and_every_previously_consumed_view_remain_in_inventory() -> None:
     """Earlier consumers' private values and policies stay charged with the source."""
     solution = _make_values_only_solution(value=[1.0], dtype="float32")
     arrays = tuple(jnp.arange(size, dtype=jnp.float32) for size in range(1, 8))
-    empty = MappingProxyType({})
+    empty = frozendict({})
     view = OwnedSolutionView(
         model_instance_id="owner",
         params_fingerprint="0" * 64,
-        values=MappingProxyType({0: MappingProxyType({"working": arrays[0]})}),
-        simulation_policies=MappingProxyType(
+        values=frozendict({0: frozendict({"working": arrays[0]})}),
+        simulation_policies=frozendict(
             {
-                0: MappingProxyType(
+                0: frozendict(
                     {
                         "working": EGMSimPolicy(
                             endog_grid=arrays[1],
@@ -200,8 +199,8 @@ def test_consumed_reader_retains_snapshot_authorities_and_grid_context() -> None
     reader = PreparedReplayReader(
         route=cast("ExecutableReplayRoute", Mock(spec=ExecutableReplayRoute)),
         snapshot=ReplayRouteSnapshot(
-            artifacts=MappingProxyType({ref.key: cast("ArtifactPayload", payload)}),
-            authorities=MappingProxyType({ref.key: base._artifact_authority[ref]}),
+            artifacts=frozendict({ref.key: cast("ArtifactPayload", payload)}),
+            authorities=frozendict({ref.key: base._artifact_authority[ref]}),
             metadata=base.metadata,
         ),
         context=SimulationBuildContext(
@@ -209,8 +208,8 @@ def test_consumed_reader_retains_snapshot_authorities_and_grid_context() -> None
             regime_name="working",
             state_names=("state",),
             action_names=("action",),
-            state_nodes=MappingProxyType({"state": state}),
-            action_nodes=MappingProxyType({"action": action}),
+            state_nodes=frozendict({"state": state}),
+            action_nodes=frozendict({"action": action}),
         ),
     )
     solution = replace(base, replay_artifacts=ArtifactStore())

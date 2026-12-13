@@ -1,7 +1,6 @@
 """Explicit model topology separates admissible edges from transition kernels."""
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -458,7 +457,7 @@ def test_declared_edges_snapshot_reconstructs_original_value(
     targets = {"perceived": 0}
     edges = {"work": targets}
     declaration = (
-        MappingProxyType(edges)
+        frozendict(edges)
         if container == "proxy"
         else Phased(solve=edges, simulate=edges)
         if container == "phased"
@@ -490,7 +489,7 @@ def test_transition_snapshots_nested_laws_at_construction(wrapper: str) -> None:
     probabilities = {"perceived": low, "realized": high}
     laws = {
         "plain": probabilities,
-        "proxy": MappingProxyType(probabilities),
+        "proxy": frozendict(probabilities),
         "case": ByAge(cases={0: probabilities}),
         "default": ByAge(cases={}, default=probabilities),
         "until": ByAge.until(

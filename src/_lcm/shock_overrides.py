@@ -5,9 +5,8 @@ producing coordinates reuse the caller's named addressed draw. Every numerical
 support/recovery failure reaches the mandatory validity channel.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass, fields
-from types import MappingProxyType
 from typing import Literal, NamedTuple
 
 import jax
@@ -17,7 +16,7 @@ from jax.scipy.special import ndtr, ndtri
 from jaxtyping import Bool
 
 from _lcm.processes.base import sealed
-from _lcm.typing import PytreeChild
+from _lcm.typing import JaxDict, PytreeChild
 from lcm.exceptions import ShockDeclarationError
 from lcm.shocks import (
     BaseInnovations,
@@ -116,8 +115,8 @@ jax.tree_util.register_pytree_with_keys(
 class OverrideBases(NamedTuple):
     """Held independent coordinates, exact supplied physical bits and status."""
 
-    bases: Mapping[ShockName, FloatND]
-    physical: Mapping[ShockName, FloatND | IntND]
+    bases: frozendict[ShockName, FloatND]
+    physical: frozendict[ShockName, FloatND | IntND]
     valid: BoolND
     requires_witness: BoolND
 
@@ -125,13 +124,13 @@ class OverrideBases(NamedTuple):
 def apply_overrides(  # noqa: C901 - scalar law/support cases and dated activation
     *,
     group: ShockGroup,
-    addressed: Mapping[ShockName, FloatND],
-    overrides: Mapping[ShockName, ShockOverride],
-    params: Mapping[ParameterName, LawInput],
-    inputs: Mapping[ReferenceName, LawInput],
+    addressed: JaxDict[ShockName, FloatND],
+    overrides: JaxDict[ShockName, ShockOverride],
+    params: JaxDict[ParameterName, LawInput],
+    inputs: JaxDict[ReferenceName, LawInput],
     admitted_correlation_support: BoolND | None,
-    active: Mapping[ShockName, BoolND] = MappingProxyType({}),
-    fallback_physical: Mapping[ShockName, FloatND | IntND] = MappingProxyType({}),
+    active: JaxDict[ShockName, BoolND] = frozendict({}),
+    fallback_physical: JaxDict[ShockName, FloatND | IntND] = frozendict({}),
 ) -> OverrideBases:
     """Recover one complete scalar frame under its original producing law.
 
@@ -163,7 +162,7 @@ def apply_overrides(  # noqa: C901 - scalar law/support cases and dated activati
             jnp.asarray(active.get(name, True))
             if name in physical_names
             else jnp.asarray(a=False)
-            for name in group.shocks
+            for name in group.order
         )
     )
     any_physical, complete_physical = (
@@ -243,21 +242,21 @@ def apply_overrides(  # noqa: C901 - scalar law/support cases and dated activati
             for name, value in bases.items()
         }
     return OverrideBases(
-        MappingProxyType(bases), MappingProxyType(physical), valid, requires_witness
+        frozendict(bases), frozendict(physical), valid, requires_witness
     )
 
 
 def _recover_correlated(
     *,
     group: ShockGroup,
-    params: Mapping[ParameterName, LawInput],
-    coordinates: Mapping[ShockName, FloatND],
-    informative: Mapping[ShockName, BoolND],
-    addressed: Mapping[ShockName, FloatND],
+    params: JaxDict[ParameterName, LawInput],
+    coordinates: dict[ShockName, FloatND],
+    informative: dict[ShockName, BoolND],
+    addressed: JaxDict[ShockName, FloatND],
     admitted_correlation_support: BoolND | None,
     identity: BoolND,
     enabled: BoolND,
-) -> tuple[Mapping[ShockName, FloatND], BoolND, BoolND]:
+) -> tuple[frozendict[ShockName, FloatND], BoolND, BoolND]:
     """Invert the admitted triangular factor, retaining addressed null coordinates."""
     return _recover_factor(
         group=group,
@@ -274,31 +273,31 @@ def _recover_correlated(
 def _recover_factor(
     *,
     group: ShockGroup,
-    params: Mapping[ParameterName, LawInput],
-    coordinates: Mapping[ShockName, FloatND],
-    informative: Mapping[ShockName, BoolND],
-    completion: Mapping[ShockName, FloatND] | None,
+    params: JaxDict[ParameterName, LawInput],
+    coordinates: dict[ShockName, FloatND],
+    informative: dict[ShockName, BoolND],
+    completion: JaxDict[ShockName, FloatND] | None,
     admitted_correlation_support: BoolND | None,
     identity: BoolND,
     enabled: BoolND,
-) -> tuple[Mapping[ShockName, FloatND], BoolND, BoolND]:
+) -> tuple[frozendict[ShockName, FloatND], BoolND, BoolND]:
     """Share exact-factor inversion, keeping support witnesses distinct from draws."""
     valid = jnp.asarray(a=True)
     factor, factor_valid = group._correlation_factor(  # noqa: SLF001 - same admitted factor as the forward producer
         params=params, admitted_correlation_support=admitted_correlation_support
     )
     valid &= factor_valid
-    observed = jnp.stack(tuple(informative[name] for name in group.shocks))
+    observed = jnp.stack(tuple(informative[name] for name in group.order))
     # A physically complete frame can still be latent-incomplete. The all
     # deterministic case conditions nothing and keeps every addressed base.
     all_observed, none_observed = jnp.all(observed), ~jnp.any(observed)
     # A seedless baseline is only a private support candidate, never draw evidence.
     independent = (
-        jnp.stack(tuple(completion.values()))
+        jnp.stack(tuple(completion[name] for name in group.order))
         if completion is not None
-        else jnp.zeros_like(jnp.stack(tuple(coordinates.values())))
+        else jnp.zeros_like(jnp.stack(tuple(coordinates[name] for name in group.order)))
     )
-    for index, name in enumerate(group.shocks):
+    for index, name in enumerate(group.order):
         contribution = jnp.sum(factor[index, :index] * independent[:index])
         residual = jnp.where(enabled, coordinates[name] - contribution, 0.0)
         diagonal = factor[index, index]
@@ -318,7 +317,7 @@ def _recover_factor(
     def recover_mixed() -> tuple[Float1D, ScalarBool]:
         return _recover_mixed_factor(
             factor=factor,
-            coordinates=jnp.stack(tuple(coordinates[name] for name in group.shocks)),
+            coordinates=jnp.stack(tuple(coordinates[name] for name in group.order)),
             observed=observed,
             baseline=independent,
         )
@@ -328,7 +327,7 @@ def _recover_factor(
     )
     valid &= mixed_valid
     return (
-        MappingProxyType(dict(zip(group.shocks, independent, strict=True))),
+        frozendict(zip(group.order, independent, strict=True)),
         valid,
         jnp.any(jnp.diag(factor) == 0) | mixed,
     )
@@ -384,7 +383,7 @@ def _inverse(
     *,
     law: Law,
     physical: FloatND | IntND,
-    parameters: Mapping[ParameterName, FloatND],
+    parameters: frozendict[ParameterName, FloatND],
     residual: FloatND,
     enabled: BoolND,
 ) -> tuple[FloatND, BoolND, BoolND]:
@@ -410,7 +409,7 @@ def _inverse_support(
     *,
     law: Law,
     physical: FloatND | IntND,
-    parameters: Mapping[ParameterName, FloatND],
+    parameters: frozendict[ParameterName, FloatND],
     enabled: BoolND,
 ) -> tuple[FloatND, BoolND, BoolND]:
     """Construct a support witness without claiming a latent random coordinate."""
@@ -505,9 +504,9 @@ def _law_parameters(
     *,
     name: ShockName,
     law: Law,
-    params: Mapping[ParameterName, LawInput],
-    inputs: Mapping[ReferenceName, LawInput],
-) -> dict[ParameterName, FloatND]:
+    params: JaxDict[ParameterName, LawInput],
+    inputs: JaxDict[ReferenceName, LawInput],
+) -> frozendict[ParameterName, FloatND]:
     """Resolve the same producing-law scalar parameters for either entry route."""
     parameters = {
         item.name: _resolve_parameter(
@@ -522,14 +521,14 @@ def _law_parameters(
     _check_scalar_law_parameters(
         parameters=parameters, group_name="supplied", shock_name=name
     )
-    return parameters
+    return frozendict(parameters)
 
 
 def _forward_supplied_law(
     *,
     law: Law,
     coordinate: FloatND,
-    parameters: Mapping[ParameterName, FloatND],
+    parameters: frozendict[ParameterName, FloatND],
 ) -> tuple[FloatND | IntND, BoolND]:
     """Use the canonical marginal forward arithmetic, without filling other columns."""
     if isinstance(law, Discrete):
@@ -545,11 +544,11 @@ def _forward_supplied_law(
 def supplied_group_values(
     *,
     group: ShockGroup,
-    supplied: Mapping[ShockName, ShockOverride],
-    params: Mapping[ParameterName, LawInput],
-    inputs: Mapping[ReferenceName, LawInput],
+    supplied: JaxDict[ShockName, ShockOverride],
+    params: JaxDict[ParameterName, LawInput],
+    inputs: JaxDict[ReferenceName, LawInput],
     admitted_correlation_support: BoolND | None,
-) -> tuple[Mapping[ShockName, FloatND | IntND], BoolND]:
+) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
     """Validate supplied values or coordinates; return no latent draw evidence.
 
     Partial runtime groups expose only supplied marginals under this invocation's
@@ -635,18 +634,18 @@ def supplied_group_values(
             admitted_correlation_support=admitted_correlation_support,
         )
         valid &= correlated_valid
-    return MappingProxyType(physical), valid
+    return frozendict(physical), valid
 
 
 def _finish_supplied_group(
     *,
     group: ShockGroup,
-    coordinates: Mapping[ShockName, FloatND],
-    informative: Mapping[ShockName, BoolND],
+    coordinates: dict[ShockName, FloatND],
+    informative: dict[ShockName, BoolND],
     physical: dict[ShockName, FloatND | IntND],
     physical_names: set[ShockName],
-    params: Mapping[ParameterName, LawInput],
-    inputs: Mapping[ReferenceName, LawInput],
+    params: JaxDict[ParameterName, LawInput],
+    inputs: JaxDict[ReferenceName, LawInput],
     identity: BoolND,
     admitted_correlation_support: BoolND | None,
 ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
@@ -658,7 +657,7 @@ def _finish_supplied_group(
     }
     requires_witness = jnp.asarray(a=False)
     if physical_names:
-        coordinates, factor_valid, requires_witness = _recover_factor(
+        recovered, factor_valid, requires_witness = _recover_factor(
             group=group,
             params=params,
             coordinates=coordinates,
@@ -669,8 +668,10 @@ def _finish_supplied_group(
             enabled=jnp.asarray(a=True),
         )
         valid &= factor_valid
+    else:
+        recovered = frozendict(coordinates)
     realised, _ = group._realise(  # noqa: SLF001 - same producing forward image
-        base_nodes=jnp.stack(tuple(coordinates.values()))[None],
+        base_nodes=jnp.stack(tuple(recovered[name] for name in group.order))[None],
         nodes=None,
         params=params,
         inputs=inputs,
@@ -695,8 +696,8 @@ def _finish_supplied_group(
 def _supplied_form(
     *,
     group: ShockGroup,
-    supplied: Mapping[ShockName, ShockOverride],
-    params: Mapping[ParameterName, LawInput],
+    supplied: JaxDict[ShockName, ShockOverride],
+    params: JaxDict[ParameterName, LawInput],
 ) -> tuple[set[ShockName], bool, bool | BoolND]:
     """Retain full-frame grammar unless runtime identity can validate a partial."""
     unknown = supplied.keys() - group.shocks.keys()

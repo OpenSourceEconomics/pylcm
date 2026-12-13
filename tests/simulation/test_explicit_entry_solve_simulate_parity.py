@@ -60,21 +60,21 @@ PARAMS = {
 def _build_model() -> Model:
     return Model(
         regimes={
-            "source": Regime(
-                state_transitions={
-                    "shock": {"target": _enter_shock},
-                    "wealth": {"target": _double_the_entry},
-                },
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={
+                    "wealth": LinSpacedGrid(start=0.0, stop=10.0, n_points=11),
                     "shock": NormalIIDProcess(
                         n_points=3, gauss_hermite=False, mu=1.0, sigma=0.5, n_std=2.0
                     ),
-                    "wealth": LinSpacedGrid(start=0.0, stop=10.0, n_points=11),
                 },
                 functions={"utility": _wealth_utility},
+            ),
+            "source": Regime(
+                state_transitions={
+                    "wealth": {"target": _double_the_entry},
+                    "shock": {"target": _enter_shock},
+                },
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

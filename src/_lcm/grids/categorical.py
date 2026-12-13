@@ -9,7 +9,6 @@ auto-assigned `ScalarInt` codes; `validate_category_class` is the check
 import functools
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields, is_dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING, TypeGuard, dataclass_transform
 
 import jax
@@ -22,17 +21,15 @@ from _lcm.utils.containers import find_duplicates
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import CategoricalDefinitionError, GridInitializationError
 from lcm.typing import ScalarInt
+lazy from _lcm.typing import DataclassInstance
 
 if TYPE_CHECKING:
-    from _lcm.typing import DataclassInstance
-
     # A raw class attribute of a category class: its `ScalarInt` code, a plain
     # default a hand-written dataclass sets, or `None` for a field without one.
     type _RawCategoryValue = ScalarInt | int | float | str | None
 else:
     # `_lcm.typing` imports the grids, so the protocol is not importable here at
     # load time; `validate_category_class` refuses a class that is no dataclass.
-    type DataclassInstance = object
     # A user's category class may set any default; `validate_category_class`
     # reports every value that is no `ScalarInt`, so the claw checks nothing here.
     type _RawCategoryValue = object
@@ -98,14 +95,12 @@ class _CategoricalDecorator:
                 f"`from lcm.typing import ScalarInt`."
             )
 
-        # Mark fields as `init=False` with sequential int defaults so the
-        # generated `__init__` doesn't write per-instance values. The class
-        # attributes are then swapped to `jnp.int32` scalars post-decoration
-        # (frozen dataclasses reject `jax.Array` defaults directly under
-        # Python 3.14's mutable-default check, but class-level overrides via
-        # `type.__setattr__` are allowed).
-        for i, name in enumerate(annotations):
-            setattr(cls, name, field(default=i, init=False))
+        # Keep codes on the class. The dataclass field sequence below supplies
+        # their positions, including any inherited fields.
+        for name in annotations:
+            setattr(cls, name, field(init=False))
+        new_cls = dataclass(frozen=True)(cls)
+        names = tuple(item.name for item in fields(new_cls))
 
         cls._ordered = self.ordered  # ty: ignore[missing-attribute]
 
@@ -114,16 +109,14 @@ class _CategoricalDecorator:
         # the decorated class at call time.
         cls.to_categorical_dtype = functools.partial(  # ty: ignore[missing-attribute]
             _categorical_dtype,
-            category_names=tuple(annotations),
+            category_names=names,
             ordered=self.ordered,
         )
-
-        new_cls = dataclass(frozen=True)(cls)
 
         # Class-level access (`X.foo`) and instance-level fall-through
         # (`X().foo`, with `init=False` leaving instance __dict__ empty)
         # both resolve to these `ScalarInt` scalars.
-        for i, name in enumerate(annotations):
+        for i, name in enumerate(names):
             type.__setattr__(new_cls, name, jnp.int32(i))
 
         return new_cls
@@ -163,16 +156,16 @@ def validate_category_class(category_class: type[DataclassInstance]) -> tuple[st
         )
         return tuple(error_messages)
 
-    raw_values: dict[str, _RawCategoryValue] = {
-        category_field.name: getattr(category_class, category_field.name, None)
-        for category_field in fields(category_class)
-    }
+    raw_values: tuple[tuple[str, _RawCategoryValue], ...] = tuple(
+        (item.name, getattr(category_class, item.name, None))
+        for item in fields(category_class)
+    )
 
     if not raw_values:
         error_messages.append("category_class must have at least one field.")
 
     names_with_bad_values = [
-        name for name, value in raw_values.items() if not _is_scalar_int(value)
+        name for name, value in raw_values if not _is_scalar_int(value)
     ]
     if names_with_bad_values:
         error_messages.append(
@@ -184,9 +177,7 @@ def validate_category_class(category_class: type[DataclassInstance]) -> tuple[st
         # cannot be coerced cleanly.
         return tuple(error_messages)
 
-    values_as_py = [
-        int(value) for value in raw_values.values() if _is_scalar_int(value)
-    ]
+    values_as_py = [int(value) for _, value in raw_values if _is_scalar_int(value)]
 
     duplicated_values = find_duplicates(values_as_py)
     if duplicated_values:
@@ -206,7 +197,7 @@ def validate_category_class(category_class: type[DataclassInstance]) -> tuple[st
 
 def get_category_codes(
     category_class: type[DataclassInstance],
-) -> MappingProxyType[str, ScalarInt]:
+) -> frozendict[str, ScalarInt]:
     """Return the code of every category of a validated category class, in order.
 
     Only call it on a class that `validate_category_class` accepts, so that every
@@ -219,7 +210,7 @@ def get_category_codes(
         A read-only mapping from each category name to its code.
 
     """
-    return MappingProxyType(
+    return frozendict(
         {
             category_field.name: getattr(category_class, category_field.name)
             for category_field in fields(category_class)

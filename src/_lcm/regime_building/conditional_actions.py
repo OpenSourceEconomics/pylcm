@@ -8,9 +8,8 @@ action a condition names is known.
 """
 
 import inspect
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax.numpy as jnp
 from dags import get_annotations
@@ -49,14 +48,16 @@ type _Reader = FunctionEntry | ConstraintEntry | StateTransitionEntry
 def add_conditional_action_pins(
     *,
     regime_name: RegimeName,
-    actions: Mapping[ActionName, ActionEntry],
-    constraints: Mapping[FunctionName, ConstraintEntry],
+    actions: dict[ActionName, ActionEntry],
+    action_order: tuple[ActionName, ...],
+    constraints: dict[FunctionName, ConstraintEntry],
     readers: tuple[_Reader, ...],
-) -> tuple[dict[FunctionName, ConstraintEntry], list[str]]:
+) -> tuple[dict[FunctionName, ConstraintEntry], tuple[FunctionName, ...], list[str]]:
     """Add one pin constraint per conditional action of a merged regime.
 
     Args:
         regime_name: Name of the regime, for error messages.
+        action_order: Names of the merged actions in declaration order.
         actions: Mapping of the regime's merged action names to their grids.
         constraints: Mapping of the regime's merged constraint names to
             constraints.
@@ -64,7 +65,7 @@ def add_conditional_action_pins(
             transitions, read for the annotations the pins copy.
 
     Returns:
-        Tuple of the constraints with the pins added and the error messages for
+        The constraints with the pins added, the pin names and error messages for
         conditions the regime cannot evaluate.
 
     """
@@ -73,7 +74,9 @@ def add_conditional_action_pins(
     }
     pinned: dict[FunctionName, ConstraintEntry] = dict(constraints)
     errors: list[str] = []
-    for action_name, grid in actions.items():
+    pin_names = []
+    for action_name in action_order:
+        grid = actions[action_name]
         if not isinstance(grid, ConditionalAction):
             continue
         condition_errors = _condition_errors(
@@ -101,30 +104,34 @@ def add_conditional_action_pins(
         )
         errors.extend(condition_errors)
         if not condition_errors:
+            pin_names.append(pin_name)
             pinned[pin_name] = _create_pin(
+                action_order=action_order,
                 action_name=action_name,
                 action=grid,
                 nodes=nodes,
                 readers=readers,
             )
-    return pinned, errors
+    return pinned, tuple(pin_names), errors
 
 
 @dataclass(frozen=True, kw_only=True)
 class _ConditionalActionPin:
     """The mask `conditions hold | action == inactive node`, read by name.
 
-    Every field is a plain number, string or tuple, so the model's durable
-    fingerprint covers the mask completely. A shipped callable dataclass is how the
-    fingerprint admits engine-built callables; a closure defined in this package is
-    wrapped by beartype, which the fingerprint refuses.
+    Every field is a plain number, string or immutable container, so the model's
+    durable fingerprint covers the mask completely. Conditions follow the
+    action axes regardless of the order the conditions were written in. A shipped
+    callable dataclass is how the fingerprint admits engine-built callables; a
+    closure defined in this package is wrapped by beartype, which the fingerprint
+    refuses.
     """
 
     action_name: ActionName
     """Name of the conditional action."""
 
-    active_when: tuple[tuple[ActionName, tuple[DiscreteGridValue, ...]], ...]
-    """Pairs of a discrete action name and the values that activate the action."""
+    conditions: tuple[tuple[ActionName, frozenset[DiscreteGridValue]], ...]
+    """Discrete action names and their activating values in action axis order."""
 
     inactive_node: float
     """The inactive node as the grid generates it at the model's build precision."""
@@ -139,9 +146,14 @@ class _ConditionalActionPin:
             self, "__qualname__", f"conditional_action_{self.action_name}"
         )
 
+    @property
+    def condition_names(self) -> tuple[ActionName, ...]:
+        """Argument names for the pin's keyword-only signature."""
+        return tuple(name for name, _ in self.conditions)
+
     def __call__(self, **actions: FloatND | IntND) -> BoolND:
         active = jnp.asarray(True)  # noqa: FBT003
-        for name, values in self.active_when:
+        for name, values in self.conditions:
             matches = jnp.asarray(False)  # noqa: FBT003
             for listed in values:
                 matches = matches | (actions[name] == listed)
@@ -163,22 +175,24 @@ class _SignedPin:
     pin: _ConditionalActionPin
     """The mask."""
 
-    annotations: tuple[tuple[ActionName, str], ...]
-    """The pin's arguments with their annotations, in signature order."""
+    annotations: frozendict[ActionName, str]
+    """Mapping of the pin's argument names to their annotations."""
 
     def __post_init__(self) -> None:
         signature = inspect.Signature(
             [
                 inspect.Parameter(
-                    name, inspect.Parameter.KEYWORD_ONLY, annotation=annotation
+                    name,
+                    inspect.Parameter.KEYWORD_ONLY,
+                    annotation=self.annotations[name],
                 )
-                for name, annotation in self.annotations
+                for name in (*self.pin.condition_names, self.pin.action_name)
             ],
             return_annotation="BoolND",
         )
         object.__setattr__(self, "__signature__", signature)
         object.__setattr__(
-            self, "__annotations__", {**dict(self.annotations), "return": "BoolND"}
+            self, "__annotations__", {**self.annotations, "return": "BoolND"}
         )
         name = f"conditional_action_{self.pin.action_name}"
         object.__setattr__(self, "__name__", name)
@@ -190,6 +204,7 @@ class _SignedPin:
 
 def _create_pin(
     *,
+    action_order: tuple[ActionName, ...],
     action_name: ActionName,
     action: ConditionalAction,
     nodes: Float1D,
@@ -203,8 +218,10 @@ def _create_pin(
     """
     pin = _ConditionalActionPin(
         action_name=action_name,
-        active_when=tuple(
-            (name, tuple(sorted(values))) for name, values in action.active_when.items()
+        conditions=tuple(
+            (name, action.active_when[name])
+            for name in action_order
+            if name in action.active_when
         ),
         inactive_node=float(nodes[action.inactive_index]),
         node_dtype=str(nodes.dtype),
@@ -214,11 +231,11 @@ def _create_pin(
 
 def bind_specialized_annotations(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     ages: TimeAxis | None,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-) -> Mapping[RegimeName, UserRegime]:
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
+) -> frozendict[RegimeName, UserRegime]:
     """Re-sign conditional-action pins whose readers are built per age or period.
 
     Every concrete callable such a reader builds has the same call signature at
@@ -272,23 +289,22 @@ def bind_specialized_annotations(
                 ),
             )
         )
-        bound[name] = regime.replace(
+        bound[name] = regime.rebuild(
             constraints={
-                **regime.constraints,
-                **{
-                    pin_name: _sign(pin=pin.pin, readers=resolved)
-                    for pin_name, pin in pins.items()
-                },
+                key: _sign(pin=pins[key].pin, readers=resolved)
+                if key in pins
+                else regime.constraints[key]
+                for key in regime.constraint_order
             }
         )
-    return MappingProxyType(bound)
+    return frozendict(bound)
 
 
 def _sign(*, pin: _ConditionalActionPin, readers: tuple[_Reader, ...]) -> _SignedPin:
-    arg_names = (*(name for name, _ in pin.active_when), pin.action_name)
+    arg_names = (*pin.condition_names, pin.action_name)
     return _SignedPin(
         pin=pin,
-        annotations=tuple(
+        annotations=frozendict(
             (
                 name,
                 _find_annotation(callables=_callables(readers), arg_name=name)
@@ -303,7 +319,7 @@ def _sign(*, pin: _ConditionalActionPin, readers: tuple[_Reader, ...]) -> _Signe
 
 def _resolved[A: (int, float)](
     *,
-    readers: tuple[_Reader, ...],
+    readers: Iterable[_Reader],
     coordinate: A,
     simulated_coordinate: A,
 ) -> Iterator[_Reader]:
@@ -329,7 +345,7 @@ def _resolved[A: (int, float)](
             )
         elif isinstance(reader, Mapping):
             yield from _resolved(
-                readers=tuple(reader.values()),
+                readers=reader.values(),
                 coordinate=coordinate,
                 simulated_coordinate=simulated_coordinate,
             )
@@ -380,7 +396,7 @@ def _condition_errors(
     regime_name: RegimeName,
     action_name: ActionName,
     action: ConditionalAction,
-    discrete: Mapping[ActionName, DiscreteGrid],
+    discrete: dict[ActionName, DiscreteGrid],
 ) -> list[str]:
     errors = []
     for name, values in action.active_when.items():
@@ -410,15 +426,21 @@ def _values_taken(*, grid: DiscreteGrid) -> frozenset[DiscreteGridValue]:
 def _find_annotation(
     *, callables: Iterator[UserFunction], arg_name: ReferenceName
 ) -> str | None:
-    """Return the annotation the first callable declaring `arg_name` gives it."""
+    """Copy an agreed annotation, leaving conflicting reader types to DAG validation."""
+    declared = set()
     for func in callables:
+        if isinstance(func, _SignedPin):
+            continue
         annotations = ensure_annotations_are_strings(get_annotations(func))
         if arg_name in annotations:
-            return annotations[arg_name]
-    return None
+            declared.add(annotations[arg_name])
+    if len(declared) != 1:
+        return None
+    (annotation,) = declared
+    return annotation
 
 
-def _callables(readers: tuple[_Reader, ...]) -> Iterator[UserFunction]:
+def _callables(readers: Iterable[_Reader]) -> Iterator[UserFunction]:
     """Yield the plain callables in `readers`, through phased and per-target entries.
 
     Callables built per age or period are left to `_specialized`.
@@ -427,16 +449,16 @@ def _callables(readers: tuple[_Reader, ...]) -> Iterator[UserFunction]:
         if isinstance(reader, Phased):
             yield from _callables((reader.solve, reader.simulate))
         elif isinstance(reader, Mapping):
-            yield from _callables(tuple(reader.values()))
+            yield from _callables(reader.values())
         elif isinstance(reader, CollectiveUtility):
-            yield from _callables(tuple(reader.utilities.values()))
+            yield from _callables(reader.utilities.values())
         elif callable(reader) and not isinstance(
             reader, AgeSpecializedFunction | _SignedPin
         ):
             yield reader
 
 
-def _specialized(readers: tuple[_Reader, ...]) -> Iterator[AgeSpecializedFunction]:
+def _specialized(readers: Iterable[_Reader]) -> Iterator[AgeSpecializedFunction]:
     """Yield the callables in `readers` built per age or period, through entries."""
     for reader in readers:
         if isinstance(reader, AgeSpecializedFunction):
@@ -444,6 +466,6 @@ def _specialized(readers: tuple[_Reader, ...]) -> Iterator[AgeSpecializedFunctio
         elif isinstance(reader, Phased):
             yield from _specialized((reader.solve, reader.simulate))
         elif isinstance(reader, Mapping):
-            yield from _specialized(tuple(reader.values()))
+            yield from _specialized(reader.values())
         elif isinstance(reader, CollectiveUtility):
-            yield from _specialized(tuple(reader.utilities.values()))
+            yield from _specialized(reader.utilities.values())

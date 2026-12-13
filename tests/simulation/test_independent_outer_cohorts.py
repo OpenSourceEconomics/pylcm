@@ -5,7 +5,6 @@ subsets. This module never changes JAX topology or imports topology-pinning test
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -334,7 +333,7 @@ def _observe_execution(
 
     def record_placement[Operand: _OperandValue](
         **call: Unpack[OperandPlacement[Operand]],
-    ) -> MappingProxyType[str, Operand]:
+    ) -> frozendict[str, Operand]:
         placed = place(**call)
         for name in call["agent_arg_names"]:
             for value in jax.tree.leaves(placed.get(name, ())):
@@ -490,9 +489,7 @@ def test_independent_outer_cohorts_preserve_profiled_shapes_and_real_rows(
         right = results[1].to_dataframe(
             use_categorical_codes=True, additional_targets=targets
         )
-        eps = (
-            8 * np.finfo(np.asarray(next(iter(solution.values[0].values()))).dtype).eps
-        )
+        eps = 8 * np.finfo(np.asarray(solution.values[0]["working"]).dtype).eps
         pd.testing.assert_frame_equal(left, right, rtol=eps, atol=eps)
 
 

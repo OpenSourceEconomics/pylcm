@@ -9,7 +9,6 @@ import ast
 import inspect
 import json
 from collections.abc import Callable, Sequence
-from types import MappingProxyType
 
 import jax
 import numpy as np
@@ -412,7 +411,7 @@ def test_tuned_settings_key_is_parameter_value_free() -> None:
 def test_tuned_settings_carries_the_baseline_ceilings_on_no_change() -> None:
     record = _evaluate(candidates=(_CEILING_ABOVE_EVERY_CELL_COUNT,))
 
-    assert record.axis_width_ceilings == MappingProxyType({})
+    assert record.axis_width_ceilings == frozendict({})
 
 
 def _steps(

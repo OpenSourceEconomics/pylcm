@@ -239,7 +239,8 @@ def test_integer_collective_felicities_match_their_float_twins() -> None:
             "couple_terminal": couple_terminal.replace(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _integer_utility_f, "m": _integer_utility_m}
+                        utilities={"m": _integer_utility_m, "f": _integer_utility_f},
+                        tie_order=("f", "m"),
                     )
                 }
             ),
@@ -937,6 +938,7 @@ def _joint_model(
                             support_size=2,
                             support={"income": jnp.asarray([0.0, 1.0])},
                             probabilities=probabilities,
+                            output_order=("wealth", "income"),
                             outputs={"wealth": wealth, "income": _matched_income},
                         )
                     }

@@ -14,7 +14,6 @@ value from the same cells:
 """
 
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -40,8 +39,8 @@ HEALTH_GRID = LinSpacedGrid(start=-1, stop=1, n_points=4)
 
 V_INTERPOLATION_INFO = VInterpolationInfo(
     state_names=("work", "wealth", "health"),
-    discrete_states=MappingProxyType({"work": DiscreteGrid(Work)}),
-    continuous_states=MappingProxyType({"wealth": WEALTH_GRID, "health": HEALTH_GRID}),
+    discrete_states=frozendict({"work": DiscreteGrid(Work)}),
+    continuous_states=frozendict({"wealth": WEALTH_GRID, "health": HEALTH_GRID}),
 )
 
 # Landings inside the grids, on a node, and outside them (extrapolated), with the

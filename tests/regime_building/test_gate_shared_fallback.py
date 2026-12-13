@@ -158,7 +158,7 @@ def build_model(*, route_form: RouteForm) -> Model:
                 actions={"work": DiscreteGrid(Work)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": utility_f, "m": utility_m}
+                        utilities={"m": utility_m, "f": utility_f}, tie_order=("f", "m")
                     )
                 },
             ),

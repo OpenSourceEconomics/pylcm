@@ -13,7 +13,9 @@ import hashlib
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
+
+from .records import JSONValue, Record, unique_in_order
 
 from .source_adapter import CallbackAnalysis, Function, SourceAdapterError
 from .callable_identity import primitive_operation
@@ -23,11 +25,11 @@ class ModelAdapterError(ValueError):
     """The constructed graph lacks a required observable declaration."""
 
 
-def digest(value: Any) -> str:
+def digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def plain(value: Any) -> Any:
+def plain(value: object) -> Any:
     if isinstance(value, list):
         return [plain(x) for x in value]
     if not isinstance(value, dict):
@@ -43,15 +45,15 @@ def plain(value: Any) -> Any:
     return value
 
 
-def fields(value: Any) -> dict[str, Any]:
+def fields(value: object) -> Record:
     return value.get("fields", {}) if isinstance(value, dict) else {}
 
 
 class _RuntimeScope:
-    def __init__(self, bindings: dict[str, Any]):
+    def __init__(self, bindings: Record):
         self.bindings = {k: plain(v) for k, v in bindings.items()}
 
-    def lookup(self, name: str) -> Any:
+    def lookup(self, name: str) -> object:
         if name not in self.bindings:
             raise SourceAdapterError("Unbound runtime scalar " + name)
         value = self.bindings[name]
@@ -59,7 +61,7 @@ class _RuntimeScope:
             raise SourceAdapterError("Opaque runtime binding " + name)
         return value
 
-    def evaluate(self, node: ast.AST) -> Any:
+    def evaluate(self, node: ast.AST) -> object:
         if isinstance(node, ast.Name):
             return self.lookup(node.id)
         if isinstance(node, ast.Constant):
@@ -72,7 +74,7 @@ class _RuntimeScope:
 
 
 class _RuntimeModule:
-    def __init__(self, metadata: dict[str, Any], callable_records=None):
+    def __init__(self, metadata: Record, callable_records=None):
         self.metadata = metadata
         self.callable_records = callable_records or metadata.get("callable_records", {})
         self.digest = digest({key: value for key, value in metadata.items() if key not in {"callable_records", "capture_report"}})
@@ -81,7 +83,7 @@ class _RuntimeModule:
         bindings = {**metadata.get("bindings", {}), **metadata.get("partial_keywords", {})}
         self.scope = _RuntimeScope(bindings)
 
-    def anchor(self, node: ast.AST) -> dict[str, Any]:
+    def anchor(self, node: ast.AST) -> dict[str, JSONValue]:
         return {"path": self.metadata.get("source_file"), "sha256": self.metadata.get("source_sha256"),
                 "line": self.metadata.get("source_line"), "callable_fingerprint": self.digest}
 
@@ -89,13 +91,13 @@ class _RuntimeModule:
 class _GraphAnalysis(CallbackAnalysis):
     period_expression: str = "age"
     period_only: bool = False
-    def predicate(self, fn: Any) -> Any:
+    def predicate(self, fn: object) -> JSONValue:
         entry = fn
         if isinstance(entry, Function) and entry.module.metadata.get("analysis_only_stub"):
             return self.opaque(entry)
         return super().predicate(entry)
 
-    def value(self, entry: Any) -> Any:
+    def value(self, entry: object) -> JSONValue:
         """Preserve conditional argument effects without evaluating numerical code."""
         if isinstance(entry, dict):
             return {"opaque": self.opaque(entry)["opaque"], "reads": [],
@@ -109,12 +111,13 @@ class _GraphAnalysis(CallbackAnalysis):
         for stmt in entry.node.body:
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
                 continue
-            if isinstance(stmt, ast.Assign) and all(isinstance(t, ast.Name) for t in stmt.targets):
-                if any(t.id in assigned for t in stmt.targets):
+            if isinstance(stmt, ast.Assign):
+                names = [t.id for t in stmt.targets if isinstance(t, ast.Name)]
+                if len(names) != len(stmt.targets) or assigned.intersection(names):
                     return self.opaque(entry)
-                for target in stmt.targets:
-                    local[target.id] = stmt.value
-                    assigned.add(target.id)
+                for name in names:
+                    local[name] = stmt.value
+                    assigned.add(name)
             elif isinstance(stmt, ast.Return):
                 return self._value_node(entry, stmt.value, local)
             elif isinstance(stmt, ast.Delete):
@@ -123,7 +126,9 @@ class _GraphAnalysis(CallbackAnalysis):
                 return self.opaque(entry)
         return self.opaque(entry)
 
-    def _value_node(self, fn: Function, node: ast.AST, local: dict, seen: tuple = ()) -> Any:
+    def _value_node(self, fn: Function[_RuntimeModule], node: ast.AST | None, local: dict[str, ast.expr], seen: tuple[str, ...] = ()) -> JSONValue:
+        if node is None:
+            return self.opaque(fn)
         if isinstance(node, ast.Name) and node.id in local and node.id not in seen:
             return self._value_node(fn, local[node.id], local, seen + (node.id,))
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float, bool)):
@@ -158,7 +163,7 @@ class _GraphAnalysis(CallbackAnalysis):
                     "source_anchor": fn.module.anchor(node)}
         return self._predicate_node(fn, node, local, seen)
 
-    def leaf_reads(self, entry: Any, seen: tuple = ()) -> set[str]:
+    def leaf_reads(self, entry: object, seen: tuple[str, ...] = ()) -> set[str]:
         result = super().leaf_reads(entry, seen)
         if isinstance(entry, Function) and getattr(self, "period_only", False) and "age" in self.function_reads(entry):
             result.discard("age")
@@ -171,7 +176,7 @@ class _GraphAnalysis(CallbackAnalysis):
                 self.external_parameters.setdefault("source__age", []).append({"function": entry.node.name, "source_anchor": entry.module.anchor(entry.node)})
         return result
 
-    def _scalar(self, fn: Function, node: ast.AST, local: dict, seen: tuple = ()) -> str:
+    def _scalar(self, fn: Function[_RuntimeModule], node: ast.AST, local: dict[str, ast.expr], seen: tuple[str, ...] = ()) -> str:
         if isinstance(node, ast.Name) and node.id == "period":
             return self.period_expression
         if isinstance(node, ast.Name) and node.id == "age" and getattr(self, "period_only", False):
@@ -189,7 +194,7 @@ class _GraphAnalysis(CallbackAnalysis):
             raise SourceAdapterError("Economic-age provider is opaque")
         return super()._scalar(fn, node, local, seen)
 
-    def opaque(self, entry: Any) -> dict[str, Any]:
+    def opaque(self, entry: object) -> Record:
         if isinstance(entry, dict):
             return {"opaque": digest({key: self.opaque(value)["opaque"] for key, value in sorted(entry.items())}),
                     "reads": sorted(self.leaf_reads(entry))}
@@ -198,7 +203,7 @@ class _GraphAnalysis(CallbackAnalysis):
             result["opaque"] = digest({"source": result["opaque"], "runtime_binding": entry.module.digest})
         return result
 
-    def _predicate_node(self, fn: Function, node: ast.AST, local: dict, seen: tuple = ()) -> Any:
+    def _predicate_node(self, fn: Function[_RuntimeModule], node: ast.AST, local: dict[str, ast.expr], seen: tuple[str, ...] = ()) -> JSONValue:
         if isinstance(node, ast.IfExp):
             return {"if": self._predicate_node(fn, node.test, local, seen),
                     "then": self._predicate_node(fn, node.body, local, seen),
@@ -215,9 +220,12 @@ class _GraphAnalysis(CallbackAnalysis):
         return super()._predicate_node(fn, node, local, seen)
 
 
-def _callback(value: Any, coordinates: set[str], notes: list[str], callable_records=None) -> Any:
+type _Callback = Function[_RuntimeModule] | dict[str, _Callback]
+
+
+def _callback(value: JSONValue, coordinates: set[str], notes: list[str], callable_records=None) -> _Callback:
     if isinstance(value, dict) and value.get("kind") == "callable":
-        metadata = dict(value)
+        metadata: Record = dict(value)
         if metadata.get("capture_status", "COMPLETE") != "COMPLETE":
             notes.append("Changed/incomplete capture: retain all original coordinates")
             metadata.update(arguments=sorted(coordinates), variadic=True, source="")
@@ -249,7 +257,8 @@ def _callback(value: Any, coordinates: set[str], notes: list[str], callable_reco
         return Function(module, fn)
     if isinstance(value, dict) and value.get("kind") in {"dataclass", "object"}:
         attrs = fields(value)
-        short = value.get("type", "").split(".")[-1]
+        declaration: Record = value
+        short = declaration.get("type", "").split(".")[-1]
         if short.endswith("SpecializedFunction"):
             resolved = value.get("resolved_by_period", [])
             if resolved:
@@ -280,17 +289,32 @@ def _callback(value: Any, coordinates: set[str], notes: list[str], callable_reco
     return _callback({"kind": "callable", "variadic": True, "arguments": sorted(coordinates)}, coordinates, notes, callable_records)
 
 
-def _walk(value: Any):
+def _walk(value: object):
     yield value
     if isinstance(value, dict):
-        for child in value.values():
-            yield from _walk(child)
+        for key in sorted(value):
+            yield from _walk(value[key])
     elif isinstance(value, list):
         for child in value:
             yield from _walk(child)
 
 
-def _grid(value: dict[str, Any]) -> dict[str, Any]:
+class _GridRecord(TypedDict):
+    grid_id: str
+    kind: str
+    size: NotRequired[int]
+    declaration: NotRequired[dict[str, JSONValue]]
+    phase_declaration: NotRequired[dict[str, JSONValue]]
+    conditional_action: NotRequired[dict[str, JSONValue]]
+    specialized_declaration: NotRequired[dict[str, JSONValue]]
+    solve_axis: NotRequired[bool]
+    values: NotRequired[list[JSONValue | Fraction]]
+    codes: NotRequired[JSONValue]
+    category_labels: NotRequired[JSONValue]
+
+
+def _grid(value: Record) -> _GridRecord:
+    result: _GridRecord
     attrs = fields(value)
     short = value.get("type", "").split(".")[-1]
     if short == "Phased":
@@ -310,10 +334,13 @@ def _grid(value: dict[str, Any]) -> dict[str, Any]:
         resolved = value.get("resolved_representative")
         if resolved:
             count = value.get("resolved_cardinality")
-            result = ({"size": count, "kind": short} if isinstance(count, int) and count > 0 else _grid(resolved))
+            if isinstance(count, int) and count > 0:
+                return {"size": count, "kind": short, "grid_id": digest(value),
+                        "specialized_declaration": value}
+            result = _grid(resolved)
             result.update(grid_id=digest(value), specialized_declaration=value)
             return result
-    result: dict[str, Any] = {"grid_id": digest(value), "kind": short, "declaration": value}
+    result = {"grid_id": digest(value), "kind": short, "declaration": value}
     if short == "DiscreteGrid":
         codes = plain(attrs.get("codes"))
         vals = plain(attrs.get("values"))
@@ -337,14 +364,15 @@ def _grid(value: dict[str, Any]) -> dict[str, Any]:
     raise ModelAdapterError("Grid cardinality is not available: " + short)
 
 
-def _rewrite(expr: Any, replacements: dict[str, str], scalar_replacements: dict[str, str] | None = None) -> Any:
+def _rewrite(expr: JSONValue, replacements: dict[str, str], scalar_replacements: dict[str, str] | None = None) -> JSONValue:
     scalar_replacements = scalar_replacements or replacements
     if isinstance(expr, list):
         return [_rewrite(v, replacements, scalar_replacements) for v in expr]
     if isinstance(expr, dict):
         if "opaque" in expr:
-            return {**expr, "reads": sorted({replacements.get(x, x) for x in expr["reads"]}),
-                    **({"arguments": [_rewrite(v, replacements, scalar_replacements) for v in expr["arguments"]]} if "arguments" in expr else {})}
+            opaque: Record = expr
+            return {**opaque, "reads": sorted({replacements.get(x, x) for x in opaque["reads"]}),
+                    **({"arguments": [_rewrite(v, replacements, scalar_replacements) for v in opaque["arguments"]]} if "arguments" in expr else {})}
         return {k: _rewrite(v, replacements, scalar_replacements) for k, v in expr.items()}
     if not isinstance(expr, str):
         return expr
@@ -354,11 +382,11 @@ def _rewrite(expr: Any, replacements: dict[str, str], scalar_replacements: dict[
     return ast.unparse(Rename().visit(ast.parse(expr, mode="eval")).body)
 
 
-def _lanes(nodes: dict[str, list[int]]) -> dict[str, int]:
+def _lanes(nodes: dict[str, list[int]], order: tuple[str, ...]) -> dict[str, int]:
     """Sequential nonoverlapping modes can share a lane; parallel modes cannot."""
     occupied: list[set[int]] = []
     result = {}
-    for name in sorted(nodes, key=lambda n: (min(nodes[n]), max(nodes[n]), n)):
+    for name in order:
         ages = set(nodes[name])
         lane = next((i for i, admitted in enumerate(occupied) if not ages & admitted), len(occupied))
         if lane == len(occupied):
@@ -368,7 +396,7 @@ def _lanes(nodes: dict[str, list[int]]) -> dict[str, int]:
     return result
 
 
-def _semantic_shape(value: Any) -> Any:
+def _semantic_shape(value: JSONValue) -> JSONValue:
     """A label/path-independent structural key for repeated graph stages."""
     if isinstance(value, list):
         return [_semantic_shape(v) for v in value]
@@ -376,7 +404,8 @@ def _semantic_shape(value: Any) -> Any:
         return value
     if value.get("kind") == "callable":
         try:
-            tree = ast.parse(value.get("source", ""))
+            metadata: Record = value
+            tree = ast.parse(metadata.get("source", ""))
             for node in ast.walk(tree):
                 if isinstance(node, ast.FunctionDef):
                     node.name = "callback"
@@ -392,7 +421,7 @@ def _semantic_shape(value: Any) -> Any:
     return {k: _semantic_shape(v) for k, v in value.items() if k not in omitted}
 
 
-def _stage_channels(snapshot: dict, regimes: dict, nodes: dict) -> tuple[dict[str, str], int]:
+def _stage_channels(snapshot: Record, regimes: Record, nodes: dict[str, list[int]]) -> tuple[dict[str, str], int]:
     graph = fields(snapshot.get("graph"))
     if graph.get("coordinate_kind", "age") != "period":
         return {name: "main" for name in regimes}, 1
@@ -403,7 +432,7 @@ def _stage_channels(snapshot: dict, regimes: dict, nodes: dict) -> tuple[dict[st
     terminal = {name for name in regimes if not outgoing.get(name)}
     recurrences = {name: math.gcd(*(b - a for a, b in zip(admitted, admitted[1:])))
                    for name, admitted in nodes.items() if name not in terminal and len(admitted) >= 3}
-    nonunit = [step for step in recurrences.values() if step > 1]
+    nonunit = sorted(step for step in recurrences.values() if step > 1)
     cadence = math.gcd(*nonunit) if nonunit else 1
     if cadence <= 1:
         return {name: "main" for name in regimes}, 1
@@ -427,10 +456,10 @@ def _stage_channels(snapshot: dict, regimes: dict, nodes: dict) -> tuple[dict[st
     return channels, cadence
 
 
-def _value_route_obligations(snapshot: dict, regimes: dict) -> tuple[dict[str, str], set[str]]:
+def _value_route_obligations(snapshot: Record, regimes: Record) -> tuple[dict[str, str], set[str]]:
     owners = defaultdict(set)
     protected = set()
-    def references(value: Any) -> set[str]:
+    def references(value: object) -> set[str]:
         return {fields(item)["regime"] for item in _walk(value) if isinstance(item, dict)
                 and isinstance(item.get("type"), str)
                 and item["type"].split(".")[-1] == "ProjectedRegimeValue"
@@ -449,7 +478,7 @@ def _value_route_obligations(snapshot: dict, regimes: dict) -> tuple[dict[str, s
     return {name: json.dumps(sorted(roles)) for name, roles in owners.items()}, protected
 
 
-def _household_members(declaration: dict[str, Any]) -> Any:
+def _household_members(declaration: Record) -> list[str] | None:
     """Return a regime's declared members, `None` for an individual.
 
     The one member "self" is the individual a plain utility function declares,
@@ -459,7 +488,7 @@ def _household_members(declaration: dict[str, Any]) -> Any:
     return None if not members or list(members) == ["self"] else members
 
 
-def adapt_snapshot(snapshot: dict[str, Any], *, name: str = "Constructed pylcm model") -> dict[str, Any]:
+def adapt_snapshot(snapshot: Record, *, name: str = "Constructed pylcm model") -> Record:
     if snapshot.get("schema") != "constructed-pylcm-model-graph-1":
         raise ModelAdapterError("Expected a constructed pylcm graph snapshot")
     graph = fields(snapshot.get("graph"))
@@ -487,9 +516,24 @@ def adapt_snapshot(snapshot: dict[str, Any], *, name: str = "Constructed pylcm m
            for key in ('composition_action',)):
         raise ModelAdapterError('Legacy scalar adapter cannot represent policy-query owners; use find_regimes(native_snapshot) production normalization')
     ages = sorted({a for aa in nodes.values() for a in aa})
-    lanes = _lanes(nodes)
+    # Native IDs resolve parallel intervals. Older snapshots instead carry
+    # an explicit sequence of admitted nodes in the effective graph.
+    ids = snapshot.get("regime_names_to_ids")
+    if ids is None:
+        labels = unique_in_order(regime for _, regime in rational)
+        ids = {label: index for index, label in enumerate(labels)}
+    elif isinstance(ids, dict):
+        # Native categorical codes are captured as scalar int32 arrays.
+        ids = {key: plain(ids.get(key)) for key in nodes}
+    if (not isinstance(ids, dict) or any(type(ids.get(key)) is not int for key in nodes)
+            or len({ids[key] for key in nodes}) != len(nodes)):
+        raise ModelAdapterError("Effective nodes require distinct integer regime IDs")
+    intervals = sorted((min(ages), max(ages), ids[name], name) for name, ages in nodes.items())
+    order = tuple(regime for _, _, _, regime in intervals)
+    rank = {name: index for index, name in enumerate(order)}
+    lanes = _lanes(nodes, order)
     count_lanes = max(lanes.values()) + 1
-    phase_graphs = {phase: fields(reach.get(phase)) for phase in ("solution", "simulation")}
+    phase_graphs = tuple((phase, fields(reach.get(phase))) for phase in ("solution", "simulation"))
     regimes = {n: dict(fields(r)) for n, r in snapshot["user_regimes"].items() if n in nodes}
     routing_owners, protected_value_routes = _value_route_obligations(snapshot, regimes)
     for regime_name, declaration in regimes.items():
@@ -533,7 +577,10 @@ def adapt_snapshot(snapshot: dict[str, Any], *, name: str = "Constructed pylcm m
             period_expression = repr(len(all_ticks) - 1)
             for index in reversed(range(len(all_ticks) - 1)):
                 period_expression = f"({index} if age == {all_ticks[index]} else {period_expression})"
-    for regime, declaration in regimes.items():
+    for regime in order:
+        if regime not in regimes:
+            raise ModelAdapterError("Effective node lacks its finalized regime: " + regime)
+        declaration = regimes[regime]
         state_names = set(declaration.get("states", {}))
         action_names = set(declaration.get("actions", {}))
         coordinates = state_names | action_names
@@ -559,7 +606,7 @@ def adapt_snapshot(snapshot: dict[str, Any], *, name: str = "Constructed pylcm m
                     for val, code in reversed(list(zip(vals[:-1], codes[:-1]))):
                         encoded = f"({code} if {alias} == {val!r} else {encoded})"
                     scalar_replacements[original + "_code"] = encoded
-        def expression(value: Any, *, predicate: bool = False) -> Any:
+        def expression(value: JSONValue, *, predicate: bool = False) -> JSONValue:
             entry = _callback(value, coordinates, local_notes, snapshot.get("callable_records"))
             expr = analysis.predicate(entry) if predicate else analysis.value(entry)
             return expr
@@ -567,7 +614,7 @@ def adapt_snapshot(snapshot: dict[str, Any], *, name: str = "Constructed pylcm m
         discount_source = declaration.get("functions", {}).get("discount_factor")
         discount = {"opaque": "unchanged-original-discount", "reads": [],
                     "arguments": [expression(discount_source)] if discount_source is not None else []}
-        feasibility = [expression(c, predicate=True) for c in declaration.get("constraints", {}).values()]
+        feasibility = [expression(declaration["constraints"][key], predicate=True) for key in sorted(declaration.get("constraints", {}))]
         outputs = {key: expression(declaration["functions"][key]) for key in declaration.get("output_only_functions", [])
                    if key in declaration.get("functions", {})}
         for operator in ("koopmans_aggregator", "certainty_equivalent"):
@@ -585,8 +632,8 @@ def adapt_snapshot(snapshot: dict[str, Any], *, name: str = "Constructed pylcm m
             # state axes is a safe advisory result, not semantic certification.
             outputs["unlowered_structural_consumers"] = {"opaque": digest({"special": special, "value_route": regime in protected_value_routes}), "reads": sorted(coordinates)}
             local_notes.append("Value/joint/composition_action consumers retained conservatively; semantic bridge unresolved")
-        rows = []
-        for phase, graph_phase in phase_graphs.items():
+        rows: list[dict[str, JSONValue]] = []
+        for phase, graph_phase in phase_graphs:
             targets_by_period = graph_phase.get("targets_by_period", [])
             if len(targets_by_period) not in {snapshot["n_periods"], snapshot["n_periods"] - 1}:
                 raise ModelAdapterError("Effective phase graph has no full period-indexed target list")
@@ -602,9 +649,11 @@ def adapt_snapshot(snapshot: dict[str, Any], *, name: str = "Constructed pylcm m
             law = fields(laws.get(regime)).get("transition")
             probability = {"opaque": "original-routing-law:" + digest(law), "reads": [],
                            "arguments": [expression(law)]}
-            for target, source_ages in target_ages.items():
-                if target not in regimes:
-                    raise ModelAdapterError("Effective target lacks its finalized regime: " + target)
+            missing = target_ages.keys() - regimes.keys()
+            if missing:
+                raise ModelAdapterError("Effective target lacks its finalized regime: " + min(missing))
+            for _, target in sorted((rank[key], key) for key in target_ages):
+                source_ages = target_ages[target]
                 updates = {}
                 for state in regimes[target].get("states", {}):
                     law_entry = transitions.get(state)
@@ -626,7 +675,7 @@ def adapt_snapshot(snapshot: dict[str, Any], *, name: str = "Constructed pylcm m
                             updates[target_alias] = {"opaque": "unlowered-handoff:" + target_alias,
                                                      "reads": sorted(coordinates)}
                             local_notes.append("Handoff without a directly exposed state law: " + regime + "->" + target + ":" + state)
-                row = {"target": target, "phase": "solve" if phase == "solution" else "simulation",
+                row: dict[str, JSONValue] = {"target": target, "phase": "solve" if phase == "solution" else "simulation",
                        "when": "age in " + repr(sorted(set(source_ages))),
                        "probability": probability, "updates": updates}
                 if count_lanes > 1:
@@ -689,7 +738,7 @@ def adapt_snapshot(snapshot: dict[str, Any], *, name: str = "Constructed pylcm m
     return result
 
 
-def adapt_model(model: Any, *, name: str = "Constructed pylcm model") -> dict[str, Any]:
+def adapt_model(model: object, *, name: str = "Constructed pylcm model") -> Record:
     """One public interface for any builder: pass its constructed Model."""
     from .model_snapshot import read_model
 

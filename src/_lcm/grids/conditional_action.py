@@ -4,9 +4,8 @@ A conditional action is a continuous action that is active only under some value
 discrete actions; these helpers normalize its conditions and locate its inactive node.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
-from types import MappingProxyType
 
 import numpy as np
 
@@ -25,8 +24,8 @@ type UserDiscreteValues = (
 
 def normalize_conditions(
     *,
-    active_when: Mapping[ActionName, UserDiscreteValues],
-) -> MappingProxyType[ActionName, frozenset[DiscreteGridValue]]:
+    active_when: frozendict[ActionName, UserDiscreteValues],
+) -> frozendict[ActionName, frozenset[DiscreteGridValue]]:
     """Return each condition's admitted values as a frozenset of Python numbers.
 
     The values of one condition share one kind: all floats when any listed value
@@ -40,16 +39,19 @@ def normalize_conditions(
     conditions: dict[ActionName, frozenset[DiscreteGridValue]] = {}
     for name, values in active_when.items():
         listed = values if isinstance(values, Sequence | AbstractSet) else (values,)
-        normalized = frozenset(_as_python_number(value) for value in listed)
-        if any(isinstance(value, float) for value in normalized):
-            normalized = frozenset(float(value) for value in normalized)
+        numbers = tuple(_as_python_number(value) for value in listed)
+        normalized = (
+            frozenset(float(value) for value in numbers)
+            if any(isinstance(value, float) for value in numbers)
+            else frozenset(numbers)
+        )
         if not normalized:
             raise GridInitializationError(
                 f"The condition on {name!r} lists no value, so the action would "
                 "never be active."
             )
         conditions[name] = normalized
-    return MappingProxyType(conditions)
+    return frozendict(conditions)
 
 
 def _as_python_number(value: UserDiscreteValue) -> DiscreteGridValue:

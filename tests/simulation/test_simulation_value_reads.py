@@ -80,7 +80,7 @@ def test_a_single_reader_releases_its_copy_but_preserves_the_original(
     owner = owner_factory(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
     copied = owner.read(unit="alive", read=read, value=stored)
@@ -102,7 +102,7 @@ def test_occurrences_share_one_copy_until_the_last_regime_commits(
     owner = owner_factory(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"first": (first, another), "second": (second,)},
+        reads_by_unit=frozendict({"first": (first, another), "second": (second,)}),
         release_enabled=True,
     )
     copied = owner.read(unit="first", read=first, value=stored)
@@ -129,7 +129,7 @@ def test_an_unused_declaration_does_not_leave_a_copy_live(
     owner = owner_factory(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"unused": (unused,), "used": (used,)},
+        reads_by_unit=frozendict({"unused": (unused,), "used": (used,)}),
         release_enabled=True,
     )
     if unused_first:
@@ -154,7 +154,7 @@ def test_a_copy_returned_in_the_complete_output_tree_stays_readable(
     owner = owner_factory(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
     copied = owner.read(unit="alive", read=read, value=stored)
@@ -174,7 +174,7 @@ def test_eager_mode_never_explicitly_deletes_the_copy(
     owner = owner_factory(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
     copied = owner.read(unit="alive", read=read, value=stored)
@@ -193,7 +193,7 @@ def test_finish_keeps_no_concrete_array_references(
     owner = owner_factory(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
     copied = owner.read(unit="alive", read=read, value=stored)
@@ -225,7 +225,7 @@ def test_undeclared_reader_occurrences_are_rejected(
     owner = PeriodSimulationReads(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
 
@@ -242,7 +242,7 @@ def test_changing_the_source_array_of_an_artifact_is_rejected(
     owner = owner_factory(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
     owner.read(unit="alive", read=read, value=stored)
@@ -258,7 +258,7 @@ def test_an_unknown_unit_is_rejected(*, operation: str) -> None:
     owner = PeriodSimulationReads(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
 
@@ -278,7 +278,7 @@ def test_a_committed_unit_cannot_read_or_commit_again(*, operation: str) -> None
     owner = PeriodSimulationReads(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
     owner.commit(unit="alive", outputs=())
@@ -297,7 +297,7 @@ def test_finish_refuses_missing_commits() -> None:
     owner = PeriodSimulationReads(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": ()},
+        reads_by_unit=frozendict({"alive": ()}),
         release_enabled=False,
     )
 
@@ -317,7 +317,7 @@ def test_reader_addresses_match_the_declared_period_and_unit(
         PeriodSimulationReads(
             period=0,
             devices=tuple(jax.devices()[:1]),
-            reads_by_unit={"alive": (misaddressed,)},
+            reads_by_unit=frozendict({"alive": (misaddressed,)}),
             release_enabled=False,
         )
 
@@ -341,7 +341,7 @@ def test_single_and_shared_copies_keep_honest_transfer_metadata(
     owner = PeriodSimulationReads(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"first": (first,), "second": (second,)},
+        reads_by_unit=frozendict({"first": (first,), "second": (second,)}),
         release_enabled=True,
     )
     if not shared:
@@ -365,7 +365,7 @@ def test_every_output_is_ready_before_a_copy_can_be_released(
     owner = owner_factory(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
     copied = owner.read(unit="alive", read=read, value=_stored_value())
@@ -401,7 +401,7 @@ def test_an_aligned_read_keeps_the_original_array() -> None:
     owner = PeriodSimulationReads(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
     assert owner.read(unit="alive", read=read, value=stored) is stored
@@ -420,7 +420,7 @@ def test_incomplete_finish_drops_copied_wrappers_and_closes_the_scope(
     owner = owner_factory(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
     copied = owner.read(unit="alive", read=read, value=stored)
@@ -459,7 +459,7 @@ def test_budget_refusal_happens_before_a_transfer_allocates(
     owner = PeriodSimulationReads(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
         before_transfer=refuse,
     )
@@ -493,7 +493,7 @@ def test_the_next_copy_sees_pending_copies_and_retained_outputs(
     owner = owner_factory(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"first": (first,), "second": (second, neighbor)},
+        reads_by_unit=frozendict({"first": (first,), "second": (second, neighbor)}),
         release_enabled=True,
         before_transfer=observe,
     )
@@ -529,7 +529,7 @@ def test_an_aligned_read_never_invokes_the_allocation_callback() -> None:
     owner = PeriodSimulationReads(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
         before_transfer=refuse,
     )
@@ -556,7 +556,7 @@ def test_finish_releases_a_budget_callback_and_its_captured_roots() -> None:
     owner = PeriodSimulationReads(
         period=0,
         devices=tuple(jax.devices()[:1]),
-        reads_by_unit={},
+        reads_by_unit=frozendict({}),
         release_enabled=True,
         before_transfer=callback,
     )
@@ -594,11 +594,13 @@ def test_host_replay_counts_distinct_units_and_keeps_originals_readable(
     owner = PeriodSimulationReads(
         period=0,
         devices=(jax.devices()[0],),
-        reads_by_unit={
-            "first": (first, another),
-            "second": (second,),
-            "unused": (unused,),
-        },
+        reads_by_unit=frozendict(
+            {
+                "first": (first, another),
+                "second": (second,),
+                "unused": (unused,),
+            }
+        ),
         release_enabled=True,
     )
     if unused_first:
@@ -633,7 +635,7 @@ def test_published_or_eager_host_replay_copies_remain_readable(
     owner = PeriodSimulationReads(
         period=0,
         devices=(jax.devices()[0],),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=release_enabled,
     )
     copied = owner.read(unit="alive", read=read, value=original)
@@ -654,7 +656,7 @@ def test_finish_drops_host_originals_and_uploads_even_on_incomplete_exit(
     owner = PeriodSimulationReads(
         period=0,
         devices=(jax.devices()[0],),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
     copied = owner.read(unit="alive", read=read, value=original)
@@ -679,7 +681,7 @@ def test_host_replay_rejects_a_replaced_original_at_the_same_artifact_address() 
     owner = PeriodSimulationReads(
         period=0,
         devices=(jax.devices()[0],),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
     copied = owner.read(unit="alive", read=read, value=original)
@@ -718,7 +720,7 @@ def test_a_device_transfer_budget_callback_cannot_admit_a_host_upload(
     owner = PeriodSimulationReads(
         period=0,
         devices=(jax.devices()[0],),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
         before_transfer=no_device_transfer,
     )
@@ -738,7 +740,7 @@ def test_host_replay_preserves_distinct_artifact_keys_for_one_numpy_original() -
     owner = PeriodSimulationReads(
         period=0,
         devices=(jax.devices()[0],),
-        reads_by_unit={"alive": (policy, flags)},
+        reads_by_unit=frozendict({"alive": (policy, flags)}),
         release_enabled=True,
     )
     copied_policy = owner.read(unit="alive", read=policy, value=original)
@@ -768,7 +770,7 @@ def test_host_replay_copy_lifetimes_are_independent_of_numpy_alignment(
     owner = PeriodSimulationReads(
         period=0,
         devices=(jax.devices()[0],),
-        reads_by_unit={"alive": (policy, flags)},
+        reads_by_unit=frozendict({"alive": (policy, flags)}),
         release_enabled=True,
     )
     first = owner.read(unit="alive", read=policy, value=original)

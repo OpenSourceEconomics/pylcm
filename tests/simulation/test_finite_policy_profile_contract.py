@@ -88,7 +88,7 @@ def test_finite_bank_keeps_the_full_outer_extent_without_allocating(
                 n_agents=n_agents,
                 population=self.population,
                 original_population=self.original_population,
-                widths={"agent": inner_width},
+                widths=frozendict({"agent": inner_width}),
                 independent_taste=False,
                 log_level="off",
             )

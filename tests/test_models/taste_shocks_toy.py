@@ -113,7 +113,7 @@ done = UserRegime(
 def get_model(*, execution_config: ExecutionConfig | None = None) -> Model:
     return Model(
         edges={"alive": {"done": 40}},
-        regimes={"alive": alive, "done": done},
+        regimes={"done": done, "alive": alive},
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
         regime_id_class=ToyRegimeId,
         execution_config=ExecutionConfig()
@@ -158,27 +158,30 @@ HOUSEHOLD_UTILITIES = {
 def get_household_model(*, weights: Mapping[str, float]) -> Model:
     """Return the toy as a household with the members and weights in `weights`.
 
-    The keys of `weights` are the members, in order, each `"x"` or `"y"`. With
+    Members follow the utility declaration, x then y. With
     `weights={"x": 1.0}` it is the single above written as a household of one.
     """
+    members = tuple(name for name in ("x", "y") if name in weights)
     alive_household = alive.replace(
         functions={
             "utility": CollectiveUtility(
                 utilities={name: HOUSEHOLD_UTILITIES[name][0] for name in weights},
                 objective=ParetoObjective(weights=weights),
+                tie_order=members,
             )
         },
     )
     done_household = done.replace(
         functions={
             "utility": CollectiveUtility(
-                utilities={name: HOUSEHOLD_UTILITIES[name][1] for name in weights}
+                utilities={name: HOUSEHOLD_UTILITIES[name][1] for name in weights},
+                tie_order=members,
             )
         },
     )
     return Model(
         edges={"alive": {"done": 40}},
-        regimes={"alive": alive_household, "done": done_household},
+        regimes={"done": done_household, "alive": alive_household},
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
         regime_id_class=ToyRegimeId,
         initial_nodes={40: "alive"},

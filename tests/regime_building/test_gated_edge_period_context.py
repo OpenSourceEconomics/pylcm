@@ -1,7 +1,6 @@
 """Gated-edge callables receive the context of the period they price."""
 
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax.numpy as jnp
 from numpy.testing import assert_array_almost_equal as aaae
@@ -208,7 +207,7 @@ def _make_model(
 
 
 def _initial_conditions(model: Model) -> UserInitialConditions:
-    return MappingProxyType(
+    return frozendict(
         {
             "x": jnp.asarray([0.0, 2.0]),
             "age": jnp.asarray([40.0, 40.0]),

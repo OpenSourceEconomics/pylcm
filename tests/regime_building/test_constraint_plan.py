@@ -94,8 +94,8 @@ def _model(*, solver: OneMarginSolver | GridSearch, constraint: UserFunction) ->
     """Build a one-period model whose saving regime declares `constraint`."""
     saving_regime = ConsumptionSavingsRegime(
         actions={
-            "consumption": _ACTION_GRID,
             "work": DiscreteGrid(category_class=Work),
+            "consumption": _ACTION_GRID,
         },
         states={"wealth": _WEALTH_GRID},
         state_transitions={"wealth": {"done": next_wealth}},

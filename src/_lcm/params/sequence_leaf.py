@@ -1,20 +1,11 @@
 """A Sequence wrapper that is a JAX pytree but not itself a Sequence."""
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
 
 import jax
 
 from _lcm.params.mapping_leaf import LeafEntry
-
-if TYPE_CHECKING:
-    from _lcm.typing import PytreeChild
-    from lcm.typing import UserParamsLeaf
-else:
-    # `_lcm.typing` and `lcm.typing` import this module, so their aliases are not
-    # importable here at runtime; the claw admits any value in these slots.
-    type PytreeChild = object
-    type UserParamsLeaf = object
+lazy from _lcm.utils.containers import _make_immutable
 
 
 class UserSequenceLeaf:
@@ -31,15 +22,15 @@ class UserSequenceLeaf:
 
     """
 
-    __slots__ = ("data",)
+    __slots__ = ("_data",)
 
-    if TYPE_CHECKING:
-        data: tuple[LeafEntry, ...]
+    @property
+    def data(self) -> tuple[LeafEntry, ...]:
+        """The immutable sequence captured at construction."""
+        return self._data
 
     def __init__(self, data: Sequence[LeafEntry]) -> None:
-        from _lcm.utils.containers import _make_immutable  # noqa: PLC0415
-
-        self.data = tuple(_make_immutable(v) for v in data)
+        self._data = tuple(_make_immutable(v) for v in data)
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({list(self.data)!r})"
@@ -70,19 +61,7 @@ class SequenceLeaf(UserSequenceLeaf):
     __slots__ = ()
 
 
-def _user_flatten(leaf: UserSequenceLeaf) -> tuple[tuple[LeafEntry, ...], None]:
-    return leaf.data, None
-
-
-# keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
-def _user_unflatten(_aux: None, values: Sequence[LeafEntry]) -> UserSequenceLeaf:
-    return UserSequenceLeaf(values)
-
-
-# keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
-def _canonical_unflatten(_aux: None, values: Sequence[LeafEntry]) -> SequenceLeaf:
-    return SequenceLeaf(values)
-
-
-jax.tree_util.register_pytree_node(UserSequenceLeaf, _user_flatten, _user_unflatten)
-jax.tree_util.register_pytree_node(SequenceLeaf, _user_flatten, _canonical_unflatten)
+jax.tree_util.register_dataclass(
+    UserSequenceLeaf, data_fields=("data",), meta_fields=()
+)
+jax.tree_util.register_dataclass(SequenceLeaf, data_fields=("data",), meta_fields=())

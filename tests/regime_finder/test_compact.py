@@ -1,6 +1,7 @@
 """Independent legacy materialization and exhaustive oracle checks of compact scores."""
 
 from copy import deepcopy
+import pytest
 
 from _lcm_regime_finder import find_regimes, verify_certificate
 from _lcm_regime_finder import core
@@ -101,3 +102,37 @@ def test_sparse_admission_masks_do_not_create_new_dates() -> None:
         )
     ) == ([0, 1, 2, 3, 4])
     assert (verify_certificate(problem, result)["status"]) == ("PASS")
+
+
+def test_mapping_order_does_not_change_lane_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from _lcm_regime_finder import certificate
+    from _lcm_regime_finder.facts import Record
+
+    problem = fixtures.observed_status()
+    expected = find_regimes(problem)
+    budget = {"candidate_segments": 1}
+    partial = find_regimes(problem, budget)
+    prepare = core.prepare
+
+    def permuted(source: fixtures.Problem) -> Record:
+        model = prepare(source)
+        model["lanes"] = dict(reversed(model["lanes"].items()))
+        return model
+
+    monkeypatch.setattr(certificate, "prepare", permuted)
+    assert verify_certificate(problem, expected)["status"] == "PASS"
+    monkeypatch.setattr(core, "prepare", permuted)
+    assert find_regimes(problem, budget)["search"] == partial["search"]
+    assert find_regimes(problem)["recommended"] == expected["recommended"]
+
+
+def test_mapping_order_does_not_change_layer_presentation() -> None:
+    from _lcm_regime_finder.render import markdown
+
+    problem = fixtures.observed_status()
+    report = find_regimes(problem)
+    expected = markdown(problem, report)
+    report["layers"] = dict(reversed(report["layers"].items()))
+    assert markdown(problem, report) == expected

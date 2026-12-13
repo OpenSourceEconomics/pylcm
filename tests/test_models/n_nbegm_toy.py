@@ -443,7 +443,7 @@ def build_model(
     )
     stays = {"alive": AgeRange(exclusive_stop=final_age_alive)} if n_periods > 2 else {}
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         regime_id_class=RegimeId,
         ages=AgeGrid(start=20, inclusive_stop=20 + (n_periods - 1) * 5, step="5Y"),
         fixed_params=(

@@ -9,9 +9,7 @@ condition over a discrete state can compose at all.
 """
 
 import inspect
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import cast, no_type_check
 
 from dags import concatenate_functions, get_annotations
@@ -21,7 +19,8 @@ from _lcm.constraints.processed import ProcessedConstraint
 from _lcm.output_roles import OutputRole, in_role
 from _lcm.typing import ConstraintFunction, FunctionName
 from _lcm.utils.functools import get_union_of_args
-from lcm.typing import BoolND, UserFunction, ValueND
+from lcm.typing import BoolND, ReferenceName, UserFunction, ValueND
+lazy from _lcm.regime_building.age_normalization import PeriodizedUserFunction
 
 # Used when no function in the pool says anything about a name.
 FALLBACK_ANNOTATION = "FloatND"
@@ -30,7 +29,7 @@ FALLBACK_ANNOTATION = "FloatND"
 def as_constraint_function(
     *,
     constraint: ProcessedConstraint,
-    pool: Mapping[FunctionName, UserFunction],
+    pool: frozendict[FunctionName, UserFunction],
 ) -> ConstraintFunction:
     """Build the DAG-composable function a constraint is evaluated through.
 
@@ -52,10 +51,6 @@ def as_constraint_function(
         # annotation conflict. Only a condition built from references needs
         # annotations supplied, because it has none of its own. Its output is
         # converted where the engine receives it, so it may return `1` or `0`.
-        from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-            PeriodizedUserFunction,
-        )
-
         declaration = constraint.declaration
         if isinstance(declaration, PeriodizedUserFunction):
             # Age-specialized: convert each period's concrete constraint.
@@ -64,7 +59,7 @@ def as_constraint_function(
                 replace(
                     declaration,
                     representative=_as_boolean(declaration.representative),
-                    concrete_by_period=MappingProxyType(
+                    concrete_by_period=frozendict(
                         {
                             period: _as_boolean(function)
                             for period, function in (
@@ -83,10 +78,10 @@ def as_constraint_function(
         "ConstraintFunction",
         _ConstraintEvaluator(
             constraint=constraint,
-            argument_annotations={
-                arg_name: annotation_of(pool=pool, name=arg_name)
+            argument_annotations=tuple(
+                (arg_name, annotation_of(pool=pool, name=arg_name))
                 for arg_name in constraint.condition.arg_names
-            },
+            ),
         ),
     )
 
@@ -102,7 +97,7 @@ class _ConstraintEvaluator:
 
     constraint: ProcessedConstraint
     """The normalized constraint, evaluated on each call."""
-    argument_annotations: dict[str, str]
+    argument_annotations: tuple[tuple[ReferenceName, str], ...]
     """Annotation of each dependency, in signature order."""
 
     def __post_init__(self) -> None:
@@ -111,13 +106,15 @@ class _ConstraintEvaluator:
                 inspect.Parameter(
                     arg, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=annotation
                 )
-                for arg, annotation in self.argument_annotations.items()
+                for arg, annotation in self.argument_annotations
             ],
             return_annotation="BoolND",
         )
         object.__setattr__(self, "__signature__", signature)
         object.__setattr__(
-            self, "__annotations__", {**self.argument_annotations, "return": "BoolND"}
+            self,
+            "__annotations__",
+            {**dict(self.argument_annotations), "return": "BoolND"},
         )
         object.__setattr__(self, "__name__", self.constraint.name)
 
@@ -129,7 +126,7 @@ class _ConstraintEvaluator:
         return self.constraint.evaluate(**values)
 
 
-def annotation_of(*, pool: Mapping[FunctionName, UserFunction], name: str) -> str:
+def annotation_of(*, pool: frozendict[FunctionName, UserFunction], name: str) -> str:
     """Return the annotation the regime's functions use for one name.
 
     A name produced by a function in the pool takes that function's return
@@ -162,7 +159,7 @@ def annotation_of(*, pool: Mapping[FunctionName, UserFunction], name: str) -> st
 def transitive_arg_names(
     *,
     constraint: ProcessedConstraint,
-    pool: Mapping[FunctionName, UserFunction],
+    pool: frozendict[FunctionName, UserFunction],
 ) -> frozenset[str]:
     """Return the names a constraint needs once resolved through a pool.
 

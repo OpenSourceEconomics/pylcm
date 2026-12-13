@@ -134,9 +134,8 @@ DC-EGM regime.
 
 import functools
 import math
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -254,7 +253,7 @@ def build_egm_step_functions(
     *,
     solver: _BoundDCEGM,
     regime_name: RegimeName,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     functions: EconFunctionsMapping,
     koopmans_aggregator: EconFunction,
@@ -264,25 +263,25 @@ def build_egm_step_functions(
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
     compute_regime_transition_probs: RegimeTransitionFunction,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     solution_reachability: PhaseReachability,
     flat_param_names: frozenset[QualifiedName],
-    regime_to_flat_param_names: MappingProxyType[RegimeName, frozenset[str]],
+    regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]],
     state_action_space: StateActionSpace,
     has_taste_shocks: bool,
     period_to_regime_v_interp: (
-        MappingProxyType[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     ) = None,
     period_to_regime_grid_signature: (
-        MappingProxyType[int, MappingProxyType[RegimeName, Hashable]] | None
+        frozendict[int, frozendict[RegimeName, Hashable]] | None
     ) = None,
     period_to_user_regimes: (
-        MappingProxyType[int, Mapping[RegimeName, UserRegime]] | None
+        frozendict[int, frozendict[RegimeName, UserRegime]] | None
     ) = None,
     age_values: FloatND | IntND,
     query_model: DCEGMQueryModel | None = None,
-    dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
-    nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = None,
+    dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
+    nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
 ) -> EGMStepBuild:
     """Build per-period DC-EGM kernels and the regime's carry template.
 
@@ -379,8 +378,9 @@ def build_egm_step_functions(
         v_interpolation_info=own_v_info,
         euler_state_name=solver.continuous_state,
     )
-    own_discrete_action_values = MappingProxyType(
-        dict(state_action_space.discrete_actions)
+    own_discrete_action_values = tuple(
+        (name, state_action_space.discrete_actions[name])
+        for name in state_action_space.discrete_action_names
     )
     # Process states whose distribution params arrive at runtime have their
     # grids resolved per solve; thread those resolved grids into the
@@ -393,9 +393,7 @@ def build_egm_step_functions(
     )
     # Canonical position of the Euler axis in the published V array: after
     # the discrete-state axes, at its slot within the continuous-state order.
-    euler_axis_in_V = len(own_discrete_state_names) + tuple(
-        own_v_info.continuous_states
-    ).index(solver.continuous_state)
+    euler_axis_in_V = own_v_info.state_names.index(solver.continuous_state)
     leading_shape = (
         tuple(
             int((own_v_info.discrete_states[name].to_jax()).shape[0])
@@ -405,7 +403,7 @@ def build_egm_step_functions(
             int((own_v_info.continuous_states[name].to_jax()).shape[0])
             for name in own_passive_state_names
         )
-        + tuple(int(v.shape[0]) for v in own_discrete_action_values.values())
+        + tuple(int(v.shape[0]) for _, v in own_discrete_action_values)
     )
     n_cell_axes = len(own_discrete_state_names) + len(own_passive_state_names)
     carry_template = build_template_egm_carry(
@@ -471,7 +469,9 @@ def build_egm_step_functions(
                                 tree=model.functions, period=step + 1
                             ),
                             periodized_tree_signature(
-                                tree={"koopmans_aggregator": model.koopmans_aggregator},
+                                tree=frozendict(
+                                    {"koopmans_aggregator": model.koopmans_aggregator}
+                                ),
                                 period=step + 1,
                             ),
                         )
@@ -528,7 +528,9 @@ def build_egm_step_functions(
             regime_to_flat_param_names=regime_to_flat_param_names,
             own_discrete_state_names=own_discrete_state_names,
             own_passive_state_names=own_passive_state_names,
-            own_discrete_action_names=tuple(own_discrete_action_values),
+            own_discrete_action_names=tuple(
+                name for name, _ in own_discrete_action_values
+            ),
             asset_row_mode=asset_row_mode,
             post_inversion_predicate_names=(
                 frozenset(
@@ -556,6 +558,11 @@ def build_egm_step_functions(
             else period_to_user_regimes.get(representative_period + 1, user_regimes)
         )
         kernel = _get_egm_step(
+            constraint_order=tuple(
+                name
+                for name in user_regimes[regime_name].constraint_order
+                if name in group_constraints
+            ),
             solver=solver,
             user_regimes=child_user_regimes,
             laws=laws,
@@ -601,14 +608,14 @@ def build_egm_step_functions(
             group_keys[step] = key
 
     return EGMStepBuild(
-        steps=MappingProxyType(dict(sorted(result.items()))),
-        step_group_keys=MappingProxyType(dict(sorted(group_keys.items()))),
+        steps=frozendict(sorted(result.items())),
+        step_group_keys=frozendict(sorted(group_keys.items())),
         carry_template=carry_template,
         stateful_targets=stateful_targets_union,
         row_discrete_state_names=own_discrete_state_names,
         row_passive_state_names=own_passive_state_names,
-        row_discrete_action_names=tuple(own_discrete_action_values),
-        stochastic_node_axes_by_period=MappingProxyType(
+        row_discrete_action_names=tuple(name for name, _ in own_discrete_action_values),
+        stochastic_node_axes_by_period=frozendict(
             {step: node_axes_by_group[key] for step, key in group_keys.items()}
         ),
         cell_extent=math.prod(leading_shape[:n_cell_axes]),
@@ -646,8 +653,9 @@ def compute_egm_carry_length(*, solver: DCEGM) -> int:
 
 def _get_egm_step(
     *,
+    constraint_order: tuple[str, ...],
     solver: _BoundDCEGM,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     functions: EconFunctionsMapping,
     utility_name: FunctionName,
@@ -663,16 +671,16 @@ def _get_egm_step(
     n_carry_rows: int,
     own_discrete_state_names: tuple[StateName, ...],
     own_passive_state_names: tuple[StateName, ...],
-    own_discrete_action_values: MappingProxyType[ActionName, DiscreteAction],
+    own_discrete_action_values: tuple[tuple[ActionName, DiscreteAction], ...],
     own_runtime_process_names: tuple[StateName, ...],
     euler_axis_in_V: int,
     has_taste_shocks: bool,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     asset_row_mode: bool,
     age_values: FloatND | IntND,
     query_model: DCEGMQueryModel | None = None,
-    dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
-    nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = None,
+    dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
+    nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
     source_period: int | None = None,
 ) -> EGMStepFunction[_DCEGMStepOutput]:
     """Build the EGM kernel for one continuation-target configuration.
@@ -687,6 +695,7 @@ def _get_egm_step(
         _get_solve_one_combo_asset_rows if asset_row_mode else _get_solve_one_combo
     )
     pieces = _build_kernel_pieces(
+        constraint_order=constraint_order,
         solver=solver,
         user_regimes=user_regimes,
         laws=laws,
@@ -757,7 +766,7 @@ class _EGMStep:
     own_passive_state_names: tuple[StateName, ...]
     """The regime's passive continuous states in carry-axis order."""
 
-    own_discrete_action_values: MappingProxyType[ActionName, DiscreteAction]
+    own_discrete_action_values: tuple[tuple[ActionName, DiscreteAction], ...]
     """The regime's discrete actions and their grid values."""
 
     own_runtime_process_names: tuple[StateName, ...]
@@ -766,7 +775,7 @@ class _EGMStep:
     def __call__(
         self,
         *,
-        next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         _lcm_stochastic_node_width: int | None = None,
         _lcm_cell_width: int | None = None,
         _lcm_savings_point_width: int | None = None,
@@ -824,7 +833,7 @@ class _EGMStep:
             if self.has_taste_shocks
             else jnp.asarray(0.0, dtype=dtype)
         )
-        resolved_process_grids = MappingProxyType(
+        resolved_process_grids = frozendict(
             {
                 name: jnp.asarray(kwargs[name], dtype=dtype)
                 for name in self.own_runtime_process_names
@@ -846,7 +855,7 @@ class _EGMStep:
             combo_var_names = (
                 self.own_discrete_state_names
                 + self.own_passive_state_names
-                + tuple(self.own_discrete_action_values)
+                + tuple(name for name, _ in self.own_discrete_action_values)
             )
             solve_one_combo_over_axes = with_signature(args=list(combo_var_names))(
                 _SolveOneComboOverAxes(
@@ -868,7 +877,7 @@ class _EGMStep:
                 },
                 **{
                     name: jnp.asarray(values)
-                    for name, values in self.own_discrete_action_values.items()
+                    for name, values in self.own_discrete_action_values
                 },
             }
             mapped = _map_combo_product(
@@ -894,7 +903,9 @@ class _EGMStep:
                     has_taste_shocks=self.has_taste_shocks,
                     discrete_state_names=self.own_discrete_state_names,
                     passive_state_names=self.own_passive_state_names,
-                    discrete_action_names=tuple(self.own_discrete_action_values),
+                    discrete_action_names=tuple(
+                        name for name, _ in self.own_discrete_action_values
+                    ),
                 )
             (
                 V_stack,
@@ -934,7 +945,9 @@ class _EGMStep:
                 marginal_utility=marginal_stack,
                 row_discrete_state_names=self.own_discrete_state_names,
                 row_passive_state_names=self.own_passive_state_names,
-                row_discrete_action_names=tuple(self.own_discrete_action_values),
+                row_discrete_action_names=tuple(
+                    name for name, _ in self.own_discrete_action_values
+                ),
             )
         else:
             combo = solve_one_combo(())
@@ -1271,8 +1284,9 @@ def _reorder_combo_axes(
 
 def _build_kernel_pieces(
     *,
+    constraint_order: tuple[str, ...],
     solver: _BoundDCEGM,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     functions: EconFunctionsMapping,
     utility_name: FunctionName,
@@ -1288,13 +1302,13 @@ def _build_kernel_pieces(
     n_carry_rows: int,
     own_discrete_state_names: tuple[StateName, ...],
     own_passive_state_names: tuple[StateName, ...],
-    own_discrete_action_values: MappingProxyType[ActionName, DiscreteAction],
+    own_discrete_action_values: tuple[tuple[ActionName, DiscreteAction], ...],
     euler_axis_in_V: int,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     age_values: FloatND | IntND,
     query_model: DCEGMQueryModel | None = None,
-    dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
-    nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = None,
+    dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
+    nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
     source_period: int | None = None,
     asset_row_mode: bool = False,
 ) -> _EgmKernelPieces:
@@ -1314,6 +1328,7 @@ def _build_kernel_pieces(
         scalar_targets=scalar_targets,
         compute_regime_transition_probs=compute_regime_transition_probs,
         post_decision_name=solver.post_decision_function,
+        source_euler_state_name=solver.continuous_state,
         regime_to_v_interpolation_info=regime_to_v_interpolation_info,
         age_values=age_values,
         certainty_equivalent=certainty_equivalent,
@@ -1338,7 +1353,7 @@ def _build_kernel_pieces(
         n_carry_rows=n_carry_rows,
         combo_names=own_discrete_state_names
         + own_passive_state_names
-        + tuple(own_discrete_action_values),
+        + tuple(name for name, _ in own_discrete_action_values),
         euler_axis_in_V=euler_axis_in_V,
         utility_func=concatenate_felicity(
             functions=functions, utility_name=utility_name
@@ -1354,7 +1369,9 @@ def _build_kernel_pieces(
             functions=functions, target=solver.resources
         ),
         feasibility_func=_build_feasibility_function(
-            functions=functions, constraints=constraints
+            constraint_order=constraint_order,
+            functions=functions,
+            constraints=constraints,
         ),
         build_W_kwargs=_get_build_W_kwargs(
             functions=functions, koopmans_aggregator=koopmans_aggregator
@@ -1391,6 +1408,7 @@ def _build_kernel_pieces(
 
 def _build_feasibility_function(
     *,
+    constraint_order: tuple[str, ...],
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
 ) -> Callable[..., ScalarBool] | None:
@@ -1406,13 +1424,18 @@ def _build_feasibility_function(
     """
     if not constraints:
         return None
+    if (
+        len(constraint_order) != len(constraints)
+        or set(constraint_order) != constraints.keys()
+    ):
+        raise ValueError("The kernel must schedule each constraint once.")
     return _ComboFeasibility(
         constraints_func=concatenate_functions(
             functions={
                 **dict(functions),
                 **dict(constraints),
             },
-            targets=list(constraints),
+            targets=list(constraint_order),
             return_type="dict",
             enforce_signature=False,
             set_annotations=True,
@@ -1424,9 +1447,9 @@ def _build_feasibility_function(
 class _ComboFeasibility:
     """Evaluate and conjoin current constraints at the route's bound state."""
 
-    constraints_func: Callable[..., Mapping[str, BoolND]]
+    constraints_func: Callable[..., dict[str, BoolND]]
     """The concatenated constraint DAG, returning every constraint by name."""
 
     def __call__(self, **combo_pool: EconFunctionArg) -> ScalarBool:
         outputs = self.constraints_func(**combo_pool)
-        return jnp.all(jnp.stack([jnp.asarray(out) for out in outputs.values()]))
+        return jnp.all(jnp.stack([jnp.asarray(out) for out in outputs.values()]))  # noqa: MOR003 - reduced by `jnp.all`, order-free

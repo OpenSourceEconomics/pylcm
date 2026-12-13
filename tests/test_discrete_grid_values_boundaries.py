@@ -17,7 +17,6 @@ plus terms in the other states, so the chosen hours are `20` at level `0.5` and
 import functools
 from collections.abc import Callable
 from pathlib import Path
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -427,7 +426,7 @@ def _table_utility(
     return table[experience_code, level_code]
 
 
-_TABLE_REGIMES = MappingProxyType(
+_TABLE_REGIMES = frozendict(
     {
         "alive": Regime(
             states={

@@ -24,7 +24,6 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from unittest import mock
 
 import jax
@@ -103,7 +102,7 @@ class Lane:
     """The actual second passive state, which sets the stencil sign class."""
 
 
-LANES = MappingProxyType(
+LANES = frozendict(
     {
         "positive_factors": Lane(liquid=0.0, stock=0.5, z=0.5),
         "exact_zero_factor": Lane(liquid=0.0, stock=0.5, z=0.0),
@@ -144,7 +143,7 @@ def negative_resources(*, liquid: ContinuousState, stock: ContinuousState) -> Fl
     return liquid + 1.25 - 64.0 * stock * (1.0 - stock)
 
 
-RESOURCES: MappingProxyType[ResourceKind, UserFunction] = MappingProxyType(
+RESOURCES: frozendict[ResourceKind, UserFunction] = frozendict(
     {
         ResourceKind.NAN: nan_resources,
         ResourceKind.POSITIVE_INFINITY: positive_infinity_resources,
@@ -261,7 +260,7 @@ def terminal(
     return jnp.log(liquid) + 0.0 * stock + 0.0 * z
 
 
-PARAMS = MappingProxyType(
+PARAMS = frozendict(
     {
         "parent": {"koopmans_aggregator": {"discount_factor": 0.5}},
         "child": {
@@ -303,9 +302,9 @@ def make_model(*, kind: ResourceKind) -> Model:
         functions={**common, "utility": utility, "resources": RESOURCES[kind]},
         constraints={"borrowing": borrowing, "eligibility": eligibility},
         state_transitions={
-            "liquid": next_liquid,
-            "stock": fixed_transition("stock"),
             "z": fixed_transition("z"),
+            "stock": fixed_transition("stock"),
+            "liquid": next_liquid,
         },
         solver=NBEGM(
             savings_grid=IrregSpacedGrid(points=jnp.array((0.0, 0.25, 0.5, 1.0, 2.0)))
@@ -323,7 +322,7 @@ def make_model(*, kind: ResourceKind) -> Model:
             "resources": parent_resources,
         },
         constraints={"borrowing": borrowing},
-        state_transitions={"liquid": next_liquid, "stock": next_stock, "z": next_z},
+        state_transitions={"z": next_z, "stock": next_stock, "liquid": next_liquid},
         solver=NBEGM(
             savings_grid=IrregSpacedGrid(points=jnp.array((0.0, 0.25, 0.5, 1.0)))
         ),

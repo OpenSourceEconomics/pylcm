@@ -10,10 +10,9 @@ solve loop reads the period value from that position without knowing the rest of
 the tree.
 """
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import jax
@@ -34,6 +33,7 @@ from _lcm.typing import (
     ShapeDtypePytree,
     StateName,
     ValueTemplate,
+    _TreeDict,
 )
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import FloatND, ReferenceName, ValueND
@@ -104,7 +104,7 @@ if TYPE_CHECKING:
         OutputRoleLeaf
         | str
         | tuple[OutputRoleTree, ...]
-        | Mapping[str, OutputRoleTree]
+        | _TreeDict[str, OutputRoleTree]
         | DataclassInstance
         | None
     )
@@ -118,7 +118,7 @@ else:
 type OutputShardingTree = (
     jax.sharding.Sharding
     | tuple[OutputShardingTree, ...]
-    | Mapping[str, OutputShardingTree]
+    | _TreeDict[str, OutputShardingTree]
     | DataclassInstance
     | None
 )
@@ -468,11 +468,11 @@ class PlannedCore:
 
     compiled: Callable[..., PytreeValue]
     layout: ResolvedOutputLayout
-    tile_widths: MappingProxyType[str, int]
+    tile_widths: frozendict[str, int]
     """Width this core was lowered at, per execution axis of its program."""
     input_transfer_plan: tuple[ResolvedValueTransfer, ...] = ()
-    internal_input_templates: MappingProxyType[ReferenceName, ShapeDtypePytree] = (
-        MappingProxyType({})
+    internal_input_templates: frozendict[ReferenceName, ShapeDtypePytree] = frozendict(
+        {}
     )
     """Abstract template per internal input this core was lowered against."""
     transfer_cache: TransferCache | None = None

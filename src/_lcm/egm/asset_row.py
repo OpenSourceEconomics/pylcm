@@ -13,9 +13,8 @@ per-combo carry holds the per-node published points, not the envelope workspace.
 """
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -57,6 +56,7 @@ from _lcm.solution.feasibility import (
 )
 from _lcm.typing import (
     EconFunctionKwargs,
+    FrozenEconFunctionKwargs,
     RegimeName,
     StateName,
 )
@@ -117,12 +117,12 @@ def _get_solve_one_combo_asset_rows(
     pieces: _EgmKernelPieces,
     pool: EconFunctionKwargs,
     state_grid: Float1D,
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     euler_point_width: int | None,
     savings_point_width: int | None,
     stochastic_node_width: int | None,
     envelope_cell_width: int,
-    resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
 ) -> Callable[
     [tuple[ScalarInt | ScalarFloat, ...]],
     _AssetComboRows | BoundedResult[_ConditionalAssetRows],
@@ -149,7 +149,7 @@ def _get_solve_one_combo_asset_rows(
     """
     return _SolveOneComboAssetRows(
         pieces=pieces,
-        pool=pool,
+        pool=frozendict(pool),
         state_grid=state_grid,
         next_regime_to_continuation=next_regime_to_continuation,
         euler_point_width=euler_point_width,
@@ -171,13 +171,13 @@ class _SolveOneComboAssetRows:
     pieces: _EgmKernelPieces
     """Build-time statics shared by every per-combo computation."""
 
-    pool: EconFunctionKwargs
+    pool: FrozenEconFunctionKwargs
     """The kernel's flat params, `period`, and `age`."""
 
     state_grid: Float1D
     """The regime's exogenous Euler-state grid."""
 
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry]
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry]
     """The next period's EGM carries."""
 
     euler_point_width: int | None
@@ -192,7 +192,7 @@ class _SolveOneComboAssetRows:
     envelope_cell_width: int
     """Number of exact-envelope node cells resolved together."""
 
-    resolved_process_grids: Mapping[StateName, FloatND]
+    resolved_process_grids: frozendict[StateName, FloatND]
     """Solve-time grids of runtime-resolved process states."""
 
     def __call__(
@@ -212,14 +212,16 @@ class _SolveOneComboAssetRows:
         pieces = self.pieces
         dtype = self.state_grid.dtype
         n_state = int(self.state_grid.shape[0])
-        combo_pool = {
-            **self.pool,
-            **dict(zip(pieces.combo_names, combo_values, strict=True)),
-        }
+        combo_pool = frozendict(
+            {
+                **self.pool,
+                **dict(zip(pieces.combo_names, combo_values, strict=True)),
+            }
+        )
         pieces = bind_cell_floor(pieces=pieces, pool=combo_pool)
         # Validation pins the default Bellman aggregator, whose single
         # non-(utility, CE) parameter is the discount factor.
-        (discount_factor_arg,) = tuple(pieces.build_W_kwargs(combo_pool).values())
+        (discount_factor_arg,) = pieces.build_W_kwargs(combo_pool).values()
         discount_factor = cast("ScalarFloat", discount_factor_arg)
         own_resources_of_state = ResourcesOfState(
             resources_func=pieces.own_resources_func,
@@ -365,13 +367,13 @@ class _SolveOneNode:
     pieces: _EgmKernelPieces
     """Build-time statics shared by every per-combo computation."""
 
-    combo_pool: EconFunctionKwargs
+    combo_pool: FrozenEconFunctionKwargs
     """The combo's pool: flat params, `period`, `age`, and the combo's values."""
 
     discount_factor: ScalarFloat
     """The combo's discount factor."""
 
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry]
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry]
     """The next period's EGM carries."""
 
     dtype: np.dtype
@@ -383,7 +385,7 @@ class _SolveOneNode:
     envelope_cell_width: int
     """Number of exact-envelope node cells resolved together."""
 
-    resolved_process_grids: Mapping[StateName, FloatND]
+    resolved_process_grids: frozendict[StateName, FloatND]
     """Solve-time grids of runtime-resolved process states."""
 
     savings_point_width: int | None
@@ -536,7 +538,7 @@ class _SolveOneNode:
         utility_of_action = BoundUtilityOfAction(
             utility_func=pieces.utility_func,
             action_name=pieces.action_name,
-            bound=node_pool,
+            bound=frozendict(node_pool),
         )
         compute_node = _get_compute_node(
             pieces=pieces,
@@ -1016,10 +1018,10 @@ def _continuation_of_euler_state(
     *,
     pieces: _EgmKernelPieces,
     combo_pool: EconFunctionKwargs,
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND],
+    resolved_process_grids: frozendict[StateName, FloatND],
 ) -> ScalarFloat | BoundedResult[ScalarFloat]:
     """Expected continuation with the Euler slot as the grad argument.
 
@@ -1074,10 +1076,10 @@ def _get_expected_continuation_value(
     *,
     pieces: _EgmKernelPieces,
     combo_pool: EconFunctionKwargs,
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
 ) -> Callable[[ScalarFloat], ScalarFloat | BoundedResult[ScalarFloat]]:
     """Build the expected-continuation map $W(A)$ for one combo pool.
 

@@ -41,7 +41,12 @@ from _lcm.query_information import InformationQueryCell, QueryArguments
 from _lcm.regime_building.Q_and_F import EvaluatedQAndF
 from _lcm.solution.contract import ContinuationPayload
 from _lcm.time import TimeAxis
-from _lcm.typing import FlatParams, PytreeValue, QAndFKwargs
+from _lcm.typing import (
+    AvailableOperands,
+    FlatParams,
+    PytreeValue,
+    QAndFKwargs,
+)
 from lcm import (
     CollectiveUtility,
     CompositionAction,
@@ -195,18 +200,19 @@ def _record_frame_codes(*, monkeypatch: pytest.MonkeyPatch) -> _Tally:
     def checked_realise(
         self: InformationQueryCell,
         *,
-        node: query_information.QueryNode,
+        key: str,
         fixed: QueryArguments,
         source: query_information.SourceStates,
         frames: query_information.Frames,
         guard: BoolND,
     ) -> tuple[CurrentIIDDrawFrame, FloatND, Mapping[ShockGroupName, IntND]]:
+        node = self.definitions[key]
         frame, factors, codes = realise(
-            self, node=node, fixed=fixed, source=source, frames=frames, guard=guard
+            self, key=key, fixed=fixed, source=source, frames=frames, guard=guard
         )
         _check_codes(
             cell=self,
-            key=next(name for name, other in self.definitions.items() if other is node),
+            key=key,
             frame=frame,
             codes=codes,
             previous=frames[node.ancestors[-1]] if node.ancestors else None,
@@ -459,7 +465,7 @@ def _tabulate(
     )
     assert read.outside_value is not None
     definitions, key = composition_queries.bind_composition_query_graph(
-        contexts={target: read.context},
+        contexts=frozendict({target: read.context}),
         canonical_regimes=model._regimes,
         root=target,
         period=kernel.period,
@@ -507,15 +513,15 @@ def _solve_with_table(
     def tabulating(
         self: policy_queries._PolicyQueryKernel,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,
-        edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
+        edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,
     ) -> KernelOutput:
         if self.root_context.regime_name == reader and self.period == 0:
             context = CoreBuildContext(
@@ -687,7 +693,7 @@ def _solve_arm(
         node: policy_queries.QueryNode,
         table: tuple[FloatND, BoolND],
         live: BoolND,
-        available: Mapping[str, PytreeValue],
+        available: AvailableOperands,
         codes: query_information.FrameCodes,
     ) -> PolicyAnswer:
         arm.gathers.append(node.read.target)
@@ -703,7 +709,7 @@ def _solve_arm(
         *,
         node: policy_queries.QueryNode,
         period: int,
-        arguments: Mapping[str, PytreeValue],
+        arguments: QueryArguments,
     ) -> EvaluatedQAndF:
         arm.evaluated.add(node.read.target)
         if node.outside_value is not None:
@@ -717,6 +723,8 @@ def _solve_arm(
     with monkeypatch.context() as patch:
         patch.setattr(composition_queries, "_READ_STORED_OUTSIDE_VALUES", stored)
         patch.setattr(outside_values, "read_outside_value", gathered)
+        patch.setattr(policy_queries, "read_outside_value", gathered)
+        patch.setattr(query_information, "read_outside_value", gathered)
         patch.setattr(policy_queries, "_evaluate_query_action", evaluated)
         if chunk is not None:
             patch.setattr(composition_queries, "default_chunk_size", chunk_size)
@@ -824,6 +832,7 @@ def _categorical_pair(*, mixed: bool) -> Model:
                 "luck": Discrete(categories=_Luck, probs=(0.3, 0.7)),
                 "seen": Normal(mu=0.0, sigma=_SEEN_SIGMA),
             },
+            order=("seen", "luck"),
             nodes=Product(seen=GaussHermite(n=3)),
         )
         if mixed
@@ -838,8 +847,8 @@ def _categorical_pair(*, mixed: bool) -> Model:
         destination_shocks=("kept", "unseen"),
         observes=shocks,
         shocks={
-            "kept": group,
             "unseen": _gauss(name="unseen", n=2, sigma=_UNSEEN_SIGMA),
+            "kept": group,
         },
     )
 
@@ -874,7 +883,8 @@ _AGREEMENT_CASES: dict[str, tuple[Callable[[], Model], Mapping[str, float]]] = {
 
 
 @pytest.mark.parametrize(
-    ("model", "params"), list(_AGREEMENT_CASES.values()), ids=list(_AGREEMENT_CASES)
+    ("model", "params"),
+    [pytest.param(*case, id=label) for label, case in _AGREEMENT_CASES.items()],
 )
 def test_stored_reads_agree_with_point_reads(
     *,
@@ -906,7 +916,8 @@ def test_stored_reads_agree_with_point_reads(
 
 
 @pytest.mark.parametrize(
-    ("model", "params"), list(_AGREEMENT_CASES.values()), ids=list(_AGREEMENT_CASES)
+    ("model", "params"),
+    [pytest.param(*case, id=label) for label, case in _AGREEMENT_CASES.items()],
 )
 def test_point_reads_agree_with_themselves_across_chunk_widths(
     *,
@@ -1130,8 +1141,7 @@ _KEPT_NODE_CASES: dict[str, tuple[Callable[[], Model], bool, float]] = {
 
 @pytest.mark.parametrize(
     ("model", "runtime_checks", "intercept"),
-    list(_KEPT_NODE_CASES.values()),
-    ids=list(_KEPT_NODE_CASES),
+    [pytest.param(*case, id=label) for label, case in _KEPT_NODE_CASES.items()],
 )
 def test_a_failed_kept_node_fails_no_read_of_another_node(
     *,
@@ -1188,8 +1198,8 @@ def test_a_table_marks_only_the_failed_kept_node_nan(
     *, case: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The destination's table is NaN at `seen = -1` and its problem's value
-    `3 + wealth + 0.2 * other` at `seen = +1`; `other` and `seen` are the table's
-    kept axes in that order.
+    `3 + wealth + 0.2 * other` at `seen = +1`. The table follows the destination
+    declaration, with `seen` after wealth and then `other` when present.
     """
     values, support, _ = _solve_with_table(
         model=_kept_pair(case=case),
@@ -1200,7 +1210,7 @@ def test_a_table_marks_only_the_failed_kept_node_nan(
     wealth = np.linspace(0, 1, 3)
     other = np.asarray([-1.0, 1.0]) if case == "two kept" else np.zeros(())
     expected = np.stack(
-        np.broadcast_arrays(np.nan, 3.0 + np.add.outer(wealth, 0.2 * other)), axis=-1
+        np.broadcast_arrays(np.nan, 3.0 + np.add.outer(wealth, 0.2 * other)), axis=1
     )
     assert support.all()
     np.testing.assert_array_almost_equal(
@@ -1279,7 +1289,8 @@ def _leaving_destination(
         actions={"work": _work()},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _poor_at_the_top_f, "m": _poor_at_the_top_m}
+                utilities={"m": _poor_at_the_top_m, "f": _poor_at_the_top_f},
+                tie_order=("f", "m"),
             )
             if collective
             else _poor_at_the_top

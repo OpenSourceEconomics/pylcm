@@ -67,9 +67,10 @@ row is additional state.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 import jax
+from beartype.vale import Is
 
 from _lcm.egm.outer_replay_capability import OuterReplayCapability
 from lcm.typing import ActionName, FloatND, IntND, StateName
@@ -78,9 +79,13 @@ if TYPE_CHECKING:
     from _lcm.execution.output_layout import OutputRoleLeaf
     from _lcm.typing import PytreeChild
 else:
-    # `_lcm.typing` imports this module, and `_lcm.execution.output_layout` imports
-    # `_lcm.typing`, so neither alias is importable here at runtime.
-    type OutputRoleLeaf = object
+    lazy from _lcm.execution.output_layout import OutputRole, StateAxesLeading
+
+    # Resolve roles after core_program has finished importing the policy types.
+    type OutputRoleLeaf = Annotated[
+        object, Is[lambda role: isinstance(role, OutputRole | StateAxesLeading)]
+    ]
+    # JAX may unflatten with its own opaque object() placeholders.
     type PytreeChild = object
 
 

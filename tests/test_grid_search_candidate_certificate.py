@@ -75,6 +75,7 @@ import pytest
 from numpy.testing import assert_array_almost_equal as aaae
 from typing_extensions import TypedDict
 
+import _lcm.policy_queries as policy_queries_consumer
 from _lcm.regime_building import max_Q_over_a as max_Q_over_a_module
 from _lcm.simulation import programs as simulation_programs_module
 from _lcm.simulation import runtime as simulation_runtime_module
@@ -186,7 +187,7 @@ class _HouseholdFoldArguments(TypedDict, closed=True):
 
     block_width: int
     members: tuple[str, ...]
-    weights: Mapping[str, FloatND | float]
+    weights: dict[str, FloatND] | dict[str, float]
     publishes_identity: bool
 
 
@@ -1547,9 +1548,13 @@ def unique_maximizer_model() -> Model:
 def collective_model() -> Model:
     """A two-member model whose params name the one admissible candidate."""
     return _build_model(
-        utility=CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m}),
+        utility=CollectiveUtility(
+            utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+        ),
         constraints={"only_target": _only_target},
-        terminal_utility=CollectiveUtility(utilities={"f": _zero_f, "m": _zero_m}),
+        terminal_utility=CollectiveUtility(
+            utilities={"m": _zero_m, "f": _zero_f}, tie_order=("f", "m")
+        ),
     )
 
 
@@ -1588,11 +1593,15 @@ def masked_taste_shock_runtime_model() -> Model:
 @pytest.fixture(scope="module")
 def masked_collective_model() -> Model:
     """Collective model with the same strict ordering for both members."""
-    utility = CollectiveUtility(utilities={"f": _ranked_utility, "m": _ranked_utility})
+    utility = CollectiveUtility(
+        utilities={"m": _ranked_utility, "f": _ranked_utility}, tie_order=("f", "m")
+    )
     return _build_model(
         utility=utility,
         constraints={"candidate_mask": _candidate_mask},
-        terminal_utility=CollectiveUtility(utilities={"f": _zero_f, "m": _zero_m}),
+        terminal_utility=CollectiveUtility(
+            utilities={"m": _zero_m, "f": _zero_f}, tie_order=("f", "m")
+        ),
     )
 
 
@@ -2123,6 +2132,9 @@ def _simulate_taste_mask_case(
             max_Q_over_a_module,
             "draw_taste_shock_noise",
             _controlled_taste_noise,
+        )
+        patch.setattr(
+            policy_queries_consumer, "draw_taste_shock_noise", _controlled_taste_noise
         )
         result = model.simulate(
             params=_supplied_params(params=params),

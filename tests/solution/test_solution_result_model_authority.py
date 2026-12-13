@@ -1,7 +1,6 @@
 """Regressions for the model authority over labelled solution results."""
 
 from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -208,7 +207,7 @@ def test_layout_without_a_policy_read_names_no_leaf_axes_read_only() -> None:
     layout = model_authority._policy_artifact_layout(
         policy_read=None, template_snapshot=None, period=0
     )
-    assert type(layout.leaf_axis_names) is MappingProxyType
+    assert type(layout.leaf_axis_names) is frozendict
 
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
@@ -263,13 +262,13 @@ def test_canonical_group_mapping_leaf_schema_is_not_an_object_scalar() -> None:
     """Raw namespaces lead to actual nested MappingLeaf dtype/shape signatures."""
 
     def parameters(*, size: int, value: float) -> FlatParams:
-        return MappingProxyType(
+        return frozendict(
             {
-                "income": MappingProxyType(
+                "income": frozendict(
                     {"law": MappingLeaf({"array": jnp.full((size,), value)})}
                 ),
-                "edges": MappingProxyType(
-                    {"parent": MappingProxyType({"law__scale": jnp.asarray(1.0)})}
+                "edges": frozendict(
+                    {"parent": frozendict({"law__scale": jnp.asarray(1.0)})}
                 ),
             }
         )

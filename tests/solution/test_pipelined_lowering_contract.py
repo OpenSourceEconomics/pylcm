@@ -8,9 +8,8 @@ interleavings.
 
 import logging
 import threading
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from types import MappingProxyType
 from typing import ClassVar, Literal, TypedDict, Unpack
 
 import jax
@@ -22,6 +21,7 @@ from _lcm.execution.core_program import (
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     ResolvedCoreProgram,
+    TiledOutputAxis,
 )
 from _lcm.execution.output_layout import (
     VALUE,
@@ -40,18 +40,19 @@ from tests.solution.test_pipelined_lowering import (
 
 
 class _WaveKwargs(TypedDict):
-    new_lowerings: Mapping[Hashable, backward_induction._CoreCandidate]
-    resolved_programs: Mapping[backward_induction._CoreCandidate, ResolvedCoreProgram]
-    all_layouts: Mapping[backward_induction._CoreTriple, ResolvedOutputLayout]
-    internal_templates: Mapping[
-        backward_induction._CoreCandidate, Mapping[ReferenceName, ShapeDtypePytree]
+    new_lowerings: backward_induction._LoweringWave
+    resolved_programs: dict[backward_induction._CoreCandidate, ResolvedCoreProgram]
+    all_layouts: dict[backward_induction._CoreTriple, ResolvedOutputLayout]
+    internal_templates: dict[
+        backward_induction._CoreCandidate,
+        frozendict[ReferenceName, ShapeDtypePytree],
     ]
-    donations: Mapping[
+    donations: dict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]
     ages: TimeAxis
-    n_triples_per_lowering: Mapping[Hashable, int]
+    n_triples_per_lowering: frozendict[Hashable, int]
     log_kernel_memory: bool
     n_workers: int
     logger: logging.Logger
@@ -91,26 +92,36 @@ def _wave_kwargs(
     """Arguments for one wave of programs, one per key, over `n` integer states."""
     wealth = jnp.asarray(np.arange(n) - n // 2, dtype=jnp.asarray(0.0).dtype)
     candidates: dict[Hashable, backward_induction._CoreCandidate] = {
-        key: ((key, 0, key), ()) for key in keys
+        key: ((key, 0, key), frozendict({"wealth": i + 1}))
+        for i, key in enumerate(keys)
     }
     resolved = {
-        candidate: ResolvedCoreProgram(
+        candidates[key]: ResolvedCoreProgram(
             name=str(key),
             function=_program,
-            arguments=MappingProxyType({"wealth": wealth}),
-            static_kwargs=MappingProxyType({"scale": i + 1}),
-            requirements=CoreExecutionRequirements(),
+            arguments=frozendict({"wealth": wealth}),
+            static_kwargs=frozendict({"scale": i + 1}),
+            requirements=CoreExecutionRequirements(
+                tiled_axes=(
+                    TiledOutputAxis(
+                        name="wealth",
+                        state_names=("wealth",),
+                        extent=len(keys),
+                        width_keyword="scale",
+                    ),
+                ),
+            ),
             output_roles=VALUE,
             disposition=CoreExecutionDisposition.PLANNED,
             donation_candidates=(),
-            tile_widths=MappingProxyType({}),
+            tile_widths=candidates[key][1],
             specialization_key=(),
             input_transfer_plan=(),
         )
-        for i, (key, candidate) in enumerate(candidates.items())
+        for i, key in enumerate(keys)
     }
     kwargs: _WaveKwargs = {
-        "new_lowerings": candidates,
+        "new_lowerings": tuple((key, candidates[key]) for key in keys),
         "resolved_programs": resolved,
         "all_layouts": {
             triple: resolve_output_layout(
@@ -121,10 +132,12 @@ def _wave_kwargs(
             )
             for triple, _ in candidates.values()
         },
-        "internal_templates": {candidate: {} for candidate in candidates.values()},
+        "internal_templates": {
+            candidate: frozendict({}) for candidate in candidates.values()
+        },
         "donations": dict.fromkeys(candidates.values(), ()),
         "ages": AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        "n_triples_per_lowering": dict.fromkeys(keys, 1),
+        "n_triples_per_lowering": frozendict.fromkeys(keys, 1),
         "log_kernel_memory": False,
         "n_workers": n_workers,
         "logger": logging.getLogger("pipelined-lowering-contract"),

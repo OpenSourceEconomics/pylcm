@@ -23,6 +23,8 @@ from _lcm.solution.fingerprint import (
 from _lcm.typing import FlatParams, PytreeValue
 from lcm._solver_api.authority import ArtifactAuthority, _ArrayCopier
 from lcm.grids import DiscreteGrid
+lazy from _lcm.solution.model_authority import build_solution_authority
+lazy from _lcm.solution.retained_buffers import retained_artifact_authority_buffers
 
 if TYPE_CHECKING:
     from _lcm.solution.model_authority import SolutionAuthority
@@ -56,17 +58,13 @@ def canonical_parameter_schema(*, flat_params: FlatParams) -> str:
 def _binding_children(value: _Reachable) -> tuple[_Reachable, ...]:
     """Read only actual canonical record and Python callable binding containers."""
     if type(value) is ArtifactAuthority:
-        from _lcm.solution.retained_buffers import (  # noqa: PLC0415 - ownership imports this generation record
-            retained_artifact_authority_buffers,
-        )
-
         value = retained_artifact_authority_buffers(authority=value)
     if isinstance(value, DiscreteGrid):
         value = value.materialized_array_roots
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return tuple(getattr(value, item.name) for item in dataclasses.fields(value))
     if isinstance(value, Mapping):
-        return tuple(value.values())
+        return tuple(value.values())  # noqa: MOR002 - buffer roots for memory accounting
     if isinstance(value, tuple | list):
         return tuple(value)
     if isinstance(value, functools.partial):
@@ -144,10 +142,6 @@ class CanonicalModelGeneration:
 
     def live_roots(self) -> tuple[PytreeValue, ...]:
         """Borrow original roots and already-published authority template storage."""
-        from _lcm.solution.retained_buffers import (  # noqa: PLC0415 - ownership imports this generation record
-            retained_artifact_authority_buffers,
-        )
-
         # Completed authorities are append-only. Do not take the authority lock:
         # its producer may observe live roots while already holding that lock.
         authorities = tuple(self._authority)
@@ -169,10 +163,6 @@ class CanonicalModelGeneration:
         array_copier: _ArrayCopier | None = None,
     ) -> SolutionAuthority:
         """Derive authority at its original validation frontier, single-flight."""
-        from _lcm.solution.model_authority import (  # noqa: PLC0415 - authority imports artifacts
-            build_solution_authority,
-        )
-
         with self._authority_lock:
             if not self._authority:
                 self._authority.append(
@@ -227,5 +217,5 @@ class CanonicalGenerationCache:
     def roots(self) -> tuple[PytreeValue, ...]:
         """Return actual owners, leaving alias deduplication to buffer accounting."""
         with self._lock:
-            generations = tuple(self._live.values())
+            generations = tuple(self._live.values())  # noqa: MOR002 - buffer roots for memory accounting
         return tuple(generation.live_roots() for generation in generations)

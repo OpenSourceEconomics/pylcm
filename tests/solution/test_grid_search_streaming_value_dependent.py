@@ -1,7 +1,6 @@
 """Streamed GridSearch preserves every value-dependent input channel."""
 
 from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -189,7 +188,9 @@ def test_value_dependent_model_declares_its_required_program_disposition(
     )
     resolved = resolve_core_program(
         program=program,
-        tile_widths={axis.name: axis.extent for axis in program.requirements.axes},
+        tile_widths=frozendict(
+            {axis.name: axis.extent for axis in program.requirements.axes}
+        ),
         input_transfer_plan=transfer_plan,
     )
     actual = resolved.function(**resolved.arguments, **resolved.static_kwargs)
@@ -203,7 +204,7 @@ def test_value_dependent_model_declares_its_required_program_disposition(
 def _observable_Q_and_F(
     *,
     choice: jax.Array,
-    next_regime_to_V_arr: Mapping[RegimeName, jax.Array],
+    next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
     edge_reference_regime_to_V_arr: Mapping[RegimeName, jax.Array],
     edge_reference_regime_to_params: Mapping[RegimeName, Mapping[str, jax.Array]],
 ) -> tuple[jax.Array, jax.Array]:
@@ -237,14 +238,16 @@ def _observable_route() -> tuple[
         members=SELF,
         pareto_weights=SELF_PARETO_WEIGHTS,
     )
-    arguments: Mapping[str, PytreeValue] = MappingProxyType(
+    arguments: Mapping[str, PytreeValue] = frozendict(
         {
             "choice": jnp.asarray([0.0, 1.0, 2.0]),
-            "next_regime_to_V_arr": {"target": jnp.asarray([10.0])},
-            "edge_reference_regime_to_V_arr": {"outside": jnp.asarray([40.0])},
-            "edge_reference_regime_to_params": {
-                "outside": {"offset": jnp.asarray(50.0)}
-            },
+            "next_regime_to_V_arr": frozendict({"target": jnp.asarray([10.0])}),
+            "edge_reference_regime_to_V_arr": frozendict(
+                {"outside": jnp.asarray([40.0])}
+            ),
+            "edge_reference_regime_to_params": frozendict(
+                {"outside": frozendict({"offset": jnp.asarray(50.0)})}
+            ),
         }
     )
     declaration = CoreProgram(
@@ -282,9 +285,9 @@ def _observable_route() -> tuple[
         program=declaration,
         context=CoreBuildContext(
             state_action_space=None,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=None,
         ),
@@ -299,7 +302,7 @@ def test_value_dependent_reference_matches_dense_eager_jit_and_aot(width: int) -
     dense = dense_function(**program.arguments)
     resolved = resolve_core_program(
         program=program,
-        tile_widths={"action_product": width},
+        tile_widths=frozendict({"action_product": width}),
         input_transfer_plan=_aligned_transfer_plan(program=program),
     )
     eager = resolved.function(**resolved.arguments, **resolved.static_kwargs)
@@ -341,16 +344,16 @@ def test_edge_kwargs_round_trip_through_jax_tree_utilities() -> None:
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
     assert (type(rebuilt), {name: tuple(value) for name, value in rebuilt.items()}) == (
-        MappingProxyType,
+        frozendict,
         {name: tuple(value) for name, value in edge_kwargs.items()},
     )
 
 
 def _zero_values[Key: Hashable](
     *, templates: Mapping[Key, jax.ShapeDtypeStruct]
-) -> MappingProxyType[Key, FloatND]:
+) -> frozendict[Key, FloatND]:
     """Return a zero array laid out like each abstract template, under its key."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: jax.device_put(jnp.zeros(t.shape, t.dtype), t.sharding)
             for name, t in templates.items()

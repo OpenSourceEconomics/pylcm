@@ -88,7 +88,7 @@ def _one_margin(*, solver: NBEGM) -> ConsumptionSavingsRegime:
 def _two_margin(*, solver: NNBEGM) -> NestedConsumptionSavingsRegime:
     return NestedConsumptionSavingsRegime(
         states={"liquid": _GRID, "illiquid": _GRID},
-        actions={"consumption": _GRID, "illiquid_investment": _GRID},
+        actions={"illiquid_investment": _GRID, "consumption": _GRID},
         functions=_functions(),
         solver=solver,
         liquid=_LIQUID,
@@ -175,7 +175,7 @@ def test_solver_that_cannot_execute_a_nontrivial_fold_refuses_it(
     ):
         NestedConsumptionSavingsRegime(
             states={"liquid": _GRID, "illiquid": _GRID},
-            actions={"consumption": _GRID, "illiquid_investment": _GRID},
+            actions={"illiquid_investment": _GRID, "consumption": _GRID},
             functions=_functions(),
             solver=solver,
             liquid=_LIQUID,
@@ -199,7 +199,7 @@ def test_solver_accepts_an_explicitly_declared_deterministic_maximum(
     """Naming the default fold changes nothing, so no solver may refuse it."""
     regime = NestedConsumptionSavingsRegime(
         states={"liquid": _GRID, "illiquid": _GRID},
-        actions={"consumption": _GRID, "illiquid_investment": _GRID},
+        actions={"illiquid_investment": _GRID, "consumption": _GRID},
         functions=_functions(),
         solver=solver,
         liquid=_LIQUID,

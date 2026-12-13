@@ -1,6 +1,5 @@
 """Reproducer: discrete state with different categories across regimes."""
 
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -461,6 +460,13 @@ def test_outer_phased_per_target_dict_spans_grids() -> None:
         actions={"consumption": LinSpacedGrid(start=1, stop=10, n_points=5)},
         functions={"utility": hm_utility_working},
     )
+    # The regime snapshots both sides even when the caller supplied one object.
+    per_target.clear()
+    phased = working.state_transitions["health"]
+    assert isinstance(phased, Phased)
+    assert isinstance(phased.solve, frozendict)
+    assert phased.solve is phased.simulate
+    assert phased.solve["retirement"] is map_working_health_to_retired
     retired = UserRegime(
         states={"health": DiscreteGrid(category_class=HealthRetirement)},
         state_transitions={"health": fixed_transition("health")},
@@ -1070,10 +1076,11 @@ def test_simple_law_uses_targets_from_its_own_phase(
 
     def phase_graph(target: RegimeName) -> PhaseReachability:
         return PhaseReachability(
+            regime_names_by_id=("working_life", "retirement"),
             n_steps=2,
             active_regimes_by_period=(frozenset({"working_life", "retirement"}),) * 2,
-            candidate_targets_by_source=MappingProxyType({"retirement": (target,)}),
-            targets_by_period=(MappingProxyType({"retirement": (target,)}),),
+            candidate_targets_by_source=frozendict({"retirement": (target,)}),
+            targets_by_period=(frozendict({"retirement": (target,)}),),
         )
 
     simple_graph = phase_graph(simple_target)
@@ -1082,7 +1089,7 @@ def test_simple_law_uses_targets_from_its_own_phase(
         solution=simple_graph if simple_phase == "solve" else explicit_graph,
         simulation=simple_graph if simple_phase == "simulate" else explicit_graph,
     )
-    regimes = {"working_life": working, "retirement": retired}
+    regimes = frozendict({"working_life": working, "retirement": retired})
     if mismatched_target:
         with pytest.raises(ModelInitializationError, match="Discrete state 'health'"):
             _validate_categoricals(regimes, reachability=reachability)

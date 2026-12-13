@@ -8,7 +8,6 @@ and simulate agent axes are both bound, budgeted or not.
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import cloudpickle
 import jax.numpy as jnp
@@ -48,7 +47,7 @@ def _candidates(*, ceilings: Mapping[str, int]) -> tuple[Mapping[str, int], ...]
     """Enumerate the budgeted frontier of one reduced and one tiled axis."""
     return workspace_width_candidates(
         axes=(_axis(extent=6), _tiled(extent=8)),
-        width_ceilings=ceilings,
+        width_ceilings=frozendict(ceilings),
         budget_bytes=1_000_000,
     )
 
@@ -72,14 +71,16 @@ def test_workspace_width_candidates_ceiling_below_the_floor_names_the_axis() -> 
     with pytest.raises(ExecutionPlanningError, match=r"'cell'.*\b2\b"):
         workspace_width_candidates(
             axes=(_tiled(extent=8, minimum_width=4),),
-            width_ceilings={"cell": 2},
+            width_ceilings=frozendict({"cell": 2}),
             budget_bytes=1_000_000,
         )
 
 
 def test_bootstrap_widths_respects_the_ceiling() -> None:
     """An unbudgeted plan lowers the bounded axis at the ceiling, not its bootstrap."""
-    widths = bootstrap_widths(axes=(_tiled(extent=8),), width_ceilings={"cell": 2})
+    widths = bootstrap_widths(
+        axes=(_tiled(extent=8),), width_ceilings=frozendict({"cell": 2})
+    )
 
     assert widths == {"cell": 2}
 
@@ -91,7 +92,7 @@ def test_execution_config_rejects_a_non_positive_ceiling() -> None:
 
 def _model(
     *,
-    axis_width_ceilings: Mapping[str, int] = MappingProxyType({}),
+    axis_width_ceilings: Mapping[str, int] = frozendict({}),
     device_memory_bytes: int | None = None,
 ) -> Model:
     """Build a two-period GridSearch model whose cell axis has extent `_N_WEALTH`."""

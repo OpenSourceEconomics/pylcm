@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import cloudpickle
 import jax.numpy as jnp
@@ -67,7 +66,7 @@ def test_model_shocks_snapshot_mapping() -> None:
     declarations = {"earnings": group}
     model = _model(shocks=declarations)
     declarations.clear()
-    assert model.shocks == MappingProxyType({"earnings": group})
+    assert model.shocks == frozendict({"earnings": group})
 
 
 @pytest.mark.parametrize("group_name", ["alive", "edges", "a__b", "group_", "_group"])
@@ -212,7 +211,7 @@ def test_choice_and_realized_draw_dependencies_are_refused(argument: str) -> Non
 
     @with_signature(kwargs=[argument])
     def law(**kwargs: float) -> FloatND:
-        return jnp.asarray(next(iter(kwargs.values())))
+        return jnp.asarray(kwargs[argument])
 
     group = ShockGroup(
         shocks={"eps": Normal(mu=0.0, sigma=law)},
@@ -431,7 +430,7 @@ def test_physical_name_cannot_shadow_generated_collective_function() -> None:
             regime=Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _utility, "m": _utility}
+                        utilities={"m": _utility, "f": _utility}, tie_order=("f", "m")
                     )
                 }
             ),

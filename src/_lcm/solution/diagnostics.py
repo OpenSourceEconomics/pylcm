@@ -12,19 +12,20 @@ value back, wherever the solve stores them.
 
 import dataclasses
 import logging
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import Literal, cast
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
 
 from _lcm.engine import Regime, StateActionSpace
 from _lcm.params.edges import regime_kernel_params
+from _lcm.persistence.solution import DiskValueEntry
 from _lcm.processes.grid_resolution import ProcessGridResolver
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.solution.feasibility import ContinuationReadCounts, FeasibilityCounts
 from _lcm.solution.host_values import device_read_view
 from _lcm.solution.validate_V import validate_V
@@ -32,7 +33,6 @@ from _lcm.time import TimeAxis, coordinate_kind
 from _lcm.transition_plans import InterpolationBasisInfo
 from _lcm.typing import FlatParams, PeriodToRegimeToVArr, RegimeName
 from _lcm.utils.logging import v_array_has_inf, v_array_has_nan
-from lcm._solver_api.entries import _LazyEntry
 from lcm.exceptions import InvalidValueFunctionError
 from lcm.typing import BoolND, FloatND, IntND, StateName
 
@@ -98,9 +98,13 @@ def emit_component_feasibility_warnings(
     if logger.isEnabledFor(logging.WARNING):
         _warn_inf_rows(
             logger=logger,
+            # Printed, so in a canonical order: the solve's direction, then by name.
             diagnostic_rows=[
                 dataclasses.replace(row, feasibility_counts=value)
-                for row, value in counts.items()
+                for row, value in sorted(
+                    counts.items(),  # noqa: MOR002 - one diagnostic per regime and period
+                    key=lambda item: (-item[0].period, item[0].regime_name),
+                )
             ],
             scope=scope,
         )
@@ -316,11 +320,11 @@ def period_nan_error(
     logger: logging.Logger,
     diagnostic_rows: list[_DiagnosticRow],
     period: int,
-    period_values: MappingProxyType[RegimeName, FloatND],
-    next_values: MappingProxyType[RegimeName, FloatND],
-    stored_values: Mapping[int, Mapping[RegimeName, FloatND | _LazyEntry]],
+    period_values: frozendict[RegimeName, FloatND],
+    next_values: frozendict[RegimeName, FloatND],
+    stored_values: dict[int, frozendict[RegimeName, FloatND | DiskValueEntry]],
     store_on_host: bool,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
 ) -> InvalidValueFunctionError | None:
@@ -340,16 +344,16 @@ def period_nan_error(
             rows.insert(0, row)
     if not rows:
         return None
-    partial = {**stored_values, period: period_values}
+    partial = frozendict({**stored_values, period: period_values})
     try:
         _raise_first_nan_row(
             logger=logger,
             diagnostic_rows=rows,
-            solution=MappingProxyType({period: period_values, period + 1: next_values}),
+            solution=frozendict({period: period_values, period + 1: next_values}),
             partial_solution=(
-                device_read_view(values=partial)
-                if store_on_host
-                else cast("PeriodToRegimeToVArr", MappingProxyType(partial))
+                partial
+                if not store_on_host and values_not_on_disk(partial)
+                else device_read_view(values=partial)
             ),
             regimes=regimes,
             flat_params=flat_params,
@@ -364,9 +368,9 @@ def _raise_first_nan_row(
     *,
     logger: logging.Logger,
     diagnostic_rows: list[_DiagnosticRow],
-    solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-    partial_solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-    regimes: MappingProxyType[RegimeName, Regime],
+    solution: PeriodToRegimeToVArr,
+    partial_solution: PeriodToRegimeToVArr,
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
 ) -> None:
@@ -392,9 +396,9 @@ def _raise_at(
     *,
     logger: logging.Logger,
     row: _DiagnosticRow,
-    solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-    partial_solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-    regimes: MappingProxyType[RegimeName, Regime],
+    solution: PeriodToRegimeToVArr,
+    partial_solution: PeriodToRegimeToVArr,
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
 ) -> None:
@@ -407,7 +411,7 @@ def _raise_at(
     # closures, but we have to do it by hand here to call the diagnostic
     # directly. Same merge order as `engine.state_action_space` and
     # `simulation.result`.
-    effective_regime_params = MappingProxyType(
+    effective_regime_params = frozendict(
         {**regime.resolved_fixed_params, **regime_params}
     )
     state_action_space = regime.solution.state_action_space(
@@ -418,14 +422,10 @@ def _raise_at(
     # values the failing solve never saw.
     state_action_space = dataclasses.replace(
         state_action_space,
-        states=MappingProxyType(
-            dict(
-                _states_for_period(
-                    regime=regime,
-                    state_action_space=state_action_space,
-                    period=row.period,
-                )
-            )
+        states=_states_for_period(
+            regime=regime,
+            state_action_space=state_action_space,
+            period=row.period,
         ),
     )
     next_regime_to_V_arr = _reconstruct_next_regime_to_V_arr(
@@ -457,7 +457,7 @@ def _raise_at(
         flat_params=effective_regime_params,
         period=row.period,
         time_kind=row.time_kind,
-        entered_process_names=tuple(
+        entered_process_names=frozenset(
             law.next_state_name.removeprefix("next_")
             for plan in regime.solution.transition_plans.values()
             for law in plan.outputs.values()
@@ -468,7 +468,7 @@ def _raise_at(
 
 def _states_for_period(
     *, regime: Regime, state_action_space: StateActionSpace, period: int
-) -> Mapping[StateName, FloatND | IntND]:
+) -> frozendict[StateName, FloatND | IntND]:
     """Current-period state axes, overriding age-varying states with period-t nodes.
 
     For a regime with `AgeSpecializedGrid` states, replace the representative base
@@ -480,22 +480,22 @@ def _states_for_period(
     # getattr (not direct access) so a duck-typed mock regime without the field works.
     axes = getattr(regime.solution, "period_state_axes", None)
     if axes is not None and period in axes:
-        return {**state_action_space.states, **axes[period]}
+        return frozendict({**state_action_space.states, **axes[period]})
     return state_action_space.states
 
 
 def _reconstruct_next_regime_to_V_arr(
     *,
     period: int,
-    solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-) -> MappingProxyType[RegimeName, FloatND]:
+    solution: PeriodToRegimeToVArr,
+) -> frozendict[RegimeName, FloatND]:
     """Recreate the rolling `next_regime_to_V_arr` that was used at `period`.
 
     The solve hands a period's programs the values of the regimes solved at
     `period + 1`, which are the only ones those programs read; the last period
     reads none.
     """
-    return MappingProxyType(dict(solution.get(period + 1, {})))
+    return frozendict(solution.get(period + 1, {}))
 
 
 def _warn_inf_rows(

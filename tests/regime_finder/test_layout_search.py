@@ -18,6 +18,7 @@ from _lcm_regime_finder.facts import (
 from _lcm_regime_finder.graph_scope import apply_scope
 from _lcm_regime_finder.layout_search import (
     LayoutProblem,
+    RegimeKind,
     dense_regimes,
     regime_kinds,
     search_layouts,
@@ -45,7 +46,7 @@ def _kind(
     key: str = "k",
     taste: JSONValue = None,
     discrete: bool = True,
-) -> Record:
+) -> RegimeKind:
     return {
         "terminal": terminal,
         "key": key,
@@ -163,14 +164,14 @@ def test_a_fibre_keeps_what_its_status_point_needs_statuses_included() -> None:
     Unhealthy, the payoff is 0 whoever works, so employment is released first and
     health stays live; healthy and unemployed, employment stays live instead.
     """
-    from _lcm_regime_finder.facts import fibre_live, make_facts
+    from _lcm_regime_finder.facts import FibreMemo, fibre_live, make_facts
 
     from .test_status_splitting import joint_model
 
     declarations = _declarations(joint_model())
     facts = make_facts("dense", declarations, {"seconds": 120}, lambda: None)
     cell = next(c for c in facts.cells.values() if c["regime"] == "working_age")
-    memo: dict[tuple[str, tuple[tuple[str, int], ...]], set[str]] = {}
+    memo: FibreMemo = {}
     expected = {
         (0, 0): {"health"},
         (0, 1): {"employment"},
@@ -598,7 +599,7 @@ def _phased_regime(slot: str) -> Regime:
     utility = {
         "utility": phased_utility,
         "member_utility": CollectiveUtility(
-            utilities={"f": phased_utility, "m": _log_utility}
+            utilities={"f": phased_utility, "m": _log_utility}, tie_order=("f", "m")
         ),
     }.get(slot, _log_utility)
     functions = {"utility": utility}
@@ -624,7 +625,7 @@ def _phased_regime(slot: str) -> Regime:
 
 def _phased_model(slot: str) -> Model:
     end = (
-        CollectiveUtility(utilities={"f": _zero, "m": _zero})
+        CollectiveUtility(utilities={"f": _zero, "m": _zero}, tie_order=("f", "m"))
         if slot == "member_utility"
         else _zero
     )

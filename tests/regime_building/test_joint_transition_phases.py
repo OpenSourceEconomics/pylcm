@@ -163,8 +163,8 @@ def test_joint_transition_target_must_be_declared_reachable() -> None:
         r"got 'couple'",
     ):
         fail_if_a_joint_target_is_unreachable(
-            user_regimes={"source": regime},
-            targets_by_regime={"source": frozenset({"single"})},
+            user_regimes=frozendict({"source": regime}),
+            targets_by_regime=frozendict({"source": frozenset({"single"})}),
         )
 
 

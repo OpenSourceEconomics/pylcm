@@ -64,7 +64,7 @@ def test_bootstrap_widths_lets_a_ceiling_below_the_extent_win() -> None:
     """A ceiling below the extent bounds a covered axis at the ceiling."""
     widths = bootstrap_widths(
         axes=(_axis(extent=10),),
-        width_ceilings={"cell": 6},
+        width_ceilings=frozendict({"cell": 6}),
         covered_axes=("cell",),
     )
 
@@ -74,7 +74,9 @@ def test_bootstrap_widths_lets_a_ceiling_below_the_extent_win() -> None:
 def test_bootstrap_widths_lets_a_fixed_width_win() -> None:
     """A fixed width binds a covered axis at that width."""
     widths = bootstrap_widths(
-        axes=(_axis(extent=10),), fixed_widths={"cell": 2}, covered_axes=("cell",)
+        axes=(_axis(extent=10),),
+        fixed_widths=frozendict({"cell": 2}),
+        covered_axes=("cell",),
     )
 
     assert widths["cell"] == 2
@@ -105,7 +107,7 @@ def _refusing_walk(*, extent: int) -> list[int]:
     """Refuse every proposal of a bounded search over one covered axis."""
     selector = BoundedWidthSelector(
         axes=(_axis(extent=extent),),
-        fixed_widths={},
+        fixed_widths=frozendict({}),
         covered_axes=("cell",),
         policy=WidthSearchPolicy(kind=WidthSearch.BOUNDED, max_evaluations=10),
     )
@@ -136,7 +138,7 @@ def test_bounded_width_selector_does_not_refine_back_toward_a_refused_cover() ->
     """A cover refused at the extent stops at the admitted power-of-two width."""
     selector = BoundedWidthSelector(
         axes=(_axis(extent=20),),
-        fixed_widths={},
+        fixed_widths=frozendict({}),
         covered_axes=("cell",),
         policy=WidthSearchPolicy(kind=WidthSearch.BOUNDED, max_evaluations=10),
     )

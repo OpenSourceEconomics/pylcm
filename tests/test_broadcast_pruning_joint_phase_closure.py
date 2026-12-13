@@ -25,6 +25,7 @@ from typing_extensions import TypedDict
 
 from _lcm.model_graph import bind_edge_laws
 from _lcm.regime_building.broadcast import (
+    ModelSlotOrder,
     ModelSlots,
     _joint_phase_closure,
     merge_model_slots,
@@ -512,45 +513,52 @@ def test_an_alternating_dependency_chain_is_closed_to_its_end(
 class _ClosureArguments(TypedDict, closed=True):
     """Arguments shared by both phase orders of the pruning closure."""
 
-    specs: Mapping[RegimeName, PhasedRegimeSpec]
-    user_regimes: Mapping[RegimeName, Regime]
+    specs: frozendict[RegimeName, PhasedRegimeSpec]
+    user_regimes: frozendict[RegimeName, Regime]
     laws: RegimeLaws
-    candidates: Mapping[RegimeName, frozenset[StateOrActionName]]
+    candidates: frozendict[RegimeName, frozenset[StateOrActionName]]
     koopmans_aggregator: UserFunction
-    kept: Mapping[RegimeName, frozenset[StateOrActionName]]
+    kept: frozendict[RegimeName, frozenset[StateOrActionName]]
     all_regime_names: frozenset[RegimeName]
     ages: AgeGrid
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]]
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]]
     visited_periods_by_regime: None
     targets_by_phase: None
 
 
 def _closure_arguments() -> _ClosureArguments:
     """Assemble the arguments the joint closure takes for the chain model."""
-    regimes = _chain_regimes()
+    regimes = frozendict(_chain_regimes())
     laws, _ = bind_edge_laws(edges=_CHAIN_EDGES, regimes=regimes, ages=_CHAIN_AGES)
     model_slots: ModelSlots = {
-        "functions": {},
-        "constraints": {},
-        "states": _CHAIN_MODEL_STATES,
-        "state_transitions": {},
-        "actions": {},
+        "functions": frozendict({}),
+        "constraints": frozendict({}),
+        "states": frozendict(_CHAIN_MODEL_STATES),
+        "state_transitions": frozendict({}),
+        "actions": frozendict({}),
     }
     merged_regimes, broadcast_variables = merge_model_slots(
-        user_regimes=regimes, laws=laws, model_slots=model_slots
+        user_regimes=regimes,
+        laws=laws,
+        model_slots=model_slots,
+        model_order=ModelSlotOrder(states=("flag", "late_flag", "endowment")),
     )
-    seed = {
-        regime_name: frozenset(
-            (set(regime.states) | set(regime.actions))
-            - broadcast_variables[regime_name]
-        )
-        for regime_name, regime in merged_regimes.items()
-    }
-    return {
-        "specs": {
-            regime_name: normalize_regime_phases(regime, law=laws[regime_name])
+    seed = frozendict(
+        {
+            regime_name: frozenset(
+                (set(regime.states) | set(regime.actions))
+                - broadcast_variables[regime_name]
+            )
             for regime_name, regime in merged_regimes.items()
-        },
+        }
+    )
+    return {
+        "specs": frozendict(
+            {
+                regime_name: normalize_regime_phases(regime, law=laws[regime_name])
+                for regime_name, regime in merged_regimes.items()
+            }
+        ),
         "user_regimes": merged_regimes,
         "laws": laws,
         "candidates": broadcast_variables,
@@ -559,7 +567,7 @@ def _closure_arguments() -> _ClosureArguments:
         "all_regime_names": frozenset(merged_regimes),
         "ages": _CHAIN_AGES,
         "active_periods_by_regime": resolve_regime_schedules(
-            laws=laws, ages=_CHAIN_AGES
+            laws=laws, ages=_CHAIN_AGES, regime_order=("early", "middle", "late")
         ).coverage_by_regime,
         "visited_periods_by_regime": None,
         "targets_by_phase": None,

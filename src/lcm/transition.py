@@ -15,7 +15,6 @@ from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from fractions import Fraction
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NoReturn, Self, cast, overload
 
 import jax
@@ -246,14 +245,10 @@ class Transition:
     law: _DeclaredTransitionLaw
     """The numerical law choosing among the destinations."""
 
-    gates: Mapping[RegimeName, Gate] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    gates: Mapping[RegimeName, Gate] = field(default_factory=lambda: frozendict({}))
     """One `Gate` per gated destination, keyed by that destination."""
 
-    roles: Mapping[RegimeName, str] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    roles: Mapping[RegimeName, str] = field(default_factory=lambda: frozendict({}))
     """The member a row continues as, per collective target of a singleton source.
 
     `roles={"couple": "f"}` declares that a row moving from this singleton source
@@ -288,10 +283,10 @@ class Transition:
                 f"regimes to source-age selectors; got {self.targets!r}."
             )
         else:
-            object.__setattr__(self, "targets", MappingProxyType(dict(self.targets)))
+            object.__setattr__(self, "targets", frozendict(self.targets))
         object.__setattr__(self, "law", snapshot_transition_containers(self.law))
-        object.__setattr__(self, "gates", MappingProxyType(dict(self.gates)))
-        object.__setattr__(self, "roles", MappingProxyType(dict(self.roles)))
+        object.__setattr__(self, "gates", frozendict(self.gates))
+        object.__setattr__(self, "roles", frozendict(self.roles))
 
 
 @overload
@@ -301,11 +296,11 @@ def snapshot_transition_containers(value: _Snapshottable) -> _Snapshottable: ...
 def snapshot_transition_containers(value: _Snapshottable) -> _Snapshottable:
     """Copy edge and law mappings, including phase variants, preserving callables.
 
-    A mapping proxy may still view a caller-owned dictionary, so it also needs
-    a copy. Transition and ByAge declarations own their containers at construction.
+    Even read-only views can reflect later changes to caller-owned data.
+    Transition and ByAge declarations own their containers at construction.
     """
     if isinstance(value, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {key: snapshot_transition_containers(item) for key, item in value.items()}
         )
     if isinstance(value, Phased):
@@ -467,7 +462,7 @@ def stochastic_transition(
 def _freeze_joint_support(value: PytreeValue) -> PytreeValue:
     """Freeze the container structure of a literal joint-support pytree."""
     if isinstance(value, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {key: _freeze_joint_support(item) for key, item in value.items()}
         )
     if isinstance(value, list | tuple):
@@ -518,6 +513,7 @@ class JointTransition:
                     support_size=2,
                     support={"wage": wages, "health": health_codes},
                     probabilities=match_probabilities,
+                    output_order=("wage", "health"),
                     outputs={"wage": next_wage, "health": next_health},
                 )
             }
@@ -546,6 +542,9 @@ class JointTransition:
     outputs: Mapping[StateName, UserFunction]
     """Target-state laws sharing the sampled support node."""
 
+    output_order: tuple[StateName, ...] = ()
+    """Explicit output sequence. A single output may omit it."""
+
     def __post_init__(self) -> None:
         if self.support_size < 1:
             raise RegimeInitializationError(
@@ -556,11 +555,11 @@ class JointTransition:
                 "`JointTransition.outputs` must contain at least one target-state "
                 "output law."
             )
-        invalid_outputs = [
+        invalid_outputs = {
             name
             for name, output in self.outputs.items()
             if not isinstance(name, str) or not callable(output)
-        ]
+        }
         if invalid_outputs:
             raise RegimeInitializationError(
                 "Every `JointTransition.outputs` key must be a state-name string "
@@ -603,7 +602,21 @@ class JointTransition:
                 )
             object.__setattr__(self, "support", _freeze_joint_support(self.support))
 
-        object.__setattr__(self, "outputs", MappingProxyType(dict(self.outputs)))
+        object.__setattr__(self, "outputs", frozendict(self.outputs))
+        self._resolve_output_order()
+
+    def _resolve_output_order(self) -> None:
+        """Infer the unique singleton order or check the supplied permutation."""
+        if len(self.outputs) == 1 and not self.output_order:
+            (only,) = self.outputs
+            object.__setattr__(self, "output_order", (only,))
+        elif (
+            len(self.output_order) != len(self.outputs)
+            or set(self.output_order) != self.outputs.keys()
+        ):
+            raise RegimeInitializationError(
+                "`JointTransition.output_order` must name every output exactly once."
+            )
 
 
 @dataclass(frozen=True)
@@ -854,10 +867,15 @@ class ByAge:
                     "ByAge requires age selectors, not period selectors."
                 )
             _fail_if_invalid_age_selector(selector)
+        indexed = {_selector_order(selector): selector for selector in cases}
+        if len(indexed) != len(cases):
+            raise RegimeInitializationError(
+                "Distinct schedule selectors must have distinct ordering keys."
+            )
         self._cases: tuple[tuple[AgeSelector | PeriodSelector, AgeCaseLaw], ...] = (
             tuple(
-                (selector, snapshot_transition_containers(law))
-                for selector, law in cases.items()
+                (indexed[key], snapshot_transition_containers(cases[indexed[key]]))
+                for key in sorted(indexed)
             )
         )
         # Stored as `None` rather than the signature sentinel, so the model
@@ -941,7 +959,7 @@ class ByAge:
 
     @property
     def laws(self) -> tuple[AgeCaseLaw, ...]:
-        """Every law the schedule may select, in declaration order."""
+        """Laws by selector start, then the default if present."""
         if self._until is not None:
             return (self._until.law, self._until.then)
         return (
@@ -960,7 +978,7 @@ class ByAge:
             by_period = ByAge.resolve(self, ages.economic).law_by_period
             return ResolvedSchedule(
                 ages=ages,
-                law_by_period=MappingProxyType(
+                law_by_period=frozendict(
                     {
                         step * ages.n_stages + stage: law
                         for step, law in by_period.items()
@@ -995,7 +1013,7 @@ class ByAge:
                     law_by_period.setdefault(step, self._default)
         return ResolvedSchedule(
             ages=ages,
-            law_by_period=MappingProxyType(dict(sorted(law_by_period.items()))),
+            law_by_period=frozendict(sorted(law_by_period.items())),
         )
 
 
@@ -1064,7 +1082,7 @@ class ResolvedSchedule:
     ages: TimeAxis
     """The grid the schedule was resolved against."""
 
-    law_by_period: MappingProxyType[int, AgeCaseLaw]
+    law_by_period: frozendict[int, AgeCaseLaw]
     """The selected law at each covered period."""
 
     @property
@@ -1072,12 +1090,12 @@ class ResolvedSchedule:
         """The exact ages the schedule covers, ascending."""
         if coordinate_kind(self.ages) == "period":
             raise AttributeError("A period schedule has no covered_ages; use periods.")
-        return tuple(self.ages.exact_values[period] for period in self.law_by_period)
+        return tuple(self.ages.exact_values[period] for period in self.periods)
 
     @property
     def periods(self) -> tuple[int, ...]:
         """The covered period indices, ascending."""
-        return tuple(self.law_by_period)
+        return tuple(sorted(self.law_by_period))
 
     def at(self, age: UserAge | float) -> AgeCaseLaw:
         """Return the law selected at `age`; raise `KeyError` if it is uncovered.
@@ -1156,6 +1174,28 @@ def _fail_if_not_a_nonterminal_law(law: _DeclaredCaseLaw) -> None:
             )
 
 
+def _selector_order(
+    selector: AgeSelector | PeriodSelector,
+) -> tuple[UserAge | float, str, tuple[UserAge | float, ...]]:
+    """Order laws by earliest coordinate, then by selector form and contents.
+
+    Equal starts imply overlap or an empty case on any grid. The tie break
+    keeps the public laws and overlap diagnostics stable before resolution.
+    """
+    if isinstance(selector, AgeRange | PeriodRange):
+        start = -math.inf if selector.start is None else selector.start
+        stop = math.inf if selector.exclusive_stop is None else selector.exclusive_stop
+        return start, "interval", (stop,)
+    if isinstance(selector, Periods):
+        return min(selector.values, default=math.inf), "periods", selector.values
+    if isinstance(selector, range):
+        first = min(selector[0], selector[-1]) if selector else math.inf
+        return first, "range", (selector.start, selector.stop, selector.step)
+    if isinstance(selector, tuple):
+        return min(selector, default=math.inf), "tuple", selector
+    return selector, "scalar", ()
+
+
 def _fail_if_invalid_age_selector(selector: _DeclaredSelector) -> None:
     """Reject selectors whose values can never be grid ages."""
     values = selector if isinstance(selector, tuple | range) else (selector,)
@@ -1186,12 +1226,12 @@ def _fail_if_invalid_age_selector(selector: _DeclaredSelector) -> None:
         )
 
 
-def _period_by_age(ages: TimeAxis) -> Mapping[AgeLabel, int]:
+def _period_by_age(ages: TimeAxis) -> frozendict[AgeLabel, int]:
     """Map each exact coordinate of `ages` to its first step."""
     period_by_age: dict[AgeLabel, int] = {}
     for period, age in enumerate(ages.exact_values):
         period_by_age.setdefault(age, period)
-    return MappingProxyType(period_by_age)
+    return frozendict(period_by_age)
 
 
 def _select_periods(

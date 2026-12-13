@@ -26,7 +26,7 @@ from lcm.solver_api import SolutionResult
 from tests.solution.test_period_target_value_reads import _three_regime_model
 
 _PARAMS = {"discount_factor": 0.95}
-_RECORD = {"dtype": "float64", "pylcm_version": "test"}
+_RECORD: dict[str, JSONValue] = {"dtype": "float64", "pylcm_version": "test"}
 
 
 def _host_solution() -> SolutionResult:

@@ -9,7 +9,6 @@ of them per solve, chosen by the result retention.
 
 import functools
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -138,7 +137,7 @@ def test_the_graph_publishes_exactly_a_values_only_main_and_a_replay_program() -
     kernel, _ = _smooth_kernel()
     graph = core_program_graph(kernel=kernel)
 
-    assert tuple(graph) == ("main", "replay")
+    assert graph.keys() == {"main", "replay"}
     assert graph["main"].scope is ProgramScope.VALUES_ONLY
     assert graph["replay"].scope is ProgramScope.REPLAY
     assert graph["replay"].retained_artifact_keys == (SIMULATION_POLICY,)
@@ -262,8 +261,8 @@ def _fixed_keywords(function: Callable[..., PytreeValue]) -> dict[str, object]: 
 def test_with_fixed_params_rebinds_both_programs() -> None:
     kernel, _ = _smooth_kernel()
     graph = core_program_graph(kernel=kernel)
-    fixed = MappingProxyType(
-        {kernel.regime_name: MappingProxyType({"beta": jax.numpy.asarray(0.9)})}
+    fixed = frozendict(
+        {kernel.regime_name: frozendict({"beta": jax.numpy.asarray(0.9)})}
     )
 
     bound = kernel.with_fixed_params(fixed_flat_params=fixed)
@@ -281,7 +280,7 @@ def test_with_fixed_params_rebinds_both_programs() -> None:
     assert _fixed_keywords(bound_graph["main"].function) == _fixed_keywords(
         bound_graph["replay"].function
     )
-    assert kernel.with_fixed_params(fixed_flat_params=MappingProxyType({})) is kernel
+    assert kernel.with_fixed_params(fixed_flat_params=frozendict({})) is kernel
 
 
 def test_main_and_replay_publish_the_same_value_and_carry() -> None:

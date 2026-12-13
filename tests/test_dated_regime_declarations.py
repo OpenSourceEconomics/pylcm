@@ -3,7 +3,6 @@
 import inspect
 from collections.abc import Callable, Mapping
 from fractions import Fraction
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -237,10 +236,13 @@ _LAWS = {
     "regime_name": lambda: "retired",
     "choose": lambda: DeterministicTransition(func=_code),
     "markov_transition": lambda: StochasticTransition(func=_probs),
-    "per_target_dict": lambda: {
-        "working": StochasticTransition(func=_probs),
-        "retired": StochasticTransition(func=_probs),
-    },
+    # Frozen, as `Model` holds a per-target law.
+    "per_target_dict": lambda: frozendict(
+        {
+            "working": StochasticTransition(func=_probs),
+            "retired": StochasticTransition(func=_probs),
+        }
+    ),
 }
 
 
@@ -278,8 +280,8 @@ def test_law_accepts_a_top_level_phased_of_plain_laws(*, law_form: str) -> None:
     transition = Phased(solve=_LAWS[law_form](), simulate=_LAWS[law_form]())
     law = bind_regime_law(transition)
     validate_regimes(
-        regimes={"regime": Regime(functions={"utility": lambda: 0.0})},
-        laws={"regime": law},
+        regimes=frozendict({"regime": Regime(functions={"utility": lambda: 0.0})}),
+        laws=frozendict({"regime": law}),
     )
     assert law.transition is transition
 
@@ -447,4 +449,4 @@ def test_period_by_age_maps_each_exact_age_to_its_period() -> None:
 
 def test_period_by_age_is_read_only() -> None:
     """The age-to-period lookup cannot be changed once it is built."""
-    assert isinstance(_period_by_age(ANNUAL), MappingProxyType)
+    assert isinstance(_period_by_age(ANNUAL), frozendict)

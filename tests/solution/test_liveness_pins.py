@@ -8,7 +8,7 @@ family's host read of the target's `breakpoints` leaf, and every read of a
 program that declares none — and those are pinned so no release can free them.
 """
 
-from collections.abc import Mapping
+from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
@@ -20,6 +20,7 @@ from _lcm.execution.core_program import (
     ProgramScope,
     ValueRead,
     core_program_graph,
+    core_program_order,
 )
 from _lcm.execution.value_transfer import (
     ResolvedValueTransfer,
@@ -94,7 +95,7 @@ def test_every_regime_value_is_retained() -> None:
     model = _egm_model(solver=EGM(savings_grid=_SAVINGS_GRID))
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_metadata(model=model),
+        program_metadata=frozendict(_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
 
@@ -113,14 +114,16 @@ def test_a_persisted_continuation_payload_is_retained_leaf_by_leaf() -> None:
     reference = ArtifactRef(step=3, regime="done", key=EGM_CONTINUATION)
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_metadata(model=model),
+        program_metadata=frozendict(_metadata(model=model)),
         persistable_artifact_refs=frozenset({reference}),
     )
-    continuation_specs: dict[RegimeName, ContinuationSpec] = {
-        name: regime.solution.continuation_spec
-        for name, regime in model._regimes.items()
-        if regime.solution.continuation_spec is not None
-    }
+    continuation_specs: frozendict[RegimeName, ContinuationSpec] = frozendict(
+        {
+            name: regime.solution.continuation_spec
+            for name, regime in model._regimes.items()
+            if regime.solution.continuation_spec is not None
+        }
+    )
 
     assert ledger.retained_artifacts >= frozenset(
         ValueArtifactAddress(
@@ -141,7 +144,7 @@ def test_a_payload_no_retention_selected_is_not_retained() -> None:
     model = _egm_model(solver=EGM(savings_grid=_SAVINGS_GRID))
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_metadata(model=model),
+        program_metadata=frozendict(_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
 
@@ -154,7 +157,7 @@ def test_a_payload_no_retention_selected_is_not_retained() -> None:
 def _declared_read_consumer_counts(
     *,
     model: Model,
-    metadata: Mapping[tuple[str, int, str], _ProgramExecutionMetadata],
+    metadata: frozendict[tuple[str, int, str], _ProgramExecutionMetadata],
     disposition: CoreExecutionDisposition,
 ) -> set[int]:
     """Count the consumers the ledger gives every read declared at `disposition`."""
@@ -198,7 +201,7 @@ def test_a_dense_program_s_declared_leaf_read_is_a_counted_consumer() -> None:
         min(
             _declared_read_consumer_counts(
                 model=model,
-                metadata=_metadata(model=model),
+                metadata=frozendict(_metadata(model=model)),
                 disposition=CoreExecutionDisposition.DENSE,
             )
         )
@@ -212,7 +215,7 @@ def test_a_planned_program_s_declared_leaf_read_is_a_counted_consumer() -> None:
 
     assert _declared_read_consumer_counts(
         model=model,
-        metadata=_metadata(model=model),
+        metadata=frozendict(_metadata(model=model)),
         disposition=CoreExecutionDisposition.PLANNED,
     ) == {1}
 
@@ -235,7 +238,7 @@ def test_the_breakpoints_host_read_is_pinned_wherever_a_target_publishes_one() -
     )
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_metadata(model=model),
+        program_metadata=frozendict(_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
     pinned = [
@@ -269,16 +272,54 @@ def _nested_source_and_period(*, model: Model) -> tuple[RegimeName, int]:
     return source, active[len(active) // 2]
 
 
+def test_planned_accesses_follow_the_kernel_program_order() -> None:
+    """Distinct reads of two programs retain their positions after a keyed rebuild."""
+    model = _build_nnbegm_model(variant="n_nbegm", outer_search=_MESH)
+    source, period = _nested_source_and_period(model=model)
+    kernel = model._regimes[source].solution.period_kernels[period]
+    order = core_program_order(kernel=kernel)
+    programs = _metadata(model=model)
+    keys = [(source, period, name) for name in order]
+    readers = [key for key in keys if programs[key].requirements.value_reads]
+    assert len(readers) >= 2
+    selected = {}
+    expected = []
+    for key in readers[:2]:
+        program = programs[key]
+        read = program.requirements.value_reads[len(expected)]
+        expected.append(read.target)
+        selected[key] = replace(
+            program,
+            requirements=replace(program.requirements, value_reads=(read,)),
+            input_transfer_plan=tuple(
+                transfer
+                for transfer in program.input_transfer_plan
+                if transfer.source == read.source
+            ),
+        )
+    assert expected[0] != expected[1]
+    ledger = _build_planned_input_liveness(
+        regimes=model._regimes,
+        program_metadata=frozendict(
+            {key: selected[key] for key in reversed(readers[:2])}
+        ),
+        persistable_artifact_refs=frozenset(),
+    )
+    assert ledger.accesses_of(dispatch=(period, source)) == tuple(expected)
+
+
 def _nested_dispatch_programs(
     *, model: Model, scope_suffix: str
-) -> dict[str, _ProgramExecutionMetadata]:
+) -> tuple[tuple[str, _ProgramExecutionMetadata], ...]:
     """Return one nested regime-period's programs of one dispatch scope."""
     source, period = _nested_source_and_period(model=model)
-    return {
-        core_key: metadata
-        for (name, at, core_key), metadata in _metadata(model=model).items()
-        if name == source and at == period and core_key.endswith(f":{scope_suffix}")
-    }
+    kernel = model._regimes[source].solution.period_kernels[period]
+    metadata = _metadata(model=model)
+    return tuple(
+        (key, metadata[source, period, key])
+        for key in core_program_order(kernel=kernel)
+        if key.endswith(f":{scope_suffix}")
+    )
 
 
 def test_the_adaptive_nested_dispatch_has_no_undeclared_reader() -> None:
@@ -340,11 +381,13 @@ def test_a_program_declaring_no_reads_pins_every_reachable_continuation_leaf() -
         for artifact in pins
         if artifact.kind is ValueArtifactKind.CONTINUATION_LEAF
     }
-    continuation_specs: dict[RegimeName, ContinuationSpec] = {
-        name: r.solution.continuation_spec
-        for name, r in regimes.items()
-        if r.solution.continuation_spec is not None
-    }
+    continuation_specs: frozendict[RegimeName, ContinuationSpec] = frozendict(
+        {
+            name: r.solution.continuation_spec
+            for name, r in regimes.items()
+            if r.solution.continuation_spec is not None
+        }
+    )
 
     assert leaf_pins == {
         (target, path)
@@ -357,7 +400,7 @@ def test_a_program_declaring_no_reads_pins_every_reachable_continuation_leaf() -
 
 def _published_leaf_paths(
     *,
-    continuation_specs: Mapping[RegimeName, ContinuationSpec],
+    continuation_specs: frozendict[RegimeName, ContinuationSpec],
     target: RegimeName,
 ) -> tuple[tuple[str, ...], ...]:
     """Return the leaf paths `target`'s continuation publishes, or none."""
@@ -391,7 +434,7 @@ def test_a_rolled_gated_continuation_aliases_the_same_edge_one_period_later() ->
     model = _gated_model()
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_program_metadata(model=model),
+        program_metadata=frozendict(_program_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
 

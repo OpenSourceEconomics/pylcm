@@ -1,9 +1,7 @@
 """Physical entry frames shared by seedless helpers and seeded preflight."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -38,7 +36,16 @@ from _lcm.simulation.memory import (
 from _lcm.simulation.random import create_simulation_key
 from _lcm.simulation.random_address import RandomAddress, draw_row_keys
 from _lcm.time import TimeAxis
-from _lcm.typing import FlatParams, PRNGKeyND, PytreeValue, QAndFArg
+from _lcm.typing import (
+    FlatParams,
+    JaxDict,
+    PRNGKeyND,
+    PytreeValue,
+    QAndFArg,
+    QueryArguments,
+    QueryKey,
+)
+from _lcm.utils.containers import values_in_order
 from lcm.exceptions import ShockDeclarationError, UnsupportedOperationError
 from lcm.shocks import (
     BaseInnovations,
@@ -60,12 +67,7 @@ from lcm.typing import (
     ReferenceName,
     RegimeName,
 )
-
-if TYPE_CHECKING:
-    from _lcm.policy_queries import ScalarPolicyQueries
-else:
-    # Policy queries import engine, whose simulation slots import this module.
-    type ScalarPolicyQueries = object
+lazy from _lcm.policy_queries import ScalarPolicyQueries
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -78,10 +80,10 @@ class _SuppliedGroup:
     def __call__(
         self,
         *,
-        arguments: Mapping[ReferenceName, FloatND | IntND],
-        values: Mapping[ShockName, FloatND | IntND],
-        params: Mapping[ParameterName, LawInput],
-    ) -> tuple[Mapping[ShockName, FloatND | IntND], BoolND]:
+        arguments: frozendict[ReferenceName, FloatND | IntND],
+        values: frozendict[ShockName, FloatND | IntND],
+        params: frozendict[ParameterName, LawInput],
+    ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
         support = cast("BoolND | None", params.get(CORRELATION_SUPPORT_ARGUMENT))
         law_params = {
             name: value
@@ -91,12 +93,12 @@ class _SuppliedGroup:
 
         # keyword-only-exempt: library-callback=jax.vmap
         def cell(
-            state: Mapping[ReferenceName, FloatND | IntND],
-            supplied: Mapping[ShockName, FloatND | IntND],
-        ) -> tuple[Mapping[ShockName, FloatND | IntND], BoolND]:
+            state: frozendict[ReferenceName, FloatND | IntND],
+            supplied: frozendict[ShockName, FloatND | IntND],
+        ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
             inputs = _law_inputs(
                 binding=self.binding,
-                arguments=cast("Mapping[ReferenceName, QAndFArg]", state),
+                arguments=cast("JaxDict[ReferenceName, QAndFArg]", state),
                 params=law_params,
             )
             overrides = {
@@ -123,26 +125,26 @@ class _SuppliedGroup:
 class SuppliedEntryFrames:
     """Call-local supplied bank and parameters; no PRNG root or recovered draws."""
 
-    entries: Mapping[ShockName, ShockOverride]
+    entries: frozendict[ShockName, ShockOverride]
     flat_params: FlatParams
 
     @property
     def operand_roots(self) -> PytreeValue:
         """Retain supplied arrays explicitly in preflight's residency inventory."""
-        return tuple(item.values for item in self.entries.values())
+        return tuple(item.values for item in self.entries.values())  # noqa: MOR002 - residency counts buffers by identity
 
     def physical_inputs(
         self,
         *,
         regime: Regime,
         regime_name: RegimeName,
-        initial_states: Mapping[ReferenceName, FloatND | IntND],
+        initial_states: JaxDict[ReferenceName, FloatND | IntND],
         indices: list[int],
         periods: np.ndarray,
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
         memory: SimulationMemory | None,
-    ) -> Mapping[ReferenceName, FloatND | IntND]:
+    ) -> frozendict[ReferenceName, FloatND | IntND]:
         """Validate mapped observations without revealing hidden tags."""
         plan = regime.simulation.current_iid_draw_plan
         local_names = frozenset() if plan is None else frozenset(plan.physical_names)
@@ -188,24 +190,28 @@ class SuppliedEntryFrames:
             arguments, _ = run_simulation_operation(
                 memory=memory,
                 function=_gather_entry_values,
-                arguments={
-                    "arguments": initial_states,
-                    "values": {},
-                    "indices": np.asarray(original, dtype=np.int32),
-                    "periods": np.asarray(periods, dtype=np.int32),
-                    "age_values": ages.values,
-                },
+                arguments=frozendict(
+                    {
+                        "arguments": initial_states,
+                        "values": {},
+                        "indices": np.asarray(original, dtype=np.int32),
+                        "periods": np.asarray(periods, dtype=np.int32),
+                        "age_values": ages.values,
+                    }
+                ),
             )
             source_physical, _ = run_simulation_operation(
                 memory=memory,
                 function=_gather_entry_values,
-                arguments={
-                    "arguments": local,
-                    "values": {},
-                    "indices": np.asarray(positions, dtype=np.int32),
-                    "periods": np.asarray(periods, dtype=np.int32)[indices],
-                    "age_values": ages.values,
-                },
+                arguments=frozendict(
+                    {
+                        "arguments": local,
+                        "values": {},
+                        "indices": np.asarray(positions, dtype=np.int32),
+                        "periods": np.asarray(periods, dtype=np.int32)[indices],
+                        "age_values": ages.values,
+                    }
+                ),
             )
             bindings = query_producing_bindings(queries=queries)
             names = tuple(
@@ -225,13 +231,17 @@ class SuppliedEntryFrames:
                 _, values = run_simulation_operation(
                     memory=memory,
                     function=_gather_entry_values,
-                    arguments={
-                        "arguments": {},
-                        "values": {name: self.entries[name].values for name in names},
-                        "indices": np.asarray(original, dtype=np.int32),
-                        "periods": np.asarray(periods, dtype=np.int32),
-                        "age_values": ages.values,
-                    },
+                    arguments=frozendict(
+                        {
+                            "arguments": {},
+                            "values": {
+                                name: self.entries[name].values for name in names
+                            },
+                            "indices": np.asarray(original, dtype=np.int32),
+                            "periods": np.asarray(periods, dtype=np.int32),
+                            "age_values": ages.values,
+                        }
+                    ),
                 )
                 kinds = tuple(
                     "base"
@@ -263,30 +273,34 @@ class SuppliedEntryFrames:
                 valid = run_simulation_producer(
                     memory=memory,
                     function=operation,
-                    arguments={
-                        "arguments": arguments,
-                        "source_physical": {
-                            name: source_physical[name] for name in local
-                        },
-                        "values": values,
-                        "group_params": cast(
-                            "PytreeValue",
-                            {
-                                group: self.flat_params.get(group, {})
-                                for group in groups
-                            },
-                        ),
-                        "query_arguments": queries.frame_arguments(
-                            source_state_names=frozenset(regime.simulation.state_names),
-                            flat_params=self.flat_params,
-                            fixed_flat_params=fixed,
-                            ages=ages,
-                        ),
-                        "key": create_simulation_key(seed=self.seed, memory=memory)
-                        if isinstance(self, SeededEntryFrames)
-                        else None,
-                        "rows": words,
-                    },
+                    arguments=frozendict(
+                        {
+                            "arguments": frozendict(arguments),
+                            "source_physical": frozendict(
+                                {name: source_physical[name] for name in local}
+                            ),
+                            "values": frozendict(values),
+                            "group_params": cast(
+                                "PytreeValue",
+                                {
+                                    group: self.flat_params.get(group, {})
+                                    for group in groups
+                                },
+                            ),
+                            "query_arguments": queries.frame_arguments(
+                                source_state_names=frozenset(
+                                    regime.simulation.state_names
+                                ),
+                                flat_params=self.flat_params,
+                                fixed_flat_params=fixed,
+                                ages=ages,
+                            ),
+                            "key": create_simulation_key(seed=self.seed, memory=memory)
+                            if isinstance(self, SeededEntryFrames)
+                            else None,
+                            "rows": words,
+                        }
+                    ),
                 )
             except KeyError as error:
                 raise UnsupportedOperationError(
@@ -298,7 +312,7 @@ class SuppliedEntryFrames:
                     f"Invalid mapped entry frame for {regime_name!r} at period "
                     f"{period}; original rows {original}."
                 )
-        return MappingProxyType(
+        return frozendict(
             {name: value for name, value in local.items() if name in needed}
         )
 
@@ -307,18 +321,18 @@ class SuppliedEntryFrames:
         *,
         regime: Regime,
         regime_name: RegimeName,
-        initial_states: Mapping[ReferenceName, FloatND | IntND],
+        initial_states: JaxDict[ReferenceName, FloatND | IntND],
         indices: list[int],
         periods: np.ndarray,
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
         memory: SimulationMemory | None,
-    ) -> Mapping[ReferenceName, FloatND | IntND]:
+    ) -> frozendict[ReferenceName, FloatND | IntND]:
         """Validate every supplied local tag before any feasibility callback."""
         plan = regime.simulation.current_iid_draw_plan
         entries = self.entries
         if plan is None:
-            return MappingProxyType({})
+            return frozendict({})
         required = needed & frozenset(plan.physical_names)
         if missing := required - entries.keys():
             raise UnsupportedOperationError(
@@ -349,13 +363,15 @@ class SuppliedEntryFrames:
             gathered = run_simulation_operation(
                 memory=memory,
                 function=_gather_entry_values,
-                arguments={
-                    "arguments": arguments,
-                    "values": {name: entries[name].values for name in names},
-                    "indices": np.asarray(indices, dtype=np.int32),
-                    "periods": np.asarray(periods, dtype=np.int32),
-                    "age_values": ages.values,
-                },
+                arguments=frozendict(
+                    {
+                        "arguments": arguments,
+                        "values": {name: entries[name].values for name in names},
+                        "indices": np.asarray(indices, dtype=np.int32),
+                        "periods": np.asarray(periods, dtype=np.int32),
+                        "age_values": ages.values,
+                    }
+                ),
             )
             kinds = tuple(
                 "base" if isinstance(entries[name], BaseInnovations) else "physical"
@@ -377,11 +393,16 @@ class SuppliedEntryFrames:
             physical, valid = run_simulation_producer(
                 memory=memory,
                 function=operation,
-                arguments={
-                    "arguments": gathered[0],
-                    "values": gathered[1],
-                    "params": cast("PytreeValue", self.flat_params.get(group_name, {})),
-                },
+                arguments=frozendict(
+                    {
+                        "arguments": frozendict(gathered[0]),
+                        "values": frozendict(gathered[1]),
+                        "params": cast(
+                            "PytreeValue",
+                            self.flat_params.get(group_name, frozendict()),
+                        ),
+                    }
+                ),
             )
             if not bool(np.all(np.asarray(valid))):
                 raise ShockDeclarationError(
@@ -391,7 +412,7 @@ class SuppliedEntryFrames:
             result.update(
                 {name: value for name, value in physical.items() if name in needed}
             )
-        return MappingProxyType(result)
+        return frozendict(result)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -409,7 +430,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
             super().operand_roots,
             ()
             if self.overrides is None
-            else tuple(item.values for item in self.overrides.paths.values()),
+            else tuple(item.values for item in self.overrides.paths.values()),  # noqa: MOR002 - residency counts buffers by identity
         )
 
     def _local_physical_inputs(
@@ -417,13 +438,13 @@ class SeededEntryFrames(SuppliedEntryFrames):
         *,
         regime: Regime,
         regime_name: RegimeName,
-        initial_states: Mapping[ReferenceName, FloatND | IntND],
+        initial_states: JaxDict[ReferenceName, FloatND | IntND],
         indices: list[int],
         periods: np.ndarray,
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
         memory: SimulationMemory | None,
-    ) -> Mapping[ReferenceName, FloatND | IntND]:
+    ) -> frozendict[ReferenceName, FloatND | IntND]:
         """Validate support before constraints, using exact original-row draws."""
         plan = regime.simulation.current_iid_draw_plan
         names = frozenset() if plan is None else frozenset(plan.physical_names)
@@ -456,17 +477,21 @@ class SeededEntryFrames(SuppliedEntryFrames):
                 memory=memory,
             )
         if plan is None:
-            return MappingProxyType({})
+            return frozendict({})
         gathered = run_simulation_operation(
             memory=memory,
             function=_gather_entry_values,
-            arguments={
-                "arguments": {name: initial_states[name] for name in plan.state_inputs},
-                "values": {},
-                "indices": np.asarray(indices, dtype=np.int32),
-                "periods": np.asarray(periods, dtype=np.int32),
-                "age_values": ages.values,
-            },
+            arguments=frozendict(
+                {
+                    "arguments": {
+                        name: initial_states[name] for name in plan.state_inputs
+                    },
+                    "values": {},
+                    "indices": np.asarray(indices, dtype=np.int32),
+                    "periods": np.asarray(periods, dtype=np.int32),
+                    "age_values": ages.values,
+                }
+            ),
         )[0]
         local_periods = np.asarray(periods, dtype=np.int32)[np.asarray(indices)]
         values, kinds = _entry_overrides(
@@ -474,20 +499,21 @@ class SeededEntryFrames(SuppliedEntryFrames):
             if self.overrides is not None
             else CurrentIIDOverrides(
                 entries=self.entries,
-                paths=MappingProxyType({}),
+                paths=frozendict({}),
                 starts=np.asarray(periods, dtype=np.int32),
             ),
             names=plan.physical_names,
             indices=indices,
             periods=local_periods,
         )
+        supplied = tuple(name for name in plan.physical_names if name in values)
         operation = (
-            _seeded_entry_draw(plan=plan, names=tuple(values), kinds=kinds)
+            _seeded_entry_draw(plan=plan, names=supplied, kinds=kinds)
             if memory is None
             else memory.producers.built(
                 builder=_seeded_entry_draw,
                 plan=plan,
-                names=tuple(values),
+                names=supplied,
                 kinds=kinds,
             )
         )
@@ -496,23 +522,28 @@ class SeededEntryFrames(SuppliedEntryFrames):
         physical, valid = run_simulation_producer(
             memory=memory,
             function=operation,
-            arguments={
-                "key": create_simulation_key(seed=self.seed, memory=memory),
-                "arguments": gathered,
-                "rows": words,
-                "values": values,
-                "group_params": cast(
-                    "PytreeValue",
-                    {name: self.flat_params.get(name, {}) for name in plan.bindings},
-                ),
-            },
+            arguments=frozendict(
+                {
+                    "key": create_simulation_key(seed=self.seed, memory=memory),
+                    "arguments": frozendict(gathered),
+                    "rows": words,
+                    "values": frozendict(values),
+                    "group_params": cast(
+                        "PytreeValue",
+                        {
+                            name: self.flat_params.get(name, {})
+                            for name in plan.bindings
+                        },
+                    ),
+                }
+            ),
         )
         if not bool(np.all(np.asarray(valid))):
             raise ShockDeclarationError(
                 f"Invalid seeded entry frame for regime {regime_name!r}; "
                 f"original rows {indices}."
             )
-        return MappingProxyType(
+        return frozendict(
             {name: value for name, value in physical.items() if name in needed}
         )
 
@@ -524,7 +555,11 @@ def _entry_overrides(
     indices: list[int],
     periods: np.ndarray,
 ) -> tuple[dict[ShockName, HostArray], tuple[str, ...]]:
-    """Reuse dated gathering on admitted original rows, never cohort row numbers."""
+    """Reuse dated gathering on admitted original rows, never cohort row numbers.
+
+    The kinds follow the supplied names in the order of `names`, which is also
+    the key order of the returned values.
+    """
     if bank is None:
         return {}, ()
     values = {}
@@ -533,7 +568,7 @@ def _entry_overrides(
         positions = np.flatnonzero(periods == period)
         gathered = gather_current_iid_overrides(
             bank=bank,
-            names=names,
+            names=frozenset(names),
             period=int(period),
             agent_slice=AgentRows(rows=np.asarray(indices)[positions]),
         )
@@ -546,7 +581,8 @@ def _entry_overrides(
                 values[name] = np.empty(len(indices), dtype=item.values.dtype)
                 kinds[name] = item.kind
             values[name][positions] = item.values
-    return values, tuple(kinds.values())
+    supplied = tuple(name for name in names if name in kinds)
+    return values, values_in_order(mapping=kinds, names=supplied)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -561,16 +597,16 @@ class _SeededEntryDraw:
         self,
         *,
         key: PRNGKeyND,
-        arguments: Mapping[ReferenceName, FloatND | IntND],
+        arguments: frozendict[ReferenceName, FloatND | IntND],
         rows: UInt32[jax.Array | np.ndarray, "rows 2"],
-        values: Mapping[ShockName, FloatND | IntND | HostArray],
+        values: frozendict[ShockName, FloatND | IntND | HostArray],
         group_params: AdmittedGroupParams,
     ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
         # keyword-only-exempt: library-callback=jax.vmap
         def cell(
-            state: Mapping[ReferenceName, FloatND | IntND],
+            state: frozendict[ReferenceName, FloatND | IntND],
             row: UInt32[jax.Array | np.ndarray, "2"],  # noqa: UP037 - jaxtyping shape string
-            supplied: Mapping[ShockName, FloatND | IntND | HostArray],
+            supplied: frozendict[ShockName, FloatND | IntND | HostArray],
         ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
             keys = {
                 name: draw_row_keys(
@@ -622,8 +658,8 @@ def _seeded_entry_draw(
 
 def _gather_entry_values(
     *,
-    arguments: Mapping[ReferenceName, FloatND | IntND | HostArray],
-    values: Mapping[ShockName, FloatND | IntND | HostArray],
+    arguments: JaxDict[ReferenceName, FloatND | IntND | HostArray],
+    values: JaxDict[ShockName, FloatND | IntND | HostArray],
     indices: Int32[jax.Array | np.ndarray, "..."],  # noqa: UP037 - jaxtyping shape string
     periods: Int32[jax.Array | np.ndarray, "..."],  # noqa: UP037 - jaxtyping shape string
     age_values: FloatND | IntND,
@@ -652,18 +688,18 @@ class _MappedEntryFrames:
     def __call__(
         self,
         *,
-        arguments: Mapping[ReferenceName, FloatND | IntND],
-        source_physical: Mapping[ShockName, FloatND | IntND],
-        values: Mapping[ShockName, FloatND | IntND | HostArray],
+        arguments: frozendict[ReferenceName, FloatND | IntND],
+        source_physical: frozendict[ShockName, FloatND | IntND],
+        values: frozendict[ShockName, FloatND | IntND | HostArray],
         group_params: AdmittedGroupParams,
-        query_arguments: Mapping[str, Mapping[str, PytreeValue]],
+        query_arguments: frozendict[QueryKey, QueryArguments],
         key: PRNGKeyND | None,
         rows: UInt32[jax.Array | np.ndarray, "rows 2"],
     ) -> BoolND:
-        def cell(payload: Mapping[str, PytreeValue]) -> BoolND:
-            state = cast("Mapping[ReferenceName, FloatND | IntND]", payload["state"])
-            physical = cast("Mapping[ShockName, FloatND | IntND]", payload["physical"])
-            supplied = cast("Mapping[ShockName, FloatND | IntND]", payload["values"])
+        def cell(payload: dict[str, PytreeValue]) -> BoolND:
+            state = cast("JaxDict[ReferenceName, FloatND | IntND]", payload["state"])
+            physical = cast("JaxDict[ShockName, FloatND | IntND]", payload["physical"])
+            supplied = cast("JaxDict[ShockName, FloatND | IntND]", payload["values"])
             row = cast('UInt32[jax.Array | np.ndarray, "2"]', payload["row"])
             bindings = query_producing_bindings(queries=self.queries)
             frame = CurrentIIDDrawFrame(
@@ -743,12 +779,18 @@ def _mapped_entry_frames(
     root = queries.definitions[queries.root]
     selected = replace(
         queries,
-        definitions=MappingProxyType(
+        definitions=frozendict(
             {
                 **queries.definitions,
                 queries.root: replace(
                     root,
-                    observation_sources=MappingProxyType(
+                    observation_axes=tuple(
+                        axis for axis in root.observation_axes if axis[0] in groups
+                    ),
+                    observation_aliases=frozendict(
+                        {group: root.observation_aliases[group] for group in groups}
+                    ),
+                    observation_sources=frozendict(
                         {group: root.observation_sources[group] for group in groups}
                     ),
                 ),
@@ -772,7 +814,9 @@ def _mapped_entry_work(
     local_names: frozenset[ShockName],
     supplied_names: frozenset[ShockName],
     seeded: bool,
-) -> Mapping[int, tuple[ScalarPolicyQueries, tuple[ShockGroupName, ...], FlatParams]]:
+) -> frozendict[
+    int, tuple[ScalarPolicyQueries, tuple[ShockGroupName, ...], FlatParams]
+]:
     """Resolve observed producers while refusing seedless hidden policy selection."""
     work = {}
     for period in sorted({int(periods[index]) for index in indices}):
@@ -781,12 +825,11 @@ def _mapped_entry_work(
             continue
         queries = composition_plan.full
         bindings = query_producing_bindings(queries=queries)
+        root = queries.definitions[queries.root]
         groups = tuple(
             group
-            for group, producer in queries.definitions[
-                queries.root
-            ].observation_sources.items()
-            if producer != queries.root
+            for group in root.observation_groups
+            if root.observation_sources[group] != queries.root
             and bindings[group].group.shocks.keys() & supplied_names
             and not bindings[group].group.shocks.keys() & local_names
         )
@@ -815,4 +858,4 @@ def _mapped_entry_work(
                     f"{period} cannot select the first hidden producer of "
                     f"{sorted(unresolved)} without a policy decision."
                 )
-    return MappingProxyType(work)
+    return frozendict(work)

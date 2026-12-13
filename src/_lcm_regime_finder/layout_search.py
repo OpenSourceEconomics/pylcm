@@ -8,12 +8,20 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from itertools import product
 from math import prod
+from typing import TypedDict
 
-from .facts import Facts, FactsBackendName, Record, fibre_live, linked_points, live_relations, status_axes
-from .records import canonical
+from .facts import FibreMemo, Facts, FactsBackendName, Record, count_limit, fibre_live, linked_points, live_relations, status_axes
+from .records import JSONValue, unique_in_order, canonical
 
 
-def regime_kinds(declarations: Record) -> dict[str, Record]:
+class RegimeKind(TypedDict):
+    terminal: bool
+    key: str
+    taste_shocks: JSONValue
+    discrete_choice: bool
+
+
+def regime_kinds(declarations: Record) -> dict[str, RegimeKind]:
     """Return each original regime's pooling attributes.
 
     A regime is terminal if none of its cells has a successor. Its kind is its
@@ -31,7 +39,7 @@ def regime_kinds(declarations: Record) -> dict[str, Record]:
     of every action they share are equal.
     """
     domains = declarations["domains"]
-    kinds: dict[str, Record] = {}
+    kinds: dict[str, RegimeKind] = {}
     grids: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for cell in declarations["cells"]:
         operators = cell.get("operators", {})
@@ -62,7 +70,7 @@ def regime_kinds(declarations: Record) -> dict[str, Record]:
     return kinds
 
 
-def dense_regimes(kinds: Mapping[str, Record]) -> list[tuple[str, ...]]:
+def dense_regimes(kinds: dict[str, RegimeKind]) -> list[tuple[str, ...]]:
     """Pool the nonterminal regimes of each kind by Def. "Dense model" (:126-146).
 
     (i) Regimes with equal laws pool. Only the degenerate law (no taste shocks)
@@ -99,6 +107,19 @@ def member_count(cell: Record) -> int:
 type Point = tuple[tuple[str, int], ...]
 type FibreKey = tuple[str, Point]
 type StatusValue = int | float | str | bool
+type Lane = tuple[str, Point]
+type Groups = tuple[tuple[int, int, tuple[int, ...]], ...]
+type ExactRank = tuple[int, int, Groups]
+type BudgetRank = tuple[int, int, int, Groups]
+
+
+class _BlockPrice(TypedDict):
+    periods: list[int]
+    states: dict[str, list[StatusValue] | int]
+    actions: dict[str, int]
+    excluded_actions: dict[str, list[StatusValue]]
+    evaluations: int
+    storage: int
 
 
 @dataclass(frozen=True)
@@ -107,14 +128,14 @@ class Choice:
 
     evaluations: int
     storage: int
-    groups: tuple[tuple[int, int, tuple[int, ...]], ...] = ()
+    groups: Groups = ()
 
     @property
     def blocks(self) -> int:
         return sum(len(cuts) - 1 for _, _, cuts in self.groups)
 
     @property
-    def key(self) -> tuple:
+    def key(self) -> Groups:
         return tuple(sorted(self.groups))
 
 
@@ -123,7 +144,9 @@ def _plus(left: Choice, right: Choice) -> Choice:
                   left.groups + right.groups)
 
 
-def _lexmin(items: Iterable[Choice | None], key: Callable[[Choice], tuple]) -> Choice | None:
+def _lexmin[Rank: (ExactRank, BudgetRank)](
+    items: Iterable[Choice | None], key: Callable[[Choice], Rank]
+) -> Choice | None:
     best = None
     for item in items:
         if item is not None and (best is None or key(item) < key(best)):
@@ -154,16 +177,22 @@ class LayoutProblem:
     (Remark "Restricted and heuristic searches", :2005-2021).
     """
 
-    def __init__(self, declarations: Record, facts: Facts, limits: Mapping, guard: Callable[[], None]) -> None:
+    def __init__(self, declarations: Record, facts: Facts, limits: Mapping[str, int | float], guard: Callable[[], None]) -> None:
         self.facts, self.guard = facts, guard
-        self.cells = {c["id"]: c for c in facts.cells.values()}
+        self.cell_order = tuple(cell["id"] for cell in declarations["cells"])
+        self.cells = {cid: facts.cells[cid] for cid in self.cell_order}
+        # Break equal regime-period ties by the declared cell sequence.
+        self.cells_by_regime_period = tuple(sorted(
+            (self.cells[cid] for cid in self.cell_order),
+            key=lambda cell: (cell["regime"], cell["period"]),
+        ))
         self.domains = facts.domains
         self.kinds = regime_kinds(declarations)
         self.dense = dense_regimes(self.kinds)
         self.axes = {cid: dict(status_axes(facts, cell)) for cid, cell in self.cells.items()}
         self._check_marked_links()
         self.kept = self._kept_fibres()
-        self.memo: dict = {}
+        self.memo: FibreMemo = {}
         member_test = self._inert_statuses()
         # (I1) takes the parts of a fibre over the dense regime's grid (:1743-1747).
         # The test above takes them over each member's own grid, so a status
@@ -171,14 +200,17 @@ class LayoutProblem:
         # a layout of the contracted lanes is a layout of the full family, so its
         # count is an upper bound there. limits["contract_unproved"] = False keeps
         # such statuses as lanes instead, at the cost of a larger search.
-        self.reasons = {name: reason for name in sorted(member_test)
+        status_order = unique_in_order(
+            name for cid in self.cell_order for name, _ in status_axes(facts, self.cells[cid])
+        )
+        self.reasons = {name: reason for name in status_order if name in member_test
                         if (reason := self._grid_differs(name)) is not None}
         self.inert = member_test - set(self.reasons)
         if not limits.get("contract_unproved", True):
             self.reasons = {}
         limit = limits.get("lanes_per_regime", 12)
         self.contracted = set(self.inert) | set(self.reasons)
-        self.restricted: list[str] = list(self.reasons)
+        self.restricted: list[str] = [name for name in status_order if name in self.reasons]
         while True:
             self.lanes = self._lanes(frozenset(self.contracted))
             crowded = [i for i, lanes in enumerate(self.lanes) if len(lanes) > limit]
@@ -192,7 +224,6 @@ class LayoutProblem:
         self.notes: set[str] = set()
         self.fill = self._fill_values()
         self._lane_fibres = [self._fibres_by_lane(i) for i in range(len(self.dense))]
-        self._prices: dict = {}
 
     def _check_marked_links(self) -> None:
         """Refuse a within-date link inside one dense regime: (A1) would bind (:540)."""
@@ -210,13 +241,13 @@ class LayoutProblem:
                     raise NotImplementedError(msg)
 
     def points(self, cid: str, ordinary: frozenset[str] = frozenset()) -> list[dict[str, int]]:
-        axes = [(n, c) for n, c in self.axes[cid].items() if n not in ordinary]
+        axes = [(n, c) for n, c in status_axes(self.facts, self.cells[cid]) if n not in ordinary]
         return [dict(zip([n for n, _ in axes], combo, strict=True)) for combo in product(*(c for _, c in axes))]
 
     def _kept_fibres(self) -> set[FibreKey]:
         """Fibres reachable from every point of the initial cells along links."""
-        frontier = [(cid, tuple(sorted(p.items()))) for cid, cell in self.cells.items()
-                    if cell.get("admissible_start") for p in self.points(cid)]
+        frontier = [(cid, tuple(sorted(p.items()))) for cid in self.cell_order
+                    if self.cells[cid].get("admissible_start") for p in self.points(cid)]
         kept = set(frontier)
         while frontier:
             self.guard()
@@ -286,9 +317,9 @@ class LayoutProblem:
             candidate -= implicated
         return frozenset()
 
-    def _lanes(self, contracted: frozenset[str]) -> list[list[tuple[str, Point]]]:
+    def _lanes(self, contracted: frozenset[str]) -> list[list[Lane]]:
         home = {r: i for i, members in enumerate(self.dense) for r in members}
-        lanes: list[set] = [set() for _ in self.dense]
+        lanes: list[set[Lane]] = [set() for _ in self.dense]
         for cid, point in self.kept:
             regime = self.cells[cid]["regime"]
             lanes[home[regime]].add((regime, tuple((n, c) for n, c in point if n not in contracted)))
@@ -308,8 +339,9 @@ class LayoutProblem:
         """A member without a status holds it at the first label of its grid (fill rule)."""
         fill: dict[tuple[int, str], StatusValue] = {}
         for index, members in enumerate(self.dense):
-            for cell in sorted((c for c in self.cells.values() if c["regime"] in members),
-                               key=lambda c: (c["regime"], c["period"])):
+            for cell in self.cells_by_regime_period:
+                if cell["regime"] not in members:
+                    continue
                 for name, did in cell["states"].items():
                     if self.domains[did].get("kind") == "categorical" and self.domains[did].get("values"):
                         first = self.domains[did]["values"][0]
@@ -331,7 +363,7 @@ class LayoutProblem:
                 return domain["values"][0]
         return self.fill[(index, name)]
 
-    def price(self, index: int, fibres: list[FibreKey]) -> Record:
+    def price(self, index: int, fibres: list[FibreKey]) -> _BlockPrice:
         """Price one block (Defs. "Blocks" :516-566 and "Counts" :843-859).
 
         The block keeps the union of its fibres' coordinates. A status is
@@ -346,7 +378,7 @@ class LayoutProblem:
         keeps = set().union(*(self.live(f) for f in fibres))
         actions = set().union(*(self.kept_actions(cid) for cid, _ in fibres))
         statuses = {n for cid, _ in fibres for n in self.axes[cid]}
-        grids: dict[str, list | int] = {}
+        grids: dict[str, list[StatusValue] | int] = {}
         if len(self.dense[index]) > 1:
             grids["regime"] = sorted({c["regime"] for c in cells})
         for name in sorted(keeps):
@@ -357,14 +389,14 @@ class LayoutProblem:
         action_grids = {name: max(self._size(c["actions"][name]) for c in cells if name in c["actions"])
                         for name in sorted(actions)}
         # Members of one dense regime share their member axis (`regime_kinds`).
-        rows = prod([len(g) if isinstance(g, list) else g for g in grids.values()]) * member_count(cells[0])
+        rows = prod(len(g) if isinstance(g, list) else g for g in grids.values()) * member_count(cells[0])
         storage = len(periods) * rows
         # Infeasible values (Supplement :289-294) under the fill rule: at a member
         # without action j every value but the first is infeasible. A block in
         # whose hull no member has j excludes them, so j is not among its actions.
         present = {c["regime"] for c in cells}
-        excluded = {}
-        for c in sorted(self.cells.values(), key=lambda c: (c["regime"], c["period"])):
+        excluded: dict[str, list[StatusValue]] = {}
+        for c in self.cells_by_regime_period:
             if c["regime"] in self.dense[index]:
                 for name, did in c["actions"].items():
                     values = self.domains[did].get("values")
@@ -447,7 +479,7 @@ class LayoutProblem:
         """
         total = 0
         for members in self.dense:
-            cells = [c for c in self.cells.values() if c["regime"] in members]
+            cells = [self.cells[cid] for cid in self.cell_order if self.cells[cid]["regime"] in members]
             rows = (len(members) if len(members) > 1 else 1) * member_count(cells[0])
             for kind in ("states", "actions"):
                 for name in sorted({n for c in cells for n in c[kind]}):
@@ -586,7 +618,7 @@ DEVIATIONS = (
 def search_layouts(
     declarations: Record,
     facts: Facts,
-    limits: Mapping,
+    limits: Mapping[str, int | float],
     guard: Callable[[], None],
     price: Iterable[Record] = (),
 ) -> Record:
@@ -600,7 +632,7 @@ def search_layouts(
     priced = [problem.price(*problem.select(spec)) for spec in price]
     searches = [_RegimeSearch(problem, i) for i in range(len(problem.dense))]
     first = len(searches)
-    largest = limits.get("max_blocks", first + 12)
+    largest = count_limit(limits, "max_blocks", first + 12)
     table: dict[int, Choice] = {0: Choice(0, 0)}
     for search in searches:
         full = (1 << search.size) - 1
@@ -665,7 +697,7 @@ def analyze_layouts(
     model: object,
     *,
     facts_backend: FactsBackendName = "dense",
-    limits: Mapping | None = None,
+    limits: Mapping[str, int | float] | None = None,
     price: Iterable[Record] = (),
 ) -> Record:
     """Read a model, compile its facts and return its layout curve with timings."""

@@ -10,7 +10,6 @@ import logging
 import math
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, NotRequired, Unpack
 from unittest.mock import Mock
 
@@ -962,11 +961,11 @@ def test_solve_fixed_inventory_charges_derived_categorical_codes(
     model = _budgeted_model_with_derived_law(phased=phased)
     codes = _derived_code_footprint(model=model, phased=phased)
     trees: list[FootprintTree] = []
-    original: Callable[..., MappingProxyType[int, int]] = (
+    original: Callable[..., frozendict[int, int]] = (
         backward_induction_module.concrete_device_bytes
     )
 
-    def record(*, tree: FootprintTree) -> MappingProxyType[int, int]:
+    def record(*, tree: FootprintTree) -> frozendict[int, int]:
         trees.append(tree)
         return original(tree=tree)
 
@@ -992,7 +991,7 @@ class _PreflightKwargs(TypedDict, closed=True):
     producers: NotRequired[ProfiledSimulationOperations | None]
     initial_conditions: InitialConditions
     flat_params: FlatParams
-    regimes: MappingProxyType[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     regime_names_to_ids: RegimeNamesToIds
     ages: TimeAxis
 
@@ -1644,7 +1643,7 @@ def test_validate_transitions_reports_an_unvalidated_law(
             function_params=function_params,
             inputs=inputs,
         )
-        return transition, MappingProxyType(
+        return transition, frozendict(
             {
                 name: value
                 for name, value in regime_params.items()

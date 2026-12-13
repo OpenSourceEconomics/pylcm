@@ -22,7 +22,7 @@ so code generation can later evaluate a piece of a body on its own.
 
 import inspect
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
@@ -36,6 +36,7 @@ from numpy.typing import DTypeLike
 from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.params import ParamAddress, ParamValue
 from _lcm.typing import ArgumentTree, ReferenceName
+from _lcm.utils.containers import unique_in_order
 from lcm.typing import ValueND
 
 # Cases of a two-way `select_n`.
@@ -134,7 +135,9 @@ WHITELIST = frozenset(
 )
 INCREASING = frozenset({"exp", "log", "sqrt", "log1p", "logistic"})
 COMPARISONS = frozenset({"eq", "ne", "lt", "le", "gt", "ge"})
-FLIP = {"eq": "ne", "ne": "eq", "lt": "ge", "ge": "lt", "le": "gt", "gt": "le"}
+FLIP = frozendict(
+    {"eq": "ne", "ne": "eq", "lt": "ge", "ge": "lt", "le": "gt", "gt": "le"}
+)
 SHAPE_ONLY = frozenset(
     {
         "convert_element_type",
@@ -207,14 +210,14 @@ class Abstract:
     """The jaxpr variable holding the value."""
 
 
-@dataclass
+@dataclass(frozen=True)
 class Facts:
     """What the compiler knows about one function's body."""
 
     name: str
     """The function's name in the regime's DAG."""
 
-    signature: list[ReferenceName]
+    signature: tuple[ReferenceName, ...]
     """The function's arguments."""
 
     closed: ClosedJaxpr
@@ -226,7 +229,7 @@ class Facts:
     terms: tuple[Term, ...] | None
     """The output's additive decomposition."""
 
-    mono: Monotonicity | None
+    mono: frozendict[ReferenceName, int | None] | None
     """The output's monotonicity in each input."""
 
     pred: Predicate | None
@@ -241,7 +244,7 @@ class Facts:
     origin: ReferenceName | None
     """The input the output is exactly, if any."""
 
-    unsupported: set[str]
+    unsupported: frozenset[str]
     """Primitives without a transfer rule; the facts keep only dependence there."""
 
     opaque: bool = False
@@ -292,7 +295,7 @@ def analyze(
     name: str,
     fn: Callable[..., ArgumentTree],
     inputs: set[ReferenceName],
-    dtypes: Mapping[ReferenceName, InputSpec],
+    dtypes: frozendict[ReferenceName, InputSpec],
     opaque: bool = False,
 ) -> Facts:
     """Trace `fn` with scalar inputs and derive its facts.
@@ -309,7 +312,7 @@ def analyze(
     Returns:
         The facts of the body.
     """
-    signature = list(inspect.signature(fn).parameters)
+    signature = tuple(inspect.signature(fn).parameters)
     closed, param_keys = trace(fn=fn, signature=signature, dtypes=dtypes)
     in_abstract: list[Abstract] = []
     invars: dict[ReferenceName, Var] = {}
@@ -366,7 +369,7 @@ def analyze(
             select=None,
             lookup=None,
             origin=None,
-            unsupported=set(),
+            unsupported=frozenset(),
             opaque=True,
             param_keys=param_keys,
         )
@@ -380,7 +383,7 @@ def analyze(
     mono = (
         None
         if out.mono is None
-        else {k: v for k, v in out.mono.items() if k in out.deps}
+        else frozendict({k: v for k, v in out.mono.items() if k in out.deps})
     )
     return Facts(
         name=name,
@@ -393,7 +396,7 @@ def analyze(
         select=out.select,
         lookup=out.lookup,
         origin=out.origin,
-        unsupported=unsupported,
+        unsupported=frozenset(unsupported),
         param_keys=param_keys,
     )
 
@@ -402,7 +405,7 @@ def trace(
     *,
     fn: Callable[..., ArgumentTree],
     signature: Sequence[ReferenceName],
-    dtypes: Mapping[ReferenceName, InputSpec],
+    dtypes: frozendict[ReferenceName, InputSpec],
 ) -> tuple[ClosedJaxpr, tuple[ParamKey, ...]]:
     """Trace `fn` with scalar inputs; runtime parameters become trailing jaxpr inputs.
 
@@ -425,7 +428,7 @@ def trace(
     with params.recording() as seen:
         jax.make_jaxpr(call)(*avals)
     keys, specs = [], []
-    for k in dict.fromkeys(seen):
+    for k in unique_in_order(seen):
         value = params.get(regime=k[0], key=k[1])
         leaves = jax.tree.leaves(value)
         if leaves and all(_array_like(leaf) for leaf in leaves):
@@ -446,8 +449,8 @@ def trace(
     ) -> ArgumentTree:
         with params.overriding(
             cast(
-                "Mapping[ParamAddress, ParamValue]",
-                dict(zip(keys, param_values, strict=True)),
+                "frozendict[ParamAddress, ParamValue]",
+                frozendict(zip(keys, param_values, strict=True)),
             )
         ):
             return call(*values)

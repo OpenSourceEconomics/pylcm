@@ -1,8 +1,7 @@
 """Own admitted Cartesian action products through preflight and serial diagnostics."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from types import MappingProxyType
 
 import jax
 
@@ -17,13 +16,13 @@ class PreflightActionGrids:
 
     memory: SimulationMemory | None
     """Current preflight accounting and pure-operation compiler owner."""
-    build: Callable[..., Mapping[ActionName, FloatND | IntND]]
+    build: Callable[..., dict[ActionName, FloatND | IntND]]
     """Module-level numerical producer using the declared Cartesian order."""
     bindings: dict[
         tuple[tuple[ActionName, ...], tuple[tuple[int, jax.sharding.Sharding], ...]],
         tuple[
-            MappingProxyType[ActionName, FloatND | IntND],
-            Mapping[ActionName, FloatND | IntND],
+            frozendict[ActionName, FloatND | IntND],
+            dict[ActionName, FloatND | IntND],
         ],
     ] = field(default_factory=dict)
     """Exact identity/layout keys with input owners and admitted output owners."""
@@ -32,9 +31,9 @@ class PreflightActionGrids:
         self,
         *,
         action_names: tuple[ActionName, ...],
-        grids: MappingProxyType[ActionName, FloatND | IntND],
+        grids: frozendict[ActionName, FloatND | IntND],
         retained_arrays: ArrayTree,
-    ) -> Mapping[ActionName, FloatND | IntND]:
+    ) -> dict[ActionName, FloatND | IntND]:
         """Admit each distinct Cartesian product once within the validation call."""
         if self.memory is None:
             return self.build(action_names=action_names, grids=grids)
@@ -48,8 +47,8 @@ class PreflightActionGrids:
         if key not in self.bindings:
             flat = self.memory.run(
                 function=self.build,
-                arguments={"grids": grids},
-                static_arguments={"action_names": action_names},
+                arguments=frozendict({"grids": grids}),
+                static_arguments=frozendict({"action_names": action_names}),
             )
             self.bindings[key] = (grids, flat)
             self.memory.publish(tree=(grids, flat))

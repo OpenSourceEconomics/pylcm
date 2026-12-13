@@ -1,4 +1,3 @@
-from types import MappingProxyType
 from typing import NotRequired, Unpack
 
 import jax.numpy as jnp
@@ -17,7 +16,7 @@ from lcm_examples.mortality import get_model, get_params
 
 
 class _ValidationKwargs(TypedDict, closed=True):
-    regimes: MappingProxyType[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     regime_params: FlatRegimeParams
     active_regimes_next_period: tuple[RegimeName, ...]
     regime_name: RegimeName

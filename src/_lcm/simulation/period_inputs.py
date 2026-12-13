@@ -1,7 +1,5 @@
 """The concrete value-reading adapters executed by one forward regime unit."""
 
-from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -19,8 +17,9 @@ from _lcm.regime_building.gated_edges import edge_may_fold_at_period
 from _lcm.simulation.replay_inputs import PreparedReplayReader, replay_payload_reads
 from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.solution.continuation_reads import rekeyed_value_reads
-from _lcm.solution.host_values import DeclaredValues
+from _lcm.solution.host_values import DeclaredValues, StoredValues
 from _lcm.typing import QAndFArg, QAndFKwargs, SimulationPolicy
+from _lcm.utils.containers import unique_in_order
 from lcm.solver_api import SIMULATION_POLICY, ReplayReader
 from lcm.typing import FloatND, ReferenceName, RegimeName
 
@@ -115,7 +114,7 @@ def unit_value_reads(
 
 def period_read_targets(
     *,
-    active: Mapping[RegimeName, Regime],
+    active: tuple[tuple[RegimeName, Regime], ...],
     period: int,
     values: DeclaredValues,
 ) -> frozenset[tuple[int, RegimeName]]:
@@ -127,7 +126,7 @@ def period_read_targets(
     """
     return frozenset(
         (read.target.period, read.target.regime)
-        for name, regime in active.items()
+        for name, regime in active
         for read in unit_value_reads(
             regime=regime,
             name=name,
@@ -154,7 +153,12 @@ def gate_reads(
     """
     landing_values = values.get(period + 1, {})
     reads: list[ValueRead] = []
-    for target, edge in regime.gated_edges.items():
+    if not regime.gated_edges:
+        return ()
+    for target in regime.simulation.reachability.regime_names_by_id:
+        if target not in regime.gated_edges:
+            continue
+        edge = regime.gated_edges[target]
         if not edge_may_fold_at_period(
             edge=edge,
             source_name=name,
@@ -180,7 +184,7 @@ def gate_reads(
                         path=(target, reference),
                     ),
                 )
-                for reference in dict.fromkeys((target, *edge.reference_regimes))
+                for reference in unique_in_order((target, *edge.reference_regimes))
             )
     return tuple(reads)
 
@@ -190,8 +194,8 @@ def acquire_gate_inputs(
     reads: tuple[ValueRead, ...],
     owner: PeriodSimulationReads,
     name: str,
-    values: Mapping[int, Mapping[str, jax.Array]],
-) -> Mapping[str, Mapping[str, jax.Array]]:
+    values: StoredValues,
+) -> frozendict[str, frozendict[str, jax.Array]]:
     """Acquire raw leaves into the exact argument paths the adapters consume.
 
     Every occurrence reads the original stored artifact. The owner shares its
@@ -206,8 +210,8 @@ def acquire_gate_inputs(
         edge_target = cast("str", read.source.path[0])
         reference = cast("str", read.source.path[1])
         placed_values.setdefault(edge_target, {})[reference] = array
-    return MappingProxyType(
-        {target: MappingProxyType(row) for target, row in placed_values.items()}
+    return frozendict(
+        {target: frozendict(row) for target, row in placed_values.items()}
     )
 
 
@@ -216,10 +220,10 @@ def acquire_decision_inputs(
     reads: tuple[ValueRead, ...],
     owner: PeriodSimulationReads,
     name: str,
-    next_values: Mapping[str, jax.Array],
+    next_values: frozendict[str, jax.Array],
     referenced: QAndFKwargs,
-    stored_values: Mapping[int, Mapping[str, jax.Array]],
-) -> tuple[MappingProxyType[RegimeName, FloatND], dict[ReferenceName, QAndFArg]]:
+    stored_values: StoredValues,
+) -> tuple[frozendict[RegimeName, FloatND], frozendict[ReferenceName, QAndFArg]]:
     """Acquire the selected decision's V/Wbar leaves at their exact channels."""
     channels: dict[ReferenceName, QAndFArg] = {
         "next_regime_to_V_arr": dict(next_values),
@@ -236,12 +240,12 @@ def acquire_decision_inputs(
             else stored_values[target.period][target.regime]
         )
         array = owner.read(unit=name, read=read, value=stored)
-        entries = dict(cast("Mapping[str, jax.Array]", channels[channel]))
+        entries = dict(cast("frozendict[str, jax.Array]", channels[channel]))
         entries[cast("str", read.source.path[0])] = array
-        channels[channel] = MappingProxyType(entries)
+        channels[channel] = frozendict(entries)
     return (
-        MappingProxyType(
-            cast("Mapping[str, jax.Array]", channels.pop("next_regime_to_V_arr"))
+        frozendict(
+            cast("frozendict[str, jax.Array]", channels.pop("next_regime_to_V_arr"))
         ),
-        channels,
+        frozendict(channels),
     )

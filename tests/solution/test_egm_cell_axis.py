@@ -294,8 +294,8 @@ def _action_model(width: int | None = None) -> Model:
     ages = _ages()
     working = ConsumptionSavingsRegime(
         actions={
-            "consumption": CONSUMPTION_GRID,
             "works": DiscreteGrid(category_class=Work),
+            "consumption": CONSUMPTION_GRID,
         },
         states={
             "wealth": LinSpacedGrid(start=1.0, stop=100.0, n_points=N_WEALTH),
@@ -422,7 +422,7 @@ def test_a_fixed_cell_width_is_the_width_the_plan_selects(*, width: int) -> None
     """A width `axis_widths` fixes is the tile width the plan hands the core."""
     axis = _cell_axis(model=_model())
     (candidate,) = workspace_width_candidates(
-        axes=(axis,), fixed_widths={CELL_AXIS: width}
+        axes=(axis,), fixed_widths=frozendict({CELL_AXIS: width})
     )
 
     assert candidate[CELL_AXIS] == width

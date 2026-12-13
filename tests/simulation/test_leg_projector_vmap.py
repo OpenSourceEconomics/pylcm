@@ -16,7 +16,6 @@ those two evaluations apart, so only a non-elementwise one pins the contract.
 """
 
 from dataclasses import replace
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -39,6 +38,7 @@ from _lcm.simulation.gated_routing import (
     substitute_gated_edge_continuations,
 )
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.typing import PeriodToRegimeToVArr, QualifiedName, RegimeNamesToIds
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.functools import get_union_of_args
@@ -207,42 +207,50 @@ def _laws() -> RegimeLaws:
     )
 
 
-def _flat_params() -> MappingProxyType[
-    RegimeName, MappingProxyType[QualifiedName, FloatND]
-]:
-    return MappingProxyType(
+def _flat_params() -> frozendict[RegimeName, frozendict[QualifiedName, FloatND]]:
+    return frozendict(
         {
-            "src": MappingProxyType(
+            "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": MappingProxyType({}),
-            "fallback": MappingProxyType({}),
+            "target": frozendict(),
+            "fallback": frozendict(),
         }
     )
 
 
 def _solve_fixture() -> tuple[
-    MappingProxyType[RegimeName, EngineRegime],
+    frozendict[RegimeName, EngineRegime],
     RegimeNamesToIds,
-    MappingProxyType[RegimeName, MappingProxyType[QualifiedName, FloatND]],
+    frozendict[RegimeName, frozendict[QualifiedName, FloatND]],
     PeriodToRegimeToVArr,
 ]:
     """Process and solve the three regimes, kernel-level."""
     regimes_dict = _make_regimes()
     laws = _laws()
-    regime_names_to_ids = MappingProxyType(
-        {name: jnp.int32(index) for index, name in enumerate(regimes_dict)}
+    regime_names_to_ids = frozendict(
+        {
+            name: jnp.int32(index)
+            for index, name in enumerate(("src", "target", "fallback"))
+        }
     )
     finalized = finalize_regimes(
-        user_regimes=regimes_dict,
-        derived_categoricals={},
+        user_regimes=frozendict(regimes_dict),
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
         laws=laws,
     )
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized, laws=laws, ages=_AGES
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
+            user_regimes=finalized,
+            laws=laws,
+            ages=_AGES,
         ),
         user_regimes=finalized,
         ages=_AGES,
@@ -258,17 +266,16 @@ def _solve_fixture() -> tuple[
         logger=get_logger(log_level="off"),
         enable_jit=False,
     ).value_functions
+    assert values_not_on_disk(solution)
     return regimes, regime_names_to_ids, flat_params, solution
 
 
 def _fold_output(
     *,
-    regimes: MappingProxyType[RegimeName, EngineRegime],
-    flat_params: MappingProxyType[RegimeName, MappingProxyType[QualifiedName, FloatND]],
+    regimes: frozendict[RegimeName, EngineRegime],
+    flat_params: frozendict[RegimeName, frozendict[QualifiedName, FloatND]],
     solution: PeriodToRegimeToVArr,
-) -> tuple[
-    FloatND, MappingProxyType[RegimeName, MappingProxyType[RegimeName, FloatND]]
-]:
+) -> tuple[FloatND, frozendict[RegimeName, frozendict[RegimeName, FloatND]]]:
     """The edge's `Wbar` at the target's own nodes, and the value mappings.
 
     The substituted leaf holds the edge's operand channels, which the source
@@ -284,8 +291,8 @@ def _fold_output(
         regime_name="src",
         regimes=regimes,
         period=0,
-        next_regime_to_V_arr=solution[1],
-        base_state_action_spaces=base_state_action_spaces,
+        next_regime_to_V_arr=frozendict(solution[1]),
+        base_state_action_spaces=frozendict(base_state_action_spaces),
         period_to_regime_to_V_arr=solution,
         flat_params=flat_params,
     )
@@ -298,7 +305,7 @@ def _fold_output(
     }
     engine_values = {
         **supplied,
-        EDGE_REF_V_ARG: MappingProxyType(dict(solution[1])),
+        EDGE_REF_V_ARG: frozendict(solution[1]),
         EDGE_REF_PARAMS_ARG: flat_params,
     }
     edge_fold = edge.fold_at(period=1).combine
@@ -377,14 +384,12 @@ def test_router_writes_each_agent_its_own_projected_fallback_state() -> None:
     wbar, mappings = _fold_output(
         regimes=regimes, flat_params=flat_params, solution=solution
     )
-    next_states = MappingProxyType(
+    next_states = frozendict(
         {
-            "target": MappingProxyType(
+            "target": frozendict(
                 {"health": jnp.array([Health.frail, Health.robust], dtype=jnp.int32)}
             ),
-            "fallback": MappingProxyType(
-                {"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}
-            ),
+            "fallback": frozendict({"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}),
         }
     )
     states, _routed_ids, _routed_roles, _closed_masks = route_gated_edges(
@@ -421,14 +426,12 @@ def test_router_sends_every_dissolving_household_to_the_fallback_regime() -> Non
     _wbar, mappings = _fold_output(
         regimes=regimes, flat_params=flat_params, solution=solution
     )
-    next_states = MappingProxyType(
+    next_states = frozendict(
         {
-            "target": MappingProxyType(
+            "target": frozendict(
                 {"health": jnp.array([Health.frail, Health.robust], dtype=jnp.int32)}
             ),
-            "fallback": MappingProxyType(
-                {"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}
-            ),
+            "fallback": frozendict({"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}),
         }
     )
     _states, routed_ids, _routed_roles, _closed_masks = route_gated_edges(

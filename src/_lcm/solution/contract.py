@@ -31,12 +31,23 @@ field annotations to resolve to real objects when an instance is constructed.
 
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, fields
-from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Literal,
+    Protocol,
+    TypeGuard,
+    cast,
+    runtime_checkable,
+)
 
-from _lcm.certainty_equivalent import CertaintyEquivalent
+import jax
+from beartype.door import is_bearable
+from beartype.vale import Is
+
+from _lcm.certainty_equivalent import CertaintyEquivalent, MemberCertaintyEquivalents
 from _lcm.constraints.processed import ProcessedConstraintsMapping
 from _lcm.constraints.routes import (
     ConstraintPlan,
@@ -74,18 +85,18 @@ from _lcm.typing import (
     EconFunctionsMapping,
     FlatParams,
     FunctionName,
-    PeriodToRegimeToSimulationPolicy,
-    PeriodToRegimeToVArr,
     PytreeValue,
     QAndFFunction,
     QualifiedName,
     RegimeName,
     RegimeTransitionFunction,
+    SimulationPolicy,
     StateName,
     StateOrActionName,
     TransitionFunctionsMapping,
 )
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
+from lcm._solver_api.entries import _LazyEntry
 from lcm.solver_api import (
     EGM_CONTINUATION,
     SIMULATION_POLICY,
@@ -102,6 +113,17 @@ from lcm.solver_api import (
     SolverIdentity,
 )
 from lcm.typing import Float1D, FloatND, UserFunction
+lazy from _lcm.regime_building.age_normalization import resolve_periodized_nodes
+
+# What a solve returns by period and regime: the value array or published
+# simulation policy itself, or under disk value storage a lazy entry
+# (`DiskValueEntry`, `DiskPolicyEntry`) that reads it back from the solve's
+# archive. Under host value storage the arrays are in pinned host memory. The
+# persistence module imports this one, so the entries go by their base class.
+type SolvedValues = frozendict[int, frozendict[RegimeName, FloatND | _LazyEntry]]
+type SolvedPolicies = frozendict[
+    int, frozendict[RegimeName, SimulationPolicy | _LazyEntry]
+]
 
 # The continuation channel is defined once in `_lcm.continuation`. Backward
 # induction treats `ContinuationPayload` opaquely; EGM solvers additionally
@@ -129,10 +151,10 @@ if TYPE_CHECKING:
     from _lcm.regime_building.V import VInterpolationInfo
     from _lcm.regime_law import RegimeLaw
 
-    type RegimeLawsMapping = Mapping[RegimeName, RegimeLaw]
+    type RegimeLawsMapping = frozendict[RegimeName, RegimeLaw]
 
-    type UserRegimesMapping = Mapping[RegimeName, FinalizedUserRegime]
-    type RegimeToVInterpolationInfo = MappingProxyType[RegimeName, VInterpolationInfo]
+    type UserRegimesMapping = frozendict[RegimeName, FinalizedUserRegime]
+    type RegimeToVInterpolationInfo = frozendict[RegimeName, VInterpolationInfo]
 else:
     # The innovation plan imports the solver facade through its law registry.
     type CurrentIIDPlan = object
@@ -140,9 +162,9 @@ else:
     # Resolving the element types closes a cycle via the `lcm.solvers` façade,
     # which re-exports `Solver` from this module. ty reads the precise types
     # above; the beartype claw checks only the outer container at runtime.
-    UserRegimesMapping = Mapping
-    RegimeLawsMapping = Mapping
-    RegimeToVInterpolationInfo = MappingProxyType
+    UserRegimesMapping = frozendict
+    RegimeLawsMapping = frozendict
+    RegimeToVInterpolationInfo = frozendict
 
 
 def one_member_utility_name(*, members: tuple[str, ...]) -> FunctionName:
@@ -168,7 +190,7 @@ class SolverModelContext:
     laws: RegimeLawsMapping
     """Every regime's law, bound from `Model(edges=...)`, by regime name."""
 
-    solve_functions: MappingProxyType[FunctionName, UserFunction]
+    solve_functions: frozendict[FunctionName, UserFunction]
     """Normalized solve-phase declarations for this regime.
 
     Model construction owns phase normalization. Solver validation receives the
@@ -237,8 +259,8 @@ class SolverBuildContext:
     regime_name: RegimeName
     """Name of the regime the kernels are built for."""
 
-    current_iid_plans: Mapping[int, CurrentIIDPlan | None] = field(
-        default=MappingProxyType({}), metadata={"fingerprint_omit_if_default": True}
+    current_iid_plans: frozendict[int, CurrentIIDPlan | None] = field(
+        default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
     )
     """Exact-age current innovation support, separate from real state axes."""
 
@@ -256,15 +278,16 @@ class SolverBuildContext:
     ages rather than take them through the `ParamCheck` call.
     """
 
+    regime_names_by_id: tuple[RegimeName, ...]
+    """All regime names in model id order, including inactive regimes."""
+
     user_regimes: UserRegimesMapping
     """Mapping of regime names to user-provided `Regime` instances."""
 
     laws: RegimeLawsMapping
     """Every regime's law, bound from `Model(edges=...)`, by regime name."""
 
-    continuation_specs: MappingProxyType[RegimeName, ContinuationSpec] = (
-        MappingProxyType({})
-    )
+    continuation_specs: frozendict[RegimeName, ContinuationSpec] = frozendict({})
     """Immutable mapping of regime name to the continuation that regime publishes.
 
     A solver that reads a target's carry declares the leaves it reads, and which
@@ -276,13 +299,13 @@ class SolverBuildContext:
     template yet; filled for the `declare_continuation_reads` call that follows
     once every regime is built.
     """
-    scalar_query_models: Mapping[RegimeName, ScalarEGMQueryModel] | None = None
+    scalar_query_models: frozendict[RegimeName, ScalarEGMQueryModel] | None = None
     """Trusted scalar query pools prepared once before numerical kernel factories."""
 
-    dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None
+    dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None
     """Trusted DC query pools, independent of the consuming solver family."""
 
-    nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = field(
+    nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = field(
         default=None, metadata={"fingerprint_omit_if_default": True}
     )
     """Independent canonical NB liquid/interval query pools for actual targets."""
@@ -294,7 +317,7 @@ class SolverBuildContext:
     dcegm_source_query_model: DCEGMQueryModel | None = None
     """Canonical derived inner producer view, leaving target-read authority intact."""
 
-    solve_functions: MappingProxyType[FunctionName, UserFunction]
+    solve_functions: frozendict[FunctionName, UserFunction]
     """Normalized, unprocessed solve-phase declarations for this regime."""
 
     phase_variation_paths: tuple[str, ...]
@@ -306,10 +329,10 @@ class SolverBuildContext:
     solution_reachability: PhaseReachability
     """Static solution graph used to derive solver layouts."""
 
-    Q_and_F_functions: MappingProxyType[int, QAndFFunction]
+    Q_and_F_functions: frozendict[int, QAndFFunction]
     """Immutable mapping of period to Q-and-F closures."""
 
-    grids: MappingProxyType[StateOrActionName, Grid]
+    grids: frozendict[StateOrActionName, Grid]
     """Immutable mapping of the regime's variable names to grid objects.
 
     Age-invariant: for an `AgeSpecializedGrid` state this holds the representative
@@ -329,7 +352,7 @@ class SolverBuildContext:
     request reduces each device's run of the action product separately.
     """
 
-    axis_widths: MappingProxyType[str, int] = MappingProxyType({})
+    axis_widths: frozendict[str, int] = frozendict({})
     """Immutable mapping of execution axis name to the width it is fixed at.
 
     A solver whose outer loop runs on the host rather than inside a compiled
@@ -364,9 +387,7 @@ class SolverBuildContext:
     planned transfer. Empty when every regime runs on the same devices.
     """
 
-    period_to_state_nodes: (
-        MappingProxyType[int, MappingProxyType[StateName, Float1D]] | None
-    ) = None
+    period_to_state_nodes: frozendict[int, frozendict[StateName, Float1D]] | None = None
     """Immutable mapping of period to that period's age-specialized state nodes.
 
     `None` when the regime has no age-specialized state, in which case `grids` is
@@ -415,9 +436,7 @@ class SolverBuildContext:
     regime_to_v_interpolation_info: RegimeToVInterpolationInfo
     """Immutable mapping of regime names to V-interpolation info."""
 
-    period_to_regime_v_interp: (
-        MappingProxyType[int, RegimeToVInterpolationInfo] | None
-    ) = None
+    period_to_regime_v_interp: frozendict[int, RegimeToVInterpolationInfo] | None = None
     """Immutable mapping of period to that period's V-interpolation info per regime.
 
     A period-`t` kernel reads its continuation on the *target's* period-`t+1` grid,
@@ -427,7 +446,7 @@ class SolverBuildContext:
     """
 
     period_to_regime_grid_signature: (
-        MappingProxyType[int, MappingProxyType[RegimeName, Hashable]] | None
+        frozendict[int, frozendict[RegimeName, Hashable]] | None
     ) = None
     """Immutable mapping of period to each regime's age-specialization signature.
 
@@ -440,7 +459,7 @@ class SolverBuildContext:
     when no regime declares an age marker.
     """
 
-    period_to_user_regimes: MappingProxyType[int, UserRegimesMapping] | None = None
+    period_to_user_regimes: frozendict[int, UserRegimesMapping] | None = None
     """Immutable mapping of period to every regime's declaration at that period.
 
     Each regime's `AgeSpecializedFunction`s and `AgeSpecializedGrid`s are resolved
@@ -450,13 +469,13 @@ class SolverBuildContext:
     declares an age marker.
     """
 
-    regimes_to_active_periods: MappingProxyType[RegimeName, tuple[int, ...]]
+    regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]]
     """Immutable mapping of regime names to their active period tuples."""
 
     flat_param_names: frozenset[QualifiedName]
     """Frozenset of flat parameter names for the regime."""
 
-    regime_to_flat_param_names: MappingProxyType[RegimeName, frozenset[str]]
+    regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]]
     """Immutable mapping of every regime name to its flat parameter names.
 
     A DC-EGM source carrying into a different target regime reads the target's
@@ -470,7 +489,7 @@ class SolverBuildContext:
     has_taste_shocks: bool
     """Whether the regime declares EV1 taste shocks on its discrete actions."""
 
-    certainty_equivalent: CertaintyEquivalent | Mapping[str, CertaintyEquivalent] | None
+    certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None
     """Nonlinear certainty equivalent declared by the regime, if any; a
     collective regime's may be keyed by member.
 
@@ -487,7 +506,7 @@ class SolverBuildContext:
     all-gather is inserted. Empty when no state qualifies.
     """
 
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...] = ()
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...] = ()
     """Per-co-map-state `in_axes` for the continuation-V mapping, aligned with
     `co_map_state_names`.
 
@@ -547,6 +566,7 @@ class SolverBuildContext:
         pytree structure are preserved.
         """
         return place_template_on_regime_devices(
+            state_order=self.state_action_space.state_names,
             template=template,
             grids=self.grids,
             sharded_state_names=self.sharded_state_names,
@@ -600,7 +620,7 @@ class BackwardInductionResult:
     addressed artifacts into a `SolutionResult`.
     """
 
-    value_functions: PeriodToRegimeToVArr
+    value_functions: SolvedValues
     """Immutable mapping of period to each regime's value-function array.
 
     Holds exactly the periods with at least one demanded node; a period outside
@@ -609,20 +629,20 @@ class BackwardInductionResult:
     archive.
     """
 
-    simulation_policies: PeriodToRegimeToSimulationPolicy
+    simulation_policies: SolvedPolicies
     """Immutable mapping of period to each regime's published simulation policy.
 
     Sparse over regimes: only kernels that publish a policy contribute entries.
     """
 
-    generated_replay_authorities: MappingProxyType[
-        int, MappingProxyType[RegimeName, GeneratedReplayAuthority]
-    ] = MappingProxyType({})
+    generated_replay_authorities: frozendict[
+        int, frozendict[RegimeName, GeneratedReplayAuthority]
+    ] = frozendict({})
     """Trusted dynamic facts kept outside the public replay payload store."""
 
-    diagnostics: MappingProxyType[
-        int, MappingProxyType[RegimeName, SolverDiagnostics]
-    ] = MappingProxyType({})
+    diagnostics: frozendict[int, frozendict[RegimeName, SolverDiagnostics]] = (
+        frozendict({})
+    )
     """Solver-published diagnostics retained when ``runtime_checks`` is enabled.
 
     Sparse over periods and regimes and empty with ``runtime_checks=False``. This is
@@ -639,6 +659,17 @@ class BackwardInductionResult:
 
     auxiliary_artifacts: ArtifactStore = field(default_factory=ArtifactStore)
     """Addressed solver-defined inspection/persistence artifacts."""
+
+
+def values_not_on_disk(
+    values: SolvedValues,
+) -> TypeGuard[frozendict[int, frozendict[RegimeName, FloatND]]]:
+    """Whether every value a solve returned is an array, none a disk entry."""
+    return all(
+        isinstance(value, jax.Array)
+        for regime_to_value in values.values()
+        for value in regime_to_value.values()
+    )
 
 
 @runtime_checkable
@@ -664,10 +695,10 @@ class PeriodKernel(Protocol):
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -738,14 +769,80 @@ class _BoundOuterContinuousMargin:
     a declaration its kernels cannot aggregate."""
 
 
+# Solvers publish immutable snapshots. Beartype checks a frozendict's outer
+# type but not its entries. Check the entire publication at the solver boundary.
+type PeriodKernels = Annotated[
+    frozendict[int, PeriodKernel],
+    Is[
+        lambda data: all(
+            isinstance(period, int) and isinstance(kernel, PeriodKernel)
+            for period, kernel in data.items()
+        )
+    ],
+]
+type PeriodGroupKeys = Annotated[
+    frozendict[int, Hashable],
+    Is[
+        lambda data: all(
+            isinstance(period, int) and isinstance(key, Hashable)
+            for period, key in data.items()
+        )
+    ],
+]
+type TargetReaderCapabilities = Annotated[
+    frozendict[RegimeName, ContinuationCapabilities],
+    Is[
+        lambda data: all(
+            isinstance(name, str) and isinstance(reader, ContinuationCapabilities)
+            for name, reader in data.items()
+        )
+    ],
+]
+type ContinuationReaderCapabilities = Annotated[
+    frozendict[int, TargetReaderCapabilities],
+    Is[
+        lambda data: all(
+            isinstance(period, int) and is_bearable(readers, TargetReaderCapabilities)
+            for period, readers in data.items()
+        )
+    ],
+]
+type QueryInputAuthorities = Annotated[
+    frozendict[int, tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...]],
+    Is[
+        lambda data: all(
+            isinstance(period, int)
+            and isinstance(slots, tuple)
+            and all(
+                is_bearable(slot, tuple[RegimeName, int, PostDecisionBoundSpec])
+                for slot in slots
+            )
+            for period, slots in data.items()
+        )
+    ],
+]
+type ArtifactAuthorities = Annotated[
+    frozendict[ArtifactKey, ArtifactAuthority],
+    Is[
+        lambda data: all(
+            isinstance(key, ArtifactKey) and isinstance(authority, ArtifactAuthority)
+            for key, authority in data.items()
+        )
+    ],
+]
+
+
 @dataclass(frozen=True, kw_only=True)
 class SolutionKernels:
-    """Per-period solve adapters produced by a solver."""
+    """Per-period solve adapters produced by a solver.
 
-    period_kernels: Mapping[int, PeriodKernel]
+    Every mapping a solver hands over here is a `frozendict`.
+    """
+
+    period_kernels: PeriodKernels
     """Immutable mapping of period to the regime's uniform period adapter."""
 
-    period_group_keys: Mapping[int, Hashable] = MappingProxyType({})
+    period_group_keys: PeriodGroupKeys = frozendict({})
     """Immutable mapping of period to the key this solver grouped it under.
 
     A solver that builds one numerical core per group of periods publishes the
@@ -762,21 +859,10 @@ class SolutionKernels:
     continuation_spec: ContinuationSpec | None = None
     """Template and identity of the continuation this solver's kernels publish."""
 
-    continuation_reader_capabilities: (
-        Mapping[int, Mapping[RegimeName, ContinuationCapabilities]] | None
-    ) = None
+    continuation_reader_capabilities: ContinuationReaderCapabilities | None = None
     """Installed readers' capabilities by consuming source period and target."""
 
-    query_input_authorities: (
-        Mapping[
-            int,
-            tuple[
-                tuple[RegimeName, int, PostDecisionBoundSpec],
-                ...,
-            ],
-        ]
-        | None
-    ) = None
+    query_input_authorities: QueryInputAuthorities | None = None
     """Actual installed diagnostic-owner regime, period and bound for each slot."""
 
     param_checks: tuple[ParamCheck, ...] = ()
@@ -807,37 +893,12 @@ class SolutionKernels:
     An external solver that declares nothing is refused when the model is built.
     """
 
-    artifact_authorities: Mapping[ArtifactKey, ArtifactAuthority] = MappingProxyType({})
+    artifact_authorities: ArtifactAuthorities = frozendict({})
     """Model-derived contracts for custom retained artifacts."""
 
     def __post_init__(self) -> None:
-        """Snapshot mappings and reject contradictory artifact identities."""
-        if self.query_input_authorities is not None:
-            object.__setattr__(
-                self,
-                "query_input_authorities",
-                MappingProxyType(dict(self.query_input_authorities)),
-            )
-        if self.continuation_reader_capabilities is not None:
-            object.__setattr__(
-                self,
-                "continuation_reader_capabilities",
-                MappingProxyType(
-                    {
-                        period: MappingProxyType(dict(targets))
-                        for period, targets in (
-                            self.continuation_reader_capabilities.items()
-                        )
-                    }
-                ),
-            )
-        object.__setattr__(
-            self, "period_kernels", MappingProxyType(dict(self.period_kernels))
-        )
-        object.__setattr__(
-            self, "period_group_keys", MappingProxyType(dict(self.period_group_keys))
-        )
-        authorities = dict(self.artifact_authorities)
+        """Reject contradictory artifact identities."""
+        authorities = self.artifact_authorities
         if any(
             key != authority.descriptor.key for key, authority in authorities.items()
         ):
@@ -865,7 +926,6 @@ class SolutionKernels:
                 "SolutionKernels cannot declare custom authorities under "
                 f"engine-owned artifact type ids: {reserved_type_ids!r}."
             )
-        object.__setattr__(self, "artifact_authorities", MappingProxyType(authorities))
 
     @property
     def continuation_template(self) -> ContinuationPayload | None:
@@ -906,10 +966,6 @@ def simulation_route(
         The route.
 
     """
-    from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-        resolve_periodized_nodes,
-    )
-
     functions = cast(
         "EconFunctionsMapping",
         (

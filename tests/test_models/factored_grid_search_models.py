@@ -511,6 +511,7 @@ def couple_model(
         functions={
             "utility": lcm.CollectiveUtility(
                 utilities={"her": _utility_her, "him": _utility_him},
+                tie_order=("her", "him"),
                 objective=objective,
             )
         },
@@ -519,6 +520,8 @@ def couple_model(
     if effort:
         couple = dataclasses.replace(
             couple,
+            action_order=(*couple.action_order, "effort"),
+            constraint_order=(*couple.constraint_order, "capped"),
             actions={**couple.actions, "effort": DiscreteGrid(category_class=Work)},
             constraints={**couple.constraints, "capped": _capped_by_effort},
         )
@@ -526,7 +529,8 @@ def couple_model(
         states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8)},
         functions={
             "utility": lcm.CollectiveUtility(
-                utilities={"her": _bequest_her, "him": _bequest_him}
+                utilities={"her": _bequest_her, "him": _bequest_him},
+                tie_order=("her", "him"),
             )
         },
     )
@@ -649,6 +653,7 @@ def _divorce_model(
         functions={
             "utility": lcm.CollectiveUtility(
                 utilities={"her": _married_her, "him": _married_him},
+                tie_order=("her", "him"),
                 objective=lcm.ParetoObjective(weights={"her": 0.6, "him": 0.4}),
             )
         },
@@ -691,7 +696,8 @@ def _divorce_model(
                 states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8)},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"her": _bequest_her, "him": _bequest_him}
+                        utilities={"her": _bequest_her, "him": _bequest_him},
+                        tie_order=("her", "him"),
                     )
                 },
             ),
@@ -755,8 +761,7 @@ def utility_variant_model(variant: str) -> ModelAndParams:
     - `"weight_named"` ⇒ a function whose name starts with `weight_`
     """
     utility, params, functions = _UTILITY_VARIANTS[variant]
-    alive = dataclasses.replace(
-        _alive(),
+    alive = _alive().replace(
         actions={"consumption": CONSUMPTION, "work": DiscreteGrid(category_class=Work)},
         functions={"utility": utility, **functions},
     )
@@ -804,8 +809,7 @@ def eight_actions_model() -> ModelAndParams:
     Above five actions the planner offers greedy elimination orders instead of every
     permutation, which would take factorially long to plan.
     """
-    alive = dataclasses.replace(
-        _alive(),
+    alive = _alive().replace(
         actions={
             "consumption": CONSUMPTION,
             **{f"a{i}": DiscreteGrid(category_class=Work) for i in range(8)},
@@ -910,6 +914,7 @@ def joint_transition_model(support: str) -> ModelAndParams:
             support_size=2,
             support=_birth_support,
             probabilities=_birth_probabilities,
+            output_order=("n_children", "age_youngest", "wealth"),
             outputs=outputs,
         )
         kernel_params["support"] = {"gift": 0.8}
@@ -918,6 +923,7 @@ def joint_transition_model(support: str) -> ModelAndParams:
             support_size=2,
             support={"born": jnp.asarray([0, 1])},
             probabilities=_birth_probabilities,
+            output_order=("n_children", "age_youngest"),
             outputs=outputs,
         )
         if support == "phased":
@@ -1086,9 +1092,10 @@ def _shock_groups() -> dict[
         "two": (
             lcm_shocks.ShockGroup(
                 shocks={
-                    "income": lcm_shocks.Normal(mu=0.0, sigma=0.3),
                     "gift": lcm_shocks.Uniform(start=0.0, stop=1.0),
+                    "income": lcm_shocks.Normal(mu=0.0, sigma=0.3),
                 },
+                order=("income", "gift"),
                 nodes=lcm_shocks.Product(
                     income=lcm_shocks.GaussHermite(n=4),
                     gift=lcm_shocks.EqualSpacedUniform(n=3),

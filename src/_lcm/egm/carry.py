@@ -17,10 +17,9 @@ interpolate through one implementation.
 """
 
 import functools
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import NamedTuple, cast
 
 import jax
 import jax.numpy as jnp
@@ -60,15 +59,10 @@ from lcm.typing import (
     StateName,
     StateOrActionName,
 )
-
-if TYPE_CHECKING:
-    from _lcm.execution.output_layout import OutputRoleLeaf
-    from _lcm.typing import PytreeChild
-else:
-    # `_lcm.typing` imports this module, and `_lcm.execution.output_layout` imports
-    # `_lcm.typing`, so neither alias is importable here at runtime.
-    type OutputRoleLeaf = object
-    type PytreeChild = object
+lazy from _lcm.engine import _build_regime_sharding
+lazy from _lcm.execution.execution_plan import visible_devices
+lazy from _lcm.execution.output_layout import OutputRoleLeaf, StateAxesLeading
+lazy from _lcm.typing import PytreeChild
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -204,7 +198,7 @@ class EGMCarry:
         """Return the optional whole query record without copying its buffers."""
         return self.query_data
 
-    def leaves(self) -> MappingProxyType[tuple[str, ...], NumericQueryLeaf]:
+    def leaves(self) -> frozendict[tuple[str, ...], NumericQueryLeaf]:
         """Return every published array of this carry by its field path."""
         leaves: dict[tuple[str, ...], NumericQueryLeaf] = {
             (name,): getattr(self, name)
@@ -218,7 +212,7 @@ class EGMCarry:
                     for path, leaf in self.query_data.leaves().items()
                 }
             )
-        return MappingProxyType(leaves)
+        return frozendict(leaves)
 
     def _flat_rows(self, *, array: FloatND) -> Float2D:
         """Collapse every leading axis of one payload row set."""
@@ -743,8 +737,6 @@ def _query_output_role(
     state_names: tuple[StateName, ...],
 ) -> OutputRoleLeaf:
     """Place conditional query banks by fixed states."""
-    from _lcm.execution.output_layout import StateAxesLeading  # noqa: PLC0415
-
     return StateAxesLeading(
         state_names=state_names,
         dtype=leaf.dtype,
@@ -806,7 +798,8 @@ def _build_template_egm_carry_at_dtype(
 def shard_carry_template(
     *,
     template: EGMCarry,
-    grids: Mapping[StateOrActionName, Grid],
+    state_order: tuple[StateName, ...],
+    grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
     leading_axis_names: tuple[StateName, ...],
     devices: tuple[jax.Device, ...],
@@ -837,12 +830,9 @@ def shard_carry_template(
     rule its value array follows. Where that device is the one a single-device
     solve would have used anyway, the template keeps the default placement.
     """
-    # Function-local: `_lcm.engine` imports `_lcm.continuation`, which imports
-    # `EGMCarry` from this module, so a module-level import cycles.
-    from _lcm.engine import _build_regime_sharding  # noqa: PLC0415
-
     plan = _build_regime_sharding(
-        grids=MappingProxyType(dict(grids)),
+        state_order=state_order,
+        grids=frozendict(grids),
         sharded_state_names=sharded_state_names,
         devices=devices,
     )
@@ -877,11 +867,6 @@ def _place_carry_template_on_one_device(
     the template there anyway, which is what `placed_V_sharding` does for the
     same regime's value array.
     """
-    # Function-local: `_lcm.execution.execution_plan` reaches `_lcm.typing`,
-    # which imports `EGMCarry` from this module, so a module-level import
-    # cycles.
-    from _lcm.execution.execution_plan import visible_devices  # noqa: PLC0415
-
     visible = visible_devices()
     if devices == (visible[0],) or len(devices) == len(visible):
         return template

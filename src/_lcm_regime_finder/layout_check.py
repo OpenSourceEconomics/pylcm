@@ -14,28 +14,40 @@ models.
 """
 
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from itertools import product
 from math import prod
 
-from .facts import Facts, Record, fibre_live, linked_points, live_relations, status_axes
+from .facts import FibreMemo, Facts, Record, fibre_live, linked_points, live_relations, status_axes
 from .records import canonical
 
 type Point = tuple[tuple[str, int], ...]
 type Fibre = tuple[str, Point]
+type Lane = tuple[str, Point]
+type StatusValue = int | float | str | bool
 
 
 class _Model:
     def __init__(self, declarations: Record, facts: Facts) -> None:
         self.facts = facts
-        self.cells = {c["id"]: c for c in facts.cells.values()}
+        self.cell_order = tuple(cell["id"] for cell in declarations["cells"])
+        self.cells = {cid: facts.cells[cid] for cid in self.cell_order}
+        # Break equal regime-period ties by the declared cell sequence.
+        self.cells_by_regime_period = tuple(sorted(
+            (self.cells[cid] for cid in self.cell_order),
+            key=lambda cell: (cell["regime"], cell["period"]),
+        ))
         self.domains = facts.domains
         self.axes = {cid: dict(status_axes(facts, c)) for cid, c in self.cells.items()}
-        self.memo: dict = {}
+        self.memo: FibreMemo = {}
 
     def dense(self) -> list[tuple[str, ...]]:
         regimes: dict[str, Record] = {}
-        for cell in self.cells.values():
+        order = []
+        for cid in self.cell_order:
+            cell = self.cells[cid]
+            if cell["regime"] not in regimes:
+                order.append(cell["regime"])
             ops = cell.get("operators", {})
             # Members in their order, the whole composition action and the Pareto
             # weight states with the nodes of their grids are part of a regime's
@@ -53,14 +65,14 @@ class _Model:
                 r["grids"].setdefault(a, set()).add(repr((self.domains[d].get("kind"), self.domains[d].get("values", d))))
         # An action that two nonterminal regimes of one kind declare on unequal
         # grids is part of the kind of every regime that has it.
-        living = [r for r in regimes.values() if not r["terminal"]]
+        living = [regimes[n] for n in order if not regimes[n]["terminal"]]
         unequal = [tuple((a, tuple(sorted(g))) for a, g in sorted(r["grids"].items())
                          if any(o["kind"] == r["kind"] and o["grids"].get(a, g) != g for o in living)) for r in living]
         for r, own in zip(living, unequal, strict=True):
             r["kind"] = repr((r["kind"], own))
-        out: list[tuple[str, ...]] = [(n,) for n, r in regimes.items() if r["terminal"]]
+        out: list[tuple[str, ...]] = [(n,) for n in order if regimes[n]["terminal"]]
         for kind in {r["kind"] for r in regimes.values() if not r["terminal"]}:
-            names = [n for n, r in regimes.items() if not r["terminal"] and r["kind"] == kind]
+            names = [n for n in order if not regimes[n]["terminal"] and regimes[n]["kind"] == kind]
             plain = sorted(n for n in names if regimes[n]["law"] is None)
             shocked = sorted(n for n in names if regimes[n]["law"] is not None)
             if plain and len(shocked) == 1 and not any(regimes[n]["choice"] for n in plain):
@@ -71,11 +83,13 @@ class _Model:
         return sorted(out)
 
     def points(self, cid: str, skip: frozenset[str] = frozenset()) -> list[Point]:
-        axes = sorted((n, c) for n, c in self.axes[cid].items() if n not in skip)
-        return [tuple(zip([n for n, _ in axes], combo, strict=True)) for combo in product(*(c for _, c in axes))]
+        axes = [(n, c) for n, c in status_axes(self.facts, self.cells[cid]) if n not in skip]
+        # Enumerate in layout order. Encode each named point in the same canonical
+        # form as the fibre keys read from the certificate.
+        return [tuple(sorted(zip([n for n, _ in axes], combo, strict=True))) for combo in product(*(c for _, c in axes))]
 
     def kept(self) -> set[Fibre]:
-        todo = [(cid, p) for cid, c in self.cells.items() if c.get("admissible_start") for p in self.points(cid)]
+        todo = [(cid, p) for cid in self.cell_order if self.cells[cid].get("admissible_start") for p in self.points(cid)]
         seen = set(todo)
         while todo:
             cid, point = todo.pop()
@@ -97,7 +111,7 @@ class _Model:
     def actions(self, cid: str) -> set[str]:
         return set(self.cells[cid]["actions"]) - set(self.facts.forced.get(cid, {}))
 
-    def value(self, members: tuple[str, ...], fibre: Fibre, name: str) -> object:
+    def value(self, members: tuple[str, ...], fibre: Fibre, name: str) -> StatusValue:
         cid, point = fibre
         cell = self.cells[cid]
         if name in cell["states"]:
@@ -106,8 +120,10 @@ class _Model:
                 return domain["values"][domain["codes"].index(dict(point)[name])]
             if len(domain.get("values", [])) == 1:
                 return domain["values"][0]
-        first = min((c for c in self.cells.values() if c["regime"] in members and name in c["states"]),
-                    key=lambda c: (c["regime"], c["period"]))
+        first = next((c for c in self.cells_by_regime_period
+                      if c["regime"] in members and name in c["states"]), None)
+        if first is None:
+            raise ValueError(f"No grid for {name} among regimes {members}")
         return self.domains[first["states"][name]]["values"][0]
 
     def size(self, domain_id: str) -> int:
@@ -141,7 +157,7 @@ def literal_block_payload(*, model: _Model, members: tuple[str, ...], fibres: li
     present = {c["regime"] for c in cells}
     live = set().union(*(model.live(f) for f in fibres))
     statuses = {name for cid, _ in fibres for name in model.axes[cid]}
-    states: Record = {"regime": sorted(present)} if len(members) > 1 else {}
+    states: dict[str, list[StatusValue] | int] = {"regime": sorted(present)} if len(members) > 1 else {}
     for name in sorted(live):
         if name in statuses:
             states[name] = sorted({model.value(members, f, name) for f in fibres}, key=repr)
@@ -152,8 +168,8 @@ def literal_block_payload(*, model: _Model, members: tuple[str, ...], fibres: li
                for name in sorted(action_names)}
     hull_actions = {name for c in model.cells.values()
                     if c["regime"] in present and c["period"] in periods for name in c["actions"]}
-    excluded = {}
-    for cell in sorted(model.cells.values(), key=lambda c: (c["regime"], c["period"])):
+    excluded: dict[str, list[StatusValue]] = {}
+    for cell in model.cells_by_regime_period:
         if cell["regime"] in members:
             for name, did in cell["actions"].items():
                 values = model.domains[did].get("values")
@@ -225,7 +241,7 @@ def check_layouts(declarations: Record, facts: Facts, result: Record, guard: Cal
     contracted = inert | set(result["restricted_statuses"])
     if (result["status"] == "RESTRICTED") != bool(result["restricted_statuses"]):
         errors.append("status does not say whether the family is restricted")
-    lanes: dict[int, dict[tuple, list[Fibre]]] = {i: defaultdict(list) for i in range(len(dense))}
+    lanes: dict[int, dict[Lane, list[Fibre]]] = {i: defaultdict(list) for i in range(len(dense))}
     home = {r: i for i, members in enumerate(dense) for r in members}
     for cid, point in sorted(kept):
         regime = model.cells[cid]["regime"]
@@ -241,7 +257,7 @@ def check_layouts(declarations: Record, facts: Facts, result: Record, guard: Cal
         errors.append("original count differs from the model as written")
     ev0 = 0
     for members in dense:
-        member_cells = [c for c in model.cells.values() if c["regime"] in members]
+        member_cells = [model.cells[cid] for cid in model.cell_order if model.cells[cid]["regime"] in members]
         values: dict[str, set[str]] = {}
         sizes: dict[tuple[str, str], int] = {}
         for c in member_cells:
@@ -261,7 +277,7 @@ def check_layouts(declarations: Record, facts: Facts, result: Record, guard: Cal
         errors.append("dense count differs from ev^0")
 
     def layout_cost(layout: list[Record], where: str) -> tuple[int, int, int]:
-        used: dict[int, list[tuple]] = defaultdict(list)
+        used: dict[int, list[Lane]] = defaultdict(list)
         evaluations = storage = blocks = 0
         for group in layout:
             guard()

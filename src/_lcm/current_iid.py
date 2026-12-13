@@ -10,7 +10,6 @@ from dataclasses import dataclass, fields, replace
 from fractions import Fraction
 from functools import partial
 from itertools import product
-from types import MappingProxyType
 from typing import Literal, NamedTuple, Self, cast
 
 import jax
@@ -27,7 +26,15 @@ from _lcm.shock_overrides import (
 )
 from _lcm.shock_registry import ShockBinding, ShockRegistry, law_input_validity
 from _lcm.solution.feasibility import BoundedResult, reduce_bound_input_status
-from _lcm.typing import ArgmaxQOverAFunction, PRNGKeyND, PytreeValue, QAndFArg
+from _lcm.typing import (
+    ArgmaxQOverAFunction,
+    JaxDict,
+    PRNGKeyND,
+    PytreeValue,
+    QAndFArg,
+    QAndFKwargs,
+)
+from _lcm.utils.containers import unique_in_order
 from _lcm.zero_safe import factored_weighted_term
 from lcm.exceptions import InvalidParamsError, ShockDeclarationError
 from lcm.shocks import (
@@ -43,6 +50,7 @@ from lcm.shocks import (
     ShockName,
     ShockOverride,
     Uniform,
+    _ordered_laws,
     _resolve_parameter,
 )
 from lcm.typing import (
@@ -65,35 +73,37 @@ CORRELATION_SUPPORT_ARGUMENT = "_lcm_corr_zero_pivots"
 
 type CurrentIIDMaxOutput = tuple[FloatND, BoolND, ScalarBool]
 type CurrentIIDDrawOutput = tuple[
-    IntND, FloatND, Mapping[ShockName, FloatND | IntND], ScalarBool
+    IntND, FloatND, JaxDict[ShockName, FloatND | IntND], ScalarBool
 ]
-type NodeOperands = Mapping[
-    ShockGroupName, Mapping[str, FloatND | Mapping[ShockName, IntND]]
+type NodeOperands = JaxDict[
+    ShockGroupName, JaxDict[str, FloatND | JaxDict[ShockName, IntND]]
 ]
-type AdmittedGroupParams = Mapping[
-    ShockGroupName, Mapping[ReferenceName, LawInput | BoolND]
-]
+# Original composition outputs use dicts. Bound groups snapshot their inputs.
+# Retain the concrete tree structure across both compiled paths.
+type GroupOperands[V] = (
+    dict[ShockGroupName, dict[ReferenceName, V]]
+    | dict[ShockGroupName, frozendict[ReferenceName, V]]
+    | JaxDict[ShockGroupName, JaxDict[ReferenceName, V]]
+)
+type AdmittedGroupParams = GroupOperands[LawInput | BoolND]
 
 
 def law_parameters(
-    *, params: Mapping[ReferenceName, LawInput | BoolND]
-) -> Mapping[ReferenceName, LawInput]:
+    *, params: JaxDict[ReferenceName, LawInput | BoolND]
+) -> dict[ReferenceName, LawInput]:
     """Separate the engine's admitted support marker from scientific operands."""
-    return cast(
-        "Mapping[ReferenceName, LawInput]",
-        {
-            name: value
-            for name, value in params.items()
-            if name != CORRELATION_SUPPORT_ARGUMENT
-        },
-    )
+    return {
+        name: value
+        for name, value in params.items()
+        if name != CORRELATION_SUPPORT_ARGUMENT
+    }
 
 
 def source_law_params(
-    *, binding: ShockBinding, supplied: Mapping[ReferenceName, LawInput | BoolND]
-) -> Mapping[ReferenceName, LawInput | BoolND]:
+    *, binding: ShockBinding, supplied: JaxDict[ReferenceName, LawInput | BoolND]
+) -> frozendict[ReferenceName, LawInput | BoolND]:
     """Retain the producing phase's law slots from shared group parameters."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: value
             for name, value in supplied.items()
@@ -110,14 +120,14 @@ class CurrentIIDDrawFrame(NamedTuple):
     Supplied values carry no policy-observedness claim.
     """
 
-    physical: Mapping[ShockName, FloatND | IntND]
-    addressed_bases: Mapping[ShockName, FloatND]
-    held_bases: Mapping[ShockName, FloatND]
+    physical: JaxDict[ShockName, FloatND | IntND]
+    addressed_bases: JaxDict[ShockName, FloatND]
+    held_bases: JaxDict[ShockName, FloatND]
     source_params: AdmittedGroupParams
-    source_inputs: Mapping[ShockGroupName, Mapping[ReferenceName, LawInput]]
-    recovery_error: Mapping[ShockName, FloatND]
+    source_inputs: GroupOperands[LawInput]
+    recovery_error: JaxDict[ShockName, FloatND]
     valid: BoolND
-    information_available: Mapping[ShockName, BoolND] = MappingProxyType({})
+    information_available: JaxDict[ShockName, BoolND] = frozendict({})
     """Active producing observation context, separate from I/J and informativeness.
 
     Empty means an ordinary produced frame. False entries accompany shape-only
@@ -129,32 +139,51 @@ class CurrentIIDDrawFrame(NamedTuple):
 class CurrentIIDDrawPlan:
     """Bind one fresh physical realization to one native agent decision."""
 
-    bindings: Mapping[ShockGroupName, ShockBinding]
+    group_order: tuple[ShockGroupName, ...]
+    """Current groups in the order declared by the regime."""
+
+    bindings: frozendict[ShockGroupName, ShockBinding]
     """Phase-specific law/helper bindings, preserving complete joint groups."""
+
+    def __post_init__(self) -> None:
+        if (
+            len(self.group_order) != len(self.bindings)
+            or set(self.group_order) != self.bindings.keys()
+        ):
+            raise ValueError("The draw order must name each bound group exactly once.")
 
     @property
     def physical_names(self) -> tuple[ShockName, ...]:
         """Return named physical outputs in the declared joint column order."""
         return tuple(
-            name for binding in self.bindings.values() for name in binding.group.shocks
+            name
+            for group in self.group_order
+            for name in self.bindings[group].group.order
+        )
+
+    @property
+    def state_input_order(self) -> tuple[ReferenceName, ...]:
+        """Order operands by group and first dependency, including carried states."""
+        return unique_in_order(
+            name
+            for group in self.group_order
+            for name in self.bindings[group].state_input_order
         )
 
     @property
     def state_inputs(self) -> frozenset[ReferenceName]:
         """Return actual current-state operands, including carried-only states."""
-        return frozenset(
-            name for binding in self.bindings.values() for name in binding.state_inputs
-        )
+        return frozenset(self.state_input_order)
 
     def realise(
         self,
         *,
-        keys: Mapping[ShockName, PRNGKeyND],
+        keys: JaxDict[ShockName, PRNGKeyND],
         group_params: AdmittedGroupParams,
-        arguments: Mapping[ReferenceName, PytreeValue],
-        overrides: Mapping[ShockName, ShockOverride] = MappingProxyType({}),
-        override_active: Mapping[ShockName, BoolND] = MappingProxyType({}),
-        held_bases: Mapping[ShockName, FloatND] = MappingProxyType({}),
+        arguments: JaxDict[ReferenceName, PytreeValue],
+        overrides: JaxDict[ShockName, ShockOverride] = frozendict({}),
+        override_active: JaxDict[ShockName, BoolND] = frozendict({}),
+        held_bases: JaxDict[ShockName, FloatND] = frozendict({}),
     ) -> CurrentIIDDrawFrame:
         """Produce one scalar cell, retaining its producing context and named bases.
 
@@ -171,21 +200,15 @@ class CurrentIIDDrawPlan:
         source_inputs = {}
         recovery_error = {}
         valid = jnp.asarray(a=True, dtype=jnp.bool_)
-        for name, binding in self.bindings.items():
+        for name in self.group_order:
+            binding = self.bindings[name]
             supplied = group_params.get(name, {})
-            params = cast(
-                "Mapping[ReferenceName, LawInput]",
-                {
-                    key: value
-                    for key, value in supplied.items()
-                    if key != CORRELATION_SUPPORT_ARGUMENT
-                },
-            )
+            params = law_parameters(params=supplied)
             addressed = {
                 shock: _draw_base_value(
                     key=keys[shock], uniform=isinstance(law, Uniform | Discrete)
                 )
-                for shock, law in binding.group.shocks.items()
+                for shock, law in _ordered_laws(group=binding.group)
             }
             baseline = {
                 shock: held_bases.get(shock, value)
@@ -208,7 +231,9 @@ class CurrentIIDDrawPlan:
             fallback_physical = {}
             if active:
                 ordinary, _ = binding.group._realise(  # noqa: SLF001
-                    base_nodes=jnp.stack(tuple(baseline.values()))[None],
+                    base_nodes=jnp.stack(
+                        tuple(baseline[shock] for shock in binding.group.order)
+                    )[None],
                     nodes=None,
                     params=params,
                     inputs=inputs,
@@ -235,8 +260,10 @@ class CurrentIIDDrawPlan:
             addressed_bases.update(addressed)
             resolved_bases.update(override.bases)
             source_params[name] = source_law_params(binding=binding, supplied=supplied)
-            source_inputs[name] = MappingProxyType(dict(inputs))
-            base = jnp.stack(tuple(override.bases.values()))[None]
+            source_inputs[name] = frozendict(inputs)
+            base = jnp.stack(
+                tuple(override.bases[shock] for shock in binding.group.order)
+            )[None]
             realised, _ = binding.group._realise(  # noqa: SLF001 - shared internal law kernel
                 base_nodes=base,
                 nodes=None,
@@ -270,12 +297,12 @@ class CurrentIIDDrawPlan:
                 & law_input_validity(binding=binding, inputs=inputs)
             )
         return CurrentIIDDrawFrame(
-            physical=MappingProxyType(physical),
-            addressed_bases=MappingProxyType(addressed_bases),
-            held_bases=MappingProxyType(resolved_bases),
-            source_params=MappingProxyType(source_params),
-            source_inputs=MappingProxyType(source_inputs),
-            recovery_error=MappingProxyType(recovery_error),
+            physical=frozendict(physical),
+            addressed_bases=frozendict(addressed_bases),
+            held_bases=frozendict(resolved_bases),
+            source_params=frozendict(source_params),
+            source_inputs=frozendict(source_inputs),
+            recovery_error=frozendict(recovery_error),
             valid=valid,
         )
 
@@ -289,14 +316,18 @@ class CurrentIIDDrawPlan:
             with_signature(
                 _CurrentIIDDraw(function=function, plan=self),
                 args=list(
-                    dict.fromkeys(
+                    unique_in_order(
                         (
                             *(
                                 name
                                 for name in names
                                 if name not in self.physical_names
                             ),
-                            *sorted(self.state_inputs),
+                            *(
+                                state
+                                for group in self.group_order
+                                for state in self.bindings[group].state_input_order
+                            ),
                             "period",
                             "age",
                             CURRENT_IID_ARGUMENT,
@@ -321,12 +352,12 @@ class _CurrentIIDDraw:
         self, **kwargs: PytreeValue
     ) -> CurrentIIDDrawOutput | BoundedResult[CurrentIIDDrawOutput]:
         group_params = cast(
-            "Mapping[ShockGroupName, Mapping[ReferenceName, LawInput | BoolND]]",
+            "AdmittedGroupParams",
             kwargs[CURRENT_IID_ARGUMENT],
         )
-        keys = cast("Mapping[ShockName, PRNGKeyND]", kwargs[CURRENT_IID_KEYS_ARGUMENT])
+        keys = cast("JaxDict[ShockName, PRNGKeyND]", kwargs[CURRENT_IID_KEYS_ARGUMENT])
         overrides = cast(
-            "Mapping[ShockName, CurrentIIDOverride]",
+            "JaxDict[ShockName, CurrentIIDOverride]",
             kwargs.get(CURRENT_IID_OVERRIDES_ARGUMENT, {}),
         )
         arguments = {
@@ -374,7 +405,7 @@ class _CurrentIIDDraw:
 def _replay_output(
     *,
     decision: PytreeValue,
-    physical: Mapping[ShockName, FloatND | IntND],
+    physical: JaxDict[ShockName, FloatND | IntND],
     valid: ScalarBool,
 ) -> CurrentIIDDrawOutput:
     index, value = cast("tuple[IntND, FloatND]", decision)
@@ -397,8 +428,8 @@ def resolve_group_params(
     *,
     registry: ShockRegistry,
     params: UserParams,
-    fixed_params: UserParams = MappingProxyType({}),
-) -> Mapping[ShockGroupName, Mapping[ParameterName, UserParamsLeaf]]:
+    fixed_params: UserParams = frozendict({}),
+) -> frozendict[ShockGroupName, frozendict[ParameterName, UserParamsLeaf]]:
     """Resolve only explicitly named group slots, without regime broadcasting."""
     templates = registry.params_template
     unknown = (set(params) | set(fixed_params)) - templates.keys()
@@ -431,10 +462,10 @@ def resolve_group_params(
             raise InvalidParamsError(
                 f"Shock group {name!r} expects direct parameter leaves."
             )
-        resolved[name] = MappingProxyType(
-            cast("Mapping[ParameterName, UserParamsLeaf]", dict(supplied))
+        resolved[name] = frozendict(
+            cast("dict[ParameterName, UserParamsLeaf]", supplied)
         )
-    return MappingProxyType(resolved)
+    return frozendict(resolved)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -450,7 +481,8 @@ class CurrentIIDPlan:
     def create(
         cls,
         *,
-        bindings: Mapping[ShockGroupName, ShockBinding],
+        bindings: frozendict[ShockGroupName, ShockBinding],
+        group_order: tuple[ShockGroupName, ...],
         age: Fraction | int,
         coordinate_kind: Literal["age", "period"],
     ) -> Self | None:
@@ -460,15 +492,20 @@ class CurrentIIDPlan:
         resolved = tuple(
             (
                 name,
-                binding,
-                binding.group.resolve_nodes(
+                bindings[name],
+                bindings[name].group.resolve_nodes(
                     group_name=name,
                     age=age,
                     coordinate_kind=coordinate_kind,
                 ),
             )
-            for name, binding in sorted(bindings.items())
+            for name in group_order
+            if name in bindings
         )
+        if len(resolved) != len(bindings) or len(set(group_order)) != len(group_order):
+            raise ValueError(
+                "The regime must name each bound shock group exactly once."
+            )
         return cls(
             bindings=resolved,
             indices=(
@@ -486,11 +523,13 @@ class CurrentIIDPlan:
     @property
     def node_operands(
         self,
-    ) -> Mapping[ShockGroupName, Mapping[str, FloatND | Mapping[ShockName, IntND]]]:
+    ) -> frozendict[
+        ShockGroupName, frozendict[str, FloatND | frozendict[ShockName, IntND]]
+    ]:
         """Expose every fixed bank as a native operand for ownership and admission."""
-        return MappingProxyType(
+        return frozendict(
             {
-                name: MappingProxyType(
+                name: frozendict(
                     {
                         "base": nodes.base_nodes,
                         "weights": nodes.weights,
@@ -505,7 +544,7 @@ class CurrentIIDPlan:
     def physical_names(self) -> frozenset[ShockName]:
         """Return inputs bound by the physical law rather than by parameters."""
         return frozenset(
-            name for _, binding, _ in self.bindings for name in binding.group.shocks
+            name for _, binding, _ in self.bindings for name in binding.group.order
         )
 
     @property
@@ -523,10 +562,14 @@ class CurrentIIDPlan:
         return with_signature(
             _CurrentIIDExpectation(function=function, plan=self),
             args=list(
-                dict.fromkeys(
+                unique_in_order(
                     (
                         *(name for name in names if name not in self.physical_names),
-                        *sorted(self.state_inputs),
+                        *(
+                            state
+                            for _, binding, _ in self.bindings
+                            for state in binding.state_input_order
+                        ),
                         "period",
                         "age",
                         CURRENT_IID_ARGUMENT,
@@ -541,11 +584,11 @@ class CurrentIIDPlan:
     def realise_nodes(
         self,
         *,
-        arguments: Mapping[ReferenceName, QAndFArg],
+        arguments: QAndFKwargs,
         group_params: AdmittedGroupParams,
         node_operands: NodeOperands,
         indices: IntND,
-    ) -> tuple[Mapping[ShockName, FloatND | IntND], FloatND, ScalarBool]:
+    ) -> tuple[JaxDict[ShockName, FloatND | IntND], FloatND, ScalarBool]:
         """Expose the same physical joint rows, factors and mandatory law status.
 
         Query consumers retain node-level action identities. Ordinary integration
@@ -562,15 +605,13 @@ class CurrentIIDPlan:
     def realise_information_nodes(
         self,
         *,
-        arguments: Mapping[ReferenceName, QAndFArg],
-        group_params: Mapping[
-            ShockGroupName, Mapping[ReferenceName, LawInput | BoolND]
-        ],
+        arguments: QAndFKwargs,
+        group_params: AdmittedGroupParams,
         node_operands: NodeOperands,
         indices: IntND,
         observation: CurrentIIDDrawFrame | None = None,
         observed: frozenset[ShockName] = frozenset(),
-        source_bindings: Mapping[ShockGroupName, ShockBinding] = MappingProxyType({}),
+        source_bindings: frozendict[ShockGroupName, ShockBinding] = frozendict({}),
     ) -> tuple[CurrentIIDDrawFrame, FloatND]:
         """Project original hidden rows while fixing admitted physical information.
 
@@ -592,7 +633,7 @@ class CurrentIIDPlan:
                 fixed_nodes,
                 base_nodes=cast("FloatND", operands["base"]),
                 weights=cast("FloatND", operands["weights"]),
-                discrete_codes=cast("Mapping[ShockName, IntND]", operands["codes"]),
+                discrete_codes=cast("frozendict[ShockName, IntND]", operands["codes"]),
             )
             supplied = group_params[name]
             params = {
@@ -624,7 +665,7 @@ class CurrentIIDPlan:
                         params=law_parameters(params=observation.source_params[name]),
                         inputs=observation.source_inputs[name],
                     ),
-                    lambda source=source: MappingProxyType(
+                    lambda source=source: frozendict(
                         {shock: jnp.asarray(a=False) for shock in source.group.shocks}
                     ),
                 )
@@ -635,13 +676,13 @@ class CurrentIIDPlan:
                         & observation.information_available.get(
                             shock, jnp.asarray(a=True)
                         )
-                        for shock in binding.group.shocks
+                        for shock in binding.group.order
                     )
                 )
                 identity = binding.group._has_identity_correlation(params=params)  # noqa: SLF001 - shared exact current-binding proof
                 valid &= identity | jnp.all(mask) | ~jnp.any(mask)
                 valid &= observation.valid
-                for axis, (shock, law) in enumerate(binding.group.shocks.items()):
+                for axis, (shock, law) in enumerate(_ordered_laws(group=binding.group)):
                     if shock not in selected:
                         continue
                     active = observation.information_available.get(
@@ -668,7 +709,9 @@ class CurrentIIDPlan:
                 nodes = replace(
                     nodes,
                     base_nodes=base,
-                    discrete_codes={**nodes.discrete_codes, **observed_codes},
+                    discrete_codes=frozendict(
+                        {**nodes.discrete_codes, **observed_codes}
+                    ),
                 )
             realised, group_factors = binding.group._realise(  # noqa: SLF001 - shared internal law kernel
                 base_nodes=nodes.base_nodes,
@@ -684,7 +727,7 @@ class CurrentIIDPlan:
             physical.update({key: value[row] for key, value in realised.values.items()})
             categorical_axis = 1
             group_factors = list(group_factors)
-            for shock, law in binding.group.shocks.items():
+            for shock, law in _ordered_laws(group=binding.group):
                 if isinstance(law, Discrete):
                     if shock in representatives:
                         active, representative = representatives[shock]
@@ -694,7 +737,7 @@ class CurrentIIDPlan:
                             group_factors[categorical_axis],
                         )
                     categorical_axis += 1
-            for axis, shock in enumerate(binding.group.shocks):
+            for axis, shock in enumerate(binding.group.order):
                 addressed[shock] = cast("FloatND", node_operands[name]["base"])[
                     row, axis
                 ]
@@ -732,7 +775,7 @@ class _CurrentIIDExpectation:
         self, **kwargs: QAndFArg
     ) -> CurrentIIDMaxOutput | BoundedResult[CurrentIIDMaxOutput]:
         group_params = cast(
-            "Mapping[ShockGroupName, Mapping[ReferenceName, LawInput | BoolND]]",
+            "AdmittedGroupParams",
             kwargs[CURRENT_IID_ARGUMENT],
         )
         node_operands = cast(
@@ -793,10 +836,10 @@ def _integrate_nodes(
 
 # keyword-only-exempt: library-callback=jax.vmap
 def _evaluate_node(
-    physical: Mapping[ShockName, FloatND | IntND],
+    physical: JaxDict[ShockName, FloatND | IntND],
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, QAndFArg],
+    arguments: QAndFKwargs,
 ) -> PytreeValue:
     inputs = {**arguments, **physical}
     return function(
@@ -807,9 +850,9 @@ def _evaluate_node(
 def _law_inputs(
     *,
     binding: ShockBinding,
-    arguments: Mapping[ReferenceName, QAndFArg],
-    params: Mapping[ReferenceName, LawInput],
-) -> Mapping[ReferenceName, LawInput]:
+    arguments: QAndFKwargs,
+    params: JaxDict[ReferenceName, LawInput],
+) -> frozendict[ReferenceName, LawInput]:
     """Evaluate the admitted current-state helper DAG in its group namespace."""
     inputs = {name: cast("LawInput", arguments[name]) for name in binding.state_inputs}
     inputs.update(
@@ -819,34 +862,21 @@ def _law_inputs(
             if name in arguments
         }
     )
-    pending = dict(binding.functions)
-    while pending:
-        ready = [
-            name
-            for name, function in pending.items()
-            if set(inspect.signature(function).parameters)
-            <= (inputs.keys() | params.keys())
-        ]
-        if not ready:
-            break
-        for name in ready:
-            function = pending.pop(name)
-            available = {**params, **inputs}
-            inputs[name] = function(
-                **{
-                    key: available[key]
-                    for key in inspect.signature(function).parameters
-                }
-            )
-    return MappingProxyType(inputs)
+    for name in binding.helper_order:
+        function = binding.functions[name]
+        arguments_needed = inspect.signature(function).parameters
+        available = {**params, **inputs}
+        if arguments_needed.keys() <= available.keys():
+            inputs[name] = function(**{key: available[key] for key in arguments_needed})
+    return frozendict(inputs)
 
 
 def law_informativeness(
     *,
     binding: ShockBinding,
-    params: Mapping[ReferenceName, LawInput],
-    inputs: Mapping[ReferenceName, LawInput],
-) -> Mapping[ShockName, BoolND]:
+    params: JaxDict[ReferenceName, LawInput],
+    inputs: JaxDict[ReferenceName, LawInput],
+) -> frozendict[ShockName, BoolND]:
     """Distinguish mathematical physical signals from held random addresses.
 
     This is an exact structural decision in the active represented parameters,
@@ -874,4 +904,4 @@ def law_informativeness(
             informative[name] = jnp.asarray(a=True)
         else:
             raise TypeError(f"Unrepresented physical information for {name!r}.")
-    return MappingProxyType(informative)
+    return frozendict(informative)

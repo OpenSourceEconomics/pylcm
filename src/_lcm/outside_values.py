@@ -22,9 +22,8 @@ table at its projected cell and at the nodes its caller's rows name.
 """
 
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -53,6 +52,7 @@ from _lcm.policy_queries import (
     QueryKind,
     QueryNode,
     _as_target_state,
+    _definition_order,
     _mapped_query_states,
     _mapped_query_valid,
     _node_inputs,
@@ -81,7 +81,15 @@ from _lcm.shock_projection import (
     returned_input,
 )
 from _lcm.time import describe_step
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import (
+    AvailableOperands,
+    JaxDict,
+    ProjectionOperands,
+    PytreeValue,
+    QueryArguments,
+    QueryKey,
+    ShapeDtypePytree,
+)
 from lcm.exceptions import RegimeInitializationError
 from lcm.grids import (
     DiscreteGrid,
@@ -131,9 +139,9 @@ class _FrameShock:
 def align_outside_read(
     *,
     key: str,
-    definitions: Mapping[str, QueryNode],
-    canonical_regimes: Mapping[RegimeName, Regime],
-    value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
+    definitions: frozendict[QueryKey, QueryNode],
+    canonical_regimes: frozendict[RegimeName, Regime],
+    value_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
 ) -> OutsideValueRead | UnalignedOutsideRead:
     """Prove that the outside read `key` lands on its destination's stored nodes.
 
@@ -156,7 +164,9 @@ def align_outside_read(
         canonical_regimes=canonical_regimes,
         value_periods_by_regime=value_periods_by_regime,
     )
-    for state in sorted(node.read.projection):
+    for state in node.context.state_action_space.state_names:
+        if state not in node.read.projection:
+            continue
         if reason is not None:
             break
         reason = _unaligned_state(
@@ -181,7 +191,7 @@ def align_outside_read(
 def outside_value_program(
     *,
     read: OutsideValueRead,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     key: str,
     reader: RegimeName,
     width: int,
@@ -261,7 +271,7 @@ def read_outside_value(
     node: QueryNode,
     table: OutsideTable,
     live: BoolND,
-    available: Mapping[str, PytreeValue],
+    available: AvailableOperands,
     codes: FrameCodes,
 ) -> PolicyAnswer:
     """Gather an aligned read's value and support from its destination's table.
@@ -291,10 +301,11 @@ def read_outside_value(
     read = cast("OutsideValueRead", node.outside_value)
     guard = live & _query_availability(node=node, available=available)
     mapped = _mapped_query_states(node=node, available=available, guard=guard)
+    space = node.context.state_action_space
     cell = (
         *(
-            jnp.argmin(jnp.abs(jnp.asarray(points) - mapped[state]))
-            for state, points in node.context.state_action_space.states.items()
+            jnp.argmin(jnp.abs(jnp.asarray(space.states[state]) - mapped[state]))
+            for state in space.state_names
         ),
         *(
             codes[origin][group]
@@ -337,7 +348,7 @@ class OutsideValueTable:
 
     key: str
     """The query key of the destination's root Raw read."""
-    definitions: Mapping[str, QueryNode] = field(repr=False)
+    definitions: frozendict[QueryKey, QueryNode] = field(repr=False)
     """The destination's bound Raw graph; omitted from the repr `jax.jit` takes."""
     kept: tuple[int, ...]
     """Plan columns of the groups kept as axes, in plan order."""
@@ -356,8 +367,8 @@ class OutsideValueTable:
         plan = node.context.current_iid_plans.get(node.read.period)
         axes = (
             *(
-                values.size
-                for values in node.context.state_action_space.states.values()
+                node.context.state_action_space.states[name].size
+                for name in node.context.state_action_space.state_names
             ),
             *(
                 int(cast("CurrentIIDPlan", plan).bindings[column][2].weights.size)
@@ -369,8 +380,8 @@ class OutsideValueTable:
     def __call__(
         self,
         *,
-        states: Mapping[StateName, FloatND | IntND],
-        query_arguments: Mapping[str, Mapping[str, PytreeValue]],
+        states: JaxDict[StateName, FloatND | IntND],
+        query_arguments: frozendict[QueryKey, QueryArguments],
     ) -> tuple[FloatND, BoolND, IntND]:
         """Return the values, the support and the reached-landing totals.
 
@@ -387,18 +398,22 @@ class OutsideValueTable:
         arguments = query_arguments[self.key]
         fixed = with_contracted_tables(
             node=node,
-            arguments={
-                name: value for name, value in arguments.items() if name != _PROJECTION
-            },
+            arguments=frozendict(
+                {
+                    name: value
+                    for name, value in arguments.items()
+                    if name != _PROJECTION
+                }
+            ),
         )
-        projection = cast("Mapping[str, PytreeValue]", arguments[_PROJECTION])
+        projection = cast("ProjectionOperands", arguments[_PROJECTION])
         live = jnp.asarray(a=True)
         information = has_information(
             node=node, definitions=self.definitions, period=node.read.period
         )
 
         def answer(
-            point: Mapping[StateName, FloatND | IntND],
+            point: JaxDict[StateName, FloatND | IntND],
         ) -> tuple[FloatND, BoolND, IntND]:
             result = (
                 InformationQueryCell(
@@ -408,7 +423,7 @@ class OutsideValueTable:
                     period=node.read.period,
                     fixed=fixed,
                     projection_operands=projection,
-                    information_arguments=MappingProxyType({}),
+                    information_arguments=frozendict({}),
                     row_batch=self.row_batch,
                     kept=self.kept,
                 )(live=live, source=point, dependencies={})
@@ -429,10 +444,13 @@ class OutsideValueTable:
         if not states:
             values, support, landings = answer({})
             return values, support, _query_landing_totals(counts=landings[None])
-        mesh = jnp.meshgrid(*states.values(), indexing="ij")
+        # The axes follow the destination's state names, as `shapes` lays them
+        # out; `states` is a compiled program's argument and has no order.
+        names = node.context.state_action_space.state_names
+        mesh = jnp.meshgrid(*(states[name] for name in names), indexing="ij")
         points = {
             state: coordinate.reshape(-1)
-            for state, coordinate in zip(states, mesh, strict=True)
+            for state, coordinate in zip(names, mesh, strict=True)
         }
         values, support, landings = map_lanes(
             function=answer, operands=points, batch_size=self.width
@@ -447,8 +465,8 @@ class OutsideValueTable:
 def _unaligned_destination(
     *,
     node: QueryNode,
-    canonical_regimes: Mapping[RegimeName, Regime],
-    value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
+    canonical_regimes: frozendict[RegimeName, Regime],
+    value_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
 ) -> str | None:
     """Why the destination cannot serve stored values in the read's period."""
     target, period = node.read.target, node.read.period
@@ -479,8 +497,8 @@ def _unaligned_state(
     *,
     state: StateName,
     node: QueryNode,
-    definitions: Mapping[str, QueryNode],
-    canonical_regimes: Mapping[RegimeName, Regime],
+    definitions: frozendict[QueryKey, QueryNode],
+    canonical_regimes: frozendict[RegimeName, Regime],
 ) -> str | None:
     """Why the projected `state` is not provably a point of the destination's grid.
 
@@ -511,16 +529,21 @@ def _unaligned_state(
             f"{root.read.target!r}, a shock nor the time"
         )
     try:
-        shocks = _read_frame_shocks(
+        frame_shocks = _read_frame_shocks(
             state=state, helper=helper, names=names, definitions=definitions
         )
-        if isinstance(shocks, str):
-            return shocks
+        if isinstance(frame_shocks, str):
+            return frame_shocks
+        shock_names = tuple(f"_lcm_frame_shock_{i}" for i in range(len(frame_shocks)))
+        shocks = frozendict(zip(shock_names, frame_shocks, strict=True))
         return _unproved_points(
             state=state,
             node=node,
             projection=_flat_projection(helper=helper, names=names, shocks=shocks),
-            names=(*(name for name in names if name != _PHYSICAL_CONTEXTS), *shocks),
+            names=(
+                *(name for name in names if name != _PHYSICAL_CONTEXTS),
+                *shock_names,
+            ),
             root=root,
             shocks=shocks,
             specialized=_age_specialized_states(
@@ -539,9 +562,9 @@ def _read_frame_shocks(
     state: StateName,
     helper: Callable[..., PytreeValue],
     names: tuple[str, ...],
-    definitions: Mapping[str, QueryNode],
-) -> Mapping[str, _FrameShock] | str:
-    """The frame shocks a projection reads, by input name; else why they are unknown."""
+    definitions: frozendict[QueryKey, QueryNode],
+) -> tuple[_FrameShock, ...] | str:
+    """Return frame shocks in query and law order, or the reason they are unknown."""
     cells = (
         frozenset()
         if _PHYSICAL_CONTEXTS not in names
@@ -552,16 +575,38 @@ def _read_frame_shocks(
             f"the projection of state {state!r} reads shocks that no query is known "
             "to realise"
         )
-    shocks = {}
-    for index, (owner, shock) in enumerate(sorted(cells)):
-        found = _frame_shock(owner=owner, shock=shock, definitions=definitions)
-        if found is None:
-            return (
-                f"the projection of state {state!r} reads shock {shock!r} without "
-                "its nodes"
-            )
-        shocks[f"_lcm_frame_shock_{index}"] = found
-    return shocks
+    if not cells:
+        return ()
+    owners = {key for key, _ in cells}
+    shocks = []
+    for key in _definition_order(definitions=definitions):
+        if key not in owners:
+            continue
+        node = definitions[key]
+        plan = node.context.current_iid_plans.get(node.read.period)
+        own = () if plan is None else tuple(group for group, _, _ in plan.bindings)
+        bindings = _bindings(
+            node=node, definitions=definitions, period=node.read.period
+        )
+        for group in (*own, *node.observation_groups):
+            laws = bindings[group].group
+            for name in laws.order:
+                if (key, name) not in cells:
+                    continue
+                nodes = _group_nodes(key=key, group=group, definitions=definitions)
+                if nodes is None:
+                    return (
+                        f"the projection of state {state!r} reads shock {name!r} "
+                        "without its nodes"
+                    )
+                shocks.append(
+                    _FrameShock(
+                        owner=key, shock=name, law=laws.shocks[name], nodes=nodes
+                    )
+                )
+    if len(shocks) != len(cells) or {(s.owner, s.shock) for s in shocks} != cells:
+        return f"the projection of state {state!r} reads an unbound or ambiguous shock"
+    return tuple(shocks)
 
 
 def _unproved_points(  # noqa: PLR0911 - one refusal per failed proof obligation
@@ -571,7 +616,7 @@ def _unproved_points(  # noqa: PLR0911 - one refusal per failed proof obligation
     projection: Callable[..., PytreeValue],
     names: tuple[str, ...],
     root: QueryNode,
-    shocks: Mapping[str, _FrameShock],
+    shocks: frozendict[str, _FrameShock],
     specialized: frozenset[StateName],
 ) -> str | None:
     """Prove one projected state a grid point; None when proved, else the reason.
@@ -600,6 +645,7 @@ def _unproved_points(  # noqa: PLR0911 - one refusal per failed proof obligation
     }
     returned = returned_input(
         func=projection,
+        names=names,
         dtypes={name: domain.dtype for name, domain in domains.items()},
     )
     if (
@@ -624,7 +670,7 @@ def _unproved_points(  # noqa: PLR0911 - one refusal per failed proof obligation
                 f"the projection of state {state!r} reads {name!r}, whose points "
                 "are not fixed when the model is built"
             )
-    outputs = finite_outputs(func=projection, domains=domains)
+    outputs = finite_outputs(func=projection, domains=domains, names=names)
     if outputs is None:
         return (
             f"the projection of state {state!r} has more than "
@@ -652,7 +698,7 @@ def _flat_projection(
     *,
     helper: Callable[..., PytreeValue],
     names: tuple[str, ...],
-    shocks: Mapping[str, _FrameShock],
+    shocks: frozendict[str, _FrameShock],
 ) -> Callable[..., PytreeValue]:
     """The projection with one scalar input per state, time and frame shock it reads.
 
@@ -691,31 +737,8 @@ def _shock_values(*, frame_shock: _FrameShock) -> np.ndarray:
     return np.asarray(frame_shock.nodes.base_nodes).ravel()
 
 
-def _frame_shock(
-    *, owner: str, shock: ShockName, definitions: Mapping[str, QueryNode]
-) -> _FrameShock | None:
-    """The law of a shock in a query's frame and the nodes that realise it there."""
-    node = definitions[owner]
-    for group, binding in _bindings(
-        node=node, definitions=definitions, period=node.read.period
-    ).items():
-        if shock in binding.group.shocks:
-            nodes = _group_nodes(key=owner, group=group, definitions=definitions)
-            return (
-                None
-                if nodes is None
-                else _FrameShock(
-                    owner=owner,
-                    shock=shock,
-                    law=binding.group.shocks[shock],
-                    nodes=nodes,
-                )
-            )
-    return None
-
-
 def _kept_groups(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[tuple[ShockGroupName, str], ...] | str:
     """The destination's groups fixed by its caller, each with its origin.
 
@@ -734,7 +757,7 @@ def _kept_groups(
 
 
 def _kept_group_origins(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[tuple[ShockGroupName, str], ...] | str:
     node = definitions[key]
     target = node.read.target
@@ -768,7 +791,10 @@ def _kept_group_origins(
 
 
 def _group_origin(
-    *, key: str, shocks: frozenset[ShockName], definitions: Mapping[str, QueryNode]
+    *,
+    key: str,
+    shocks: frozenset[ShockName],
+    definitions: frozendict[QueryKey, QueryNode],
 ) -> tuple[str, ShockGroupName] | None:
     """The ancestor whose frame enumerates a group that `key` copies from its caller.
 
@@ -805,7 +831,7 @@ def _group_origin(
 
 
 def _group_nodes(
-    *, key: str, group: ShockGroupName, definitions: Mapping[str, QueryNode]
+    *, key: str, group: ShockGroupName, definitions: frozendict[QueryKey, QueryNode]
 ) -> NodeSet | None:
     """The nodes of `group` in the frame of query `key`, own or observed."""
     node = definitions[key]
@@ -845,12 +871,12 @@ class _TableArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
-        return MappingProxyType(
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
+        return frozendict(
             {
                 "states": self.builder.node.context.state_action_space.states,
                 _QUERY_ARGUMENTS: cast(
-                    "PytreeValue", MappingProxyType({self.key: self.builder(context)})
+                    "PytreeValue", frozendict({self.key: self.builder(context)})
                 ),
             }
         )

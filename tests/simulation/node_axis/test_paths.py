@@ -228,13 +228,13 @@ def test_other_current_group_keeps_its_tagged_path_and_entry_precedence(
         edges={"child": {"done": (1,)}},
         regime_id_class=_MixedIds,
         shocks={
-            "income": _income(nodes=(0.0, 1.0), weights=(0.5, 0.5)),
             "other": ShockGroup(
                 shocks={"eta": Uniform(start=0.0, stop=1.0)},
                 nodes=UserNodes(
                     nodes=np.asarray([[0.0], [1.0]]), weights=np.asarray([0.5, 0.5])
                 ),
             ),
+            "income": _income(nodes=(0.0, 1.0), weights=(0.5, 0.5)),
         },
         execution_config=ExecutionConfig(
             axis_widths={"agent": 1},
@@ -443,18 +443,31 @@ def _destination_replay(
 def _assert_identical_replays(
     *, actual: SimulationResult, expected: SimulationResult
 ) -> None:
-    assert actual.raw_results.keys() == expected.raw_results.keys()
-    for name in actual.raw_results:
-        assert actual.raw_results[name].keys() == expected.raw_results[name].keys()
-    for got, wanted in zip(
-        _raw_simulation_arrays(result=actual),
-        _raw_simulation_arrays(result=expected),
-        strict=True,
-    ):
+    def compare(*, got: ValueND, wanted: ValueND) -> None:
         a, b = np.asarray(got), np.asarray(wanted)
         assert a.dtype == b.dtype
         assert a.shape == b.shape
         assert a.tobytes() == b.tobytes()
+
+    assert actual.raw_results.keys() == expected.raw_results.keys()
+    for name, periods in expected.raw_results.items():
+        assert actual.raw_results[name].keys() == periods.keys()
+        for period, wanted in periods.items():
+            got = actual.raw_results[name][period]
+            compare(got=got.V_arr, wanted=wanted.V_arr)
+            compare(got=got.in_regime, wanted=wanted.in_regime)
+            compare(got=got.own_member, wanted=wanted.own_member)
+            compare(
+                got=got.nested_policy_fallback, wanted=wanted.nested_policy_fallback
+            )
+            for observed, reference in (
+                (got.states, wanted.states),
+                (got.actions, wanted.actions),
+                (got.shocks, wanted.shocks),
+            ):
+                assert observed.keys() == reference.keys()
+                for key, leaf in reference.items():
+                    compare(got=observed[key], wanted=leaf)
 
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
@@ -567,7 +580,7 @@ def _shock_producer_case(
         _cell_program(
             group_name="income",
             group=_income(nodes=(0.0, 1.0), weights=(0.5, 0.5)),
-            kinds=(("eps", PhysicalValues),),
+            kinds=frozendict({"eps": PhysicalValues}),
             flattened=True,
         ),
         {
@@ -589,7 +602,10 @@ def test_cached_shock_producer_rechecks_budget_and_live_residency(
     function, raw_arguments = _shock_producer_case(name=producer)
     devices = (jax.devices()[0],)
     arguments = place_simulation_arguments(
-        arguments=raw_arguments, agent_arg_names=(), value_reads=(), devices=devices
+        arguments=frozendict(raw_arguments),
+        agent_arg_names=(),
+        value_reads=(),
+        devices=devices,
     )
     owner = ProfiledSimulationOperations()
 

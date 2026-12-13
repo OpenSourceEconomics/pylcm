@@ -32,7 +32,12 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.regime_building.value_adapter import adapt_entry, adapt_user_function
+from _lcm.regime_building.value_adapter import (
+    AdapterMemo,
+    StageClock,
+    adapt_entry,
+    adapt_user_function,
+)
 from lcm import (
     AgeGrid,
     AgeSpecializedFunction,
@@ -177,6 +182,23 @@ def _one_signature(_age: float) -> int:
     return 0
 
 
+def test_shared_adapter_memo_distinguishes_stage_clocks() -> None:
+    """The same step can belong to different periods under different clocks."""
+
+    def read_period(*, period: ScalarInt) -> ScalarInt:
+        return period
+
+    adapters: AdapterMemo = {}
+    for stages, expected in ((2, 3), (3, 2)):
+        adapted = adapt_user_function(
+            func=read_period,
+            value_grids=frozendict({"period": StageClock(n_stages=stages)}),
+            encode=None,
+            adapters=adapters,
+        )
+        assert adapted(period=jnp.int32(6)) == expected
+
+
 def test_one_callable_reads_a_code_only_where_its_variable_is_discrete() -> None:
     """`k_code` is the code of `k` where `k` is discrete, else an argument as named.
 
@@ -185,13 +207,15 @@ def test_one_callable_reads_a_code_only_where_its_variable_is_discrete() -> None
     adapters = {}
     adapt_user_function(
         func=_level_plus_ten_codes,
-        value_grids={"x": _LEVEL, "k": DiscreteGrid(category_class=BinaryChoice)},
+        value_grids=frozendict(
+            {"x": _LEVEL, "k": DiscreteGrid(category_class=BinaryChoice)}
+        ),
         encode=None,
         adapters=adapters,
     )
     plain = adapt_user_function(
         func=_level_plus_ten_codes,
-        value_grids={"x": _LEVEL},
+        value_grids=frozendict({"x": _LEVEL}),
         encode=None,
         adapters=adapters,
     )
@@ -204,10 +228,16 @@ def test_one_law_returns_the_code_on_each_encoding_grid() -> None:
     adapters = {}
     value_grids = {"x": _LEVEL, "low": _LOW_TARGET, "high": _HIGH_TARGET}
     adapt_user_function(
-        func=_level, value_grids=value_grids, encode=_LOW_TARGET, adapters=adapters
+        func=_level,
+        value_grids=frozendict(value_grids),
+        encode=_LOW_TARGET,
+        adapters=adapters,
     )
     high = adapt_user_function(
-        func=_level, value_grids=value_grids, encode=_HIGH_TARGET, adapters=adapters
+        func=_level,
+        value_grids=frozendict(value_grids),
+        encode=_HIGH_TARGET,
+        adapters=adapters,
     )
     assert jnp.asarray(high(x=jnp.int32(1))).tolist() == 0
 
@@ -216,10 +246,15 @@ def test_one_age_specialized_marker_reads_each_binding_s_value_grid() -> None:
     """A marker read through values (1, 2) and then (10, 20) decodes code 1 as 20."""
     marker = AgeSpecializedFunction(build=_build_level, signature=_one_signature)
     adapters = {}
-    adapt_entry(entry=marker, value_grids={"x": _LEVEL}, encode=None, adapters=adapters)
+    adapt_entry(
+        entry=marker,
+        value_grids=frozendict({"x": _LEVEL}),
+        encode=None,
+        adapters=adapters,
+    )
     tens = adapt_entry(
         entry=marker,
-        value_grids={"x": DiscreteGrid(values=np.array([10, 20]))},
+        value_grids=frozendict({"x": DiscreteGrid(values=np.array([10, 20]))}),
         encode=None,
         adapters=adapters,
     )

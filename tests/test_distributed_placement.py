@@ -16,7 +16,6 @@ import weakref
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from fractions import Fraction
 from pathlib import Path
-from types import MappingProxyType
 from typing import NoReturn, NotRequired, Protocol, Unpack, cast
 
 import jax
@@ -114,23 +113,21 @@ from tests.simulation._profile_comparison import (
 
 
 class _ResolveArguments(TypedDict, closed=True):
-    all_programs: Mapping[
-        backward_induction._CoreTriple, backward_induction.CoreProgram
-    ]
-    regimes: MappingProxyType[backward_induction.RegimeName, backward_induction.Regime]
+    all_programs: dict[backward_induction._CoreTriple, backward_induction.CoreProgram]
+    regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
     solve_parameter_views: NotRequired[
-        Mapping[backward_induction.RegimeName, backward_induction.FlatParams]
+        frozendict[backward_induction.RegimeName, backward_induction.FlatParams]
     ]
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: MappingProxyType[
+    next_regime_to_V_arr: frozendict[
         backward_induction.RegimeName, backward_induction.FloatND
     ]
-    next_regime_to_continuation: MappingProxyType[
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
-    next_edge_to_V_arr: MappingProxyType[
+    next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
     budget_bytes: int | None
@@ -147,7 +144,7 @@ class _ResolveArguments(TypedDict, closed=True):
         | None
     ]
     base_state_action_spaces: NotRequired[
-        Mapping[backward_induction.RegimeName, backward_induction.StateActionSpace]
+        frozendict[backward_induction.RegimeName, backward_induction.StateActionSpace]
         | None
     ]
     logger: NotRequired[logging.Logger | None]
@@ -159,7 +156,9 @@ type _ResolveArgumentsResult = tuple[
     dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
     dict[
         backward_induction._CoreCandidate,
-        Mapping[backward_induction.ReferenceName, backward_induction.ShapeDtypePytree],
+        frozendict[
+            backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
+        ],
     ],
     backward_induction.PlannedInputLiveness[
         backward_induction._InputDispatch, backward_induction.ValueArtifactAddress
@@ -168,7 +167,7 @@ type _ResolveArgumentsResult = tuple[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ],
-    MappingProxyType[
+    frozendict[
         backward_induction._CoreTriple, backward_induction._ProgramExecutionMetadata
     ],
     backward_induction._LazyCandidateFrontier,
@@ -179,26 +178,26 @@ class _KernelArguments(TypedDict, closed=True):
     regime: backward_induction.Regime
     regime_name: backward_induction.RegimeName
     period: int
-    compiled_cores: MappingProxyType[str, backward_induction.PlannedCore]
+    compiled_cores: frozendict[str, backward_induction.PlannedCore]
     capture_target: backward_induction.PeriodCaptureTarget | None
     state_action_space: backward_induction.StateActionSpace
     flat_params: backward_induction.FlatParams
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: MappingProxyType[
+    next_regime_to_V_arr: frozendict[
         backward_induction.RegimeName, backward_induction.FloatND
     ]
-    next_regime_to_continuation: MappingProxyType[
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
     logger: logging.Logger
-    next_edge_to_V_arr: MappingProxyType[
+    next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
-    period_solution: Mapping[backward_induction.RegimeName, backward_induction.FloatND]
+    period_solution: dict[backward_induction.RegimeName, backward_induction.FloatND]
     retain_replay: bool
     selected_artifact_keys: frozenset[backward_induction.ArtifactKey]
     period_capture: NotRequired[backward_induction.CaptureContext | None]
-    captured_admission: NotRequired[Mapping[str, Mapping[str, int | None]]]
+    captured_admission: NotRequired[frozendict[str, frozendict[str, int | None]]]
 
 
 type _KernelArgumentsResult = backward_induction.KernelOutput
@@ -231,12 +230,12 @@ class _ProcessArguments(TypedDict, closed=True):
 
 class _WaveArguments(TypedDict, closed=True):
     nodes: Sequence[scheduler.ScheduledNode]
-    device_sets: Mapping[scheduler.RegimeName, frozenset[int]]
+    device_sets: frozendict[scheduler.RegimeName, frozenset[int]]
 
 
 class _CacheArguments(TypedDict, closed=True):
     registry: scheduler.BufferRegistry
-    consumer_counts: Mapping[tuple[Hashable, Hashable], int]
+    consumer_counts: frozendict[tuple[Hashable, Hashable], int]
     pending_outputs: NotRequired[Sequence[jax.Array]]
     release_enabled: NotRequired[bool]
     logger: NotRequired[logging.Logger]
@@ -246,7 +245,7 @@ class _CacheArguments(TypedDict, closed=True):
 
 class _PeakArguments[Compiled](TypedDict, closed=True):
     compiled: Compiled
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
 
 
 class _DevicePutArguments(TypedDict, closed=True):
@@ -327,7 +326,9 @@ def test_eager_internal_input_preserves_its_ordered_producer_layout(
 
     adapter = make_eager_core(
         program=internal_eager_program(function=lambda produced: produced),
-        internal_input_templates={"produced": jax.ShapeDtypeStruct((8,), np.int32)},
+        internal_input_templates=frozendict(
+            {"produced": jax.ShapeDtypeStruct((8,), np.int32)}
+        ),
         execution_sharding=target,
     )
     with monkeypatch.context() as probe:
@@ -517,17 +518,17 @@ def test_eager_committed_operand_is_not_silently_moved() -> None:
 def test_eager_nested_aliases_and_context_restoration() -> None:
     expected = _ordered_eager_sharding()
     source = jnp.arange(6, dtype=jnp.float32).reshape(3, 2)
-    original = MappingProxyType({"second": source, "first": (source, None)})
+    original = frozendict({"second": source, "first": (source, None)})
     descriptor = jax.ShapeDtypeStruct(source.shape, source.dtype, sharding=expected)
-    descriptors = MappingProxyType({"second": descriptor, "first": (descriptor, None)})
+    descriptors = frozendict({"second": descriptor, "first": (descriptor, None)})
     outside_mesh = jax.get_mesh()
     outside_device = jax.config.jax_default_device
 
     def body(
         *, values: Mapping[str, jax.Array | tuple[jax.Array, None]]
     ) -> PytreeValue:
-        assert type(values) is MappingProxyType
-        assert tuple(values) == tuple(original)
+        assert type(values) is frozendict
+        assert values.keys() == original.keys()
         assert jax.tree.structure(values) == jax.tree.structure(original)
         second, first = values["second"], values["first"]
         assert isinstance(second, jax.Array)
@@ -949,9 +950,9 @@ def test_eager_solve_respects_planned_regime_layouts(
         constant_retired=constant_retired,
     ).solve(params=_PARAMS, log_level="off")
 
-    assert tuple(eager.values) == tuple(compiled.values)
+    assert set(eager.values) == set(compiled.values)
     for period, values in eager.values.items():
-        assert tuple(values) == tuple(compiled.values[period])
+        assert set(values) == set(compiled.values[period])
         for regime, value in values.items():
             expected = compiled.values[period][regime]
             assert value.shape == expected.shape
@@ -1064,10 +1065,12 @@ def test_seeded_agent_states_of_a_restricted_model_stay_on_its_devices() -> None
     """Per-agent simulate arrays are seeded on a device the configuration named."""
     model = _make_three_type_model(distributed=False, devices=(2, 3))
     states_per_regime = build_initial_states(
-        initial_states={
-            "wealth": jnp.full(4, 50.0),
-            "type1": jnp.asarray([0, 1, 2, 0]),
-        },
+        initial_states=frozendict(
+            {
+                "wealth": jnp.full(4, 50.0),
+                "type1": jnp.asarray([0, 1, 2, 0]),
+            }
+        ),
         regimes=model._regimes,
         device_ids=model.execution_devices,
     )
@@ -1875,14 +1878,10 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     program = ResolvedCoreProgram(
         name="main",
         function=_shape_only_transfer_inputs,
-        arguments=MappingProxyType(
-            {
-                "values": MappingProxyType(
-                    {"first": lowering_value, "second": lowering_value}
-                )
-            }
+        arguments=frozendict(
+            {"values": frozendict({"first": lowering_value, "second": lowering_value})}
         ),
-        static_kwargs=MappingProxyType({}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(
             value_reads=tuple(
                 ValueRead(target=address, source=transfer.source)
@@ -1892,7 +1891,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(),
         input_transfer_plan=transfers,
     )
@@ -1904,12 +1903,12 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     )
     copies = backward_induction._period_copy_reservations(
         period=0,
-        metadata={("acting", 0, "main"): metadata},
+        metadata=frozendict({("acting", 0, "main"): metadata}),
     )
     inventory = ResidentInventory(
         device_ids=(2,),
-        live={},
-        peer_bytes={2: 0},
+        live=frozendict({}),
+        peer_bytes=frozendict({2: 0}),
         declared_inputs=(),
         shared_copies=copies,
     )
@@ -1920,16 +1919,16 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
         output_roles=VALUE,
     )
     triple = ("acting", 0, "main")
-    candidate = (triple, ())
+    candidate = (triple, frozendict({}))
     compiled: dict[Hashable, jax.stages.Compiled] = {}
     backward_induction._lower_and_compile_wave(
-        new_lowerings={"transferred": candidate},
+        new_lowerings=(("transferred", candidate),),
         resolved_programs={candidate: program},
         all_layouts={triple: layout},
-        internal_templates={candidate: {}},
+        internal_templates={candidate: frozendict({})},
         donations={candidate: ()},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        n_triples_per_lowering={"transferred": 1},
+        n_triples_per_lowering=frozendict({"transferred": 1}),
         log_kernel_memory=False,
         n_workers=1,
         logger=logging.getLogger(__name__),
@@ -1940,14 +1939,14 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     assert all(
         value is None for value in executable.input_shardings[1]["values"].values()
     )
-    peak = compiler_peak_bytes(compiled=executable, widths={})
+    peak = compiler_peak_bytes(compiled=executable, widths=frozendict({}))
     copy_count = 1 if shared else 2
 
     def resident(comp: jax.stages.Compiled) -> int:
         return backward_induction._candidate_resident_bytes(
             compiled=comp,
             program=program,
-            internal_arguments={},
+            internal_arguments=frozendict({}),
             inventory=inventory,
         )
 
@@ -1983,7 +1982,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     core = backward_induction._attach_resolved_output_layout(
         compiled=generous.compiled,
         layout=layout,
-        tile_widths={},
+        tile_widths=frozendict(),
         input_transfer_plan=transfers,
         name="main",
     )
@@ -1992,7 +1991,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
             core,
             transfer_cache=PeriodTransferCache(
                 registry=BufferRegistry(),
-                consumer_counts={(address, required): 1},
+                consumer_counts=frozendict({(address, required): 1}),
             ),
         )
     output = core(values={"first": source, "second": source})
@@ -2333,12 +2332,12 @@ def test_solve_admission_covers_code_owners_held_off_the_execution_device(
     assert [(code.nbytes, code.devices()) for code in codes] == [
         (8, {jax.devices()[0]})
     ]
-    captured: list[Mapping[backward_induction._CoreTriple, ResidentInventory]] = []
+    captured: list[frozendict[backward_induction._CoreTriple, ResidentInventory]] = []
     original = backward_induction._resident_inventory_by_triple
 
     def record(
         **kwargs: Unpack[ResidentInventoryKwargs],
-    ) -> Mapping[backward_induction._CoreTriple, ResidentInventory]:
+    ) -> frozendict[backward_induction._CoreTriple, ResidentInventory]:
         inventories = original(**kwargs)
         captured.append(inventories)
         return inventories
@@ -2389,7 +2388,7 @@ def test_solve_counter_reservation_keeps_every_original_fixed_owner(
 
     def record(
         **kwargs: Unpack[ResidentInventoryKwargs],
-    ) -> Mapping[backward_induction._CoreTriple, ResidentInventory]:
+    ) -> frozendict[backward_induction._CoreTriple, ResidentInventory]:
         inventories = original(**kwargs)
         original_fixed = dict(kwargs.get("fixed_bytes", {}))
         execution = set(kwargs["device_ids"])

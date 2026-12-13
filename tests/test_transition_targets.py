@@ -255,7 +255,7 @@ def _model_with_edges(*, edges: ModelEdges) -> Model:
                 states={"wealth": _WEALTH},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _utility, "m": _utility}
+                        utilities={"m": _utility, "f": _utility}, tie_order=("f", "m")
                     )
                 },
             ),

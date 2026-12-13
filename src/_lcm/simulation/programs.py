@@ -32,9 +32,8 @@ regime for the transition, and one role per drawable regime for the route.
 
 import dataclasses
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import partial
-from types import MappingProxyType
 from typing import ClassVar, TypedDict, cast
 
 import jax
@@ -134,6 +133,7 @@ from _lcm.typing import (
     StateOrActionName,
     StatesPerRegime,
 )
+from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.dispatchers import map_over_leading_axis, productmap
 from lcm.exceptions import ExecutionPlanningError
 from lcm.shocks import Discrete
@@ -148,6 +148,7 @@ from lcm.typing import (
     ReferenceName,
     StateName,
 )
+lazy from _lcm.regime_building.max_Q_over_a import _get_extra_param_names
 
 type ActionPartsDecisionOutput = tuple[
     IntND, FloatND, FloatND, BoolND, FloatND, FloatND
@@ -158,19 +159,17 @@ type ActionPartsDecisionOutput = tuple[
 def build_simulation_programs(
     *,
     context: SolverBuildContext,
-    Q_and_F_functions: MappingProxyType[int, QAndFFunction],
-    per_agent_decisions: MappingProxyType[int, Callable[..., PytreeValue]],
-    per_agent_transitions: MappingProxyType[int, _PerAgentFunction],
+    Q_and_F_functions: frozendict[int, QAndFFunction],
+    per_agent_decisions: frozendict[int, Callable[..., PytreeValue]],
+    per_agent_transitions: frozendict[int, _PerAgentFunction],
     per_agent_route: _PerAgentFunction | None,
     simulation_state_names: tuple[StateOrActionName, ...],
     active_periods: tuple[int, ...],
     has_gated_edges: bool,
-    type_local_Q_and_F_functions: MappingProxyType[int, QAndFFunction] = (
-        MappingProxyType({})
-    ),
-    type_local_per_agent_decisions: MappingProxyType[
+    type_local_Q_and_F_functions: frozendict[int, QAndFFunction] = (frozendict({})),
+    type_local_per_agent_decisions: frozendict[
         int, Callable[..., PytreeValue]
-    ] = MappingProxyType({}),
+    ] = frozendict({}),
 ) -> SimulationPrograms:
     """Declare one regime's decision, transition, and route programs.
 
@@ -247,7 +246,7 @@ def build_simulation_programs(
     action_value_roles: dict[int, tuple[str, ...]] = {}
     action_values: dict[int, CoreProgram] = {}
     space = context.state_action_space
-    lookup_agent_arg_names = tuple(space.states)
+    lookup_agent_arg_names = space.state_names
     for period in decision:
         kernel = Q_and_F_functions[period]
         declared_lookup_agent_names = (
@@ -346,19 +345,19 @@ def build_simulation_programs(
             )
 
     return SimulationPrograms(
-        decision=MappingProxyType(decision),
-        transition=MappingProxyType(transition),
-        route=MappingProxyType(route),
-        type_local_decision=MappingProxyType(type_local_decision),
-        action_values=MappingProxyType(action_values),
+        decision=frozendict(decision),
+        transition=frozendict(transition),
+        route=frozendict(route),
+        type_local_decision=frozendict(type_local_decision),
+        action_values=frozendict(action_values),
     )
 
 
 def _decision_programs(
     *,
     context: SolverBuildContext,
-    Q_and_F_functions: MappingProxyType[int, QAndFFunction],
-    per_agent_decisions: MappingProxyType[int, Callable[..., PytreeValue]],
+    Q_and_F_functions: frozendict[int, QAndFFunction],
+    per_agent_decisions: frozendict[int, Callable[..., PytreeValue]],
     simulation_state_names: tuple[StateOrActionName, ...],
     active_periods: tuple[int, ...],
     streams_actions: bool,
@@ -453,9 +452,9 @@ def _decision_programs(
 
 def attach_gated_simulation_programs(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
-) -> dict[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Attach the two planned gated families after every edge is resolved."""
     attached = dict(regimes)
     n_steps = (
@@ -471,8 +470,11 @@ def attach_gated_simulation_programs(
                 continue
             folded_targets = tuple(
                 target
-                for target, edge in regime.gated_edges.items()
-                if step + 1 in edge.folds_by_period
+                for target in by_position(
+                    items=regime.gated_edges,
+                    position=lambda target: regimes[target].regime_id,
+                )
+                if step + 1 in regime.gated_edges[target].folds_by_period
             )
             if not folded_targets:
                 continue
@@ -485,7 +487,7 @@ def attach_gated_simulation_programs(
                     program_name=GATE_FOLD_PROGRAM
                 ),
                 requirements=CoreExecutionRequirements(),
-                output_roles=MappingProxyType(
+                output_roles=frozendict(
                     dict.fromkeys(folded_targets, GATED_CONTINUATION)
                 ),
                 disposition=CoreExecutionDisposition.PLANNED,
@@ -506,14 +508,14 @@ def attach_gated_simulation_programs(
                     tiled_axes=(agent_axis(state_names=regime.simulation.state_names),)
                 ),
                 output_roles=(
-                    MappingProxyType(
+                    frozendict(
                         {
-                            target: MappingProxyType(
+                            target: frozendict(
                                 {
                                     "closed": GATED_ROUTE_MASK,
-                                    "projected": MappingProxyType(
+                                    "projected": frozendict(
                                         {
-                                            fallback: MappingProxyType(
+                                            fallback: frozendict(
                                                 dict.fromkeys(
                                                     regimes[
                                                         fallback
@@ -521,7 +523,7 @@ def attach_gated_simulation_programs(
                                                     GATED_NEXT_STATE,
                                                 )
                                             )
-                                            for fallback in dict.fromkeys(
+                                            for fallback in unique_in_order(
                                                 leg.realized_fallback.regime
                                                 for leg in regime.gated_edges[
                                                     target
@@ -546,12 +548,12 @@ def attach_gated_simulation_programs(
                 regime.simulation,
                 programs=dataclasses.replace(
                     regime.simulation.programs,
-                    gate_fold=MappingProxyType(fold),
-                    gate_route=MappingProxyType(route),
+                    gate_fold=frozendict(fold),
+                    gate_route=frozendict(route),
                 ),
             ),
         )
-    return attached
+    return frozendict(attached)
 
 
 # Payload consumer routes whose forward reads chunk admission profiles: the finite
@@ -562,7 +564,7 @@ PROFILED_POLICY_ROUTES = frozenset({"nnbegm_finite", "egm_off_grid", "nbegm_grid
 
 
 def budgeted_simulation_programs_ready(
-    *, regimes: Mapping[RegimeName, Regime], n_steps: int, enable_jit: bool
+    *, regimes: frozendict[RegimeName, Regime], n_steps: int, enable_jit: bool
 ) -> bool:
     """Return whether budgeted simulation can profile every forward unit it runs.
 
@@ -583,7 +585,7 @@ def budgeted_simulation_programs_ready(
         for step, active in enumerate(
             forward_regimes_by_period(regimes=regimes, n_steps=n_steps)
         )
-        for regime in active.values()
+        for _, regime in active
     )
 
 
@@ -608,28 +610,29 @@ def gated_simulation_programs_ready(
 
 
 def forward_regimes_by_period(
-    *, regimes: Mapping[RegimeName, Regime], n_steps: int
-) -> tuple[MappingProxyType[RegimeName, Regime], ...]:
+    *, regimes: frozendict[RegimeName, Regime], n_steps: int
+) -> tuple[tuple[tuple[RegimeName, Regime], ...], ...]:
     """Return, per period, the regimes whose forward programs simulation runs.
 
     A `(period, regime)` pair is forward work only when an agent can occupy it:
     the regime is active at the period and the simulation graph reaches it. A
     pair solved only for its value (a perceived target no agent physically
     enters) has no decision program and is absent here, while its solved value
-    stays available to the decisions that read it. Each period keeps the
-    insertion order of `regimes`, so traversal order and random-site identity
-    follow the regime mapping, except that a gated edge's target runs before
+    stays available to the decisions that read it. Each period follows regime IDs,
+    except that a gated edge's target runs before
     its fallbacks (`order_targets_before_fallbacks`). Chunk
     profiling (the compilation wave and the
     sequential carrier walk) and dispatch all read this one inventory.
     """
     return tuple(
         order_targets_before_fallbacks(
-            active={
-                name: regime
-                for name, regime in regimes.items()
-                if step in regime.simulation.programs.decision
-            },
+            active=frozendict(
+                {
+                    name: regime
+                    for name, regime in regimes.items()
+                    if step in regime.simulation.programs.decision
+                }
+            ),
             regimes=regimes,
         )
         for step in range(n_steps)
@@ -637,20 +640,20 @@ def forward_regimes_by_period(
 
 
 def order_targets_before_fallbacks(
-    *, active: Mapping[RegimeName, Regime], regimes: Mapping[RegimeName, Regime]
-) -> MappingProxyType[RegimeName, Regime]:
+    *, active: frozendict[RegimeName, Regime], regimes: frozendict[RegimeName, Regime]
+) -> tuple[tuple[RegimeName, Regime], ...]:
     """Order a period's regimes so each gated target runs before its fallbacks.
 
     An agent rerouted out of a gated target acts in a fallback regime in the
     same period, so that fallback must not have run yet. The order is the
-    declaration order wherever that already satisfies this, and otherwise the
-    earliest-declared regime whose targets have all run comes next. Rows are
+    regime ID order wherever that already satisfies this, and otherwise the
+    regime with the lowest ID whose targets have all run comes next. Rows are
     disjoint across regimes and random keys are addressed by regime id, so the
     order does not change any other result. A gate whose fallback is its own
     target imposes no order: that regime decides again for its rerouted rows.
 
     Where the targets and fallbacks active in the period form a cycle, no order
-    lets every fallback run after its targets, and the earliest-declared regime
+    lets every fallback run after its targets, and the regime with the lowest ID
     still waiting comes next. Simulation then refuses only an agent actually
     rerouted into a regime that already ran (`NoFeasibleActionError`).
     """
@@ -661,25 +664,29 @@ def order_targets_before_fallbacks(
                 fallback = leg.realized_fallback.regime
                 if target in active and fallback in active and fallback != target:
                     must_follow[fallback].add(target)
-    ordered: dict[RegimeName, Regime] = {}
-    while len(ordered) < len(active):
-        waiting = [name for name in active if name not in ordered]
+    waiting = by_position(items=active, position=lambda name: active[name].regime_id)
+    ordered: list[tuple[RegimeName, Regime]] = []
+    completed: set[RegimeName] = set()
+    while waiting:
         ready = next(
-            (name for name in waiting if must_follow[name] <= ordered.keys()),
+            (name for name in waiting if must_follow[name] <= completed),
             waiting[0],
         )
-        ordered[ready] = active[ready]
-    return MappingProxyType(ordered)
+        waiting.remove(ready)
+        completed.add(ready)
+        ordered.append((ready, active[ready]))
+    return tuple(ordered)
 
 
 class _GateFoldArguments(TypedDict):
     """The arguments a gate-fold program hands its body."""
 
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
     target_states_by_target: (
-        Mapping[RegimeName, Mapping[StateName, ContinuousState | DiscreteState]] | None
+        frozendict[RegimeName, frozendict[StateName, ContinuousState | DiscreteState]]
+        | None
     )
-    edge_values: Mapping[RegimeName, Mapping[RegimeName, FloatND]]
+    edge_values: frozendict[RegimeName, frozendict[RegimeName, FloatND]]
     flat_params: FlatParams
     fold_age: FoldAge
 
@@ -687,7 +694,7 @@ class _GateFoldArguments(TypedDict):
 class _GateRouteArguments(TypedDict):
     """The arguments a gate-route program hands its body, besides the width."""
 
-    edge_values: Mapping[RegimeName, Mapping[RegimeName, FloatND]]
+    edge_values: frozendict[RegimeName, frozendict[RegimeName, FloatND]]
     next_states: StatesPerRegime
     new_agent_regime_ids: Int1D
     agents_in_regime: Bool1D
@@ -721,7 +728,7 @@ class _GateFoldBody:
 
     regime: Regime
     name: RegimeName
-    regimes: Mapping[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     period: int
 
     @property
@@ -737,13 +744,13 @@ class _GateFoldBody:
             regimes=self.regimes,
             period=self.period,
             next_regime_to_V_arr=arguments["next_regime_to_V_arr"],
-            base_state_action_spaces=MappingProxyType({}),
+            base_state_action_spaces=frozendict({}),
             target_states_by_target=arguments["target_states_by_target"],
             edge_values=arguments["edge_values"],
             flat_params=arguments["flat_params"],
             fold_age=arguments["fold_age"],
         )
-        return MappingProxyType(
+        return frozendict(
             {
                 target: folded[target]
                 for target in self.regime.gated_edges
@@ -817,18 +824,16 @@ def _fail_if_the_streamed_reduction_is_wrong(
 
 def _decision_agent_arg_names(*, context: SolverBuildContext) -> tuple[str, ...]:
     """Return the decision arguments carrying a per-agent leading axis."""
-    names = tuple(context.state_action_space.states)
+    names = context.state_action_space.state_names
     if context.has_taste_shocks:
         names = (*names, "taste_shock_key")
     if context.current_iid_draw_plan is not None:
-        names = tuple(
-            dict.fromkeys(
-                (
-                    *names,
-                    *sorted(context.current_iid_draw_plan.state_inputs),
-                    CURRENT_IID_KEYS_ARGUMENT,
-                    CURRENT_IID_OVERRIDES_ARGUMENT,
-                )
+        names = unique_in_order(
+            (
+                *names,
+                *context.current_iid_draw_plan.state_input_order,
+                CURRENT_IID_KEYS_ARGUMENT,
+                CURRENT_IID_OVERRIDES_ARGUMENT,
             )
         )
     return names
@@ -909,10 +914,6 @@ def _decision_body(
             agent_arg_names=agent_arg_names,
             n_bound_records=n_bound_records,
         )
-    from _lcm.regime_building.max_Q_over_a import (  # noqa: PLC0415
-        _get_extra_param_names,
-    )
-
     action_names = context.state_action_space.action_names
     state_names = context.state_action_space.state_names
     q_and_f_arg_names = frozenset(inspect.signature(Q_and_F).parameters)
@@ -920,7 +921,7 @@ def _decision_body(
         Q_and_F=Q_and_F, action_names=action_names, state_names=state_names
     )
     extra_param_names = list(
-        dict.fromkeys((*extra_param_names, *context.pareto_weights.param_names))
+        unique_in_order((*extra_param_names, *context.pareto_weights.param_names))
     )
     cell = with_signature(
         _StreamedArgmaxQOverA(
@@ -1073,7 +1074,7 @@ def _select_cell_outputs(
     `function` is an agent-tiled body, possibly under the keyword bindings the
     model layer wraps around it; the bindings are kept around the new body.
     """
-    bindings: list[Mapping[str, PytreeValue]] = []
+    bindings: list[dict[str, PytreeValue]] = []
     inner = function
     while isinstance(inner, partial):
         if inner.args:
@@ -1162,7 +1163,7 @@ def _decision_with_action_parts(
             else body(parts=parts)
         ),
         args=list(
-            dict.fromkeys(
+            unique_in_order(
                 (
                     *inspect.signature(parts).parameters,
                     *pareto_weights.arg_names,
@@ -1293,7 +1294,7 @@ class _StreamedArgmaxQOverA:
     def __call__(
         self,
         *,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: PytreeValue,
     ) -> tuple[IntND, FloatND] | BoundedResult[tuple[IntND, FloatND]]:
         """Return the chosen action's flat identity and every member's value."""
@@ -1326,7 +1327,7 @@ class _StreamedArgmaxQOverA:
         )
 
     def _household_fold(
-        self, *, block_width: int, states_actions_params: Mapping[str, PytreeValue]
+        self, *, block_width: int, states_actions_params: dict[str, PytreeValue]
     ) -> Callable[
         ..., CollectiveHardMaxResult | BoundedResult[CollectiveHardMaxResult]
     ]:
@@ -1471,10 +1472,10 @@ class _AgentTiled:
 
 # keyword-only-exempt: library-callback=jax.lax.map
 def _evaluate_agent_tile(
-    agent: Mapping[ReferenceName, PytreeValue],
+    agent: dict[ReferenceName, PytreeValue],
     *,
     func: Callable[..., PytreeValue],
-    shared: Mapping[ReferenceName, PytreeValue],
+    shared: dict[ReferenceName, PytreeValue],
 ) -> PytreeValue:
     """Evaluate one agent's cell of a tiled simulation body."""
     return func(**agent, **shared)
@@ -1499,7 +1500,7 @@ class _ArgumentsBoundAtDispatch:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Bind complete forward arguments, refusing a model-build context."""
         if isinstance(context, SimulationBuildContext):
             return context.call_arguments

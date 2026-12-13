@@ -7,10 +7,9 @@ input bytes and retained originals. This is a conservative admission bound.
 """
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
-from types import MappingProxyType
 
 import jax
 
@@ -66,16 +65,14 @@ def payload_bytes(*, tree: ShapeDtypePytree) -> dict[jax.Device, int]:
     return result
 
 
-def add_bytes(
-    *, target: dict[jax.Device, int], source: Mapping[jax.Device, int]
-) -> None:
+def add_bytes(*, target: dict[jax.Device, int], source: dict[jax.Device, int]) -> None:
     """Sum distinct declared storage slots per actual backend device."""
     for device, count in source.items():
         target[device] = target.get(device, 0) + count
 
 
 def maximum_bytes(
-    *, target: dict[jax.Device, int], source: Mapping[jax.Device, int]
+    *, target: dict[jax.Device, int], source: dict[jax.Device, int]
 ) -> None:
     """Combine phases that cannot execute concurrently."""
     for device, count in source.items():
@@ -95,9 +92,9 @@ class ChunkProfileInventory:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         agent_arg_names: tuple[ReferenceName, ...] = (),
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
         devices: tuple[jax.Device, ...] | None = None,
     ) -> ShapeDtypePytree:
@@ -105,12 +102,14 @@ class ChunkProfileInventory:
         devices = self.runtime.agent_devices if devices is None else devices
         agent = agent_operand_sharding(devices=devices)
         shared = simulation_value_sharding(stored_sharding=agent, devices=devices)
-        placed = {
-            name: abstract_tree(
-                tree=value, sharding=agent if name in agent_arg_names else shared
-            )
-            for name, value in arguments.items()
-        }
+        placed = frozendict(
+            {
+                name: abstract_tree(
+                    tree=value, sharding=agent if name in agent_arg_names else shared
+                )
+                for name, value in arguments.items()
+            }
+        )
         compiled = self.runtime.operations.prepare_abstract(
             function=function,
             arguments=placed,
@@ -133,7 +132,7 @@ class ChunkProfileInventory:
         name: str,
         executable: jax.stages.Compiled,
         memory: CompilerMemoryReservation,
-        arguments: Mapping[ReferenceName, ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, ShapeDtypePytree],
         devices: tuple[jax.Device, ...] | None = None,
     ) -> ShapeDtypePytree:
         """Adopt the caller's already-read compiler report; never reread it here."""

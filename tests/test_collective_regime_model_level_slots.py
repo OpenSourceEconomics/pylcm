@@ -64,7 +64,7 @@ def test_collective_discrete_action_may_come_from_the_model_level_slot() -> None
     broadcast_model = Model(
         edges=model.edges,
         regimes={
-            name: replace(regime, actions={})
+            name: regime.replace(actions={})
             for name, regime in model.user_regimes.items()
         },
         ages=AGES,

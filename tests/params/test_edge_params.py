@@ -9,7 +9,6 @@ a value written under the source regime itself never reaches the law.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -531,11 +530,11 @@ def test_law_argument_named_like_a_target_is_rejected() -> None:
 
 def test_kernel_params_refuse_a_key_both_the_regime_and_its_edges_hold() -> None:
     """A source's kernels cannot bind one key from two namespaces."""
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "working": MappingProxyType({"dead__rate": jnp.array(1.0)}),
-            "edges": MappingProxyType(
-                {"working": MappingProxyType({"dead__rate": jnp.array(2.0)})}
+            "working": frozendict({"dead__rate": jnp.array(1.0)}),
+            "edges": frozendict(
+                {"working": frozendict({"dead__rate": jnp.array(2.0)})}
             ),
         }
     )
@@ -829,8 +828,8 @@ def _dormant_selector_model(*, variable: str, n_periods: int) -> Model:
     return Model(
         ages=AgeGrid(start=0, inclusive_stop=last_age, step="Y"),
         regimes={
-            "alive": Regime(functions={"utility": _constant_utility}),
             "dead": Regime(functions={"utility": _constant_utility}),
+            "alive": Regime(functions={"utility": _constant_utility}),
         },
         regime_id_class=_LifeId,
         initial_nodes={0: "alive"},
@@ -876,16 +875,16 @@ def _dormant_scored_selector_model(*, function_level: str, n_periods: int) -> Mo
     return Model(
         ages=AgeGrid(start=0, inclusive_stop=last_age, step="Y"),
         regimes={
-            "alive": Regime(
-                functions={
-                    "utility": _constant_utility,
-                    **({"score": _score} if on_regime else {}),
-                }
-            ),
             "dead": Regime(
                 functions={
                     "utility": _constant_utility,
                     **({"score": None} if not on_regime else {}),
+                }
+            ),
+            "alive": Regime(
+                functions={
+                    "utility": _constant_utility,
+                    **({"score": _score} if on_regime else {}),
                 }
             ),
         },

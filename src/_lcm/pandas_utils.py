@@ -3,9 +3,8 @@
 import functools
 import inspect
 import warnings
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax.numpy as jnp
@@ -30,7 +29,6 @@ from _lcm.params.temporal import (
     validate_temporal_variants,
 )
 from _lcm.processes import _ContinuousStochasticProcess
-from _lcm.processes.joint_normal_lowering import JointStateEntry
 from _lcm.reachability import ModelReachability
 from _lcm.regime_building.collective import (
     NO_ROLE,
@@ -55,6 +53,7 @@ from _lcm.typing import (
     StateName,
 )
 from _lcm.utils.ast_inspection import _get_func_indexing_params, time_index_names
+from _lcm.utils.containers import by_position
 from _lcm.utils.functools import is_user_function
 from _lcm.utils.namespace import ParamsQnameDepth
 from _lcm.value_grid_inputs import encode_grid_codes, encode_grid_values
@@ -87,6 +86,7 @@ from lcm.typing import (
     Phase,
     ReferenceName,
     UserFunction,
+    UserParams,
     UserParamsNode,
     ValueND,
 )
@@ -105,7 +105,7 @@ type _ParamConsumer = (
 )
 
 
-def has_series(params: Mapping[str, UserParamsNode]) -> bool:
+def has_series(params: UserParams) -> bool:
     """Check if any leaf value in a params mapping is a pd.Series."""
     for value in params.values():
         if isinstance(value, pd.Series):
@@ -126,7 +126,7 @@ def has_series(params: Mapping[str, UserParamsNode]) -> bool:
 def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
     *,
     df: pd.DataFrame,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     array_writer: CanonicalArrayWriter | None = None,
     ages: TimeAxis | None = None,
@@ -205,15 +205,15 @@ def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
     }
     discrete_state_names: set[StateName] = set()
 
-    # Process per regime group (vectorised .map() within each group)
-    for regime_name, group in df.groupby("regime_name"):
+    # Output arrays follow row positions; DataFrame index labels may be
+    # reordered, noninteger, nonconsecutive, or repeated.
+    for regime_name, positions in df.groupby("regime_name").indices.items():
+        idx = np.asarray(positions, dtype=np.intp)
+        group = df.iloc[idx]
         user_regime = user_regimes[str(regime_name)]
-        idx = group.index
         discrete_grids = {
             name: grid
-            for name, grid in _state_grids_with_carried_domains(
-                user_regime.states
-            ).items()
+            for name, grid in _state_grids_with_carried_domains(user_regime).items()
             if isinstance(grid, DiscreteGrid)
         }
         discrete_state_names |= discrete_grids.keys()
@@ -298,16 +298,18 @@ def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
         initial_conditions["own_member"] = _role_codes_from_labels(
             labels=df["own_member"],
             user_regimes=user_regimes,
+            regime_names_to_ids=regime_names_to_ids,
             array_writer=array_writer,
         )
 
-    return MappingProxyType(initial_conditions)
+    return frozendict(initial_conditions)
 
 
 def _role_codes_from_labels(
     *,
     labels: pd.Series,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
+    regime_names_to_ids: RegimeNamesToIds,
     array_writer: CanonicalArrayWriter | None = None,
 ) -> Int1D:
     """Convert an `own_member` label column back to role codes.
@@ -320,6 +322,8 @@ def _role_codes_from_labels(
         labels: The frame's `own_member` column, as labels.
         user_regimes: Mapping of regime names to user-provided `Regime`
             instances, the source of the role vocabulary.
+        regime_names_to_ids: Immutable mapping from regime names to integer
+            indices, the order in which the vocabulary numbers the roles.
         array_writer: Optional owner admitting the role-code device upload.
 
     Returns:
@@ -329,7 +333,10 @@ def _role_codes_from_labels(
         ValueError: A label names no member any regime declares.
     """
     role_ids = build_role_vocabulary(
-        {name: regime.members for name, regime in user_regimes.items()}
+        members_by_regime=frozendict(
+            {name: regime.members for name, regime in user_regimes.items()}
+        ),
+        regime_names_to_ids=regime_names_to_ids,
     )
     text = labels.astype("string")
     named = text.notna()
@@ -368,7 +375,7 @@ def _map_discrete_labels(
     values: pd.Series,
     grid: DiscreteGrid,
     result_array: np.ndarray,
-    idx: pd.Index,
+    idx: np.ndarray,
     col: str,
     regime_name: RegimeName,
 ) -> None:
@@ -389,20 +396,21 @@ def _map_discrete_labels(
 
 def convert_series_in_params(
     *,
-    flat_params: Mapping[RegimeName, Mapping[str, UserParamsNode]],
+    flat_params: frozendict[RegimeName, frozendict[str, UserParamsNode]],
     ages: TimeAxis,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
-    declared_transitions: Mapping[RegimeName, tuple[Transition, ...]],
-    declared_vocabulary: Mapping[RegimeName, EdgeVocabulary],
+    declared_transitions: frozendict[RegimeName, tuple[Transition, ...]],
+    declared_vocabulary: frozendict[RegimeName, EdgeVocabulary],
     array_writer: CanonicalArrayWriter | None = None,
-    required_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    required_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     reachability: ModelReachability | None = None,
-    phase_transitions: Mapping[Phase, Mapping[RegimeName, Transition]] | None = None,
-    query_periods_by_phase: Mapping[
-        str, Mapping[RegimeName, tuple[int, ...]]
-    ] = MappingProxyType({}),
+    phase_transitions: frozendict[Phase, frozendict[RegimeName, Transition]]
+    | None = None,
+    query_periods_by_phase: frozendict[
+        str, frozendict[RegimeName, tuple[int, ...]]
+    ] = frozendict({}),
     use_categorical_codes: bool = False,
 ) -> FlatParams:
     """Convert pd.Series leaves in already-broadcast internal params to JAX arrays.
@@ -449,15 +457,15 @@ def convert_series_in_params(
 
     """
     # User leaves (scalars, arrays, Series, mapping and sequence leaves).
-    result: dict[RegimeName, Mapping[str, _ConvertedParamsNode]] = {}
+    result: dict[RegimeName, frozendict[str, _ConvertedParamsNode]] = {}
     for regime_name, regime_params in flat_params.items():
         if regime_name == EDGES:
-            result[EDGES] = MappingProxyType(
+            result[EDGES] = frozendict(
                 {
-                    source: MappingProxyType(
+                    source: frozendict(
                         _convert_edge_params(
                             source=source,
-                            leaves=cast("Mapping[str, UserParamsNode]", leaves),
+                            leaves=cast("UserParams", leaves),
                             declared_transitions=declared_transitions.get(source, ()),
                             ages=ages,
                             user_regimes=user_regimes,
@@ -471,11 +479,13 @@ def convert_series_in_params(
                             declarations_by_phase=(
                                 None
                                 if phase_transitions is None
-                                else {
-                                    phase: declarations[source]
-                                    for phase, declarations in phase_transitions.items()
-                                    if source in declarations
-                                }
+                                else frozendict(
+                                    {
+                                        phase: laws[source]
+                                        for phase, laws in phase_transitions.items()
+                                        if source in laws
+                                    }
+                                )
                             ),
                         )
                     )
@@ -511,6 +521,10 @@ def convert_series_in_params(
                 all_funcs[name] = Phased(
                     solve=solve_funcs[name], simulate=simulate_funcs[name]
                 )
+        phase_functions: frozendict[Phase, frozendict[str, _ParamConsumer]] = (
+            frozendict({"solve": solve_funcs, "simulate": simulate_funcs})
+        )
+        consumers = frozendict(all_funcs)
         converted_regime: dict[str, _ConvertedParamsNode] = {}
         for func_param, value in regime_params.items():
             # Function lookup exists only to infer a Series leaf's indexing axes.
@@ -527,7 +541,7 @@ def convert_series_in_params(
                 parts=parts,
                 param_name=param_name,
                 user_regime=user_regime,
-                all_funcs=all_funcs,
+                all_funcs=consumers,
             )
 
             # Runtime grid/process params are scalar — no AST inspection.
@@ -561,14 +575,14 @@ def convert_series_in_params(
                     required_periods_by_regime=required_periods_by_regime,
                     reachability=reachability,
                     user_regime=user_regime,
-                    phase_functions={"solve": solve_funcs, "simulate": simulate_funcs},
+                    phase_functions=phase_functions,
                     query_periods_by_phase=query_periods_by_phase,
                 ),
             )
-        result[regime_name] = converted_regime
+        result[regime_name] = frozendict(converted_regime)
     return cast(
         "FlatParams",
-        MappingProxyType({k: MappingProxyType(v) for k, v in result.items()}),
+        frozendict(result),
     )
 
 
@@ -576,21 +590,21 @@ def _convert_edge_params(
     *,
     source: RegimeName,
     # User leaves, keyed by slot path; the values are heterogeneous.
-    leaves: Mapping[str, UserParamsNode],
+    leaves: UserParams,
     declared_transitions: tuple[Transition, ...],
     ages: TimeAxis,
-    user_regimes: Mapping[RegimeName, UserRegime],
-    declared_vocabulary: Mapping[RegimeName, EdgeVocabulary],
+    user_regimes: frozendict[RegimeName, UserRegime],
+    declared_vocabulary: frozendict[RegimeName, EdgeVocabulary],
     regime_names_to_ids: RegimeNamesToIds,
     array_writer: CanonicalArrayWriter | None,
-    required_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    required_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     reachability: ModelReachability | None = None,
-    declarations_by_phase: Mapping[Phase, Transition] | None = None,
-    query_periods_by_phase: Mapping[
-        str, Mapping[RegimeName, tuple[int, ...]]
-    ] = MappingProxyType({}),
+    declarations_by_phase: frozendict[Phase, Transition] | None = None,
+    query_periods_by_phase: frozendict[
+        str, frozendict[RegimeName, tuple[int, ...]]
+    ] = frozendict({}),
     use_categorical_codes: bool = False,
-) -> MappingProxyType[str, _ConvertedParamsNode]:
+) -> frozendict[str, _ConvertedParamsNode]:
     """Convert the Series leaves of one source's `edges` slots.
 
     A slot's key is the declaration path of the callable reading it, so that
@@ -668,7 +682,7 @@ def _convert_edge_params(
                 ),
             ),
         )
-    return MappingProxyType(converted)
+    return frozendict(converted)
 
 
 def _phase_param_periods(
@@ -677,7 +691,7 @@ def _phase_param_periods(
     regime_name: RegimeName,
     periods: tuple[int, ...],
     reachability: ModelReachability | None,
-    query_periods_by_phase: Mapping[str, Mapping[RegimeName, tuple[int, ...]]],
+    query_periods_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]],
 ) -> tuple[int, ...]:
     """Combine this phase's physical/Full dates with its actual policy queries."""
     side = "solution" if phase == "solve" else "simulation"
@@ -704,11 +718,11 @@ def _regime_param_periods(
     func_name: FunctionName,
     regime_name: RegimeName,
     ages: TimeAxis,
-    required_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
+    required_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
     reachability: ModelReachability | None,
     user_regime: UserRegime,
-    phase_functions: Mapping[Phase, Mapping[str, _ParamConsumer]],
-    query_periods_by_phase: Mapping[str, Mapping[RegimeName, tuple[int, ...]]],
+    phase_functions: frozendict[Phase, frozendict[str, _ParamConsumer]],
+    query_periods_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]],
 ) -> tuple[int, ...]:
     """Require only slots where a declaring phase can read this parameter."""
     steps = (
@@ -772,18 +786,18 @@ def _edge_param_periods(
     param_name: ParameterName,
     ages: TimeAxis,
     source_periods: tuple[int, ...],
-    declarations_by_phase: Mapping[Phase, Transition] | None,
+    declarations_by_phase: frozendict[Phase, Transition] | None,
     reachability: ModelReachability | None,
     source: RegimeName,
-    query_periods_by_phase: Mapping[str, Mapping[RegimeName, tuple[int, ...]]],
+    query_periods_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]],
 ) -> tuple[int, ...]:
     """Read scheduled laws at their source, and gate functions at their target."""
     required: set[int] = set()
     period_by_age = _period_by_age(ages)
-    variants: tuple[tuple[Phase | None, Transition], ...] = (
+    variants: Iterable[tuple[Phase | None, Transition]] = (
         tuple((None, declaration) for declaration in declarations)
         if declarations_by_phase is None
-        else tuple(declarations_by_phase.items())
+        else declarations_by_phase.items()
     )
     for phase, declaration in variants:
         steps = source_periods
@@ -881,12 +895,36 @@ def _joint_variants(
     return (raw,)
 
 
+def _output_variants(
+    *,
+    regime: UserRegime,
+    target: RegimeName,
+    state_name: StateName,
+    phase: Phase | None,
+) -> tuple[UserFunction, ...]:
+    """Visit producers in phase order. Each phase has at most one producer."""
+    phases: tuple[Phase, ...] = ("solve", "simulate") if phase is None else (phase,)
+    outputs: list[UserFunction] = []
+    for current in phases:
+        producer = None
+        for raw in regime.joint_transitions.get(target, {}).values():
+            (joint,) = _joint_variants(raw=raw, phase=current)
+            if state_name in joint.outputs:
+                if producer is not None:
+                    msg = f"Two producers for {target}.{state_name} in {current}."
+                    raise InvalidParamsError(msg)
+                producer = joint.outputs[state_name]
+        if producer is not None and (not outputs or outputs[-1] is not producer):
+            outputs.append(producer)
+    return tuple(outputs)
+
+
 def _resolve_param_consumer(
     *,
     parts: tuple[str, ...],
     param_name: ParameterName,
     user_regime: UserRegime,
-    all_funcs: Mapping[str, _ParamConsumer],
+    all_funcs: frozendict[str, _ParamConsumer],
     phase: Phase | None = None,
 ) -> tuple[UserFunction | None, FunctionName]:
     """Resolve a flattened param path to the callable declaring its Series leaf.
@@ -929,11 +967,8 @@ def _resolve_param_consumer(
         target, public_func_name, _ = parts
         if public_func_name.startswith("next_"):
             state_name = public_func_name.removeprefix("next_")
-            output_variants = tuple(
-                joint.outputs[state_name]
-                for raw in user_regime.joint_transitions.get(target, {}).values()
-                for joint in _joint_variants(raw=raw, phase=phase)
-                if state_name in joint.outputs
+            output_variants = _output_variants(
+                regime=user_regime, target=target, state_name=state_name, phase=phase
             )
             if output_variants:
                 return (
@@ -962,7 +997,9 @@ def _resolve_param_consumer(
     )
     if resolved in member_aggregators:
         variants = koopmans_aggregator_variants(
-            declaration=member_aggregators[resolved], phase=phase
+            declaration=member_aggregators[resolved],
+            phase=phase,
+            members=user_regime.members,
         )
         return (
             _variant_declaring(variants=variants, param_name=param_name)
@@ -984,10 +1021,10 @@ def _resolve_param_consumer(
 
 def _resolve_age_specialized(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
     ages: TimeAxis,
     periods: tuple[int, ...],
-) -> Mapping[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Replace each `AgeSpecializedFunction` by its function at the first period.
 
     A marker publishes a generic signature and no source, so its parameters'
@@ -999,7 +1036,7 @@ def _resolve_age_specialized(
     if not periods:
         return functions
     coordinate = specialization_coordinate_at(ages=ages, step=periods[0])
-    return MappingProxyType(
+    return frozendict(
         {
             name: func.build(coordinate)
             if isinstance(func, AgeSpecializedFunction)
@@ -1016,10 +1053,10 @@ def _convert_param_value(
     param_name: ParameterName,
     func_name: FunctionName,
     ages: TimeAxis,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     regime_name: RegimeName | None,
-    declared_categoricals: Mapping[ReferenceName, DiscreteGrid],
+    declared_categoricals: frozendict[ReferenceName, DiscreteGrid],
     array_writer: CanonicalArrayWriter | None = None,
     required_periods: tuple[int, ...] | None = None,
     use_categorical_codes: bool = False,
@@ -1116,7 +1153,8 @@ def _convert_param_value(
     if isinstance(value, UserMappingLeaf):
         return UserMappingLeaf({k: recurse(value=v) for k, v in value.data.items()})
     if isinstance(value, UserSequenceLeaf):
-        return UserSequenceLeaf(tuple(recurse(value=v) for v in value.data))
+        entries = value.data
+        return UserSequenceLeaf(tuple(recurse(value=v) for v in entries))
     if isinstance(value, (Array, np.ndarray)) and value.ndim:
         _check_raw_time_array(
             managed=managed, func=func, param_name=param_name, ages=ages, name=name
@@ -1165,10 +1203,10 @@ def array_from_series(
     param_name: ParameterName,
     func_name: FunctionName,
     ages: TimeAxis,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     regime_name: RegimeName | None = None,
-    declared_categoricals: Mapping[ReferenceName, DiscreteGrid] = MappingProxyType({}),
+    declared_categoricals: frozendict[ReferenceName, DiscreteGrid] = frozendict({}),
     array_writer: CanonicalArrayWriter | None = None,
     required_periods: tuple[int, ...] | None = None,
     use_categorical_codes: bool = False,
@@ -1243,10 +1281,12 @@ def array_from_series(
         )
 
     # A declared grid labels a level whose variable demand pruned from the regime.
-    grids = {
-        **declared_categoricals,
-        **_resolve_categoricals(user_regimes=user_regimes, regime_name=regime_name),
-    }
+    grids = frozendict(
+        {
+            **declared_categoricals,
+            **_resolve_categoricals(user_regimes=user_regimes, regime_name=regime_name),
+        }
+    )
     # An index `<name>_code` is the position of the discrete variable `<name>`,
     # whose level the Series names `<name>`.
     indexing_params = [
@@ -1333,9 +1373,9 @@ def array_from_series(
 
 def _resolve_categoricals(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_name: RegimeName | None,
-) -> MappingProxyType[str, DiscreteGrid]:
+) -> frozendict[str, DiscreteGrid]:
     """Build combined categorical lookup from model grids and regime overrides.
 
     Collect discrete state and action grids, then merge in the regime's
@@ -1357,7 +1397,7 @@ def _resolve_categoricals(
     if regime_name is not None:
         user_regime = user_regimes[regime_name]
         for grids_mapping in (
-            _state_grids_with_carried_domains(user_regime.states),
+            _state_grids_with_carried_domains(user_regime),
             user_regime.actions,
         ):
             grids.update(
@@ -1384,7 +1424,7 @@ def _resolve_categoricals(
                     )
                     raise ValueError(msg)
                 grids[name] = grid
-    return MappingProxyType(grids)
+    return frozendict(grids)
 
 
 def _is_runtime_grid_param(*, func_name: FunctionName, user_regime: UserRegime) -> bool:
@@ -1444,7 +1484,7 @@ def _age_level_mapping(ages: TimeAxis) -> _LevelMapping:
     return _LevelMapping(
         name=coordinate_kind(ages),
         size=step_count(ages),
-        get_code_from_label=labels.__getitem__,
+        get_code_from_label=frozendict(labels).__getitem__,
     )
 
 
@@ -1463,7 +1503,7 @@ def _grid_level_mapping(
         `_LevelMapping` mapping the level's labels, values or codes to codes.
 
     """
-    label_to_code = dict(zip(grid.categories, grid.codes, strict=True))
+    label_to_code = frozendict(zip(grid.categories, grid.codes, strict=True))
     return _LevelMapping(
         name=name,
         size=len(grid.categories),
@@ -1477,7 +1517,7 @@ def _grid_level_mapping(
 def _build_level_mappings_for_param(
     *,
     indexing_params: list[str],
-    grids: Mapping[str, DiscreteGrid],
+    grids: frozendict[str, DiscreteGrid],
     ages: TimeAxis,
     use_categorical_codes: bool = False,
 ) -> tuple[_LevelMapping, ...]:
@@ -1519,8 +1559,8 @@ def _build_level_mappings_for_param(
 def _build_outcome_mapping(
     *,
     func_name: FunctionName,
-    grids: Mapping[str, DiscreteGrid],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    grids: frozendict[str, DiscreteGrid],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     use_categorical_codes: bool = False,
 ) -> _LevelMapping:
@@ -1549,7 +1589,11 @@ def _build_outcome_mapping(
             name="next_regime",
             size=len(regime_names_to_ids),
             get_code_from_label=_RegimeIdCode(regime_names_to_ids=regime_names_to_ids),
-            valid_labels=tuple(regime_names_to_ids),
+            valid_labels=tuple(
+                by_position(
+                    items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
+                )
+            ),
         )
 
     path = tree_path_from_qname(func_name)
@@ -1764,7 +1808,7 @@ def _validate_and_reorder_levels(
 def _validate_state_columns(
     *,
     state_columns: set[str],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     initial_regimes: list[RegimeName],
 ) -> None:
     """Validate that DataFrame columns match model states."""
@@ -1806,7 +1850,7 @@ def _format_missing_state_detail(*, name: str, required_by: list[str]) -> str:
 
 def _collect_state_names(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     initial_regimes: list[RegimeName],
 ) -> frozenset[str]:
     """Collect all state names from initial regimes.
@@ -1825,8 +1869,8 @@ def _collect_state_names(
 
 
 def _state_grids_with_carried_domains(
-    states: Mapping[StateName, JointStateEntry],
-) -> MappingProxyType[StateName, Grid | AgeSpecializedGrid]:
+    regime: UserRegime,
+) -> frozendict[StateName, Grid | AgeSpecializedGrid]:
     """Replace each carried-state declaration by its simulate-phase grid.
 
     A carried value (declared via `Phased(solve=..., simulate=Grid)`) is a
@@ -1836,20 +1880,20 @@ def _state_grids_with_carried_domains(
     `AgeSpecializedGrid` is passed through unchanged — it is a continuous state,
     so every consumer (all of which filter for `DiscreteGrid`) skips it.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: cast("Grid", spec.simulate)
             if isinstance(spec, Phased)
             else cast("Grid | AgeSpecializedGrid", spec)
-            for name, spec in states.items()
+            for name, spec in regime.states.items()
             if spec is not None
         }
     )
 
 
 def _build_discrete_grid_lookup(
-    user_regimes: Mapping[RegimeName, UserRegime],
-) -> MappingProxyType[str, DiscreteGrid]:
+    user_regimes: frozendict[RegimeName, UserRegime],
+) -> frozendict[str, DiscreteGrid]:
     """Collect all DiscreteGrid instances from states and actions across regimes.
 
     Args:
@@ -1865,7 +1909,7 @@ def _build_discrete_grid_lookup(
     lookup: dict[str, DiscreteGrid] = {}
     for regime_name, user_regime in user_regimes.items():
         for grids_mapping in (
-            _state_grids_with_carried_domains(user_regime.states),
+            _state_grids_with_carried_domains(user_regime),
             user_regime.actions,
         ):
             for var_name, grid in grids_mapping.items():
@@ -1881,7 +1925,7 @@ def _build_discrete_grid_lookup(
                             raise ValueError(msg)
                     else:
                         lookup[var_name] = grid
-    return MappingProxyType(lookup)
+    return frozendict(lookup)
 
 
 # Pseudo-function keys in the params template whose parameters are declared as a

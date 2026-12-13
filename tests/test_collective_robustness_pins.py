@@ -36,7 +36,8 @@ def test_regime_weights_keep_the_values_they_were_declared_with() -> None:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _wife_payoff, "m": _husband_payoff},
+                utilities={"m": _husband_payoff, "f": _wife_payoff},
+                tie_order=("f", "m"),
                 objective=ParetoObjective(weights=declared_weights),
             )
         },

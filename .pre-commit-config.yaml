@@ -21,7 +21,7 @@ repos:
         args:
           - --maxkb=10000
       - id: check-ast
-        language_version: python3.14
+        language_version: python3.15
       - id: check-case-conflict
       - id: check-docstring-first
       - id: check-merge-conflict
@@ -29,7 +29,7 @@ repos:
       - id: check-vcs-permalinks
       - id: check-yaml
       - id: debug-statements
-        language_version: python3.14
+        language_version: python3.15
       - id: end-of-file-fixer
       - id: fix-byte-order-marker
         types:
@@ -56,7 +56,7 @@ repos:
     hooks:
       - id: check-github-workflows
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.7
     hooks:
       - id: ruff-check
         args:
@@ -74,14 +74,14 @@ repos:
           - pyi
           - python
   - repo: https://github.com/astral-sh/ty-pre-commit
-    rev: v1.1.0
+    rev: v1.4.0
     hooks:
       - id: ty
         # Run ty directly so import resolution uses `[tool.ty] environment.python`.
         # Keep this dependency pin aligned with the hook revision above.
         entry: ty check
         additional_dependencies:
-          - ty==1.1.0
+          - ty==1.4.0
   - repo: https://github.com/kynan/nbstripout
     rev: 0.9.2
     hooks:
@@ -213,6 +213,23 @@ repos:
         files: ^((src|tests|benchmarks)/.*\.py|docs/.*\.ipynb)$
         exclude: ^src/_lcm_regime_finder/
         require_serial: true
+      # Check direct iteration and comprehensions across the entire source tree.
+      - id: mapping-order
+        name: positions come from names, not a mapping's order
+        entry: pixi run -e type-checking python -m tests.ci.mapping_order
+        args:
+          - --iteration-files=.*
+        language: system
+        files: ^src/.*\.py$
+        require_serial: true
+      # This check scans the whole engine.
+      - id: engine-mapping-annotations
+        name: engine annotations use concrete mapping types
+        entry: pixi run -e type-checking python -m tests.ci.engine_mapping_annotations
+        language: system
+        files: ^(src/_lcm/.*|tests/ci/engine_mapping_annotations)\.py$
+        pass_filenames: false
+        require_serial: true
       # Whole-repository analysis: a change in one file can orphan code in another.
       - id: dead-code
         name: no internal or test code without a caller
@@ -283,9 +300,9 @@ repos:
 ci:
   autoupdate_schedule: monthly
   # pre-commit.ci has no pixi environments and blocks network at hook runtime;
-  # the GitHub Actions run-ty job covers type checking and the keyword-only and
-  # precise-annotation conventions, while pixi-lock-check needs a pixi binary
-  # that pre-commit.ci does not provide.
+  # the GitHub Actions run-ty job covers type checking and the keyword-only,
+  # precise-annotation and mapping-order conventions, while pixi-lock-check
+  # needs a pixi binary that pre-commit.ci does not provide.
   # CPU manifest contract tests also check canonical bytes; the local fixing
   # hook requires Pixi and therefore runs only in developer clones.
   #
@@ -300,6 +317,8 @@ ci:
     - candidate-certificate-anchors
     - keyword-only-convention
     - precise-annotations
+    - mapping-order
+    - engine-mapping-annotations
     - dead-code
     - ty
     - pixi-lock-check

@@ -246,7 +246,7 @@ def test_dated_model_edges_are_the_declared_support_at_each_period(
     period: int,
 ) -> None:
     """The exit age reaches only `then`; earlier ages only the ordinary law."""
-    expected = {0: ("dead", "working"), 3: ("retirement",)}[period]
+    expected = {0: ("working", "dead"), 3: ("retirement",)}[period]
     targets = _dated_model().reachability.solution.targets_by_period[period]
     assert targets["working"] == expected
 
@@ -321,8 +321,8 @@ def test_dated_model_accepts_targetless_kernels_with_explicit_graph(
         },
     )
     assert model.reachability.solution.targets_by_period[3]["working"] == (
-        "dead",
         "retirement",
+        "dead",
     )
 
 
@@ -360,7 +360,7 @@ def test_choose_routes_to_the_returned_regime_code() -> None:
         ),
     )
     targets = model.reachability.solution.targets_by_period[3]
-    assert targets["working"] == ("dead", "retirement")
+    assert targets["working"] == ("retirement", "dead")
 
 
 def _model_with_entries(initial_nodes: UserInitialNodes) -> Model:
@@ -889,7 +889,7 @@ def test_the_graph_supplies_the_destinations_of_a_target_tagged_law(
     bound = _bind_law(
         law=wrapper(func=lambda: RegimeId.dead, targets=("dead",)),
         targets=("working", "dead", "retirement"),
-        fallbacks=(),
+        fallbacks=frozenset(),
         source="working",
         age=25,
         side="solve",

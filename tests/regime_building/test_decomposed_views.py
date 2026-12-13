@@ -35,14 +35,22 @@ def _budget(wealth: ContinuousState) -> FloatND:
 
 def test_a_collective_utility_becomes_one_entry_per_member() -> None:
     """Each member's body lands under the name the engine reads."""
-    raw = {"utility": CollectiveUtility(utilities={"f": _u_f, "m": _u_m})}
+    raw = {
+        "utility": CollectiveUtility(
+            utilities={"m": _u_m, "f": _u_f}, tie_order=("f", "m")
+        )
+    }
 
     assert dict(decompose_functions(raw)) == {"utility_f": _u_f, "utility_m": _u_m}
 
 
 def test_the_declaration_object_never_reaches_the_engine() -> None:
     """Nothing under `"utility"` survives decomposition."""
-    raw = {"utility": CollectiveUtility(utilities={"f": _u_f, "m": _u_m})}
+    raw = {
+        "utility": CollectiveUtility(
+            utilities={"m": _u_m, "f": _u_f}, tie_order=("f", "m")
+        )
+    }
 
     assert "utility" not in decompose_functions(raw)
 
@@ -50,7 +58,9 @@ def test_the_declaration_object_never_reaches_the_engine() -> None:
 def test_a_delegated_body_is_taken_from_the_entry_it_delegates_to() -> None:
     """A `None` body means the regime's own `utility_<s>` is that utility."""
     raw = {
-        "utility": CollectiveUtility(utilities={"f": None, "m": _u_m}),
+        "utility": CollectiveUtility(
+            utilities={"m": _u_m, "f": None}, tie_order=("f", "m")
+        ),
         "utility_f": _u_f,
     }
 
@@ -61,7 +71,9 @@ def test_member_entries_follow_the_declaration_not_the_mapping() -> None:
     """The household's own order survives however the entries arrived."""
     raw = {
         "utility_m": _u_m,
-        "utility": CollectiveUtility(utilities={"f": _u_f, "m": None}),
+        "utility": CollectiveUtility(
+            utilities={"m": None, "f": _u_f}, tie_order=("f", "m")
+        ),
     }
 
     assert list(decompose_functions(raw)) == ["utility_f", "utility_m"]
@@ -76,7 +88,11 @@ def test_a_regime_declaring_no_household_is_left_alone() -> None:
 
 def test_decomposing_functions_twice_changes_nothing() -> None:
     """The transformation is idempotent, so a second engine stage is safe."""
-    raw = {"utility": CollectiveUtility(utilities={"f": _u_f, "m": _u_m})}
+    raw = {
+        "utility": CollectiveUtility(
+            utilities={"m": _u_m, "f": _u_f}, tie_order=("f", "m")
+        )
+    }
     once = decompose_functions(raw)
 
     assert dict(decompose_functions(once)) == dict(once)
@@ -85,7 +101,11 @@ def test_decomposing_functions_twice_changes_nothing() -> None:
 def test_a_phased_member_body_reaches_the_engine_whole() -> None:
     """The phase split happens downstream, so the container survives intact."""
     body = Phased(solve=_u_m, simulate=_u_m_simulate)
-    raw = {"utility": CollectiveUtility(utilities={"m": body, "f": _u_f})}
+    raw = {
+        "utility": CollectiveUtility(
+            utilities={"f": _u_f, "m": body}, tie_order=("m", "f")
+        )
+    }
 
     assert decompose_functions(raw)["utility_m"] is body
 

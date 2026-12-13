@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -37,26 +36,30 @@ class Offer:
 
 def _plan(*, group: sh.ShockGroup) -> CurrentIIDDrawPlan:
     params_template, param_roles, callable_parameters = _create_group_template(
-        group=group, states=frozenset(), functions={}
+        group=group, states=frozenset(), functions=frozendict()
     )
     return CurrentIIDDrawPlan(
-        bindings={
-            "risk": ShockBinding(
-                group=group,
-                state_inputs=frozenset(),
-                state_domains={},
-                categorical_domains={},
-                functions={},
-                params_template=params_template,
-                param_roles=param_roles,
-                callable_parameters=callable_parameters,
-            )
-        }
+        group_order=("risk",),
+        bindings=frozendict(
+            {
+                "risk": ShockBinding(
+                    group=group,
+                    state_input_order=(),
+                    helper_order=(),
+                    state_domains=frozendict(),
+                    categorical_domains=frozendict(),
+                    functions=frozendict(),
+                    params_template=params_template,
+                    param_roles=param_roles,
+                    callable_parameters=callable_parameters,
+                )
+            }
+        ),
     )
 
 
-def _keys(*, group: sh.ShockGroup) -> Mapping[sh.ShockName, jax.Array]:
-    return {name: jax.random.key(index + 31) for index, name in enumerate(group.shocks)}
+def _keys(*, group: sh.ShockGroup) -> dict[sh.ShockName, jax.Array]:
+    return {name: jax.random.key(index + 31) for index, name in enumerate(group.order)}
 
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
@@ -84,7 +87,8 @@ def test_draw_frame_retains_named_bases_and_existing_action(*, compiled: bool) -
     """An overridden base passes through the current law and preserves other draws."""
     assert hasattr(CurrentIIDDrawPlan, "realise"), "current-IID draw frame missing"
     group = sh.ShockGroup(
-        shocks={"income": sh.Normal(mu=10, sigma=3), "taste": sh.Normal(mu=0, sigma=1)},
+        shocks={"taste": sh.Normal(mu=0, sigma=1), "income": sh.Normal(mu=10, sigma=3)},
+        order=("income", "taste"),
         nodes=sh.MonteCarlo(1, seed=0),
     )
     plan = _plan(group=group)
@@ -114,7 +118,7 @@ def test_draw_frame_retains_named_bases_and_existing_action(*, compiled: bool) -
         frame.addressed_bases["income"], plain.held_bases["income"]
     )
     np.testing.assert_array_equal(frame.held_bases["income"], 2.0)
-    assert isinstance(frame.physical, MappingProxyType)
+    assert isinstance(frame.physical, frozendict)
 
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
@@ -177,7 +181,8 @@ def test_complete_correlated_physical_frame_and_singular_support() -> None:
         (1.0, (2.0, 2.0), (2.0, None)),
     ):
         group = sh.ShockGroup(
-            shocks={"a": sh.Normal(mu=0, sigma=1), "b": sh.Normal(mu=0, sigma=1)},
+            shocks={"b": sh.Normal(mu=0, sigma=1), "a": sh.Normal(mu=0, sigma=1)},
+            order=("a", "b"),
             correlation=((1.0, rho), (rho, 1.0)),
             nodes=sh.MonteCarlo(1, seed=0),
         )
@@ -223,7 +228,8 @@ def test_complete_correlated_physical_frame_and_singular_support() -> None:
 def test_partial_and_mixed_correlated_physical_refuse() -> None:
     """Correlated physical overrides require the complete frame alone."""
     group = sh.ShockGroup(
-        shocks={"a": sh.Normal(mu=0, sigma=1), "b": sh.Normal(mu=0, sigma=1)},
+        shocks={"b": sh.Normal(mu=0, sigma=1), "a": sh.Normal(mu=0, sigma=1)},
+        order=("a", "b"),
         correlation=((1.0, 0.5), (0.5, 1.0)),
         nodes=sh.MonteCarlo(1, seed=0),
     )
@@ -242,7 +248,7 @@ def test_partial_and_mixed_correlated_physical_refuse() -> None:
                     "period": jnp.asarray(0, dtype=jnp.int32),
                     "age": jnp.asarray(0.0),
                 },
-                overrides=overrides,
+                overrides=frozendict(overrides),
             )
 
 
@@ -298,7 +304,8 @@ def test_discrete_physical_uses_addressed_interval_residual() -> None:
 def test_correlated_noninformative_frame_preserves_latent_custody() -> None:
     """A wholly constant physical frame retains every addressed base coordinate."""
     group = sh.ShockGroup(
-        shocks={"a": sh.Normal(mu=2, sigma=0), "b": sh.Normal(mu=3, sigma=0)},
+        shocks={"b": sh.Normal(mu=3, sigma=0), "a": sh.Normal(mu=2, sigma=0)},
+        order=("a", "b"),
         correlation=((1.0, 0.5), (0.5, 1.0)),
         nodes=sh.MonteCarlo(1, seed=0),
     )
@@ -329,7 +336,9 @@ def test_original_wrapper_keeps_decision_physical_status_contract() -> None:
     def choose(*, eps: FloatND) -> tuple[jax.Array, FloatND]:
         return jnp.asarray(eps > 2, dtype=jnp.int32), eps
 
-    arguments = {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+    arguments = frozendict(
+        {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+    )
     frame = plan.realise(keys=_keys(group=group), group_params={}, arguments=arguments)
     result = jax.jit(plan.wrap(choose))(
         **arguments, _lcm_current_iid={}, _lcm_current_iid_keys=_keys(group=group)
@@ -386,9 +395,10 @@ def test_shifted_singular_physical_frame_requires_exact_recovered_witness(
     """A rounded frame without an exact recovered witness remains unresolved."""
     group = sh.ShockGroup(
         shocks={
-            "x": sh.Normal(mu=0.7, sigma=np.sqrt(2)),
             "y": sh.Normal(mu=-0.3, sigma=np.sqrt(2)),
+            "x": sh.Normal(mu=0.7, sigma=np.sqrt(2)),
         },
+        order=("x", "y"),
         correlation=((1.0, 1.0), (1.0, 1.0)),
         nodes=sh.MonteCarlo(1, seed=0),
     )
@@ -404,7 +414,9 @@ def test_shifted_singular_physical_frame_requires_exact_recovered_witness(
         },
     )
     reconstructed = group.transform(
-        base_nodes=jnp.stack(tuple(frame.held_bases.values()))[None]
+        base_nodes=jnp.stack(tuple(frame.held_bases[name] for name in group.order))[
+            None
+        ]
     )
     word_type = np.uint64 if jnp.asarray(base).dtype.itemsize == 8 else np.uint32
     matches = all(
@@ -436,7 +448,9 @@ def test_physical_frame_replays_under_target_law() -> None:
         shocks={"eps": sh.Normal(mu=10, sigma=3)}, nodes=sh.MonteCarlo(1, seed=0)
     )
     replay = target.transform(
-        base_nodes=jnp.stack(tuple(frame.held_bases.values()))[None]
+        base_nodes=jnp.stack(tuple(frame.held_bases[name] for name in target.order))[
+            None
+        ]
     )
     replay.raise_if_invalid()
     np.testing.assert_array_equal(replay.values["eps"], [16.0])
@@ -463,7 +477,8 @@ def test_rounded_large_location_singular_inverse_is_unresolved() -> None:
     """Lost affine information cannot be certified by a location-sized tolerance."""
     large = float(2 ** (np.finfo(np.dtype(jnp.result_type(0.0))).nmant + 3))
     group = sh.ShockGroup(
-        shocks={"a": sh.Normal(mu=large, sigma=1), "b": sh.Normal(mu=0, sigma=1)},
+        shocks={"b": sh.Normal(mu=0, sigma=1), "a": sh.Normal(mu=large, sigma=1)},
+        order=("a", "b"),
         correlation=((1.0, 1.0), (1.0, 1.0)),
         nodes=sh.MonteCarlo(1, seed=0),
     )
@@ -532,7 +547,8 @@ def test_categorical_physical_rejects_integer_narrowing() -> None:
 def test_singular_physical_frame_rejects_adjacent_float_contradiction() -> None:
     """Identical producing coordinates cannot emit different represented values."""
     group = sh.ShockGroup(
-        shocks={"a": sh.Normal(mu=0, sigma=1), "b": sh.Normal(mu=0, sigma=1)},
+        shocks={"b": sh.Normal(mu=0, sigma=1), "a": sh.Normal(mu=0, sigma=1)},
+        order=("a", "b"),
         correlation=((1.0, 1.0), (1.0, 1.0)),
         nodes=sh.MonteCarlo(1, seed=0),
     )
@@ -554,7 +570,8 @@ def test_singular_physical_frame_rejects_adjacent_float_contradiction() -> None:
 def test_draw_frame_retains_runtime_correlation_admission_context() -> None:
     """A retained producer context includes the actual admitted correlation support."""
     group = sh.ShockGroup(
-        shocks={"a": sh.Normal(mu=0, sigma=1), "b": sh.Normal(mu=0, sigma=1)},
+        shocks={"b": sh.Normal(mu=0, sigma=1), "a": sh.Normal(mu=0, sigma=1)},
+        order=("a", "b"),
         correlation=None,
         nodes=sh.MonteCarlo(1, seed=0),
     )
@@ -580,12 +597,15 @@ def test_exact_identity_allows_partial_physical_and_runtime_change_refuses(
     """Actual identity needs no correlated completion; changed correlation refuses."""
     identity = ((1.0, 0.0), (0.0, 1.0))
     group = sh.ShockGroup(
-        shocks={"a": sh.Normal(mu=2, sigma=3), "b": sh.Normal(mu=0, sigma=1)},
+        shocks={"b": sh.Normal(mu=0, sigma=1), "a": sh.Normal(mu=2, sigma=3)},
+        order=("a", "b"),
         correlation=None if runtime else identity,
         nodes=sh.MonteCarlo(1, seed=0),
     )
     plan = _plan(group=group)
-    arguments = {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+    arguments = frozendict(
+        {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+    )
     group_params = (
         {
             "risk": {
@@ -632,7 +652,8 @@ def test_seedless_supplied_group_keeps_physical_bits_and_exact_joint_support(
 ) -> None:
     """A support witness is not a latent draw, including singular constant laws."""
     group = sh.ShockGroup(
-        shocks={"a": sh.Normal(mu=2, sigma=sigma), "b": sh.Normal(mu=2, sigma=sigma)},
+        shocks={"b": sh.Normal(mu=2, sigma=sigma), "a": sh.Normal(mu=2, sigma=sigma)},
+        order=("a", "b"),
         correlation=((1.0, rho), (rho, 1.0)),
         nodes=sh.MonteCarlo(1, seed=0),
     )
@@ -642,7 +663,7 @@ def test_seedless_supplied_group_keeps_physical_bits_and_exact_joint_support(
     }
     physical, valid = supplied_group_values(
         group=group,
-        supplied=observed,
+        supplied=frozendict(observed),
         params={},
         inputs={},
         admitted_correlation_support=None,
@@ -657,7 +678,7 @@ def test_seedless_supplied_group_keeps_physical_bits_and_exact_joint_support(
         )
         _, consistent = supplied_group_values(
             group=group,
-            supplied=contradictory,
+            supplied=frozendict(contradictory),
             params={},
             inputs={},
             admitted_correlation_support=None,
@@ -692,8 +713,9 @@ def test_complete_mixed_frame_recovers_canonical_witness(
             name: sh.LogNormal(mu=0, sigma=0)
             if constant_log_normal and name != informative
             else sh.Normal(mu=0, sigma=int(name == informative))
-            for name in ("a", "b")
+            for name in ("b", "a")
         },
+        order=("a", "b"),
         correlation=((1.0, rho), (rho, 1.0)),
         nodes=sh.MonteCarlo(1, seed=0),
     )
@@ -708,7 +730,7 @@ def test_complete_mixed_frame_recovers_canonical_witness(
     baseline = {"a": jnp.asarray(-0.0), "b": jnp.asarray(-0.0)}
     supplied = {
         name: sh.PhysicalValues(values=producing.values[name][0])
-        for name in reversed(tuple(group.shocks))
+        for name in reversed(group.order)
     }
 
     def recover() -> tuple[
@@ -717,12 +739,12 @@ def test_complete_mixed_frame_recovers_canonical_witness(
         recovered = apply_overrides(
             group=group,
             addressed=baseline,
-            overrides=supplied,
+            overrides=frozendict(supplied),
             params={},
             inputs={},
             admitted_correlation_support=None,
         )
-        actual_bases = jnp.stack(tuple(recovered.bases[name] for name in group.shocks))
+        actual_bases = jnp.stack(tuple(recovered.bases[name] for name in group.order))
         reconstructed = group.transform(base_nodes=actual_bases[None])
         support = {}
         for name in group.shocks:
@@ -756,13 +778,16 @@ def test_complete_mixed_actual_frame_keeps_original_addressed_custody(
 ) -> None:
     """Overriding a full produced frame keeps original-row randomness distinct."""
     group = sh.ShockGroup(
-        shocks={"a": sh.Normal(mu=0, sigma=0), "b": sh.Normal(mu=0, sigma=1)},
+        shocks={"b": sh.Normal(mu=0, sigma=1), "a": sh.Normal(mu=0, sigma=0)},
+        order=("a", "b"),
         correlation=((1.0, 0.5), (0.5, 1.0)),
         nodes=sh.MonteCarlo(1, seed=0),
     )
     plan = _plan(group=group)
     keys = _keys(group=group)
-    arguments = {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+    arguments = frozendict(
+        {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+    )
 
     # Draw the original in the replay's own mode; the comparison is bitwise.
     def realise() -> CurrentIIDDrawFrame:
@@ -778,7 +803,7 @@ def test_complete_mixed_actual_frame_keeps_original_addressed_custody(
             arguments=arguments,
             overrides={
                 name: sh.PhysicalValues(values=original.physical[name])
-                for name in reversed(tuple(group.shocks))
+                for name in reversed(group.order)
             },
         )
 
@@ -802,10 +827,11 @@ def test_complete_mixed_singular_support_rejects_adjacent_contradiction(
     """A seedless support witness cannot authenticate contradictory physical bits."""
     group = sh.ShockGroup(
         shocks={
-            "a": sh.Normal(mu=0, sigma=1),
-            "b": sh.Normal(mu=0, sigma=0),
             "c": sh.Normal(mu=0, sigma=1),
+            "b": sh.Normal(mu=0, sigma=0),
+            "a": sh.Normal(mu=0, sigma=1),
         },
+        order=("a", "b", "c"),
         correlation=((1.0, 1.0, -1.0), (1.0, 1.0, -1.0), (-1.0, -1.0, 1.0)),
         nodes=sh.MonteCarlo(1, seed=0),
     )
@@ -842,7 +868,8 @@ def test_complete_mixed_singular_support_rejects_adjacent_contradiction(
 def test_complete_mixed_runtime_mask_uses_current_law_parameters() -> None:
     """Runtime constant marginals select the current physical support equations."""
     group = sh.ShockGroup(
-        shocks={"a": sh.Normal(mu=0, sigma=None), "b": sh.Normal(mu=0, sigma=None)},
+        shocks={"b": sh.Normal(mu=0, sigma=None), "a": sh.Normal(mu=0, sigma=None)},
+        order=("a", "b"),
         correlation=((1.0, 1.0), (1.0, 1.0)),
         nodes=sh.MonteCarlo(1, seed=0),
     )
@@ -858,7 +885,7 @@ def test_complete_mixed_runtime_mask_uses_current_law_parameters() -> None:
             group=group,
             supplied={
                 name: sh.PhysicalValues(values=producing.values[name][0])
-                for name in reversed(tuple(group.shocks))
+                for name in reversed(group.order)
             },
             params=params,
             inputs={},
@@ -870,6 +897,6 @@ def test_complete_mixed_runtime_mask_uses_current_law_parameters() -> None:
         physical, valid = function(jnp.asarray(scales))
         assert bool(valid)
         np.testing.assert_array_equal(
-            jnp.stack(tuple(physical[name] for name in group.shocks)),
+            jnp.stack(tuple(physical[name] for name in group.order)),
             2 * jnp.asarray(scales),
         )

@@ -197,8 +197,8 @@ def _unilateral(
         ),
         "partnered": Regime(
             states={
-                "experience": experience,
                 "partner": DiscreteGrid(category_class=_Partner),
+                "experience": experience,
             },
             actions={"work": work},
             functions={"utility": _flat_partnered if one_period else _partnered},
@@ -234,7 +234,8 @@ def _unilateral(
                 shocks={
                     "offer": Discrete(categories=_Offer, probs=offer_probs),
                     "offered": Discrete(categories=_Partner, probs=partner_probs),
-                }
+                },
+                order=("offered", "offer"),
             ),
         },
         n_periods=1 if one_period else 2,
@@ -466,7 +467,8 @@ def _rare_pair(
     if several:
         pair["c"] = Discrete(categories=_Binary, probs=(0.5, 0.5))
         utility = staying_reading_d
-    shocks = {"pair": Group(shocks=pair)}
+    order = ("a", "b", "c") if several else ("a", "b")
+    shocks = {"pair": Group(shocks=pair, order=order)}
     if several:
         shocks["other"] = Group(
             shocks={"d": Discrete(categories=_Binary, probs=(0.5, 0.5))}
@@ -477,12 +479,14 @@ def _rare_pair(
             states={"wealth": wealth},
             actions={"work": work},
             functions={
-                "utility": CollectiveUtility(utilities=dict.fromkeys(members, utility))
+                "utility": CollectiveUtility(
+                    utilities=dict.fromkeys(members, utility), tie_order=members
+                )
                 if landing
                 else utility
             },
             constraints={"never_feasible": _never_feasible} if infeasible else {},
-            shocks=tuple(shocks),
+            shocks=("pair", "other") if several else ("pair",),
             state_transitions={"wealth": _past_the_grid} if landing else {},
             composition_action=CompositionAction(
                 destinations=dict.fromkeys(
@@ -517,7 +521,9 @@ def _rare_pair(
         states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2, off_grid="raise")},
         actions={"work": work},
         functions={
-            "utility": CollectiveUtility(utilities=dict.fromkeys(members, _zero))
+            "utility": CollectiveUtility(
+                utilities=dict.fromkeys(members, _zero), tie_order=members
+            )
         },
     )
     return Model(
@@ -819,8 +825,8 @@ def test_a_query_with_a_collapsed_group_refuses_to_keep_groups(
             node=node,
             definitions=kernel.definitions,
             period=node.read.period,
-            fixed={},
-            projection_operands={},
-            information_arguments={},
+            fixed=frozendict({}),
+            projection_operands=frozendict({}),
+            information_arguments=frozendict({}),
             kept=(0,),
         )

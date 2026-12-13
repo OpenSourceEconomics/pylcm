@@ -29,10 +29,9 @@ recorded layout from these descriptors and reports `layout`.
 
 import logging
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from typing import TypedDict
 
 import jax
@@ -63,7 +62,7 @@ type CompiledShardingTree = (
     | DataclassInstance
     | tuple[CompiledShardingTree, ...]
     | list[CompiledShardingTree]
-    | Mapping[str, CompiledShardingTree]
+    | dict[str, CompiledShardingTree]
 )
 
 
@@ -85,10 +84,10 @@ class PeriodKernelContext(TypedDict):
     ages: TimeAxis
     """The model's time axis."""
 
-    next_regime_to_continuation: MappingProxyType[RegimeName, ContinuationPayload]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     """Next period's continuation payload per publishing regime."""
 
-    next_edge_to_V_arr: MappingProxyType[tuple[RegimeName, RegimeName], FloatND]
+    next_edge_to_V_arr: frozendict[tuple[RegimeName, RegimeName], FloatND]
     """Next period's gated-edge value per `(source, target)` edge."""
 
     retain_replay: bool
@@ -101,7 +100,7 @@ class PeriodKernelContext(TypedDict):
 class PeriodCompileInputs(PeriodKernelContext):
     """The inputs one regime-period's cores are lowered against."""
 
-    next_regime_to_V_arr: MappingProxyType[RegimeName, ValueTemplate]
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate]
     """Next period's value array per regime.
 
     The solve hands only computed arrays. A replay keeps every regime's entry in
@@ -116,7 +115,7 @@ class PeriodKernelKwargs(PeriodCompileInputs):
     logger: logging.Logger
     """Logger the adapter reports through."""
 
-    period_solution: Mapping[RegimeName, FloatND]
+    period_solution: dict[RegimeName, FloatND]
     """Value arrays of the regimes already solved in this period."""
 
 
@@ -255,7 +254,7 @@ class PeriodLayouts:
     leaves: tuple[LeafLayoutDescriptor, ...]
     """One descriptor per array leaf of `kernel_kwargs`, in leaf order."""
 
-    cores: Mapping[str, CoreLayoutDescriptor | None]
+    cores: frozendict[str, CoreLayoutDescriptor | None]
     """One entry per core, keyed as the kernel publishes them. The value is
     `None` for a core whose executable publishes no input/output shardings —
     the eager route's `_EagerCore` is one — which records the layout block as
@@ -322,7 +321,7 @@ def describe_sharding(*, sharding: jax.sharding.Sharding) -> ShardingDescriptor:
 def describe_array_leaves(
     *,
     tree: PeriodKernelKwargs,
-    next_value_templates: Mapping[RegimeName, ValueTemplate] = MappingProxyType({}),
+    next_value_templates: frozendict[RegimeName, ValueTemplate] = frozendict({}),
 ) -> tuple[LeafLayoutDescriptor, ...]:
     """Describe every `jax.Array` leaf of a pytree, in leaf order.
 
@@ -365,10 +364,10 @@ def describe_array_leaves(
 
 
 def computed_next_values(
-    *, next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate]
-) -> MappingProxyType[RegimeName, FloatND]:
+    *, next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate]
+) -> frozendict[RegimeName, FloatND]:
     """Return the next-period values that are arrays, leaving out any template."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: value
             for name, value in next_regime_to_V_arr.items()
@@ -379,16 +378,16 @@ def computed_next_values(
 
 def padded_next_values(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate],
-    templates: Mapping[RegimeName, ValueTemplate],
-) -> MappingProxyType[RegimeName, ValueTemplate]:
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
+    templates: frozendict[RegimeName, ValueTemplate],
+) -> frozendict[RegimeName, ValueTemplate]:
     """Return every template regime's next-period value, or its template if none.
 
     The solve holds values only for the regimes solved at the next period, but a
     capture records every regime's. A template stands in for the rest, so the
     padding never occupies the device.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: next_regime_to_V_arr.get(name, template)
             for name, template in templates.items()
@@ -435,8 +434,8 @@ def capture_kernel_inputs(
     regime_name: RegimeName,
     period: int,
     kernel_kwargs: PeriodKernelKwargs,
-    compiled_cores: Mapping[str, PlannedCore],
-    next_value_templates: Mapping[RegimeName, ValueTemplate],
+    compiled_cores: frozendict[str, PlannedCore],
+    next_value_templates: frozendict[RegimeName, ValueTemplate],
 ) -> None:
     """Write this regime-period's kernel inputs if it is the selected target.
 
@@ -490,8 +489,8 @@ def _period_layouts(
     regime: Regime,
     period: int,
     kernel_kwargs: PeriodKernelKwargs,
-    compiled_cores: Mapping[str, PlannedCore],
-    next_value_templates: Mapping[RegimeName, ValueTemplate],
+    compiled_cores: frozendict[str, PlannedCore],
+    next_value_templates: frozendict[RegimeName, ValueTemplate],
 ) -> PeriodLayouts:
     """Collect the layout descriptors of one regime-period."""
     kernel = regime.solution.period_kernels[period]
@@ -507,14 +506,14 @@ def _period_layouts(
         route=f"{kernel_type.__module__}.{kernel_type.__qualname__}",
         device_ids=_layout_device_ids(leaves=leaves, cores=cores),
         leaves=leaves,
-        cores=cores,
+        cores=frozendict(cores),
     )
 
 
 def _layout_device_ids(
     *,
     leaves: tuple[LeafLayoutDescriptor, ...],
-    cores: Mapping[str, CoreLayoutDescriptor | None],
+    cores: dict[str, CoreLayoutDescriptor | None],
 ) -> tuple[int, ...]:
     """Return the ids of the devices the recorded placements use, in host order.
 
@@ -569,7 +568,7 @@ def _describe_transfer(*, transfer: ResolvedValueTransfer) -> ValueTransferDescr
 def rebuild_sharding(
     *,
     descriptor: ShardingDescriptor,
-    device_by_recorded_id: Mapping[int, jax.Device],
+    device_by_recorded_id: frozendict[int, jax.Device],
 ) -> jax.sharding.Sharding:
     """Rebuild one recorded placement over the devices standing in for it.
 

@@ -77,7 +77,7 @@ def _make_model() -> Model:
         functions={"utility": lambda: 0.0},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={0: "alive"},

@@ -73,18 +73,21 @@ _RANDOM_HELPER_MUTATIONS = {
 }
 
 _PROFILED_HELPER_MUTATIONS = {
+    "transition_lotteries:active_keys_dropped": (
+        "src/_lcm/simulation/transitions.py",
+        "for name in simulation.transition_plans[target].lottery_order",
+        "for name in ()",
+    ),
     "automatic_params:consumer_devices_ignored": (
         "src/_lcm/simulation/entry_allocations.py",
         (
-            "devices = tuple(\n"
-            "                dict.fromkeys(\n"
-            "                    device\n"
-            "                    for phase in phases\n"
-            "                    for device in (\n"
-            "                        phase.placed_devices()\n"
-            "                        if phase.sharded_state_names\n"
-            "                        else phase.placed_devices()[:1]\n"
-            "                    )\n"
+            "devices = unique_in_order(\n"
+            "                device\n"
+            "                for phase in phases\n"
+            "                for device in (\n"
+            "                    phase.placed_devices()\n"
+            "                    if phase.sharded_state_names\n"
+            "                    else phase.placed_devices()[:1]\n"
             "                )\n"
             "            )"
         ),
@@ -128,8 +131,8 @@ _PROFILED_HELPER_MUTATIONS = {
         "src/_lcm/simulation/simulate.py",
         (
             'agent_arg_names=("flat_indices",)\n'
-            "                if indices_optimal_actions.ndim\n"
-            "                else (),"
+            "                    if indices_optimal_actions.ndim\n"
+            "                    else (),"
         ),
         'agent_arg_names=("flat_indices",),',
     ),
@@ -183,11 +186,13 @@ _PROFILED_HELPER_MUTATIONS = {
         (
             '            labels=df["own_member"],\n'
             "            user_regimes=user_regimes,\n"
+            "            regime_names_to_ids=regime_names_to_ids,\n"
             "            array_writer=array_writer,"
         ),
         (
             '            labels=df["own_member"],\n'
             "            user_regimes=user_regimes,\n"
+            "            regime_names_to_ids=regime_names_to_ids,\n"
             "            array_writer=None,"
         ),
     ),
@@ -315,26 +320,26 @@ _PROFILED_HELPER_MUTATIONS = {
     "simulation_entry:canonical_padding_inputs_omitted": (
         "src/_lcm/simulation/entry_allocations.py",
         'self._stages["initial"] = initial_conditions',
-        'self._stages["initial"] = MappingProxyType({})',
+        'self._stages["initial"] = frozendict({})',
     ),
     "simulation_entry:padding_budget_bypassed": (
         "src/_lcm/simulation/entry_allocations.py",
         (
             "                    live_footprint=self.snapshot,\n"
-            "                    budget_devices=tuple(dict.fromkeys("
-            "(*self.devices, *live.spans))),\n"
+            "                    budget_devices=unique_in_order("
+            "(*self.devices, *live.devices)),\n"
             "                    budget_bytes=self.budget_bytes,"
         ),
         (
             "                    live_footprint=self.snapshot,\n"
-            "                    budget_devices=tuple(dict.fromkeys("
-            "(*self.devices, *live.spans))),\n"
+            "                    budget_devices=unique_in_order("
+            "(*self.devices, *live.devices)),\n"
             "                    budget_bytes=2**63 - 1,"
         ),
     ),
     "simulation_entry:excluded_source_inventory_omitted": (
         "src/_lcm/simulation/entry_allocations.py",
-        "budget_devices = tuple(dict.fromkeys((*self.devices, *live.spans)))",
+        "budget_devices = unique_in_order((*self.devices, *live.devices))",
         "budget_devices = self.devices",
     ),
     "simulation_entry:padding_wrong_row": (
@@ -480,18 +485,12 @@ _PROFILED_HELPER_MUTATIONS = {
         (
             "                fixed_input_arrays=(\n"
             "                    retained_input_arrays,\n"
-            "                    tuple(\n"
-            "                        (space.states, space.discrete_actions, "
-            "space.continuous_actions)\n"
-            "                        for space in base_state_action_spaces.values()"
+            "                    _base_space_arrays(spaces=base_state_action_spaces),"
         ),
         (
             "                fixed_input_arrays=(\n"
             "                    retained_input_arrays,\n"
-            "                    tuple(\n"
-            "                        (space.states, space.discrete_actions, "
-            "space.continuous_actions)\n"
-            "                        for space in ()"
+            "                    _base_space_arrays(spaces=frozendict()),"
         ),
     ),
     "solution_runtime:internal_output_reservation_omitted": (
@@ -550,8 +549,8 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "foreign_copy:source_devices_omitted": (
         "src/_lcm/simulation/solution_copies.py",
-        "dict.fromkeys((*budget_devices, *live.spans, *devices))",
-        "dict.fromkeys(budget_devices)",
+        "unique_in_order((*budget_devices, *live.devices, *devices))",
+        "unique_in_order(budget_devices)",
     ),
     "foreign_copy:cache_layout_omitted": (
         "src/_lcm/simulation/solution_copies.py",
@@ -714,7 +713,7 @@ _COMBINED_INPUT_MUTATIONS = {
             "                        independent_taste="
         ),
         (
-            "retained_footprint=DeviceBufferFootprint(spans=MappingProxyType({})),\n"
+            "retained_footprint=DeviceBufferFootprint(spans=frozendict({})),\n"
             "                        independent_taste="
         ),
     ),
@@ -726,7 +725,7 @@ _COMBINED_INPUT_MUTATIONS = {
     "chunk_admission:retained_values_ignored": (
         "src/_lcm/simulation/chunk_admission.py",
         "            retained_footprint,",
-        "            DeviceBufferFootprint(spans=MappingProxyType({})),",
+        "            DeviceBufferFootprint(spans=frozendict({})),",
     ),
     "chunk_admission:unpublished_reservation_fulfilled": (
         "src/_lcm/simulation/chunk_admission.py",
@@ -770,8 +769,8 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "chunk_profiles:outer_storage_omitted": (
         "src/_lcm/simulation/chunk_profiles.py",
-        "output_reservation=MappingProxyType(output_bank),",
-        "output_reservation=MappingProxyType({}),",
+        "output_reservation=frozendict(output_bank),",
+        "output_reservation=frozendict({}),",
     ),
     "chunk_dispatch:reserved_width_remaximized": (
         "src/_lcm/simulation/runtime.py",
@@ -786,7 +785,7 @@ _COMBINED_INPUT_MUTATIONS = {
     "chunk_dispatch:unit_width_handoff_omitted": (
         "src/_lcm/simulation/unit_executor.py",
         "axis_widths=self.axis_widths,",
-        "axis_widths=MappingProxyType({}),",
+        "axis_widths=frozendict({}),",
     ),
     "chunk_dispatch:readmission_before_slice_omitted": (
         "src/_lcm/simulation/simulate.py",
@@ -979,12 +978,12 @@ _FINITE_BUDGET_MUTATIONS = {
     "finite_budget:canonical_next_values_omitted": (
         "src/_lcm/simulation/program_arguments.py",
         (
-            '        "age": age,\n        "next_regime_to_V_arr": next'
-            "_values,\n        **references,"
+            '            "age": age,\n            "next_regime_to_V_arr": next'
+            "_values,\n            **references,"
         ),
         (
-            '        "age": age,\n        "next_regime_to_V_arr": {},\n'
-            "        **references,"
+            '            "age": age,\n            "next_regime_to_V_arr": {},\n'
+            "            **references,"
         ),
     ),
 }

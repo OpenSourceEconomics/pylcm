@@ -273,7 +273,7 @@ def _build_model(
         "couple_terminal": tuple(range(source_ends_at_age)),
     }
     return Model(
-        regimes={"couple": couple, "couple_terminal": couple_terminal},
+        regimes={"couple_terminal": couple_terminal, "couple": couple},
         ages=AGES,
         regime_id_class=CoupleRegimeId,
         initial_nodes={0: "couple"},
@@ -303,7 +303,8 @@ def _source_functions(
         return {"utility": per_member[member]}
     return {
         "utility": CollectiveUtility(
-            utilities={name: per_member[name] for name in household}
+            utilities={name: per_member[name] for name in household},
+            tie_order=household,
         )
     }
 
@@ -317,7 +318,8 @@ def _terminal_functions(
         return {"utility": per_member[member]}
     return {
         "utility": CollectiveUtility(
-            utilities={name: per_member[name] for name in household}
+            utilities={name: per_member[name] for name in household},
+            tie_order=household,
         )
     }
 

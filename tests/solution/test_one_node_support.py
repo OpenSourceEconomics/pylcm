@@ -73,13 +73,13 @@ def test_entering_a_one_node_support_yields_the_targets_value_there() -> None:
     model = Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                state_transitions={"shock": {"target": _enter_at_the_node}},
-                functions={"utility": _no_utility},
-            ),
             "target": Regime(
                 states={"shock": _ONE_NODE},
                 functions={"utility": _shock_plus_ten},
+            ),
+            "source": Regime(
+                state_transitions={"shock": {"target": _enter_at_the_node}},
+                functions={"utility": _no_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -102,17 +102,17 @@ def _model_entering_at(enter_law: UserFunction) -> Model:
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
+            "target": Regime(
+                states={"wealth": _WEALTH, "shock": _ONE_NODE},
+                functions={"utility": _shock_and_wealth},
+            ),
             "source": Regime(
                 states={"wealth": _WEALTH},
                 state_transitions={
-                    "shock": {"target": enter_law},
                     "wealth": {"target": _keep_wealth},
+                    "shock": {"target": enter_law},
                 },
                 functions={"utility": _no_utility},
-            ),
-            "target": Regime(
-                states={"shock": _ONE_NODE, "wealth": _WEALTH},
-                functions={"utility": _shock_and_wealth},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

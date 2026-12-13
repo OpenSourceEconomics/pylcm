@@ -535,24 +535,28 @@ def test_cross_regime_code_map_mismatch_rejected() -> None:
     so v1 requires one shared map.
     """
     all_grids = {
-        "alive": {"uncertainty": DiscreteGrid(category_class=Uncertainty)},
-        "retired": {"uncertainty": DiscreteGrid(category_class=UncertaintyReversed)},
+        "alive": frozendict({"uncertainty": DiscreteGrid(category_class=Uncertainty)}),
+        "retired": frozendict(
+            {"uncertainty": DiscreteGrid(category_class=UncertaintyReversed)}
+        ),
     }
     with pytest.raises(ModelInitializationError, match="map categories to the same"):
         _validate_conditioning_codes_agree_across_regimes(
-            on="uncertainty", all_grids=all_grids
+            on="uncertainty", all_grids=frozendict(all_grids)
         )
 
 
 def test_matching_code_maps_accepted() -> None:
     """The same categorical in every regime is the normal, allowed case."""
     all_grids = {
-        "alive": {"uncertainty": DiscreteGrid(category_class=Uncertainty)},
-        "retired": {"uncertainty": DiscreteGrid(category_class=Uncertainty)},
-        "dead": {},  # regimes without the conditioning state are simply skipped
+        "alive": frozendict({"uncertainty": DiscreteGrid(category_class=Uncertainty)}),
+        "retired": frozendict(
+            {"uncertainty": DiscreteGrid(category_class=Uncertainty)}
+        ),
+        "dead": frozendict(),  # regimes without the conditioning state are skipped
     }
     _validate_conditioning_codes_agree_across_regimes(
-        on="uncertainty", all_grids=all_grids
+        on="uncertainty", all_grids=frozendict(all_grids)
     )
 
 
@@ -1177,11 +1181,15 @@ def _working_values_by_education(
         .solve(params=_EDUCATION_PARAMS, log_level="off")
         .values
     )
-    working = [np.asarray(v["working"]) for v in values.values() if "working" in v]
+    working = [
+        np.asarray(values[t]["working"])
+        for t in sorted(values)
+        if "working" in values[t]
+    ]
     # `education` is the only axis with three points.
     return {
         edu: [np.take(v, code, axis=v.shape.index(3)) for v in working]
-        for code, edu in enumerate(_WAGE_LAW)
+        for code, edu in enumerate(("low", "middle", "high"))
     }
 
 

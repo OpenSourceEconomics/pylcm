@@ -5,7 +5,6 @@ import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 from shutil import copyfile
-from types import MappingProxyType
 
 import pytest
 
@@ -31,9 +30,7 @@ def grouped_mapper_mutations() -> Mapping[str, Mapping[str, str]]:
     population = direct_flow.grouped_mapper_mutation_specs(
         repo_root=Path(__file__).parents[1]
     )
-    return MappingProxyType(
-        {name: MappingProxyType(dict(spec)) for name, spec in population.items()}
-    )
+    return frozendict({name: frozendict(spec) for name, spec in population.items()})
 
 
 def test_grouped_mapper_population_is_independent() -> None:

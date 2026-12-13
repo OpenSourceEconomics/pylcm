@@ -29,6 +29,10 @@ A shock drawn and used within one period can instead be declared as a named `Sho
 is solved as the IID node states described here, while its published values integrate
 the nodes; see
 [Named current-IID shocks in endogenous-grid regimes](../reference/solvers.md#current-iid-egm).
+A group with two or more shocks names their order in `order`, a tuple of the shock
+names: it sets the base columns and the rows of `correlation`, while the order in which
+the `shocks` keys are written means nothing. See
+[IID shock declarations](../reference/shocks.md).
 
 ## Simulation draws
 

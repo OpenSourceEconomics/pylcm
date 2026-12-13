@@ -459,10 +459,15 @@ def test_an_undemanded_case_is_never_lowered(monkeypatch: pytest.MonkeyPatch) ->
     original = schedules_module._lower_side
 
     def recording_lower_side(
-        *, law_by_period: Mapping[int, PhaseLaw], code_by_name: Mapping[RegimeName, int]
+        *,
+        law_by_period: frozendict[int, PhaseLaw],
+        periods: tuple[int, ...],
+        code_by_name: frozendict[RegimeName, int],
     ) -> EnginePhaseLaw:
         lowered.extend(law_by_period.values())
-        return original(law_by_period=law_by_period, code_by_name=code_by_name)
+        return original(
+            law_by_period=law_by_period, periods=periods, code_by_name=code_by_name
+        )
 
     monkeypatch.setattr(schedules_module, "_lower_side", recording_lower_side)
     model = _model(initial_nodes={55: "working"})

@@ -2,7 +2,7 @@
 
 `canonicalize_phased_regimes` rewrites every regime's phase slices into the canonical
 target-granular form: each `state_transitions` value becomes a
-`Mapping[RegimeName, law]` over exactly the retained temporal targets that
+`frozendict[RegimeName, law]` over exactly the retained temporal targets that
 carry the state in that phase:
 
 - a bare law broadcasts over the retained carriers
@@ -32,7 +32,6 @@ graph and never re-infers reachability.
 
 import dataclasses
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.coarse_transition import _CoarseTransitionCell
@@ -53,24 +52,24 @@ from lcm.transition import AgeSpecializedGrid, JointTransition, StochasticTransi
 from lcm.typing import ContinuousState, DiscreteState, UserFunction
 
 type _CanonicalLaw = UserFunction | StochasticTransition
-type _CanonicalStateTransitions = MappingProxyType[
-    StateName, MappingProxyType[RegimeName, _CanonicalLaw]
+type _CanonicalStateTransitions = frozendict[
+    StateName, frozendict[RegimeName, _CanonicalLaw]
 ]
 type _CanonicalRegimeTransition = (
-    MappingProxyType[RegimeName, StochasticTransition | _CoarseTransitionCell] | None
+    frozendict[RegimeName, StochasticTransition | _CoarseTransitionCell] | None
 )
-type _CanonicalJointTransitions = MappingProxyType[
-    RegimeName, MappingProxyType[str, JointTransition]
+type _CanonicalJointTransitions = frozendict[
+    RegimeName, frozendict[str, JointTransition]
 ]
 
 
 def canonicalize_phased_regimes(
     *,
-    raw_specs: Mapping[RegimeName, PhasedRegimeSpec],
+    raw_specs: frozendict[RegimeName, PhasedRegimeSpec],
     all_regime_names: frozenset[RegimeName],
     solution_reachability: PhaseReachability | None = None,
     simulation_reachability: PhaseReachability | None = None,
-) -> MappingProxyType[RegimeName, PhasedRegimeSpec]:
+) -> frozendict[RegimeName, PhasedRegimeSpec]:
     """Canonicalize the laws of already phase-normalized regime specs.
 
     Args:
@@ -106,10 +105,12 @@ def canonicalize_phased_regimes(
             if phase_name == "solution"
             else simulation_reachability
         )
-        states_per_regime = {
-            regime_name: frozenset(getattr(spec, phase_name).grid_states)
-            for regime_name, spec in raw_specs.items()
-        }
+        states_per_regime = frozendict(
+            {
+                regime_name: frozenset(getattr(spec, phase_name).grid_states)
+                for regime_name, spec in raw_specs.items()
+            }
+        )
         for regime_name, spec in raw_specs.items():
             phase_slice: RegimePhaseSpec = getattr(spec, phase_name)
             canonical_targets = (
@@ -141,7 +142,7 @@ def canonicalize_phased_regimes(
             canonical_slice = dataclasses.replace(
                 phase_slice,
                 state_transitions=canonical_transitions,
-                markov_draw_laws=MappingProxyType(
+                markov_draw_laws=frozendict(
                     {
                         state_name: law
                         for state_name, law in _split_laws(phase_slice)[0].items()
@@ -162,13 +163,13 @@ def canonicalize_phased_regimes(
     if errors:
         raise ModelInitializationError(format_messages(sorted(set(errors))))
 
-    return MappingProxyType(canonical_specs)
+    return frozendict(canonical_specs)
 
 
 def _canonicalize_phase_transitions(
     *,
     phase_slice: RegimePhaseSpec,
-    states_per_regime: Mapping[RegimeName, frozenset[StateName]],
+    states_per_regime: frozendict[RegimeName, frozenset[StateName]],
     all_regime_names: frozenset[RegimeName] | None = None,
     source_label: str = "",
     temporal_targets: frozenset[RegimeName] | None = None,
@@ -181,7 +182,7 @@ def _canonicalize_phase_transitions(
     if all_regime_names is None:
         all_regime_names = frozenset(states_per_regime)
     if phase_slice.regime_transition is None:
-        return MappingProxyType({}), []
+        return frozendict({}), []
 
     bare_laws, per_target_laws = _split_laws(phase_slice)
 
@@ -194,7 +195,7 @@ def _canonicalize_phase_transitions(
         declared_targets if temporal_targets is None else temporal_targets
     )
 
-    canonical: dict[StateName, MappingProxyType[RegimeName, _CanonicalLaw]] = {}
+    canonical: dict[StateName, frozendict[RegimeName, _CanonicalLaw]] = {}
     for state_name, law in bare_laws.items():
         carriers = {
             target_regime_name
@@ -203,9 +204,7 @@ def _canonicalize_phase_transitions(
             and (target_regime_name, state_name) not in claimed_joint_cells
         }
         if carriers:
-            canonical[state_name] = MappingProxyType(
-                dict.fromkeys(sorted(carriers), law)
-            )
+            canonical[state_name] = frozendict(dict.fromkeys(sorted(carriers), law))
     for state_name, named in per_target_laws.items():
         declared_carriers = {
             target_regime_name
@@ -244,29 +243,29 @@ def _canonicalize_phase_transitions(
                 "cannot own the same state."
             )
         if cells:
-            canonical[state_name] = MappingProxyType(cells)
+            canonical[state_name] = frozendict(cells)
 
-    return MappingProxyType(canonical), errors
+    return frozendict(canonical), errors
 
 
 def _canonicalize_joint_transitions(
     *,
     phase_slice: RegimePhaseSpec,
-    states_per_regime: Mapping[RegimeName, frozenset[StateName]],
+    states_per_regime: frozendict[RegimeName, frozenset[StateName]],
     all_regime_names: frozenset[RegimeName],
     source_label: str,
     temporal_targets: frozenset[RegimeName],
 ) -> tuple[_CanonicalJointTransitions, list[str]]:
     """Validate explicit edge scope and unique output ownership of joint kernels."""
     if phase_slice.regime_transition is None:
-        return MappingProxyType({}), []
+        return frozendict({}), []
 
     declared_targets, errors = _declared_target_errors(
         regime_transition=phase_slice.regime_transition,
         all_regime_names=all_regime_names,
         source_label=source_label,
     )
-    canonical: dict[RegimeName, MappingProxyType[str, JointTransition]] = {}
+    canonical: dict[RegimeName, frozendict[str, JointTransition]] = {}
     for target, kernels in phase_slice.joint_transitions.items():
         if target not in all_regime_names:
             errors.append(
@@ -304,9 +303,9 @@ def _canonicalize_joint_transitions(
                     )
                 else:
                     owners[output] = kernel_name
-        canonical[target] = MappingProxyType(dict(kernels))
+        canonical[target] = frozendict(kernels)
 
-    return MappingProxyType(canonical), errors
+    return frozendict(canonical), errors
 
 
 def _canonicalize_regime_transition(
@@ -326,21 +325,21 @@ def _canonicalize_regime_transition(
         return None
     if isinstance(regime_transition, Mapping):
         cells = cast(
-            "Mapping[RegimeName, StochasticTransition | _CoarseTransitionCell]",
+            "frozendict[RegimeName, StochasticTransition | _CoarseTransitionCell]",
             regime_transition,
         )
-        return MappingProxyType(
+        return frozendict(
             {target: cell for target, cell in cells.items() if target in target_names}
         )
     cell = _CoarseTransitionCell(underlying=regime_transition)
-    return MappingProxyType(dict.fromkeys(sorted(target_names), cell))
+    return frozendict(dict.fromkeys(sorted(target_names), cell))
 
 
 def _split_laws(
     phase_slice: RegimePhaseSpec,
 ) -> tuple[
     dict[StateName, _CanonicalLaw],
-    dict[StateName, Mapping[RegimeName, _CanonicalLaw]],
+    dict[StateName, dict[RegimeName, _CanonicalLaw]],
 ]:
     """Split a slice's laws into bare and per-target groups, identities desugared.
 
@@ -348,14 +347,14 @@ def _split_laws(
     from the grid's intrinsic transition logic, not from `state_transitions`.
     """
     bare_laws: dict[StateName, _CanonicalLaw] = {}
-    per_target_laws: dict[StateName, Mapping[RegimeName, _CanonicalLaw]] = {}
+    per_target_laws: dict[StateName, dict[RegimeName, _CanonicalLaw]] = {}
     for state_name, raw in phase_slice.state_transitions.items():
         if isinstance(
             phase_slice.grid_states.get(state_name), _ContinuousStochasticProcess
         ):
             continue
         if isinstance(raw, Mapping):
-            named = cast("Mapping[RegimeName, _CanonicalLaw]", raw)
+            named = cast("frozendict[RegimeName, _CanonicalLaw]", raw)
             per_target_laws[state_name] = {
                 target_regime_name: _desugar_identity(
                     law=law,

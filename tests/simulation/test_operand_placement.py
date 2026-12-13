@@ -5,7 +5,6 @@ Run this module alone so its four-device CPU topology precedes initialization.
 
 from collections.abc import Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Never
 
 import jax
@@ -116,21 +115,23 @@ def test_runtime_places_shared_operands_on_agent_devices(*, prewarm: bool) -> No
     state = jax.device_put(jnp.arange(6, dtype=float), agent_sharding)
     action_grid = jax.device_put(jnp.arange(6, dtype=float), devices[0])
     reference = jax.device_put(jnp.full(6, 4.0), shared_sharding)
-    arguments = {
-        "state": state,
-        "action_grid": action_grid,
-        "params": MappingProxyType(
-            {"weights": jax.device_put(jnp.arange(1, 7, dtype=float), devices[0])}
-        ),
-        "age": jax.device_put(jnp.asarray(2.0), devices[0]),
-        "period": jax.device_put(jnp.int32(1), devices[0]),
-        "reference": MappingProxyType({"done": reference}),
-    }
+    arguments = frozendict(
+        {
+            "state": state,
+            "action_grid": action_grid,
+            "params": frozendict(
+                {"weights": jax.device_put(jnp.arange(1, 7, dtype=float), devices[0])}
+            ),
+            "age": jax.device_put(jnp.asarray(2.0), devices[0]),
+            "period": jax.device_put(jnp.int32(1), devices[0]),
+            "reference": frozendict({"done": reference}),
+        }
+    )
     runtime = SimulationRuntime(
         execution=ResolvedExecution(
             device_ids=(1, 2, 3),
             sharded_states=frozenset({"state"}),
-            axis_widths=MappingProxyType({"agent": 3}),
+            axis_widths=frozendict({"agent": 3}),
             device_memory_bytes=None,
         ),
         enable_jit=True,
@@ -173,12 +174,14 @@ def test_operand_placement_preserves_agents_and_addressed_values(
     keys = jax.device_put(jax.random.split(jax.random.key(0), 6), devices[0])
     value = jax.device_put(jnp.arange(6.0), devices[0])
     placed = place_simulation_arguments(
-        arguments={
-            "state": state,
-            "key": keys,
-            "action_grid": jax.device_put(jnp.arange(6.0), devices[0]),
-            "reference": {"done": value, "scale": 2.0},
-        },
+        arguments=frozendict(
+            {
+                "state": state,
+                "key": keys,
+                "action_grid": jax.device_put(jnp.arange(6.0), devices[0]),
+                "reference": {"done": value, "scale": 2.0},
+            }
+        ),
         agent_arg_names=("state", "key"),
         value_reads=_program().requirements.value_reads,
         devices=agent_devices,
@@ -222,7 +225,7 @@ def test_shared_operand_copy_checks_source_destination_and_scratch_first(
     monkeypatch.setattr(jax, "device_put", _refuse_operand_copy)
     with pytest.raises(ExecutionPlanningError, match="budget"):
         place_simulation_arguments(
-            arguments={"action_grid": source},
+            arguments=frozendict({"action_grid": source}),
             agent_arg_names=(),
             value_reads=(),
             devices=(devices[3], devices[1], devices[2]),
@@ -239,10 +242,10 @@ def _describe_array(array: jax.Array) -> jax.ShapeDtypeStruct:
     )
 
 
-def test_abstract_materialization_preserves_container_order_and_value_reads(
+def test_abstract_materialization_preserves_named_operands_and_value_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Shape-only placement keeps dynamic key order and protected value layouts."""
+    """Shape-only placement keeps named operands and protected value layouts."""
     devices = tuple(jax.devices())
     agent_devices = (devices[3], devices[1], devices[2])
     mesh = jax.make_mesh(
@@ -255,19 +258,21 @@ def test_abstract_materialization_preserves_container_order_and_value_reads(
     )
     weights = jax.ShapeDtypeStruct((6,), float, sharding=shared)
     scalar = jax.ShapeDtypeStruct((), float, sharding=shared, weak_type=True)
-    arguments = {
-        "state": jax.ShapeDtypeStruct((6,), float, sharding=agent),
-        "action_grid": weights,
-        "params": {"zeta": scalar, "weights": weights, "alpha": scalar},
-        "age": scalar,
-        "period": jax.ShapeDtypeStruct((), jnp.int32, sharding=shared),
-        "reference": {"done": protected},
-    }
+    arguments = frozendict(
+        {
+            "state": jax.ShapeDtypeStruct((6,), float, sharding=agent),
+            "action_grid": weights,
+            "params": {"zeta": scalar, "weights": weights, "alpha": scalar},
+            "age": scalar,
+            "period": jax.ShapeDtypeStruct((), jnp.int32, sharding=shared),
+            "reference": {"done": protected},
+        }
+    )
     runtime = SimulationRuntime(
         execution=ResolvedExecution(
             device_ids=(1, 2, 3),
             sharded_states=frozenset({"state"}),
-            axis_widths=MappingProxyType({"agent": 3}),
+            axis_widths=frozendict({"agent": 3}),
             device_memory_bytes=None,
         ),
         enable_jit=True,
@@ -290,14 +295,14 @@ def test_abstract_materialization_preserves_container_order_and_value_reads(
     placed = materialized.arguments
     params = placed["params"]
     reference = placed["reference"]
-    assert isinstance(params, MappingProxyType)
-    assert tuple(params) == ("zeta", "weights", "alpha")
+    assert isinstance(params, frozendict)
+    assert params.keys() == {"zeta", "weights", "alpha"}
     assert all(
         params[name] is value
         for name, value in (("weights", weights), ("zeta", scalar), ("alpha", scalar))
     )
     assert scalar.weak_type
-    assert isinstance(reference, MappingProxyType)
+    assert isinstance(reference, frozendict)
     assert reference["done"] is protected
     assert protected.sharding.device_set == {devices[0]}
     assert placed["state"] is arguments["state"]
@@ -337,7 +342,7 @@ def test_replay_payload_placement_preserves_abstract_and_protected_arrays(
             jax._src.core.EvalTrace, "process_primitive", _refuse_operand_copy
         )
         placed_replay = place_simulation_arguments(
-            arguments={"payload": abstract_replay},
+            arguments=frozendict({"payload": abstract_replay}),
             agent_arg_names=(),
             value_reads=(replay_read,),
             devices=agent_devices,
@@ -349,7 +354,7 @@ def test_replay_payload_placement_preserves_abstract_and_protected_arrays(
         for a, b in zip(placed_replay.arrays, abstract_replay.arrays, strict=True)
     )
     concrete_replay = place_simulation_arguments(
-        arguments={"payload": replay},
+        arguments=frozendict({"payload": replay}),
         agent_arg_names=(),
         value_reads=(replay_read,),
         devices=agent_devices,

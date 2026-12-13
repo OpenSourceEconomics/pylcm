@@ -43,12 +43,6 @@ def _build_model() -> Model:
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                state_transitions={
-                    "shock": {"target": StochasticTransition(func=_shock_probs)}
-                },
-                functions={"utility": _no_utility},
-            ),
             "target": Regime(
                 states={
                     "shock": NormalIIDProcess(
@@ -56,6 +50,12 @@ def _build_model() -> Model:
                     )
                 },
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                state_transitions={
+                    "shock": {"target": StochasticTransition(func=_shock_probs)}
+                },
+                functions={"utility": _no_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

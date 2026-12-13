@@ -2,9 +2,9 @@
 
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
-from types import MappingProxyType, NoneType
+from types import NoneType
 from typing import TypedDict, TypeGuard, cast, get_args
 
 import jax
@@ -36,9 +36,11 @@ from _lcm.solution.period_capture import (
 )
 from _lcm.solution.period_replay import prepare_recorded_period
 from _lcm.solution.public_period_capture import (
+    SourceIdentity,
     load_period_capture,
     optimized_hlo_records,
     period_identity,
+    plain_metadata,
     validate_capture_route,
 )
 from _lcm.solution.v_topology import _get_regime_V_shapes_and_shardings
@@ -51,7 +53,7 @@ from lcm.period_capture import CapturedPeriodReplay
 class _HostKernelKwargs(PeriodKernelContext):
     """Period kernel arguments whose value arrays are still host NumPy arrays."""
 
-    next_regime_to_V_arr: MappingProxyType[RegimeName, HostArray | jax.ShapeDtypeStruct]
+    next_regime_to_V_arr: frozendict[RegimeName, HostArray | jax.ShapeDtypeStruct]
     """Next period's persisted value array per regime the period reads.
 
     Every other regime keeps its place as its template, so it never reaches the
@@ -61,7 +63,7 @@ class _HostKernelKwargs(PeriodKernelContext):
     logger: logging.Logger
     """Logger the adapter reports through."""
 
-    period_solution: Mapping[RegimeName, HostArray]
+    period_solution: dict[RegimeName, HostArray]
     """Persisted value arrays of the regimes already solved in this period.
 
     A plain dict, as the solve loop passes it, so the restored leaf paths match
@@ -156,11 +158,11 @@ def replay_public_period(
     *,
     directory: Path,
     flat_params: FlatParams,
-    regimes: MappingProxyType[str, Regime],
+    regimes: frozendict[str, Regime],
     ages: TimeAxis,
     execution: ResolvedExecution,
     enable_jit: bool,
-    source_identity: Mapping[str, str],
+    source_identity: SourceIdentity,
     model_fingerprint: str,
     params_fingerprint: str,
     require_reference: bool,
@@ -168,7 +170,8 @@ def replay_public_period(
 ) -> CapturedPeriodReplay:
     """Bind, compile and validate one captured period before dispatching it."""
     record = load_period_capture(directory=directory)
-    metadata: dict[str, JSONValue] = dict(record.metadata)
+    # The archive validator checks decoded JSON objects and arrays exactly.
+    metadata = {key: plain_metadata(value) for key, value in record.metadata.items()}
     expected_identity = period_identity(
         model_fingerprint=model_fingerprint,
         params_fingerprint=params_fingerprint,
@@ -218,7 +221,9 @@ def replay_public_period(
     kernel_kwargs = _restore_array_leaves(
         kernel_kwargs=kernel_kwargs,
         leaves=layouts.leaves,
-        device_by_recorded_id={int(device.id): device for device in devices},
+        device_by_recorded_id=frozendict(
+            {int(device.id): device for device in devices}
+        ),
     )
     observed_leaves = describe_array_leaves(tree=kernel_kwargs)
     if tuple(
@@ -286,8 +291,8 @@ def replay_public_period(
 
 def _restore_public_inputs(
     *,
-    arrays: Mapping[str, np.ndarray],
-    regimes: MappingProxyType[str, Regime],
+    arrays: dict[str, np.ndarray],
+    regimes: frozendict[str, Regime],
     flat_params: FlatParams,
     execution: ResolvedExecution,
     name: str,
@@ -327,9 +332,8 @@ def _restore_public_inputs(
         )[name],
         "flat_params": flat_params,
         "ages": ages,
-        # MappingProxyType's pytree children retain insertion order. The archive
-        # sorts JSON keys, so reconstruct the production topology's order here.
-        "next_regime_to_V_arr": MappingProxyType(
+        # Recover each operand from its regime address, independent of JSON order.
+        "next_regime_to_V_arr": frozendict(
             {
                 key: values["next_regime_to_V_arr"][key]
                 if key in read
@@ -340,8 +344,8 @@ def _restore_public_inputs(
                 for key in topology
             }
         ),
-        "next_regime_to_continuation": MappingProxyType({}),
-        "next_edge_to_V_arr": MappingProxyType({}),
+        "next_regime_to_continuation": frozendict({}),
+        "next_edge_to_V_arr": frozendict({}),
         "period_solution": values["period_solution"],
         "logger": get_logger(
             log_level=call_policy["log_level"],
@@ -371,7 +375,7 @@ def _restore_array_leaves(
     *,
     kernel_kwargs: _HostKernelKwargs,
     leaves: tuple[LeafLayoutDescriptor, ...],
-    device_by_recorded_id: Mapping[int, jax.Device],
+    device_by_recorded_id: frozendict[int, jax.Device],
 ) -> PeriodKernelKwargs:
     """Upload host values directly to recorded devices and restore weak typing."""
     descriptors = {leaf.tree_path: leaf for leaf in leaves}
@@ -429,8 +433,8 @@ def _restore_array_leaves(
 
 def _validate_recorded_admission(
     *,
-    cores: Mapping[str, PlannedCore],
-    records: Mapping[str, _AdmissionRecord],
+    cores: frozendict[str, PlannedCore],
+    records: dict[str, _AdmissionRecord],
     budget: int | None,
 ) -> None:
     """Recheck the selected executable under its recorded production residency."""
@@ -602,7 +606,7 @@ def _is_sharding_record(raw: JSONValue, /) -> TypeGuard[_ShardingRecord]:
 
 
 def _has_entries(
-    *, raw: JSONValue, record: str, checks: Mapping[str, _EntryCheck]
+    *, raw: JSONValue, record: str, checks: dict[str, _EntryCheck]
 ) -> bool:
     """Whether `raw` is a JSON object whose named entries pass their checks.
 
@@ -735,7 +739,7 @@ def _decode_layouts(raw: _LayoutsRecord) -> PeriodLayouts:
         route=raw["route"],
         device_ids=tuple(raw["device_ids"]),
         leaves=tuple(_decode_leaf(leaf) for leaf in raw["leaves"]),
-        cores=MappingProxyType(
+        cores=frozendict(
             {
                 name: None if core is None else _decode_core(core)
                 for name, core in raw["cores"].items()

@@ -179,7 +179,10 @@ def test_seeded_partial_correlated_base_entry_matches_a_path_at_entry(
     model = _model(
         budgeted=budgeted,
         group=ShockGroup(
-            shocks={"eps": Normal(mu=0, sigma=1), "nu": Normal(mu=0, sigma=1)},
+            # `eps` leads: a base innovation equals the realised value only for the
+            # first shock of a correlated group.
+            shocks={"nu": Normal(mu=0, sigma=1), "eps": Normal(mu=0, sigma=1)},
+            order=("eps", "nu"),
             nodes=MonteCarlo(2, seed=7),
             correlation=((1.0, 0.5), (0.5, 1.0)),
         ),
@@ -253,6 +256,7 @@ def test_inactive_observation_preserves_joint_draw_and_derivative(
     """Unread partial correlated observations cannot condition a joint frame."""
     group = ShockGroup(
         shocks={"x": Normal(mu=0, sigma=None), "y": Normal(mu=0, sigma=1)},
+        order=("y", "x"),
         nodes=MonteCarlo(2, seed=1),
         correlation=((1.0, 0.5), (0.5, 1.0)),
     )
@@ -347,6 +351,7 @@ def test_agent_vmap_keeps_inactive_inverse_arithmetic_and_gradients_safe(
 def test_superseded_physical_cell_does_not_undo_an_active_correlated_base() -> None:
     group = ShockGroup(
         shocks={"x": Normal(mu=0, sigma=1), "y": Normal(mu=0, sigma=1)},
+        order=("y", "x"),
         nodes=MonteCarlo(2, seed=1),
         correlation=((1.0, 0.5), (0.5, 1.0)),
     )
@@ -395,6 +400,7 @@ def test_physical_dtype_precedes_inactive_sanitization(*, masked: bool) -> None:
 def test_public_partial_correlated_frame_has_an_explicit_refusal() -> None:
     group = ShockGroup(
         shocks={"eps": Normal(mu=0, sigma=1), "other": Normal(mu=0, sigma=1)},
+        order=("other", "eps"),
         correlation=((1.0, 0.5), (0.5, 1.0)),
         nodes=MonteCarlo(2, seed=7),
     )
@@ -418,6 +424,7 @@ def _simulate_correlated_paths(
 ) -> pd.DataFrame:
     group = ShockGroup(
         shocks={"eps": Normal(mu=0, sigma=1), "other": Normal(mu=0, sigma=1)},
+        order=("other", "eps"),
         correlation=((1.0, 0.5), (0.5, 1.0)),
         nodes=MonteCarlo(2, seed=7),
     )

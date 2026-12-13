@@ -22,7 +22,6 @@ transition-local draw in every period.
 
 from collections.abc import Callable, Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -144,8 +143,8 @@ def _living(
     *,
     shock_law: StochasticTransition | Mapping[str, StochasticTransition] = (_SHOCK_LAW),
     shock_at_regime: bool = True,
-    extra_states: Mapping[str, Grid] = MappingProxyType({}),
-    extra_transitions: Mapping[str, UserFunction] = MappingProxyType({}),
+    extra_states: Mapping[str, Grid] = frozendict({}),
+    extra_transitions: Mapping[str, UserFunction] = frozendict({}),
     bequest: Callable[..., ContinuousState] = _bequest,
 ) -> Regime:
     return Regime(

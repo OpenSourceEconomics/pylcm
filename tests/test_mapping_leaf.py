@@ -1,9 +1,10 @@
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
+import pytest
 
+from _lcm.solution.nbegm import _ProbeMappingLeaf
 from _lcm.utils.containers import (
     ensure_containers_are_immutable,
 )
@@ -17,21 +18,30 @@ from lcm.params import (
 )
 
 
+def test_frozen_outer_containers_snapshot_mutable_children() -> None:
+    child = {"value": [1]}
+    source = frozendict({"row": (child,)})
+    snapshot = ensure_containers_are_immutable(source)
+    child["value"].append(2)
+    assert snapshot == {"row": (frozendict({"value": (1,)}),)}
+    assert isinstance(snapshot["row"][0], frozendict)
+
+
 def test_construction_from_dict() -> None:
     leaf = MappingLeaf({"a": 1, "b": 2})
-    assert isinstance(leaf.data, MappingProxyType)
+    assert isinstance(leaf.data, frozendict)
     assert leaf.data == {"a": 1, "b": 2}
 
 
-def test_construction_from_mapping_proxy_type() -> None:
-    leaf = MappingLeaf(MappingProxyType({"a": 1}))
-    assert isinstance(leaf.data, MappingProxyType)
+def test_construction_from_frozendict() -> None:
+    leaf = MappingLeaf(frozendict({"a": 1}))
+    assert isinstance(leaf.data, frozendict)
     assert leaf.data == {"a": 1}
 
 
 def test_construction_freezes_nested_dicts() -> None:
     leaf = MappingLeaf({"outer": {"inner": 1}})
-    assert isinstance(leaf.data["outer"], MappingProxyType)
+    assert isinstance(leaf.data["outer"], frozendict)
 
 
 def test_construction_freezes_nested_lists() -> None:
@@ -64,10 +74,51 @@ def test_eq_not_mapping_leaf() -> None:
 def test_jax_tree_leaves() -> None:
     leaf = MappingLeaf({"b": jnp.array(2.0), "a": jnp.array(1.0)})
     leaves = jax.tree.leaves(leaf)
-    # sorted keys: a, b
     assert len(leaves) == 2
-    assert float(leaves[0]) == 1.0
-    assert float(leaves[1]) == 2.0
+    assert {float(value) for value in leaves} == {1.0, 2.0}
+
+
+def test_probe_leaf_maps_its_single_fill_by_name() -> None:
+    leaf = _ProbeMappingLeaf(jnp.array(2.0))
+    ((path, value),) = jax.tree_util.tree_leaves_with_path(leaf)
+    assert jax.tree_util.keystr(path) == ".value"
+    assert float(value) == 2.0
+    doubled = jax.tree.map(lambda x: x * 2, leaf)
+    assert float(doubled.data["arbitrary"]) == 4.0
+
+
+def test_probe_leaf_reconstructs_abstract_children_without_rebinding() -> None:
+    value = jnp.array([2.0, 3.0])
+    structure = jax.tree.structure(_ProbeMappingLeaf(value))
+    abstract = jax.ShapeDtypeStruct(value.shape, value.dtype)
+    for child in (abstract, object()):
+        probe = structure.unflatten([child])
+        assert probe.value is probe.data["symbolic"] is child
+        with pytest.raises(AttributeError):
+            setattr(probe, "value", value)  # noqa: B010 - exercise the read-only binding
+
+    result = jax.eval_shape(lambda leaf: leaf, structure.unflatten([abstract]))
+    assert result.value == abstract
+
+
+def test_mapping_leaf_keeps_named_jax_paths() -> None:
+    for wrapper in (UserMappingLeaf, MappingLeaf):
+        leaf = wrapper({"b": jnp.array(2.0), "a": jnp.array(1.0)})
+        paths = {
+            jax.tree_util.keystr(path): float(value)
+            for path, value in jax.tree_util.tree_leaves_with_path(leaf)
+        }
+        assert paths == {".data['a']": 1.0, ".data['b']": 2.0}
+
+
+def test_sequence_leaf_keeps_named_jax_paths() -> None:
+    for wrapper in (UserSequenceLeaf, SequenceLeaf):
+        leaf = wrapper((jnp.array(2.0), jnp.array(1.0)))
+        paths = {
+            jax.tree_util.keystr(path): float(value)
+            for path, value in jax.tree_util.tree_leaves_with_path(leaf)
+        }
+        assert paths == {".data[0]": 2.0, ".data[1]": 1.0}
 
 
 def test_jax_tree_map_roundtrip() -> None:
@@ -83,7 +134,7 @@ def test_immutable_mapping_leaf_already_frozen() -> None:
     result = ensure_containers_are_immutable({"leaf": leaf})
     inner = result["leaf"]
     assert isinstance(inner, MappingLeaf)
-    assert isinstance(inner.data, MappingProxyType)
+    assert isinstance(inner.data, frozendict)
 
 
 def test_immutable_nested_dicts_inside_mapping_leaf() -> None:
@@ -91,8 +142,8 @@ def test_immutable_nested_dicts_inside_mapping_leaf() -> None:
     result = ensure_containers_are_immutable({"leaf": leaf})
     inner = result["leaf"]
     assert isinstance(inner, MappingLeaf)
-    assert isinstance(inner.data, MappingProxyType)
-    assert isinstance(inner.data["outer"], MappingProxyType)
+    assert isinstance(inner.data, frozendict)
+    assert isinstance(inner.data["outer"], frozendict)
 
 
 def test_immutable_mapping_leaf_nested_inside_larger_dict() -> None:
@@ -102,10 +153,10 @@ def test_immutable_mapping_leaf_nested_inside_larger_dict() -> None:
         },
     }
     result = ensure_containers_are_immutable(data)
-    assert isinstance(result["regime"], MappingProxyType)
+    assert isinstance(result["regime"], frozendict)
     inner = result["regime"]["param"]
     assert isinstance(inner, MappingLeaf)
-    assert isinstance(inner.data, MappingProxyType)
+    assert isinstance(inner.data, frozendict)
 
 
 def test_not_a_mapping() -> None:
@@ -129,9 +180,9 @@ def test_as_leaf_mapping() -> None:
     assert result.data == {"a": 1}
 
 
-def test_as_leaf_mapping_proxy() -> None:
-    """`as_leaf` of a `MappingProxyType` returns the boundary `UserMappingLeaf`."""
-    result = as_leaf(MappingProxyType({"a": 1}))
+def test_as_leaf_frozendict() -> None:
+    """`as_leaf` of a `frozendict` returns the boundary `UserMappingLeaf`."""
+    result = as_leaf(frozendict({"a": 1}))
     assert isinstance(result, UserMappingLeaf)
     assert not isinstance(result, MappingLeaf)
 
@@ -150,3 +201,25 @@ def test_as_leaf_tuple() -> None:
     assert isinstance(result, UserSequenceLeaf)
     assert not isinstance(result, SequenceLeaf)
     assert result.data == (1, 2)
+
+
+@pytest.mark.parametrize(
+    "leaf",
+    [
+        UserMappingLeaf({"x": 1}),
+        MappingLeaf({"x": 1}),
+        UserSequenceLeaf([1]),
+        SequenceLeaf([1]),
+        _ProbeMappingLeaf(jnp.asarray(1.0)),
+    ],
+)
+def test_leaf_payload_cannot_be_replaced_or_deleted(
+    *, leaf: UserMappingLeaf | UserSequenceLeaf
+) -> None:
+    """Freezing the nested containers must also protect their binding."""
+    attr = "data"
+    for candidate in (leaf, jax.tree.map(lambda x: x, leaf)):
+        with pytest.raises(AttributeError):
+            setattr(candidate, attr, candidate.data)
+        with pytest.raises(AttributeError):
+            delattr(candidate, attr)

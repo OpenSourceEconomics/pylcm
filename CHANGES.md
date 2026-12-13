@@ -5,6 +5,99 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Python 3.15 and explicit orders for stages, transition outputs and policy axes
+
+- PyLCM now requires Python 3.15 or later. Use the built-in `frozendict` for immutable
+  solver inputs and outputs.
+- Pass `Model.stages` as a tuple of pairs in chronological order. For example, use
+  `stages=(("work", ("working",)), ("spend", ("spending", "final")))`.
+- For a `JointTransition` with several outputs, set `output_order` to a tuple naming
+  every output exactly once. A single output needs no separate order.
+- Use `PolicyLookup.action_names` to interpret the action axes of the returned arrays.
+  These names are available even when taste shocks leave `actions` unset.
+- A regime records its state, action and constraint declarations in `state_order`,
+  `action_order` and `constraint_order`. Use the returned layout for each array.
+  Discrete actions precede continuous ones on a policy grid.
+- When an NB-EGM budget uses several piecewise-affine schedules, each schedule
+  contributes its breakpoints once, at its first use when following the budget
+  function's arguments recursively in signature order. Each schedule must be
+  reachable from that budget.
+- Factored grid search refuses an argument that could bind to several other
+  regimes' runtime parameters. Supply the parameter in the source regime or
+  use an unambiguous qualified name.
+- A saved solution now distinguishes callbacks that read the same entries in
+  different orders, including data stored on a callable's class. Rebuild saved
+  results when the model fingerprint changes. For a durable callback, prefer
+  direct reads such as `self.weights` or `type(self).weights`. If PyLCM cannot
+  establish what a receiver contributes, for example through dynamic
+  `getattr(self, name)`, it raises an error during model construction.
+
+### A kernel names the order of its programs; solvers hand over frozendicts
+
+- A period kernel with several core programs implements `core_program_order()`,
+  returning the tuple of its program names, each exactly once. Programs that do not
+  read each other's internal outputs are planned and dispatched in that order; the
+  order in which the `core_programs()` keys are written no longer means anything. A
+  kernel with one program may omit `core_program_order()`.
+- Every mapping a solver hands the engine is a `frozendict`: the fields of
+  `SolutionKernels`, the graph `core_programs()` returns, what a core's argument
+  builder returns and `CoreProgram.retained_artifact_payload_types`. The engine no
+  longer copies other mappings into one; it refuses them. `PeriodCandidate.widths`
+  is a `frozendict` too.
+- `SOLVER_API_VERSION` is 6. Migration for custom solvers: add `core_program_order()`
+  to every kernel with two or more programs, listing them in the order in which the
+  `core_programs()` keys were written before, and build the mappings above as
+  `frozendict`s.
+- A `ConditionalAction`'s `active_when` reaches the model fingerprint by name: two
+  declarations that list the same conditions in another order have the same
+  fingerprint.
+
+### A shock group names the order of its shocks
+
+- `ShockGroup` takes `order`, the tuple of its shock names. It is required with two or
+  more shocks and must name each shock exactly once; a group with one shock may omit
+  it. The base columns, the rows and columns of `correlation` and the column order of
+  the node rule follow `order`. The order in which the `shocks` keys are written no
+  longer means anything. `Product` rules stay keyed by name.
+- Migration: add `order=(...)` to every group with two or more shocks, listing the
+  shocks in the order in which the `shocks` keys were written before. That keeps the
+  joint law, its correlation rows and its fingerprint unchanged.
+
+### The regime order of the output follows the regime ids
+
+- The categories of the `regime_name` column, and the order of the regimes in the
+  simulation output, follow the ids of `regime_id_class`. They used to follow the order
+  in which the `regimes` mapping was written.
+- The member roles are numbered by regime id, and within a regime in the order of its
+  members: the codes of `model.member_names_to_ids`, of the simulated `own_member`
+  column and of `initial_conditions["own_member"]`, and the order of the `own_member`
+  categories. They used to follow the order in which the `regimes` mapping was
+  written.
+- A saved solution lists its regimes in the order of their ids, and a model accepts a
+  stored solution whose regimes it writes in another order. Two models that differed
+  only in the written order of their regimes used to refuse each other's solutions.
+- The leading axes of an `AdditiveShockTransition`'s averaged value follow the order
+  in which the shock's signatures declare its conditioners, not the order in which the
+  `conditioners` keys are written.
+- The draws of several `JointTransition` kernels toward one target are ordered by the
+  target's states: each kernel takes the place of its earliest output in the target's
+  state order. The order in which the kernels are written in `joint_transitions` no
+  longer means anything. Results of a model with several joint kernels toward one
+  target can move in the last bits.
+
+### A collective regime names its member order
+
+- `CollectiveUtility` takes `tie_order`, the tuple of its members. It is required with
+  two or more members and must name each member exactly once; a regime with one member
+  may omit it. The member axis of every published array and the tie rule of the
+  members' joint choice follow `tie_order`. The order in which the `utilities` keys are
+  written no longer means anything.
+- `PCOnWeight` takes `increasing_favours`, the member whom an increasing node of the
+  Pareto weight state favours, required exactly when `state` is given. `Transfer`
+  takes the required `increasing_favours`, the member whom increasing candidate
+  transfers favour. Each must name a member of the regime. Both directions used to
+  favour the first `utilities` key.
+
 ### The simulation planner narrows the agent tile before the action product
 
 - Under a device-memory budget without a pinned `axis_widths["agent"]`, a simulation
@@ -205,7 +298,7 @@ fragments keep format version 3.
 
 ### Several decisions in one period
 
-- `Model(stages={stage_name: (regime_name, ...), ...})` declares the decisions taken one
+- `Model(stages=((stage_name, (regime_name, ...)), ...))` declares the decisions taken one
   after another within every period. Every regime is in exactly one stage; agents
   start in their regime's stage, an edge lands at its target's next occurrence, and the
   destination of a composition action lies in its own stage or a later stage of its

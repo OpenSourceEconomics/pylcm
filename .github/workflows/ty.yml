@@ -17,7 +17,7 @@ on:
       - '**'
 jobs:
   run:
-    name: Run ty on the codebase on 3.14
+    name: Run ty on the codebase on 3.15
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -48,13 +48,21 @@ jobs:
         # Every annotation under `src/`, `tests/`, `benchmarks/` and the docs names a
         # precise type, or carries a `# noqa: PANxxx - <reason>`.
         run: pixi run -e type-checking prek run precise-annotations --all-files
+      - name: Take positions from names, not a mapping's order
+        shell: bash {0}
+        # No mapping view under `src/` feeds a splat, a tuple or list, an array
+        # constructor or `enumerate`, or it carries a `# noqa: MORxxx - <reason>`.
+        run: pixi run -e type-checking prek run mapping-order --all-files
+      - name: Require concrete mapping annotations in the engine
+        shell: bash {0}
+        run: pixi run -e type-checking prek run engine-mapping-annotations --all-files
       - name: Refuse dead internal and test code
         shell: bash {0}
         # Internal code that only tests call counts as dead; see tests/ci/dead_code.py.
         run: pixi run -e type-checking prek run dead-code --all-files
   # A required status check matches by exact check-run name, and `name:` above
   # overrides what gets reported -- so branch protection's context `ty` never
-  # matched `Run ty on the codebase on 3.14` and sat "Expected -- Waiting for
+  # matched `Run ty on the codebase on 3.15` and sat "Expected -- Waiting for
   # status to be reported" forever, even after `run` passed. Mirrors `cpu`'s
   # gate job in cpu.yml, which is why that one already worked.
   ty:

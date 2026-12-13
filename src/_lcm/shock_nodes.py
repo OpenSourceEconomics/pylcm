@@ -5,7 +5,6 @@ import itertools
 import json
 import math
 from fractions import Fraction
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -15,6 +14,7 @@ from scipy.special import ndtr, ndtri
 from scipy.stats import qmc
 
 from _lcm.dtypes import CanonicalArrayWriter, canonical_float_dtype
+from _lcm.utils.containers import values_in_order
 from lcm.exceptions import ShockDeclarationError
 from lcm.grids import DiscreteGrid
 from lcm.shocks import (
@@ -34,6 +34,7 @@ from lcm.shocks import (
     Uniform,
     UserNodes,
     _fingerprint,
+    _ordered_laws,
     _validate_weights,
 )
 
@@ -47,7 +48,7 @@ def resolve_nodes(
     array_writer: CanonicalArrayWriter | None = None,
 ) -> NodeSet:
     continuous = tuple(
-        name for name, law in group.shocks.items() if not isinstance(law, Discrete)
+        name for name in group.order if not isinstance(group.shocks[name], Discrete)
     )
     uniform = tuple(isinstance(group.shocks[name], Uniform) for name in continuous)
     dimension = len(continuous)
@@ -138,7 +139,7 @@ def resolve_nodes(
             "shock-node-rule",
             1,
             group.nodes,
-            tuple(group.shocks),
+            group.order,
             group_name,
             coordinate_kind,
             (age.numerator, age.denominator),
@@ -160,7 +161,7 @@ def resolve_nodes(
     return NodeSet(
         base_nodes=active_nodes,
         weights=active_weights,
-        discrete_codes=MappingProxyType(
+        discrete_codes=frozendict(
             {
                 name: (
                     jnp.asarray(values, dtype=jnp.int32)
@@ -216,19 +217,22 @@ def _enumerate_categories(
 ) -> tuple[HostArray, HostArray, dict[ShockName, HostArray]]:
     discrete = {
         name: DiscreteGrid(law.categories).codes
-        for name, law in group.shocks.items()
+        for name, law in _ordered_laws(group=group)
         if isinstance(law, Discrete)
     }
-    category_rows = tuple(itertools.product(*discrete.values()))
+    discrete_names = tuple(name for name in group.order if name in discrete)
+    category_rows = tuple(
+        itertools.product(*values_in_order(mapping=discrete, names=discrete_names))
+    )
     if not category_rows:
         category_rows = ((),)
     repeats = len(category_rows)
     base = np.zeros((len(points) * repeats, len(group.shocks)))
     codes = {
         name: np.tile(np.asarray([row[column] for row in category_rows]), len(points))
-        for column, name in enumerate(discrete)
+        for column, name in enumerate(discrete_names)
     }
-    for column, name in enumerate(group.shocks):
+    for column, name in enumerate(group.order):
         if name in continuous:
             base[:, column] = np.repeat(points[:, continuous.index(name)], repeats)
         else:

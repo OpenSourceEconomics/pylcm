@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from types import MappingProxyType
 from typing import ClassVar, Literal, cast
 
 import h5py
@@ -18,6 +17,7 @@ from numpy.typing import ArrayLike
 
 import lcm.solver_api as solver_api_module
 from _lcm.persistence import solution as solution_persistence
+from _lcm.persistence.period import write_period_archive
 from _lcm.solution.result_snapshot import (
     snapshot_artifact_template_declaration,
 )
@@ -265,15 +265,15 @@ class _SaveEnvelopeMutatingLazyEntry(solver_api_module._LazyEntry):
             ResultRetention.VALUES,
         )
         value_store = cast("ValueStore", solution.values)
-        object.__setattr__(value_store, "_entries", MappingProxyType({}))
-        object.__setattr__(value_store, "_regimes_by_period", MappingProxyType({}))
+        object.__setattr__(value_store, "_entries", frozendict({}))
+        object.__setattr__(value_store, "_regimes_by_period", frozendict({}))
         object.__setattr__(solution, "replay_artifacts", ArtifactStore())
         object.__setattr__(
             solution,
             "omissions",
-            MappingProxyType(dict.fromkeys(_REPLAY_REFS, OmissionReason.NOT_REQUESTED)),
+            frozendict(dict.fromkeys(_REPLAY_REFS, OmissionReason.NOT_REQUESTED)),
         )
-        object.__setattr__(solution, "_artifact_authority", MappingProxyType({}))
+        object.__setattr__(solution, "_artifact_authority", frozendict({}))
         return self._value
 
 
@@ -409,7 +409,7 @@ def _make_solution() -> SolutionResult:
     object.__setattr__(
         result,
         "_artifact_authority",
-        MappingProxyType(
+        frozendict(
             {
                 ref: ArtifactAuthority(
                     descriptor=result.metadata.artifact_descriptors[ref],
@@ -488,7 +488,7 @@ def _make_stateful_pytree_solution() -> tuple[SolutionResult, ArtifactRef]:
     object.__setattr__(
         result,
         "_artifact_authority",
-        MappingProxyType(authorities),
+        frozendict(authorities),
     )
 
     # Exclude the sole declaration-time flatten from save-time observations.
@@ -533,7 +533,7 @@ def _make_optional_omission_solution(
     object.__setattr__(
         result,
         "_artifact_authority",
-        MappingProxyType(authorities),
+        frozendict(authorities),
     )
     return result
 
@@ -886,7 +886,7 @@ def test_safe_zero_leaf_nodes_survive_lazy_persistence_roundtrip(
     object.__setattr__(
         result,
         "_artifact_authority",
-        MappingProxyType(authorities),
+        frozendict(authorities),
     )
 
     restored = load_solution(
@@ -1349,7 +1349,7 @@ def test_save_rejects_armed_metadata_key_before_hashing(tmp_path: Path) -> None:
     solver_types = {hostile_key: source.metadata.solver_types[_REGIME]}
     hostile_key.armed = True
     metadata = dataclasses.replace(source.metadata)
-    object.__setattr__(metadata, "solver_types", MappingProxyType(solver_types))
+    object.__setattr__(metadata, "solver_types", frozendict(solver_types))
     value_entries: dict[tuple[int, str], FloatND | solver_api_module._LazyEntry] = {
         coordinate: source.value(step=coordinate[0], regime=coordinate[1])
         for coordinate in _VALUE_COORDINATES
@@ -1507,7 +1507,7 @@ def test_save_rejects_present_inapplicable_custom_artifact(tmp_path: Path) -> No
     object.__setattr__(
         malformed,
         "_artifact_authority",
-        MappingProxyType(authorities),
+        frozendict(authorities),
     )
 
     with pytest.raises(IncompatibleSolutionError, match="not applicable"):
@@ -1630,7 +1630,7 @@ def test_save_preflight_rejects_noncanonical_omission_reason(tmp_path: Path) -> 
     object.__setattr__(
         malformed,
         "omissions",
-        MappingProxyType({_REPLAY_REFS[1]: "not_requested"}),
+        frozendict({_REPLAY_REFS[1]: "not_requested"}),
     )
     object.__setattr__(
         malformed,
@@ -2009,4 +2009,104 @@ def test_persisted_categorical_domains_decode_to_a_read_only_mapping() -> None:
     domains = solution_persistence._categorical_domains_from_manifest(
         {"health": {"labels": ["bad", "good"], "codes": [0, 1], "ordered": True}}
     )
-    assert type(domains) is MappingProxyType
+    assert type(domains) is frozendict
+
+
+def test_a_period_archive_identity_ignores_the_written_order_of_its_arrays(
+    tmp_path: Path,
+) -> None:
+    """Arrays are stored by name, so their written order leaves the manifest alone."""
+    arrays = {"wealth": np.arange(3.0), "consumption": np.ones(2)}
+    first = write_period_archive(
+        path=tmp_path / "first.h5", metadata={"period": 0}, arrays=arrays
+    )
+    second = write_period_archive(
+        path=tmp_path / "second.h5",
+        metadata={"period": 0},
+        arrays=dict(reversed(arrays.items())),
+    )
+
+    assert first == second
+
+
+def test_leaf_authority_mapping_order_does_not_set_leaf_positions(
+    tmp_path: Path,
+) -> None:
+    """Leaf positions follow the template's flatten order, not the mapping's order.
+
+    The leaves are written in the reverse of their flatten order; the authority
+    accepts them, and the saved artifact restores every leaf at its own position.
+    """
+    source = _make_solution()
+    ref = _REPLAY_REFS[0]
+    source_descriptor = source.metadata.artifact_descriptors[ref]
+    source_authority = source._artifact_authority[ref]
+    source_leaf = source_authority.leaves[()]
+    paths = (("sequence:0",), ("sequence:1",))
+    # Different dtypes expose an accidental positional zip with the reversed map.
+    dtypes = {paths[0]: "float32", paths[1]: "int32"}
+    descriptor = dataclasses.replace(
+        source_descriptor,
+        payload_type_id="builtins.tuple",
+        leaf_descriptors=tuple(
+            dataclasses.replace(
+                source_descriptor.leaf_descriptors[0], path=path, dtype=dtypes[path]
+            )
+            for path in paths
+        ),
+    )
+    metadata = dataclasses.replace(
+        source.metadata,
+        artifact_descriptors={**source.metadata.artifact_descriptors, ref: descriptor},
+    )
+    first = jnp.asarray([1.0, 2.0], dtype=jnp.float32)
+    second = jnp.asarray([3, 4], dtype=jnp.int32)
+    result = dataclasses.replace(
+        source,
+        metadata=metadata,
+        replay_artifacts=ArtifactStore(
+            {**source.replay_artifacts, ref: (first, second)}
+        ),
+    )
+    authority = ArtifactAuthority(
+        descriptor=descriptor,
+        payload_runtime_type=tuple,
+        template=(
+            jnp.zeros((2,), dtype=jnp.float32),
+            jnp.zeros((2,), dtype=jnp.int32),
+        ),
+        container_runtime_types={(): tuple},
+        leaves={
+            path: dataclasses.replace(source_leaf, path=path, dtype=dtypes[path])
+            for path in paths[::-1]
+        },
+        axes=source_authority.axes,
+        state_roles=source_authority.state_roles,
+        action_roles=source_authority.action_roles,
+        categorical_domains=source_authority.categorical_domains,
+        consumer_route=source_authority.consumer_route,
+        applicable=source_authority.applicable,
+        required=source_authority.required,
+    )
+    object.__setattr__(
+        result,
+        "_artifact_authority",
+        frozendict({**source._artifact_authority, ref: authority}),
+    )
+
+    restored = load_solution(
+        path=save_solution(solution=result, path=tmp_path / "leaf-order.lcm")
+    )
+    declaration = snapshot_artifact_template_declaration(authority)
+    assert declaration is not None
+    materialized = restored.replay_artifacts._materialize_from_template_snapshot(
+        ref, template_snapshot=declaration
+    )
+
+    assert restored.metadata.artifact_descriptors[ref].leaf_descriptors == (
+        descriptor.leaf_descriptors
+    )
+    assert type(materialized) is tuple
+    np.testing.assert_array_equal(materialized[0], first)
+    assert np.asarray(materialized[1]).dtype == second.dtype
+    np.testing.assert_array_equal(materialized[1], second)

@@ -39,9 +39,6 @@ def _model_with_process_action(*, enable_jit: bool) -> Model:
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 actions={
                     "shock": NormalIIDProcess(
@@ -49,6 +46,9 @@ def _model_with_process_action(*, enable_jit: bool) -> Model:
                     )
                 },
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

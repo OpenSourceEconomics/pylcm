@@ -5,7 +5,6 @@ import functools
 import gc
 import weakref
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import NoReturn, cast
 
 import jax
@@ -32,9 +31,9 @@ def internal_eager_program(
     return dataclasses.replace(
         eager_program(function=function, arguments={}),
         requirements=CoreExecutionRequirements(
-            internal_inputs={
-                "produced": InternalInputRef(producer="keeper", label="carry")
-            }
+            internal_inputs=frozendict(
+                {"produced": InternalInputRef(producer="keeper", label="carry")}
+            )
         ),
     )
 
@@ -46,14 +45,14 @@ def eager_program(
     return ResolvedCoreProgram(
         name="main",
         function=function,
-        arguments=MappingProxyType(dict(arguments)),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict(arguments),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
         disposition_reason="eager placement witness",
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(),
         input_transfer_plan=(),
     )
@@ -114,7 +113,7 @@ def test_eager_partial_keeps_fixed_array_and_static_width() -> None:
                 )
             },
         ),
-        static_kwargs=MappingProxyType({"width": 2}),
+        static_kwargs=frozendict({"width": 2}),
     )
     adapter = make_eager_core(program=program, execution_sharding=target)
     np.testing.assert_array_equal(adapter(value=source), np.asarray([4.0, 7.0, 11.0]))
@@ -240,7 +239,9 @@ def test_internal_eager_inputs_keep_identity_and_release_runtime_owners() -> Non
     source_ref = weakref.ref(source)
     adapter = make_eager_core(
         program=internal_eager_program(function=lambda produced: produced),
-        internal_input_templates={"produced": jax.ShapeDtypeStruct((4,), jnp.int32)},
+        internal_input_templates=frozendict(
+            {"produced": jax.ShapeDtypeStruct((4,), jnp.int32)}
+        ),
         execution_sharding=target,
     )
     output = adapter(produced=source)
@@ -262,13 +263,15 @@ def test_internal_eager_metadata_corruption_stops_before_body(*, change: str) ->
 
     adapter = make_eager_core(
         program=internal_eager_program(function=forbidden),
-        internal_input_templates={
-            "produced": jax.ShapeDtypeStruct(
-                (1,) if change == "shape" else (),
-                jnp.int32 if change == "dtype" else jnp.float32,
-                weak_type=change == "weak_type",
-            )
-        },
+        internal_input_templates=frozendict(
+            {
+                "produced": jax.ShapeDtypeStruct(
+                    (1,) if change == "shape" else (),
+                    jnp.int32 if change == "dtype" else jnp.float32,
+                    weak_type=change == "weak_type",
+                )
+            }
+        ),
         execution_sharding=target,
     )
     with pytest.raises(ExecutionPlanningError, match="shape, dtype or weak typing"):
@@ -294,7 +297,7 @@ def test_internal_eager_builder_requires_exact_abstract_declared_inputs(
     else:
         program = dataclasses.replace(
             program,
-            arguments=MappingProxyType(
+            arguments=frozendict(
                 {"produced": jax.ShapeDtypeStruct((), jnp.float32, sharding=target)}
             ),
         )
@@ -302,5 +305,5 @@ def test_internal_eager_builder_requires_exact_abstract_declared_inputs(
         make_eager_core(
             program=program,
             execution_sharding=target,
-            internal_input_templates=templates,
+            internal_input_templates=frozendict(templates),
         )

@@ -188,7 +188,7 @@ def test_simulation_chooses_what_the_solve_chose_under_cancellation(
         solution=solution,
         period=0,
         regime_name="alive",
-        states={"wealth": jnp.array([0.0, 1.0, 2.0]), "z": jnp.array([0, 1, 0])},
+        states={"z": jnp.array([0, 1, 0]), "wealth": jnp.array([0.0, 1.0, 2.0])},
     )
     assert _looked_up_landings(lookup) == [landing] * 3
     _assert_all_equal(values=np.asarray(lookup.value), expected=value)
@@ -238,7 +238,7 @@ def _process_cancellation_model(*, contract: bool) -> Model:
     )
     final = Regime(states=states, functions={"utility": _process_terminal_utility})
     return Model(
-        regimes={"alive": alive, "final": final},
+        regimes={"final": final, "alive": alive},
         regime_id_class=_Regimes,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         initial_nodes=((0, "alive"),),
@@ -329,8 +329,8 @@ def _transposed_model_with_a_gated_edge(*, contract: bool) -> Model:
         states=states,
         actions={"landing": DiscreteGrid(category_class=_Binary)},
         state_transitions={
-            "wealth": _next_wealth_by_landing,
             "z": StochasticTransition(func=_equal_probabilities),
+            "wealth": _next_wealth_by_landing,
         },
         functions={"utility": _transposed_alive_utility},
         solver=GridSearch(lottery_contraction=contract),

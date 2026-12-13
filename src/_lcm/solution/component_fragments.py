@@ -25,10 +25,9 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from typing import Final, cast
 
 import h5py
@@ -79,14 +78,14 @@ class FragmentPanel:
     regimes: tuple[tuple[RegimeName, tuple[int, ...]], ...]
     """Each regime of the raw results and its periods, in their order."""
 
-    leaves: MappingProxyType[LeafAddress, np.ndarray]
+    leaves: frozendict[LeafAddress, np.ndarray]
     """Per `(regime, period, field, key)`, the rows of one raw-result leaf.
 
     `key` names an entry of a mapping field (`actions`, `states`) and is `None`
     for an array field. Leaves are in raw-result order.
     """
 
-    layouts: MappingProxyType[LeafAddress, MappingProxyType[str, JSONValue]]
+    layouts: frozendict[LeafAddress, frozendict[str, JSONValue]]
     """Per leaf, the JSON description of the device layout the job produced it on.
 
     Devices are positions in the model's selected devices, never device ids.
@@ -112,17 +111,17 @@ class Fragment:
     plan_id: str
     """Identifier of the plan the job ran."""
 
-    identity: MappingProxyType[str, JSONValue]
+    identity: frozendict[str, JSONValue]
     """The model, parameter and build identity the job reproduced."""
 
-    execution: MappingProxyType[str, JSONValue]
+    execution: frozendict[str, JSONValue]
     """Backend, devices and budget the job ran on."""
 
     coordinates: tuple[Coordinate, ...]
     """Every solved `(period, regime)`, in the order the solve published them."""
 
-    values: MappingProxyType[int, MappingProxyType[Coordinate, np.ndarray]]
-    """Per code, its value block at each coordinate, in `coordinates` order."""
+    values: frozendict[int, frozendict[Coordinate, np.ndarray]]
+    """Per code, its value blocks indexed by solved coordinate."""
 
     panel: FragmentPanel | None
     """The job's simulated rows, or `None` when the plan does not simulate."""
@@ -213,7 +212,7 @@ class _BytesWriter:
         path.write_bytes(self.payload)
 
 
-def array_checksum(*, identity: Mapping[str, JSONValue], array: np.ndarray) -> str:
+def array_checksum(*, identity: dict[str, JSONValue], array: np.ndarray) -> str:
     """Hash one array together with its logical address and representation."""
     return _array_checksum(identity=dict(identity), array=np.ascontiguousarray(array))
 
@@ -222,9 +221,9 @@ def array_checksum(*, identity: Mapping[str, JSONValue], array: np.ndarray) -> s
 class _FragmentWriter:
     """Write one fragment without retaining its arrays in a function closure."""
 
-    header: Mapping[str, JSONValue]
+    header: frozendict[str, JSONValue]
     coordinates: tuple[Coordinate, ...]
-    values: Mapping[int, Mapping[Coordinate, np.ndarray]]
+    values: frozendict[int, frozendict[Coordinate, np.ndarray]]
     panel: FragmentPanel | None
 
     def __call__(self, path: Path) -> None:
@@ -241,9 +240,9 @@ class _FragmentWriter:
 def write_fragment(
     *,
     path: Path,
-    header: Mapping[str, JSONValue],
+    header: frozendict[str, JSONValue],
     coordinates: tuple[Coordinate, ...],
-    values: Mapping[int, Mapping[Coordinate, np.ndarray]],
+    values: frozendict[int, frozendict[Coordinate, np.ndarray]],
     panel: FragmentPanel | None,
 ) -> None:
     """Publish one job's fragment at `path` through an atomic rename.
@@ -287,12 +286,20 @@ def read_fragment(*, path: Path) -> Fragment:
         raise SolutionIntegrityError(msg) from error
 
 
+def _fragment_codes(raw: JSONValue) -> tuple[int, ...]:
+    """Read the job's declared block order on either side of the file boundary."""
+    return tuple(
+        _require_nonnegative_exact_int(value=code, label="fragment code")
+        for code in _require_exact_list(value=raw, label="fragment codes")
+    )
+
+
 def _write_fragment_file(
     *,
     path: Path,
-    header: Mapping[str, JSONValue],
+    header: frozendict[str, JSONValue],
     coordinates: tuple[Coordinate, ...],
-    values: Mapping[int, Mapping[Coordinate, np.ndarray]],
+    values: frozendict[int, frozendict[Coordinate, np.ndarray]],
     panel: FragmentPanel | None,
 ) -> None:
     """Write the complete fragment to a path that is not yet public."""
@@ -307,10 +314,21 @@ def _write_fragment_file(
     with h5py.File(path, "w") as file:
         value_group = file.create_group(_VALUES)
         value_entries = cast("list[JSONValue]", manifest["values"])
-        for code, blocks in values.items():
-            for (period, regime), block in blocks.items():
+        codes = _fragment_codes(header["codes"])
+        if len(codes) != len(values) or set(codes) != values.keys():
+            raise SolutionIntegrityError(
+                "Fragment blocks must cover the declared codes."
+            )
+        for code in codes:
+            blocks = values[code]
+            if len(coordinates) != len(blocks) or set(coordinates) != blocks.keys():
+                raise SolutionIntegrityError(
+                    f"Code {code} must cover the declared fragment coordinates."
+                )
+            for period, regime in coordinates:
+                block = blocks[period, regime]
                 address = f"{len(value_entries):06d}"
-                identity = {
+                identity: dict[str, JSONValue] = {
                     "kind": "value",
                     "code": int(code),
                     "step": int(period),
@@ -357,7 +375,7 @@ def _write_fragment_file(
                         ),
                     }
                     for index, ((regime, period, field_name, key), array) in enumerate(
-                        panel.leaves.items()
+                        panel.leaves.items()  # noqa: MOR004 - payload addresses enter the fragment manifest
                     )
                 ],
             }
@@ -373,7 +391,7 @@ def _write_leaf(
     *,
     group: h5py.Group,
     address: str,
-    identity: Mapping[str, JSONValue],
+    identity: dict[str, JSONValue],
     array: np.ndarray,
 ) -> dict[str, JSONValue]:
     """Write one array and return its manifest entry."""
@@ -404,11 +422,9 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
             )
         )
     )
-    codes = tuple(
-        _require_nonnegative_exact_int(value=code, label="fragment code")
-        for code in _require_exact_list(value=manifest["codes"], label="fragment codes")
-    )
+    codes = _fragment_codes(manifest["codes"])
     blocks: dict[int, dict[Coordinate, np.ndarray]] = {code: {} for code in codes}
+    listed_coordinates: dict[int, list[Coordinate]] = {code: [] for code in codes}
     for entry in cast("list[dict[str, JSONValue]]", manifest["values"]):
         identity = _require_exact_dict(
             value=entry["identity"], label=f"fragment {path.name} value address"
@@ -441,14 +457,16 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
                 f"{(code, *coordinate)!r}."
             )
             raise SolutionIntegrityError(msg)
+        listed_coordinates[code].append(coordinate)
         blocks[code][coordinate] = _read_leaf(
             path=path, file=file, entry=entry, listed=listed
         )
-    for code, code_blocks in blocks.items():
-        if tuple(code_blocks) != coordinates:
+    for code in codes:
+        if tuple(listed_coordinates[code]) != coordinates:
             msg = (
                 f"Fragment {path.name} lists the values of code {code} at "
-                f"{tuple(code_blocks)!r}, not at its coordinates {coordinates!r}."
+                f"{tuple(listed_coordinates[code])!r}, "
+                f"not at its coordinates {coordinates!r}."
             )
             raise SolutionIntegrityError(msg)
     panel_entry = manifest["panel"]
@@ -476,14 +494,11 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
         codes=codes,
         plan_sha256=str(manifest["plan_sha256"]),
         plan_id=str(manifest["plan_id"]),
-        identity=MappingProxyType(cast("dict[str, JSONValue]", manifest["identity"])),
-        execution=MappingProxyType(cast("dict[str, JSONValue]", manifest["execution"])),
+        identity=frozendict(cast("dict[str, JSONValue]", manifest["identity"])),
+        execution=frozendict(cast("dict[str, JSONValue]", manifest["execution"])),
         coordinates=coordinates,
-        values=MappingProxyType(
-            {
-                code: MappingProxyType(code_blocks)
-                for code, code_blocks in blocks.items()
-            }
+        values=frozendict(
+            {code: frozendict(code_blocks) for code, code_blocks in blocks.items()}
         ),
         panel=panel,
     )
@@ -538,7 +553,7 @@ def _read_manifest(*, path: Path, file: h5py.File) -> dict[str, JSONValue]:
 
 
 def _read_leaf(
-    *, path: Path, file: h5py.File, entry: Mapping[str, JSONValue], listed: set[str]
+    *, path: Path, file: h5py.File, entry: dict[str, JSONValue], listed: set[str]
 ) -> np.ndarray:
     """Read one listed array and verify its shape, dtype and checksum."""
     name = str(entry["dataset"])
@@ -561,7 +576,7 @@ def _read_leaf(
         or not isinstance(checksum, str)
         or len(checksum) != _SHA256_HEX_LENGTH
         or array_checksum(
-            identity=cast("Mapping[str, JSONValue]", entry["identity"]), array=array
+            identity=cast("dict[str, JSONValue]", entry["identity"]), array=array
         )
         != checksum
     ):
@@ -574,7 +589,7 @@ def _read_leaf(
 
 
 def _read_panel(
-    *, path: Path, file: h5py.File, entry: Mapping[str, JSONValue], listed: set[str]
+    *, path: Path, file: h5py.File, entry: dict[str, JSONValue], listed: set[str]
 ) -> FragmentPanel:
     """Read and verify a fragment's simulated rows."""
     rows = _read_leaf(
@@ -587,7 +602,7 @@ def _read_panel(
         msg = f"Fragment {path.name} requires one-dimensional int64 original rows."
         raise SolutionIntegrityError(msg)
     leaves: dict[LeafAddress, np.ndarray] = {}
-    layouts: dict[LeafAddress, MappingProxyType[str, JSONValue]] = {}
+    layouts: dict[LeafAddress, frozendict[str, JSONValue]] = {}
     for leaf in cast("list[dict[str, JSONValue]]", entry["leaves"]):
         identity = _require_exact_dict(value=leaf["identity"], label="raw leaf address")
         if (
@@ -609,7 +624,7 @@ def _read_panel(
             msg = f"Fragment {path.name} publishes duplicate panel address {address!r}."
             raise SolutionIntegrityError(msg)
         leaves[address] = _read_leaf(path=path, file=file, entry=leaf, listed=listed)
-        layouts[address] = MappingProxyType(
+        layouts[address] = frozendict(
             _require_exact_dict(value=leaf["layout"], label="raw leaf layout")
         )
     return FragmentPanel(
@@ -632,8 +647,8 @@ def _read_panel(
             )
             for regime, periods in cast("list[list[JSONValue]]", entry["regimes"])
         ),
-        leaves=MappingProxyType(leaves),
-        layouts=MappingProxyType(layouts),
+        leaves=frozendict(leaves),
+        layouts=frozendict(layouts),
     )
 
 

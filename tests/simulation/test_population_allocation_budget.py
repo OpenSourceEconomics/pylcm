@@ -1,7 +1,6 @@
 """Full-population setup must admit its concrete operations before dispatch."""
 
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import Never
 
 import jax
@@ -68,7 +67,7 @@ def test_default_roles_are_admitted_before_allocation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     model = get_model(n_periods=2)
-    initial = MappingProxyType({"regime_id": jnp.zeros(3, dtype=jnp.int32)})
+    initial = frozendict({"regime_id": jnp.zeros(3, dtype=jnp.int32)})
     memory = _memory(inputs=initial, budget=1)
     with monkeypatch.context() as guard:
         guard.setattr(jax, "device_put", _forbid_concrete)

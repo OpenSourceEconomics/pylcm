@@ -1,9 +1,8 @@
 """Place eager inputs and mapped computations before executing a numerical core."""
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -20,9 +19,9 @@ def make_eager_core(
     *,
     program: ResolvedCoreProgram,
     execution_sharding: jax.sharding.Sharding,
-    internal_input_templates: Mapping[
+    internal_input_templates: frozendict[
         ReferenceName, PytreeValue | ShapeDtypePytree
-    ] = MappingProxyType({}),
+    ] = frozendict({}),
 ) -> Callable[..., PytreeValue]:
     """Bind the same function and static widths, retaining only input descriptors."""
     if any(
@@ -65,12 +64,12 @@ def make_eager_core(
         function=functools.partial(program.function, **program.static_kwargs),
         # Both trees were checked above to hold only shape descriptors.
         arguments=cast(
-            "Mapping[ReferenceName, ShapeDtypePytree]",
-            MappingProxyType(dict(program.arguments)),
+            "frozendict[ReferenceName, ShapeDtypePytree]",
+            frozendict(program.arguments),
         ),
         internal_input_templates=cast(
-            "Mapping[ReferenceName, ShapeDtypePytree]",
-            MappingProxyType(dict(internal_input_templates)),
+            "frozendict[ReferenceName, ShapeDtypePytree]",
+            frozendict(internal_input_templates),
         ),
         device=devices[0],
         mesh=mesh,
@@ -83,9 +82,9 @@ class _EagerCore:
 
     function: Callable[..., PytreeValue]
     """Original numerical body with its declared static widths bound."""
-    arguments: Mapping[ReferenceName, ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, ShapeDtypePytree]
     """Input descriptor tree; no concrete runtime operands are retained."""
-    internal_input_templates: Mapping[ReferenceName, ShapeDtypePytree]
+    internal_input_templates: frozendict[ReferenceName, ShapeDtypePytree]
     """Producer metadata; absent sharding preserves the guarded producer layout."""
     device: jax.Device
     """Default device for eager constants in this core."""

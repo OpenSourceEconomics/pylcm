@@ -20,7 +20,6 @@ that: the projection is owed on such a state, and supplying it builds.
 """
 
 import re
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -178,10 +177,10 @@ def test_same_period_ref_reader_names_the_state_a_short_projection_omits() -> No
             ref=_short_ref(),
             v_interpolation_info=VInterpolationInfo(
                 state_names=("principal",),
-                discrete_states=MappingProxyType({}),
-                continuous_states=MappingProxyType({"principal": _principal_grid(0.0)}),
+                discrete_states=frozendict({}),
+                continuous_states=frozendict({"principal": _principal_grid(0.0)}),
             ),
-            functions=MappingProxyType({}),
+            functions=frozendict({}),
         )
 
 
@@ -206,8 +205,8 @@ def test_fallback_state_projector_names_the_state_a_short_projection_omits() -> 
             phase=None,
             target_regime_name="src_exit",
             target_state_names=("wage",),
-            target_functions=MappingProxyType({}),
-            target_deterministic_transitions=MappingProxyType({}),
+            target_functions=frozendict({}),
+            target_deterministic_transitions=frozendict({}),
         )
 
 
@@ -215,7 +214,7 @@ def _short_ref() -> ResolvedProjectedRegimeValue:
     """A reference onto `annuity` whose projection supplies no coordinate."""
     return ResolvedProjectedRegimeValue(
         regime="annuity",
-        projection=MappingProxyType({}),
+        projection=frozendict({}),
         member_index=0,
     )
 

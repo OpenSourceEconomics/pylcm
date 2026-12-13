@@ -13,13 +13,13 @@ re-measured conservatively on every snapshot.
 """
 
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import cast
 
 import jax
 
+from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.execution.value_transfer import ResolvedValueTransfer
 from _lcm.simulation.host_operations import (
     ProfiledSimulationOperations,
@@ -50,7 +50,7 @@ _HELD_PREFIX = "held:"
 type _Footprint = DeviceBufferFootprint
 
 # Shared immutable metadata for an owner set holding no device payload.
-_EMPTY_FOOTPRINT = DeviceBufferFootprint(spans=MappingProxyType({}))
+_EMPTY_FOOTPRINT = DeviceBufferFootprint(spans=frozendict({}))
 
 
 def _is_empty(*, tree: PytreeValue) -> bool:
@@ -71,14 +71,12 @@ class SimulationMemory:
         default_factory=ProfiledSimulationOperations, repr=False
     )
     """Executables of user-law producers; a Model passes its own owner."""
-    axis_widths: MappingProxyType[str, int] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    axis_widths: frozendict[str, int] = field(default_factory=lambda: frozendict({}))
     outputs: DeviceBufferFootprint = field(
-        default_factory=lambda: DeviceBufferFootprint(spans=MappingProxyType({}))
+        default_factory=lambda: DeviceBufferFootprint(spans=frozendict({}))
     )
     chunk_inputs: DeviceBufferFootprint = field(
-        default_factory=lambda: DeviceBufferFootprint(spans=MappingProxyType({}))
+        default_factory=lambda: DeviceBufferFootprint(spans=frozendict({}))
     )
     unit_inputs: ArrayTree = ()
     derived: PytreeValue = ()
@@ -184,7 +182,7 @@ class SimulationMemory:
         )
 
     def replace_outputs(
-        self, *, tree: Sequence[Mapping[RegimeName, PytreeByPeriod]]
+        self, *, tree: Sequence[dict[RegimeName, dict[int, PeriodRegimeSimulationData]]]
     ) -> None:
         """Reset publication metadata after offload and release of the old owners."""
         self.outputs = measure_buffer_footprint(tree=tuple(tree))
@@ -211,8 +209,12 @@ class SimulationMemory:
         participating_devices = required_devices | transfer.stored_sharding.device_set
         require_transfer_headroom(
             live=self.budget_snapshot(additional=live_values),
-            destination_bytes=dict.fromkeys(required_devices, cost.per_device_bytes),
-            scratch_bytes=dict.fromkeys(participating_devices, cost.temporary_bytes),
+            destination_bytes=frozendict.fromkeys(
+                required_devices, cost.per_device_bytes
+            ),
+            scratch_bytes=frozendict.fromkeys(
+                participating_devices, cost.temporary_bytes
+            ),
             budget_bytes=self.budget_bytes,
             devices=self.devices,
             budget_note=self.budget_note,
@@ -222,8 +224,8 @@ class SimulationMemory:
         """Refuse an already-infeasible known-buffer inventory."""
         require_transfer_headroom(
             live=self.budget_snapshot(),
-            destination_bytes={},
-            scratch_bytes={},
+            destination_bytes=frozendict({}),
+            scratch_bytes=frozendict({}),
             budget_bytes=self.budget_bytes,
             devices=self.devices,
             budget_note=self.budget_note,
@@ -233,9 +235,9 @@ class SimulationMemory:
         self,
         *,
         function: Callable[..., T],
-        arguments: Mapping[ReferenceName, PytreeValue],
+        arguments: frozendict[ReferenceName, PytreeValue],
         agent_arg_names: tuple[ReferenceName, ...] = (),
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
     ) -> T:
         """Profile one pure host operation and own its ready result for this unit."""
@@ -288,9 +290,9 @@ def run_simulation_operation[T: PytreeValue](
     *,
     memory: SimulationMemory | None,
     function: Callable[..., T],
-    arguments: Mapping[ReferenceName, PytreeValue],
+    arguments: frozendict[ReferenceName, PytreeValue],
     agent_arg_names: tuple[ReferenceName, ...] = (),
-    static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+    static_arguments: frozendict[str, StaticArgument] = frozendict({}),
     agent_outputs: bool = False,
 ) -> T:
     """Execute a pure operation under the current optional workspace budget.
@@ -317,7 +319,7 @@ def run_simulation_producer[T: PytreeValue](
     *,
     memory: SimulationMemory | None,
     function: Callable[..., T],
-    arguments: Mapping[ReferenceName, PytreeValue],
+    arguments: frozendict[ReferenceName, PytreeValue],
     owner: ProfiledSimulationOperations | None = None,
 ) -> T:
     """Admit a model-owned producer with explicit dynamic operands and owners.
@@ -347,14 +349,16 @@ def run_simulation_producer[T: PytreeValue](
     )
     executable = (memory.producers if owner is None else owner).admit_producer(
         function=function,
-        arguments=jax.tree.map(
-            lambda value: jax.ShapeDtypeStruct(
-                value.shape,
-                value.dtype,
-                sharding=value.sharding,
-                weak_type=getattr(value, "weak_type", False),
-            ),
-            dict(placed),
+        arguments=frozendict(
+            jax.tree.map(
+                lambda value: jax.ShapeDtypeStruct(
+                    value.shape,
+                    value.dtype,
+                    sharding=value.sharding,
+                    weak_type=getattr(value, "weak_type", False),
+                ),
+                dict(placed),
+            )
         ),
         devices=memory.agent_devices,
         output_sharding=None,
@@ -368,7 +372,7 @@ def run_simulation_producer[T: PytreeValue](
 
 
 def _replicate_onto_agent_mesh(
-    *, arguments: Mapping[ReferenceName, PytreeValue]
+    *, arguments: frozendict[ReferenceName, PytreeValue]
 ) -> dict[ReferenceName, PytreeValue]:
     """Replicate single-device operands onto the one mesh sharding the others.
 

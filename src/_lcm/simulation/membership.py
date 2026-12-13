@@ -19,10 +19,12 @@ def initialize_agent_membership(
     return run_simulation_operation(
         memory=memory,
         function=_empty_agent_membership,
-        arguments={
-            "initial_regime_ids": initial_regime_ids,
-            "initial_own_member": initial_own_member,
-        },
+        arguments=frozendict(
+            {
+                "initial_regime_ids": initial_regime_ids,
+                "initial_own_member": initial_own_member,
+            }
+        ),
         agent_arg_names=("initial_regime_ids", "initial_own_member"),
         agent_outputs=True,
     )
@@ -42,14 +44,16 @@ def activate_agent_membership(
     return run_simulation_operation(
         memory=memory,
         function=_activate_agent_membership,
-        arguments={
-            "period": period if memory is None else np.int32(period),
-            "starting_periods": starting_periods,
-            "initial_regime_ids": initial_regime_ids,
-            "initial_own_member": initial_own_member,
-            "regime_ids": regime_ids,
-            "own_member": own_member,
-        },
+        arguments=frozendict(
+            {
+                "period": period if memory is None else np.int32(period),
+                "starting_periods": starting_periods,
+                "initial_regime_ids": initial_regime_ids,
+                "initial_own_member": initial_own_member,
+                "regime_ids": regime_ids,
+                "own_member": own_member,
+            }
+        ),
         agent_arg_names=(
             "starting_periods",
             "initial_regime_ids",

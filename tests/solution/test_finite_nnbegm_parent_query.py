@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -35,7 +34,7 @@ from _lcm.solution.nbegm import (
 )
 from _lcm.solution.negm import _with_outer_post_decision
 from _lcm.solution.nnbegm import _NNBEGMPeriodKernel
-from _lcm.typing import EconFunctionKwargs
+from _lcm.typing import EconFunctionArg
 from lcm import (
     AgeGrid,
     ConsumptionSavingsRegime,
@@ -284,7 +283,7 @@ def test_parent_reads_off_grid_finite_nb_value_and_associated_marginal() -> None
     child = carries["alive"]
     assert isinstance(child, EGMCarry)
     assert child.query_data_for_transport() is not None
-    pool: EconFunctionKwargs = {}
+    pool: dict[str, EconFunctionArg] = {}
     for name, value in arguments.items():
         if name in {"next_regime_to_continuation", "liquid", "illiquid"}:
             continue
@@ -298,7 +297,7 @@ def test_parent_reads_off_grid_finite_nb_value_and_associated_marginal() -> None
     continuation = bind_continuation(
         plan=plan,
         combo_pool=pool,
-        next_regime_to_continuation=MappingProxyType({"alive": child}),
+        next_regime_to_continuation=frozendict({"alive": child}),
         dtype=child.value.dtype,
     )
     # The ordinary source rows use the owned Hermite value and their separately
@@ -365,13 +364,18 @@ def test_finite_nb_publication_transports_all_query_leaves_and_replay(
     programs = select_programs(
         graph=core_program_graph(kernel=kernel.adjuster_kernel), retain_replay=True
     )
-    adjuster_cores = {
-        name: partial(
-            program.function,
-            **{axis.width_keyword: axis.extent for axis in program.requirements.axes},
-        )
-        for name, program in programs.items()
-    }
+    adjuster_cores = frozendict(
+        {
+            name: partial(
+                program.function,
+                **{
+                    axis.width_keyword: axis.extent
+                    for axis in program.requirements.axes
+                },
+            )
+            for name, program in programs.items()
+        }
+    )
     outputs = (
         keeper,
         *(
@@ -459,9 +463,9 @@ def test_finite_nb_checked_programs_count_terminal_reads_by_producer() -> None:
         )
         outputs.append(
             kernel(
-                compiled_cores={
-                    name: program.function for name, program in programs.items()
-                },
+                compiled_cores=frozendict(
+                    {name: program.function for name, program in programs.items()}
+                ),
                 **context,
                 logger=original._LOGGER,
             )

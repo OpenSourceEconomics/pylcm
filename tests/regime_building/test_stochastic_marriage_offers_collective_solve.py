@@ -38,8 +38,6 @@ correctness/expressibility on small grids, not performance at EKL's actual
 scale.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -49,6 +47,7 @@ from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.processing import process_regimes
 from _lcm.regime_law import RegimeLaws
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.typing import PeriodToRegimeToSimulationPolicy, PeriodToRegimeToVArr
 from _lcm.utils.logging import get_logger
 from lcm import (
@@ -76,7 +75,7 @@ from lcm.typing import (
     RegimeName,
     ScalarInt,
 )
-from tests.collective_fixtures import recorded_dissolution_flags
+from tests.collective_fixtures import policies_not_on_disk, recorded_dissolution_flags
 from tests.conftest import bind_laws, build_prepared_structure
 
 # Stochastic marriage offer: single_f (singleton) -> married_terminal (collective),
@@ -149,14 +148,14 @@ def _make_offer_regimes() -> dict[str, Regime]:
     single_f = Regime(
         states={"education": DiscreteGrid(category_class=Education)},
         state_transitions={
-            "education": fixed_transition("education"),
+            "spouse_type": {
+                "married_terminal": StochasticTransition(func=_offer_probs)
+            },
             # Target-only state: "spouse_type" does not exist in single_f's
             # own state space. It is BORN at the single_f -> married_terminal
             # transition, drawn from the offer distribution conditioned on
             # the single's own (carried) education.
-            "spouse_type": {
-                "married_terminal": StochasticTransition(func=_offer_probs)
-            },
+            "education": fixed_transition("education"),
         },
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={"utility": _u_single_f},
@@ -167,12 +166,14 @@ def _make_offer_regimes() -> dict[str, Regime]:
     )
     married_terminal = Regime(
         states={
-            "education": DiscreteGrid(category_class=Education),
             "spouse_type": DiscreteGrid(category_class=Education),
+            "education": DiscreteGrid(category_class=Education),
         },
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _u_married, "m": _u_married})
+            "utility": CollectiveUtility(
+                utilities={"m": _u_married, "f": _u_married}, tie_order=("f", "m")
+            )
         },
     )
     return {
@@ -256,30 +257,38 @@ def _solve_offer_regimes(
     user_regimes = _make_offer_regimes()
     laws = _offer_laws(user_regimes)
     finalized = finalize_regimes(
-        user_regimes=user_regimes,
+        user_regimes=frozendict(user_regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized, laws=laws, ages=ages
+            regime_order=("single_f", "single_f_terminal", "married_terminal"),
+            user_regimes=finalized,
+            laws=laws,
+            ages=ages,
         ),
         user_regimes=finalized,
         ages=ages,
-        regime_names_to_ids=MappingProxyType(
-            {name: jnp.int32(i) for i, name in enumerate(user_regimes)}
+        regime_names_to_ids=frozendict(
+            {
+                name: jnp.int32(i)
+                for i, name in enumerate(
+                    ("single_f", "single_f_terminal", "married_terminal")
+                )
+            }
         ),
         enable_jit=enable_jit,
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "single_f": MappingProxyType(
+            "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": MappingProxyType({}),
-            "married_terminal": MappingProxyType({}),
+            "single_f_terminal": frozendict(),
+            "married_terminal": frozendict(),
         }
     )
     with recorded_dissolution_flags() as dissolution_flags:
@@ -291,11 +300,11 @@ def _solve_offer_regimes(
             logger=get_logger(log_level="off"),
             enable_jit=enable_jit,
         )
-    return (
-        _bi_result.value_functions,
-        _bi_result.simulation_policies,
-        dissolution_flags,
-    )
+    values = _bi_result.value_functions
+    policies = _bi_result.simulation_policies
+    assert values_not_on_disk(values)
+    assert policies_not_on_disk(policies)
+    return values, policies, dissolution_flags
 
 
 def test_stochastic_marriage_offer_forms_couple_via_kernel() -> None:
@@ -453,42 +462,50 @@ def test_endogenous_offer_distribution_is_rejected() -> None:
     regimes = _make_offer_regimes()
     regimes["single_f"] = regimes["single_f"].replace(
         state_transitions={
-            "education": fixed_transition("education"),
             "spouse_type": {
                 "married_terminal": StochasticTransition(
                     func=_self_referential_offer_probs
                 )
             },
+            "education": fixed_transition("education"),
         },
     )
     ages = AgeGrid(start=0, inclusive_stop=2, step="Y")
     # Build succeeds — the ill-formed argument is not caught until solve.
     laws = _offer_laws(regimes)
     finalized = finalize_regimes(
-        user_regimes=regimes,
+        user_regimes=frozendict(regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
     processed = process_regimes(
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized, laws=laws, ages=ages
+            regime_order=("single_f", "single_f_terminal", "married_terminal"),
+            user_regimes=finalized,
+            laws=laws,
+            ages=ages,
         ),
         user_regimes=finalized,
         ages=ages,
-        regime_names_to_ids=MappingProxyType(
-            {n: jnp.int32(i) for i, n in enumerate(regimes)}
+        regime_names_to_ids=frozendict(
+            {
+                n: jnp.int32(i)
+                for i, n in enumerate(
+                    ("single_f", "single_f_terminal", "married_terminal")
+                )
+            }
         ),
         enable_jit=False,
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "single_f": MappingProxyType(
+            "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": MappingProxyType({}),
-            "married_terminal": MappingProxyType({}),
+            "single_f_terminal": frozendict(),
+            "married_terminal": frozendict(),
         }
     )
     with pytest.raises(KeyError) as error:

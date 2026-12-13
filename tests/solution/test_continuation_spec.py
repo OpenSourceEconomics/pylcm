@@ -56,7 +56,9 @@ def test_solution_kernels_bundle_template_with_its_layout() -> None:
         n_stacked_candidates=3,
     )
     spec = EGMContinuationSpec(template=_template(), layout=layout)
-    kernels = contract.SolutionKernels(period_kernels={}, continuation_spec=spec)
+    kernels = contract.SolutionKernels(
+        period_kernels=frozendict(), continuation_spec=spec
+    )
 
     assert kernels.continuation_template is spec.template
     assert cast("EGMContinuationSpec", kernels.continuation_spec).layout is layout
@@ -73,14 +75,17 @@ def test_grid_search_declares_the_layout_of_engine_produced_carries() -> None:
 def test_only_reachable_targets_of_continuation_readers_publish_carries() -> None:
     """Unreachable and value-only targets do not receive an EGM carry artifact."""
     reachability = build_phase_reachability(
+        regime_names_by_id=("reader", "value_only", "needed", "unused"),
         n_steps=2,
-        active_periods_by_regime={
-            "reader": (0,),
-            "value_only": (0,),
-            "needed": (1,),
-            "unused": (1,),
-        },
-        support_by_period={"reader": {0: ("needed",)}, "value_only": {0: ("unused",)}},
+        active_periods_by_regime=frozendict(
+            {"reader": (0,), "value_only": (0,), "needed": (1,), "unused": (1,)}
+        ),
+        support_by_period=frozendict(
+            {
+                "reader": frozendict({0: ("needed",)}),
+                "value_only": frozendict({0: ("unused",)}),
+            }
+        ),
         terminal_regimes=("needed", "unused"),
     )
     continuation_reader = EGM(
@@ -94,7 +99,7 @@ def test_only_reachable_targets_of_continuation_readers_publish_carries() -> Non
     }
 
     demands = _continuation_demands(
-        user_regimes=regimes,
+        user_regimes=frozendict(regimes),
         phase_reachability=reachability,
     )
     assert frozenset(target for _source, target, _key in demands) == frozenset(
@@ -128,7 +133,7 @@ def test_period_continuation_schema_uses_the_actual_producer_date() -> None:
     spec = ContinuationSpec(
         template=first,
         artifact_key=EGM_CONTINUATION,
-        templates_by_period=declarations,
+        templates_by_period=frozendict(declarations),
     )
     declarations[1] = terminal
     assert spec.template_at(period=1) is first
@@ -152,7 +157,9 @@ def test_period_continuation_schema_requires_its_declared_artifact_key() -> None
         ContinuationSpec(
             template=_template(),
             artifact_key=EGM_CONTINUATION,
-            templates_by_period={
-                1: _WrongKeyContinuation(artifact_key=declared),
-            },
+            templates_by_period=frozendict(
+                {
+                    1: _WrongKeyContinuation(artifact_key=declared),
+                }
+            ),
         )

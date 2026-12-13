@@ -22,7 +22,6 @@ It shares nothing with the engine but the model's primitives.
 
 import inspect
 import itertools
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -107,7 +106,7 @@ def _income_process(
     return RouwenhorstAR1Process(n_points=3, rho=0.7, sigma=0.2, mu=0.0)
 
 
-_Z_ROWS = MappingProxyType(
+_Z_ROWS = frozendict(
     {
         "same": np.array([[0.6, 0.3, 0.1], [0.2, 0.5, 0.3], [0.1, 0.3, 0.6]]),
         "cross": np.array([[0.7, 0.3], [0.4, 0.6], [0.2, 0.8]]),
@@ -192,10 +191,10 @@ def _model(
             "y": StochasticTransition(func=_y_probs),
         },
         actions={
+            "labor": DiscreteGrid(category_class=_Binary),
             "consumption": LinSpacedGrid(
                 start=_CONSUMPTION[0], stop=_CONSUMPTION[1], n_points=_CONSUMPTION[2]
             ),
-            "labor": DiscreteGrid(category_class=_Binary),
         },
         functions={"utility": _alive_utility},
         solver=solver,
@@ -208,7 +207,7 @@ def _model(
         functions={"utility": _final_utility},
     )
     return Model(
-        regimes={"alive": alive, "final": final},
+        regimes={"final": final, "alive": alive},
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"alive": {"final": 0}},
@@ -257,7 +256,7 @@ def _planned_contraction(
         received_state_names=info.state_names,
         read_draws=read_draws,
         source=LotteryContractionSource(
-            state_grids=MappingProxyType(
+            state_grids=frozendict(
                 {name: source.grids[name] for name in source.state_names}
             ),
             action_names=frozenset(source.action_names),

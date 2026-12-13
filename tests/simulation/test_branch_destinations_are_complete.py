@@ -11,8 +11,6 @@ different roles: the miniature below sends the wife's closed branch into a
 declares — and the husband's into a singleton, where he occupies none.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 
@@ -98,13 +96,17 @@ def _make_model() -> Model:
     household = Regime(
         states={"wage": _WAGE},
         state_transitions={"wage": fixed_transition("wage")},
-        functions={"utility": CollectiveUtility(utilities={"f": _zero, "m": _zero})},
+        functions={
+            "utility": CollectiveUtility(
+                utilities={"m": _zero, "f": _zero}, tie_order=("f", "m")
+            )
+        },
     )
     household_next = Regime(
         states={"wage": _WAGE},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _wage_payoff, "m": _wage_payoff}
+                utilities={"m": _wage_payoff, "f": _wage_payoff}, tie_order=("f", "m")
             )
         },
     )
@@ -112,7 +114,8 @@ def _make_model() -> Model:
         states={"wage": _WAGE},
         functions={
             "utility": CollectiveUtility(
-                utilities={"carer": _wage_payoff, "ward": _zero}
+                utilities={"ward": _zero, "carer": _wage_payoff},
+                tie_order=("carer", "ward"),
             )
         },
     )
@@ -148,7 +151,7 @@ _PARAMS = {
 }
 
 
-def _simulate(*, wage: float) -> tuple[SimulationResult, MappingProxyType[str, int]]:
+def _simulate(*, wage: float) -> tuple[SimulationResult, frozendict[str, int]]:
     """Two rows — the wife and the husband of one household — at `wage`."""
     model = _make_model()
     solution = model.solve(params=_PARAMS, log_level="off")

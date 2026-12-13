@@ -16,7 +16,7 @@ or silently re-flagging a route in either place is a census failure.
 import ast
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import EllipsisType, MappingProxyType
+from types import EllipsisType
 
 from lcm.typing import FunctionName, RegimeName
 
@@ -98,7 +98,7 @@ def _ride(
 _RIDE_DISCRETE = "nbegm_ride_discrete_toy"
 
 # The routes the direct oracle must cover, by route name.
-SUPPORTED_ROUTES: Mapping[str, RouteIdentity] = MappingProxyType(
+SUPPORTED_ROUTES: Mapping[str, RouteIdentity] = frozendict(
     {
         "ride_along": _ride(module="nbegm_ride_along_toy"),
         "ride_along_per_kind_crra": _ride(
@@ -277,39 +277,37 @@ POSITIVE_WITNESSES: tuple[tuple[str, FunctionName, Mapping[str, bool]], ...] = (
     (
         "tests/solution/test_nbegm_action_in_liquid_law_agreement.py",
         "_solve",
-        MappingProxyType({"action_in_liquid_law": True}),
+        frozendict({"action_in_liquid_law": True}),
     ),
     (
         "tests/solution/test_nbegm_action_in_schedule_variable_agreement.py",
         "_solve",
-        MappingProxyType({"action_in_schedule_variable": True}),
+        frozendict({"action_in_schedule_variable": True}),
     ),
     (
         "tests/solution/test_nbegm_interval_constant_continuation.py",
         "test_costate_law_piecewise_constant_in_liquid_builds",
-        MappingProxyType({"costate_reads_liquid": True, "costate_smooth": False}),
+        frozendict({"costate_reads_liquid": True, "costate_smooth": False}),
     ),
     (
         "tests/solution/test_nbegm_transition_reads_liquid_agreement.py",
         "_solve",
-        MappingProxyType({"transition_reads_liquid": True}),
+        frozendict({"transition_reads_liquid": True}),
     ),
     (
         "tests/solution/test_nbegm_schedule_variable_interval_agreement.py",
         "_solve",
-        MappingProxyType(
-            {"action_in_schedule_variable": True, "costate_reads_liquid": True}
-        ),
+        frozendict({"action_in_schedule_variable": True, "costate_reads_liquid": True}),
     ),
     (
         "tests/solution/test_nbegm_action_costate_jump_agreement.py",
         "_solve",
-        MappingProxyType({"action_in_costate": True, "jump_schedule": True}),
+        frozendict({"action_in_costate": True, "jump_schedule": True}),
     ),
     (
         "tests/solution/test_nbegm_action_all_channels_agreement.py",
         "_solve",
-        MappingProxyType(
+        frozendict(
             {
                 "action_in_costate": True,
                 "action_in_liquid_law": True,
@@ -320,17 +318,17 @@ POSITIVE_WITNESSES: tuple[tuple[str, FunctionName, Mapping[str, bool]], ...] = (
     (
         "tests/solution/test_nbegm_action_in_costate_agreement.py",
         "_solve",
-        MappingProxyType({"action_in_costate": True}),
+        frozendict({"action_in_costate": True}),
     ),
     (
         "tests/solution/test_nbegm_action_in_utility_agreement.py",
         "_solve",
-        MappingProxyType({"action_in_utility": True}),
+        frozendict({"action_in_utility": True}),
     ),
     (
         "tests/solution/test_nbegm_action_in_regime_transition_agreement.py",
         "_solve",
-        MappingProxyType({"action_in_regime_transition": True}),
+        frozendict({"action_in_regime_transition": True}),
     ),
 )
 

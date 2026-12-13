@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import FrozenInstanceError
-from types import MappingProxyType
 
 import pytest
 
@@ -19,13 +18,14 @@ from tests.mock_regime import MockRegime
 def _variables() -> Variables:
     """Variables covering every kind/topology combination, including one shock."""
     return Variables(
-        info=MappingProxyType(
+        order=("edu", "wealth", "wage_shock", "labor_supply", "consumption"),
+        info=frozendict(
             {
-                "edu": VariableInfo(
-                    kind="state", topology="discrete", is_process=False
-                ),
                 "wealth": VariableInfo(
                     kind="state", topology="continuous", is_process=False
+                ),
+                "edu": VariableInfo(
+                    kind="state", topology="discrete", is_process=False
                 ),
                 "wage_shock": VariableInfo(
                     kind="state", topology="discrete", is_process=True
@@ -37,7 +37,7 @@ def _variables() -> Variables:
                     kind="action", topology="continuous", is_process=False
                 ),
             }
-        )
+        ),
     )
 
 
@@ -104,7 +104,7 @@ def test_getitem_returns_variable_info(variables: Variables) -> None:
 
 
 def test_iter_yields_names_in_definition_order(variables: Variables) -> None:
-    """Iteration yields variable names in the order the info dict supplies."""
+    """Iteration follows the explicit order supplied to Variables."""
     assert list(variables) == [
         "edu",
         "wealth",
@@ -131,11 +131,10 @@ def test_is_mapping_instance(variables: Variables) -> None:
 
 def test_items_yields_name_info_pairs(variables: Variables) -> None:
     """`vars.items()` yields (name, VariableInfo) pairs."""
-    items = list(variables.items())
-    assert items[0] == (
+    assert (
         "edu",
         VariableInfo(kind="state", topology="discrete", is_process=False),
-    )
+    ) in variables.items()
 
 
 def test_frozen_dataclass_rejects_field_assignment(
@@ -199,6 +198,14 @@ def test_from_regime_preserves_declaration_order_within_state_groups(
         },
         actions={"a": DiscreteGrid(category_class=binary_category_class)},
         functions={"utility": lambda a: 0},  # noqa: ARG005
+    )
+    # Storage order is independent of the declaration consumed at the boundary.
+    object.__setattr__(
+        regime,
+        "states",
+        frozendict(
+            {name: regime.states[name] for name in ("first", "second", "third")}
+        ),
     )
     variables = from_regime(user_regime=regime)
     assert variables.discrete_state_names == ("third", "first", "second")

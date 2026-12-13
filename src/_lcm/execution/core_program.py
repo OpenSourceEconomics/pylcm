@@ -13,7 +13,6 @@ import weakref
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
 
 import jax
@@ -46,6 +45,7 @@ from _lcm.typing import (
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import ArtifactKey
 from lcm.typing import ReferenceName, RegimeName
+lazy from _lcm.execution.output_layout import OutputRole, StateAxesLeading
 
 _CORE_PROGRAM_VERSION = 8
 _INT32_MAX = 2_147_483_647
@@ -56,7 +56,7 @@ if TYPE_CHECKING:
     from _lcm.solution.contract import PeriodKernel
 
     type _RetainedArtifactKeys = tuple[ArtifactKey, ...]
-    type _RetainedArtifactPayloadTypes = Mapping[ArtifactKey, type[ArtifactPayload]]
+    type _RetainedArtifactPayloadTypes = frozendict[ArtifactKey, type[ArtifactPayload]]
 else:
     # Runtime construction deliberately reaches CoreProgram's exact, deterministic
     # validation instead of a decorator-generated annotation error.
@@ -320,7 +320,7 @@ class InternalDispatch:
 
     name: str
     generation: int
-    inputs: Mapping[str, tuple[str, int]] = MappingProxyType({})
+    inputs: frozendict[str, tuple[str, int]] = frozendict({})
 
     def __post_init__(self) -> None:
         if not self.name or type(self.generation) is not int or self.generation < 0:
@@ -333,7 +333,7 @@ class InternalDispatch:
                 raise ValueError(
                     "An internal reader needs an exact producer generation."
                 )
-        object.__setattr__(self, "inputs", MappingProxyType(inputs))
+        object.__setattr__(self, "inputs", frozendict(inputs))
 
     @property
     def identity(self) -> tuple[str, int]:
@@ -354,7 +354,7 @@ class CoreExecutionRequirements:
     value_reads: tuple[ValueRead, ...] = ()
     """Stored values this core reads across a regime-period boundary."""
 
-    internal_inputs: Mapping[str, InternalInputRef] = MappingProxyType({})
+    internal_inputs: frozendict[str, InternalInputRef] = frozendict({})
     """Consumer argument name to the producer output that fills it at dispatch."""
 
     host_axis_names: tuple[str, ...] = ()
@@ -373,7 +373,7 @@ class CoreExecutionRequirements:
     must declare the identical schedule. Runtime must consume this same order.
     """
 
-    host_buffers: Mapping[str, ShapeDtypePytree] = MappingProxyType({})
+    host_buffers: frozendict[str, ShapeDtypePytree] = frozendict({})
     """Abstract owners kept by a host loop beside its current executable.
 
     Names are local to one regime-period cell. Repeated names describe the same
@@ -409,7 +409,7 @@ class CoreExecutionRequirements:
             if not isinstance(ref, InternalInputRef):
                 msg = f"Internal input {name!r} must be an InternalInputRef."
                 raise TypeError(msg)
-        object.__setattr__(self, "internal_inputs", MappingProxyType(internal_inputs))
+        object.__setattr__(self, "internal_inputs", frozendict(internal_inputs))
 
     @property
     def axes(self) -> tuple[ReducedAxis | TiledOutputAxis, ...]:
@@ -423,15 +423,15 @@ class CoreExecutionRequirements:
 
 
 def _snapshot_host_buffers(
-    buffers: Mapping[str, ShapeDtypePytree],
-) -> MappingProxyType[str, ShapeDtypePytree]:
+    buffers: frozendict[str, ShapeDtypePytree],
+) -> frozendict[str, ShapeDtypePytree]:
     """Copy abstract owners without borrowing mutable caller containers."""
     result = {}
     for name, tree in buffers.items():
         if not isinstance(name, str) or not name or not jax.tree.leaves(tree):
             raise ValueError("A host buffer needs a name and nonempty template.")
         result[name] = _snapshot_host_template(tree)
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def _snapshot_host_template(tree: ShapeDtypePytree) -> ShapeDtypePytree:
@@ -446,7 +446,7 @@ def _snapshot_host_template(tree: ShapeDtypePytree) -> ShapeDtypePytree:
             weak_type=tree.weak_type,
         )
     if isinstance(tree, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {key: _snapshot_host_template(value) for key, value in tree.items()}
         )
     if isinstance(tree, tuple | list):
@@ -496,51 +496,27 @@ class CoreBuildContext:
     """Immutable inputs from which a core builds its dynamic argument mapping."""
 
     state_action_space: StateActionSpace | None
-    next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate]
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]
-    flat_params: Mapping[RegimeName, FlatRegimeParams | FlatEdgeParams]
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
+    flat_params: frozendict[RegimeName, FlatRegimeParams | FlatEdgeParams]
     period: int
     ages: TimeAxis | None
-    edge_regime_to_V_arr: Mapping[RegimeName, ValueTemplate] | None = None
-    same_period_regime_to_V_arr: Mapping[RegimeName, ValueTemplate] | None = None
+    edge_regime_to_V_arr: frozendict[RegimeName, ValueTemplate] | None = None
+    same_period_regime_to_V_arr: frozendict[RegimeName, ValueTemplate] | None = None
 
     def __post_init__(self) -> None:
-        """Snapshot caller-owned mappings and reject ambiguous period values."""
+        """Reject ambiguous period values."""
         if isinstance(self.period, bool) or not isinstance(self.period, int):
             msg = "A CoreBuildContext period must be an integer."
             raise TypeError(msg)
-        object.__setattr__(
-            self,
-            "next_regime_to_V_arr",
-            MappingProxyType(dict(self.next_regime_to_V_arr)),
-        )
-        object.__setattr__(
-            self,
-            "next_regime_to_continuation",
-            MappingProxyType(dict(self.next_regime_to_continuation)),
-        )
-        object.__setattr__(
-            self, "flat_params", MappingProxyType(dict(self.flat_params))
-        )
-        if self.edge_regime_to_V_arr is not None:
-            object.__setattr__(
-                self,
-                "edge_regime_to_V_arr",
-                MappingProxyType(dict(self.edge_regime_to_V_arr)),
-            )
-        if self.same_period_regime_to_V_arr is not None:
-            object.__setattr__(
-                self,
-                "same_period_regime_to_V_arr",
-                MappingProxyType(dict(self.same_period_regime_to_V_arr)),
-            )
 
+
+# A core's dynamic argument tree, as a solver's argument builder returns it.
+type CoreArguments = frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
 
 # Builds a core's dynamic argument tree: concrete operands at dispatch, shape
 # descriptors when the engine lowers against abstract inputs.
-type CoreArgumentBuilder = Callable[
-    [CoreBuildContext], Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
-]
+type CoreArgumentBuilder = Callable[[CoreBuildContext], CoreArguments]
 
 _COMPILER_OPTION_ARITY = 2
 
@@ -572,11 +548,6 @@ class _CheckedCoreVariant:
 
     def __post_init__(self) -> None:
         """Require a callable, a role tree and typed internal-output locators."""
-        from _lcm.execution.output_layout import (  # noqa: PLC0415
-            OutputRole,
-            StateAxesLeading,
-        )
-
         if not callable(self.function):
             raise TypeError("A checked core variant function must be callable.")
         roles = jax.tree.leaves(self.output_roles)
@@ -606,9 +577,7 @@ class CoreProgram:
     donation_candidates: tuple[str, ...] = ()
     scope: ProgramScope = ProgramScope.ANY
     retained_artifact_keys: _RetainedArtifactKeys = ()
-    retained_artifact_payload_types: _RetainedArtifactPayloadTypes = MappingProxyType(
-        {}
-    )
+    retained_artifact_payload_types: _RetainedArtifactPayloadTypes = frozendict({})
     replaces_program: str | None = None
     internal_outputs: tuple[InternalOutputSpec, ...] = ()
     """Outputs another program of the same graph may name as an input."""
@@ -623,18 +592,13 @@ class CoreProgram:
     def __post_init__(self) -> None:
         """Snapshot caller-owned sequences."""
         _validate_compiler_options(self.compiler_options)
-        if not isinstance(self.retained_artifact_payload_types, Mapping):
-            msg = "CoreProgram retained_artifact_payload_types must be a mapping."
+        if type(self.retained_artifact_payload_types) is not frozendict:
+            msg = "CoreProgram retained_artifact_payload_types must be a frozendict."
             raise TypeError(msg)
         object.__setattr__(self, "internal_outputs", tuple(self.internal_outputs))
         object.__setattr__(self, "donation_candidates", tuple(self.donation_candidates))
         object.__setattr__(
             self, "retained_artifact_keys", tuple(self.retained_artifact_keys)
-        )
-        object.__setattr__(
-            self,
-            "retained_artifact_payload_types",
-            MappingProxyType(dict(self.retained_artifact_payload_types)),
         )
         _validate_checked_variant(program=self)
 
@@ -659,7 +623,7 @@ def _validate_checked_variant(*, program: CoreProgram) -> None:
 
 
 def bind_core_program_fixed_params(
-    *, program: CoreProgram, params: Mapping[QualifiedName, ParamsLeaf]
+    *, program: CoreProgram, params: frozendict[QualifiedName, ParamsLeaf]
 ) -> CoreProgram:
     """Bind the same fixed parameter pool into both stored numerical functions."""
     if not params:
@@ -680,7 +644,7 @@ class MaterializedCoreProgram:
 
     name: str
     function: Callable[..., PytreeValue]
-    arguments: MappingProxyType[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
     requirements: CoreExecutionRequirements
     output_roles: OutputRoleTree
     disposition: CoreExecutionDisposition
@@ -706,18 +670,37 @@ class MaterializedCoreProgram:
         )
 
 
+# A kernel's programs by name, as `core_programs()` publishes them.
+type CorePrograms = frozendict[str, CoreProgram]
+
+
 @runtime_checkable
 class CoreProgramGraphAware(Protocol):
     """Native kernel interface publishing its complete immutable program graph."""
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> CorePrograms:
         """Return every named program needed by one period-kernel invocation."""
+        ...
+
+
+@runtime_checkable
+class CoreProgramOrderAware(Protocol):
+    """Kernel naming the order of its programs.
+
+    Required of a kernel with several programs; a kernel with one may omit it.
+    Programs that do not read each other's internal outputs are planned and
+    dispatched in this order. The order in which `core_programs()` writes its keys
+    means nothing.
+    """
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the name of every program of `core_programs()` once, in order."""
         ...
 
 
 def core_program_graph(
     *, kernel: PeriodKernel | CoreProgramGraphAware
-) -> MappingProxyType[str, CoreProgram]:
+) -> frozendict[str, CoreProgram]:
     """Return one kernel's validated native graph.
 
     This is the only engine seam that reads ``core_programs()``. A kernel without a
@@ -731,11 +714,66 @@ def core_program_graph(
         )
         raise TypeError(msg)
     _reject_native_duplicate_authorities(kernel=kernel)
-    return _snapshot_and_validate_graph(graph=kernel.core_programs())
+    return _snapshot_and_validate_graph(
+        graph=kernel.core_programs(), order=_published_order(kernel)
+    )
+
+
+def core_program_order(
+    *, kernel: PeriodKernel | CoreProgramGraphAware
+) -> tuple[str, ...]:
+    """Return the names of one kernel's programs in the order it declares.
+
+    A kernel with one program that names no order gets that program's name.
+    """
+    if not isinstance(kernel, CoreProgramGraphAware):
+        msg = (
+            f"{type(kernel).__name__} publishes no native core-program graph; a "
+            "period kernel must implement core_programs()."
+        )
+        raise TypeError(msg)
+    return _resolved_order(
+        names=frozenset(kernel.core_programs()), order=_published_order(kernel)
+    )
+
+
+def _published_order(kernel: CoreProgramGraphAware) -> tuple[str, ...]:
+    """The order a kernel names, or `()` when it names none."""
+    if isinstance(kernel, CoreProgramOrderAware):
+        return kernel.core_program_order()
+    return ()
+
+
+def _resolved_order(
+    *, names: frozenset[str], order: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Require `order` to name each program once; fill it for a single program."""
+    if not order and len(names) == 1:
+        return tuple(names)
+    if type(order) is not tuple:
+        msg = f"core_program_order() must return a tuple; got {type(order).__name__}."
+        raise TypeError(msg)
+    if not order:
+        msg = (
+            "A kernel with several core programs must name their order: implement "
+            "core_program_order() returning each of "
+            f"{sorted(names)!r} once."
+        )
+        raise ValueError(msg)
+    if missing := sorted(names - set(order)):
+        msg = f"core_program_order() misses the programs {missing!r}."
+        raise ValueError(msg)
+    if unknown := sorted(set(order) - names):
+        msg = f"core_program_order() names unknown programs {unknown!r}."
+        raise ValueError(msg)
+    if repeated := sorted({name for name in order if order.count(name) > 1}):
+        msg = f"core_program_order() names the programs {repeated!r} more than once."
+        raise ValueError(msg)
+    return order
 
 
 def retained_artifact_payload_type(
-    *, graph: Mapping[str, CoreProgram], key: ArtifactKey
+    *, graph: frozendict[str, CoreProgram], key: ArtifactKey
 ) -> type[ArtifactPayload] | None:
     """Return the unique producer-declared payload type for one retained artifact.
 
@@ -744,9 +782,11 @@ def retained_artifact_payload_type(
     declarations across programs in the same graph.
     """
     producers = tuple(
-        (name, program)
-        for name, program in graph.items()
-        if key in program.retained_artifact_keys
+        (name, graph[name])
+        for name in sorted(
+            graph
+        )  # Only diagnostic order matters for this equality check.
+        if key in graph[name].retained_artifact_keys
     )
     if not producers:
         return None
@@ -776,7 +816,7 @@ def retained_artifact_payload_type(
 
 
 def _validate_retained_artifact_payload_type_consistency(
-    *, graph: Mapping[str, CoreProgram]
+    *, graph: frozendict[str, CoreProgram]
 ) -> None:
     """Require every retained key to have one exact producer payload type."""
     keys = sorted(
@@ -788,11 +828,11 @@ def _validate_retained_artifact_payload_type_consistency(
 
 def select_programs(
     *,
-    graph: Mapping[str, CoreProgram],
+    graph: frozendict[str, CoreProgram],
     retain_replay: bool,
     selected_artifact_keys: frozenset[ArtifactKey] = frozenset(),
     collect_continuation_read_counts: bool = False,
-) -> MappingProxyType[str, CoreProgram]:
+) -> frozendict[str, CoreProgram]:
     """Keep the programs one solve dispatches under its result retention.
 
     Every `ANY` program is kept. Normal replay retention selects every `REPLAY`
@@ -822,20 +862,24 @@ def select_programs(
     replaced_value_names = {
         cast("str", graph[name].replaces_program) for name in selected_replay_names
     }
-    selected = {
-        name: program
-        for name, program in graph.items()
-        if program.scope is ProgramScope.ANY
-        or name in selected_replay_names
-        or (
-            program.scope is ProgramScope.VALUES_ONLY
-            and name not in replaced_value_names
-        )
-        or (
-            program.scope is ProgramScope.ARTIFACT
-            and not selected_artifact_keys.isdisjoint(program.retained_artifact_keys)
-        )
-    }
+    selected = frozendict(
+        {
+            name: program
+            for name, program in graph.items()
+            if program.scope is ProgramScope.ANY
+            or name in selected_replay_names
+            or (
+                program.scope is ProgramScope.VALUES_ONLY
+                and name not in replaced_value_names
+            )
+            or (
+                program.scope is ProgramScope.ARTIFACT
+                and not selected_artifact_keys.isdisjoint(
+                    program.retained_artifact_keys
+                )
+            )
+        }
+    )
     if not selected:
         msg = (
             "No core program is dispatched with "
@@ -846,23 +890,25 @@ def select_programs(
         raise ValueError(msg)
     _validate_selected_internal_edges(selected=selected, graph=graph)
     if collect_continuation_read_counts:
-        selected = {
-            name: program
-            if program.checked_variant is None
-            else replace(
-                program,
-                function=program.checked_variant.function,
-                output_roles=program.checked_variant.output_roles,
-                internal_outputs=program.checked_variant.internal_outputs,
-                checked_variant=None,
-            )
-            for name, program in selected.items()
-        }
-    return MappingProxyType(selected)
+        selected = frozendict(
+            {
+                name: program
+                if program.checked_variant is None
+                else replace(
+                    program,
+                    function=program.checked_variant.function,
+                    output_roles=program.checked_variant.output_roles,
+                    internal_outputs=program.checked_variant.internal_outputs,
+                    checked_variant=None,
+                )
+                for name, program in selected.items()
+            }
+        )
+    return selected
 
 
 def _validate_selected_internal_edges(
-    *, selected: Mapping[str, CoreProgram], graph: Mapping[str, CoreProgram]
+    *, selected: frozendict[str, CoreProgram], graph: frozendict[str, CoreProgram]
 ) -> None:
     """Require every kept consumer's producers to survive the same selection.
 
@@ -909,17 +955,22 @@ def _reject_native_duplicate_authorities(*, kernel: CoreProgramGraphAware) -> No
 
 
 def _snapshot_and_validate_graph(
-    *, graph: Mapping[str, CoreProgram]
-) -> MappingProxyType[str, CoreProgram]:
-    """Snapshot a graph and validate its names and ownership declarations."""
-    if not isinstance(graph, Mapping):
-        msg = "A core-program graph must be a mapping from names to CoreProgram."
+    *, graph: CorePrograms, order: tuple[str, ...]
+) -> frozendict[str, CoreProgram]:
+    """Validate a graph's names, order and ownership declarations.
+
+    The result lists the programs in `order`, the order the kernel declares.
+    """
+    if type(graph) is not frozendict:
+        msg = "A core-program graph must be a frozendict from names to CoreProgram."
         raise TypeError(msg)
-    snapshot = dict(graph)
-    if not snapshot:
+    if not graph:
         msg = "A period kernel must declare at least one core program."
         raise ValueError(msg)
-    for name, program in snapshot.items():
+    order = _resolved_order(names=frozenset(graph), order=order)
+    snapshot = frozendict((name, graph[name]) for name in order)
+    for name in order:
+        program = snapshot[name]
         if not isinstance(name, str) or not name:
             msg = f"A core-program graph name must be a non-empty string; got {name!r}."
             raise TypeError(msg)
@@ -935,11 +986,13 @@ def _snapshot_and_validate_graph(
         _validate_program_declaration(program=program)
     _validate_replay_replacements(graph=snapshot)
     _validate_retained_artifact_payload_type_consistency(graph=snapshot)
-    _validate_internal_edges(graph=snapshot)
-    return MappingProxyType(snapshot)
+    _validate_internal_edges(graph=snapshot, order=order)
+    return snapshot
 
 
-def _validate_internal_edges(*, graph: Mapping[str, CoreProgram]) -> None:
+def _validate_internal_edges(
+    *, graph: frozendict[str, CoreProgram], order: tuple[str, ...]
+) -> None:
     """Require every internal input to name a declared output and no cycle to form."""
     for name, program in graph.items():
         labels = [spec.label for spec in program.internal_outputs]
@@ -957,7 +1010,7 @@ def _validate_internal_edges(*, graph: Mapping[str, CoreProgram]) -> None:
                 msg = (
                     f"CoreProgram {name!r} takes internal input {argument_name!r} "
                     f"from {ref.producer!r}, which is not a program of the same "
-                    f"graph: {tuple(graph)!r}."
+                    f"graph: {order!r}."
                 )
                 raise ValueError(msg)
             declared = tuple(spec.label for spec in producer.internal_outputs)
@@ -968,24 +1021,32 @@ def _validate_internal_edges(*, graph: Mapping[str, CoreProgram]) -> None:
                     f"internal outputs {declared!r}."
                 )
                 raise ValueError(msg)
-    _topological_program_order(graph=graph)
+    _topological_program_order(graph=graph, order=order)
 
 
-def _topological_program_order(*, graph: Mapping[str, CoreProgram]) -> tuple[str, ...]:
+def _topological_program_order(
+    *, graph: frozendict[str, CoreProgram], order: tuple[str, ...]
+) -> tuple[str, ...]:
     """Return graph keys so every producer precedes its consumers.
 
-    Declaration order breaks ties, so a graph without internal edges keeps the
-    order its kernel published.
+    `order`, the kernel's declared order of exactly the graph's programs, breaks
+    ties, so a graph without internal edges keeps that order.
     """
-    remaining = dict(graph)
-    order: list[str] = []
+    if len(order) != len(graph) or frozenset(order) != graph.keys():
+        msg = (
+            f"The program order {order!r} does not name each program of the graph "
+            f"{sorted(graph)!r} once."
+        )
+        raise ValueError(msg)
+    remaining = list(order)
+    ordered: list[str] = []
     while remaining:
         ready = [
             name
-            for name, program in remaining.items()
+            for name in remaining
             if all(
                 ref.producer not in remaining
-                for ref in program.requirements.internal_inputs.values()
+                for ref in graph[name].requirements.internal_inputs.values()
             )
         ]
         if not ready:
@@ -994,13 +1055,12 @@ def _topological_program_order(*, graph: Mapping[str, CoreProgram]) -> tuple[str
                 f"{tuple(remaining)!r}."
             )
             raise ValueError(msg)
-        for name in ready:
-            order.append(name)
-            del remaining[name]
-    return tuple(order)
+        ordered.extend(ready)
+        remaining = [name for name in remaining if name not in ready]
+    return tuple(ordered)
 
 
-def _validate_replay_replacements(*, graph: Mapping[str, CoreProgram]) -> None:
+def _validate_replay_replacements(*, graph: frozendict[str, CoreProgram]) -> None:
     """Require every replay alternative to replace one distinct values program."""
     replacements: dict[str, str] = {}
     for name, program in graph.items():
@@ -1170,14 +1230,13 @@ def materialize_core_program(
 ) -> MaterializedCoreProgram:
     """Build and validate one program's exact dynamic argument mapping."""
     arguments = program.argument_builder(context)
-    if not isinstance(arguments, Mapping):
-        msg = f"CoreProgram {program.name!r} argument_builder must return a mapping."
+    if type(arguments) is not frozendict:
+        msg = f"CoreProgram {program.name!r} argument_builder must return a frozendict."
         raise TypeError(msg)
     materialized = MaterializedCoreProgram(
         name=program.name,
         function=program.function,
-        # A solver's argument builder may return any mapping; freeze a copy here.
-        arguments=MappingProxyType(dict(arguments)),
+        arguments=arguments,
         requirements=program.requirements,
         output_roles=program.output_roles,
         disposition=program.disposition,
@@ -1208,13 +1267,13 @@ class ResolvedCoreProgram:
 
     name: str
     function: Callable[..., PytreeValue]
-    arguments: MappingProxyType[str, ArgumentTree]
-    static_kwargs: MappingProxyType[str, int]
+    arguments: frozendict[str, ArgumentTree]
+    static_kwargs: frozendict[str, int]
     requirements: CoreExecutionRequirements
     output_roles: OutputRoleTree
     disposition: CoreExecutionDisposition
     donation_candidates: tuple[str, ...]
-    tile_widths: MappingProxyType[str, int]
+    tile_widths: frozendict[str, int]
     specialization_key: Hashable
     """Static program fragment composed into the engine's full lowering key."""
     input_transfer_plan: tuple[ResolvedValueTransfer, ...]
@@ -1243,7 +1302,7 @@ class ResolvedCoreProgram:
 def resolve_core_program(
     *,
     program: MaterializedCoreProgram,
-    tile_widths: Mapping[str, int] | None = None,
+    tile_widths: frozendict[str, int] | None = None,
     input_transfer_plan: tuple[ResolvedValueTransfer, ...] = (),
     abstract_inputs: bool = False,
 ) -> ResolvedCoreProgram:
@@ -1273,7 +1332,7 @@ def resolve_core_program(
 def resolve_core_program_candidates(
     *,
     program: MaterializedCoreProgram,
-    tile_widths: tuple[Mapping[str, int] | None, ...],
+    tile_widths: tuple[frozendict[str, int] | None, ...],
     input_transfer_plan: tuple[ResolvedValueTransfer, ...] = (),
     abstract_inputs: bool = False,
 ) -> tuple[ResolvedCoreProgram, ...]:
@@ -1304,7 +1363,7 @@ def resolve_core_program_candidates(
 def _resolve_core_program(
     *,
     program: MaterializedCoreProgram,
-    tile_widths: Mapping[str, int] | None,
+    tile_widths: frozendict[str, int] | None,
     input_transfer_plan: tuple[ResolvedValueTransfer, ...],
     abstract_inputs: bool,
 ) -> ResolvedCoreProgram:
@@ -1362,7 +1421,7 @@ def _resolve_core_program(
             else (axis.name, axis.extent, axis.width_keyword, width)
         )
 
-    width_bindings = MappingProxyType(widths_by_keyword)
+    width_bindings = frozendict(widths_by_keyword)
 
     return ResolvedCoreProgram(
         name=program.name,
@@ -1387,7 +1446,7 @@ def _resolve_core_program(
         internal_outputs=program.internal_outputs,
         compiler_options=program.compiler_options,
         invariant_binding=program.invariant_binding,
-        tile_widths=MappingProxyType(resolved_widths),
+        tile_widths=frozendict(resolved_widths),
         input_transfer_plan=resolved_input_transfer_plan,
         specialization_key=(
             "core-program",
@@ -1529,7 +1588,11 @@ def _resolve_input_transfer_plan(
     planned = set(transfer_by_access)
     if declared != planned:
         missing = tuple(key for key in read_keys if key not in planned)
-        unexpected = tuple(key for key in transfer_by_access if key not in declared)
+        unexpected = tuple(
+            (item.target, item.source)
+            for item in transfers
+            if (item.target, item.source) not in declared
+        )
         msg = (
             "Input transfer plan must match every declared value read "
             f"one-to-one; missing={missing!r}, unexpected={unexpected!r}."
@@ -1731,7 +1794,7 @@ def _fail_if_width_policy_invalid(
 def _validate_reduced_axis(
     *,
     axis: ReducedAxis,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
 ) -> None:
     """Fail closed for product declarations outside the supported contract."""
     _validate_coordinate_declaration(axis=axis)
@@ -1799,7 +1862,7 @@ def _validate_reduction_declaration(*, axis: ReducedAxis) -> None:
 def _validate_axis_width_keyword(
     *,
     axis: ReducedAxis | TiledOutputAxis,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
 ) -> None:
     """Keep the planner-owned width distinct from dynamic arguments."""
     if not axis.width_keyword:
@@ -1835,7 +1898,7 @@ def _validate_coordinate_argument(
     axis_name: str,
     coordinate_name: ActionName,
     coordinate_extent: int,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
 ) -> None:
     """Tie one declared coordinate to the exact dynamic lowering grid."""
     if coordinate_name not in arguments:

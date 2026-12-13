@@ -9,29 +9,30 @@ Fixed params are constants, as `GridSearch` binds them with `with_fixed_params`.
 
 import contextlib
 import contextvars
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from typing import cast
 
 from _lcm.typing import ParamsLeaf, QualifiedName
 from lcm.typing import RegimeName
 
 # One regime's flat params, or the edges' (one level deeper, by regime).
-type FlatParamsLevel = Mapping[
-    QualifiedName, ParamsLeaf | Mapping[QualifiedName, ParamsLeaf]
+type FlatParamsLevel = frozendict[
+    QualifiedName, ParamsLeaf | frozendict[QualifiedName, ParamsLeaf]
 ]
 
 # Every regime's flat params under its name, and the edges' under `"edges"`.
-type FlatParamsView = Mapping[RegimeName, FlatParamsLevel]
+type FlatParamsView = frozendict[RegimeName, FlatParamsLevel]
 
 # A regime (or `"edges/<regime>"` for its edges) and a flat parameter key.
 type ParamAddress = tuple[RegimeName, QualifiedName]
 
-type ParamValue = ParamsLeaf | Mapping[QualifiedName, ParamsLeaf]
+# A parameter's value; the value under a regime key in an edge branch.
+type ParamValue = ParamsLeaf | frozendict[QualifiedName, ParamsLeaf]
 
 _CURRENT: contextvars.ContextVar[FlatParamsView] = contextvars.ContextVar(
     "bellman_compiler_params"
 )
-_OVERRIDE: contextvars.ContextVar[Mapping[ParamAddress, ParamValue] | None] = (
+_OVERRIDE: contextvars.ContextVar[frozendict[ParamAddress, ParamValue] | None] = (
     contextvars.ContextVar("bellman_compiler_override", default=None)
 )
 _RECORD: contextvars.ContextVar[list[ParamAddress] | None] = contextvars.ContextVar(
@@ -66,7 +67,7 @@ def recording() -> Generator[list[ParamAddress]]:
 
 
 @contextlib.contextmanager
-def overriding(values: Mapping[ParamAddress, ParamValue]) -> Generator[None]:
+def overriding(values: frozendict[ParamAddress, ParamValue]) -> Generator[None]:
     """Inside the block, `get` returns the value `values` holds for an address."""
     token = _OVERRIDE.set(values)
     try:
@@ -85,6 +86,6 @@ def get(*, regime: RegimeName, key: QualifiedName) -> ParamValue:
         return override[(regime, key)]
     flat = _CURRENT.get()
     if regime.startswith("edges/"):
-        edges = cast("Mapping[RegimeName, FlatParamsLevel]", flat["edges"])
+        edges = cast("FlatParamsView", flat["edges"])
         return edges[regime.split("/", 1)[1]][key]
     return flat[regime][key]

@@ -18,13 +18,14 @@ plus one trailing member axis.
 
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Unpack
+from typing import TypeGuard, Unpack
 
 import jax.numpy as jnp
 import pytest
 
 from _lcm.solution import backward_induction
-from _lcm.typing import RegimeName
+from _lcm.solution.contract import SolvedPolicies
+from _lcm.typing import RegimeName, SimulationPolicy
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -36,6 +37,7 @@ from lcm import (
     Regime,
     categorical,
 )
+from lcm._solver_api.entries import _LazyEntry
 from lcm.solver_api import KernelOutput
 from lcm.solvers import GridSearch
 from lcm.typing import (
@@ -160,14 +162,18 @@ def make_two_member_model() -> tuple[Model, ParamsDict]:
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+            )
         },
     )
     couple_terminal = Regime(
         states={"wage": WAGE_GRID},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+            )
         },
     )
     model = Model(
@@ -209,7 +215,9 @@ def make_stateless_collective_target_model() -> tuple[Model, ParamsDict]:
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+            )
         },
     )
     couple_terminal = Regime(
@@ -217,7 +225,8 @@ def make_stateless_collective_target_model() -> tuple[Model, ParamsDict]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _stateless_utility_f, "m": _stateless_utility_m}
+                utilities={"m": _stateless_utility_m, "f": _stateless_utility_f},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -319,7 +328,8 @@ def make_tied_shares_model(
         actions=dict.fromkeys(action_order, grid),
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _share_utility_f, "m": _share_utility_m}
+                utilities={"m": _share_utility_m, "f": _share_utility_f},
+                tie_order=("f", "m"),
             )
         },
         constraints={"shares_sum_to_one": _shares_sum_to_one},
@@ -441,3 +451,14 @@ def _shock_utility(*, wage_shock: FloatND, work: DiscreteAction) -> FloatND:
 def _shocked_terminal_utility() -> FloatND:
     """Constant terminal payoff, so the shocked regime has a live continuation."""
     return jnp.asarray(SHOCKED_TERMINAL_PAYOFF)
+
+
+def policies_not_on_disk(
+    policies: SolvedPolicies,
+) -> TypeGuard[frozendict[int, frozendict[RegimeName, SimulationPolicy]]]:
+    """Whether every policy a solve returned is the policy, none a disk entry."""
+    return not any(
+        isinstance(policy, _LazyEntry)
+        for regime_to_policy in policies.values()
+        for policy in regime_to_policy.values()
+    )

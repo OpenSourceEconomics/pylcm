@@ -9,7 +9,6 @@ the final age, where it has no problem to solve, and construction would fail.
 """
 
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -138,17 +137,19 @@ def test_only_an_exact_zero_removes_a_fixed_host_cell(
     *, value: _Probability, pruned: bool
 ) -> None:
     """The retained cells, in authored order, are exactly the unproven ones."""
-    law = {
-        "sink": StochasticTransition(func=_one),
-        "unused": StochasticTransition(func=_constant(value)),  # ty: ignore[invalid-argument-type] -- a host carrier on purpose
-    }
+    law = frozendict(
+        {
+            "sink": StochasticTransition(func=_one),
+            "unused": StochasticTransition(func=_constant(value)),  # ty: ignore[invalid-argument-type] -- a host carrier on purpose
+        }
+    )
 
     retained = _prune_cells(
         law=law,
         side="simulate",
         regime_name="source",
         regime=Regime(functions={"utility": _utility}),
-        fixed_flat=MappingProxyType({}),
+        fixed_flat=frozendict({}),
         consumed=set(),
         protected=frozenset(),
     )

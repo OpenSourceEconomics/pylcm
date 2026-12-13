@@ -7,9 +7,8 @@ when the owner has only a device-transfer budget callback.
 """
 
 import logging
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 
 import jax
@@ -63,7 +62,7 @@ class PeriodSimulationReads:
         *,
         period: int,
         devices: tuple[jax.Device, ...],
-        reads_by_unit: Mapping[RegimeName, tuple[ValueRead, ...]],
+        reads_by_unit: frozendict[RegimeName, tuple[ValueRead, ...]],
         release_enabled: bool,
         before_transfer: BeforeValueTransfer | None = None,
         grouping: AgentGroupingRoute | None = None,
@@ -82,7 +81,7 @@ class PeriodSimulationReads:
         self._grouping = grouping
         self._code = code
         self._stored_codes = stored_codes
-        self._reads_by_unit = MappingProxyType(
+        self._reads_by_unit = frozendict(
             {unit: tuple(reads) for unit, reads in reads_by_unit.items()}
         )
         for unit, reads in self._reads_by_unit.items():
@@ -157,7 +156,7 @@ class PeriodSimulationReads:
             self._units_by_key[key] = units
             cache = PeriodTransferCache(
                 registry=self._registry,
-                consumer_counts={key: len(units)},
+                consumer_counts=frozendict({key: len(units)}),
                 pending_outputs=self._pending_outputs,
                 release_enabled=self._release_enabled,
             )
@@ -205,7 +204,7 @@ class PeriodSimulationReads:
                         ledger=ledger,
                         registry=self._registry,
                         artifacts=closed,
-                        arrays_by_artifact={key: self._copied_values[key]},
+                        arrays_by_artifact=frozendict({key: self._copied_values[key]}),
                         pending_outputs=self._pending_outputs,
                         closing_dispatch=unit,
                         logger=_logger,
@@ -232,7 +231,7 @@ class PeriodSimulationReads:
             *self._pending_outputs,
         )
         return tuple(
-            {
+            {  # noqa: MOR002 - identity-deduplicated live arrays for accounting
                 id(value): value
                 for value in values
                 if isinstance(value, jax.Array) and not value.is_deleted()
@@ -290,7 +289,7 @@ class PeriodSimulationReads:
                 )
             )
             ledger: PlannedInputLiveness[RegimeName, _CopyKey] = PlannedInputLiveness(
-                dispatch_accesses=dict.fromkeys(units, (key,))
+                dispatch_accesses=frozendict(dict.fromkeys(units, (key,)))
             )
             uploaded = jax.device_put(value, required, may_alias=False)
             # Aligned NumPy storage can alias a CPU upload despite may_alias=False.

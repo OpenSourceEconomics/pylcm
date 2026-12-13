@@ -35,11 +35,11 @@ import json
 import re
 import sys
 import tokenize
+import types
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType
 
 type SourceText = str
 
@@ -103,6 +103,15 @@ _FIRST_ARGUMENT_ONLY = frozenset(
         "UInt64",
     }
 )
+_TYPE_PARAMETER_FACTORIES = frozenset({"TypeVar", "ParamSpec", "TypeVarTuple"})
+_MAPPING_HEADS = frozenset(
+    {
+        "Mapping",
+        "frozendict",
+        "dict",
+        *(name for name, cls in vars(types).items() if cls is type(vars(type))),
+    }
+)
 _GENERICS = frozenset(
     {
         "AbstractSet",
@@ -121,8 +130,7 @@ _GENERICS = frozenset(
         "Iterable",
         "Iterator",
         "KeysView",
-        "Mapping",
-        "MappingProxyType",
+        *_MAPPING_HEADS,
         "MutableMapping",
         "MutableSequence",
         "MutableSet",
@@ -133,7 +141,6 @@ _GENERICS = frozenset(
         "ValuesView",
         "defaultdict",
         "deque",
-        "dict",
         "frozenset",
         "list",
         "set",
@@ -154,7 +161,6 @@ _COLLECTION_HEADS = frozenset(
         "tuple",
     }
 )
-_MAPPING_HEADS = frozenset({"Mapping", "MappingProxyType", "dict"})
 _STATE = r"(?<!post_decision_)(?<!next_)state"
 _DOMAIN = r"(?:target|source|arg)(?:_name)?"
 
@@ -241,10 +247,10 @@ class _Finding:
 class _Names:
     """How the names of one scope resolve to the names the rules know."""
 
-    imported: MappingProxyType[str, str]
+    imported: frozendict[str, str]
     """Each local name an import from a known module binds, to the name it imports."""
 
-    modules: MappingProxyType[str, str]
+    modules: frozendict[str, str]
     """Each local name bound to a known module, to that module's name."""
 
     shadowed: frozenset[str] = frozenset()
@@ -439,6 +445,8 @@ class _AnnotationVisitor(ast.NodeVisitor):
             commented_until = statement.end_lineno if has_reason else 0
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        for annotation in _generated_annotations(node):
+            self._check_type(node=annotation, construct="generated")
         if (
             _head_name(node=node.annotation, names=self._names) == "TypeAlias"
             and node.value is not None
@@ -464,6 +472,8 @@ class _AnnotationVisitor(ast.NodeVisitor):
         self._check_alias_value(node=node.value)
 
     def visit_Assign(self, node: ast.Assign) -> None:
+        for annotation in _generated_annotations(node):
+            self._check_type(node=annotation, construct="generated")
         target = node.targets[0] if len(node.targets) == 1 else None
         if (
             not self._scopes
@@ -479,6 +489,9 @@ class _AnnotationVisitor(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         callee = _head_name(node=node.func, names=self._names)
         keywords = node.keywords
+        for keyword in keywords:
+            if keyword.arg in {"annotation", "return_annotation"}:
+                self._check_type(node=keyword.value, construct="generated")
         if callee == "cast" and (target := _cast_target(node)) is not None:
             self._check_type(node=target, construct="cast")
             arguments = node.args[1:]
@@ -496,15 +509,8 @@ class _AnnotationVisitor(ast.NodeVisitor):
         elif callee == "NewType" and len(node.args) >= 2:
             self._check_type(node=node.args[1], construct="type-alias")
             arguments = node.args[2:]
-        elif callee == "TypeVar":
-            for expression in (
-                *node.args[1:],
-                *(
-                    keyword.value
-                    for keyword in node.keywords
-                    if keyword.arg in {"bound", "default"}
-                ),
-            ):
+        elif callee in _TYPE_PARAMETER_FACTORIES:
+            for expression in _type_parameter_operands(node):
                 self._check_type(node=expression, construct="type-param")
             return
         else:
@@ -785,6 +791,32 @@ def _head_name(*, node: ast.expr, names: _Names) -> str | None:
     return None
 
 
+def _generated_annotations(node: ast.Assign | ast.AnnAssign) -> Iterator[ast.expr]:
+    """Only values of generated signature dictionaries describe types."""
+    if node.value is None:
+        return
+    targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
+    for target in targets:
+        if _target_name(target) == "__annotations__" and isinstance(
+            node.value, ast.Dict
+        ):
+            yield from node.value.values
+            return
+        if (
+            isinstance(target, ast.Subscript)
+            and _target_name(target.value) == "__annotations__"
+        ):
+            yield node.value
+            return
+
+
+def _type_parameter_operands(node: ast.Call) -> Iterator[ast.expr]:
+    yield from node.args[1:]
+    for keyword in node.keywords:
+        if keyword.arg in {"bound", "default"}:
+            yield keyword.value
+
+
 def _cast_target(node: ast.Call) -> ast.expr | None:
     """Return the type argument of a `cast` call, positional or keyword."""
     if node.args:
@@ -806,9 +838,7 @@ def _imported_names(*, tree: ast.Module) -> _Names:
             for alias in node.names:
                 if alias.asname is not None and alias.name in _TYPING_SOURCES:
                     modules[alias.asname] = alias.name
-    return _Names(
-        imported=MappingProxyType(imported), modules=MappingProxyType(modules)
-    )
+    return _Names(imported=frozendict(imported), modules=frozendict(modules))
 
 
 type _ScopeNode = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef

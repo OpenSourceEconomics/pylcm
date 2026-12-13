@@ -63,12 +63,12 @@ def _lifecycle_next_wealth(
 def _stateful_target_model() -> Model:
     return Model(
         regimes={
+            "done": Regime(
+                functions={"utility": _lifecycle_terminal_utility},
+            ),
             "alive": Regime(
                 functions={"utility": _lifecycle_utility},
                 actions={"saving": LinSpacedGrid(start=1, stop=2, n_points=2)},
-            ),
-            "done": Regime(
-                functions={"utility": _lifecycle_terminal_utility},
             ),
         },
         states={"wealth": LinSpacedGrid(start=1, stop=5, n_points=5)},

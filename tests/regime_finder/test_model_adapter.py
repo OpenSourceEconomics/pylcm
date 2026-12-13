@@ -3,6 +3,8 @@
 from collections.abc import Sequence
 from copy import deepcopy
 
+import pytest
+
 from _lcm_regime_finder import find_regimes, verify_certificate
 from _lcm_regime_finder.model_adapter import adapt_snapshot
 from _lcm_regime_finder.facts import Record
@@ -375,3 +377,50 @@ def test_value_gate_targets_and_fallback_owners_are_preserved() -> None:
         != (problem["programs"][1]["routing_owner"])
     )
     assert all("history" in atom["live_states"] for atom in result["analysis"]["atoms"])
+
+
+def test_nested_callback_indices_are_stable_across_field_order() -> None:
+    from _lcm_regime_finder.model_adapter import _callback
+    from _lcm_regime_finder.source_adapter import Function
+
+    for keys in (("x", "y"), ("y", "x")):
+        fields = {key: function(f"def {key}(): return 1", []) for key in keys}
+        entries = _callback(
+            {"kind": "object", "type": "Carrier", "fields": fields}, set(), []
+        )
+        assert isinstance(entries, dict)
+        for index, name in enumerate(("x", "y")):
+            item = entries[str(index)]
+            assert isinstance(item, Function)
+            assert item.node.name == name
+
+
+def test_mapping_order_does_not_change_effective_programs() -> None:
+    source = _create_alternating()
+    expected = adapt_snapshot(source)
+    regimes = source["user_regimes"]
+    source["user_regimes"] = {"B": regimes["B"], "A": regimes["A"]}
+    assert adapt_snapshot(source) == expected
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_regime_ids_break_parallel_interval_ties(*, native: bool) -> None:
+    source = _create_alternating()
+    ids = {"A": 1, "B": 0}
+    source["regime_names_to_ids"] = (
+        {
+            key: {"kind": "array", "shape": [], "dtype": "int32", "values": value}
+            for key, value in ids.items()
+        }
+        if native
+        else ids
+    )
+    source["reachability"]["fields"]["nodes"] = [
+        [period, name] for period in range(6) for name in ("A", "B")
+    ]
+    source["graph"]["fields"]["initial_nodes"] = [[0, "A"], [0, "B"]]
+    result = adapt_snapshot(source)
+    assert [row["id"] for row in result["programs"]] == ["B", "A"]
+    assert {
+        row["program"]: row["status"]["graph_lane"] for row in result["starts"]
+    } == {"A": 1, "B": 0}

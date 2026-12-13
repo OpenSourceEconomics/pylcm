@@ -20,7 +20,6 @@ import functools
 import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -75,11 +74,11 @@ def build_declared_liquid_law(
 
     """
     law_name: TransitionFunctionName = f"next_{target_state}"
-    functions_without_post = MappingProxyType(
+    functions_without_post = frozendict(
         {name: func for name, func in functions.items() if name != post_decision_name}
     )
     next_state_func = get_next_state_function_for_solution(
-        transitions=MappingProxyType({law_name: transitions[target][law_name]}),
+        transitions=frozendict({law_name: transitions[target][law_name]}),
         functions=functions_without_post,
     )
     # A caller holding the regime's whole flat param pool should not have to know

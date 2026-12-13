@@ -70,7 +70,7 @@ def _simulate_with_bequest(bequest: float) -> pd.DataFrame:
     )
     gone = Regime(functions={"utility": lambda: jnp.array(bequest)})
     model = Model(
-        regimes={"alive": alive, "gone": gone},
+        regimes={"gone": gone, "alive": alive},
         ages=AgeGrid(start=20, inclusive_stop=_LAST_AGE, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={20: "alive"},

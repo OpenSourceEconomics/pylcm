@@ -24,8 +24,6 @@ the lowest-wage one to `single_f` (the wife's regime, whose leg the simulated
 cohort follows) and `single_m` (the husband's).
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 from numpy.testing import assert_array_almost_equal as aaae
@@ -34,13 +32,12 @@ from _lcm.certainty_equivalent import LinearExpectation
 from _lcm.engine import Regime as EngineRegime
 from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.processing import process_regimes
-from _lcm.regime_law import RegimeLawDeclaration
 from _lcm.simulation.gated_routing import (
     route_gated_edges,
     substitute_gated_edge_continuations,
 )
 from _lcm.solution.backward_induction import solve
-from _lcm.solution.contract import BackwardInductionResult
+from _lcm.solution.contract import BackwardInductionResult, values_not_on_disk
 from _lcm.typing import FlatRegimeParams, RegimeNamesToIds, StatesPerRegime
 from _lcm.utils.logging import get_logger
 from lcm import (
@@ -62,7 +59,7 @@ from lcm import (
 )
 from lcm.koopmans_aggregation import LinearAggregator
 from lcm.result import SimulationResult
-from lcm.transition import StochasticTransition
+from lcm.transition import StochasticTransition, TransitionLaw
 from lcm.typing import (
     BoolND,
     ContinuousState,
@@ -192,31 +189,30 @@ def _route_three_households() -> StatesPerRegime:
         carrying_fallback=False
     )
     married = regimes["married"]
+    assert values_not_on_disk(bi_result.value_functions)
     _substituted, same_period_mappings = substitute_gated_edge_continuations(
         regime=married,
         regime_name="married",
         regimes=regimes,
         period=0,
         next_regime_to_V_arr=bi_result.value_functions[1],
-        base_state_action_spaces={
-            name: regime.solution.state_action_space(regime_params=flat_params[name])
-            for name, regime in regimes.items()
-        },
+        base_state_action_spaces=frozendict(
+            {
+                name: regime.solution.state_action_space(
+                    regime_params=flat_params[name]
+                )
+                for name, regime in regimes.items()
+            }
+        ),
         period_to_regime_to_V_arr=bi_result.value_functions,
         flat_params=flat_params,
     )
     n_households = len(_HOUSEHOLD_WAGES)
-    next_states = MappingProxyType(
+    next_states = frozendict(
         {
-            "married_terminal": MappingProxyType(
-                {"wage": jnp.asarray(_HOUSEHOLD_WAGES)}
-            ),
-            "single_f": MappingProxyType(
-                {"wage": jnp.full(n_households, _UNWRITTEN_WAGE)}
-            ),
-            "single_m": MappingProxyType(
-                {"wage": jnp.full(n_households, _UNWRITTEN_WAGE)}
-            ),
+            "married_terminal": frozendict({"wage": jnp.asarray(_HOUSEHOLD_WAGES)}),
+            "single_f": frozendict({"wage": jnp.full(n_households, _UNWRITTEN_WAGE)}),
+            "single_m": frozendict({"wage": jnp.full(n_households, _UNWRITTEN_WAGE)}),
         }
     )
     own_member = jnp.full(
@@ -263,7 +259,7 @@ def _simulate_three_households() -> SimulationResult:
     params = {"discount_factor": _BETA}
     solution = model.solve(params=params, log_level="off")
     n_households = len(_HOUSEHOLD_WAGES)
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.asarray(_HOUSEHOLD_WAGES),
             "career": jnp.full(n_households, _SEEDED_CAREER),
@@ -288,37 +284,56 @@ def _simulate_three_households() -> SimulationResult:
 def _solve_kernel_level(
     *, carrying_fallback: bool
 ) -> tuple[
-    MappingProxyType[RegimeName, EngineRegime],
+    frozendict[RegimeName, EngineRegime],
     RegimeNamesToIds,
-    MappingProxyType[RegimeName, FlatRegimeParams],
+    frozendict[RegimeName, FlatRegimeParams],
     BackwardInductionResult,
 ]:
     """Compile and solve the model, returning the pieces the router needs."""
     regimes_dict = _make_regimes(carrying_fallback=carrying_fallback)
     declared = _make_laws(carrying_fallback=carrying_fallback)
     laws = bind_laws({name: declared[name] for name in regimes_dict})
-    regime_names_to_ids = MappingProxyType(
-        {name: jnp.int32(index) for index, name in enumerate(regimes_dict)}
+    regime_names_to_ids = frozendict(
+        {
+            name: jnp.int32(index)
+            for index, name in enumerate(
+                (
+                    "married",
+                    "married_terminal",
+                    "single_f",
+                    "single_f_terminal",
+                    "single_m",
+                    "single_m_terminal",
+                )
+            )
+        }
     )
     user_regimes = finalize_regimes(
-        user_regimes=regimes_dict,
+        user_regimes=frozendict(regimes_dict),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
-            user_regimes=user_regimes, laws=laws, ages=_AGES
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
+            user_regimes=user_regimes,
+            laws=laws,
+            ages=_AGES,
         ),
         user_regimes=user_regimes,
         ages=_AGES,
         regime_names_to_ids=regime_names_to_ids,
         enable_jit=False,
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            name: MappingProxyType(
+            name: frozendict(
                 {}
                 if law.terminal
                 else {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
@@ -375,7 +390,8 @@ def _make_regimes(*, carrying_fallback: bool) -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_married_f, "m": _utility_married_m}
+                utilities={"m": _utility_married_m, "f": _utility_married_f},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -384,7 +400,8 @@ def _make_regimes(*, carrying_fallback: bool) -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_married_f, "m": _utility_married_m}
+                utilities={"m": _utility_married_m, "f": _utility_married_f},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -410,7 +427,7 @@ def _make_regimes(*, carrying_fallback: bool) -> dict[str, Regime]:
 
 def _make_laws(
     *, carrying_fallback: bool
-) -> dict[RegimeName, RegimeLawDeclaration | Transition]:
+) -> dict[RegimeName, TransitionLaw | Transition | None]:
     """Build each household regime's transition law.
 
     `married` is a `Transition` that dissolves through a gate whose wife's leg

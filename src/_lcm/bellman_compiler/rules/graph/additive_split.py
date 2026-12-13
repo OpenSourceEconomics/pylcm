@@ -69,12 +69,18 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
     pieces = _expand(ir=ir, name=utility, sign=1)
     # merge pieces over the same scope
     groups: dict[frozenset[VarName], list[_Piece]] = {}
+    scopes: list[frozenset[VarName]] = []
     for p in pieces:
-        groups.setdefault(_piece_scope(ir=ir, piece=p), []).append(p)
+        scope = _piece_scope(ir=ir, piece=p)
+        if scope not in groups:
+            scopes.append(scope)
+            groups[scope] = []
+        groups[scope].append(p)
     new_factors: list[Factor] = []
     labels: list[str] = []
     counts: dict[FunctionName, int] = {}
-    for i, (scope, group) in enumerate(groups.items()):
+    for i, scope in enumerate(scopes):
+        group = groups[scope]
         functions: list[tuple[FactorFunction, int]] = []
         names = []
         for p in group:
@@ -89,7 +95,7 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
                     out_ref=_traced_ref(term=p.term, label=label),
                     coefs=p.term.coefs,
                 )
-                fn = hooks.compose(target=label, extra={label: piece})
+                fn = hooks.compose(target=label, extra=frozendict({label: piece}))
             functions.append((fn, p.sign))
             names.append(("- " if p.sign < 0 else "+ ") + label)
         labels += names
@@ -231,7 +237,8 @@ def _select_candidate(
     value_scope = _inputs_scope(ir=ir, deps=value_deps)
     label = f"{piece.function}.value"
     value = hooks.compose(
-        target=label, extra={label: piece_function(facts=facts, out_ref=value_ref)}
+        target=label,
+        extra=frozendict({label: piece_function(facts=facts, out_ref=value_ref)}),
     )
     return StaySwitch(
         a=lhs,

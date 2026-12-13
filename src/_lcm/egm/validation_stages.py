@@ -7,10 +7,9 @@ owners; closed numerical constants stay in the call-owned recipe environment.
 
 import inspect
 import types
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass
 from functools import partial
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -76,7 +75,7 @@ type _Static = (
 
 # None means a fixed equation-specific arity checked by check_jaxpr, not a
 # value-dependent number of inputs. No name-based fallback is permitted.
-_PRIMITIVE_ARITIES: Mapping[Primitive, int | None] = MappingProxyType(
+_PRIMITIVE_ARITIES: frozendict[Primitive, int | None] = frozendict(
     {
         primitive_objects.add_p: 2,
         primitive_objects.sub_p: 2,
@@ -180,7 +179,7 @@ _CAPTURED_ELEMENTARY_ISNAN = jnp.isnan
 # `max` and single-primitive `reduce_max` jits.
 _CAPTURED_ELEMENTARY_MAXIMUM = tuple(
     value
-    for value in vars(jnp.maximum)["_ufunc__static_props"].values()
+    for value in vars(jnp.maximum)["_ufunc__static_props"].values()  # noqa: MOR002 - identity membership only
     if callable(value)
 )
 
@@ -269,7 +268,11 @@ class ValidationCaptureHasher(_SemanticHasher):
     _preserve_eager_boundary = True
 
     def visit(
-        self, *, value: _Reachable, _ignore_beartype_guards: bool = False
+        self,
+        *,
+        value: _Reachable,
+        _ignore_beartype_guards: bool = False,
+        executable: bool = False,
     ) -> None:
         if any(value is forbidden for forbidden in _UNSAFE_TRACE_CONTEXTS):
             raise ExecutionPlanningError(
@@ -288,7 +291,11 @@ class ValidationCaptureHasher(_SemanticHasher):
             _require_original_jit_policy(
                 value=value, preserve_eager_boundary=self._preserve_eager_boundary
             )
-        super().visit(value=value, _ignore_beartype_guards=_ignore_beartype_guards)
+        super().visit(
+            value=value,
+            _ignore_beartype_guards=_ignore_beartype_guards,
+            executable=executable,
+        )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -296,13 +303,13 @@ class ValidationStage:
     """Array-free code and original context for one eager dispatch boundary."""
 
     primitive: Primitive
-    parameters: Mapping[ReferenceName, _Static]
+    parameters: frozendict[ReferenceName, _Static]
     context: JaxprEqnContext
     identity: Hashable
     """Canonical dataflow/parameter/context identity, never argument values."""
 
     def __call__(
-        self, *, parameters: Mapping[ReferenceName, jax.Array]
+        self, *, parameters: frozendict[ReferenceName, jax.Array]
     ) -> tuple[jax.Array, ...]:
         operands = tuple(parameters[f"operand_{i}"] for i in range(len(parameters)))
         with self.context.manager:
@@ -549,7 +556,7 @@ def _stage(*, equation: JaxprEqn) -> ValidationStage:
     )
     return ValidationStage(
         primitive=primitive,
-        parameters=MappingProxyType(parameters),
+        parameters=frozendict(parameters),
         context=context,
         identity=(
             "original_validator_stage",
@@ -572,7 +579,7 @@ def _call_validation(
 def _validation_operand(
     *,
     atom: Var | Literal,
-    variables: Mapping[Var, int],
+    variables: dict[Var, int],
     literal_values: list[ProcessValue],
     literal_base: int,
 ) -> _ProcessOperand:
@@ -595,7 +602,7 @@ def _literal_bindings(
     *,
     graph: Jaxpr,
     initial_values: tuple[ProcessValue, ...],
-    variables: Mapping[Var, int],
+    variables: dict[Var, int],
 ) -> tuple[tuple[ProcessValue, ...], dict[int, int]]:
     """Keep original literal values in dynamic ownership, outside cached code."""
     literals: list[ProcessValue] = []
@@ -622,7 +629,7 @@ def _literal_bindings(
 def prepare_validation_recipe(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, PytreeValue],
+    arguments: frozendict[ReferenceName, PytreeValue],
 ) -> ValidationRecipe:
     """Validate the entire source graph before any stage can dispatch."""
     values, tree = jax.tree.flatten(dict(arguments))
@@ -678,7 +685,7 @@ def prepare_validation_recipe(
 
 
 def validation_identity(
-    *, parameters: Mapping[ReferenceName, jax.Array]
+    *, parameters: frozendict[ReferenceName, jax.Array]
 ) -> tuple[jax.Array, ...]:
     """Place literal/identity callback outputs through the same admitted compiler."""
     return tuple(parameters[f"operand_{i}"] for i in range(len(parameters)))

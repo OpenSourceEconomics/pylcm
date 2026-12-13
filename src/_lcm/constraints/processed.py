@@ -14,15 +14,14 @@ normalizes to the comparison it stands for, which is what lets a solver prove
 it against its own savings grid.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 from _lcm.constraints.ir import Compare, Const, conjuncts, dependencies_of
 from _lcm.post_decision_bound import _PostDecisionLowerBound
 from _lcm.typing import ConstraintFunction, FunctionName
 from lcm.condition import Condition, Ref
 from lcm.typing import BoolND, UserFunction, ValueND
+lazy from _lcm.constraints.materialize import as_constraint_function
 
 # What a regime's `constraints` slot accepts, before normalization.
 type ConstraintLike = Condition | UserFunction
@@ -30,7 +29,7 @@ type ConstraintLike = Condition | UserFunction
 # The form every consumer downstream of normalization reads. Lives here rather
 # than in `_lcm.typing` because that module is imported from here, and naming
 # the alias where the class is defined is what keeps the two out of a cycle.
-type ProcessedConstraintsMapping = MappingProxyType[FunctionName, ProcessedConstraint]
+type ProcessedConstraintsMapping = frozendict[FunctionName, ProcessedConstraint]
 
 
 @dataclass(frozen=True, eq=False)
@@ -77,7 +76,7 @@ class ProcessedConstraint:
         return conjuncts(self.condition.expression)
 
     def as_function(
-        self, *, pool: Mapping[FunctionName, UserFunction] | None = None
+        self, *, pool: frozendict[FunctionName, UserFunction] | None = None
     ) -> ConstraintFunction:
         """Build the DAG-composable predicate this constraint is evaluated through.
 
@@ -91,11 +90,7 @@ class ProcessedConstraint:
             A callable whose signature names the constraint's dependencies.
 
         """
-        from _lcm.constraints.materialize import (  # noqa: PLC0415
-            as_constraint_function,
-        )
-
-        return as_constraint_function(constraint=self, pool=pool or {})
+        return as_constraint_function(constraint=self, pool=pool or frozendict())
 
     @property
     def is_opaque(self) -> bool:
@@ -117,8 +112,8 @@ class ProcessedConstraint:
 
 def normalize_constraints(
     *,
-    constraints: Mapping[FunctionName, ConstraintLike],
-) -> MappingProxyType[FunctionName, ProcessedConstraint]:
+    constraints: frozendict[FunctionName, ConstraintLike],
+) -> frozendict[FunctionName, ProcessedConstraint]:
     """Bring every declared constraint into the form solvers consume.
 
     Args:
@@ -128,7 +123,7 @@ def normalize_constraints(
         Immutable mapping of constraint name to its normalized form.
 
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: ProcessedConstraint(
                 name=name,

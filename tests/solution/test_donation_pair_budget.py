@@ -34,7 +34,7 @@ def test_budget_admits_both_real_variants_before_any_donating_dispatch(
     record_testsuite_property: Callable[[str, int | str], None],
 ) -> None:
     records: dict[
-        tuple[int, tuple[tuple[str, int], ...]],
+        tuple[int, frozendict[str, int]],
         list[tuple[jax.stages.Compiled, CompilerMemoryReservation, int]],
     ] = {}
     resident = backward_induction._candidate_resident_bytes
@@ -47,7 +47,7 @@ def test_budget_admits_both_real_variants_before_any_donating_dispatch(
         widths = kwargs["program"].tile_widths
         assert isinstance(executable, jax.stages.Compiled)
         memory = compiler_memory_reservation(compiled=executable, widths=widths)
-        records.setdefault((id(kwargs["inventory"]), tuple(widths.items())), []).append(
+        records.setdefault((id(kwargs["inventory"]), widths), []).append(
             (executable, memory, actual)
         )
         return actual

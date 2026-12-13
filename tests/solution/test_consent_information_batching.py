@@ -200,15 +200,17 @@ def _model(
     regimes = {
         **singles,
         "couple": Regime(
-            states={"experience_f": experience, "experience_m": experience},
-            actions={"work_f": work, "work_m": work},
+            states={"experience_m": experience, "experience_f": experience},
+            actions={"work_m": work, "work_f": work},
             functions={
-                "utility": CollectiveUtility(utilities={"f": couple_f, "m": _couple_m}),
+                "utility": CollectiveUtility(
+                    utilities={"m": _couple_m, "f": couple_f}, tie_order=("f", "m")
+                ),
                 "consumption": _consumption,
             },
             state_transitions={
-                "experience_f": _next_f,
                 "experience_m": _next_m,
+                "experience_f": _next_f,
             },
             shocks=("wage_f", "wage_m", "match"),
             composition_action=_dissolve() if dissolution else None,
@@ -507,6 +509,7 @@ def test_unavailable_lanes_never_reach_their_used_neighbours(
 
     batched = _values(poisoned())
     monkeypatch.setattr(policy_queries, "map_lanes", _scalar_lanes)
+    monkeypatch.setattr(query_information, "map_lanes", _scalar_lanes)
     _assert_same_values(got=batched, expected=_values(poisoned()))
 
 
@@ -516,7 +519,9 @@ def test_pinned_rows_reproduce_the_full_row_reduction(
     """Batched lanes over pinned rows equal the scalar branches over every row."""
     batched = _values(_model(n_match=3, marry_available=_experienced))
     monkeypatch.setattr(policy_queries, "map_lanes", _scalar_lanes)
+    monkeypatch.setattr(query_information, "map_lanes", _scalar_lanes)
     monkeypatch.setattr(query_information, "pinned_support", lambda **_: None)
+    monkeypatch.setattr(policy_queries, "pinned_support", lambda **_: None)
     monkeypatch.setattr(query_information, "ancestor_classes", lambda **_: None)
     monkeypatch.setattr(query_information, "own_stay_classes", lambda **_: None)
     monkeypatch.setattr(query_information, "continuation_members", lambda **_: None)
@@ -531,7 +536,9 @@ def _unpinned_scalar_values(
     """Every support row evaluated in scalar branches: the reference computation."""
     with monkeypatch.context() as patch:
         patch.setattr(policy_queries, "map_lanes", _scalar_lanes)
+        patch.setattr(query_information, "map_lanes", _scalar_lanes)
         patch.setattr(query_information, "pinned_support", lambda **_: None)
+        patch.setattr(policy_queries, "pinned_support", lambda **_: None)
         patch.setattr(query_information, "ancestor_classes", lambda **_: None)
         patch.setattr(query_information, "own_stay_classes", lambda **_: None)
         patch.setattr(query_information, "continuation_members", lambda **_: None)

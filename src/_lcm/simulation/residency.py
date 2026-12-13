@@ -22,14 +22,13 @@ not an owner: the existing owner managers keep the arrays alive for their declar
 lifetime, and no pointer survives the call that measured it.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 
 import jax
 
 from _lcm.solution.host_values import device_copies_of_view
 from _lcm.typing import FootprintTree, PytreeByPeriod
+from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ExecutionPlanningError
 
 type _Spans = tuple[tuple[int, int], ...]
@@ -39,15 +38,25 @@ type _Spans = tuple[tuple[int, int], ...]
 class DeviceBufferFootprint:
     """A union of half-open payload address intervals on each actual device."""
 
-    spans: MappingProxyType[jax.Device, _Spans]
+    spans: frozendict[jax.Device, _Spans]
     """Merged address intervals; CPU0 and GPU0 remain different device keys."""
+
+    @property
+    def devices(self) -> tuple[jax.Device, ...]:
+        """Name resident devices by backend, process and device ID."""
+        return tuple(
+            sorted(
+                self.spans,  # noqa: MOR002 - the backend, process and device ID uniquely identify a device
+                key=lambda item: (item.platform, item.process_index, item.id),
+            )
+        )
 
     def __post_init__(self) -> None:
         """Merge each device's caller intervals into normalized spans."""
         object.__setattr__(
             self,
             "spans",
-            MappingProxyType(
+            frozendict(
                 {
                     device: _merge_spans(spans=tuple(spans))
                     for device, spans in self.spans.items()
@@ -75,7 +84,7 @@ def measure_buffer_footprint(*, tree: FootprintTree) -> DeviceBufferFootprint:
         for leaf in (node,) if view_copies is None else view_copies:
             _add_spans(leaf=leaf, spans_by_device=spans_by_device)
     return DeviceBufferFootprint(
-        spans=MappingProxyType(
+        spans=frozendict(
             {device: tuple(spans) for device, spans in spans_by_device.items()}
         )
     )
@@ -120,7 +129,7 @@ def union_buffer_footprints(
             spans = footprint.spans.get(device, ())
             spans_by_device.setdefault(device, []).extend(spans)
     return DeviceBufferFootprint(
-        spans=MappingProxyType(
+        spans=frozendict(
             {device: tuple(spans) for device, spans in spans_by_device.items()}
         )
     )
@@ -131,21 +140,19 @@ def resolve_budget_devices(
 ) -> tuple[jax.Device, ...]:
     """Include actual retained sources under the execution backend's device ceiling.
 
-    Preserve execution order, then append same-backend sources in footprint order.
+    Preserve execution order, then append same-backend sources by process and device ID.
     Host storage on another backend does not acquire an accelerator memory ceiling.
     This inventory changes neither execution placement nor any array's sharding.
     """
     platforms = {device.platform for device in execution_devices}
-    return tuple(
-        dict.fromkeys(
-            (
-                *execution_devices,
-                *(
-                    device
-                    for device, spans in live.spans.items()
-                    if spans and device.platform in platforms
-                ),
-            )
+    return unique_in_order(
+        (
+            *execution_devices,
+            *(
+                device
+                for device in live.devices
+                if live.spans[device] and device.platform in platforms
+            ),
         )
     )
 
@@ -155,14 +162,14 @@ def resident_bytes_by_device(
     live: DeviceBufferFootprint,
     arguments: DeviceBufferFootprint,
     devices: tuple[jax.Device, ...],
-) -> MappingProxyType[jax.Device, int]:
+) -> frozendict[jax.Device, int]:
     """Count live bytes outside the actual arguments already in compiler peaks.
 
     Subtract only each argument's covered address range on the same actual device.
     A source array whose copied destination is an argument remains charged, and a
     larger source sharing a smaller argument's start retains its uncovered bytes.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             device: _uncovered_bytes(
                 live=live.spans.get(device, ()),
@@ -176,8 +183,8 @@ def resident_bytes_by_device(
 def require_transfer_headroom(
     *,
     live: DeviceBufferFootprint,
-    destination_bytes: Mapping[jax.Device, int],
-    scratch_bytes: Mapping[jax.Device, int],
+    destination_bytes: frozendict[jax.Device, int],
+    scratch_bytes: frozendict[jax.Device, int],
     budget_bytes: int,
     devices: tuple[jax.Device, ...],
     budget_note: str = "",
@@ -203,7 +210,7 @@ def require_transfer_headroom(
             )
     resident = resident_bytes_by_device(
         live=live,
-        arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+        arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=devices,
     )
     for device in devices:
@@ -315,7 +322,7 @@ class OwnerLedger:
 
     def release_prefix(self, *, prefix: str) -> None:
         """Drop every binding of one owner family, such as a unit's temporaries."""
-        for owner in [name for name in self._bindings if name.startswith(prefix)]:
+        for owner in {name for name in self._bindings if name.startswith(prefix)}:
             del self._bindings[owner]
         self._invalidate()
 
@@ -335,7 +342,8 @@ class OwnerLedger:
         cached = self._unions.get(devices)
         if cached is None:
             cached = union_buffer_footprints(
-                footprints=tuple(self._bindings.values()), devices=devices
+                footprints=tuple(self._bindings.values()),  # noqa: MOR002 - a union of footprints
+                devices=devices,
             )
             self._unions[devices] = cached
         return cached

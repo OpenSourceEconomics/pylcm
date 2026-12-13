@@ -141,7 +141,7 @@ def _build_model(
                 state_transitions={"wage": _keep_wage},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _u_source, "m": _u_source}
+                        utilities={"m": _u_source, "f": _u_source}, tie_order=("f", "m")
                     )
                 },
             ),
@@ -150,7 +150,8 @@ def _build_model(
                 actions={"work": DiscreteGrid(category_class=Work)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _PAIR_F[payoff_name], "m": _pair_m}
+                        utilities={"m": _pair_m, "f": _PAIR_F[payoff_name]},
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(

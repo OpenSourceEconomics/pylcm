@@ -20,7 +20,6 @@ import logging
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import NoReturn, cast
 
 import jax
@@ -41,6 +40,7 @@ from _lcm.execution.core_program import (
     ProgramScope,
     _value_read_argument_leaf,
     core_program_graph,
+    core_program_order,
     materialize_core_program,
     resolve_core_program,
 )
@@ -144,7 +144,7 @@ def _aligned_transfer_plan(
 
 def _compiled_cores(
     *, kernel: _NEGMPeriodKernel, context: OracleContext, width: int
-) -> dict[str, jax.stages.Compiled]:
+) -> frozendict[str, jax.stages.Compiled]:
     """Compile every program of the graph the way the solve loop does.
 
     Programs are visited so every producer precedes its consumers, and each
@@ -154,13 +154,17 @@ def _compiled_cores(
     build_context = _build_context(context)
     graph = core_program_graph(kernel=kernel)
     compiled: dict[str, jax.stages.Compiled] = {}
-    producers: dict[str, MappingProxyType[Hashable, ResolvedProducer]] = {}
+    producers: dict[str, ResolvedProducer] = {}
     consumed = consumed_producer_names(graph=graph)
-    for name in topological_program_order(graph=graph):
+    for name in topological_program_order(
+        graph=graph, order=core_program_order(kernel=kernel)
+    ):
         materialized = materialize_core_program(
             program=graph[name], context=build_context
         )
-        templates = internal_input_templates(program=materialized, producers=producers)
+        templates = internal_input_templates(
+            program=materialized, producers=frozendict(producers)
+        )
         # The width bindings the planner would supply; the sweep's own reads are
         # resolved into transfers by the solve loop, not by this helper.
         static_kwargs = {
@@ -172,20 +176,18 @@ def _compiled_cores(
                 program=materialized,
                 # The whole-axis width, which is what the compiled call below
                 # runs at: it passes no width keyword, so every loop fuses.
-                tile_widths={
-                    axis.name: axis.extent for axis in materialized.requirements.axes
-                },
+                tile_widths=frozendict(
+                    {axis.name: axis.extent for axis in materialized.requirements.axes}
+                ),
                 input_transfer_plan=_aligned_transfer_plan(program=materialized),
             )
-            producers[name] = MappingProxyType(
-                {(): resolve_producer(program=resolved, templates=templates)}
-            )
+            producers[name] = resolve_producer(program=resolved, templates=templates)
         compiled[name] = (
             jax.jit(materialized.function, static_argnames=tuple(static_kwargs))
             .lower(**materialized.arguments, **templates, **static_kwargs)
             .compile()
         )
-    return compiled
+    return frozendict(compiled)
 
 
 def _call(
@@ -528,9 +530,7 @@ def test_block_width_leaves_every_periods_solved_values_within_ulp(
 def _fixed_flat_params() -> FlatParams:
     return cast(
         "FlatParams",
-        MappingProxyType(
-            {_REGIME: MappingProxyType({"final_age_alive": jnp.asarray(30.0)})}
-        ),
+        frozendict({_REGIME: frozendict({"final_age_alive": jnp.asarray(30.0)})}),
     )
 
 
@@ -586,7 +586,7 @@ def test_a_replay_lowers_the_same_programs_the_solve_ran(
 
     def record_graph(
         *, kernel: PeriodKernel | CoreProgramGraphAware
-    ) -> MappingProxyType[str, CoreProgram]:
+    ) -> frozendict[str, CoreProgram]:
         graph = original(kernel=kernel)
         dispositions.extend(program.disposition for program in graph.values())
         return graph
@@ -617,12 +617,12 @@ def test_the_node_solver_compares_by_identity_so_an_array_field_cannot_break_it(
     first = _NodeSolver(
         inner_core=_unused_inner_core,
         outer_post_decision="new_illiquid",
-        adjuster_arguments=MappingProxyType({"wealth": jnp.arange(3.0)}),
+        adjuster_arguments=frozendict({"wealth": jnp.arange(3.0)}),
     )
     second = _NodeSolver(
         inner_core=_unused_inner_core,
         outer_post_decision="new_illiquid",
-        adjuster_arguments=MappingProxyType({"wealth": jnp.arange(3.0)}),
+        adjuster_arguments=frozendict({"wealth": jnp.arange(3.0)}),
     )
 
     assert first != second
@@ -640,14 +640,14 @@ def test_the_outer_cost_cell_compares_by_identity_when_a_param_is_an_array() -> 
         cost_arg_names=frozenset({"illiquid"}),
         durable_state_name="illiquid",
         outer_post_decision="new_illiquid",
-        params=MappingProxyType({"interest_rate": jnp.arange(3.0)}),
+        params=frozendict({"interest_rate": jnp.arange(3.0)}),
     )
     second = _OuterCostAtCell(
         cost_func=_unused_cost_func,
         cost_arg_names=frozenset({"illiquid"}),
         durable_state_name="illiquid",
         outer_post_decision="new_illiquid",
-        params=MappingProxyType({"interest_rate": jnp.arange(3.0)}),
+        params=frozendict({"interest_rate": jnp.arange(3.0)}),
     )
 
     assert first != second

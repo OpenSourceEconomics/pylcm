@@ -13,7 +13,6 @@ A model whose simulate phase does not preserve the type keeps the ungrouped rout
 import dataclasses
 from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -481,7 +480,7 @@ def test_plan_groups_original_rows_by_code_and_restores_their_order() -> None:
     )
 
     route = AgentGroupingRoute(
-        state_name="pref_type", codes=(0, 1, 2), value_axis_names=MappingProxyType({})
+        state_name="pref_type", codes=(0, 1, 2), value_axis_names=frozendict({})
     )
     codes = np.asarray((0, 2, 0, 0, 2, 0, 0, 2, 0, 0, 7), dtype=np.int32)
     plan = plan_agent_groups(route=route, codes=codes, n_real=11, width=3)
@@ -500,10 +499,10 @@ def test_rowed_keys_are_the_full_population_keys_of_those_rows() -> None:
 
     key = jax.random.key(3)
     rows = np.asarray([9, 0, 4, 4], dtype=np.int32)
-    _, full = generate_simulation_keys(key=key, names=["x"], n_initial_states=11)
+    _, full = generate_simulation_keys(key=key, names=("x",), n_initial_states=11)
     _, rowed = generate_simulation_keys(
         key=key,
-        names=["x"],
+        names=("x",),
         n_initial_states=11,
         agent_slice=AgentRows(rows=rows),
     )

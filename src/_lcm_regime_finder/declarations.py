@@ -7,10 +7,11 @@ Unknown capture data creates an obligation, never a fictitious domain or role.
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 import copy
 from fractions import Fraction
 import hashlib
+from .records import unique_in_order
 import json
 import operator
 
@@ -57,7 +58,7 @@ def plain(value):
 
 def _items(value):
     if isinstance(value,dict) and value.get("kind")=="mapping": return value.get("items",[])
-    return list(value.items()) if isinstance(value,dict) else list(value or [])
+    return value.items() if isinstance(value, dict) else value or ()
 
 
 def _select(value, phase, period, age):
@@ -233,6 +234,9 @@ def declaration_graph(source,regimes,times,starts,coordinate_kind):
     """
     if 'edges' not in source:raise DeclarationError('Pre-program spec needs original edges or an explicitly captured effective graph')
     phases={};laws={};gates={};n=len(times)
+    # Legacy JSON declarations can lack IDs. Canonicalize their labels on input.
+    ids = source.get("regime_names_to_ids") or {}
+    def priority(name):return (0,ids[name]) if name in ids else (1,name)
     for phase in ('solve','simulation'):
         edge_source=_select(source['edges'],phase,0,times[0])
         if not isinstance(edge_source,dict) or 'kind' in edge_source:raise DeclarationError('Phase edge declaration is not a mapping')
@@ -243,8 +247,8 @@ def declaration_graph(source,regimes,times,starts,coordinate_kind):
                 ef=fields(edge);declared=ef.get('targets');gate_map=_transition_gates(ef,'gates','arrivals')
                 for period in range(n-1):
                     law=schedule_law(ef.get('law'),phase,period,times,coordinate_kind)
-                    named=[law] if isinstance(law,str) else list(law) if isinstance(law,dict) and 'kind' not in law else None
-                    targets=([t for t,sel in (declared or {}).items() if period in selector_periods(sel,times,coordinate_kind)] if declared is not None else named)
+                    named=[law] if isinstance(law,str) else sorted(law, key=priority) if isinstance(law,dict) and 'kind' not in law else None
+                    targets=([t for t in sorted(declared, key=priority) if period in selector_periods(declared[t],times,coordinate_kind)] if declared is not None else named)
                     if targets is None:
                         if law is None:targets=[]
                         else:raise DeclarationError('Vector/deterministic transition requires explicit target selectors')
@@ -253,7 +257,7 @@ def declaration_graph(source,regimes,times,starts,coordinate_kind):
                     rows[period][name]=list(targets);laws[(phase,period,name)]=law;gates[(phase,period,name)]=gate_map
             elif isinstance(edge,dict) and 'kind' not in edge:
                 for period in range(n-1):
-                    targets=[t for t,sel in edge.items() if period in selector_periods(sel,times,coordinate_kind)]
+                    targets=[t for t in sorted(edge, key=priority) if period in selector_periods(edge[t],times,coordinate_kind)]
                     if len(targets)>1:raise DeclarationError('Multiple plain edges require an explicit original Transition law')
                     rows[period][name]=targets;laws[(phase,period,name)]=None
             else:raise DeclarationError('Unsupported edge declaration; supply its captured effective graph')
@@ -417,13 +421,13 @@ class ScalarSource:
             if isinstance(node.op,ast.Invert):raise DeclarationError('Bitwise inversion requires an original array-type proof; no logical-not substitution')
             if isinstance(val,str) and isinstance(node.op,(ast.UAdd,ast.USub)):return '('+('+' if isinstance(node.op,ast.UAdd) else '-')+val+')'
         if isinstance(node,ast.BinOp):
-            symbols={ast.Add:'+',ast.Sub:'-',ast.Mult:'*',ast.Div:'/',ast.FloorDiv:'//',ast.Mod:'%',ast.Pow:'**'}
+            symbols=frozendict({ast.Add:'+',ast.Sub:'-',ast.Mult:'*',ast.Div:'/',ast.FloorDiv:'//',ast.Mod:'%',ast.Pow:'**'})
             if type(node.op) in symbols:
                 left,right=self.node(node.left),self.node(node.right)
                 if isinstance(left,str) and isinstance(right,str):return '('+left+' '+symbols[type(node.op)]+' '+right+')'
                 return {"opaque":digest(ast.dump(node)),"reads":[],"arguments":[left,right],"source_operator":symbols[type(node.op)]}
         if isinstance(node,ast.Compare):
-            symbols: Mapping[type[ast.cmpop], str] = {ast.Lt:'<',ast.LtE:'<=',ast.Gt:'>',ast.GtE:'>=',ast.Eq:'==',ast.NotEq:'!=',ast.In:'in',ast.NotIn:'not in'}  # codespell:ignore
+            symbols: frozendict[type[ast.cmpop], str] = frozendict({ast.Lt:'<',ast.LtE:'<=',ast.Gt:'>',ast.GtE:'>=',ast.Eq:'==',ast.NotEq:'!=',ast.In:'in',ast.NotIn:'not in'})  # codespell:ignore
             values=[self.node(node.left)]+[self.node(x) for x in node.comparators]
             if all(isinstance(x,str) for x in values):
                 return '('+values[0]+' '+ ' '.join(symbols[type(op)]+' '+v for op,v in zip(node.ops,values[1:]))+')'
@@ -466,7 +470,7 @@ class ScalarSource:
                     # actual inputs, not every formal of the enclosing caller.
                     self.unresolved_calls.append('Opaque captured helper '+ast.unparse(node.func)+': '+str(error))
                     return {'opaque':digest({'target':target['identity_sha256'],'call':ast.dump(node)}),
-                            'reads':[], 'arguments':list(helper.env.values())+list(actual.values())}
+                            'reads':[], 'arguments':[helper.env[name] for name in names]+[helper.env[name] for name in sorted(set(helper.env).difference(names))]}
                 self.unresolved_calls.extend(helper.unresolved_calls)
                 return result
             raise DeclarationError("Call target lacks a proved identity-bound interpretation: "+ast.unparse(node.func))
@@ -496,9 +500,9 @@ def expression_names(expr):
 
 def metadata_scalar(text,env):
     """Evaluate one categorical construction characteristic, never model rows."""
-    binary={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv,
-            ast.FloorDiv:operator.floordiv,ast.Mod:operator.mod,ast.Pow:operator.pow}
-    compare: Mapping[type[ast.cmpop], Callable[..., bool]] = {ast.Eq:operator.eq,ast.NotEq:operator.ne,ast.Lt:operator.lt,ast.LtE:operator.le,ast.Gt:operator.gt,ast.GtE:operator.ge}
+    binary=frozendict({ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv,
+            ast.FloorDiv:operator.floordiv,ast.Mod:operator.mod,ast.Pow:operator.pow})
+    compare: frozendict[type[ast.cmpop], Callable[..., bool]] = frozendict({ast.Eq:operator.eq,ast.NotEq:operator.ne,ast.Lt:operator.lt,ast.LtE:operator.le,ast.Gt:operator.gt,ast.GtE:operator.ge})
     def visit(n):
         if isinstance(n,ast.Constant):return n.value
         if isinstance(n,ast.Name):return env[n.id]
@@ -791,7 +795,7 @@ def normalize_declarations(snapshot,production_contract=None):
         for k in global_fields:r[k]={name:value for name,value in r[k].items() if value is not None}
         for k in ('koopmans_aggregator','certainty_equivalent','pareto_objective'):
             if r.get(k) is None and source.get(k) is not None:r[k]=source[k]
-        r['output_only_functions']=list(dict.fromkeys([*source.get('output_only_functions',[]),*r.get('output_only_functions',[])]))
+        r['output_only_functions']=list(unique_in_order([*source.get('output_only_functions',[]),*r.get('output_only_functions',[])]))
     time=plain((fields(source.get('ages',{})) or {}).get('exact_values'))
     n=source.get('n_periods')
     if time is None and isinstance(n,int):time=list(range(n))
@@ -861,8 +865,16 @@ def normalize_declarations(snapshot,production_contract=None):
         if cell['role'] is None:normal.obligation('role_timing_contract',path,'Actor/information/commitment/discount equivalence is not supplied; preserve original identity')
         axis_maps = {'states': {}, 'actions': {}}
         cell.update(axis_maps)
-        for kind in ('states','actions'):
-            for axis,value in declaration.get(kind,{}).items():
+        for kind, field in (('states','state_order'),('actions','action_order')):
+            entries = declaration.get(kind, {})
+            # Older input files omit the layout and global declarations can add axes.
+            explicit = [axis for axis in declaration.get(field, ()) if axis in entries]
+            if len(set(explicit)) != len(explicit):
+                raise DeclarationError('Duplicate axis in '+field)
+            ordered_axes: list[str] = [*explicit, *sorted(set(entries).difference(explicit))]
+            cell[field] = ordered_axes
+            for axis in ordered_axes:
+                value = entries[axis]
                 axis_maps[kind][axis]=normal.domain(value,pointer(pointer(fp,kind),axis),period)
                 domain=normal.domains[axis_maps[kind][axis]]
                 if isinstance(domain.get('codes'),list) and isinstance(domain.get('values'),list):
@@ -912,7 +924,12 @@ def normalize_declarations(snapshot,production_contract=None):
         # the Pareto objective and the discount; the simulated choice prices
         # their simulate variants. A state that either variant reads is live.
         # Constraints are phase-invariant; reported outputs are simulated.
-        for output,value in declaration.get('constraints',{}).items():
+        constraints = declaration.get('constraints', {})
+        # Keep declared constraint order. Older snapshots may omit it or
+        # inherit constraints from the model outside the local declaration.
+        declared = declaration.get('constraint_order') or ()
+        for output in unique_in_order([*declared, *sorted(constraints.keys() - set(declared))]):
+            value = constraints.get(output)
             if value is not None:
                 cell['consumers'].append({'kind':'feasible','callback':normal.callback(_select(value,'simulation',period,date),pointer(pointer(fp,'constraints'),output),'simulation'),
                                           'phase':'simulation','decision_phases':['solve','simulation']})
@@ -933,7 +950,10 @@ def normalize_declarations(snapshot,production_contract=None):
                 cell['consumers'].append({'kind':'discount','callback':normal.callback(_select(declaration['functions']['discount_factor'],phase,period,date),pointer(pointer(fp,'functions'),'discount_factor')),'phase':phase})
         if declaration.get('certainty_equivalent') is not None:
             cell['consumers'].append({'kind':'certainty_equivalent','callback':normal.callback(_select(declaration['certainty_equivalent'],'solve',period,date),pointer(fp,'certainty_equivalent')),'phase':'solve'})
-        for slot,value in cell['structural_roles'].items():
+        for slot in ('liquid','outer_continuous'):
+            if slot not in cell['structural_roles']:
+                continue
+            value = cell['structural_roles'][slot]
             cid=normal.callback(value,pointer(fp,slot));f=fields(value) or {};names=[]
             for key in ('state','action','resources','post_decision_state','no_adjustment'):
                 entry=f.get(key)
@@ -945,9 +965,10 @@ def normalize_declarations(snapshot,production_contract=None):
         known_slots={'states','actions','functions','constraints','state_transitions','joint_transitions','derived_categoricals',
                      'output_only_functions','koopmans_aggregator','certainty_equivalent','pareto_objective',
                      'composition_action','description','solver','taste_shocks','shocks','members','liquid','outer_continuous',
-                     'semantic_role','stage'}
-        for slot,value in declaration.items():
-            if slot not in known_slots and value is not None and value!={} and value!=[]:
+                     'semantic_role','stage','state_order','action_order','constraint_order'}
+        for slot in sorted(declaration.keys() - known_slots):
+            value = declaration[slot]
+            if value is not None and value!={} and value!=[]:
                 cid=normal.callback(value,pointer(fp,slot));normal.callbacks[cid]['status']='unresolved'
                 cell['consumers'].append({'kind':'unresolved_declaration_slot','callback':cid,'phase':'both'})
                 normal.obligation('declaration_slot',pointer(fp,slot),'Original slot has no established consumer interpretation; all local coordinates retained')
@@ -1041,7 +1062,10 @@ def normalize_declarations(snapshot,production_contract=None):
                 target_states = by_id[target_id]['states']
                 if not isinstance(target_states, dict):
                     raise DeclarationError('Target state domains must be a mapping')
-                target_axes=[axis for axis,did in target_states.items() if phase!='solve' or normal.domains[did].get('solve_axis',True)]
+                axis_order = by_id[target_id]['state_order']
+                if not isinstance(axis_order, list) or not all(isinstance(axis, str) for axis in axis_order):
+                    raise DeclarationError('Target state layout must contain state names')
+                target_axes=[axis for axis in axis_order if axis in target_states and (phase!='solve' or normal.domains[target_states[axis]].get('solve_axis',True))]
                 for axis in target_axes:
                     if axis in produced:continue
                     value=_select(declaration.get('state_transitions',{}).get(axis),phase,period,date)

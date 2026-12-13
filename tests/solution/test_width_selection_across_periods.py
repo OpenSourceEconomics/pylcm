@@ -79,7 +79,7 @@ def _model(*, budget_bytes: int) -> Model:
         functions={"utility": _terminal_utility},
     )
     return Model(
-        regimes={"acting": acting, "done": done},
+        regimes={"done": done, "acting": acting},
         edges={
             "acting": Transition(
                 targets={
@@ -115,7 +115,7 @@ def _solve(
     original_compile = backward_induction._compile_all_functions
 
     def count_wave(**kwargs: Unpack[LowerWaveKwargs]) -> None:
-        compiled_candidates.extend(kwargs["new_lowerings"].values())
+        compiled_candidates.extend(c for _, c in kwargs["new_lowerings"])
         return original_wave(**kwargs)
 
     def capture(

@@ -208,10 +208,10 @@ def _health_cost_model(
         )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"wealth": _SAVINGS_GRID}, functions={"utility": _log_wealth}
             ),
+            "alive": alive,
         },
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
@@ -489,8 +489,8 @@ def _effort_regime(*, income: Callable[..., FloatND], declared: bool) -> Regime:
     return Regime(
         states=states,
         actions={
-            "effort": DiscreteGrid(category_class=_Effort),
             "saving": LinSpacedGrid(start=0.0, stop=4.0, n_points=9),
+            "effort": DiscreteGrid(category_class=_Effort),
         },
         functions={
             "utility": _effort_utility,
@@ -662,7 +662,7 @@ def _carried_health_model(*, declared: bool) -> Model:
         functions={"utility": _health_bequest},
     )
     return Model(
-        regimes={"alive": alive, "done": done},
+        regimes={"done": done, "alive": alive},
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={"alive": {"done": Periods(values=(0,))}},
@@ -1057,8 +1057,8 @@ def _folding_aca_consumer(*, max_runs: int) -> Model:
             "good_health": health,
         },
         actions={
-            "consumption": LinSpacedGrid(start=0.05, stop=22.0, n_points=20),
             "work": DiscreteGrid(category_class=_Work),
+            "consumption": LinSpacedGrid(start=0.05, stop=22.0, n_points=20),
         },
         functions={
             "utility": _work_utility,
@@ -1084,11 +1084,11 @@ def _folding_aca_consumer(*, max_runs: int) -> Model:
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"wealth": savings, "good_health": health},
                 functions={"utility": _health_bequest},
             ),
+            "alive": alive,
         },
         n_periods=5,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
@@ -1228,9 +1228,10 @@ def test_declared_node_rule_reproduces_node_state_model(rule: str) -> None:
         ),
         "product": ShockGroup(
             shocks={
-                "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                 "hcc_scale": Uniform(start=0.8, stop=1.2),
+                "hcc_transitory": Normal(mu=0.0, sigma=1.0),
             },
+            order=("hcc_transitory", "hcc_scale"),
             nodes=Product(
                 hcc_transitory=GaussHermite(n=_N_HCC_NODES),
                 hcc_scale=EqualSpacedUniform(n=_SCALE_NODES),
@@ -1259,9 +1260,10 @@ def test_declared_node_rule_reproduces_node_state_model(rule: str) -> None:
         (
             ShockGroup(
                 shocks={
-                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                     "hcc_other": Normal(mu=0.0, sigma=1.0),
+                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                 },
+                order=("hcc_transitory", "hcc_other"),
                 nodes=Product(
                     hcc_transitory=GaussHermite(n=3), hcc_other=GaussHermite(n=3)
                 ),
@@ -1279,9 +1281,10 @@ def test_declared_node_rule_reproduces_node_state_model(rule: str) -> None:
         (
             ShockGroup(
                 shocks={
-                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                     "hcc_other": Normal(mu=0.0, sigma=1.0),
+                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                 },
+                order=("hcc_transitory", "hcc_other"),
                 nodes=UserNodes(
                     nodes=np.asarray([[-1.0, 0.0], [1.0, 0.0]]),
                     weights=np.asarray([0.5, 0.5]),
@@ -1292,9 +1295,10 @@ def test_declared_node_rule_reproduces_node_state_model(rule: str) -> None:
         (
             ShockGroup(
                 shocks={
-                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                     "hcc_state": Discrete(categories=_Health, probs=(0.5, 0.5)),
+                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                 },
+                order=("hcc_transitory", "hcc_state"),
                 nodes=Product(hcc_transitory=GaussHermite(n=3)),
             ),
             "discrete laws",
@@ -1397,9 +1401,7 @@ def _declared_shock_surfaces(
         "initial_state_grids": tuple(
             tuple(model.initial_state_grids(regime_name=name)) for name in names
         ),
-        "regime_states": tuple(
-            tuple(model.user_regimes[name].states) for name in names
-        ),
+        "regime_states": tuple(model.user_regimes[name].state_order for name in names),
         "regime_shocks": tuple(model.user_regimes[name].shocks for name in names),
         "result_state_names": result.state_names,
         "panel_columns": tuple(result.to_dataframe().columns),

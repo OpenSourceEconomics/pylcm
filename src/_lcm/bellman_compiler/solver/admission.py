@@ -18,7 +18,7 @@ Choosing a plan, in three layers:
 
 import logging
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 import jax
@@ -62,7 +62,7 @@ class PlanOptions:
 
     memory_budget: int = 4 * 2**30
 
-    elimination_order: Mapping[RegimeName, tuple[VarName, ...]] | None = None
+    elimination_order: frozendict[RegimeName, tuple[VarName, ...]] | None = None
     """Per regime: the order actions (and, optionally, draws) are eliminated in."""
 
     store: tuple[StepId, ...] = ()
@@ -76,7 +76,7 @@ class PlanOptions:
     opaque: tuple[FunctionName, ...] = ()
     """Functions whose bodies are not read for facts."""
 
-    schedule: Mapping[RegimeName, Schedule] | None = None
+    schedule: frozendict[RegimeName, Schedule] | None = None
     """Per regime: a schedule that overrides the memory-driven ones."""
 
     semiring: Semiring = MAX_PLUS
@@ -256,7 +256,7 @@ class _Admission:
         regime: RegimeName,
         period: int,
         opts: PlanOptions,
-        specs: Mapping[RegimeName, jax.ShapeDtypeStruct],
+        specs: frozendict[RegimeName, jax.ShapeDtypeStruct],
         dropped: list[str],
         log: Log | None,
     ) -> None:
@@ -278,7 +278,9 @@ class _Admission:
         _, need = codegen.compile_and_measure(
             fn=codegen.emit(plan),
             v_specs=self.specs,
-            example=codegen.arguments(ctx=self.ctx, period=self.period, v_next={}),
+            example=codegen.arguments(
+                ctx=self.ctx, period=self.period, v_next=frozendict()
+            ),
         )
         if self.log:
             self.log(

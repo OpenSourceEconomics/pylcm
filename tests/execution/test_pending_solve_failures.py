@@ -3,7 +3,6 @@
 import gc
 import weakref
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -44,7 +43,7 @@ def test_nested_immutable_copy_is_matched_in_keyword_relative_compiler_paths(
     template = jax.ShapeDtypeStruct(original.shape, original.dtype, sharding=layout)
     compiled = (
         jax.jit(_nested, out_shardings=layout)
-        .lower(inputs=MappingProxyType({"payload": (template,)}))
+        .lower(inputs=frozendict({"payload": (template,)}))
         .compile()
     )
     transfer = resolve_value_transfer(
@@ -67,7 +66,7 @@ def test_nested_immutable_copy_is_matched_in_keyword_relative_compiler_paths(
     core = PlannedCore(
         compiled=compiled,
         name="main",
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         layout=resolve_output_layout(
             core_key="main", value_template=template, state_order=(), output_roles=VALUE
         ),
@@ -83,7 +82,7 @@ def test_nested_immutable_copy_is_matched_in_keyword_relative_compiler_paths(
 
     monkeypatch.setattr(jax, "block_until_ready", observe_wait)
     try:
-        result = core(inputs=MappingProxyType({"payload": (original,)}))
+        result = core(inputs=frozendict({"payload": (original,)}))
         assert isinstance(result, jax.Array)
         assert waits == [], (
             "The exact nested kept occurrence must carry the copy dependency."
@@ -117,7 +116,7 @@ def test_full_output_tree_is_owned_before_layout_failure(
     core = PlannedCore(
         compiled=compiled,
         name="main",
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         layout=layout,
         pending_work=owner,
     )
@@ -163,7 +162,7 @@ def test_failed_call_keeps_the_returned_copy_until_owner_close(
     template = jax.ShapeDtypeStruct(original.shape, original.dtype, sharding=layout)
     compiled = (
         jax.jit(_nested, out_shardings=layout)
-        .lower(inputs=MappingProxyType({"payload": (template,)}))
+        .lower(inputs=frozendict({"payload": (template,)}))
         .compile()
     )
     transfer = resolve_value_transfer(
@@ -186,7 +185,7 @@ def test_failed_call_keeps_the_returned_copy_until_owner_close(
     core = PlannedCore(
         compiled=compiled,
         name="main",
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         layout=resolve_output_layout(
             core_key="main", value_template=template, state_order=(), output_roles=VALUE
         ),
@@ -235,7 +234,7 @@ def test_failed_call_keeps_the_returned_copy_until_owner_close(
             else "observed compiled-call failure"
         )
         with pytest.raises(expected, match=message) as caught:
-            core(inputs=MappingProxyType({"payload": (original,)}))
+            core(inputs=frozendict({"payload": (original,)}))
         if fail_at == "compiled_call":
             assert caught.value is backend_error
         # Retained Python tracebacks legitimately keep their argument tree.

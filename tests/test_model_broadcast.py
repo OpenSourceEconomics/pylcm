@@ -15,7 +15,7 @@ import jax.numpy as jnp
 import pytest
 
 from _lcm.model_graph import bind_edge_laws
-from _lcm.regime_building.broadcast import ModelSlots, merge_model_slots
+from _lcm.regime_building.broadcast import ModelSlotOrder, ModelSlots, merge_model_slots
 from lcm import (
     AgeGrid,
     ByAge,
@@ -157,6 +157,31 @@ def _below_cap(consumption: float) -> bool:
     return consumption <= 50.0
 
 
+def test_merging_preserves_declared_axes_when_regime_storage_is_reversed() -> None:
+    grid = DiscreteGrid(category_class=_Skill)
+    regime = UserRegime(
+        states={"z": grid, "a": grid},
+        actions={"effort": grid, "choice": grid},
+        constraints={"within_wealth": _within_wealth, "below_cap": _below_cap},
+        functions={"utility": _utility_plain},
+    )
+    for slot in ("states", "actions", "constraints"):
+        entries = getattr(regime, slot)
+        object.__setattr__(regime, slot, frozendict(reversed(tuple(entries.items()))))
+    regimes = frozendict({"dead": regime})
+    laws, _ = bind_edge_laws(
+        edges={},
+        regimes=regimes,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+    )
+    merged, _ = merge_model_slots(
+        user_regimes=regimes, laws=laws, model_slots={}, model_order=ModelSlotOrder()
+    )
+    assert merged["dead"].state_order == ("z", "a")
+    assert merged["dead"].action_order == ("effort", "choice")
+    assert merged["dead"].constraint_order == ("within_wealth", "below_cap")
+
+
 def test_merge_model_slots_composes_each_slot_from_both_levels() -> None:
     """Model entries precede regime entries, masks drop out, and so do laws.
 
@@ -179,46 +204,60 @@ def test_merge_model_slots_composes_each_slot_from_both_levels() -> None:
     regimes = {"work": work, "dead": dead}
     laws, _ = bind_edge_laws(
         edges={"work": {"dead": 0}},
-        regimes=regimes,
+        regimes=frozendict(regimes),
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
     )
     model_slots: ModelSlots = {
-        "functions": {"bonus": _bonus, "income": _income},
-        "constraints": {"below_cap": _below_cap},
-        "states": {
-            "skill": DiscreteGrid(category_class=_Skill),
-            "health": DiscreteGrid(category_class=_Skill),
-        },
-        "state_transitions": {
-            "skill": fixed_transition("skill"),
-            "health": fixed_transition("health"),
-        },
-        "actions": {"effort": DiscreteGrid(category_class=_Skill)},
+        "functions": frozendict({"bonus": _bonus, "income": _income}),
+        "constraints": frozendict({"below_cap": _below_cap}),
+        "states": frozendict(
+            {
+                "skill": DiscreteGrid(category_class=_Skill),
+                "health": DiscreteGrid(category_class=_Skill),
+            }
+        ),
+        "state_transitions": frozendict(
+            {
+                "skill": fixed_transition("skill"),
+                "health": fixed_transition("health"),
+            }
+        ),
+        "actions": frozendict({"effort": DiscreteGrid(category_class=_Skill)}),
     }
 
     merged, broadcast = merge_model_slots(
-        user_regimes=regimes, laws=laws, model_slots=model_slots
+        user_regimes=frozendict(regimes),
+        laws=laws,
+        model_slots=model_slots,
+        model_order=ModelSlotOrder(
+            states=("skill", "health"), actions=("effort",), constraints=("below_cap",)
+        ),
     )
 
-    slots = ("functions", "constraints", "states", "state_transitions", "actions")
     observed = {
-        name: {slot: tuple(getattr(regime, slot)) for slot in slots}
+        name: {
+            "functions": frozenset(regime.functions),
+            "constraints": regime.constraint_order,
+            "states": regime.state_order,
+            "state_transitions": frozenset(regime.state_transitions),
+            "actions": regime.action_order,
+        }
         for name, regime in merged.items()
     }
     assert (observed, dict(broadcast)) == (
         {
             "work": {
-                "functions": ("income", "utility"),
+                "functions": frozenset({"income", "utility"}),
                 "constraints": ("below_cap", "within_wealth"),
                 "states": ("health", "wealth"),
-                "state_transitions": ("health", "wealth"),
+                "state_transitions": frozenset({"health", "wealth"}),
                 "actions": ("effort", "consumption"),
             },
             "dead": {
-                "functions": ("bonus", "income", "utility"),
+                "functions": frozenset({"bonus", "income", "utility"}),
                 "constraints": ("below_cap",),
                 "states": ("skill", "health"),
-                "state_transitions": (),
+                "state_transitions": frozenset(),
                 "actions": ("effort",),
             },
         },
@@ -237,7 +276,7 @@ def _age_bonus(age: float) -> FloatND:
 def test_model_functions_broadcast_to_every_regime() -> None:
     """A model-level function is part of every finalized regime."""
     model = _build_model(
-        functions={"bonus": _age_bonus}, output_only_functions=("bonus",)
+        functions=frozendict({"bonus": _age_bonus}), output_only_functions=("bonus",)
     )
     assert all("bonus" in regime.functions for regime in model.user_regimes.values())
 
@@ -261,7 +300,7 @@ def test_model_level_utility_satisfies_completeness() -> None:
                 functions={},
             ),
         },
-        functions={"utility": _bequest_compatible_utility},
+        functions=frozendict({"utility": _bequest_compatible_utility}),
     )
     assert all("utility" in regime.functions for regime in model.user_regimes.values())
 
@@ -269,7 +308,7 @@ def test_model_level_utility_satisfies_completeness() -> None:
 def test_same_key_at_both_levels_raises() -> None:
     """A name defined at the model AND regime level is ambiguous."""
     with pytest.raises(ModelInitializationError, match=r"[Aa]mbiguous.*utility"):
-        _build_model(functions={"utility": _utility_plain})
+        _build_model(functions=frozendict({"utility": _utility_plain}))
 
 
 def test_none_masks_the_model_entry() -> None:
@@ -282,7 +321,7 @@ def test_none_masks_the_model_entry() -> None:
             ),
             "dead": UserRegime(functions={"utility": lambda: 0.0}),
         },
-        functions={"bonus": _age_bonus},
+        functions=frozendict({"bonus": _age_bonus}),
         output_only_functions=("bonus",),
     )
     assert "bonus" in model.user_regimes["work"].functions
@@ -304,7 +343,7 @@ def test_dead_regime_can_mask_a_model_level_constraint() -> None:
                 constraints={"borrowing_constraint": None},
             ),
         },
-        constraints={"borrowing_constraint": _borrowing_constraint},
+        constraints=frozendict({"borrowing_constraint": _borrowing_constraint}),
     )
 
     assert "borrowing_constraint" in model.user_regimes["work"].constraints
@@ -327,8 +366,8 @@ def test_mask_without_model_entry_raises() -> None:
 def test_broadcast_state_prunes_where_unused() -> None:
     """A broadcast state survives only in regimes whose DAG reads it."""
     model = _build_model(
-        states={"skill": DiscreteGrid(category_class=_Skill)},
-        state_transitions={"skill": fixed_transition("skill")},
+        states=frozendict({"skill": DiscreteGrid(category_class=_Skill)}),
+        state_transitions=frozendict({"skill": fixed_transition("skill")}),
     )
     assert "skill" in model.user_regimes["work"].states
     assert "skill" not in model.user_regimes["retired"].states
@@ -345,8 +384,8 @@ def test_cross_regime_rescue_keeps_handover_state() -> None:
             "retired": _retired_regime(functions={"utility": _utility_with_skill}),
             "dead": UserRegime(functions={"utility": lambda: 0.0}),
         },
-        states={"skill": DiscreteGrid(category_class=_Skill)},
-        state_transitions={"skill": fixed_transition("skill")},
+        states=frozendict({"skill": DiscreteGrid(category_class=_Skill)}),
+        state_transitions=frozendict({"skill": fixed_transition("skill")}),
     )
     assert "skill" in model.user_regimes["retired"].states
     assert "skill" in model.user_regimes["work"].states
@@ -365,7 +404,7 @@ def test_broadcast_action_prunes_where_unused() -> None:
             "retired": _retired_regime(),
             "dead": UserRegime(functions={"utility": lambda: 0.0}),
         },
-        actions={"effort": DiscreteGrid(category_class=_Skill)},
+        actions=frozendict({"effort": DiscreteGrid(category_class=_Skill)}),
     )
     assert "effort" in model.user_regimes["work"].actions
     assert "effort" not in model.user_regimes["retired"].actions
@@ -399,8 +438,10 @@ def test_broadcast_state_read_only_through_age_specialized_function_survives() -
             "retired": _retired_regime(),
             "dead": UserRegime(functions={"utility": lambda: 0.0}),
         },
-        states={"bonus_base": LinSpacedGrid(start=0.0, stop=1.0, n_points=3)},
-        state_transitions={"bonus_base": fixed_transition("bonus_base")},
+        states=frozendict(
+            {"bonus_base": LinSpacedGrid(start=0.0, stop=1.0, n_points=3)}
+        ),
+        state_transitions=frozendict({"bonus_base": fixed_transition("bonus_base")}),
     )
     assert "bonus_base" in model.user_regimes["work"].states
     assert "bonus_base" not in model.pruned_variables["work"]
@@ -409,8 +450,8 @@ def test_broadcast_state_read_only_through_age_specialized_function_survives() -
 def test_sharded_state_may_be_pruned_from_a_regime_that_does_not_read_it() -> None:
     """Sharding follows pruning: only the regimes carrying the state get its axis."""
     model = _build_model(
-        states={"skill": DiscreteGrid(category_class=_Skill)},
-        state_transitions={"skill": fixed_transition("skill")},
+        states=frozendict({"skill": DiscreteGrid(category_class=_Skill)}),
+        state_transitions=frozendict({"skill": fixed_transition("skill")}),
         regimes={
             "work": _work_regime(),
             "retired": _retired_regime(),  # does not read skill
@@ -450,8 +491,8 @@ def test_unsupported_sharded_state_combinations_are_refused(
         ),
     ):
         _build_model(
-            states={"skill": grid},
-            state_transitions={"skill": fixed_transition("skill")},
+            states=frozendict({"skill": grid}),
+            state_transitions=frozendict({"skill": fixed_transition("skill")}),
             regimes={
                 "work": _work_regime(),
                 "retired": _retired_regime(functions={"utility": _utility_with_skill}),
@@ -468,8 +509,8 @@ def test_sharding_preserves_the_outcome_grid_object() -> None:
     """Execution placement travels beside the grid without replacing its definition."""
     grid = DiscreteGrid(category_class=_Skill)
     model = _build_model(
-        states={"skill": grid},
-        state_transitions={"skill": fixed_transition("skill")},
+        states=frozendict({"skill": grid}),
+        state_transitions=frozendict({"skill": fixed_transition("skill")}),
         regimes={
             "work": _work_regime(),
             "retired": _retired_regime(functions={"utility": _utility_with_skill}),
@@ -487,8 +528,8 @@ def test_sharding_preserves_the_outcome_grid_object() -> None:
 def test_model_broadcast_solves_and_simulates() -> None:
     """A model assembled from broadcast slots solves and simulates."""
     model = _build_model(
-        states={"skill": DiscreteGrid(category_class=_Skill)},
-        state_transitions={"skill": fixed_transition("skill")},
+        states=frozendict({"skill": DiscreteGrid(category_class=_Skill)}),
+        state_transitions=frozendict({"skill": fixed_transition("skill")}),
     )
     result = model.simulate(
         params={

@@ -24,9 +24,10 @@ the action it reduces.
 """
 
 import dataclasses
+import inspect
 import itertools
 import math
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
 from _lcm.bellman_compiler import rules
@@ -53,7 +54,8 @@ from _lcm.bellman_compiler.rules.plan import (
     target_mixing,
 )
 from _lcm.bellman_compiler.rules.plan.elimination_order import ActionOrder
-from lcm.typing import RegimeName
+from _lcm.utils.containers import unique_in_order
+from lcm.typing import ParameterName, RegimeName
 
 # Most loops a memory-driven schedule nests (`auto_schedules`).
 MAX_LOOPS = 3
@@ -128,7 +130,7 @@ class BellmanPlan:
         return sorted(self.steps, key=lambda s: depth[s.id])  # stable
 
     def temp_bytes(
-        self, *, step: Step, depth: int, place: Mapping[StepId, int] | None = None
+        self, *, step: Step, depth: int, place: dict[StepId, int] | None = None
     ) -> int:
         """Return the bytes a step needs while it runs, beyond its inputs and output.
 
@@ -411,12 +413,13 @@ class _PlanBuilder:
         ir = self.ir
         early = early_expectation.applies(ir=ir, enabled=self.enabled)
         groups = target_mixing.groups(ir=ir, enabled=self.enabled)
-        for r in groups:  # build the grouped blocks' tables first, in block order
+        for r in (target for target in ir.target_order if target in groups):
             self.block_inputs(r)
         block_tables: list[tuple[StepId, tuple[StepId, ...]]] = []
         mixed: dict[StepId, tuple[tuple[StepId, ...], ...]] = {}
         done: set[RegimeName] = set()
-        for r, draws in ir.blocks.items():
+        for r in ir.target_order:
+            draws = ir.blocks[r]
             if r in done:
                 continue
             tables, p = self.block_inputs(r)
@@ -485,7 +488,9 @@ class _PlanBuilder:
                 inputs=flat,
                 note="beta * sum_r P_r E_r / sum_r P_r, finalized (support-tracked)",
                 detail=Combination(
-                    blocks=tuple(block_tables), discount=disc, mixed=mixed
+                    blocks=tuple(block_tables),
+                    discount=disc,
+                    mixed=frozendict(mixed),
                 ),
             )
         ]
@@ -601,15 +606,16 @@ class _PlanBuilder:
             tuple[tuple[StepId, ...], tuple[StepId, ...], tuple[VarName, ...]]
         ] = []
         ids: list[StepId] = []
-        for r, draws in ir.blocks.items():
+        for r in ir.target_order:
+            draws = ir.blocks[r]
             tables, p = self.block_inputs(r)
             blocks.append((tuple(tables), p, tuple(draws)))
             ids += [*tables, *p]
         ce = type(ir.lottery.ce).__name__
         sid = self.emit(
             kind="lottery",
-            inputs=dict.fromkeys(ids),
-            reduces=sorted(set(ir.draws)),
+            inputs=unique_in_order(ids),
+            reduces=ir.order(ir.draws),
             note=f"{ce} of every target's nodes, weighted by P_r (normalized; NaN "
             "unless the P_r are a distribution)",
             detail=LotteryNodes(blocks=tuple(blocks)),
@@ -628,16 +634,22 @@ class _PlanBuilder:
         built = {s.id for s in self.steps if s.kind == "build"}
         cont = [t for t in terms if t not in built]
         utility = [t for t in terms if t not in cont]
-        args = {
-            name: self.build(ir.factor(arg[1])) if arg[0] == "factor" else None
-            for name, arg in ir.aggregator.args.items()
-        }
-        ins = utility + cont + [i for i in args.values() if i is not None]
+        args: dict[ParameterName, StepId | None] = {}
+        ins = utility + cont
+        for name in inspect.signature(ir.aggregator.fn).parameters:
+            if name in ir.aggregator.args:
+                arg = ir.aggregator.args[name]
+                step = self.build(ir.factor(arg[1])) if arg[0] == "factor" else None
+                args[name] = step
+                if step is not None:
+                    ins.append(step)
         return self.emit(
             kind="koopmans",
             inputs=ins,
             note=f"W = {type(ir.aggregator.fn).__name__}(utility, CE)",
-            detail=Koopmans(utility=tuple(utility), continuation=cont[0], args=args),
+            detail=Koopmans(
+                utility=tuple(utility), continuation=cont[0], args=frozendict(args)
+            ),
         )
 
 

@@ -42,21 +42,27 @@ def _affordable(*, consumption: FloatND, wealth: FloatND) -> FloatND:
 
 def test_a_bare_predicate_keeps_its_name() -> None:
     """The key it was declared under is the name it is reported by."""
-    processed = normalize_constraints(constraints={"affordable": _affordable})
+    processed = normalize_constraints(
+        constraints=frozendict({"affordable": _affordable})
+    )
 
     assert processed["affordable"].name == "affordable"
 
 
 def test_a_bare_predicate_reports_its_signature_as_dependencies() -> None:
     """Its parameter names are what a solver must supply."""
-    processed = normalize_constraints(constraints={"affordable": _affordable})
+    processed = normalize_constraints(
+        constraints=frozendict({"affordable": _affordable})
+    )
 
     assert processed["affordable"].dependencies == frozenset({"consumption", "wealth"})
 
 
 def test_a_bare_predicate_evaluates_as_it_did() -> None:
     """Normalizing does not change what the predicate admits."""
-    processed = normalize_constraints(constraints={"affordable": _affordable})
+    processed = normalize_constraints(
+        constraints=frozendict({"affordable": _affordable})
+    )
 
     got = processed["affordable"].evaluate(
         consumption=jnp.array([1.0, 3.0]), wealth=jnp.array([2.0, 2.0])
@@ -67,7 +73,9 @@ def test_a_bare_predicate_evaluates_as_it_did() -> None:
 
 def test_a_bare_predicate_is_opaque() -> None:
     """It offers a solver nothing to reason about."""
-    processed = normalize_constraints(constraints={"affordable": _affordable})
+    processed = normalize_constraints(
+        constraints=frozendict({"affordable": _affordable})
+    )
 
     assert processed["affordable"].is_opaque
 
@@ -75,7 +83,7 @@ def test_a_bare_predicate_is_opaque() -> None:
 def test_a_declared_condition_is_not_opaque() -> None:
     """A condition built from references carries structure a solver can read."""
     processed = normalize_constraints(
-        constraints={"borrowing": ref("savings") >= 0.0},
+        constraints=frozendict({"borrowing": ref("savings") >= 0.0}),
     )
 
     assert not processed["borrowing"].is_opaque
@@ -84,7 +92,7 @@ def test_a_declared_condition_is_not_opaque() -> None:
 def test_a_declared_condition_reports_the_names_it_reads() -> None:
     """Dependencies come from the expression, not from a signature."""
     processed = normalize_constraints(
-        constraints={"borrowing": ref("savings") >= 0.0},
+        constraints=frozendict({"borrowing": ref("savings") >= 0.0}),
     )
 
     assert processed["borrowing"].dependencies == frozenset({"savings"})
@@ -98,7 +106,9 @@ def test_a_post_decision_lower_bound_normalizes_to_a_readable_comparison() -> No
     comparison rather than as an opaque predicate.
     """
     processed = normalize_constraints(
-        constraints={"borrowing": post_decision_lower_bound(margin=_LIQUID, lower=0.0)},
+        constraints=frozendict(
+            {"borrowing": post_decision_lower_bound(margin=_LIQUID, lower=0.0)}
+        ),
     )
 
     assert str(processed["borrowing"].condition) == "savings >= 0.0"
@@ -107,7 +117,9 @@ def test_a_post_decision_lower_bound_normalizes_to_a_readable_comparison() -> No
 def test_a_post_decision_lower_bound_still_evaluates_as_a_predicate() -> None:
     """Structure does not cost it its behaviour under a solver that evaluates."""
     processed = normalize_constraints(
-        constraints={"borrowing": post_decision_lower_bound(margin=_LIQUID, lower=0.0)},
+        constraints=frozendict(
+            {"borrowing": post_decision_lower_bound(margin=_LIQUID, lower=0.0)}
+        ),
     )
 
     got = processed["borrowing"].evaluate(savings=jnp.array([-1.0, 0.0, 1.0]))
@@ -117,7 +129,7 @@ def test_a_post_decision_lower_bound_still_evaluates_as_a_predicate() -> None:
 
 def test_normalizing_nothing_yields_nothing() -> None:
     """A regime declaring no constraints normalizes to an empty mapping."""
-    assert dict(normalize_constraints(constraints={})) == {}
+    assert dict(normalize_constraints(constraints=frozendict())) == {}
 
 
 def test_a_condition_is_callable_like_any_other_constraint() -> None:
@@ -160,7 +172,9 @@ def test_an_opaque_condition_keeps_the_wrapped_annotations() -> None:
 
 def test_a_single_comparison_is_one_boundary_surface() -> None:
     """The comparison a solver splits its grid on is the one that was written."""
-    processed = normalize_constraints(constraints={"borrowing": ref("savings") >= 0.0})
+    processed = normalize_constraints(
+        constraints=frozendict({"borrowing": ref("savings") >= 0.0})
+    )
 
     surfaces = processed["borrowing"].boundary_surfaces
 
@@ -170,7 +184,9 @@ def test_a_single_comparison_is_one_boundary_surface() -> None:
 def test_a_conjunction_decomposes_into_one_surface_per_comparison() -> None:
     """Both halves of an `and` bound the admitted region, so both survive."""
     processed = normalize_constraints(
-        constraints={"band": (ref("savings") >= 0.0) & (ref("savings") <= 4.0)},
+        constraints=frozendict(
+            {"band": (ref("savings") >= 0.0) & (ref("savings") <= 4.0)}
+        ),
     )
 
     surfaces = processed["band"].boundary_surfaces
@@ -199,14 +215,16 @@ def test_a_condition_that_is_not_a_conjunction_offers_no_surfaces(
     surfaces it could split a grid on. Answering `None` says the condition does
     not decompose, which a solver must not read as 'there are no boundaries'.
     """
-    processed = normalize_constraints(constraints={"c": condition})
+    processed = normalize_constraints(constraints=frozendict({"c": condition}))
 
     assert processed["c"].boundary_surfaces is None
 
 
 def test_an_opaque_predicate_offers_no_surfaces() -> None:
     """A bare callable carries no structure, so there is nothing to decompose."""
-    processed = normalize_constraints(constraints={"affordable": _affordable})
+    processed = normalize_constraints(
+        constraints=frozendict({"affordable": _affordable})
+    )
 
     assert processed["affordable"].boundary_surfaces is None
 
@@ -219,9 +237,9 @@ def test_a_declared_bound_arrives_as_the_surface_it_stands_for() -> None:
     written by hand, the two spellings would need two proofs.
     """
     processed = normalize_constraints(
-        constraints={
-            "borrowing": post_decision_lower_bound(margin=_LIQUID, lower=-2.0)
-        },
+        constraints=frozendict(
+            {"borrowing": post_decision_lower_bound(margin=_LIQUID, lower=-2.0)}
+        ),
     )
 
     surfaces = processed["borrowing"].boundary_surfaces
@@ -237,7 +255,9 @@ def test_the_declaration_the_user_wrote_is_kept() -> None:
     """
     declaration = post_decision_lower_bound(margin=_LIQUID, lower=-2.0)
 
-    processed = normalize_constraints(constraints={"borrowing": declaration})
+    processed = normalize_constraints(
+        constraints=frozendict({"borrowing": declaration})
+    )
 
     assert processed["borrowing"].declaration is declaration
 
@@ -245,7 +265,7 @@ def test_the_declaration_the_user_wrote_is_kept() -> None:
 def test_a_constraint_reports_the_argument_names_it_is_called_with() -> None:
     """Its argument names are what a caller must supply, in a stable order."""
     processed = normalize_constraints(
-        constraints={"solvent": ref("wealth") >= ref("floor")},
+        constraints=frozendict({"solvent": ref("wealth") >= ref("floor")}),
     )
 
     assert processed["solvent"].arg_names == ("floor", "wealth")
@@ -253,7 +273,9 @@ def test_a_constraint_reports_the_argument_names_it_is_called_with() -> None:
 
 def test_a_constraint_materializes_into_a_callable_that_evaluates_it() -> None:
     """The function handed to the DAG admits exactly what the constraint says."""
-    processed = normalize_constraints(constraints={"borrowing": ref("savings") >= 0.0})
+    processed = normalize_constraints(
+        constraints=frozendict({"borrowing": ref("savings") >= 0.0})
+    )
 
     built = processed["borrowing"].as_function()
 
@@ -262,7 +284,9 @@ def test_a_constraint_materializes_into_a_callable_that_evaluates_it() -> None:
 
 def test_a_materialized_constraint_keeps_the_name_it_was_declared_under() -> None:
     """The DAG identifies a constraint by name, so the name has to travel."""
-    processed = normalize_constraints(constraints={"borrowing": ref("savings") >= 0.0})
+    processed = normalize_constraints(
+        constraints=frozendict({"borrowing": ref("savings") >= 0.0})
+    )
 
     built = processed["borrowing"].as_function()
 

@@ -1,7 +1,7 @@
 import dataclasses
 import functools
 from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import cast
 
 import jax
@@ -44,7 +44,7 @@ from _lcm.solution.backward_induction import (
     _uncompiled,
     solve,
 )
-from _lcm.solution.contract import PeriodKernel
+from _lcm.solution.contract import PeriodKernel, values_not_on_disk
 from _lcm.solution.grid_search import (
     _GridSearchArgumentBuilder,
     _GridSearchPeriodKernel,
@@ -67,9 +67,9 @@ from tests.single_member import SELF, SELF_PARETO_WEIGHTS, with_member_axis
 class MockSolutionPhase:
     """Mock SolutionPhase with only the attributes solve() reads."""
 
-    period_kernels: dict[int, PeriodKernel]
+    period_kernels: frozendict[int, PeriodKernel]
     _base_state_action_space: StateActionSpace
-    grids: MappingProxyType[StateOrActionName, Grid]
+    grids: frozendict[StateOrActionName, Grid]
     state_names: tuple[StateOrActionName, ...]
     """Solve-phase state names, mirroring the real `SolutionPhase` property.
 
@@ -77,8 +77,8 @@ class MockSolutionPhase:
     `StateActionSpace` this mock hands out — a mock that claims axes the space
     does not carry makes the V topology and the rank rule disagree.
     """
-    current_iid_plans: MappingProxyType[int, CurrentIIDPlan | None] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({})
+    current_iid_plans: frozendict[int, CurrentIIDPlan | None] = dataclasses.field(
+        default_factory=lambda: frozendict({})
     )
     sharded_state_names: frozenset[StateOrActionName] = frozenset()
     """These dense fixture state axes have no declared device sharding."""
@@ -87,15 +87,15 @@ class MockSolutionPhase:
     compute_intermediates: dict[
         int, Callable[..., Mapping[str, FloatND | Mapping[RegimeName, FloatND]]]
     ] = dataclasses.field(default_factory=dict)
-    artifact_authorities: MappingProxyType[ArtifactKey, ArtifactAuthority] = (
-        dataclasses.field(default_factory=lambda: MappingProxyType({}))
+    artifact_authorities: frozendict[ArtifactKey, ArtifactAuthority] = (
+        dataclasses.field(default_factory=lambda: frozendict({}))
     )
     continuation_template: None = None
     continuation_spec: None = None
     post_decision_bounds: tuple[PostDecisionBoundSpec, ...] = ()
     query_input_authorities: None = None
     period_state_axes: (
-        MappingProxyType[int, MappingProxyType[StateOrActionName, Float1D]] | None
+        frozendict[int, frozendict[StateOrActionName, Float1D]] | None
     ) = None
     reachability: PhaseReachability = dataclasses.field(
         default_factory=lambda: _single_regime_reachability(n_periods=2)
@@ -109,16 +109,14 @@ class MockSolutionPhase:
         return placed_devices_for_ids(submesh_device_ids=self.submesh_device_ids)
 
     @property
-    def period_signatures(self) -> MappingProxyType[int, tuple[str, int]]:
+    def period_signatures(self) -> frozendict[int, tuple[str, int]]:
         """One signature per period: the mock builds a kernel per period."""
-        return MappingProxyType(
-            {period: ("mock", period) for period in self.period_kernels}
-        )
+        return frozendict({period: ("mock", period) for period in self.period_kernels})
 
     @property
-    def solver_period_group_keys(self) -> MappingProxyType[int, Hashable]:
+    def solver_period_group_keys(self) -> frozendict[int, Hashable]:
         """No solver-side grouping; the per-period signature decides alone."""
-        return MappingProxyType({})
+        return frozendict({})
 
     def state_action_space(
         self,
@@ -133,49 +131,51 @@ class MockSolutionPhase:
 def _single_regime_reachability(*, n_periods: int) -> PhaseReachability:
     """The regime graph of a model whose only regime is `default`."""
     return PhaseReachability(
+        regime_names_by_id=("default",),
         n_steps=n_periods,
         active_regimes_by_period=tuple(
             frozenset({"default"}) for _period in range(n_periods)
         ),
-        candidate_targets_by_source=MappingProxyType({"default": ("default",)}),
+        candidate_targets_by_source=frozendict({"default": ("default",)}),
         targets_by_period=tuple(
-            MappingProxyType({"default": ("default",)})
-            for _period in range(n_periods - 1)
+            frozendict({"default": ("default",)}) for _period in range(n_periods - 1)
         ),
     )
 
 
 def _grid_search_period_kernels(
     *, max_Q_over_a: dict[int, MaxQOverAFunction], regime_name: RegimeName
-) -> dict[int, PeriodKernel]:
+) -> frozendict[int, PeriodKernel]:
     """Wrap hand-written dense cores in native GridSearch program graphs.
 
     The regime is its own period target at every period but the last.
     """
     last_period = max(max_Q_over_a)
-    return {
-        period: _GridSearchPeriodKernel(
-            _core_programs=MappingProxyType(
-                {
-                    "main": CoreProgram(
-                        name="main",
-                        function=_value_only(core),
-                        argument_builder=_GridSearchArgumentBuilder(
-                            regime_name=regime_name,
-                            target_regimes=()
-                            if period == last_period
-                            else (regime_name,),
-                        ),
-                        requirements=CoreExecutionRequirements(),
-                        output_roles=VALUE,
-                        disposition=CoreExecutionDisposition.DENSE,
-                        disposition_reason="test_dense_fixture",
-                    )
-                }
+    return frozendict(
+        {
+            period: _GridSearchPeriodKernel(
+                _core_programs=frozendict(
+                    {
+                        "main": CoreProgram(
+                            name="main",
+                            function=_value_only(core),
+                            argument_builder=_GridSearchArgumentBuilder(
+                                regime_name=regime_name,
+                                target_regimes=()
+                                if period == last_period
+                                else (regime_name,),
+                            ),
+                            requirements=CoreExecutionRequirements(),
+                            output_roles=VALUE,
+                            disposition=CoreExecutionDisposition.DENSE,
+                            disposition_reason="test_dense_fixture",
+                        )
+                    }
+                )
             )
-        )
-        for period, core in max_Q_over_a.items()
-    }
+            for period, core in max_Q_over_a.items()
+        }
+    )
 
 
 def _value_only(core: MaxQOverAFunction) -> Callable[..., FloatND]:
@@ -184,7 +184,7 @@ def _value_only(core: MaxQOverAFunction) -> Callable[..., FloatND]:
     @functools.wraps(core)
     def value(
         *,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **kwargs: QAndFArg,
     ) -> FloatND:
         output = core(next_regime_to_V_arr=next_regime_to_V_arr, **kwargs)
@@ -214,6 +214,7 @@ class MockRegime(Regime):
         active_periods: list[int],
     ) -> None:
         object.__setattr__(self, "solution", solution)
+        object.__setattr__(self, "regime_id", 0)
         object.__setattr__(self, "active_periods", active_periods)
         object.__setattr__(self, "members", ("self",))
         object.__setattr__(
@@ -231,15 +232,15 @@ def test_memory_budget_requires_jit_before_backward_induction() -> None:
     with pytest.raises(ExecutionPlanningError, match="requires JIT compilation"):
         solve(
             program_fingerprint="test_backward_induction",
-            flat_params=MappingProxyType({}),
+            flat_params=frozendict({}),
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-            regimes=MappingProxyType({}),
+            regimes=frozendict({}),
             logger=get_logger(log_level="off"),
             enable_jit=False,
             execution=ResolvedExecution(
                 device_ids=(0,),
                 sharded_states=frozenset(),
-                axis_widths=MappingProxyType({}),
+                axis_widths=frozendict({}),
                 device_memory_bytes=1,
             ),
         )
@@ -263,8 +264,8 @@ def test_drain_V_arr_shards_flattens_immutable_return_mappings(
 
     _drain_V_arr_shards(
         solution={
-            0: MappingProxyType({"working": V_0}),
-            1: MappingProxyType({"retired": V_1}),
+            0: frozendict({"working": V_0}),
+            1: frozendict({"retired": V_1}),
         },
     )
 
@@ -282,20 +283,21 @@ def test_backward_induction() -> None:
     here, so this doubles as a reference for what the regime-building pipeline
     has to hand `solve`.
     """
-    flat_params = MappingProxyType({"discount_factor": jnp.asarray(0.9)})
+    flat_params = frozendict({"discount_factor": jnp.asarray(0.9)})
 
     state_action_space = StateActionSpace(
-        discrete_actions=MappingProxyType(
+        continuous_action_names=("consumption",),
+        discrete_actions=frozendict(
             {
                 "labor_supply": jnp.array([0, 1]),
             }
         ),
-        continuous_actions=MappingProxyType(
+        continuous_actions=frozendict(
             {
                 "consumption": jnp.array([0, 1, 2, 3]),
             }
         ),
-        states=MappingProxyType(
+        states=frozendict(
             {
                 # pick [0, 1, 2] such that no coordinate mapping is needed
                 # lazy is like a type, it influences utility but is not affected
@@ -313,7 +315,7 @@ def test_backward_induction() -> None:
         lazy: FloatND,
         wealth: FloatND,
         labor_supply: FloatND,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         period: IntND,  # noqa: ARG001
         age: FloatND,  # noqa: ARG001
         discount_factor: float = 0.9,
@@ -340,7 +342,7 @@ def test_backward_induction() -> None:
         lazy: FloatND,
         wealth: FloatND,
         labor_supply: FloatND,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],  # noqa: ARG001
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],  # noqa: ARG001
         period: IntND,  # noqa: ARG001
         age: FloatND,  # noqa: ARG001
     ) -> tuple[FloatND, BoolND]:
@@ -378,7 +380,7 @@ def test_backward_induction() -> None:
                 regime_name="default",
             ),
             _base_state_action_space=state_action_space,
-            grids=MappingProxyType({}),
+            grids=frozendict({}),
             state_names=("lazy", "wealth"),
         ),
         active_periods=[0, 1],
@@ -386,15 +388,15 @@ def test_backward_induction() -> None:
 
     solution = solve(
         program_fingerprint="test_backward_induction",
-        flat_params=MappingProxyType({"default": flat_params}),
+        flat_params=frozendict({"default": flat_params}),
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        regimes=MappingProxyType({"default": regime}),
+        regimes=frozendict({"default": regime}),
         logger=get_logger(log_level="debug"),
         enable_jit=False,
     )
 
     # The value functions are an immutable period -> regime -> array mapping.
-    assert isinstance(solution.value_functions, MappingProxyType)
+    assert isinstance(solution.value_functions, frozendict)
     assert 0 in solution.value_functions
     assert 1 in solution.value_functions
     assert "default" in solution.value_functions[0]
@@ -403,13 +405,14 @@ def test_backward_induction() -> None:
 
 def test_backward_induction_single_period_Qc_arr() -> None:
     state_action_space = StateActionSpace(
-        discrete_actions=MappingProxyType({}),
-        continuous_actions=MappingProxyType(
+        continuous_action_names=("d",),
+        discrete_actions=frozendict({}),
+        continuous_actions=frozendict(
             {
                 "d": jnp.arange(12.0),
             }
         ),
-        states=MappingProxyType(
+        states=frozendict(
             {
                 "a": jnp.array([0, 1.0]),
                 "b": jnp.array([2, 3.0]),
@@ -425,7 +428,7 @@ def test_backward_induction_single_period_Qc_arr() -> None:
         c: FloatND,
         b: FloatND,
         d: FloatND,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],  # noqa: ARG001
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],  # noqa: ARG001
         period: IntND,  # noqa: ARG001
         age: FloatND,  # noqa: ARG001
     ) -> tuple[FloatND, BoolND]:
@@ -458,7 +461,7 @@ def test_backward_induction_single_period_Qc_arr() -> None:
                 regime_name="default",
             ),
             _base_state_action_space=state_action_space,
-            grids=MappingProxyType({}),
+            grids=frozendict({}),
             state_names=("a", "b", "c"),
         ),
         active_periods=[0, 1],
@@ -466,14 +469,15 @@ def test_backward_induction_single_period_Qc_arr() -> None:
 
     got = solve(
         program_fingerprint="test_backward_induction",
-        flat_params=MappingProxyType({"default": MappingProxyType({})}),
+        flat_params=frozendict({"default": frozendict({})}),
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
-        regimes=MappingProxyType({"default": regime}),
+        regimes=frozendict({"default": regime}),
         logger=get_logger(log_level="debug"),
         enable_jit=False,
     )
 
     # `value_functions` is keyed by period, then by regime name.
+    assert values_not_on_disk(got.value_functions)
     aaae(got.value_functions[0]["default"], expected[..., np.newaxis])
 
 
@@ -505,19 +509,19 @@ def _program(*, transfer: ResolvedValueTransfer) -> ResolvedCoreProgram:
     return ResolvedCoreProgram(
         name="main",
         function=lambda: None,
-        arguments=MappingProxyType({}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(),
         output_roles=None,
         disposition=CoreExecutionDisposition.PLANNED,
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=("k",),
         input_transfer_plan=(transfer,),
     )
 
 
-def _marks(*, marked: Mapping[_CoreCandidate, ResolvedCoreProgram]) -> list[bool]:
+def _marks(*, marked: dict[_CoreCandidate, ResolvedCoreProgram]) -> list[bool]:
     """The reuse mark of every transfer in a marked program set, in plan order."""
     return [
         transfer.reused_by_several_consumers
@@ -527,7 +531,7 @@ def _marks(*, marked: Mapping[_CoreCandidate, ResolvedCoreProgram]) -> list[bool
 
 
 def _mark_reused_transfers(
-    *, resolved_programs: Mapping[_CoreCandidate, ResolvedCoreProgram]
+    *, resolved_programs: dict[_CoreCandidate, ResolvedCoreProgram]
 ) -> dict[_CoreCandidate, ResolvedCoreProgram]:
     """Mark every transfer whose result more than one source core of a period reads.
 
@@ -546,8 +550,8 @@ def test_two_width_candidates_of_one_core_are_one_consumer() -> None:
 
     marked = _mark_reused_transfers(
         resolved_programs={
-            (triple, (("consumption", 1),)): program,
-            (triple, (("consumption", 2),)): program,
+            (triple, frozendict({"consumption": 1})): program,
+            (triple, frozendict({"consumption": 2})): program,
         }
     )
 
@@ -557,7 +561,7 @@ def test_two_width_candidates_of_one_core_are_one_consumer() -> None:
 def test_two_source_cores_of_one_period_share_one_transfer() -> None:
     """Two source cores of one period reading one value share the result."""
     program = _program(transfer=_aligned_transfer())
-    widths = (("consumption", 1),)
+    widths = frozendict({"consumption": 1})
 
     marked = _mark_reused_transfers(
         resolved_programs={
@@ -579,7 +583,7 @@ def _planned_core(*, name: str) -> PlannedCore:
             state_order=("wealth",),
             output_roles=VALUE,
         ),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         name=name,
     )
 
@@ -598,15 +602,21 @@ def _grouped_cores() -> Mapping[tuple[str, int], Mapping[str, PlannedCore]]:
     )
 
 
-_WIDE = (("working", 0, "main"), (("consumption", 2),))
-_NARROW = (("working", 0, "main"), (("consumption", 1),))
+_WIDE = (("working", 0, "main"), frozendict({"consumption": 2}))
+_NARROW = (("working", 0, "main"), frozendict({"consumption": 1}))
 
 
-def _uncompiled_candidates() -> Mapping[Hashable, Hashable]:
-    return _uncompiled(keys={_WIDE: "shared", _NARROW: "narrow"}, compiled={})
+def test_uncompiled_uses_the_planned_representative_for_shared_keys() -> None:
+    """The first planned core supplies a shared executable even after rekeying."""
+    keys: dict[_CoreCandidate, Hashable] = {_WIDE: "shared", _NARROW: "shared"}
+    wave = _uncompiled(keys=keys, order=(_NARROW, _WIDE), compiled={})
+    assert wave == (("shared", _NARROW),)
+
+    leaves, treedef = jax.tree_util.tree_flatten(wave)
+    assert jax.tree_util.tree_unflatten(treedef, leaves) == wave
 
 
-def _triples_per_lowering() -> Mapping[Hashable, int]:
+def _triples_per_lowering() -> frozendict[Hashable, int]:
     return _count_triples_per_lowering_key(
         lowering_keys={_WIDE: "shared", _NARROW: "shared"}
     )
@@ -614,8 +624,8 @@ def _triples_per_lowering() -> Mapping[Hashable, int]:
 
 _PLANNING_MAPS = pytest.mark.parametrize(
     "build",
-    [_grouped_cores, _uncompiled_candidates, _triples_per_lowering],
-    ids=["cores_by_cell", "uncompiled", "triples_per_lowering"],
+    [_grouped_cores, _triples_per_lowering],
+    ids=["cores_by_cell", "triples_per_lowering"],
 )
 
 
@@ -629,4 +639,4 @@ def test_planning_maps_round_trip_through_jax_tree_utilities[T](
 
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
-    assert (type(rebuilt), dict(rebuilt)) == (MappingProxyType, dict(built))
+    assert (type(rebuilt), dict(rebuilt)) == (frozendict, dict(built))

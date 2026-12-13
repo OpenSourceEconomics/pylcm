@@ -18,7 +18,6 @@ not during function compilation.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Unpack
 
 import jax.numpy as jnp
@@ -30,7 +29,7 @@ from _lcm.regime_building.canonicalize import (
 )
 from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.phases import PhasedRegimeSpec, normalize_all_regime_phases
-from _lcm.regime_law import RegimeLawDeclaration, RegimeLaws
+from _lcm.regime_law import RegimeLaws
 from lcm import (
     DiscreteGrid,
     LinearAggregator,
@@ -43,13 +42,14 @@ from lcm import (
 )
 from lcm.regime import Regime as UserRegime
 from lcm.regime import RegimeReplacement
+from lcm.transition import TransitionLaw
 from lcm.typing import FloatND, RegimeName, ScalarInt
 from tests.conftest import bind_laws
 from tests.regime_building._canonicalize import canonicalize_regimes
 
 
 class _RegimeOverrides(RegimeReplacement, total=False):
-    law: RegimeLawDeclaration
+    law: TransitionLaw | None
 
 
 @categorical(ordered=True)
@@ -87,11 +87,11 @@ def _base_regime_kwargs() -> RegimeReplacement:
 
 
 # A regime together with the law `Model(edges=...)` would bind for it.
-type _Declared = tuple[UserRegime, RegimeLawDeclaration]
+type _Declared = tuple[UserRegime, TransitionLaw | None]
 
 
 def _regime(
-    *, law: RegimeLawDeclaration = _next_regime, **overrides: Unpack[RegimeReplacement]
+    *, law: TransitionLaw | None = _next_regime, **overrides: Unpack[RegimeReplacement]
 ) -> _Declared:
     spec: RegimeReplacement = _base_regime_kwargs()
     spec.update(overrides)
@@ -113,12 +113,12 @@ def _split(
 
 def _canonicalize(
     declared: dict[str, _Declared],
-) -> MappingProxyType[RegimeName, PhasedRegimeSpec]:
+) -> frozendict[RegimeName, PhasedRegimeSpec]:
     regimes, laws = _split(declared)
     return canonicalize_regimes(
         user_regimes=finalize_regimes(
-            user_regimes=regimes,
-            derived_categoricals={},
+            user_regimes=frozendict(regimes),
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
             laws=laws,
@@ -129,7 +129,7 @@ def _canonicalize(
 
 def _two_regime_model_specs(
     work_overrides: _RegimeOverrides,
-) -> MappingProxyType[RegimeName, PhasedRegimeSpec]:
+) -> frozendict[RegimeName, PhasedRegimeSpec]:
     retire = _regime(state_transitions={"wealth": _next_wealth})
     dead = _dead()
     return _canonicalize(
@@ -299,17 +299,20 @@ def test_temporal_graph_limits_canonical_transition_bundles() -> None:
         }
     )
     finalized = finalize_regimes(
-        user_regimes=regimes,
-        derived_categoricals={},
+        user_regimes=frozendict(regimes),
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
         laws=laws,
     )
     raw_specs = normalize_all_regime_phases(user_regimes=finalized, laws=laws)
     graph = build_phase_reachability(
+        regime_names_by_id=("work", "retire", "dead"),
         n_steps=2,
-        active_periods_by_regime={"work": {0}, "retire": {1}, "dead": {1}},
-        support_by_period={"work": {0: ("retire", "dead")}},
+        active_periods_by_regime=frozendict(
+            {"work": (0,), "retire": (1,), "dead": (1,)}
+        ),
+        support_by_period=frozendict({"work": frozendict({0: ("retire", "dead")})}),
         terminal_regimes={"dead"},
     )
 

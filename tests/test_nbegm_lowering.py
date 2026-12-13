@@ -6,7 +6,7 @@ producer-swap map per (predicate, side) case — the specialized smooth DAG NBEG
 runs EGM on.
 """
 
-from types import MappingProxyType, MethodType
+from types import MethodType
 from typing import cast
 
 import pytest
@@ -53,14 +53,16 @@ def _covered_pool() -> dict[FunctionName, UserFunction]:
 
 def test_collect_records_the_piece_set_and_its_boundary() -> None:
     """A fully-covered split yields one `PieceSet` and registers its boundary."""
-    registry = collect_nbegm_metadata(functions=_covered_pool())
-    assert registry.piece_sets == (
-        PieceSet(
-            output="oop",
-            predicate_name="medicaid_eligible",
-            when_func="oop_medicaid",
-            otherwise_func="oop_private",
-        ),
+    registry = collect_nbegm_metadata(functions=frozendict(_covered_pool()))
+    assert registry.piece_sets == frozenset(
+        {
+            PieceSet(
+                output="oop",
+                predicate_name="medicaid_eligible",
+                when_func="oop_medicaid",
+                otherwise_func="oop_private",
+            ),
+        }
     )
     assert set(registry.boundaries) == {"medicaid_eligible"}
 
@@ -73,7 +75,7 @@ def test_collect_rejects_a_split_missing_its_otherwise_side() -> None:
         "utility": utility,
     }
     with pytest.raises(NBEGMCaseError, match="otherwise"):
-        collect_nbegm_metadata(functions=pool)
+        collect_nbegm_metadata(functions=frozendict(pool))
 
 
 def test_collect_rejects_a_piece_referencing_an_undeclared_boundary() -> None:
@@ -91,7 +93,7 @@ def test_collect_rejects_a_piece_referencing_an_undeclared_boundary() -> None:
 
     pool = {"oop_a": oop_a, "oop_b": oop_b}
     with pytest.raises(NBEGMCaseError, match="not present"):
-        collect_nbegm_metadata(functions=pool)
+        collect_nbegm_metadata(functions=frozendict(pool))
 
 
 def test_a_literal_case_threshold_is_bound_once_when_the_recipe_is_built() -> None:
@@ -110,10 +112,11 @@ def test_a_literal_case_threshold_is_bound_once_when_the_recipe_is_built() -> No
     def oop_high(medical_expense: FloatND) -> FloatND:
         return 0.9 * medical_expense
 
-    pool = MappingProxyType(
+    pool = frozendict(
         {"eligible": literal_boundary, "oop_low": oop_low, "oop_high": oop_high}
     )
     recipe = build_nbegm_interval_recipe(
+        budget_target="resources",
         declarations=pool,
         functions=cast("EconFunctionsMapping", pool),
         liquid_name="assets",

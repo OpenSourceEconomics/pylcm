@@ -1,6 +1,6 @@
 """Normalize the public clock without assigning biological meaning to a period."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Literal
@@ -47,8 +47,8 @@ class ModelTime:
         *,
         ages: AgeGrid | None,
         n_periods: int | None,
-        stages: Mapping[StageName, Sequence[RegimeName]] | None = None,
-        regime_names: Sequence[RegimeName] = (),
+        stages: Stages | None = None,
+        regime_names: frozenset[RegimeName] = frozenset(),
     ) -> ModelTime:
         """Require exactly one public horizon declaration and valid stages."""
         if (ages is None) == (n_periods is None):
@@ -85,13 +85,15 @@ class ModelTime:
         return ModelTime(n_steps=self.n_steps // self.n_stages, ages=self.ages)
 
     @cached_property
-    def stage_of(self) -> Mapping[RegimeName, int]:
+    def stage_of(self) -> frozendict[RegimeName, int]:
         """The position of each regime's stage within its period."""
-        return {
-            name: position
-            for position, (_, names) in enumerate(self.stages)
-            for name in names
-        }
+        return frozendict(
+            {
+                name: position
+                for position, (_, names) in enumerate(self.stages)
+                for name in names
+            }
+        )
 
     @cached_property
     def values(self) -> Int1D | Float1D:
@@ -115,16 +117,14 @@ class ModelTime:
 
 def _validated_stages(
     *,
-    stages: Mapping[StageName, Sequence[RegimeName]],
-    regime_names: Sequence[RegimeName],
+    stages: Stages,
+    regime_names: frozenset[RegimeName],
 ) -> Stages:
     """Return the stages in order; every regime is in exactly one of them."""
-    if not isinstance(stages, Mapping) or not stages:
-        raise ModelInitializationError(
-            "`stages` must be a nonempty mapping from stage names to regime names."
-        )
+    if not stages:
+        raise ModelInitializationError("`stages` must contain at least one stage.")
     declared: list[tuple[StageName, tuple[RegimeName, ...]]] = []
-    for name, names in stages.items():
+    for name, names in stages:
         if (
             not isinstance(name, str)
             or isinstance(names, str)
@@ -136,11 +136,13 @@ def _validated_stages(
                 f"Stage {name!r} must be named by a string and list at least one "
                 f"regime name, got {names!r}."
             )
+        if any(previous == name for previous, _ in declared):
+            raise ModelInitializationError(f"Duplicate stage name {name!r}.")
         declared.append((name, tuple(names)))
     listed = [regime for _, names in declared for regime in names]
-    unknown = sorted(set(listed) - set(regime_names))
+    unknown = sorted(set(listed) - regime_names)
     repeated = sorted({regime for regime in listed if listed.count(regime) > 1})
-    missing = sorted(set(regime_names) - set(listed))
+    missing = sorted(regime_names - set(listed))
     if unknown or repeated or missing:
         raise ModelInitializationError(
             "Every regime must be in exactly one stage. "

@@ -723,7 +723,7 @@ def test_default_budget_kwargs_are_the_device_default_as_an_explicit_budget(
     from _lcm.execution import execution_plan
     from lcm.execution import ExecutionConfig
 
-    limits = {0: 48_000_000_000, 1: 40_000_000_000}
+    limits = frozendict({0: 48_000_000_000, 1: 40_000_000_000})
     monkeypatch.setattr(execution_plan, "visible_device_pool_limits", lambda: limits)
     monkeypatch.setenv("XLA_PYTHON_CLIENT_PREALLOCATE", "true")
     default = execution_plan.resolve_execution_config(
@@ -752,7 +752,9 @@ def test_default_budget_kwargs_keep_the_default_without_a_pool_limit(
     """A backend reporting no pool, as CPU, keeps the unbudgeted device default."""
     from _lcm.execution import execution_plan
 
-    monkeypatch.setattr(execution_plan, "visible_device_pool_limits", lambda: {0: None})
+    monkeypatch.setattr(
+        execution_plan, "visible_device_pool_limits", lambda: frozendict({0: None})
+    )
 
     assert _gpu_mem.default_budget_execution_kwargs() == {}
 

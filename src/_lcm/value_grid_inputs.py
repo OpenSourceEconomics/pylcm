@@ -11,8 +11,6 @@ caller names its nodes by their values. The rules are strict:
 - anything else, strings and booleans included, raises naming the value.
 """
 
-from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import numpy as np
@@ -22,6 +20,7 @@ from jax.typing import ArrayLike
 
 from _lcm.grids.discrete import MISSING_CAT_CODE
 from _lcm.typing import DiscreteGridValue, RegimeName, RegimeNamesToIds
+from _lcm.utils.containers import by_position, unique_in_order
 from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
 from lcm.regime import Regime as UserRegime
@@ -120,16 +119,16 @@ def encode_grid_codes(
 
 
 def value_grids_by_regime(
-    user_regimes: Mapping[RegimeName, UserRegime],
-) -> MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, DiscreteGrid]]:
+    user_regimes: frozendict[RegimeName, UserRegime],
+) -> frozendict[RegimeName, frozendict[StateOrActionName, DiscreteGrid]]:
     """Return each regime's states and actions declared with `values`.
 
     A carried state (`Phased(solve=..., simulate=grid)`) counts by its simulate
     grid, the one its initial conditions and outputs use.
     """
-    return MappingProxyType(
+    return frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {
                     name: grid
                     for name, entry in {**regime.states, **regime.actions}.items()
@@ -145,7 +144,7 @@ def value_grids_by_regime(
 def encode_initial_values(
     *,
     initial_conditions: UserInitialConditionsInput,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     use_categorical_codes: bool,
     error_type: type[Exception] = ValueError,
@@ -191,14 +190,15 @@ def encode_initial_values(
             )
             continue
         # A name declared with values carries the same grid in every regime.
-        grid = next(iter(holders.values()))
+        owners = by_position(items=holders, position=regime_names_to_ids.__getitem__)
+        grid = holders[owners[0]]
         if regime_ids is None:
             encoded[name] = encode_grid_values(
                 grid=grid, values=values, name=label, error_type=error_type
             )
             continue
         read = np.isin(
-            regime_ids, [int(regime_names_to_ids[holder]) for holder in holders]
+            regime_ids, [int(regime_names_to_ids[holder]) for holder in owners]
         )
         codes = np.full(read.shape, MISSING_CAT_CODE, dtype=np.int32)
         codes[read] = encode_grid_values(
@@ -208,7 +208,7 @@ def encode_initial_values(
             error_type=error_type,
         )
         encoded[name] = codes
-    return MappingProxyType(encoded)
+    return frozendict(encoded)
 
 
 def _codes_of_categorical(
@@ -253,4 +253,5 @@ def _is_categorical(values: UserGridValues) -> bool:
 
 def _sample(array: np.ndarray) -> list[float | int | str | bool]:
     """Return up to eight distinct offending values, in order of appearance."""
-    return list(dict.fromkeys(np.asarray(array).ravel().tolist()))[:8]
+    items: list[float | int | str | bool] = np.asarray(array).ravel().tolist()
+    return list(unique_in_order(items)[:8])

@@ -22,8 +22,6 @@ kernel through the shared `get_V_interpolator` entry point in both modes
 rather than duplicating the full multi-regime plumbing of each reader.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -64,8 +62,8 @@ def test_ordinary_interpolator_mode_finite_node_next_to_minus_inf_is_finite() ->
     grid = LinSpacedGrid(start=0.0, stop=4.0, n_points=5)  # nodes 0,1,2,3,4
     info = VInterpolationInfo(
         state_names=("x",),
-        discrete_states=MappingProxyType({}),
-        continuous_states=MappingProxyType({"x": grid}),
+        discrete_states=frozendict({}),
+        continuous_states=frozendict({"x": grid}),
     )
     interpolator = get_V_interpolator(
         v_interpolation_info=info,
@@ -101,8 +99,8 @@ def test_process_aware_interpolator_mode_finite_node_next_to_minus_inf_is_finite
     )
     info = VInterpolationInfo(
         state_names=("shock",),
-        discrete_states=MappingProxyType({"shock": process}),
-        continuous_states=MappingProxyType({}),
+        discrete_states=frozendict({"shock": process}),
+        continuous_states=frozendict({}),
     )
     interpolator = get_V_interpolator(
         v_interpolation_info=info,

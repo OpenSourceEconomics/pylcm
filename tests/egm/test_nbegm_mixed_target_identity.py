@@ -1,7 +1,5 @@
 """Equal-shaped living and terminal targets retain their canonical producer roles."""
 
-from types import MappingProxyType
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -104,7 +102,7 @@ def test_equal_shaped_living_and_terminal_targets_keep_distinct_marginals() -> N
     continuation = bind_continuation(
         plan=plan,
         combo_pool=pool,
-        next_regime_to_continuation=MappingProxyType(carries),
+        next_regime_to_continuation=frozendict(carries),
         dtype=carries["living"].value.dtype,
     )
     assert isinstance(continuation, _BoundContinuation)
@@ -206,7 +204,7 @@ def _model_and_params() -> tuple[Model, UserParams]:
     )
     parent = ConsumptionSavingsRegime(
         liquid=margin,
-        states={"liquid": IrregSpacedGrid(points=np.array([2.0, 3.0])), "z": passive},
+        states={"z": passive, "liquid": IrregSpacedGrid(points=np.array([2.0, 3.0]))},
         actions={
             "consumption": IrregSpacedGrid(
                 points=np.array([0.125, 0.25, 0.5, 1.0, 2.0])
@@ -219,8 +217,8 @@ def _model_and_params() -> tuple[Model, UserParams]:
         },
         constraints={"borrowing": post_decision_lower_bound(margin=margin, lower=1.0)},
         state_transitions={
-            "liquid": {"living": _next_liquid, "done": _next_liquid},
             "z": {"living": fixed_transition("z"), "done": fixed_transition("z")},
+            "liquid": {"living": _next_liquid, "done": _next_liquid},
         },
         solver=NBEGM(savings_grid=IrregSpacedGrid(points=np.array([1.0, 1.5, 2.0]))),
     )
@@ -231,7 +229,7 @@ def _model_and_params() -> tuple[Model, UserParams]:
     living = Regime(
         states=child_states,
         functions={"utility": _zero_utility},
-        state_transitions={"liquid": _identity_liquid, "z": fixed_transition("z")},
+        state_transitions={"z": fixed_transition("z"), "liquid": _identity_liquid},
         solver=GridSearch(),
     )
     done = Regime(

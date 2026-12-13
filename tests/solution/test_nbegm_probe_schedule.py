@@ -124,7 +124,7 @@ def _single_power_model(*, probe_schedule: ProbeSchedule) -> Model:
         functions={"utility": _bequest},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={"alive": {"dead": 40}},
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
         regime_id_class=_RegimeId,
@@ -178,7 +178,7 @@ def _counting_model(
         regime_name: RegimeName,
         probe_arguments: nbegm_module._ProbeArguments,
         probe_failure: Literal["reject", "assume_declared"] = "reject",
-        derivative_programs: Mapping[
+        derivative_programs: frozendict[
             nbegm_module._ContinuationLaw, nbegm_module._LawProbeProgram
         ]
         | None = None,

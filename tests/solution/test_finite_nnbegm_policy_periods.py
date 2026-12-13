@@ -83,8 +83,8 @@ def _model(*, specialized: bool, subset: bool) -> Model:
     alive = NestedConsumptionSavingsRegime(
         states={"liquid": original._LIQUID, "illiquid": original._STOCK},
         actions={
-            "consumption": original._CONSUMPTION,
             "investment": original._INVESTMENT,
+            "consumption": original._CONSUMPTION,
         },
         state_transitions={
             "liquid": original.next_liquid,

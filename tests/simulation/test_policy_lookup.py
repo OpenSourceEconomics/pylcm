@@ -203,11 +203,11 @@ def solved_stateless() -> Solved:
     """`choose` has one action and no states; it is followed by the terminal `dead`."""
     model = Model(
         regimes={
+            "dead": dead,
             "choose": Regime(
                 actions={"labor_supply": DiscreteGrid(category_class=LaborSupply)},
                 functions={"utility": utility_of_labor_supply},
             ),
-            "dead": dead,
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=StatelessRegimeId,
@@ -408,11 +408,12 @@ def test_value_array_indexed_in_state_names_order_matches_lookup(
 ) -> None:
     """V at grid node k of each state, in `state_names` order, is the lookup's V."""
     model, params, solution = solved
+    names = model.state_names(regime_name="working_life")
     nodes = {
         name: model.state_grid(
             params=params, regime_name="working_life", state_name=name
         )
-        for name in model.state_names(regime_name="working_life")
+        for name in names
     }
     index = (3,)
     V = solution.values[0]["working_life"]
@@ -420,7 +421,7 @@ def test_value_array_indexed_in_state_names_order_matches_lookup(
         solved,
         period=0,
         states={
-            name: nodes[name][i : i + 1] for name, i in zip(nodes, index, strict=True)
+            name: nodes[name][i : i + 1] for name, i in zip(names, index, strict=True)
         },
     )
     np.testing.assert_allclose(got.value, V[index][None], rtol=1e-6)
@@ -447,7 +448,8 @@ def test_value_array_shape_follows_state_names_order(solved_two_states: Solved) 
     """Two states on grids of different sizes: V's shape is their sizes in order."""
     model, params, solution = solved_two_states
     nodes = _nodes_in_state_names_order(model=model, params=params)
-    shape = tuple(len(grid) for grid in nodes.values())
+    names = model.state_names(regime_name="alive")
+    shape = tuple(len(nodes[name]) for name in names)
     assert solution.values[0]["alive"].shape == (*shape, 1)
     assert shape != shape[::-1]
 
@@ -457,6 +459,7 @@ def test_value_array_indexed_in_state_names_order_matches_lookup_two_states(
 ) -> None:
     model, params, solution = solved_two_states
     nodes = _nodes_in_state_names_order(model=model, params=params)
+    names = model.state_names(regime_name="alive")
     index = (2, 1)
     got = model.lookup_policy(
         params=params,
@@ -464,7 +467,7 @@ def test_value_array_indexed_in_state_names_order_matches_lookup_two_states(
         period=0,
         regime_name="alive",
         states={
-            name: nodes[name][i : i + 1] for name, i in zip(nodes, index, strict=True)
+            name: nodes[name][i : i + 1] for name, i in zip(names, index, strict=True)
         },
     )
     V = solution.values[0]["alive"]

@@ -136,11 +136,12 @@ def _model(
                                 values=tuple(pair[index] for pair in values)
                             )
                             for index, member in enumerate(("f", "m"))
-                        }
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
-                    rule=PCOnWeight(state="mu", tie=tie),
+                    rule=PCOnWeight(state="mu", tie=tie, increasing_favours="f"),
                     destinations={
                         member: Destination(regime=f"single_{member}", projection={})
                         for member in ("f", "m")
@@ -154,7 +155,8 @@ def _model(
                     "done": Regime(
                         functions={
                             "utility": CollectiveUtility(
-                                utilities={"f": _outside, "m": _outside}
+                                utilities={"m": _outside, "f": _outside},
+                                tie_order=("f", "m"),
                             )
                         }
                     )
@@ -246,7 +248,7 @@ def test_renegotiation_refuses_a_name_that_is_not_a_state(*, state: StateName) -
     couple = base.user_regimes["couple"]
     declaration = couple.composition_action
     assert isinstance(declaration, CompositionAction)
-    changed = replace(declaration, rule=PCOnWeight(state=state))
+    changed = replace(declaration, rule=PCOnWeight(state=state, increasing_favours="f"))
     with pytest.raises(RegimeInitializationError, match="declared discrete grid state"):
         Model(
             regimes={
@@ -365,17 +367,7 @@ def _assert_same_raw_results(
 ) -> None:
     import jax  # noqa: PLC0415
 
-    # Compare every field and leaf with the same mapping-container representation.
-    actual_tree, expected_tree = (
-        {
-            name: {
-                period: replace(data, shocks=dict(data.shocks))
-                for period, data in periods.items()
-            }
-            for name, periods in result.raw_results.items()
-        }
-        for result in (actual, expected)
-    )
+    actual_tree, expected_tree = actual.raw_results, expected.raw_results
     assert jax.tree.structure(actual_tree) == jax.tree.structure(expected_tree)
     for got, want in zip(
         jax.tree.leaves(actual_tree),
@@ -495,7 +487,8 @@ def test_renegotiation_adjusts_after_the_state_weighted_raw_choice() -> None:
                 actions={"choice": DiscreteGrid(values=jnp.asarray([0, 1]))},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _female_tradeoff, "m": _male_tradeoff},
+                        utilities={"m": _male_tradeoff, "f": _female_tradeoff},
+                        tie_order=("f", "m"),
                         objective=lcm.ParetoObjective(
                             weights={"f": 1.0, "m": _state_weight}
                         ),
@@ -580,22 +573,23 @@ def _gated_outside_model(
     return Model(
         regimes={
             "couple": Regime(
-                states={"assets": assets, "mu": DiscreteGrid(_Weight)},
+                states={"mu": DiscreteGrid(_Weight), "assets": assets},
                 actions={"choice": DiscreteGrid(_Weight)},
                 state_transitions={
-                    "assets": fixed_transition("assets"),
                     "mu": fixed_transition("mu"),
+                    "assets": fixed_transition("assets"),
                 },
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": _Payoff(values=(0, 2, 3, 4)),
                             "m": _Payoff(values=(5, 4, 3, 2)),
-                        }
+                            "f": _Payoff(values=(0, 2, 3, 4)),
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
-                    rule=PCOnWeight(state="mu"),
+                    rule=PCOnWeight(state="mu", increasing_favours="f"),
                     destinations={
                         member: Destination(
                             regime="outside",
@@ -611,7 +605,7 @@ def _gated_outside_model(
                 state_transitions={"assets": fixed_transition("assets")},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _outside, "m": _outside}
+                        utilities={"m": _outside, "f": _outside}, tie_order=("f", "m")
                     )
                 },
             ),
@@ -630,7 +624,8 @@ def _gated_outside_model(
                                 "f": _unreachable_landing,
                                 "m": _unreachable_landing,
                             }
-                        )
+                        ),
+                        tie_order=("aux", "m", "f") if pointwise else ("f", "m"),
                     ),
                     "landing_assets": fixed_transition("assets"),
                 },
@@ -647,7 +642,7 @@ def _gated_outside_model(
             "done": Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _outside, "m": _outside}
+                        utilities={"m": _outside, "f": _outside}, tie_order=("f", "m")
                     )
                 }
             ),
@@ -999,12 +994,16 @@ def build_model(
         else ParetoObjective(weights=dict(zip(roles, weights, strict=True)))
     )
     collective = (
-        CollectiveUtility(utilities=utilities)
+        CollectiveUtility(utilities=utilities, tie_order=roles)
         if objective is None
-        else (CollectiveUtility(utilities=utilities, objective=objective))
+        else (
+            CollectiveUtility(utilities=utilities, objective=objective, tie_order=roles)
+        )
     )
     return Model(
         regimes={
+            "single_m": Regime(functions={"utility": outside}),
+            "single_f": Regime(functions={"utility": outside}),
             "couple": Regime(
                 states={
                     "mu": DiscreteGrid({1: OneNode, 2: TwoNodes, 4: FourNodes}[case.n])
@@ -1013,7 +1012,9 @@ def build_model(
                 functions={"utility": collective},
                 constraints={"feasible_choice": Feasibility(values=tuple(masks))},
                 composition_action=CompositionAction(
-                    rule=PCOnWeight(state="mu", tie=case.tie),
+                    rule=PCOnWeight(
+                        state="mu", tie=case.tie, increasing_favours=roles[0]
+                    ),
                     available=Availability(value=case.active),
                     destinations={
                         member: Destination(regime=f"single_{member}", projection={})
@@ -1021,8 +1022,6 @@ def build_model(
                     },
                 ),
             ),
-            "single_f": Regime(functions={"utility": outside}),
-            "single_m": Regime(functions={"utility": outside}),
         },
         n_periods=1,
         edges={},
@@ -1183,7 +1182,8 @@ def check_agent_sharded_objective_integrity() -> None:
                                 ),
                             )
                             for member in ("f", "m")
-                        }
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
             ),

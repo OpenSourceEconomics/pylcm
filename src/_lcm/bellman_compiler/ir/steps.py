@@ -5,7 +5,6 @@ where a plan's loops go. The planner builds steps (`backend/planner.py`), each s
 kind's rules evaluate and cost them (`primitives/`).
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -49,7 +48,7 @@ class Combination:
     discount: tuple[StepId, ...]
     """The discount factors' tables."""
 
-    mixed: Mapping[StepId, tuple[tuple[StepId, ...], ...]]
+    mixed: frozendict[StepId, tuple[tuple[StepId, ...], ...]]
     """Mixed expectations: the regime weights of every target mixed into them."""
 
 
@@ -68,7 +67,7 @@ class Koopmans:
 
     utility: tuple[StepId, ...]
     continuation: StepId
-    args: Mapping[ParameterName, StepId | None]
+    args: frozendict[ParameterName, StepId | None]
 
 
 @dataclass(frozen=True, kw_only=True)

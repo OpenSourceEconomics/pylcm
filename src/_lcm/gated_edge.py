@@ -9,7 +9,6 @@ derived.
 """
 
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal
 
 from beartype import beartype
@@ -88,7 +87,7 @@ class GatedEdge:
     gate: UserFunction
     """Boolean gate on the target grid, evaluated in the target fold's context."""
 
-    legs: MappingProxyType[str, MemberRoute]
+    legs: frozendict[str, MemberRoute]
     """One `MemberRoute` per source member.
 
     A singleton source declares exactly one, under any key.
@@ -110,17 +109,10 @@ class GatedEdge:
 
     def reference_regimes(
         self, *, phases: tuple[Literal["solve", "simulate"], ...]
-    ) -> tuple[RegimeName, ...]:
-        """Return the regimes this edge reads a projected current value from.
-
-        Each leg's fallback in each of `phases`, deduplicated in that order.
-        """
-        names: list[RegimeName] = []
-        for leg in self.legs.values():
-            names.extend(
-                (
-                    leg.solve_fallback if phase == "solve" else leg.simulate_fallback
-                ).regime
-                for phase in phases
-            )
-        return tuple(dict.fromkeys(names))
+    ) -> frozenset[RegimeName]:
+        """Return the set of regimes whose projected values the gate reads."""
+        return frozenset(
+            (leg.solve_fallback if phase == "solve" else leg.simulate_fallback).regime
+            for leg in self.legs.values()
+            for phase in phases
+        )

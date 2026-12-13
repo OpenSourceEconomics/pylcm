@@ -1,12 +1,10 @@
 """Identify dynamic operands included in a compiled executable's memory report."""
 
-from collections.abc import Mapping
-
 import jax
 
 from _lcm.params.mapping_leaf import MappingLeaf
 from _lcm.params.sequence_leaf import SequenceLeaf
-from _lcm.typing import ArgumentTree, DataclassInstance
+from _lcm.typing import ArgumentTree, DataclassInstance, _TreeDict
 from lcm.exceptions import ExecutionPlanningError
 
 # What `Compiled.input_shardings` returns: the positional and keyword input trees
@@ -19,13 +17,15 @@ type _InputShardingTree = (
     | DataclassInstance
     | tuple[_InputShardingTree, ...]
     | list[_InputShardingTree]
-    | Mapping[str, _InputShardingTree]
+    | _TreeDict[str, _InputShardingTree]
     | None
 )
 
 
-def compiler_input_paths(
-    *, compiled: jax.stages.Compiled, arguments: Mapping[str, ArgumentTree]
+def compiler_input_paths[T: ArgumentTree](
+    *,
+    compiled: jax.stages.Compiled,
+    arguments: dict[str, T] | frozendict[str, ArgumentTree],
 ) -> frozenset[jax.tree_util.KeyPath]:
     """Return keyword-tree paths retained by the exact compiled specialization.
 

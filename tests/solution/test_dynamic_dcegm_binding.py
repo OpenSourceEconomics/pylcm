@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax.numpy as jnp
@@ -165,8 +164,8 @@ def _make_model(
             "passive_a": IrregSpacedGrid(points=np.array([0.0, 1.0])),
         },
         actions={
-            "consumption": IrregSpacedGrid(points=np.array([0.1, 0.5, 1.0])),
             "work": DiscreteGrid(category_class=Work),
+            "consumption": IrregSpacedGrid(points=np.array([0.1, 0.5, 1.0])),
         },
         functions={
             "utility": _utility,
@@ -239,10 +238,10 @@ def _capture_processor(
 
     def validate(
         *,
-        user_regimes: Mapping[RegimeName, Regime],
+        user_regimes: frozendict[RegimeName, Regime],
         laws: RegimeLaws,
         ages: TimeAxis,
-        active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
+        active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
     ) -> None:
         validation_error = None
         try:
@@ -278,7 +277,7 @@ def _capture_processor(
         gated_continuations_by_source: Mapping[
             RegimeName, Mapping[RegimeName, processing.GatedContinuationSchedule]
         ],
-    ) -> MappingProxyType[RegimeName, EngineRegime]:
+    ) -> frozendict[RegimeName, EngineRegime]:
         del gated_continuations_by_source
         captured.append(builder)
         raise _CapturedBuilderError
@@ -369,7 +368,7 @@ def test_dc_query_preparation_preserves_target_period_specialization(
     assert helper.resolve(0) is not helper.resolve(1)
     pools = {
         period: cast(
-            "Mapping[FunctionName, UserFunction]",
+            "frozendict[FunctionName, UserFunction]",
             resolve_periodized_nodes(mapping=model.functions, period=period),
         )
         for period in (0, 1)
@@ -391,18 +390,18 @@ def test_dc_query_preparation_preserves_target_period_specialization(
         spec=model.authority,
         functions=pools[0],
         target_periods=(0, 1),
-        functions_by_period=pools,
+        functions_by_period=frozendict(pools),
     )
     substituted = {
         **pools,
-        1: {**pools[1], "floor_helper": pools[0]["floor_helper"]},
+        1: frozendict({**pools[1], "floor_helper": pools[0]["floor_helper"]}),
     }
     with pytest.raises(TypeError, match="dependencies"):
         continuation.validate_query_evaluator_authority(
             spec=model.authority,
             functions=pools[0],
             target_periods=(0, 1),
-            functions_by_period=substituted,
+            functions_by_period=frozendict(substituted),
         )
 
 
@@ -499,16 +498,19 @@ def test_row_topology_is_compared_fieldwise_against_independent_model(
         )
 
 
-def test_installed_query_status_slot_mapping_is_snapshotted_and_sealed() -> None:
+def test_installed_query_status_slot_mapping_is_sealed() -> None:
     """Late reader declaration cannot replace actual installed status ownership."""
     bound = _bound()
-    slots = {0: (("saving", 0, bound), ("done", 1, bound))}
-    kernels = SolutionKernels(period_kernels={}, query_input_authorities=slots)
-    slots.clear()
+    slots = frozendict({0: (("saving", 0, bound), ("done", 1, bound))})
+    kernels = SolutionKernels(
+        period_kernels=frozendict(), query_input_authorities=slots
+    )
     assert kernels.query_input_authorities is not None
     assert tuple(kernels.query_input_authorities) == (0,)
     assert kernels.query_input_authorities[0][0][2] is bound
-    declared = replace(kernels, query_input_authorities={0: (("other", 0, bound),)})
+    declared = replace(
+        kernels, query_input_authorities=frozendict({0: (("other", 0, bound),)})
+    )
     with pytest.raises(RegimeInitializationError, match="query_input_authorities"):
         processing._fail_if_a_declaration_moved_more_than_the_kernels(
             regime_name="saving",

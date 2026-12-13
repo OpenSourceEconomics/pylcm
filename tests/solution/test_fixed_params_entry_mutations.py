@@ -89,12 +89,12 @@ def test_a_law_from_fixed_params_prices_an_entered_process(
     """
     model = Model(
         regimes={
-            "source": Regime(
-                functions={"utility": zero},
-            ),
             "target": Regime(
                 states={"shock": process},
                 functions={"utility": utility},
+            ),
+            "source": Regime(
+                functions={"utility": zero},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

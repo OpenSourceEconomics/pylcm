@@ -3,7 +3,6 @@
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
-from types import MappingProxyType
 from typing import TypedDict, cast
 
 import jax
@@ -332,9 +331,11 @@ def test_width_changes_the_lowered_computation(axis: str) -> None:
         program=core_program_graph(kernel=kernel)["replay"],
         context=CoreBuildContext(**context),
     )
-    full_widths = {item.name: item.extent for item in materialized.requirements.axes}
+    full_widths = frozendict(
+        {item.name: item.extent for item in materialized.requirements.axes}
+    )
     bodies = []
-    for widths in (full_widths, {**full_widths, axis: 1}):
+    for widths in (full_widths, frozendict({**full_widths, axis: 1})):
         resolved = resolve_core_program(
             program=materialized,
             tile_widths=widths,
@@ -412,7 +413,7 @@ def test_interval_coordinates_do_not_replace_a_legal_user_state() -> None:
         context=replace(
             CoreBuildContext(**context),
             state_action_space=replace(
-                space, states=MappingProxyType({**space.states, name: points})
+                space, states=frozendict({**space.states, name: points})
             ),
         ),
     )
@@ -469,10 +470,12 @@ def test_default_interval_stream_preserves_the_dense_period(
     resolved = resolve_core_program(
         program=materialized,
         input_transfer_plan=_aligned_transfer_plan(program=materialized),
-        tile_widths={
-            axis.name: bootstrap_width(extent=axis.extent)
-            for axis in materialized.requirements.axes
-        },
+        tile_widths=frozendict(
+            {
+                axis.name: bootstrap_width(extent=axis.extent)
+                for axis in materialized.requirements.axes
+            }
+        ),
     )
     streamed = jax.jit(partial(resolved.function, **resolved.static_kwargs))(
         **resolved.arguments
@@ -500,8 +503,10 @@ def test_ride_carry_preserves_ordinary_identity() -> None:
         co_map_state_names=(),
         n_intervals=0,
     )
-    source = MappingProxyType({"second": ordinary, "unread": unread, "first": ordinary})
-    retained = builder._co_map_carry(states={}, next_regime_to_continuation=source)
+    source = frozendict({"second": ordinary, "unread": unread, "first": ordinary})
+    retained = builder._co_map_carry(
+        states=frozendict({}), next_regime_to_continuation=source
+    )
     assert tuple(retained) == ("second", "first")
     for name in retained:
         assert retained[name] is source[name]

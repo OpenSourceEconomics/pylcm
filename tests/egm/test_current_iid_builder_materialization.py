@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax
@@ -137,7 +136,7 @@ def test_published_unrelated_tree_keeps_cached_grid_charged(
     try:
         grid = owner.materialize_grid(spec=spec)
         expected = np.asarray(grid).copy()
-        owner.publish(stage=stage, tree=MappingProxyType({}))
+        owner.publish(stage=stage, tree=frozendict({}))
         assert not owner._pending
         # A cache hit does not need to republish the grid to be accountable.
         assert owner.materialize_grid(spec=spec) is grid

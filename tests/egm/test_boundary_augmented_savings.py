@@ -257,7 +257,7 @@ def test_boundary_augmented_carry_keeps_original_saving_association(
     )
     assert isinstance(kernel, _EGMPeriodKernel)
     output = kernel(
-        compiled_cores={"main": kernel.core_programs()["main"].function},
+        compiled_cores=frozendict({"main": kernel.core_programs()["main"].function}),
         **context,
         logger=logging.getLogger(__name__),
     )

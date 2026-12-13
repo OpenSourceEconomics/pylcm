@@ -9,9 +9,8 @@ operations (see `host_operations._operation_memory`).
 """
 
 from collections import Counter
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from contextlib import contextmanager
-from types import MappingProxyType
 from typing import Never
 
 import jax
@@ -62,7 +61,7 @@ def _count_memory_reads(*, monkeypatch: pytest.MonkeyPatch) -> Generator[Counter
     original = workspace_planning.compiler_memory_reservation
 
     def counted(
-        *, compiled: jax.stages.Compiled, widths: Mapping[str, int]
+        *, compiled: jax.stages.Compiled, widths: frozendict[str, int]
     ) -> CompilerMemoryReservation:
         counts["reservation_reads"] += 1
         if any(previous is compiled for previous in read):
@@ -187,7 +186,7 @@ def test_malformed_memory_lookup_fails_loud() -> None:
     """A `None` cached record (uncompiled candidate) raises rather than reusing 0."""
     program = runtime.CompiledSimulationProgram(
         executable=lambda **kwargs: kwargs,
-        static_kwargs=MappingProxyType({}),
+        static_kwargs=frozendict({}),
         memory=None,
     )
     with pytest.raises(ExecutionPlanningError, match="compiled executable"):
@@ -201,7 +200,7 @@ def test_cached_memory_is_returned_without_recomputation(
     memory = synthetic_memory(2**20)
     program = runtime.CompiledSimulationProgram(
         executable=lambda **kwargs: kwargs,
-        static_kwargs=MappingProxyType({}),
+        static_kwargs=frozendict({}),
         memory=memory,
     )
 
@@ -255,12 +254,12 @@ def _axis_width_case(
     parameters = {"mu": 0.1415, "sigma": 1.876, "n_std": 3.2}
     model = Model(
         regimes={
+            "done": Regime(functions={"utility": _terminal_utility}),
             "alive": Regime(
                 states={"income": NormalIIDProcess(n_points=5, gauss_hermite=False)},
                 actions={"saving": LinSpacedGrid(start=0, stop=1, n_points=2)},
                 functions={"utility": _utility},
             ),
-            "done": Regime(functions={"utility": _terminal_utility}),
         },
         regime_id_class=_LifecycleRegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -327,7 +326,7 @@ def _find_top_first_descent_budget() -> int | None:
         *,
         profiler: chunk_admission._ChunkProfiler,
         n_agents: int,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
         attempts: list[chunk_admission.ChunkCandidateReceipt],
     ) -> chunk_admission.SimulationChunkPlan | None:
         visited.append(n_agents)

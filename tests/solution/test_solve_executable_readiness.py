@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import NotRequired, Self, TypedDict, Unpack, cast
 
 import jax
@@ -53,7 +52,7 @@ from tests.test_solver_api_out_of_tree import RegimeId as CounterRegimeId
 
 
 class _BindKwargs(TypedDict):
-    cores: MappingProxyType[str, backward_induction.PlannedCore]
+    cores: frozendict[str, backward_induction.PlannedCore]
     cache: backward_induction.PeriodTransferCache
     pending_work: NotRequired[backward_induction.PendingSolveWork | None]
 
@@ -61,10 +60,8 @@ class _BindKwargs(TypedDict):
 class _ExtraKernelKwargs(TypedDict):
     regime_name: NotRequired[RegimeName]
     logger: backward_induction.logging.Logger
-    next_edge_to_V_arr: NotRequired[
-        MappingProxyType[backward_induction._EdgeKey, FloatND]
-    ]
-    period_solution: NotRequired[Mapping[RegimeName, FloatND]]
+    next_edge_to_V_arr: NotRequired[frozendict[backward_induction._EdgeKey, FloatND]]
+    period_solution: NotRequired[dict[RegimeName, FloatND]]
     retain_replay: NotRequired[bool]
     selected_artifact_keys: NotRequired[frozenset[ArtifactKey]]
 
@@ -101,21 +98,23 @@ def _consume(*, previous_value: jax.Array, previous_matrix: jax.Array) -> jax.Ar
 
 def _producer_arguments(
     context: CoreBuildContext,
-) -> Mapping[ReferenceName, PytreeValue]:
+) -> frozendict[ReferenceName, PytreeValue]:
     space = context.state_action_space
     assert space is not None
     work = context.flat_params["working"]["utility__work"]
     assert isinstance(work, jax.Array)
-    return {
-        "wealth": space.states["wealth"],
-        "work": work,
-    }
+    return frozendict(
+        {
+            "wealth": space.states["wealth"],
+            "work": work,
+        }
+    )
 
 
 def _consumer_arguments(
     _context: CoreBuildContext,
-) -> Mapping[ReferenceName, PytreeValue]:
-    return {}
+) -> frozendict[ReferenceName, PytreeValue]:
+    return frozendict({})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -125,6 +124,9 @@ class _TwoProgramKernel:
     def core_programs(self) -> Mapping[str, CoreProgram]:
         return self.programs
 
+    def core_program_order(self) -> tuple[str, ...]:
+        return ("producer", "consumer")
+
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
         del fixed_flat_params
         return self
@@ -132,10 +134,10 @@ class _TwoProgramKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -199,24 +201,26 @@ class _TwoProgramSolver(Solver):
             function=_consume,
             argument_builder=_consumer_arguments,
             requirements=CoreExecutionRequirements(
-                internal_inputs={
-                    "previous_value": InternalInputRef(
-                        producer="producer", label="value"
-                    ),
-                    "previous_matrix": InternalInputRef(
-                        producer="producer", label="matrix"
-                    ),
-                }
+                internal_inputs=frozendict(
+                    {
+                        "previous_value": InternalInputRef(
+                            producer="producer", label="value"
+                        ),
+                        "previous_matrix": InternalInputRef(
+                            producer="producer", label="matrix"
+                        ),
+                    }
+                )
             ),
             output_roles=OutputRole.VALUE,
             disposition=CoreExecutionDisposition.DENSE,
             disposition_reason="fixed_matrix_fixture",
         )
         kernel = _TwoProgramKernel(
-            programs=MappingProxyType({"producer": producer, "consumer": consumer})
+            programs=frozendict({"consumer": consumer, "producer": producer})
         )
         return SolutionKernels(
-            period_kernels=dict.fromkeys(
+            period_kernels=frozendict.fromkeys(
                 context.regimes_to_active_periods[context.regime_name], kernel
             ),
             replay_route=DeclaredReplay.UNSUPPORTED,
@@ -284,7 +288,7 @@ def test_public_multicore_waits_for_pending_auxiliary_before_next_core(
 
     def bind(
         **kwargs: Unpack[_BindKwargs],
-    ) -> MappingProxyType[str, backward_induction.PlannedCore]:
+    ) -> frozendict[str, backward_induction.PlannedCore]:
         cores = original_bind(**kwargs)
         names.update({id(core.compiled): name for name, core in cores.items()})
         return cores
@@ -359,7 +363,7 @@ def test_budgeted_real_donor_and_template_fallback_leave_no_stale_witness(
 
     def observe_bind(
         **kwargs: Unpack[_BindKwargs],
-    ) -> MappingProxyType[str, backward_induction.PlannedCore]:
+    ) -> frozendict[str, backward_induction.PlannedCore]:
         # Cached declarations never receive this solve's concrete owner.
         assert all(core.pending_work is None for core in kwargs["cores"].values())
         cores = bind(**kwargs)

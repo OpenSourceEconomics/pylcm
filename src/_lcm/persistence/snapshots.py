@@ -9,7 +9,6 @@ claw can resolve the rewritten string annotations on the snapshot writers.
 
 import copy
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from _lcm.persistence.io import (
@@ -20,20 +19,18 @@ from _lcm.persistence.io import (
     _write_environment_files,
     _write_metadata,
 )
+from _lcm.solution.contract import SolvedValues
 from _lcm.typing import InitialConditions, PeriodToRegimeToVArr
 from lcm.typing import UserParams
+lazy from lcm.model import Model
+lazy from lcm.result import SimulationResult
 
 if TYPE_CHECKING:
-    from lcm.model import Model
-    from lcm.result import SimulationResult
-
     type _ModelClass = type[Model]
     type _SimulationResultClass = type[SimulationResult]
 else:
     # Runtime view used by the beartype claw's annotation evaluator until
     # `_bind_forward_refs` rebinds these names to the real classes.
-    type Model = object
-    type SimulationResult = object
     type _ModelClass = type[object]
     type _SimulationResultClass = type[object]
 
@@ -59,7 +56,7 @@ def _save_solve_snapshot(
     *,
     model: Model,
     params: UserParams,
-    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr | SolvedValues,
     log_path: Path,
     log_keep_n_latest: int,
 ) -> Path:
@@ -167,7 +164,7 @@ def _strip_V_arr_from_result(
     that cannot be pickled.
     """
     stripped = copy.copy(result)
-    object.__setattr__(stripped, "_step_to_regime_to_V_arr", MappingProxyType({}))
+    object.__setattr__(stripped, "_step_to_regime_to_V_arr", frozendict({}))
     object.__setattr__(stripped, "_regimes", model._regimes)  # noqa: SLF001
     object.__setattr__(stripped, "_solution", None)
     return stripped

@@ -14,7 +14,7 @@ import sys
 from collections.abc import Mapping
 from importlib.metadata import distribution
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 
 import jax
 import numpy as np
@@ -82,7 +82,9 @@ def _describe_jax(
             tuple(
                 sorted((d.platform, d.process_index, d.id) for d in value.device_set)
             ),
-            None if mesh is None else tuple(mesh.shape.items()),
+            None
+            if mesh is None
+            else tuple(zip(mesh.axis_names, mesh.devices.shape, strict=True)),
             None if mesh is None else describe_lowering_value(mesh.axis_types),
             None if mesh is None else tuple(d.id for d in mesh.devices.flat),
             None
@@ -124,7 +126,7 @@ def _describe_tree(
     ):
         return _describe_jax(value)
     if isinstance(value, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 describe_lowering_value(k): describe_lowering_value(v)
                 for k, v in value.items()
@@ -146,7 +148,7 @@ def _describe_tree(
     raise ExecutionPlanningError(f"Unspecified descriptor type: {type(value)}")
 
 
-def capture_lowering_identity() -> MappingProxyType[str, JSONValue]:
+def capture_lowering_identity() -> frozendict[str, JSONValue]:
     """Read exact bytes before observation; reuse existing native/source seals."""
     # This diagnostic requires an identifiable source checkout and installed native
     # payload. A wheel without source inputs cannot satisfy this schema.
@@ -199,7 +201,7 @@ def capture_lowering_identity() -> MappingProxyType[str, JSONValue]:
     )
     if not devices:
         raise ExecutionPlanningError("Lowering identity requires a device.")
-    extra_identity: Mapping[str, JSONValue] = {}
+    extra_identity: frozendict[str, JSONValue] = frozendict({})
     if not all(device[2] == "cpu" for device in devices):
         extra_identity = capture_cuda_lowering_identity(
             root=root,
@@ -207,7 +209,7 @@ def capture_lowering_identity() -> MappingProxyType[str, JSONValue]:
             manifest=manifest,
             hatch_build=hatch_build,
         )
-    return MappingProxyType(
+    return frozendict(
         {
             "source_files": sources,
             "source_identity": _semantic_fingerprint(sources),

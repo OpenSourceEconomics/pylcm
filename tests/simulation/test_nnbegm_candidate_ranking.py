@@ -4,7 +4,6 @@ import dataclasses
 import functools
 from collections.abc import Callable
 from fractions import Fraction
-from types import MappingProxyType
 from typing import Any, cast
 
 import jax
@@ -22,6 +21,7 @@ from _lcm.simulation import compile as simulation_compile
 from _lcm.simulation import simulate as simulation_module
 from _lcm.simulation.simulate import _replay_nnbegm_candidates
 from _lcm.solution.feasibility import BoundedResult
+from _lcm.typing import EconFunctionArg
 from lcm import ExecutionConfig, LinSpacedGrid
 from lcm.exceptions import RegimeInitializationError
 from lcm.solver_api import SIMULATION_POLICY
@@ -142,7 +142,7 @@ def _synthetic_replay(
     q_and_f: Callable[..., tuple[jax.Array, jax.Array]],
     state: jnp.ndarray | None = None,
     discrete_codes: list[list[int]] | None = None,
-) -> tuple[MappingProxyType[str, jnp.ndarray], jnp.ndarray]:
+) -> tuple[frozendict[str, jnp.ndarray], jnp.ndarray]:
     """Run the real replay reduction on constant synthetic candidate surfaces."""
     if state is None:
         state = jnp.array([0.37])
@@ -152,7 +152,7 @@ def _synthetic_replay(
         if discrete_codes is None
         else tuple(tuple(int(code) for code in row) for row in discrete_codes)
     )
-    code_domains = MappingProxyType(
+    code_domains = frozendict(
         {}
         if discrete_codes is None
         else {
@@ -194,7 +194,7 @@ def _synthetic_replay(
         template,
         simulation=dataclasses.replace(
             template.simulation,
-            grids=MappingProxyType(
+            grids=frozendict(
                 {
                     "state": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
                     # Declared wide enough to contain every outer target these
@@ -204,23 +204,24 @@ def _synthetic_replay(
                     "outer_state": LinSpacedGrid(start=0.0, stop=200.0, n_points=2),
                 }
             ),
-            Q_and_F=MappingProxyType({0: q_and_f}),
+            Q_and_F=frozendict({0: q_and_f}),
             # The synthetic bank carries no constraints of the toy it borrows from.
-            feasibility_pools_by_period=MappingProxyType(
-                {0: (MappingProxyType({}), MappingProxyType({}))}
+            constraint_order=(),
+            feasibility_pools_by_period=frozendict(
+                {0: (frozendict({}), frozendict({}))}
             ),
             egm_policy_read=NNBEGMPolicyRead(
-                outer_target_function_by_period=MappingProxyType({0: outer_target}),
+                outer_target_function_by_period=frozendict({0: outer_target}),
                 outer_post_decision="outer_target",
                 outer_no_adjustment_target=None,
                 outer_state_name="outer_state",
                 inner_action_name="inner",
                 outer_action_name="outer",
                 state_names=("state",),
-                state_axis_lengths_by_period=MappingProxyType({0: (2,)}),
+                state_axis_lengths_by_period=frozendict({0: (2,)}),
                 row_discrete_state_names=(),
                 row_passive_state_names=(),
-                row_axis_lengths_by_period=MappingProxyType({0: ()}),
+                row_axis_lengths_by_period=frozendict({0: ()}),
                 discrete_action_names=discrete_names,
                 discrete_action_code_domains=code_domains,
                 candidate_discrete_action_codes=candidate_codes,
@@ -229,22 +230,24 @@ def _synthetic_replay(
                 integer_dtype=str(jnp.asarray(0, dtype=jnp.int32).dtype),
                 outer_grid_values=tuple(float(value) for value in outer),
                 n_keeper_candidates=0,
-                outer_state_domain_by_period=MappingProxyType({0: (0.0, 200.0)}),
+                outer_state_domain_by_period=frozendict({0: (0.0, 200.0)}),
             ),
         ),
     )
-    states = {"state": jnp.asarray(state)}
+    states = frozendict({"state": jnp.asarray(state)})
     return _replay_nnbegm_candidates(
-        optimal_actions=MappingProxyType({}),
+        optimal_actions=frozendict({}),
         regime=regime,
         sim_policy=policy,
-        states={**states, "outer_state": jnp.zeros_like(jnp.asarray(state))},
-        flat_params=MappingProxyType({}),
+        states=frozendict(
+            {**states, "outer_state": jnp.zeros_like(jnp.asarray(state))}
+        ),
+        flat_params=frozendict({}),
         period=0,
         age=jnp.int32(20),
         canonical_states=states,
         action_names=("inner", "outer", *discrete_names),
-        next_regime_to_V_arr=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({}),
     )
 
 
@@ -253,7 +256,7 @@ def _q_equal_to_outer(
     inner: jax.Array,
     outer: jax.Array,
     state: jax.Array,
-    next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array],
+    next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
     period: int,
     age: jax.Array,
 ) -> tuple[jax.Array, jax.Array]:
@@ -294,7 +297,7 @@ def test_a_winner_canonical_q_rejects_publishes_no_action(
         inner: jax.Array,
         outer: jax.Array,
         state: jax.Array,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array],
+        next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
         period: int,
         age: jax.Array,
     ) -> tuple[jax.Array, jax.Array]:
@@ -356,7 +359,7 @@ def test_discrete_times_outer_bank_emits_the_winner_complete_tuple() -> None:
         outer: jax.Array,
         choice: jax.Array,
         state: jax.Array,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array],
+        next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
         period: int,
         age: jax.Array,
     ) -> tuple[jax.Array, jax.Array]:
@@ -395,7 +398,7 @@ def test_empty_valid_set_and_out_of_support_fail_closed() -> None:
         outer: jax.Array,
         choice: jax.Array,
         state: jax.Array,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array],
+        next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
         period: int,
         age: jax.Array,
     ) -> tuple[jax.Array, jax.Array]:
@@ -752,7 +755,7 @@ def test_a_bank_with_every_candidate_dropped_emits_no_winner() -> None:
         inner: jax.Array,
         outer: jax.Array,
         state: jax.Array,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array],
+        next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
         period: int,
         age: jax.Array,
     ) -> tuple[jax.Array, jax.Array]:
@@ -816,3 +819,54 @@ def test_finite_replay_scores_canonical_q_once_on_the_read_winner(
     _simulate_rows(wealth=np.array([1.0467, 9.3]), illiquid=np.array([2.04, 7.7]))
     assert calls
     assert all(actions == states for actions, states, _ in calls), calls
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+def test_public_nnbegm_factory_publishes_immutable_forward_inputs(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real factory retains frozen maps and preserves the public scalar oracle.
+
+    Observe only host metadata from actual factory-produced objects, avoiding
+    retention of traced/device arrays. Every bind delegates to the original
+    implementation. The existing public test supplies six distinct off-grid
+    states and compares candidate target, consumption and value with a literal
+    scalar reconstruction of the represented candidate bank.
+    """
+    forward_type = simulation_module._NNBEGMOuterForward
+    original_bind = forward_type.bind
+    observed: list[tuple[bool, bool, int, int]] = []
+
+    # keyword-only-exempt: library-callback=monkeypatch.bind
+    def observe_bind(
+        self: simulation_module._NNBEGMOuterForward,
+        *,
+        outer_action: FloatND,
+    ) -> dict[str, EconFunctionArg]:
+        state_frozen = type(self.state_inputs) is frozendict
+        discrete_frozen = type(self.discrete_inputs) is frozendict
+        observed.append(
+            (
+                state_frozen,
+                discrete_frozen,
+                len(self.state_inputs),
+                len(self.discrete_inputs),
+            )
+        )
+        return original_bind(self, outer_action=outer_action)
+
+    monkeypatch.setattr(forward_type, "bind", observe_bind)
+
+    # This calls ordinary Model.simulate and its independent scalar bank oracle;
+    # it neither injects a policy nor relaxes the existing numerical tolerances.
+    test_scalar_bank_oracle_matches_public_replay_on_off_grid_mutations()
+
+    assert observed, "The public replay must exercise the real forward factory."
+    assert any(state_count >= 2 for _, _, state_count, _ in observed)
+    assert all(state_frozen for state_frozen, _, _, _ in observed), (
+        "The factory retained mutable per-agent state inputs."
+    )
+    assert all(discrete_frozen for _, discrete_frozen, _, _ in observed), (
+        "The factory retained mutable candidate discrete-action inputs."
+    )

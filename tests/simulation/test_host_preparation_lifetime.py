@@ -261,8 +261,8 @@ def test_value_dependent_operation_checks_still_raise(log_level: LogLevel) -> No
     with pytest.raises(host_operations.ExecutionPlanningError):
         host_operations._validated_static_arguments(
             function=_pure_operation,
-            arguments={"value": 0},
-            static_arguments={"value": 1},
+            arguments=frozendict({"value": 0}),
+            static_arguments=frozendict({"value": 1}),
             agent_outputs=False,
         )
 

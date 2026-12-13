@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from types import MappingProxyType
 from typing import ClassVar, cast
 
 import jax
@@ -45,7 +44,7 @@ type RankedBank = tuple[Mapping[str, jax.Array], jax.Array, jax.Array]
 @dataclass(frozen=True, kw_only=True)
 class _Call:
     program: CoreProgram
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
     result: PytreeValue
     n_agents: int
 
@@ -63,7 +62,7 @@ class _RecordingRuntime(SimulationRuntime):
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
         residency: SimulationDispatchContext | None = None,
@@ -180,7 +179,7 @@ def _assert_correspondence(*, case: _ProducedCase, call: _Call) -> None:
     materialized = materialize_core_program(
         program=call.program,
         context=_build_context(
-            arguments={**call.arguments, "payload": wrapped}, period=0
+            arguments=frozendict({**call.arguments, "payload": wrapped}), period=0
         ),
     )
     reads = tuple(
@@ -252,7 +251,7 @@ def _dispatch_same_executable(
     *,
     case: _ProducedCase,
     call: _Call,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
 ) -> PytreeValue:
     original = case.runtime.prepare(
         program=call.program,
@@ -293,7 +292,9 @@ def test_replacement_payload_changes_cached_prepare_and_rank(
         _dispatch_same_executable(
             case=case,
             call=case.preparation,
-            arguments={**case.preparation.arguments, "payload": replacement},
+            arguments=frozendict(
+                {**case.preparation.arguments, "payload": replacement}
+            ),
         ),
     )
     original_bank = cast("CandidateBank", case.preparation.result)
@@ -307,7 +308,9 @@ def test_replacement_payload_changes_cached_prepare_and_rank(
         _dispatch_same_executable(
             case=case,
             call=case.ranking,
-            arguments={**case.ranking.arguments, "payload": replacement, "bank": bank},
+            arguments=frozendict(
+                {**case.ranking.arguments, "payload": replacement, "bank": bank}
+            ),
         ),
     )
     assert np.all(np.isneginf(np.asarray(ranked[1])))
@@ -362,7 +365,9 @@ def test_replacement_discrete_codes_remain_dynamic_in_cached_rank(
     ranked = cast(
         "RankedBank",
         _dispatch_same_executable(
-            case=case, call=call, arguments={**call.arguments, "payload": replacement}
+            case=case,
+            call=call,
+            arguments=frozendict({**call.arguments, "payload": replacement}),
         ),
     )
     assert np.all(np.isfinite(np.asarray(ranked[1])))
@@ -392,7 +397,7 @@ def test_actual_rank_program_keeps_first_tie_and_ignores_dropped_candidates(
         body.regime,
         simulation=replace(
             body.regime.simulation,
-            Q_and_F=MappingProxyType({0: _tied_q_and_f}),
+            Q_and_F=frozendict({0: _tied_q_and_f}),
         ),
     )
     call = replace(
@@ -420,7 +425,9 @@ def test_actual_rank_program_keeps_first_tie_and_ignores_dropped_candidates(
         ranked = cast(
             "RankedBank",
             _dispatch_same_executable(
-                case=case, call=call, arguments={**call.arguments, "bank": bank}
+                case=case,
+                call=call,
+                arguments=frozendict({**call.arguments, "bank": bank}),
             ),
         )
         winner = 0 if first_live else next_candidate

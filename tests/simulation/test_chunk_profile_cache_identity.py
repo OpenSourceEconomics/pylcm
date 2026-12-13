@@ -10,9 +10,9 @@ import gc
 import inspect
 import threading
 import weakref
-from collections.abc import Callable, Hashable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterator
 from functools import partial
-from types import CodeType, MappingProxyType
+from types import CodeType
 from typing import Never, Unpack
 
 import jax
@@ -74,11 +74,11 @@ def _next_wealth(*, wealth: ContinuousState, saving: ContinuousAction) -> FloatN
 def _budgeted_model(*, device_memory_bytes: int = 2**32) -> Model:
     return Model(
         regimes={
+            "done": Regime(functions={"utility": _terminal_utility}),
             "alive": Regime(
                 functions={"utility": _utility},
                 actions={"saving": LinSpacedGrid(start=1, stop=2, n_points=2)},
             ),
-            "done": Regime(functions={"utility": _terminal_utility}),
         },
         states={"wealth": LinSpacedGrid(start=1, stop=5, n_points=5)},
         state_transitions={"wealth": _next_wealth},
@@ -139,9 +139,9 @@ def test_repeated_call_same_metadata_reuses_profile_and_reruns_admission(
     def counted_admission(
         *,
         profile: SimulationChunkProfile,
-        resident: Mapping[jax.Device, int],
+        resident: frozendict[jax.Device, int],
         devices: tuple[jax.Device, ...],
-    ) -> MappingProxyType[jax.Device, int]:
+    ) -> frozendict[jax.Device, int]:
         admission_calls.append(1)
         return original_required(profile=profile, resident=resident, devices=devices)
 
@@ -198,10 +198,10 @@ def _key_for_initial_conditions(
         regimes=regimes,
         call_inputs=SimulationCallInputs(
             devices=runtime.agent_devices,
-            flat_params=MappingProxyType({}),
-            base_state_action_spaces=MappingProxyType({}),
+            flat_params=frozendict({}),
+            base_state_action_spaces=frozendict({}),
         ),
-        values={},
+        values=frozendict({}),
         policies=None,
         ages=model.ages,
         initial_conditions=initial,
@@ -209,7 +209,7 @@ def _key_for_initial_conditions(
         n_agents=3,
         population=3,
         original_population=3,
-        widths={"agent": 3},
+        widths=frozendict({"agent": 3}),
         independent_taste=False,
         log_level="off",
         runtime_checks=runtime_checks,
@@ -330,10 +330,10 @@ def test_key_is_stable_and_versioned() -> None:
         "regimes": regimes,
         "call_inputs": SimulationCallInputs(
             devices=(jax.devices()[0],),
-            flat_params=MappingProxyType({}),
-            base_state_action_spaces=MappingProxyType({}),
+            flat_params=frozendict({}),
+            base_state_action_spaces=frozendict({}),
         ),
-        "values": {},
+        "values": frozendict({}),
         "policies": None,
         "ages": model.ages,
         "initial_conditions": _initial(n=3),
@@ -341,7 +341,7 @@ def test_key_is_stable_and_versioned() -> None:
         "n_agents": 3,
         "population": 3,
         "original_population": 3,
-        "widths": {"agent": 3},
+        "widths": frozendict({"agent": 3}),
         "independent_taste": False,
         "log_level": "off",
         "runtime_checks": True,
@@ -351,7 +351,7 @@ def test_key_is_stable_and_versioned() -> None:
     second = _simulation_chunk_profile_key(**key_kwargs)
     assert first == second
     assert hash(first) == hash(second)
-    assert first[0] == ("chunk-profile-key", 6)
+    assert first[0] == ("chunk-profile-key", 7)
 
 
 @pytest.mark.parametrize("role", ["seed", "taste_shock_seed"])
@@ -415,17 +415,17 @@ def test_concurrent_requests_share_one_immutable_build() -> None:
     started = threading.Event()
     release = threading.Event()
     build_calls = [0]
-    sentinel = _CacheWitness()
+    witness = _CacheWitness()
 
     def slow_build() -> _CacheWitness:
         build_calls[0] += 1
         started.set()
         release.wait(timeout=5)
-        return sentinel
+        return witness
 
     def fast_build() -> _CacheWitness:
         build_calls[0] += 1
-        return sentinel
+        return witness
 
     results: list[_CacheWitness] = []
 
@@ -444,7 +444,7 @@ def test_concurrent_requests_share_one_immutable_build() -> None:
     second.join(timeout=5)
 
     assert build_calls[0] == 1
-    assert results == [sentinel, sentinel]
+    assert results == [witness, witness]
 
 
 def test_failed_build_publishes_nothing() -> None:
@@ -479,9 +479,8 @@ def test_restore_resets_the_profile_cache(monkeypatch: pytest.MonkeyPatch) -> No
     `lcm/model.py`) always rebuilds `_simulate_runtime_regimes` from scratch,
     so it always constructs a fresh `SimulationRuntime` with a fresh
     `profile_cache_token`, regardless of whether the surrounding state
-    round-trips through `pickle` byte-for-byte. Drive that exact boundary
-    directly rather than the full pickle machinery, which has a pre-existing,
-    unrelated `mappingproxy` limitation for this model's `fixed_params`.
+    round-trips through `pickle` byte-for-byte. Exercise the restore
+    boundary directly to isolate cache invalidation from serialization.
     """
     model = _budgeted_model()
     calls = _count_builds(monkeypatch)

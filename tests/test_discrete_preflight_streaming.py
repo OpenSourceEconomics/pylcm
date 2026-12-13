@@ -2,7 +2,7 @@
 
 import gc
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from itertools import product
 
 import jax
@@ -73,7 +73,7 @@ def test_compact_witness_matches_literal_complete_ij_reference(
             law=law,
             feasibility=feasible,
             name="next_kind",
-            grid_names=tuple(grids),
+            grid_names=("x", "y", "z"),
             target_size=2,
             block_rows=width,
         )
@@ -90,7 +90,7 @@ def test_compact_witness_matches_literal_complete_ij_reference(
     assert bool(found) is (expected is not None)
     assert all(value.shape == () for value in point.values())
     if expected is not None:
-        assert tuple(int(point[name]) for name in grids) == expected
+        assert tuple(int(point[name]) for name in ("x", "y", "z")) == expected
     changed, _ = run(grids, {"age": jnp.int32(0), "period": jnp.int32(0)})
     assert not bool(changed)
 
@@ -306,7 +306,7 @@ def test_public_enabled_and_serial_paths_keep_the_actual_memory_owner(
     def observe_admit(
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
         memory: SimulationMemory,
     ) -> PytreeValue:
         admitted.append(memory)
@@ -367,7 +367,7 @@ def test_public_compact_width_retry_precedes_dispatch(
 
     def observe_build(
         *,
-        law: Callable[..., Mapping[str, FloatND | IntND]],
+        law: Callable[..., checks._FeasibleRowsLawOutput],
         feasibility: Callable[..., BoolND],
         name: str,
         grid_names: tuple[str, ...],
@@ -386,7 +386,7 @@ def test_public_compact_width_retry_precedes_dispatch(
     def observe_admit(
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
         memory: SimulationMemory,
     ) -> PytreeValue:
         width = widths_by_function.get(id(function))
@@ -424,15 +424,15 @@ def test_infeasible_wider_witness_is_released_before_next_law_admission(
 
     def observe(
         *,
-        law: Callable[..., Mapping[str, FloatND | IntND]],
+        law: Callable[..., checks._FeasibleRowsLawOutput],
         feasibility: Callable[..., BoolND],
         name: str,
         target_size: int,
-        grids: Mapping[str, FloatND | IntND],
-        scalar_kwargs: Mapping[str, EconFunctionArg],
+        grids: dict[str, FloatND | IntND],
+        scalar_kwargs: dict[str, EconFunctionArg],
         memory: SimulationMemory | None,
         owner: ProfiledSimulationOperations | None,
-    ) -> tuple[BoolND, Mapping[str, FloatND | IntND]]:
+    ) -> tuple[BoolND, dict[str, FloatND | IntND]]:
         if name == "next_kind" and references:
             gc.collect()
             assert all(reference() is None for reference in references)
@@ -473,15 +473,15 @@ def test_unbudgeted_simulation_serial_retry_keeps_model_producer_owner(
 
     def observe(
         *,
-        law: Callable[..., Mapping[str, FloatND | IntND]],
+        law: Callable[..., checks._FeasibleRowsLawOutput],
         feasibility: Callable[..., BoolND],
         name: str,
         target_size: int,
-        grids: Mapping[str, FloatND | IntND],
-        scalar_kwargs: Mapping[str, EconFunctionArg],
+        grids: dict[str, FloatND | IntND],
+        scalar_kwargs: dict[str, EconFunctionArg],
         memory: SimulationMemory | None,
         owner: ProfiledSimulationOperations | None,
-    ) -> tuple[BoolND, Mapping[str, FloatND | IntND]]:
+    ) -> tuple[BoolND, dict[str, FloatND | IntND]]:
         assert memory is None
         assert owner is model._simulate_entry_operations
         observed.append(owner)

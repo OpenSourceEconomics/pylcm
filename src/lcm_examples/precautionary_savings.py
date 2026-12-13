@@ -10,7 +10,7 @@ of Fella, Gallipoli & Pan (RED 2019). See `tests/test_fgp_model.py`.
 """
 
 import functools
-from typing import Literal
+from typing import Literal, assert_never
 
 import numpy as np
 from jax import numpy as jnp
@@ -43,16 +43,6 @@ from lcm_examples import with_lottery_contraction, with_solver
 
 type ShockType = Literal["normal_gh", "rouwenhorst", "tauchen"]
 type WealthGridType = Literal["lin", "log", "irreg"]
-
-_SHOCK_GRID_CLASSES = {
-    "rouwenhorst": RouwenhorstAR1Process,
-    "tauchen": TauchenAR1Process,
-}
-
-_SHOCK_GRID_KWARGS: dict[str, dict[str, bool | float]] = {
-    "rouwenhorst": {},
-    "tauchen": {"gauss_hermite": False, "n_std": 3.0},
-}
 
 
 def next_wealth(
@@ -141,14 +131,16 @@ def create_model(
             off_grid="extrapolate",
         )
 
-    income_grid = (
-        None
-        if shock_type == "normal_gh"
-        else _SHOCK_GRID_CLASSES[shock_type](
-            n_points=income_n_points,
-            **_SHOCK_GRID_KWARGS[shock_type],  # ty: ignore[invalid-argument-type]
+    if shock_type == "normal_gh":
+        income_grid = None
+    elif shock_type == "rouwenhorst":
+        income_grid = RouwenhorstAR1Process(n_points=income_n_points)
+    elif shock_type == "tauchen":
+        income_grid = TauchenAR1Process(
+            n_points=income_n_points, gauss_hermite=False, n_std=3.0
         )
-    )
+    else:
+        assert_never(shock_type)
 
     alive_law = DeterministicTransition(func=next_regime)
     alive = Regime(

@@ -395,6 +395,7 @@ def _enrich_native_grid_metadata(model, snapshot):
                 observed.append({"regime": name, "state": state, "phases": counts,
                                  "source": "Model._regimes[regime].solution/simulation.grids[state]",
                                  "factories_executed_by_exporter": False})
+    observed.sort(key=lambda row: (row["regime"], row["state"]))
     snapshot["native_grid_metadata"] = observed
     snapshot["specialization_execution"] = "Native Model constructor completed; exporter reads its stored metadata only"
     return observed
@@ -419,6 +420,7 @@ def _enrich_public_grid_metadata(declarations, snapshot):
         if len(sizes) == 1:
             original['resolved_cardinality'] = next(iter(sizes))
             original['resolved_cardinality_source'] = 'pylcm.Model.get_declarations/v1'
+        rows.sort(key=lambda row: (row['period'], row['phase'] != 'solve', row['phase']))
         observed.append({'regime': name, 'state': state, 'periods': rows,
                          'source': 'pylcm.Model.get_declarations/v1',
                          'factories_executed_by_exporter': False})

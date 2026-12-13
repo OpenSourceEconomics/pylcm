@@ -7,7 +7,6 @@ declares, as in production.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.params.numeric_roles import NumericRole, TemplateAnnotation, template_roles
@@ -24,7 +23,7 @@ type RoledNode = TemplateAnnotation | dict[str, RoledNode]
 
 # The role production reads off these annotation spellings; any other keeps the
 # kind of the value it receives.
-_ROLE_OF_TEXT = MappingProxyType({"float": NumericRole.FLOAT, "int": NumericRole.INT})
+_ROLE_OF_TEXT = frozendict({"float": NumericRole.FLOAT, "int": NumericRole.INT})
 
 
 def as_template(plain: Mapping[str, TemplateNode]) -> ParamsTemplate:

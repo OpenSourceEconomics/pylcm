@@ -5,11 +5,10 @@ import inspect
 import logging
 import math
 import weakref
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from graphlib import CycleError, TopologicalSorter
-from types import MappingProxyType
 from typing import Literal, Self, cast
 
 import jax
@@ -30,6 +29,7 @@ from _lcm.dtypes import Code, as_canonical_float, as_code
 from _lcm.engine import StateActionSpace
 from _lcm.execution.core_program import (
     CoreArgumentBuilder,
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
@@ -84,14 +84,20 @@ from _lcm.solution.landing_counts import (
 )
 from _lcm.time import TimeAxis
 from _lcm.typing import (
+    AvailableOperands,
     FlatEdgeParams,
     FlatParams,
     FlatRegimeParams,
+    JaxDict,
+    ProjectionOperands,
     PytreeValue,
     QAndFKwargs,
+    QueryArguments,
+    QueryKey,
     QueryLandingCheck,
     ShapeDtypePytree,
 )
+from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap, vary_carry_like_body
 from lcm.exceptions import ExecutionPlanningError, UnsupportedOperationError
@@ -107,6 +113,22 @@ from lcm.typing import (
     StateName,
     UserFunction,
 )
+lazy from _lcm.outside_values import (
+    _TableArguments,
+    outside_value_program,
+    read_outside_value,
+)
+lazy from _lcm.query_information import (
+    InformationQueryCell,
+    has_information,
+    pinned_support,
+    sample_uniforms,
+)
+lazy from _lcm.regime_building.max_Q_over_a import (
+    TASTE_SHOCK_SCALE_PARAM,
+    draw_taste_shock_noise,
+)
+lazy from _lcm.regime_building.Q_and_F import prepare_contracted_values
 
 _SOURCE = "_lcm_query_source"
 _LIVE = "_lcm_query_live"
@@ -159,13 +181,13 @@ class QueryRead:
     """Actual model regime, never a synthetic scheduler name."""
     phase: Literal["solve", "simulate"]
     """Physical-law and projection phase."""
-    projection: Mapping[str, UserFunction]
+    projection: frozendict[StateName, UserFunction]
     """Effective target-state helpers, including their canonical code adapters."""
     state_inputs: frozenset[str]
     """Actual state ancestors of the demanded action problem and laws."""
     physical_inputs: frozenset[str]
     """Demanded physical shocks; a regime's permission list is insufficient."""
-    operand_paths: Mapping[str, tuple[str | int, ...]]
+    operand_paths: frozendict[str, tuple[str | int, ...]]
     """Current-call binding paths, distinct even when their values happen to agree."""
     policy_information: frozenset[str]
     """Information prescribed for the target's action choice."""
@@ -179,19 +201,7 @@ class QueryRead:
     """Canonical law, node and information-representation declaration identities."""
 
     def __post_init__(self) -> None:
-        """Snapshot caller containers before any closure is constructed."""
-        object.__setattr__(self, "projection", MappingProxyType(dict(self.projection)))
-        object.__setattr__(
-            self, "operand_paths", MappingProxyType(dict(self.operand_paths))
-        )
-        for name in (
-            "state_inputs",
-            "physical_inputs",
-            "policy_information",
-            "price_information",
-        ):
-            object.__setattr__(self, name, frozenset(getattr(self, name)))
-        object.__setattr__(self, "law_identity", tuple(self.law_identity))
+        """Reject a missing owner or invalid period before building a closure."""
         if not self.target or isinstance(self.period, bool) or self.period < 0:
             raise ValueError("A query needs an actual target and nonnegative period.")
 
@@ -204,8 +214,8 @@ class QueryRead:
             self.phase,
             self.period,
             self.role,
-            tuple((name, id(helper)) for name, helper in self.projection.items()),
-            tuple(self.operand_paths.items()),
+            frozendict({name: id(helper) for name, helper in self.projection.items()}),
+            self.operand_paths,
             self.state_inputs,
             self.physical_inputs,
             self.policy_information,
@@ -216,8 +226,8 @@ class QueryRead:
 
 def demanded_query_order(
     *,
-    reads: Mapping[str, QueryRead],
-    dependencies: Mapping[str, tuple[str, ...]],
+    reads: frozendict[QueryKey, QueryRead],
+    dependencies: frozendict[QueryKey, tuple[QueryKey, ...]],
     roots: tuple[str, ...],
 ) -> tuple[str, ...]:
     """Expand demanded roots and reject typed cycles and reads deeper than one step.
@@ -226,11 +236,12 @@ def demanded_query_order(
     applied within one step, reads Raw queries only: values without the composition
     action, never another rule for staying.
     """
-    graph: dict[str, tuple[str, ...]] = {}
+    graph: TopologicalSorter[str] = TopologicalSorter()
+    seen: set[str] = set()
     pending = list(reversed(roots))
     while pending:
         name = pending.pop()
-        if name in graph:
+        if name in seen:
             continue
         if name not in reads or name not in dependencies:
             raise ValueError(f"Undeclared policy query {name!r}.")
@@ -249,10 +260,11 @@ def demanded_query_order(
                     "its targets without the composition action, so two such "
                     "rules cannot chain within one step."
                 )
-        graph[name] = dependencies[name]
+        graph.add(name, *dependencies[name])
+        seen.add(name)
         pending.extend(reversed(dependencies[name]))
     try:
-        return tuple(TopologicalSorter(graph).static_order())
+        return tuple(graph.static_order())
     except CycleError as error:
         raise ValueError(f"Policy query cycle: {error.args[1]!r}") from error
 
@@ -292,36 +304,40 @@ class QueryNode:
     """
     context: SolverBuildContext
     """Canonical target Q/F, grids, parameters and continuation declarations."""
-    inputs: Mapping[str, str] = MappingProxyType({})
+    ordinal: int
+    """Position reserved by the graph builder before expanding dependencies."""
+    inputs: frozendict[str, QueryKey] = frozendict({})
     """Predicate operand name to demanded producer key."""
+    input_order: tuple[str, ...] = ()
+    """Predicate operands in the order declared by members and candidate grids."""
     participation: Callable[..., BoolND] | None = None
     """Canonical kept-set extension; never replaces ordinary feasibility."""
     decision: Callable[..., PolicyAnswer] | None = None
     """Shared scalar Full/Participating rule after canonical stay selection."""
-    state_updates: Mapping[StateName, Callable[..., IntND | FloatND]] = (
-        MappingProxyType({})
+    state_updates: frozendict[StateName, Callable[..., IntND | FloatND]] = frozendict(
+        {}
     )
     """Current coordinates selected together with the root's retained policy."""
-    gated_channels: Mapping[RegimeName, tuple[int, ...]] = MappingProxyType({})
+    gated_channels: frozendict[RegimeName, tuple[int, ...]] = frozendict({})
     """Open-branch value components, stacked inside the admitted query core."""
     available: Callable[..., BoolND] | None = None
     """Caller-context guard evaluated before a demanded benchmark."""
-    composition_action_targets: Mapping[int, Mapping[str, str]] = MappingProxyType({})
+    composition_action_targets: frozendict[int, frozendict[str, str]] = frozendict({})
     """Stable decision ID to source member and its exact destination query key."""
-    composition_action_adjustments: Mapping[
-        int, Mapping[str, Callable[..., PytreeValue]]
-    ] = MappingProxyType({})
+    composition_action_adjustments: frozendict[
+        int, frozendict[str, Callable[..., PytreeValue]]
+    ] = frozendict({})
     """The same bound once-paid source adjustments used by the decision."""
     ancestors: tuple[str, ...] = ()
     """Exact producing contexts along the mapped source path."""
-    source_projection: Mapping[str, UserFunction] = MappingProxyType({})
+    source_projection: frozendict[StateName, UserFunction] = frozendict({})
     """Immediate caller-to-target binding for exact shared-law admission."""
-    observation_sources: Mapping[ShockGroupName, str] = MappingProxyType({})
+    observation_sources: frozendict[ShockGroupName, QueryKey] = frozendict({})
     """Target-only observed group to its exact producing mapped query context."""
-    observation_aliases: Mapping[ShockGroupName, tuple[str, ...]] = MappingProxyType({})
+    observation_aliases: frozendict[ShockGroupName, tuple[str, ...]] = frozendict({})
     """Equivalent producing contexts whose guarded availability is combined."""
-    observation_counts: tuple[int, ...] = ()
-    """Declared original row count of each target-only observation group."""
+    observation_axes: tuple[tuple[ShockGroupName, int], ...] = ()
+    """Target-only groups and their original row counts in product order."""
     own_raw: str | None = None
     """Explicit own-outside producer of a singleton Consent comparison."""
     sample: tuple[MonteCarlo | QuasiMonteCarlo, tuple[int, ...]] | None = None
@@ -370,57 +386,16 @@ class QueryNode:
     """
 
     def __post_init__(self) -> None:
-        """Freeze edges and require the actual canonical target authority."""
-        object.__setattr__(self, "inputs", MappingProxyType(dict(self.inputs)))
-        object.__setattr__(
-            self, "state_updates", MappingProxyType(dict(self.state_updates))
-        )
-        object.__setattr__(
-            self, "gated_channels", MappingProxyType(dict(self.gated_channels))
-        )
-        object.__setattr__(self, "ancestors", tuple(self.ancestors))
-        object.__setattr__(
-            self, "source_projection", MappingProxyType(dict(self.source_projection))
-        )
-        object.__setattr__(
-            self,
-            "observation_sources",
-            MappingProxyType(dict(self.observation_sources)),
-        )
-        object.__setattr__(self, "observation_counts", tuple(self.observation_counts))
-        if len(self.observation_sources) != len(self.observation_counts):
+        """Require complete observation bindings and the canonical target owner."""
+        if len(self.observation_sources) != len(
+            self.observation_axes
+        ) or self.observation_sources.keys() != set(self.observation_groups):
             raise ValueError("Every observation source needs its declared row count.")
-        aliases = {
-            group: tuple(names) for group, names in self.observation_aliases.items()
-        }
-        if aliases.keys() != self.observation_sources.keys() or any(
+        if self.observation_aliases.keys() != self.observation_sources.keys() or any(
             not names or self.observation_sources[group] not in names
-            for group, names in aliases.items()
+            for group, names in self.observation_aliases.items()
         ):
             raise ValueError("Every observation source needs its producing aliases.")
-        object.__setattr__(self, "observation_aliases", MappingProxyType(aliases))
-        object.__setattr__(
-            self,
-            "composition_action_targets",
-            MappingProxyType(
-                {
-                    identifier: MappingProxyType(dict(targets))
-                    for identifier, targets in self.composition_action_targets.items()
-                }
-            ),
-        )
-        object.__setattr__(
-            self,
-            "composition_action_adjustments",
-            MappingProxyType(
-                {
-                    identifier: MappingProxyType(dict(adjustments))
-                    for identifier, adjustments in (
-                        self.composition_action_adjustments.items()
-                    )
-                }
-            ),
-        )
         if self.read.target != self.context.regime_name:
             raise ValueError("A query's target differs from its canonical Q/F owner.")
         if self.read.kind is QueryKind.RAW and self.participation is not None:
@@ -432,6 +407,27 @@ class QueryNode:
             f"QueryNode(kind={self.read.kind.value!r}, target={self.read.target!r}, "
             f"period={self.read.period}, role={self.read.role!r})"
         )
+
+    @property
+    def composition_routes(self) -> tuple[tuple[int, str, str], ...]:
+        """Resolve destinations by numeric action ID and declared member order."""
+        return tuple(
+            (identifier, member, targets[member])
+            for identifier in sorted(self.composition_action_targets)
+            for targets in (self.composition_action_targets[identifier],)
+            for member in self.context.members
+            if member in targets
+        )
+
+    @property
+    def observation_groups(self) -> tuple[ShockGroupName, ...]:
+        """Return the target-only observed groups in the order of their row axes."""
+        return tuple(group for group, _ in self.observation_axes)
+
+    @property
+    def observation_counts(self) -> tuple[int, ...]:
+        """Return the original row count along each observation axis."""
+        return tuple(count for _, count in self.observation_axes)
 
     @property
     def value_shape(self) -> tuple[int, ...]:
@@ -517,28 +513,24 @@ class _LandingReadArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         if context.ages is None:
             raise ValueError("A landing read needs its actual economic age.")
         arguments: dict[str, PytreeValue | ShapeDtypePytree] = {
             **dict(cast("StateActionSpace", context.state_action_space).actions),
-            **dict(
-                regime_kernel_params(
-                    cast("FlatParams", context.flat_params), regime_name=self.target
-                )
-            ),
+            **dict(regime_kernel_params(context.flat_params, regime_name=self.target)),
             "period": jnp.int32(self.period),
             "age": context.ages.values[self.period],
         }
         arguments["next_regime_to_V_arr"] = cast(
             "PytreeValue",
-            MappingProxyType({self.target: context.next_regime_to_V_arr[self.target]}),
+            frozendict({self.target: context.next_regime_to_V_arr[self.target]}),
         )
         if self.plan is not None:
             arguments.update(
                 _current_iid_arguments(plan=self.plan, flat_params=context.flat_params)
             )
-        return MappingProxyType(arguments)
+        return frozendict(arguments)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -554,7 +546,7 @@ class _OutsideReadArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         if context.ages is None:
             raise ValueError("A stored outside read needs its actual economic age.")
         arguments: dict[str, PytreeValue | ShapeDtypePytree] = {
@@ -565,13 +557,13 @@ class _OutsideReadArguments:
             arguments.update(
                 _current_iid_arguments(plan=self.plan, flat_params=context.flat_params)
             )
-        return MappingProxyType(arguments)
+        return frozendict(arguments)
 
 
 def _current_iid_arguments(
     *,
     plan: CurrentIIDPlan,
-    flat_params: Mapping[RegimeName, FlatRegimeParams | FlatEdgeParams],
+    flat_params: FlatParams,
 ) -> dict[str, PytreeValue]:
     """Supply a query's law parameters and numerical support as operands."""
     return {
@@ -639,6 +631,50 @@ def _query_landing_totals(*, counts: IntND) -> IntND:
     return sum_counts(counts=counts, axis=tuple(range(counts.ndim - 1)))
 
 
+def _definition_order(
+    *, definitions: frozendict[QueryKey, QueryNode]
+) -> tuple[QueryKey, ...]:
+    """Visit nodes by their reservation in the graph, including disconnected reads."""
+    if len({node.ordinal for node in definitions.values()}) != len(definitions):
+        raise ValueError("Query nodes must have distinct ordinals.")
+    return tuple(
+        by_position(items=definitions, position=lambda key: definitions[key].ordinal)
+    )
+
+
+def _graph_order(
+    *, definitions: frozendict[QueryKey, QueryNode], root: QueryKey
+) -> tuple[QueryKey, ...]:
+    """Resolve the same producer sequence for scalar and chunked evaluation."""
+    order = _definition_order(definitions=definitions)
+    positions = {key: position for position, key in enumerate(order)}
+    return demanded_query_order(
+        reads=frozendict({name: node.read for name, node in definitions.items()}),
+        dependencies=frozendict(
+            {
+                name: tuple(
+                    by_position(
+                        items=set(node.inputs.values()), position=positions.__getitem__
+                    )
+                )
+                for name, node in definitions.items()
+            }
+        ),
+        roots=(root,),
+    )
+
+
+def _information_nodes(
+    *, node: QueryNode, definitions: frozendict[QueryKey, QueryNode]
+) -> frozendict[QueryKey, QueryNode]:
+    """Collect a query's ancestors and every producer of their observed shocks."""
+    keys = set(node.ancestors)
+    for reader in (node, *(definitions[key] for key in node.ancestors)):
+        for aliases in reader.observation_aliases.values():
+            keys.update(aliases)
+    return frozendict({key: definitions[key] for key in keys})
+
+
 @dataclass(frozen=True, kw_only=True, eq=False)
 class ScalarPolicyQueries:
     """The same bound decision at one original agent or mapped destination.
@@ -647,7 +683,7 @@ class ScalarPolicyQueries:
     query's current parameters and canonical continuation enter explicitly.
     """
 
-    definitions: Mapping[str, QueryNode]
+    definitions: frozendict[QueryKey, QueryNode]
     """Phase-resolved canonical query nodes, including complete mapped contexts."""
     root: str
     """The node that acts.
@@ -664,31 +700,33 @@ class ScalarPolicyQueries:
         self,
         *,
         query: str,
-        states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[str, Mapping[str, PytreeValue]],
+        states: JaxDict[str, FloatND | IntND],
+        arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
-    ) -> Mapping[str, FloatND | IntND]:
+    ) -> dict[str, FloatND | IntND]:
         """Use the same canonical transfer at the immutable original source."""
         fixed = arguments[query]
         physical = {} if frame is None else frame.physical
         return _mapped_query_states(
             node=self.definitions[query],
-            available={
-                **cast("Mapping[str, PytreeValue]", fixed[_PROJECTION]),
-                **states,
-                **physical,
-                "period": fixed["period"],
-                "age": fixed["age"],
-                _PHYSICAL_CONTEXTS: {self.root: physical},
-            },
+            available=frozendict(
+                {
+                    **cast("ProjectionOperands", fixed[_PROJECTION]),
+                    **states,
+                    **physical,
+                    "period": fixed["period"],
+                    "age": fixed["age"],
+                    _PHYSICAL_CONTEXTS: {self.root: physical},
+                }
+            ),
         )
 
     def available(
         self,
         *,
         query: str,
-        states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[str, Mapping[str, PytreeValue]],
+        states: JaxDict[str, FloatND | IntND],
+        arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> BoolND:
         """Test the producing-context guard before its projection or physical law."""
@@ -696,14 +734,16 @@ class ScalarPolicyQueries:
         physical = {} if frame is None else frame.physical
         return _query_availability(
             node=self.definitions[query],
-            available={
-                **cast("Mapping[str, PytreeValue]", fixed[_PROJECTION]),
-                **states,
-                **physical,
-                "period": fixed["period"],
-                "age": fixed["age"],
-                _PHYSICAL_CONTEXTS: {self.root: physical},
-            },
+            available=frozendict(
+                {
+                    **cast("ProjectionOperands", fixed[_PROJECTION]),
+                    **states,
+                    **physical,
+                    "period": fixed["period"],
+                    "age": fixed["age"],
+                    _PHYSICAL_CONTEXTS: {self.root: physical},
+                }
+            ),
         )
 
     def observation_available(
@@ -711,8 +751,8 @@ class ScalarPolicyQueries:
         *,
         query: str,
         group: ShockGroupName,
-        states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[str, Mapping[str, PytreeValue]],
+        states: JaxDict[str, FloatND | IntND],
+        arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> BoolND:
         """Reveal one signal when any proved-equivalent producing alias is active."""
@@ -722,11 +762,13 @@ class ScalarPolicyQueries:
             group=group,
             definitions=self.definitions,
             arguments=arguments,
-            available={
-                **states,
-                **physical,
-                _PHYSICAL_CONTEXTS: {self.root: physical},
-            },
+            available=frozendict(
+                {
+                    **states,
+                    **physical,
+                    _PHYSICAL_CONTEXTS: {self.root: physical},
+                }
+            ),
         )
 
     def observation_inputs(
@@ -734,10 +776,10 @@ class ScalarPolicyQueries:
         *,
         query: str,
         group: ShockGroupName,
-        states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[str, Mapping[str, PytreeValue]],
+        states: JaxDict[str, FloatND | IntND],
+        arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
-    ) -> Mapping[str, FloatND | IntND]:
+    ) -> dict[str, FloatND | IntND]:
         """Map only the proved producing law inputs after its guard is admitted."""
         physical = {} if frame is None else frame.physical
         return _observation_inputs(
@@ -746,52 +788,36 @@ class ScalarPolicyQueries:
             definitions=self.definitions,
             arguments=arguments,
             period=self.period,
-            available={
-                **states,
-                **physical,
-                _PHYSICAL_CONTEXTS: {self.root: physical},
-            },
+            available=frozendict(
+                {
+                    **states,
+                    **physical,
+                    _PHYSICAL_CONTEXTS: {self.root: physical},
+                }
+            ),
         )
 
     def arguments(
         self,
         *,
         context: CoreBuildContext,
-        fixed_flat_params: FlatParams = MappingProxyType({}),
-    ) -> Mapping[str, Mapping[str, PytreeValue | ShapeDtypePytree]]:
+        fixed_flat_params: FlatParams = frozendict({}),
+    ) -> frozendict[str, CoreArguments]:
         """Build canonical explicit operands for each demanded scalar query.
 
         Simulation supplies the immutable original state pool in ``context``;
         target action grids, law nodes and continuation operands retain their
         existing native argument builders.
         """
-        return MappingProxyType(
+        return frozendict(
             {
                 name: _QueryArguments(
                     node=node,
                     base=_node_inputs(node=node, period=node.read.period)[0],
                     fixed_flat_params=fixed_flat_params,
-                    information_nodes={
-                        key: self.definitions[key]
-                        for key in dict.fromkeys(
-                            (
-                                *node.ancestors,
-                                *(
-                                    producer
-                                    for aliases in node.observation_aliases.values()
-                                    for producer in aliases
-                                ),
-                                *(
-                                    source
-                                    for ancestor in node.ancestors
-                                    for aliases in self.definitions[
-                                        ancestor
-                                    ].observation_aliases.values()
-                                    for source in aliases
-                                ),
-                            )
-                        )
-                    },
+                    information_nodes=_information_nodes(
+                        node=node, definitions=self.definitions
+                    ),
                 )(context)
                 for name, node in self.definitions.items()
             }
@@ -803,38 +829,38 @@ class ScalarPolicyQueries:
         source_state_names: frozenset[StateName],
         flat_params: FlatParams,
         ages: TimeAxis,
-        fixed_flat_params: FlatParams = MappingProxyType({}),
-    ) -> Mapping[str, Mapping[str, PytreeValue]]:
+        fixed_flat_params: FlatParams = frozendict({}),
+    ) -> frozendict[QueryKey, QueryArguments]:
         """Bind only clock and transfer operands, without policy value inputs."""
         params = _query_flat_params(
             flat_params=flat_params, fixed_flat_params=fixed_flat_params
         )
-        return MappingProxyType(
+        return frozendict(
             {
-                name: {
-                    "period": jnp.int32(node.read.period),
-                    "age": ages.values[node.read.period],
-                    _PROJECTION: _projection_operands(
-                        node=node,
-                        source_state_names=source_state_names,
-                        flat_params=params,
-                    ),
-                }
+                name: frozendict(
+                    {
+                        "period": jnp.int32(node.read.period),
+                        "age": ages.values[node.read.period],
+                        _PROJECTION: _projection_operands(
+                            node=node,
+                            source_state_names=source_state_names,
+                            flat_params=params,
+                        ),
+                    }
+                )
                 for name, node in self.definitions.items()
             }
         )
 
+    @functools.cached_property
+    def _order(self) -> tuple[QueryKey, ...]:
+        """Resolve the demanded nodes once for landings and evaluation."""
+        return _graph_order(definitions=self.definitions, root=self.root)
+
     @property
     def landing_checks(self) -> tuple[QueryLandingCheck, ...]:
         """Match the reached-landing lane to each actual producing query/date."""
-        order = demanded_query_order(
-            reads={name: node.read for name, node in self.definitions.items()},
-            dependencies={
-                name: tuple(node.inputs.values())
-                for name, node in self.definitions.items()
-            },
-            roots=(self.root,),
-        )
+        order = self._order
         return tuple(
             query_landing_check(
                 check=check, source=node.read.target, period=node.read.period
@@ -848,12 +874,14 @@ class ScalarPolicyQueries:
     def _node_value_reads(self) -> tuple[tuple[str, ValueRead], ...]:
         """Each node's continuation reads, walked once per graph for every core key.
 
+        Include every node bound by `arguments`, even outside the root schedule.
         Nested graphs share query instances, so the walk is linear in the distinct
         graphs rather than in the paths through them.
         """
         return tuple(
             (name, read)
-            for name, node in self.definitions.items()
+            for name in _definition_order(definitions=self.definitions)
+            for node in (self.definitions[name],)
             for read in _node_inputs(node=node, period=node.read.period)[1]
         )
 
@@ -881,8 +909,8 @@ class ScalarPolicyQueries:
     def __call__(
         self,
         *,
-        states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[str, Mapping[str, PytreeValue]],
+        states: JaxDict[str, FloatND | IntND],
+        arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> PolicyAnswer:
         """Return the same canonical answer without retaining current coordinates."""
@@ -892,42 +920,36 @@ class ScalarPolicyQueries:
     def evaluate(
         self,
         *,
-        states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[str, Mapping[str, PytreeValue]],
+        states: JaxDict[str, FloatND | IntND],
+        arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
-    ) -> tuple[PolicyAnswer, Mapping[StateName, FloatND | IntND]]:
+    ) -> tuple[PolicyAnswer, dict[StateName, FloatND | IntND]]:
         """Resolve only demanded typed reads and invoke their shared scalar rule."""
-        order = demanded_query_order(
-            reads={name: node.read for name, node in self.definitions.items()},
-            dependencies={
-                name: tuple(node.inputs.values())
-                for name, node in self.definitions.items()
-            },
-            roots=(self.root,),
+        order = self._order
+        prepared = frozendict(
+            {
+                name: with_contracted_tables(
+                    node=self.definitions[name], arguments=fixed
+                )
+                for name, fixed in arguments.items()
+            }
         )
-        prepared = {
-            name: with_contracted_tables(node=self.definitions[name], arguments=fixed)
-            for name, fixed in arguments.items()
-        }
         if any(prepared[name] is not fixed for name, fixed in arguments.items()):
             arguments = prepared
         answers = {}
         for name in order:
             node = self.definitions[name]
-            fixed = {
-                **{
-                    key: value
-                    for key, value in arguments[name].items()
-                    if name == self.root or key != "taste_shock_key"
-                },
-                _ACTING: name == self.root
-                and node.read.kind in {QueryKind.RAW, QueryKind.PARTICIPATING},
-            }
-            from _lcm.query_information import (  # noqa: PLC0415
-                InformationQueryCell,
-                has_information,
+            fixed = frozendict(
+                {
+                    **{
+                        key: value
+                        for key, value in arguments[name].items()
+                        if name == self.root or key != "taste_shock_key"
+                    },
+                    _ACTING: name == self.root
+                    and node.read.kind in {QueryKind.RAW, QueryKind.PARTICIPATING},
+                }
             )
-
             if has_information(
                 node=node, definitions=self.definitions, period=node.read.period
             ):
@@ -936,12 +958,14 @@ class ScalarPolicyQueries:
                     node=node,
                     definitions=self.definitions,
                     period=node.read.period,
-                    fixed={
-                        key: value for key, value in fixed.items() if key != _PROJECTION
-                    },
-                    projection_operands=cast(
-                        "Mapping[str, PytreeValue]", fixed[_PROJECTION]
+                    fixed=frozendict(
+                        {
+                            key: value
+                            for key, value in fixed.items()
+                            if key != _PROJECTION
+                        }
                     ),
+                    projection_operands=cast("ProjectionOperands", fixed[_PROJECTION]),
                     information_arguments=arguments,
                     realised_root=self.root if frame is not None else None,
                     root_frame=frame,
@@ -969,12 +993,10 @@ class ScalarPolicyQueries:
                 },
                 node=node,
                 period=node.read.period,
-                fixed={
-                    key: value for key, value in fixed.items() if key != _PROJECTION
-                },
-                projection_operands=cast(
-                    "Mapping[str, PytreeValue]", fixed[_PROJECTION]
+                fixed=frozendict(
+                    {key: value for key, value in fixed.items() if key != _PROJECTION}
                 ),
+                projection_operands=cast("ProjectionOperands", fixed[_PROJECTION]),
             )
         answer = answers[self.root]
         root = self.definitions[self.root]
@@ -986,14 +1008,15 @@ class ScalarPolicyQueries:
                 guard=jnp.asarray(a=True),
                 source=states,
                 node=root,
-                fixed={**fixed, **physical, _PHYSICAL_CONTEXTS: {self.root: physical}},
-                projection_operands=cast(
-                    "Mapping[str, PytreeValue]", fixed[_PROJECTION]
+                fixed=frozendict(
+                    {**fixed, **physical, _PHYSICAL_CONTEXTS: {self.root: physical}}
                 ),
+                projection_operands=cast("ProjectionOperands", fixed[_PROJECTION]),
             )
-            operands.update(
-                {name: answers[producer] for name, producer in root.inputs.items()}
-            )
+            operands = {
+                **operands,
+                **{name: answers[producer] for name, producer in root.inputs.items()},
+            }
             updates = {
                 name: helper(
                     **{
@@ -1019,12 +1042,12 @@ def build_policy_query_kernel(
     *,
     root_context: SolverBuildContext,
     period: int,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     root: str,
     chunk_size: int,
-    outside_tables: Mapping[str, tuple[Mapping[str, QueryNode], str]] = (
-        MappingProxyType({})
-    ),
+    outside_tables: frozendict[
+        str, tuple[frozendict[QueryKey, QueryNode], QueryKey]
+    ] = (frozendict({})),
     halvings: int = 0,
 ) -> _PolicyQueryKernel:
     """Expand one genuine occupant root into a common-chunk native query loop.
@@ -1038,27 +1061,22 @@ def build_policy_query_kernel(
         raise ValueError("A native query chunk must be positive.")
     _admit_query_solver(context=root_context, period=period)
     root_space = root_context.state_action_space
-    size = math.prod(value.size for value in root_space.states.values())
+    state_shape = tuple(root_space.states[name].size for name in root_space.state_names)
+    size = math.prod(state_shape)
     chunk_size = min(chunk_size, size)
     row_batch = _row_batch(chunk_size=chunk_size, halvings=halvings)
     bank_size = _get_padded_query_bank_size(size=size, chunk_size=chunk_size)
     member_shape = (len(root_context.members),)
     value_shape = (
-        *(value.size for value in root_space.states.values()),
+        *state_shape,
         *member_shape,
     )
     bank_shape = (bank_size, *member_shape)
     dtype = jnp.asarray(0.0).dtype
-    host_buffers = MappingProxyType(
+    host_buffers = frozendict(
         {"query_banks": jax.ShapeDtypeStruct((2, *bank_shape), dtype)}
     )
-    order = demanded_query_order(
-        reads={name: node.read for name, node in definitions.items()},
-        dependencies={
-            name: tuple(node.inputs.values()) for name, node in definitions.items()
-        },
-        roots=(root,),
-    )
+    order = _graph_order(definitions=definitions, root=root)
     if (
         definitions[root].read.kind is not QueryKind.FULL
         or definitions[root].read.target != root_context.regime_name
@@ -1067,8 +1085,6 @@ def build_policy_query_kernel(
     builders: dict[str, _QueryArguments] = {}
     cores: dict[str, _QueryCore] = {}
     reads: list[ValueRead] = []
-    from _lcm.query_information import pinned_support  # noqa: PLC0415
-
     for name in order:
         node = definitions[name]
         _admit_node(node=node, period=period)
@@ -1077,27 +1093,7 @@ def build_policy_query_kernel(
         builders[name] = _QueryArguments(
             node=node,
             base=base,
-            information_nodes={
-                key: definitions[key]
-                for key in dict.fromkeys(
-                    (
-                        *node.ancestors,
-                        *(
-                            producer
-                            for aliases in node.observation_aliases.values()
-                            for producer in aliases
-                        ),
-                        *(
-                            source
-                            for ancestor in node.ancestors
-                            for aliases in definitions[
-                                ancestor
-                            ].observation_aliases.values()
-                            for source in aliases
-                        ),
-                    )
-                )
-            },
+            information_nodes=_information_nodes(node=node, definitions=definitions),
         )
         cores[name] = _QueryCore(
             node=node,
@@ -1117,23 +1113,27 @@ def build_policy_query_kernel(
     bank_arguments = _BankArguments(
         regime=root_context.regime_name, shape=bank_shape, dtype=dtype
     )
-    schedule = _query_schedule(definitions={name: definitions[name] for name in order})
+    frozen_builders = frozendict(builders)
+    schedule = _query_schedule(definitions=definitions, order=order)
     stored = {
         name: read
         for name in order
         if (read := definitions[name].outside_value) is not None
     }
     tables = _outside_programs(
-        reads=stored,
+        reads=tuple(stored[name] for name in order if name in stored),
         outside_tables=outside_tables,
         reader=root_context.regime_name,
         width=chunk_size,
         row_batch=row_batch,
     )
+    table_order = unique_in_order(
+        OUTSIDE_PROGRAM + stored[name].label for name in order if name in stored
+    )
     # The chunk loop takes each table's values and support under these names.
     table_arguments = {
         name: (f"_lcm_outside_value_{index}", f"_lcm_outside_support_{index}")
-        for index, name in enumerate(tables)
+        for index, name in enumerate(table_order)
     }
     programs = {
         **tables,
@@ -1152,24 +1152,26 @@ def build_policy_query_kernel(
         "_chunks": CoreProgram(
             name="_chunks",
             function=_QueryChunks(
-                source=_source_chunk(width=chunk_size),
-                cores=MappingProxyType(cores),
+                source=_source_chunk(width=chunk_size, names=root_space.state_names),
+                cores=frozendict(cores),
                 schedule=schedule,
                 raw_sources=_own_raw_evaluation_sources(
                     root=root, definitions=definitions, period=period
                 ),
                 chunks=bank_shape[0] // chunk_size,
-                outside=MappingProxyType(
+                outside=frozendict(
                     {
                         name: table_arguments[OUTSIDE_PROGRAM + read.label]
                         for name, read in stored.items()
                     }
                 ),
             ),
-            argument_builder=_ChunkArguments(bank=bank_arguments, builders=builders),
+            argument_builder=_ChunkArguments(
+                bank=bank_arguments, builders=frozen_builders
+            ),
             requirements=CoreExecutionRequirements(
                 value_reads=tuple(reads),
-                internal_inputs=MappingProxyType(
+                internal_inputs=frozendict(
                     {
                         argument: InternalInputRef(producer=name, label=label)
                         for name, arguments in table_arguments.items()
@@ -1213,9 +1215,10 @@ def build_policy_query_kernel(
         ),
     }
     return _PolicyQueryKernel(
-        programs=MappingProxyType(programs),
-        builders=MappingProxyType(builders),
-        definitions=MappingProxyType({name: definitions[name] for name in order}),
+        programs=frozendict(programs),
+        program_order=(*table_order, "_initialize", "_chunks", "_finish"),
+        builders=frozen_builders,
+        definitions=frozendict({name: definitions[name] for name in order}),
         root=root,
         chunk_size=chunk_size,
         root_context=root_context,
@@ -1227,20 +1230,18 @@ def build_policy_query_kernel(
 
 def _outside_programs(
     *,
-    reads: Mapping[str, OutsideValueRead],
-    outside_tables: Mapping[str, tuple[Mapping[str, QueryNode], str]],
+    reads: tuple[OutsideValueRead, ...],
+    outside_tables: frozendict[str, tuple[frozendict[QueryKey, QueryNode], QueryKey]],
     reader: RegimeName,
     width: int,
     row_batch: int,
-) -> Mapping[str, CoreProgram]:
+) -> frozendict[str, CoreProgram]:
     """One program per destination table the stored reads take, by program name.
 
     Reads with the same label take one table.
     """
-    from _lcm.outside_values import outside_value_program  # noqa: PLC0415
-
     programs: dict[str, CoreProgram] = {}
-    for read in reads.values():
+    for read in reads:
         name = OUTSIDE_PROGRAM + read.label
         if name in programs:
             continue
@@ -1256,7 +1257,7 @@ def _outside_programs(
             width=width,
             row_batch=row_batch,
         )
-    return MappingProxyType(programs)
+    return frozendict(programs)
 
 
 def query_value_reads(
@@ -1287,14 +1288,12 @@ def query_value_reads(
 
 
 def _own_raw_evaluation_sources(
-    *, root: str, definitions: Mapping[str, QueryNode], period: int
-) -> Mapping[str, str]:
+    *, root: str, definitions: frozendict[QueryKey, QueryNode], period: int
+) -> frozendict[QueryKey, QueryKey]:
     """Prove a terminal no-action own-RAW and root use identical canonical inputs."""
-    from _lcm.query_information import has_information  # noqa: PLC0415
-
     node = definitions[root]
     if node.own_raw is None:
-        return MappingProxyType({})
+        return frozendict({})
     raw = definitions[node.own_raw]
     context = node.context
     if (
@@ -1325,17 +1324,17 @@ def _own_raw_evaluation_sources(
             for candidate in (node, raw)
         )
     ):
-        return MappingProxyType({})
-    return MappingProxyType({root: node.own_raw})
+        return frozendict({})
+    return frozendict({root: node.own_raw})
 
 
 @dataclass(frozen=True, kw_only=True)
 class _EmptyArguments:
     """Native initialization has no materialized input owner."""
 
-    def __call__(self, context: CoreBuildContext) -> Mapping[str, PytreeValue]:
+    def __call__(self, context: CoreBuildContext) -> frozendict[str, PytreeValue]:
         del context
-        return MappingProxyType({})
+        return frozendict({})
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -1365,11 +1364,11 @@ class _BankArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         sharding = context.next_regime_to_V_arr[self.regime].sharding
         if isinstance(sharding, jax.NamedSharding):
             sharding = jax.NamedSharding(sharding.mesh, jax.P())
-        return MappingProxyType(
+        return frozendict(
             {"bank": jax.ShapeDtypeStruct(self.shape, self.dtype, sharding=sharding)}
         )
 
@@ -1470,12 +1469,12 @@ class _ChunkArguments:
     """Every query's canonical arguments, the source grids and the bank carry."""
 
     bank: _BankArguments
-    builders: Mapping[str, _QueryArguments]
+    builders: frozendict[QueryKey, _QueryArguments]
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
-        return MappingProxyType({**self.operands(context), **self.bank(context)})
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
+        return frozendict({**self.operands(context), **self.bank(context)})
 
     def operands(
         self, context: CoreBuildContext
@@ -1485,7 +1484,7 @@ class _ChunkArguments:
             "states": cast("StateActionSpace", context.state_action_space).states,
             _QUERY_ARGUMENTS: cast(
                 "PytreeValue",
-                MappingProxyType(
+                frozendict(
                     {name: builder(context) for name, builder in self.builders.items()}
                 ),
             ),
@@ -1506,31 +1505,33 @@ class _QueryChunks:
     """
 
     source: _SourceChunk
-    cores: Mapping[str, _QueryCore]
+    cores: frozendict[QueryKey, _QueryCore]
     schedule: tuple[InternalDispatch, ...]
     chunks: int
-    raw_sources: Mapping[str, str] = MappingProxyType({})  # noqa: PAN003 - internal query keys, not regime/state names
+    raw_sources: frozendict[QueryKey, QueryKey] = frozendict({})
     """Consumer to proven own-RAW producer, confined to one source chunk."""
-    outside: Mapping[str, tuple[str, str]] = MappingProxyType({})
+    outside: frozendict[QueryKey, tuple[str, str]] = frozendict({})
     """Stored outside read to the arguments holding its table's values and support."""
 
     def __call__(
         self,
         *,
-        states: Mapping[str, FloatND | IntND],
+        states: JaxDict[str, FloatND | IntND],
         bank: FloatND,
-        query_arguments: Mapping[str, Mapping[str, PytreeValue]],
+        query_arguments: frozendict[QueryKey, QueryArguments],
         **tables: FloatND | BoolND,
     ) -> _ChunkOutput:
         """Run every chunk; `tables` holds the tables the stored reads take."""
-        query_arguments = {
-            name: (
-                with_contracted_tables(node=core.node, arguments=arguments)
-                if (core := self.cores.get(name)) is not None
-                else arguments
-            )
-            for name, arguments in query_arguments.items()
-        }
+        query_arguments = frozendict(
+            {
+                name: (
+                    with_contracted_tables(node=core.node, arguments=arguments)
+                    if (core := self.cores.get(name)) is not None
+                    else arguments
+                )
+                for name, arguments in query_arguments.items()
+            }
+        )
         source_size = math.prod(value.size for value in states.values())
         full_chunks = (
             0 < source_size <= jnp.iinfo(jnp.int32).max
@@ -1603,11 +1604,14 @@ class _SourceChunk:
     """Gather a padded source chunk under native compiler/placement admission."""
 
     width: int
+    names: tuple[str, ...]
+    """The source's state names in the order of its value axes."""
 
     def __call__(
-        self, *, states: Mapping[str, FloatND | IntND], start: IntND
+        self, *, states: JaxDict[str, FloatND | IntND], start: IntND
     ) -> tuple[dict[str, FloatND | IntND], BoolND]:
-        extents = tuple(value.size for value in states.values())
+        # `states` is a compiled program's argument and has no order of its own.
+        extents = tuple(states[name].size for name in self.names)
         size = math.prod(extents)
         positions = jnp.arange(self.width, dtype=jnp.int32) + start
         indices = (
@@ -1617,17 +1621,17 @@ class _SourceChunk:
         )
         return (
             {
-                name: value[index]
-                for (name, value), index in zip(states.items(), indices, strict=True)
+                name: states[name][index]
+                for name, index in zip(self.names, indices, strict=True)
             },
             positions < size,
         )
 
 
 @functools.cache
-def _source_chunk(*, width: int) -> _SourceChunk:
-    """Reuse the identical width-only gather without retaining source arrays."""
-    return _SourceChunk(width=width)
+def _source_chunk(*, width: int, names: tuple[str, ...]) -> _SourceChunk:
+    """Reuse the identical gather without retaining source arrays."""
+    return _SourceChunk(width=width, names=names)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1635,18 +1639,18 @@ class _QueryArguments:
     """Canonical target arguments plus one fixed source chunk prototype."""
 
     node: QueryNode
-    base: Callable[..., Mapping[str, PytreeValue | ShapeDtypePytree]]
-    fixed_flat_params: FlatParams = MappingProxyType({})
-    information_nodes: Mapping[str, QueryNode] = MappingProxyType({})
+    base: CoreArgumentBuilder
+    fixed_flat_params: FlatParams = frozendict({})
+    information_nodes: frozendict[QueryKey, QueryNode] = frozendict({})
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         """Build the exact prototype shared by lowering and every real chunk."""
         context = replace(
             context,
             flat_params=_query_flat_params(
-                flat_params=cast("FlatParams", context.flat_params),
+                flat_params=context.flat_params,
                 fixed_flat_params=self.fixed_flat_params,
             ),
         )
@@ -1665,12 +1669,6 @@ class _QueryArguments:
         if self.node.sample is not None:
             arguments[_DRAWS] = _sample_draws(node=self.node)
         if self.information_nodes:
-            from _lcm.current_iid import (  # noqa: PLC0415
-                CURRENT_IID_ARGUMENT,
-                CURRENT_IID_NODES_ARGUMENT,
-                CURRENT_IID_ROWS_ARGUMENT,
-            )
-
             keys = {
                 "period",
                 "age",
@@ -1681,9 +1679,9 @@ class _QueryArguments:
             # Freeze the producer's key order before shape-only tree conversion.
             arguments[_INFORMATION] = cast(
                 "ShapeDtypePytree",
-                MappingProxyType(
+                frozendict(
                     {
-                        name: MappingProxyType(
+                        name: frozendict(
                             {
                                 **{
                                     key: value
@@ -1712,13 +1710,11 @@ class _QueryArguments:
                     }
                 ),
             )
-        return MappingProxyType(arguments)
+        return frozendict(arguments)
 
 
 def _sample_draws(*, node: QueryNode) -> FloatND:
     """A drawn query's unit-cube points, an operand so that no trace holds them."""
-    from _lcm.query_information import sample_uniforms  # noqa: PLC0415
-
     return jnp.asarray(sample_uniforms(node=node))
 
 
@@ -1731,7 +1727,7 @@ def query_parameter_namespaces(*, builder: CoreArgumentBuilder) -> frozenset[str
         )
     # The chunk loop runs every query of the period with its own arguments.
     queries = (
-        tuple(builder.builders.values())
+        builder.builders.values()
         if isinstance(builder, _ChunkArguments)
         else (builder,)
         if isinstance(builder, _QueryArguments)
@@ -1767,14 +1763,14 @@ def _query_node_parameter_namespaces(
 
 def _query_projection_operands(
     *, node: QueryNode, context: CoreBuildContext
-) -> Mapping[str, PytreeValue]:
+) -> ProjectionOperands:
     """Bind each producing context's exact current-call transfer parameters."""
     return _projection_operands(
         node=node,
         source_state_names=frozenset(
             cast("StateActionSpace", context.state_action_space).state_names
         ),
-        flat_params=cast("FlatParams", context.flat_params),
+        flat_params=context.flat_params,
     )
 
 
@@ -1785,15 +1781,15 @@ def _query_flat_params(
     namespaces: dict[tuple[str, ...], FlatRegimeParams] = {}
     for parameters in (fixed_flat_params, flat_params):
         for path, leaves in flat_namespaces(parameters):
-            namespaces[path] = MappingProxyType({**namespaces.get(path, {}), **leaves})
+            namespaces[path] = frozendict({**namespaces.get(path, {}), **leaves})
     merged: dict[RegimeName, FlatRegimeParams | FlatEdgeParams] = {
         path[0]: leaves for path, leaves in namespaces.items() if path[0] != EDGES
     }
     if EDGES in fixed_flat_params or EDGES in flat_params:
-        merged[EDGES] = MappingProxyType(
+        merged[EDGES] = frozendict(
             {path[1]: leaves for path, leaves in namespaces.items() if path[0] == EDGES}
         )
-    return MappingProxyType(merged)
+    return frozendict(merged)
 
 
 def _projection_operands(
@@ -1801,7 +1797,7 @@ def _projection_operands(
     node: QueryNode,
     source_state_names: frozenset[StateName],
     flat_params: FlatParams,
-) -> Mapping[str, PytreeValue]:
+) -> ProjectionOperands:
     """Read the same canonical transfer paths for policies and entry frames."""
     operands = {}
     for name, path in node.read.operand_paths.items():
@@ -1814,7 +1810,7 @@ def _projection_operands(
         operands[name] = regime_kernel_params(
             flat_params, regime_name=cast("str", path[0])
         )[cast("str", path[1])]
-    return MappingProxyType(operands)
+    return frozendict(operands)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -1824,8 +1820,8 @@ class _QueryCore:
     node: QueryNode
     period: int
     name: str = ""
-    definitions: Mapping[str, QueryNode] = field(
-        default=MappingProxyType({}), repr=False
+    definitions: frozendict[QueryKey, QueryNode] = field(
+        default=frozendict({}), repr=False
     )
     """Whole query graph; omitted from the repr `jax.jit` takes of this callable."""
     row_batch: int = _ROW_BATCH
@@ -1837,48 +1833,45 @@ class _QueryCore:
             function=_RawQueryEvaluation(
                 node=self.node,
                 period=self.period,
-                fixed={
-                    name: value
-                    for name, value in arguments.items()
-                    if name not in {*self.node.inputs, _SOURCE, _LIVE, _PROJECTION}
-                },
-                projection_operands=cast(
-                    "Mapping[str, PytreeValue]", arguments[_PROJECTION]
+                fixed=frozendict(
+                    {
+                        name: value
+                        for name, value in arguments.items()
+                        if name not in {*self.node.inputs, _SOURCE, _LIVE, _PROJECTION}
+                    }
                 ),
+                projection_operands=cast("ProjectionOperands", arguments[_PROJECTION]),
             ),
             operands=(
                 cast("BoolND", arguments[_LIVE]),
-                cast("Mapping[str, FloatND | IntND]", arguments[_SOURCE]),
+                cast("JaxDict[str, FloatND | IntND]", arguments[_SOURCE]),
             ),
         )
 
     def __call__(self, **arguments: PytreeValue) -> PolicyAnswer:
         """Select target actions at mapped coordinates, retaining common tuples."""
-        source = cast("Mapping[str, FloatND | IntND]", arguments[_SOURCE])
+        source = cast("JaxDict[str, FloatND | IntND]", arguments[_SOURCE])
         live = cast("BoolND", arguments[_LIVE])
         dependencies = {
             name: cast("PolicyAnswer", arguments[name]) for name in self.node.inputs
         }
-        fixed = {
-            name: value
-            for name, value in arguments.items()
-            if name
-            not in {
-                *self.node.inputs,
-                _SOURCE,
-                _LIVE,
-                _PROJECTION,
-                _EVALUATED,
-                _OUTSIDE,
+        fixed = frozendict(
+            {
+                name: value
+                for name, value in arguments.items()
+                if name
+                not in {
+                    *self.node.inputs,
+                    _SOURCE,
+                    _LIVE,
+                    _PROJECTION,
+                    _EVALUATED,
+                    _OUTSIDE,
+                }
             }
-        }
-        projection_operands = cast("Mapping[str, PytreeValue]", arguments[_PROJECTION])
-        table = cast("OutsideTable | None", arguments.get(_OUTSIDE))
-        from _lcm.query_information import (  # noqa: PLC0415
-            InformationQueryCell,
-            has_information,
         )
-
+        projection_operands = cast("ProjectionOperands", arguments[_PROJECTION])
+        table = cast("OutsideTable | None", arguments.get(_OUTSIDE))
         information = has_information(
             node=self.node, definitions=self.definitions, period=self.period
         )
@@ -1891,8 +1884,8 @@ class _QueryCore:
                 fixed=fixed,
                 projection_operands=projection_operands,
                 information_arguments=cast(
-                    "Mapping[str, Mapping[str, PytreeValue]]",
-                    arguments.get(_INFORMATION, {}),
+                    "frozendict[QueryKey, QueryArguments]",
+                    arguments.get(_INFORMATION, frozendict({})),
                 ),
                 row_batch=self.row_batch,
                 outside=table,
@@ -1917,8 +1910,8 @@ class _QueryCore:
         def lane(
             item: tuple[
                 BoolND,
-                Mapping[str, FloatND | IntND],
-                Mapping[str, tuple[FloatND, IntND, BoolND]],
+                JaxDict[str, FloatND | IntND],
+                dict[str, tuple[FloatND, IntND, BoolND]],
                 EvaluatedQAndF | None,
             ],
         ) -> PolicyAnswer:
@@ -1971,11 +1964,11 @@ class _RawQueryEvaluation:
 
     node: QueryNode
     period: int
-    fixed: Mapping[str, PytreeValue]
-    projection_operands: Mapping[str, PytreeValue]
+    fixed: QueryArguments
+    projection_operands: ProjectionOperands
 
     def __call__(
-        self, item: tuple[BoolND, Mapping[str, FloatND | IntND]]
+        self, item: tuple[BoolND, JaxDict[str, FloatND | IntND]]
     ) -> EvaluatedQAndF:
         live, source = item
         arguments, _ = query_arguments(
@@ -1991,17 +1984,13 @@ class _RawQueryEvaluation:
 
 
 def with_contracted_tables(
-    *, node: QueryNode, arguments: Mapping[str, PytreeValue]
-) -> Mapping[str, PytreeValue]:
+    *, node: QueryNode, arguments: QueryArguments
+) -> QueryArguments:
     """Return `arguments` with the contracted tables `node`'s problem reads.
 
     Called before a query's lanes are mapped, so each table is built once per
     call rather than once per lane under the query's guard.
     """
-    from _lcm.regime_building.Q_and_F import (  # noqa: PLC0415
-        prepare_contracted_values,
-    )
-
     return prepare_contracted_values(
         function=node.context.Q_and_F_functions.get(node.read.period),
         arguments=arguments,
@@ -2057,13 +2046,13 @@ def map_lanes[T: PytreeValue, R: PytreeValue](
 # keyword-only-exempt: library-callback=jax.vmap
 def _query_cell(
     live: BoolND,
-    source: Mapping[str, FloatND | IntND],
-    dependencies: Mapping[str, PolicyAnswer],
+    source: JaxDict[str, FloatND | IntND],
+    dependencies: dict[QueryKey, PolicyAnswer],
     *,
     node: QueryNode,
     period: int,
-    fixed: Mapping[str, PytreeValue],
-    projection_operands: Mapping[str, PytreeValue],
+    fixed: QueryArguments,
+    projection_operands: ProjectionOperands,
     stay: StayTable | None = None,
     evaluated: EvaluatedQAndF | None = None,
 ) -> PolicyAnswer:
@@ -2072,14 +2061,18 @@ def _query_cell(
     A given `stay` is this cell's action table evaluated without participation
     at a row its action problem cannot tell apart from this one.
     """
-    available = {
-        **projection_operands,
-        **source,
-        "period": fixed["period"],
-        "age": fixed["age"],
-        _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
-        **{name: fixed[name] for name in node.read.physical_inputs if name in fixed},
-    }
+    available = frozendict(
+        {
+            **projection_operands,
+            **source,
+            "period": fixed["period"],
+            "age": fixed["age"],
+            _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
+            **{
+                name: fixed[name] for name in node.read.physical_inputs if name in fixed
+            },
+        }
+    )
     if node.available is not None or node.decision is not None:
         active = _query_availability(node=node, available=available)
 
@@ -2128,38 +2121,36 @@ def _query_cell(
 def _stored_cell(
     *,
     live: BoolND,
-    source: Mapping[str, FloatND | IntND],
-    dependencies: Mapping[str, PolicyAnswer],
+    source: JaxDict[str, FloatND | IntND],
+    dependencies: dict[QueryKey, PolicyAnswer],
     node: QueryNode,
     table: OutsideTable,
-    fixed: Mapping[str, PytreeValue],
-    projection_operands: Mapping[str, PytreeValue],
+    fixed: QueryArguments,
+    projection_operands: ProjectionOperands,
 ) -> PolicyAnswer:
     """Gather a stored outside read whose callers realise no shocks.
 
     A stored read is a Raw read, which depends on no other query.
     """
     del dependencies
-    from _lcm.outside_values import read_outside_value  # noqa: PLC0415
-
     return read_outside_value(
         node=node,
         table=table,
         live=live,
-        available={
-            **projection_operands,
-            **source,
-            "period": fixed["period"],
-            "age": fixed["age"],
-            _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
-        },
-        codes=MappingProxyType({}),
+        available=frozendict(
+            {
+                **projection_operands,
+                **source,
+                "period": fixed["period"],
+                "age": fixed["age"],
+                _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
+            }
+        ),
+        codes={},
     )
 
 
-def _query_availability(
-    *, node: QueryNode, available: Mapping[str, PytreeValue]
-) -> BoolND:
+def _query_availability(*, node: QueryNode, available: AvailableOperands) -> BoolND:
     """One scalar guard binder for native solve and original-row replay."""
     if node.available is None:
         return jnp.asarray(a=True)
@@ -2180,9 +2171,9 @@ def _observation_available(
     *,
     node: QueryNode,
     group: ShockGroupName,
-    definitions: Mapping[str, QueryNode],
-    arguments: Mapping[str, Mapping[str, PytreeValue]],
-    available: Mapping[str, PytreeValue],
+    definitions: frozendict[QueryKey, QueryNode],
+    arguments: frozendict[QueryKey, QueryArguments],
+    available: AvailableOperands,
 ) -> BoolND:
     """Short-circuit equivalent aliases without evaluating their transfers."""
     active = jnp.asarray(a=False)
@@ -2190,16 +2181,18 @@ def _observation_available(
         fixed = arguments[producer]
 
         def read_available(
-            *, producer: str = producer, fixed: Mapping[str, PytreeValue] = fixed
+            *, producer: str = producer, fixed: QueryArguments = fixed
         ) -> BoolND:
             return _query_availability(
                 node=definitions[producer],
-                available={
-                    **available,
-                    **cast("Mapping[str, PytreeValue]", fixed[_PROJECTION]),
-                    "period": fixed["period"],
-                    "age": fixed["age"],
-                },
+                available=frozendict(
+                    {
+                        **available,
+                        **cast("ProjectionOperands", fixed[_PROJECTION]),
+                        "period": fixed["period"],
+                        "age": fixed["age"],
+                    }
+                ),
             )
 
         present = vary_carry_like_body(
@@ -2213,12 +2206,12 @@ def _observation_inputs(
     *,
     node: QueryNode,
     group: ShockGroupName,
-    definitions: Mapping[str, QueryNode],
-    arguments: Mapping[str, Mapping[str, PytreeValue]],
+    definitions: frozendict[QueryKey, QueryNode],
+    arguments: frozendict[QueryKey, QueryArguments],
     period: int,
-    available: Mapping[str, PytreeValue],
+    available: AvailableOperands,
     guard: BoolND | None = None,
-) -> Mapping[str, FloatND | IntND]:
+) -> dict[str, FloatND | IntND]:
     """Use proved equal law-input maps, excluding unrelated target transfers."""
     producer = node.observation_sources[group]
     target = definitions[producer]
@@ -2230,12 +2223,14 @@ def _observation_inputs(
     return _mapped_query_states(
         node=target,
         names=binding.state_inputs,
-        available={
-            **available,
-            **cast("Mapping[str, PytreeValue]", fixed[_PROJECTION]),
-            "period": fixed["period"],
-            "age": fixed["age"],
-        },
+        available=frozendict(
+            {
+                **available,
+                **cast("ProjectionOperands", fixed[_PROJECTION]),
+                "period": fixed["period"],
+                "age": fixed["age"],
+            }
+        ),
         guard=guard,
     )
 
@@ -2243,46 +2238,48 @@ def _observation_inputs(
 def query_arguments(
     *,
     guard: BoolND,
-    source: Mapping[str, FloatND | IntND],
+    source: JaxDict[str, FloatND | IntND],
     node: QueryNode,
-    fixed: Mapping[str, PytreeValue],
-    projection_operands: Mapping[str, PytreeValue],
-) -> tuple[dict[str, PytreeValue], Mapping[str, FloatND | IntND]]:
+    fixed: QueryArguments,
+    projection_operands: ProjectionOperands,
+) -> tuple[QueryArguments, dict[str, FloatND | IntND]]:
     """The action problem's operands at one cell, and its mapped states."""
-    available = {
-        **projection_operands,
-        **source,
-        "period": fixed["period"],
-        "age": fixed["age"],
-        _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
-        **{
-            name: value
-            for name, value in fixed.items()
-            if name == _PHYSICAL_CONTEXTS or name in node.read.physical_inputs
-        },
-    }
+    available = frozendict(
+        {
+            **projection_operands,
+            **source,
+            "period": fixed["period"],
+            "age": fixed["age"],
+            _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
+            **{
+                name: value
+                for name, value in fixed.items()
+                if name == _PHYSICAL_CONTEXTS or name in node.read.physical_inputs
+            },
+        }
+    )
     mapped = _mapped_query_states(node=node, available=available, guard=guard)
     arguments = {**fixed, **projection_operands, **mapped}
     if node.gated_channels:
         values = dict(
-            cast("Mapping[RegimeName, FloatND]", arguments["next_regime_to_V_arr"])
+            cast("JaxDict[RegimeName, FloatND]", arguments["next_regime_to_V_arr"])
         )
         for target, indices in node.gated_channels.items():
             value = values[target]
             values[target] = jnp.stack(
                 tuple(value[..., index] for index in indices), axis=-1
             )
-        arguments["next_regime_to_V_arr"] = MappingProxyType(values)
+        arguments["next_regime_to_V_arr"] = frozendict(values)
     arguments.setdefault(_PHYSICAL_CONTEXTS, {})
-    return arguments, mapped
+    return frozendict(arguments), mapped
 
 
 def stay_table(
     *,
     node: QueryNode,
     period: int,
-    arguments: Mapping[str, PytreeValue],
-    dependencies: Mapping[str, PolicyAnswer],
+    arguments: QueryArguments,
+    dependencies: dict[QueryKey, PolicyAnswer],
     participate: bool = True,
     evaluated: EvaluatedQAndF | None = None,
 ) -> StayTable:
@@ -2298,7 +2295,9 @@ def stay_table(
             node=node,
             period=period,
             arguments=(
-                arguments if evaluated is None else {**arguments, _EVALUATED: evaluated}
+                arguments
+                if evaluated is None
+                else frozendict({**arguments, _EVALUATED: evaluated})
             ),
             dependencies=dependencies,
             participate=participate,
@@ -2320,8 +2319,8 @@ def stay_table(
 def kept_table(
     *,
     node: QueryNode,
-    arguments: Mapping[str, PytreeValue],
-    dependencies: Mapping[str, PolicyAnswer],
+    arguments: QueryArguments,
+    dependencies: dict[QueryKey, PolicyAnswer],
     table: StayTable,
 ) -> StayTable:
     """Apply the declared participation to a table evaluated without it."""
@@ -2366,12 +2365,12 @@ def _active_query_cell(
     *,
     live: BoolND,
     guard: BoolND,
-    source: Mapping[str, FloatND | IntND],
-    dependencies: Mapping[str, PolicyAnswer],
+    source: JaxDict[str, FloatND | IntND],
+    dependencies: dict[QueryKey, PolicyAnswer],
     node: QueryNode,
     period: int,
-    fixed: Mapping[str, PytreeValue],
-    projection_operands: Mapping[str, PytreeValue],
+    fixed: QueryArguments,
+    projection_operands: ProjectionOperands,
     stay: StayTable | None = None,
     evaluated: EvaluatedQAndF | None = None,
 ) -> PolicyAnswer:
@@ -2425,6 +2424,7 @@ def _active_query_cell(
     else:
         pareto_weights = context.pareto_weights
         action, values, _ = collective_argmax_and_readout(
+            members=context.members,
             member_Q={
                 name: q[..., index] for index, name in enumerate(context.members)
             },
@@ -2481,8 +2481,8 @@ def _landing_answer(
     node: QueryNode,
     live: BoolND,
     guard: BoolND,
-    arguments: Mapping[str, PytreeValue],
-    mapped: Mapping[str, FloatND | IntND],
+    arguments: QueryArguments,
+    mapped: dict[str, FloatND | IntND],
 ) -> PolicyAnswer:
     """Read a later stage's target at its occurrence, at the mapped states.
 
@@ -2504,7 +2504,7 @@ def _landing_answer(
     interpolate = get_V_interpolator(
         v_interpolation_info=info, state_prefix="", V_arr_name="V_arr"
     )
-    stored = cast("Mapping[RegimeName, FloatND]", arguments["next_regime_to_V_arr"])[
+    stored = cast("JaxDict[RegimeName, FloatND]", arguments["next_regime_to_V_arr"])[
         target
     ]
     value = jnp.stack(
@@ -2534,7 +2534,7 @@ def _landing_answer(
 
 
 def _landing_support(
-    *, node: QueryNode, arguments: Mapping[str, PytreeValue]
+    *, node: QueryNode, arguments: QueryArguments
 ) -> tuple[BoolND, BoolND]:
     """Return feasibility at every positive-mass draw and the law's validity.
 
@@ -2550,7 +2550,7 @@ def _landing_support(
         "period": cast("IntND", arguments["period"]) + (landing - node.read.period),
     }
 
-    def has_action(shocks: Mapping[ShockName, FloatND | IntND]) -> BoolND:
+    def has_action(shocks: JaxDict[ShockName, FloatND | IntND]) -> BoolND:
         feasible = cast(
             "Callable[..., BoolND]",
             productmap(
@@ -2558,7 +2558,7 @@ def _landing_support(
                     functools.partial(
                         _feasible_at,
                         flow=flow.utilities_and_F,
-                        operands={**operands, **shocks},
+                        operands=frozendict({**operands, **shocks}),
                     ),
                     args=list(action_names),
                     enforce=False,
@@ -2586,7 +2586,7 @@ def _landing_support(
 def _feasible_at(
     *,
     flow: Callable[..., tuple[PytreeValue, ...]],
-    operands: Mapping[str, PytreeValue],
+    operands: QueryArguments,
     **actions: PytreeValue,
 ) -> BoolND:
     """The feasibility a canonical flow returns last, at one action."""
@@ -2597,7 +2597,7 @@ def _feasible_at(
 
 
 def _mapped_query_valid(
-    *, node: QueryNode, mapped: Mapping[str, FloatND | IntND]
+    *, node: QueryNode, mapped: dict[str, FloatND | IntND]
 ) -> BoolND:
     """Keep category and finite-state integrity mandatory for every reader kind."""
     context = node.context
@@ -2605,14 +2605,18 @@ def _mapped_query_valid(
         jnp.stack(
             tuple(
                 jnp.any(mapped[name] == context.state_action_space.states[name])
-                for name, grid in context.grids.items()
-                if name in mapped and isinstance(grid, DiscreteGrid)
+                for name in context.state_action_space.state_names
+                if name in mapped and isinstance(context.grids.get(name), DiscreteGrid)
             )
             or (jnp.asarray(a=True),)
         )
     ) & jnp.all(
         jnp.stack(
-            tuple(jnp.all(jnp.isfinite(value)) for value in mapped.values())
+            tuple(
+                jnp.all(jnp.isfinite(mapped[name]))
+                for name in context.state_action_space.state_names
+                if name in mapped
+            )
             or (jnp.asarray(a=True),)
         )
     )
@@ -2641,17 +2645,13 @@ def _taste_query_choice(
     q: FloatND,
     objective: FloatND | None,
     feasible: BoolND,
-    arguments: Mapping[str, PytreeValue],
+    arguments: QueryArguments,
 ) -> tuple[IntND, FloatND, BoolND]:
     """Price hidden target taste at its logsum; draw only in the acting pass.
 
     With a separate `objective`, the alternatives and their prices are those of
     the regime's own solve (`smoothed_profiles`, `smoothed_logsum`).
     """
-    from _lcm.regime_building.max_Q_over_a import (  # noqa: PLC0415
-        TASTE_SHOCK_SCALE_PARAM,
-    )
-
     context = node.context
     n_discrete = sum(
         isinstance(context.grids[name], DiscreteGrid)
@@ -2717,7 +2717,7 @@ def _scale_is_valid(scale: FloatND) -> BoolND:
     return jnp.all(jnp.isfinite(scale) & (scale > 0))
 
 
-def _taste_weights(*, node: QueryNode, arguments: Mapping[str, PytreeValue]) -> FloatND:
+def _taste_weights(*, node: QueryNode, arguments: QueryArguments) -> FloatND:
     """The members' Pareto weights in member order."""
     context = node.context
     return _stacked_pareto_weights(
@@ -2758,10 +2758,6 @@ def taste_choice(
     Returns:
         The index of the chosen alternative and the published value.
     """
-    from _lcm.regime_building.max_Q_over_a import (  # noqa: PLC0415
-        draw_taste_shock_noise,
-    )
-
     if key is not None:
         chosen = jnp.argmax(
             values + draw_taste_shock_noise(key=key, shape=values.shape, scale=scale)
@@ -2802,10 +2798,10 @@ def _taste_stay_roster(
 def _mapped_query_states(
     *,
     node: QueryNode,
-    available: Mapping[str, PytreeValue],
+    available: AvailableOperands,
     names: frozenset[str] | None = None,
     guard: BoolND | None = None,
-) -> Mapping[str, FloatND | IntND]:
+) -> dict[str, FloatND | IntND]:
     """Canonical scalar transfer boundary shared by solve and actual routing.
 
     Under a false `guard` a cell runs only as a discarded lane of a batch, and the
@@ -2838,7 +2834,7 @@ def _mapped_query_states(
 
 
 def _as_target_state(
-    *, value: PytreeValue, name: str, grids: Mapping[str, Grid]
+    *, value: PytreeValue, name: str, grids: dict[str, Grid]
 ) -> FloatND | Code:
     """Adapt one projection's output to the role of the target state it lands on."""
     # A projection returns one array-like; the adapters refuse any other kind.
@@ -2855,13 +2851,13 @@ def _query_action(
     *,
     node: QueryNode,
     period: int,
-    arguments: Mapping[str, PytreeValue],
-    dependencies: Mapping[str, PolicyAnswer],
+    arguments: QueryArguments,
+    dependencies: dict[QueryKey, PolicyAnswer],
     participate: bool = True,
     **actions: PytreeValue,
 ) -> StayTable:
     """Preserve the canonical Q/F arrays and add only declared participation."""
-    inputs = {**arguments, **actions}
+    inputs = frozendict({**arguments, **actions})
     evaluated = cast("EvaluatedQAndF | None", arguments.get(_EVALUATED))
     if evaluated is None:
         evaluated = _evaluate_query_action(node=node, period=period, arguments=inputs)
@@ -2899,15 +2895,15 @@ def _query_action(
 
 
 def _evaluate_query_action(
-    *, node: QueryNode, period: int, arguments: Mapping[str, PytreeValue]
+    *, node: QueryNode, period: int, arguments: QueryArguments
 ) -> EvaluatedQAndF:
     """Evaluate only the canonical signature's current-call operands."""
     function = cast("CanonicalActionKernel", node.context.Q_and_F_functions[period])
     return _shared_evaluation(
         function=function,
-        arguments={
-            name: arguments[name] for name in inspect.signature(function).parameters
-        },
+        arguments=frozendict(
+            {name: arguments[name] for name in inspect.signature(function).parameters}
+        ),
     )
 
 
@@ -2917,7 +2913,7 @@ _SHARED_EVALUATIONS: weakref.WeakKeyDictionary[
 
 
 def _shared_evaluation(
-    *, function: CanonicalActionKernel, arguments: Mapping[str, PytreeValue]
+    *, function: CanonicalActionKernel, arguments: QueryArguments
 ) -> EvaluatedQAndF:
     """Trace one action problem once per abstract signature, however often read.
 
@@ -3001,19 +2997,21 @@ def _check_query_answer(
 class _PolicyQueryKernel:
     """One real occupant's transient query closure and durable Full publication."""
 
-    programs: Mapping[str, CoreProgram]
-    builders: Mapping[str, _QueryArguments]
-    definitions: Mapping[str, QueryNode]
+    programs: frozendict[str, CoreProgram]
+    program_order: tuple[str, ...]
+    """The programs in dispatch order: the outside tables, then the bank's steps."""
+    builders: frozendict[QueryKey, _QueryArguments]
+    definitions: frozendict[QueryKey, QueryNode]
     root: str
     chunk_size: int
     root_context: SolverBuildContext
     period: int
     halvings: int
     """How often admission halved the lanes a step evaluates."""
-    fixed_flat_params: FlatParams = MappingProxyType({})
-    outside_tables: Mapping[str, tuple[Mapping[str, QueryNode], str]] = (
-        MappingProxyType({})
-    )
+    fixed_flat_params: FlatParams = frozendict({})
+    outside_tables: frozendict[
+        str, tuple[frozendict[QueryKey, QueryNode], QueryKey]
+    ] = frozendict({})
     """Label of each stored outside read to its destination's bound Raw graph and
     that graph's root."""
     shared_functions: dict[tuple[str, int, int], Callable[..., PytreeValue]] | None = (
@@ -3027,9 +3025,13 @@ class _PolicyQueryKernel:
     narrowed period adds its widths for the periods narrowed after it.
     """
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Publish the sole native declaration authority."""
         return self.programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the programs in dispatch order."""
+        return self.program_order
 
     def sharing(
         self, *, functions: dict[tuple[str, int, int], Callable[..., PytreeValue]]
@@ -3039,7 +3041,7 @@ class _PolicyQueryKernel:
         return replace(
             self,
             shared_functions=functions,
-            programs=MappingProxyType(
+            programs=frozendict(
                 {
                     name: replace(
                         program,
@@ -3084,15 +3086,10 @@ class _PolicyQueryKernel:
 
         A table binds them into its destination's arguments as the chunk loop does.
         """
-        from _lcm.outside_values import _TableArguments  # noqa: PLC0415
-
-        frozen = MappingProxyType(
-            {
-                name: MappingProxyType(dict(values))
-                for name, values in fixed_flat_params.items()
-            }
+        frozen = frozendict(
+            {name: frozendict(values) for name, values in fixed_flat_params.items()}
         )
-        builders = MappingProxyType(
+        builders = frozendict(
             {
                 name: replace(builder, fixed_flat_params=frozen)
                 for name, builder in self.builders.items()
@@ -3119,21 +3116,21 @@ class _PolicyQueryKernel:
             self,
             fixed_flat_params=frozen,
             builders=builders,
-            programs=MappingProxyType(programs),
+            programs=frozendict(programs),
         )
 
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,
-        edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
+        edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,
     ) -> KernelOutput:
         """Tabulate the destinations of stored reads, run every chunk in one
         dispatch, check statuses, then publish the bank.
@@ -3160,16 +3157,20 @@ class _PolicyQueryKernel:
             tables = self._tables(
                 compiled_cores=compiled_cores, context=context, owner=owner
             )
-            arguments = {
-                **cast("_ChunkArguments", program.argument_builder).operands(context),
-                "bank": bank,
-                **{
-                    argument: tables[reference.producer][reference.label]
-                    for argument, reference in (
-                        program.requirements.internal_inputs.items()
-                    )
-                },
-            }
+            arguments = frozendict(
+                {
+                    **cast("_ChunkArguments", program.argument_builder).operands(
+                        context
+                    ),
+                    "bank": bank,
+                    **{
+                        argument: tables[reference.producer][reference.label]
+                        for argument, reference in (
+                            program.requirements.internal_inputs.items()
+                        )
+                    },
+                }
+            )
             del tables
             devices = _devices(tree=arguments)
             owner.before(devices=devices)
@@ -3200,10 +3201,10 @@ class _PolicyQueryKernel:
     def _tables(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         context: CoreBuildContext,
         owner: PendingSolveWork,
-    ) -> Mapping[str, Mapping[str, FloatND | BoolND]]:
+    ) -> dict[str, dict[str, FloatND | BoolND]]:
         """Build each table and check its landing counts, by program and output."""
         tables = {}
         for label, (definitions, key) in self.outside_tables.items():
@@ -3228,9 +3229,7 @@ class _PolicyQueryKernel:
         return tables
 
 
-def _devices(
-    *, tree: Mapping[str, PytreeValue | ShapeDtypePytree]
-) -> frozenset[jax.Device]:
+def _devices(*, tree: CoreArguments) -> frozenset[jax.Device]:
     """The devices holding the arrays of an argument tree."""
     return frozenset(
         device
@@ -3241,16 +3240,19 @@ def _devices(
 
 
 def _query_schedule(
-    *, definitions: Mapping[str, QueryNode]
+    *, definitions: frozendict[QueryKey, QueryNode], order: tuple[QueryKey, ...]
 ) -> tuple[InternalDispatch, ...]:
     """Evaluate each query once, in demand order, retaining its answer for readers."""
     return tuple(
         InternalDispatch(
             name=name,
             generation=0,
-            inputs=MappingProxyType(
-                {key: (producer, 0) for key, producer in node.inputs.items()}
+            inputs=frozendict(
+                {
+                    key: (producer, 0)
+                    for key, producer in definitions[name].inputs.items()
+                }
             ),
         )
-        for name, node in definitions.items()
+        for name in order
     )

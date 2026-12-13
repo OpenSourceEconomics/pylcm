@@ -7,7 +7,6 @@ solver does not lower; `period_signature` says which periods can share a program
 """
 
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType
 from typing import TypeIs
 
 import jax
@@ -25,7 +24,7 @@ from _lcm.bellman_compiler.solver.composition import (
     reached_regimes,
     unsupported_composition,
 )
-from _lcm.certainty_equivalent import CertaintyEquivalent
+from _lcm.certainty_equivalent import CertaintyEquivalent, MemberCertaintyEquivalents
 from _lcm.grids import Grid
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.regime_building.age_normalization import PeriodizedEconFunction
@@ -48,7 +47,7 @@ from lcm.typing import (
 )
 
 # Every target's state-grid values, None where a grid cannot be materialized.
-type TargetGrids = Mapping[RegimeName, Mapping[VarName, HostArray | None]]
+type TargetGrids = frozendict[RegimeName, frozendict[VarName, HostArray | None]]
 
 
 # ------------------------------------------------------------------------- deciding
@@ -98,7 +97,7 @@ def unsupported_reason(  # noqa: C901, PLR0911, PLR0912 - one refusal per constr
         reason = _unsupported_destination(build)
         if reason:
             return reason
-    if any(build.current_iid_plans.values()) and _post_decision_lotteries(build):
+    if any(build.current_iid_plans.values()) and _has_post_decision_lotteries(build):
         # the IR lowers current-period shocks and post-decision shocks, not both in one
         # regime (pylcm's shock timing is not in the build context, so a lottery that is
         # not a target state's law counts as a post-decision shock)
@@ -148,7 +147,8 @@ def targets_of_period(
     reach = build.solution_reachability
     if period == reach.n_steps - 1:
         return ()
-    return tuple(reach.targets(step=period, source=build.regime_name))
+    targets = reach.targets(step=period, source=build.regime_name)
+    return tuple(name for name in build.regime_names_by_id if name in targets)
 
 
 def period_signature(*, build: SolverBuildContext, period: int) -> Hashable:
@@ -158,21 +158,35 @@ def period_signature(*, build: SolverBuildContext, period: int) -> Hashable:
     the targets' grids as this period reads them (period + 1), and the current shocks'
     node banks (resolved per exact age).
     """
-    sig: list[Hashable] = []
-    for name, f in {**build.functions, **build.constraints}.items():
-        if isinstance(f, PeriodizedEconFunction):
-            sig.append((name, f.signature(period)))
-    if build.period_to_state_nodes is not None:
-        for name, nodes in sorted(build.period_to_state_nodes.get(period, {}).items()):
-            sig.append((name, np.asarray(nodes).tobytes()))
+    functions = frozendict(
+        {
+            name: func.signature(period)
+            for name, func in {**build.functions, **build.constraints}.items()
+            if isinstance(func, PeriodizedEconFunction)
+        }
+    )
+    state_nodes = (
+        frozendict()
+        if build.period_to_state_nodes is None
+        else frozendict(
+            {
+                name: np.asarray(nodes).tobytes()
+                for name, nodes in build.period_to_state_nodes.get(period, {}).items()
+            }
+        )
+    )
+    target_nodes = {}
     if build.period_to_regime_v_interp is not None:
-        infos = target_infos(build=build, period=period + 1)
-        for target, info in sorted(infos.items()):
-            for name, grid in sorted(
-                {**info.discrete_states, **info.continuous_states}.items()
-            ):
+        for target, info in target_infos(build=build, period=period + 1).items():
+            for name, grid in {
+                **info.discrete_states,
+                **info.continuous_states,
+            }.items():
                 values = grid_values(grid)
-                sig.append((target, name, None if values is None else values.tobytes()))
+                target_nodes[target, name] = (
+                    None if values is None else values.tobytes()
+                )
+    sig: list[Hashable] = [functions, state_nodes, frozendict(target_nodes)]
     plan = build.current_iid_plans.get(period)
     if plan is not None:
         leaves = jax.tree.leaves(plan.node_operands)
@@ -193,31 +207,30 @@ def target_infos(
         return build.regime_to_v_interpolation_info
     # as pylcm's continuation_grids: a target specialized at `period` takes that
     # period's info, every other target its representative info
-    at = per_period.get(period, MappingProxyType({}))
-    return MappingProxyType(
+    at = per_period.get(period, frozendict({}))
+    return frozendict(
         {t: at.get(t, info) for t, info in build.regime_to_v_interpolation_info.items()}
     )
 
 
-def _post_decision_lotteries(build: SolverBuildContext) -> list[QualifiedName]:
-    """Return the weight functions of lotteries that are not a target state's law."""
-    out = []
+def _has_post_decision_lotteries(build: SolverBuildContext) -> bool:
+    """Whether a lottery has weights but is not a target state's law."""
     for target, info in build.regime_to_v_interpolation_info.items():
         states = {f"next_{s}" for s in info.state_names}
         prefix = f"weight_{target}__"
-        out += [
-            n
+        if any(
+            n.startswith(prefix) and n.removeprefix(prefix) not in states
             for n in build.functions
-            if n.startswith(prefix) and n.removeprefix(prefix) not in states
-        ]
-    return out
+        ):
+            return True
+    return False
 
 
 def _resolved[F: (EconFunctionsMapping, ConstraintFunctionsMapping)](
     *, functions: F, period: int
 ) -> F:
     """Return pylcm's periodized functions resolved to the function of `period`."""
-    return MappingProxyType(
+    return frozendict(
         {
             n: f.resolve(period) if isinstance(f, PeriodizedEconFunction) else f
             for n, f in functions.items()
@@ -263,20 +276,27 @@ def target_grid_values(*, build: SolverBuildContext, period: int) -> TargetGrids
 
     The targets' grids in `period + 1`, materialized at build, outside any trace.
     """
-    return {
-        t: {
-            k: grid_values(g)
-            for k, g in {**info.discrete_states, **info.continuous_states}.items()
+    return frozendict(
+        {
+            t: frozendict(
+                {
+                    k: grid_values(g)
+                    for k, g in {
+                        **info.discrete_states,
+                        **info.continuous_states,
+                    }.items()
+                }
+            )
+            for t, info in target_infos(build=build, period=period + 1).items()
         }
-        for t, info in target_infos(build=build, period=period + 1).items()
-    }
+    )
 
 
 def solver_model_context(
     *,
     build: SolverBuildContext,
     flat: FlatParamsView,
-    fixed: Mapping[QualifiedName, ParamsLeaf],
+    fixed: frozendict[QualifiedName, ParamsLeaf],
     target_grids: TargetGrids,
     period: int,
 ) -> ModelContext:
@@ -298,17 +318,23 @@ def solver_model_context(
     terminal = build.koopmans_aggregator is None
     infos = target_infos(build=build, period=period + 1)
     targets = {}
-    for target in build.regimes_to_active_periods:
+    for target in build.regime_names_by_id:
         info = infos.get(target)
         if info is None:  # a stateless target (e.g. `dead`)
-            targets[target] = TargetContext(state_names=(), grids={}, grid_objects={})
+            targets[target] = TargetContext(
+                state_names=(), grids=frozendict(), grid_objects=frozendict()
+            )
             continue
         targets[target] = TargetContext(
             state_names=tuple(info.state_names),
-            grids={
-                k: v for k, v in target_grids.get(target, {}).items() if v is not None
-            },
-            grid_objects={**info.discrete_states, **info.continuous_states},
+            grids=frozendict(
+                {
+                    k: v
+                    for k, v in target_grids.get(target, frozendict()).items()
+                    if v is not None
+                }
+            ),
+            grid_objects=frozendict({**info.discrete_states, **info.continuous_states}),
             members=tuple(build.user_regimes[target].members),
         )
     return ModelContext(
@@ -317,19 +343,24 @@ def solver_model_context(
         functions=_resolved(functions=build.functions, period=period),
         constraints=_resolved(functions=build.constraints, period=period),
         transitions=build.transitions,
+        lottery_order=frozendict(
+            (name, plan.lottery_order) for name, plan in build.transition_plans.items()
+        ),
         regime_transition_probs=None
         if terminal
         else build.compute_regime_transition_probs,
         current_plan=build.current_iid_plans.get(period),
         state_names=tuple(sas.state_names),
         action_names=tuple(sas.action_names),
-        grids={
-            **{k: np.asarray(v) for k, v in states.items()},
-            **{k: np.asarray(v) for k, v in sas.actions.items()},
-        },
+        grids=frozendict(
+            {
+                **{k: np.asarray(v) for k, v in states.items()},
+                **{k: np.asarray(v) for k, v in sas.actions.items()},
+            }
+        ),
         fixed=fixed,
         terminal=terminal,
-        targets=targets,
+        targets=frozendict(targets),
         flat=flat,
         ages=jnp.asarray(np.asarray(build.ages.values)),
         # the regime's effective aggregator (the processed one wraps the user's)
@@ -339,9 +370,12 @@ def solver_model_context(
 
 
 def _one_member(
-    ce: CertaintyEquivalent | Mapping[str, CertaintyEquivalent] | None,
+    ce: CertaintyEquivalent | MemberCertaintyEquivalents | None,
 ) -> CertaintyEquivalent | None:
     """Return the certainty equivalent of the regime's one member."""
     if isinstance(ce, Mapping):
-        return next(iter(ce.values()), None)
+        if not ce:
+            return None
+        (only,) = ce.values()
+        return only
     return ce

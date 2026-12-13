@@ -9,9 +9,8 @@ import contextlib
 import dataclasses
 import functools
 import pickle
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Hashable, Iterable, Mapping, Sequence
 from pathlib import Path
-from types import MappingProxyType
 from typing import Concatenate, Literal, cast
 
 import cloudpickle
@@ -25,6 +24,7 @@ import pytest
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
+from _lcm.bellman_compiler.frontend.binding import bind, regime_probabilities
 from _lcm.bellman_compiler.frontend.context import ModelContext, NotRepresentable
 from _lcm.bellman_compiler.ir import facts
 from _lcm.bellman_compiler.ir import params as ir_params
@@ -43,9 +43,10 @@ from _lcm.bellman_compiler.solver.admission import (
     PlanOptions,
 )
 from _lcm.grids import Grid
+from _lcm.regime_building.age_normalization import PeriodizedEconFunction
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import ModelTime
-from _lcm.typing import ArgumentTree
+from _lcm.typing import ArgumentTree, EconFunctionArg
 from lcm import ExecutionConfig, LinSpacedGrid, Model, Regime
 from lcm import shocks as lcm_shocks
 from lcm.composition_actions import (
@@ -66,8 +67,66 @@ from lcm.solvers import FactoredGridSearch, GridSearch
 from lcm.typing import ContinuousAction, FloatND, RegimeName, UserParams, ValueND
 from tests.conftest import X64_ENABLED, assert_agrees_to_ulp
 from tests.test_models import factored_grid_search_models as fm
+from tests.test_models import processes
 
 type ModelAndParams = tuple[Model, UserParams]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("transition", [False, True])
+def test_foreign_parameter_requires_a_unique_owner(
+    *, reverse: bool, transition: bool
+) -> None:
+    def probability(*, weight: FloatND) -> frozendict[str, FloatND]:
+        return frozendict({"destination": weight})
+
+    owners = (("z", 0.3), ("a", 0.7))
+    flat: FlatParamsView = frozendict(
+        {
+            name: frozendict({"weight": jnp.asarray(value)})
+            for name, value in (owners[::-1] if reverse else owners)
+        }
+    )
+    ctx = ModelContext(
+        regime="source",
+        user=Regime(),
+        functions=frozendict(),
+        constraints=frozendict(),
+        lottery_order=frozendict(),
+        transitions=frozendict(),
+        regime_transition_probs=probability,
+        current_plan=None,
+        state_names=(),
+        action_names=(),
+        grids=frozendict(),
+        fixed=frozendict(),
+        terminal=False,
+        targets=frozendict(),
+        flat=flat,
+        ages=jnp.arange(2),
+        aggregator=None,
+        certainty_equivalent=None,
+    )
+
+    def resolve(context: ModelContext) -> tuple[str, str]:
+        with ir_params.runtime(context.flat):
+            selected = (
+                regime_probabilities(context)["destination"].probabilities
+                if transition
+                else bind(
+                    fn=probability,
+                    name="probability",
+                    ctx=context,
+                    dag_names=frozenset(),
+                )
+            )
+        return selected.runtime["weight"]
+
+    with pytest.raises(NotRepresentable, match="weight"):
+        resolve(ctx)
+    assert resolve(dataclasses.replace(ctx, regime="z")) == ("z", "weight")
+    unique = dataclasses.replace(ctx, flat=frozendict({"a": flat["a"]}))
+    assert resolve(unique) == ("a", "weight")
 
 
 def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:
@@ -471,7 +530,6 @@ def test_every_candidate_plan_agrees_with_grid_search(
 
 def _process_grid_from_params_models() -> dict[str, Callable[[], ModelAndParams]]:
     from lcm_examples import precautionary_savings  # noqa: PLC0415
-    from tests.test_models import processes  # noqa: PLC0415
 
     cases: dict[str, Callable[[], ModelAndParams]] = {
         "precautionary_savings": lambda: (
@@ -561,7 +619,6 @@ def test_an_ar1_read_far_off_the_grid_agrees_with_grid_search_to_its_conditionin
     programs to about 1e-5 of the values; the bound is set by that conditioning, not
     by the solvers.
     """
-    from tests.test_models import processes  # noqa: PLC0415
 
     def build() -> ModelAndParams:
         if n_regimes == 2:
@@ -603,12 +660,16 @@ def test_an_ar1_read_far_off_the_grid_agrees_with_grid_search_to_its_conditionin
                         name="share",
                         candidates=LinSpacedGrid(start=0.0, stop=1.0, n_points=3),
                         default=fm.half,
+                        increasing_favours="her",
                     )
                 )
             },
             "MutualConsent",
         ),
-        ({"rule": PCOnWeight(state="weight")}, "Pareto-weight state"),
+        (
+            {"rule": PCOnWeight(state="weight", increasing_favours="her")},
+            "Pareto-weight state",
+        ),
         ({"nodes": MonteCarlo(n=4, seed=0)}, "`nodes`"),
     ],
 )
@@ -625,7 +686,7 @@ def test_a_composition_action_beyond_the_lowered_rules_is_refused(
         composition_action=dataclasses.replace(declaration, **change),
     )
     reason = composition.unsupported_composition(
-        regime="couple", user_regimes=regimes, ages=ModelTime(n_steps=4)
+        regime="couple", user_regimes=frozendict(regimes), ages=ModelTime(n_steps=4)
     )
     assert reason is not None
     assert match in reason
@@ -730,7 +791,7 @@ def test_a_group_lowered_under_a_jit_inside_a_jit_solves_as_grid_search(
         *,
         period: Period,
         age: ValueND,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         flat_params: FlatParamsView,
         **grids: ValueND,
     ) -> FloatND:
@@ -831,18 +892,44 @@ def _captured_builds(
     return seen
 
 
+def test_period_signature_is_keyed_by_function_name() -> None:
+    build = _captured_builds(lambda: fm.divorce_model("actions_stay"))["couple"]
+
+    def zero(*_args: EconFunctionArg, **_kwargs: EconFunctionArg) -> FloatND:
+        return jnp.asarray(0.0)
+
+    def at(label: str) -> PeriodizedEconFunction:
+        return PeriodizedEconFunction(
+            representative=zero,
+            function_by_signature=frozendict({label: zero}),
+            signature_by_period=frozendict({0: label}),
+        )
+
+    def signature(*pairs: tuple[str, str]) -> Hashable:
+        return model_context.period_signature(
+            build=dataclasses.replace(
+                build, functions=frozendict({key: at(value) for key, value in pairs})
+            ),
+            period=0,
+        )
+
+    first = signature(("z", "first"), ("a", "second"))
+    assert first == signature(("a", "second"), ("z", "first"))
+    assert first != signature(("a", "first"), ("z", "second"))
+
+
 def _shared_shock(build: SolverBuildContext) -> SolverBuildContext:
     regimes = dict(build.user_regimes)
     for name in ("couple", "single_her"):
         regimes[name] = dataclasses.replace(regimes[name], shocks=("risk",))
-    return dataclasses.replace(build, user_regimes=MappingProxyType(regimes))
+    return dataclasses.replace(build, user_regimes=frozendict(regimes))
 
 
 def _gated_destination(build: SolverBuildContext) -> SolverBuildContext:
     gated = _captured_builds(fm.gated_edge_model)["alive"].laws["alive"]
     assert gated.gated_edges
     laws = {**build.laws, "single_her": gated}
-    return dataclasses.replace(build, laws=MappingProxyType(laws))
+    return dataclasses.replace(build, laws=frozendict(laws))
 
 
 @pytest.mark.parametrize(
@@ -1049,11 +1136,13 @@ def test_split_terms_sum_to_the_utility(body: str) -> None:
         name=body,
         fn=fn,
         inputs={"c", "w", "x"},
-        dtypes={
-            "c": jnp.result_type(float),
-            "w": jnp.int32,
-            "x": jnp.result_type(float),
-        },
+        dtypes=frozendict(
+            {
+                "c": jnp.result_type(float),
+                "w": jnp.int32,
+                "x": jnp.result_type(float),
+            }
+        ),
     )
     assert f.terms is not None
     pieces = [
@@ -1103,10 +1192,12 @@ def test_split_terms_sum_to_the_utility_of_each_model(
         variables = {**ir_whole.vars, **ir_split.vars}
         with ir_params.runtime(_random_params(flat=flat, seed=len(key[1]))):
             for _ in range(5):
-                values = {
-                    name: jnp.asarray(var.values)[rng.integers(var.size)]
-                    for name, var in variables.items()
-                }
+                values = frozendict(
+                    {
+                        name: jnp.asarray(var.values)[rng.integers(var.size)]
+                        for name, var in variables.items()
+                    }
+                )
                 period = jnp.asarray(key[1][0], jnp.int32)
                 split_terms = _terms(ir=ir_split, values=values, period=period)
                 whole_terms = _terms(ir=ir_whole, values=values, period=period)
@@ -1165,7 +1256,7 @@ def _n_terms(ir: BellmanIR) -> int:
 
 
 def _terms(
-    *, ir: BellmanIR, values: Mapping[VarName, ValueND], period: Period
+    *, ir: BellmanIR, values: frozendict[VarName, ValueND], period: Period
 ) -> list[ValueND]:
     """Return the IR's term factors at `values`."""
     return [
@@ -1186,7 +1277,7 @@ def _random_params(*, flat: FlatParamsView, seed: int) -> FlatParamsView:
             return jnp.asarray(rng.uniform(0.5, 1.5, leaf.shape), leaf.dtype)
         return jnp.ones(leaf.shape, leaf.dtype)
 
-    return cast("FlatParamsView", jax.tree.map(concrete, dict(flat)))
+    return cast("FlatParamsView", jax.tree.map(concrete, flat))
 
 
 def test_the_brute_force_plan_keeps_the_actions_a_composition_rule_reads(
@@ -1504,7 +1595,7 @@ def _stream_unread_max(
         if not unread:
             return group
         forced = dataclasses.replace(
-            opts, schedule={regime: Schedule(stream=(unread[0], width))}
+            opts, schedule=frozendict({regime: Schedule(stream=(unread[0], width))})
         )
         group = _COMPILE_GROUP(
             ctx=ctx,

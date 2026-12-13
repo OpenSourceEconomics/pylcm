@@ -93,12 +93,14 @@ def _run(
     materialized = _materialize(kernel=kernel, context=context, name=name)
     resolved = resolve_core_program(
         program=materialized,
-        tile_widths={
-            axis.name: min(cell_width, axis.extent)
-            if axis.name == "cell" and cell_width is not None
-            else axis.extent
-            for axis in materialized.requirements.axes
-        },
+        tile_widths=frozendict(
+            {
+                axis.name: min(cell_width, axis.extent)
+                if axis.name == "cell" and cell_width is not None
+                else axis.extent
+                for axis in materialized.requirements.axes
+            }
+        ),
     )
     return tuple(
         jax.jit(partial(resolved.function, **resolved.static_kwargs))(

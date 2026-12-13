@@ -36,12 +36,12 @@ _DEFAULT_MAX_ENTRIES = 4
 type _SchemaTree = (
     PytreeValue
     | ShapeDtypePytree
-    | Mapping[RegimeName, ValueTemplate]
-    | Mapping[tuple[RegimeName, RegimeName], ValueTemplate]
+    | frozendict[RegimeName, ValueTemplate]
+    | frozendict[tuple[RegimeName, RegimeName], ValueTemplate]
 )
 
 # An execution-policy value `frozen_policy` renders: a number, string, Boolean,
-# enum member or `None`, a dataclass, or a mapping, sequence or set of these.
+# enum member or `None`, a dataclass, or a frozendict, sequence or set of these.
 type _PolicyValue = (
     str
     | int
@@ -49,7 +49,7 @@ type _PolicyValue = (
     | bool
     | Enum
     | DataclassInstance
-    | Mapping[str, _PolicyValue]
+    | frozendict[str, _PolicyValue]
     | list[_PolicyValue]
     | tuple[_PolicyValue, ...]
     | set[_PolicyValue]
@@ -106,7 +106,7 @@ class StructuralBlueprintCache[Blueprint]:
     def values(self) -> tuple[Blueprint, ...]:
         """Return the stored blueprints, least recently used first."""
         with self._lock:
-            return tuple(self._entries.values())
+            return tuple(self._entries.values())  # noqa: MOR002 - least-recently-used order is the cache's own order
 
     def __len__(self) -> int:
         """Return the number of stored blueprints."""
@@ -158,7 +158,7 @@ def _leaf_schema(leaf: PytreeChild) -> Hashable:
 def frozen_policy(value: _PolicyValue) -> Hashable:
     """Return a hashable, order-independent rendering of a policy value.
 
-    Mappings become key-sorted item tuples, dataclasses their type and field
+    Mappings become frozensets of their items, dataclasses their type and field
     items, sequences tuples and sets frozensets; every other value must already
     be hashable.
 
@@ -169,14 +169,8 @@ def frozen_policy(value: _PolicyValue) -> Hashable:
     if isinstance(value, Mapping):
         return (
             "mapping",
-            tuple(
-                sorted(
-                    (
-                        (frozen_policy(key), frozen_policy(item))
-                        for key, item in value.items()
-                    ),
-                    key=repr,
-                )
+            frozenset(
+                (frozen_policy(key), frozen_policy(item)) for key, item in value.items()
             ),
         )
     if dataclasses.is_dataclass(value) and not isinstance(value, type):

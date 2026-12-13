@@ -8,7 +8,6 @@ never releases, donates, or offloads an array.
 """
 
 from collections.abc import Hashable, Iterable, Mapping
-from types import MappingProxyType
 
 from lcm.exceptions import ExecutionPlanningError
 
@@ -60,10 +59,10 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
     def __init__(
         self,
         *,
-        dispatch_accesses: Mapping[DispatchKey, Iterable[ArtifactKey]],
+        dispatch_accesses: frozendict[DispatchKey, Iterable[ArtifactKey]],
         pinned_artifacts: Iterable[ArtifactKey] = (),
         retained_artifacts: Iterable[ArtifactKey] = (),
-        aliases: Mapping[ArtifactKey, ArtifactKey] = MappingProxyType({}),
+        aliases: frozendict[ArtifactKey, ArtifactKey] = frozendict({}),
     ) -> None:
         """Build remaining-consumer counts from the declared dispatch accesses."""
         if not isinstance(dispatch_accesses, Mapping):
@@ -117,8 +116,8 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
         self._remaining_by_artifact = remaining_by_artifact
         self._pinned_artifacts = pinned
         self._retained_artifacts = retained
-        self._alias_of = MappingProxyType(alias_of)
-        self._dispatch_accesses = MappingProxyType(planned_dispatches)
+        self._alias_of = frozendict(alias_of)
+        self._dispatch_accesses = frozendict(planned_dispatches)
         self._pending_dispatches = set(planned_dispatches)
         for artifact in alias_of:
             # A cycle would make every group query loop; reject it at construction.
@@ -130,9 +129,9 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
         return frozenset(self._pending_dispatches)
 
     @property
-    def remaining_counts(self) -> Mapping[ArtifactKey, int]:
+    def remaining_counts(self) -> frozendict[ArtifactKey, int]:
         """Return an immutable snapshot of the planned counts for inspection."""
-        return MappingProxyType(dict(self._remaining_by_artifact))
+        return frozendict(self._remaining_by_artifact)
 
     @property
     def retained_artifacts(self) -> frozenset[ArtifactKey]:
@@ -140,7 +139,7 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
         return self._retained_artifacts
 
     @property
-    def aliases(self) -> Mapping[ArtifactKey, ArtifactKey]:
+    def aliases(self) -> frozendict[ArtifactKey, ArtifactKey]:
         """Return the declared alias map, artifact to the key one period later."""
         return self._alias_of
 

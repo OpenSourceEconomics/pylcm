@@ -8,8 +8,7 @@ the exact shapes, dtypes and weak typing it will receive instead of a stand-in.
 
 import dataclasses
 import functools
-from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable
 from typing import cast
 
 import jax
@@ -24,6 +23,7 @@ from _lcm.execution.core_program import (
 from _lcm.typing import PytreeValue, ShapeDtypePytree
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
+lazy from _lcm.solution.feasibility import BoundedResult
 
 # Shape, dtype name and weak typing of one array leaf: what a consumer traces against.
 type _LeafSignature = tuple[tuple[int, ...], str, bool]
@@ -34,14 +34,16 @@ type _SignatureTree = tuple[jax.tree_util.PyTreeDef, tuple[_LeafSignature, ...]]
 
 # The ordering lives beside the graph validation that needs it, and `core_program`
 # cannot import this module, so the public name is a delegate rather than a copy.
-def topological_program_order(*, graph: Mapping[str, CoreProgram]) -> tuple[str, ...]:
+def topological_program_order(
+    *, graph: frozendict[str, CoreProgram], order: tuple[str, ...]
+) -> tuple[str, ...]:
     """Return graph keys so every producer precedes its consumers.
 
-    Declaration order breaks ties, so a graph without internal edges keeps the
-    order its kernel published. A graph whose internal inputs cannot be ordered is
-    refused.
+    `order`, the kernel's declared order of exactly the graph's programs, breaks
+    ties, so a graph without internal edges keeps that order. A graph whose
+    internal inputs cannot be ordered is refused.
     """
-    return _topological_program_order(graph=graph)
+    return _topological_program_order(graph=graph, order=order)
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -61,10 +63,10 @@ class ResolvedProducer:
     function: Callable[..., PytreeValue]
     """The exact callable the engine lowers for this program."""
 
-    internal_input_templates: MappingProxyType[ReferenceName, ShapeDtypePytree]
+    internal_input_templates: frozendict[ReferenceName, ShapeDtypePytree]
     """Abstract subtrees the program reads from its own producers."""
 
-    static_kwargs: MappingProxyType[str, int]
+    static_kwargs: frozendict[str, int]
     """Planner-owned width bindings, passed to JAX as static keyword arguments."""
 
     internal_outputs: tuple[InternalOutputSpec, ...]
@@ -81,7 +83,7 @@ class ResolvedProducer:
 def resolve_producer(
     *,
     program: ResolvedCoreProgram,
-    templates: Mapping[ReferenceName, ShapeDtypePytree],
+    templates: frozendict[ReferenceName, ShapeDtypePytree],
 ) -> ResolvedProducer:
     """Trace one resolved program's complete invocation and keep its output.
 
@@ -98,8 +100,8 @@ def resolve_producer(
     return ResolvedProducer(
         name=program.name,
         function=program.function,
-        internal_input_templates=MappingProxyType(dict(templates)),
-        static_kwargs=MappingProxyType(dict(program.static_kwargs)),
+        internal_input_templates=frozendict(templates),
+        static_kwargs=frozendict(program.static_kwargs),
         internal_outputs=program.internal_outputs,
         abstract_output=jax.eval_shape(invocation, **program.arguments, **templates),
     )
@@ -108,15 +110,15 @@ def resolve_producer(
 def internal_input_templates(
     *,
     program: MaterializedCoreProgram,
-    producers: Mapping[str, Mapping[Hashable, ResolvedProducer]],
-) -> MappingProxyType[ReferenceName, ShapeDtypePytree]:
+    producers: frozendict[str, ResolvedProducer],
+) -> frozendict[ReferenceName, ShapeDtypePytree]:
     """Return abstract templates for one program's internal inputs.
 
     Each template is the subtree of the producer's abstract output that the
     producer's `InternalOutputSpec` selects, so its leaves are
-    `jax.ShapeDtypeStruct`. A producer is offered as its width candidates, which
-    `assert_width_invariant_internal_outputs` has shown publish one subtree per
-    label, so the planner's top-ranked candidate names what any of them names.
+    `jax.ShapeDtypeStruct`. The planner passes the top-ranked producer.
+    Each subsequently bound candidate must publish the same subtree per label,
+    as checked by `assert_width_invariant_internal_outputs`.
     The producer is not traced here: its abstract output was traced once, when
     its own invocation became complete. An argument the program builds itself may
     not also be declared as an internal input: the two would silently disagree at
@@ -130,7 +132,7 @@ def internal_input_templates(
                 "internal inputs also declare."
             )
             raise ValueError(msg)
-        producer = next(iter(producers[ref.producer].values()))
+        producer = producers[ref.producer]
         spec = _declared_output(
             producer=producer, label=ref.label, consumer=program.name
         )
@@ -140,13 +142,13 @@ def internal_input_templates(
             producer_name=ref.producer,
             label=ref.label,
         )
-    return MappingProxyType(templates)
+    return frozendict(templates)
 
 
 def assert_internal_inputs(
     *,
-    arguments: Mapping[ReferenceName, PytreeValue],
-    templates: Mapping[ReferenceName, ShapeDtypePytree],
+    arguments: dict[ReferenceName, PytreeValue],
+    templates: frozendict[ReferenceName, ShapeDtypePytree],
     label: str,
 ) -> None:
     """Fail when a handed-over internal input departs from its declared template."""
@@ -169,7 +171,7 @@ def assert_internal_inputs(
 
 
 def assert_width_invariant_internal_outputs(
-    *, candidates: Mapping[Hashable, ResolvedProducer]
+    *, candidates: tuple[ResolvedProducer, ...]
 ) -> None:
     """Fail when one producer publishes different subtrees at different widths.
 
@@ -184,11 +186,10 @@ def assert_width_invariant_internal_outputs(
     if not candidates:
         msg = "A consumed producer must have at least one width candidate."
         raise ExecutionPlanningError(msg)
-    records = tuple(candidates.values())
-    reference = records[0]
+    reference = candidates[0]
     for spec in reference.internal_outputs:
         expected = _published_signature(record=reference, spec=spec)
-        for record in records[1:]:
+        for record in candidates:
             actual = _published_signature(record=record, spec=spec)
             if actual == expected:
                 continue
@@ -203,7 +204,7 @@ def assert_width_invariant_internal_outputs(
             raise ExecutionPlanningError(msg)
 
 
-def consumed_producer_names(*, graph: Mapping[str, CoreProgram]) -> frozenset[str]:
+def consumed_producer_names(*, graph: frozendict[str, CoreProgram]) -> frozenset[str]:
     """Return the programs of one graph whose internal outputs it consumes."""
     return frozenset(
         ref.producer
@@ -274,8 +275,6 @@ def _select_path(
     label: str,
 ) -> ShapeDtypePytree:
     """Index one abstract output tree down to the published subtree."""
-    from _lcm.solution.feasibility import BoundedResult  # noqa: PLC0415
-
     node = tree
     for step in path:
         try:

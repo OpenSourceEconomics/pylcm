@@ -81,9 +81,9 @@ def test_regime_overlapping_states_actions(
         match=r"States and actions cannot have overlapping names.",
     ):
         finalize_regimes(
-            user_regimes={"regime": regime},
+            user_regimes=frozendict({"regime": regime}),
             laws=bind_laws({"regime": lambda: 0}),
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )
@@ -826,7 +826,8 @@ def test_collective_utility_cannot_be_declared_output_only(level: str) -> None:
         _output_model(
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"first": _output_utility, "second": _output_utility}
+                    utilities={"second": _output_utility, "first": _output_utility},
+                    tie_order=("first", "second"),
                 )
             },
             model_output=("utility",) if level == "model" else (),

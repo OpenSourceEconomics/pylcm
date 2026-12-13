@@ -136,7 +136,8 @@ def _comparison_model(*, rule: CompositionRule) -> Model:
                         utilities={
                             member: _StayValue(member=index)
                             for index, member in enumerate(("f", "m"))
-                        }
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
@@ -272,7 +273,8 @@ def _taste_couple(
         actions={"choice": DiscreteGrid(values=jnp.asarray([0, 1]))},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _choice, "m": _choice},
+                utilities={"m": _choice, "f": _choice},
+                tie_order=("f", "m"),
                 objective=ParetoObjective(weights={"f": 1.0, "m": 0.0}),
             )
         },
@@ -285,7 +287,8 @@ _PLAIN_SINGLE = Regime(functions={"utility": _Constant(value=0.0)})
 _PLAIN_COUPLE = Regime(
     functions={
         "utility": CollectiveUtility(
-            utilities={"f": _Constant(value=0.0), "m": _Constant(value=0.0)}
+            utilities={"m": _Constant(value=0.0), "f": _Constant(value=0.0)},
+            tie_order=("f", "m"),
         )
     }
 )
@@ -470,6 +473,7 @@ def _transfer(
         if candidates is None
         else candidates,
         default=_CellValue(values=tuple(cell[2] for cell in _SETTLE_CELLS)),
+        increasing_favours="f",
     )
 
 
@@ -501,7 +505,8 @@ def _transfer_model(
                                 values=tuple(cell[0][index] for cell in _SETTLE_CELLS)
                             )
                             for index, member in enumerate(("f", "m"))
-                        }
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
@@ -750,6 +755,7 @@ def test_transfer_refuses_a_singleton_regime() -> None:
     with pytest.raises(RegimeInitializationError, match="two collective"):
         Model(
             regimes={
+                "target": Regime(functions={"utility": _Constant(value=0.0)}),
                 "source": Regime(
                     states={
                         "case": DiscreteGrid(values=jnp.arange(len(_SETTLE_CELLS)))
@@ -766,7 +772,6 @@ def test_transfer_refuses_a_singleton_regime() -> None:
                         rule=MutualConsent(transfer=_transfer()),
                     ),
                 ),
-                "target": Regime(functions={"utility": _Constant(value=0.0)}),
             },
             n_periods=1,
             regime_id_class=_Singleton,
@@ -786,7 +791,12 @@ def test_transfer_refuses_candidates_without_fixed_ordered_points(
 ) -> None:
     """Candidates are an ordered continuous grid that is known at declaration."""
     with pytest.raises(RegimeInitializationError, match="Transfer candidates"):
-        Transfer(name="share", candidates=candidates, default=_Constant(value=0.5))
+        Transfer(
+            name="share",
+            candidates=candidates,
+            default=_Constant(value=0.5),
+            increasing_favours="f",
+        )
 
 
 def test_mutual_consent_requires_a_transfer() -> None:
@@ -936,7 +946,8 @@ def _root_model(
                                 values=tuple(cell[1][index] for cell in cells)
                             )
                             for index, member in enumerate(("f", "m"))
-                        }
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
@@ -948,6 +959,7 @@ def _root_model(
                                 start=0.0, stop=1.0, n_points=len(_POINTS)
                             ),
                             default=_CellValue(values=tuple(cell[2] for cell in cells)),
+                            increasing_favours="f",
                         ),
                     ),
                     destinations={
@@ -1171,6 +1183,7 @@ _UNDEFINED_DESTINATION_RULES = {
                 name="t",
                 candidates=LinSpacedGrid(start=0.0, stop=4.0, n_points=5),
                 default=_no_default,
+                increasing_favours="f",
             ),
         ),
         [[3.0, -np.inf], [0.0, -np.inf]],
@@ -1196,13 +1209,21 @@ def test_a_member_with_an_undefined_destination_accepts_staying_under_leave(
     settles = isinstance(declaration, MutualConsent)
     model = Model(
         regimes={
+            "single_m": Regime(
+                states={"assets": LinSpacedGrid(start=-2.0, stop=2.0, n_points=5)},
+                actions={"c": DiscreteGrid(values=jnp.asarray([0, 1]))},
+                constraints={"solvent": _nonnegative_assets},
+                functions={"utility": _own_assets},
+            ),
+            "single_f": Regime(functions={"utility": _Constant(value=1.0)}),
             "couple": Regime(
                 states={"case": DiscreteGrid(values=jnp.arange(2))},
                 actions={"choice": DiscreteGrid(values=jnp.asarray([0, 1]))},
                 constraints={"only_the_first_action": _only_the_first_action},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _undefined_stay_f, "m": _undefined_stay_m}
+                        utilities={"m": _undefined_stay_m, "f": _undefined_stay_f},
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
@@ -1218,13 +1239,6 @@ def test_a_member_with_an_undefined_destination_accepts_staying_under_leave(
                         ),
                     },
                 ),
-            ),
-            "single_f": Regime(functions={"utility": _Constant(value=1.0)}),
-            "single_m": Regime(
-                states={"assets": LinSpacedGrid(start=-2.0, stop=2.0, n_points=5)},
-                actions={"c": DiscreteGrid(values=jnp.asarray([0, 1]))},
-                constraints={"solvent": _nonnegative_assets},
-                functions={"utility": _own_assets},
             ),
         },
         n_periods=1,

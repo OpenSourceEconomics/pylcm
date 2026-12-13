@@ -13,7 +13,6 @@ import gc
 import itertools
 import weakref
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Any, NoReturn, cast
 
 import cloudpickle
@@ -146,8 +145,9 @@ def assert_same_decision(*, got: PolicyLookup, expected: PolicyLookup) -> None:
     """
     assert got.actions is not None
     assert expected.actions is not None
-    assert tuple(got.actions) == tuple(expected.actions)
-    for name in expected.actions:
+    assert got.action_names == expected.action_names
+    assert got.actions.keys() == expected.actions.keys()
+    for name in expected.action_names:
         np.testing.assert_array_equal(
             np.asarray(got.actions[name]), np.asarray(expected.actions[name])
         )
@@ -240,7 +240,8 @@ def test_action_values_cover_the_action_grid_with_a_leading_row_axis(
     assert got.Q is not None
     assert got.F is not None
     n_rows = len(got.value)
-    action_shape = tuple(len(ACTION_GRIDS[name]) for name in got.actions)
+    assert got.actions.keys() == set(got.action_names)
+    action_shape = tuple(len(ACTION_GRIDS[name]) for name in got.action_names)
     assert (got.Q.shape, got.F.shape, got.F.dtype) == (
         (n_rows, *action_shape, 1),
         (n_rows, *action_shape),
@@ -269,11 +270,12 @@ def test_actions_are_the_argmax_of_feasible_action_values(
     _, flat = masked_max_and_argmax(Q=np.asarray(got.Q)[..., 0], F=np.asarray(got.F))
     indices = np.unravel_index(flat, got.Q.shape[1:-1])
     chosen = {
-        name: ACTION_GRIDS[name][indices[axis]] for axis, name in enumerate(got.actions)
+        name: ACTION_GRIDS[name][indices[axis]]
+        for axis, name in enumerate(got.action_names)
     }
     np.testing.assert_array_equal(
-        np.stack([np.asarray(got.actions[name]) for name in got.actions]),
-        np.stack(list(chosen.values())),
+        np.stack([np.asarray(got.actions[name]) for name in got.action_names]),
+        np.stack([chosen[name] for name in got.action_names]),
     )
 
 
@@ -357,7 +359,7 @@ def test_restricted_action_grid_restricts_the_action_values(
     )
     assert got.actions is not None
     assert got.Q is not None
-    labor_axis = list(got.actions).index("labor_supply")
+    labor_axis = got.action_names.index("labor_supply")
     expected, _ = masked_max_and_argmax(
         Q=np.asarray(got.Q)[..., 0], F=np.asarray(got.F)
     )
@@ -401,7 +403,7 @@ def test_a_household_keeps_each_members_action_values(
         states=states,
         keep_intermediates=ALL_INTERMEDIATES,
     )
-    actions = cast("MappingProxyType[str, jax.Array]", got.actions)
+    actions = cast("frozendict[str, jax.Array]", got.actions)
     chosen = np.asarray(actions["work"]).astype(int)
     assert tuple(np.asarray(part).shape for part in (got.Q, got.U, got.CE, got.F)) == (
         (2, 2, 2),
@@ -413,9 +415,7 @@ def test_a_household_keeps_each_members_action_values(
         np.stack([chosen, *np.asarray(got.value).T]),
         np.stack(
             [
-                np.asarray(
-                    cast("MappingProxyType[str, jax.Array]", plain.actions)["work"]
-                ),
+                np.asarray(cast("frozendict[str, jax.Array]", plain.actions)["work"]),
                 *np.asarray(plain.value).T,
             ]
         ),
@@ -449,7 +449,7 @@ def test_budgeted_lookup_returns_the_feasibility_of_each_action() -> None:
         keep_intermediates=ALL_INTERMEDIATES,
     )
     assert got.actions is not None
-    assert tuple(got.actions) == ("labor_supply", "consumption")
+    assert got.action_names == ("labor_supply", "consumption")
     np.testing.assert_array_equal(
         np.asarray(got.F), np.array([[[True, True, False], [True, True, False]]])
     )
@@ -630,7 +630,7 @@ def test_restricted_action_grid_restricts_flow_utility_and_continuation(
         keep_intermediates=ALL_INTERMEDIATES,
     )
     assert full.actions is not None
-    labor_axis = 1 + list(full.actions).index("labor_supply")
+    labor_axis = 1 + full.action_names.index("labor_supply")
     position = int(np.flatnonzero(ACTION_GRIDS["labor_supply"] == branch)[0])
     expected = np.stack(
         [
@@ -927,6 +927,10 @@ def test_action_values_keep_an_action_named_taste_shock_key() -> None:
     model = Model(
         edges={"alive": {"done": 40}},
         regimes={
+            "done": Regime(
+                states={"wealth": LinSpacedGrid(start=0.0, stop=3.0, n_points=7)},
+                functions={"utility": _zero_bequest},
+            ),
             "alive": Regime(
                 states={"wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=2)},
                 state_transitions={"wealth": _next_wealth_with_key},
@@ -936,10 +940,6 @@ def test_action_values_keep_an_action_named_taste_shock_key() -> None:
                 },
                 constraints={"budget": _budget},
                 functions={"utility": _utility_with_key},
-            ),
-            "done": Regime(
-                states={"wealth": LinSpacedGrid(start=0.0, stop=3.0, n_points=7)},
-                functions={"utility": _zero_bequest},
             ),
         },
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),

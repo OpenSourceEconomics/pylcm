@@ -5,7 +5,6 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import TypedDict, cast
 
 import h5py
@@ -17,11 +16,11 @@ from pandas.testing import assert_frame_equal
 
 from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
 from _lcm.egm.published_policy import NNBEGMSimPolicy
-from _lcm.simulation.current_iid_overrides import SimulationInitialConditionsInput
 from _lcm.solution.solver_diagnostics import SolverDiagnostics
 from lcm import ExecutionConfig, Model
 from lcm.exceptions import ExecutionPlanningError, InvalidSimulationInputError
 from lcm.persistence import load_solution, save_solution
+from lcm.shocks import SimulationInitialConditionsInput
 from lcm.solver_api import (
     EGM_CONTINUATION,
     SIMULATION_POLICY,
@@ -475,7 +474,7 @@ def test_mixed_route_persistence_is_addressed_by_artifact_ref(
     object.__setattr__(
         solution,
         "_artifact_authority",
-        MappingProxyType(
+        frozendict(
             {
                 finite_ref: ArtifactAuthority(
                     descriptor=finite_descriptor,

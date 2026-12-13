@@ -51,12 +51,10 @@ from lcm.typing import (
 class JointWeightsInputs(TypedDict):
     func: transition_checks.Callable[
         ...,
-        transition_checks.Mapping[
-            str, transition_checks.FloatND | transition_checks.IntND
-        ],
+        dict[str, transition_checks.FloatND | transition_checks.IntND],
     ]
     state_action_space: transition_checks.StateActionSpace
-    extra_grids: transition_checks.Mapping[
+    extra_grids: frozendict[
         transition_checks.StateOrActionName,
         transition_checks.FloatND | transition_checks.IntND,
     ]
@@ -87,13 +85,9 @@ class JointSupportInputs(TypedDict):
 class JointOperationInputs[T: PytreeValue](TypedDict):
     memory: operation_module.SimulationMemory | None
     function: operation_module.Callable[..., T]
-    arguments: operation_module.Mapping[
-        operation_module.ReferenceName, operation_module.PytreeValue
-    ]
+    arguments: frozendict[operation_module.ReferenceName, operation_module.PytreeValue]
     agent_arg_names: NotRequired[tuple[operation_module.ReferenceName, ...]]
-    static_arguments: NotRequired[
-        operation_module.Mapping[str, operation_module.StaticArgument]
-    ]
+    static_arguments: NotRequired[frozendict[str, operation_module.StaticArgument]]
     agent_outputs: NotRequired[bool]
 
 
@@ -168,6 +162,13 @@ def _inputs(
 ) -> tuple[Model, UserParams, UserInitialConditions]:
     model = Model(
         regimes={
+            "target": Regime(
+                states={
+                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
+                    "income": LinSpacedGrid(start=0, stop=1, n_points=2),
+                },
+                functions={"utility": _target_utility},
+            ),
             "source": Regime(
                 functions={"utility": _utility},
                 joint_transitions={
@@ -176,6 +177,7 @@ def _inputs(
                             support_size=2,
                             support=support,
                             probabilities=probabilities,
+                            output_order=("wealth", "income"),
                             outputs={
                                 "wealth": _next_wealth,
                                 "income": _next_income,
@@ -183,13 +185,6 @@ def _inputs(
                         )
                     }
                 },
-            ),
-            "target": Regime(
-                states={
-                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
-                    "income": LinSpacedGrid(start=0, stop=1, n_points=2),
-                },
-                functions={"utility": _target_utility},
             ),
         },
         regime_id_class=_RegimeId,
@@ -381,9 +376,7 @@ def test_joint_weight_workspace_refuses_before_completed_user_output(
         **kwargs: Unpack[JointWeightsInputs],
     ) -> (
         tuple[
-            transition_checks.Mapping[
-                str, transition_checks.FloatND | transition_checks.IntND
-            ],
+            frozendict[str, transition_checks.FloatND | transition_checks.IntND],
             int | None,
         ]
         | None
@@ -620,9 +613,7 @@ def test_previous_joint_weights_are_released_before_next_weight_producer(
         **kwargs: Unpack[JointWeightsInputs],
     ) -> (
         tuple[
-            transition_checks.Mapping[
-                str, transition_checks.FloatND | transition_checks.IntND
-            ],
+            frozendict[str, transition_checks.FloatND | transition_checks.IntND],
             int | None,
         ]
         | None

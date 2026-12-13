@@ -27,7 +27,6 @@ its own grid is the boundary compiler's job, not the tree's.
 """
 
 import inspect
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -208,7 +207,7 @@ def conjuncts(expression: BoolExpr) -> tuple[Compare, ...] | None:
 def evaluate_expression(
     *,
     expression: BoolExpr,
-    values: Mapping[str, ValueND],
+    values: dict[str, ValueND],
 ) -> BoolND:
     """Evaluate the expression against named values.
 
@@ -329,7 +328,7 @@ def _apply_comparison(
 def _operand_value(
     *,
     operand: Operand,
-    values: Mapping[str, ValueND],
+    values: dict[str, ValueND],
 ) -> OperandValue:
     if isinstance(operand, Const):
         return operand.value
@@ -342,7 +341,7 @@ def _operand_value(
 def _fail_if_names_are_missing(
     *,
     names: tuple[str, ...],
-    values: Mapping[str, ValueND],
+    values: dict[str, ValueND],
 ) -> None:
     missing = [name for name in names if name not in values]
     if missing:

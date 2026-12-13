@@ -161,7 +161,7 @@ def _joint_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     if (
         len(admitted) != 1
         or _keyword(call=admitted[0], name="function") != "func"
-        or _keyword(call=admitted[0], name="arguments") != "MappingProxyType(kwargs)"
+        or _keyword(call=admitted[0], name="arguments") != "frozendict(kwargs)"
         or _keyword(call=admitted[0], name="memory") != "memory"
     ):
         errors.append("complete support provider must use admitted producer")
@@ -200,7 +200,7 @@ def _joint_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     weights = _definition(tree=tree, name="_evaluate_joint_weights")
     weights_source = ast.unparse(weights)
     if (
-        "function = partial(_joint_weight_law, grid_names=tuple(grid_args), func=func)"
+        "function = partial(_joint_weight_law, grid_names=tuple((name for name in inspect.signature(func).parameters if name in grid_args)), func=func)"
         not in weights_source
     ):
         errors.append("joint weight evaluator must bind its complete producer")
@@ -235,6 +235,12 @@ def test_joint_transition_admission_contract_is_complete() -> None:
 @pytest.mark.parametrize(
     ("definition", "old", "new", "expected"),
     [
+        (
+            "_evaluate_joint_weights",
+            "name for name in inspect.signature(func).parameters if name in grid_args",
+            "name for name in grid_args",
+            "joint weight evaluator must bind its complete producer",
+        ),
         (
             "_validate_transition_sequence",
             "    validate_joint_transitions_all_periods(\n        regimes=regimes,\n        flat_params=flat_params,\n        ages=ages,\n        logger=logger,\n        summary=summary,\n        process_grid_resolver=process_grid_resolver,\n        memory=memory,\n    )",

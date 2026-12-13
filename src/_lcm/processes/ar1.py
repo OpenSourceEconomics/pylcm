@@ -8,7 +8,6 @@ scaled-density and innovation-quadrature helpers serve the supplied-node rules.
 
 from abc import abstractmethod
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -62,7 +61,7 @@ class _AR1Process(_ContinuousStochasticProcess):
     def draw_shock(
         self,
         *,
-        params: MappingProxyType[str, ScalarFloat],
+        params: frozendict[str, ScalarFloat],
         key: PRNGKeyND,
         current_value: ScalarFloat,
     ) -> ScalarFloat: ...

@@ -7,7 +7,6 @@ formation exit, are the query roots.
 """
 
 from collections import Counter
-from collections.abc import Mapping
 from itertools import count
 
 import jax
@@ -39,7 +38,9 @@ def test_periods_with_one_query_structure_lower_their_chunk_program_once(
         resolved: backward.ResolvedCoreProgram,
         layout: backward.ResolvedOutputLayout,
         donated: tuple[str, ...],
-        internal_templates: Mapping[backward.ReferenceName, backward.ShapeDtypePytree],
+        internal_templates: frozendict[
+            backward.ReferenceName, backward.ShapeDtypePytree
+        ],
         label: str,
     ) -> jax.stages.Lowered:
         regime = label.split(" ", 1)[0]

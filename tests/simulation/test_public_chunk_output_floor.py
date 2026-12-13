@@ -1,7 +1,6 @@
 """A real public call cannot narrow away its complete retained CPU result bank."""
 
 import dataclasses
-from collections.abc import Mapping
 from typing import Never, Unpack
 
 import jax
@@ -75,7 +74,7 @@ def test_public_chunk_selection_refuses_the_irreducible_retained_output_floor(
 
     # keyword-only-exempt: library-callback=_ChunkProfiler.profile_widths
     def observe_profile(
-        self: _ChunkProfiler, *, n_agents: int, widths: Mapping[str, int]
+        self: _ChunkProfiler, *, n_agents: int, widths: frozendict[str, int]
     ) -> SimulationChunkProfile:
         candidates.append(n_agents)
         return profile_widths(self, n_agents=n_agents, widths=widths)

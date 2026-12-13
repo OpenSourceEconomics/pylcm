@@ -3,7 +3,6 @@
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack, cast
 
 import jax
@@ -12,6 +11,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+import _lcm.solution.egm as egm_consumer
 from _lcm.egm import one_asset_egm_step as step_module
 from _lcm.egm.one_asset_egm_step import RetiredEGMResult
 from _lcm.egm.preferences import Preferences
@@ -195,9 +195,9 @@ def _snapshot_call(
     return _ObservedCall(
         builder=builder,
         context=context,
-        arguments=MappingProxyType(copied),
+        arguments=frozendict(copied),
         savings=np.array(builder.savings_grid, copy=True),
-        bound_params=MappingProxyType(
+        bound_params=frozendict(
             {
                 name: np.array(builder.bound_params[name], copy=True)
                 for name in (
@@ -288,11 +288,12 @@ def _observe_installed_step(
 
     monkeypatch.setattr(step_module, "interp_on_regular_grid", observe_read)
     monkeypatch.setattr(step_module, "egm_one_asset_step", observe_step)
+    monkeypatch.setattr(egm_consumer, "egm_one_asset_step", observe_step)
     return reads, steps
 
 
 class _KernelInputs(OracleContext):
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]]
     logger: logging.Logger
 
 

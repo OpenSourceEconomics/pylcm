@@ -76,8 +76,8 @@ def _inputs(
             states={"wealth": LinSpacedGrid(start=1, stop=2, n_points=2)},
             state_transitions={"wealth": fixed_transition("wealth")},
             actions={
-                "choice": DiscreteGrid(_Choice),
                 "saving": LinSpacedGrid(start=0, stop=2, n_points=3),
+                "choice": DiscreteGrid(_Choice),
             },
             functions={"utility": _utility},
             constraints={"budget": _feasible},
@@ -91,8 +91,8 @@ def _inputs(
         regimes["other"] = dataclasses.replace(
             regimes["alive"],
             actions={
-                "choice": DiscreteGrid(_Choice),
                 "saving": LinSpacedGrid(start=0, stop=3, n_points=4),
+                "choice": DiscreteGrid(_Choice),
             },
         )
     model = Model(
@@ -135,7 +135,7 @@ class CompileCandidateInputs(TypedDict):
 
 class ActionResolutionInputs(TypedDict):
     action_names: tuple[action_grids.ActionName, ...]
-    grids: action_grids.MappingProxyType[
+    grids: frozendict[
         action_grids.ActionName, action_grids.FloatND | action_grids.IntND
     ]
     retained_arrays: action_grids.ArrayTree
@@ -278,9 +278,7 @@ def _record_resolution(
     *,
     original: Callable[
         ...,
-        action_grids.Mapping[
-            action_grids.ActionName, action_grids.FloatND | action_grids.IntND
-        ],
+        dict[action_grids.ActionName, action_grids.FloatND | action_grids.IntND],
     ],
     products: list[Mapping[str, FloatND]],
     **kwargs: Unpack[ActionResolutionInputs],
@@ -333,8 +331,7 @@ def test_preflight_action_grid_preserves_order_dtypes_and_public_decisions(
         [[2, 1, 1, 6]],
     )
     assert len(products) == 1
-    np.testing.assert_array_equal(products[0]["choice"], [0, 0, 0, 1, 1, 1])
-    np.testing.assert_array_equal(products[0]["saving"], [0, 1, 2, 0, 1, 2])
+    _assert_action_product(product=products[0], n_saving=3)
     assert products[0]["choice"].dtype == np.dtype("int32")
     assert products[0]["saving"].dtype == np.dtype(
         "float64" if jax.config.jax_enable_x64 else "float32"
@@ -374,8 +371,7 @@ def test_invalid_initial_conditions_reuse_admitted_products_during_diagnostics(
     assert len(products) == 2
     assert products[0] is products[1]
     assert observations == [True]
-    np.testing.assert_array_equal(products[0]["choice"], [0, 0, 0, 1, 1, 1])
-    np.testing.assert_array_equal(products[0]["saving"], [0, 1, 2, 0, 1, 2])
+    _assert_action_product(product=products[0], n_saving=3)
 
 
 def test_repeated_simulation_reuses_only_action_grid_executable_code(
@@ -423,8 +419,8 @@ def test_distinct_regime_products_are_cumulatively_owned_during_preflight(
         params=params, initial_conditions=initial, log_level="debug"
     )
     assert len(products) == 2
-    np.testing.assert_array_equal(products[0]["saving"], [0, 1, 2, 0, 1, 2])
-    np.testing.assert_array_equal(products[1]["saving"], [0, 1, 2, 3, 0, 1, 2, 3])
+    _assert_action_product(product=products[0], n_saving=3)
+    _assert_action_product(product=products[1], n_saving=4)
     rows = result.to_dataframe(use_categorical_codes=True)
     np.testing.assert_array_equal(
         rows.loc[
@@ -434,15 +430,24 @@ def test_distinct_regime_products_are_cumulatively_owned_during_preflight(
     )
 
 
+def _assert_action_product(*, product: Mapping[str, FloatND], n_saving: int) -> None:
+    """Every (choice, saving) combination once; which varies fastest is not pinned."""
+    assert sorted(
+        zip(
+            np.asarray(product["choice"]).tolist(),
+            np.asarray(product["saving"]).tolist(),
+            strict=True,
+        )
+    ) == [(choice, saving) for choice in (0, 1) for saving in range(n_saving)]
+
+
 # keyword-only-exempt: library-callback=functools.partialmethod
 def _observe_product_owners(
     self: PreflightActionGrids,
     *,
     original: Callable[
         ...,
-        action_grids.Mapping[
-            action_grids.ActionName, action_grids.FloatND | action_grids.IntND
-        ],
+        dict[action_grids.ActionName, action_grids.FloatND | action_grids.IntND],
     ],
     references: list[weakref.ReferenceType[jax.Array]],
     **kwargs: Unpack[ActionResolutionInputs],
@@ -453,8 +458,7 @@ def _observe_product_owners(
 
 
 def _controlled_feasibility_failure(**kwargs: Unpack[FeasibilityInputs]) -> None:
-    np.testing.assert_array_equal(kwargs["flat_actions"]["choice"], [0, 0, 0, 1, 1, 1])
-    np.testing.assert_array_equal(kwargs["flat_actions"]["saving"], [0, 1, 2, 0, 1, 2])
+    _assert_action_product(product=kwargs["flat_actions"], n_saving=3)
     raise RuntimeError("Controlled failure after Cartesian admission")
 
 

@@ -25,7 +25,7 @@ constraint's surface, so `spendable >= 0` and the same requirement spelled over
 """
 
 from collections import Counter
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 
@@ -302,13 +302,15 @@ class ConstraintPlan:
 
 def plan_constraints(
     *,
-    constraints: Mapping[FunctionName, ProcessedConstraint],
+    constraint_order: tuple[FunctionName, ...],
+    constraints: frozendict[FunctionName, ProcessedConstraint],
     routes: tuple[ConstraintRoute, ...],
     context: ConstraintContext,
 ) -> ConstraintPlan:
     """Assign every constraint one terminal disposition on every route.
 
     Args:
+        constraint_order: The names to plan, in declaration order.
         constraints: The phase's normalized constraints.
         routes: The routes the phase's solver walks, each belonging to the
             phase named by `context`.
@@ -324,6 +326,10 @@ def plan_constraints(
             is not allowed to give.
 
     """
+    if len(constraint_order) != len(constraints) or set(constraint_order) != set(
+        constraints
+    ):
+        raise ValueError("The plan must name every constraint exactly once.")
     _fail_if_a_route_is_out_of_phase(routes=routes, context=context)
     _fail_if_two_routes_share_a_key(routes=routes)
     entries = tuple(
@@ -331,11 +337,11 @@ def plan_constraints(
             constraint_name=name,
             route=route.key,
             disposition=_disposition_along(
-                constraint=constraint, route=route, context=context
+                constraint=constraints[name], route=route, context=context
             ),
         )
         for route in routes
-        for name, constraint in constraints.items()
+        for name in constraint_order
     )
     _fail_if_coverage_is_incomplete(
         entries=entries, constraints=constraints, routes=routes
@@ -546,7 +552,7 @@ def _fail_if_a_route_is_out_of_phase(
 def _fail_if_two_routes_share_a_key(*, routes: tuple[ConstraintRoute, ...]) -> None:
     """Refuse two routes claiming to be the same pipeline."""
     counts = Counter(route.key for route in routes)
-    duplicated = [_route_label(key=key) for key, n in counts.items() if n > 1]
+    duplicated = sorted(_route_label(key=key) for key, n in counts.items() if n > 1)
     if not duplicated:
         return
     msg = (
@@ -560,7 +566,7 @@ def _fail_if_two_routes_share_a_key(*, routes: tuple[ConstraintRoute, ...]) -> N
 def _fail_if_coverage_is_incomplete(
     *,
     entries: tuple[ConstraintPlanEntry, ...],
-    constraints: Mapping[FunctionName, ProcessedConstraint],
+    constraints: frozendict[FunctionName, ProcessedConstraint],
     routes: tuple[ConstraintRoute, ...],
 ) -> None:
     """Refuse a plan that does not decide every constraint on every route."""

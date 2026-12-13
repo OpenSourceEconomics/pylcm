@@ -10,8 +10,7 @@ diagnostic-intermediates closure (built during regime canonicalization in
 """
 
 import logging
-from collections.abc import Callable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable
 from typing import Literal
 
 import jax.numpy as jnp
@@ -33,10 +32,10 @@ from lcm.typing import FloatND, IntND, ScalarFloat, ScalarInt, StateOrActionName
 # The fused diagnostic closure's output: a `{metric}_overall` scalar and a
 # `{metric}_by_{name}` vector per metric, plus each target regime's mean
 # transition probability under `regime_probs`.
-type _Reductions = Mapping[str, FloatND | Mapping[RegimeName, FloatND]]
+type _Reductions = frozendict[str, FloatND | frozendict[RegimeName, FloatND]]
 
 
-def _entry_support_cause(entered_process_names: tuple[str, ...]) -> str:
+def _entry_support_cause(entered_process_names: frozenset[str]) -> str:
     """Return the entry-support bullet, naming the processes this regime enters.
 
     Args:
@@ -65,10 +64,10 @@ def validate_V[PartialSolution: PeriodToRegimeToVArr](
     partial_solution: PartialSolution | None = None,
     compute_intermediates: Callable[..., _Reductions] | None = None,
     state_action_space: StateActionSpace | None = None,
-    next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND] | None = None,
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,
     flat_params: FlatRegimeParams | None = None,
     period: int | None = None,
-    entered_process_names: tuple[str, ...] = (),
+    entered_process_names: frozenset[str] = frozenset(),
     time_kind: Literal["age", "period"] = "age",
     logger: logging.Logger | None = None,
 ) -> None:
@@ -152,7 +151,7 @@ def value_function_nan_error[PartialSolution: PeriodToRegimeToVArr](
     age: float | ScalarInt | ScalarFloat,
     regime_name: RegimeName | None = None,
     partial_solution: PartialSolution | None = None,
-    entered_process_names: tuple[str, ...] = (),
+    entered_process_names: frozenset[str] = frozenset(),
     time_kind: Literal["age", "period"] = "age",
 ) -> InvalidValueFunctionError:
     """Build the host report after an admitted NaN count is available."""
@@ -188,7 +187,7 @@ def _enrich_with_diagnostics(
     exc: InvalidValueFunctionError,
     compute_intermediates: Callable[..., _Reductions],
     state_action_space: StateActionSpace,
-    next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND] | None,
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND] | None,
     flat_params: FlatRegimeParams | None,
     regime_name: RegimeName,
     age: float,
@@ -241,7 +240,7 @@ def _enrich_with_diagnostics(
     }
 
     reductions = compute_intermediates(**call_kwargs)
-    exc.diagnostics = _summarize_diagnostics(
+    summary = _summarize_diagnostics(
         reductions=reductions,
         variable_names=all_names,
         regime_name=regime_name,
@@ -249,7 +248,8 @@ def _enrich_with_diagnostics(
         period=period,
         time_kind=time_kind,
     )
-    exc.add_note(_format_diagnostic_summary(exc.diagnostics))
+    exc.diagnostics = summary
+    exc.add_note(_format_diagnostic_summary(summary))
 
 
 def _summarize_diagnostics(
@@ -285,11 +285,11 @@ def _summarize_diagnostics(
         time_kind: age if time_kind == "age" else period,
     }
     # `regime_probs` is the one mapping-valued reduction; every other is an array.
-    arrays = {k: v for k, v in reductions.items() if not isinstance(v, Mapping)}
+    arrays = {k: v for k, v in reductions.items() if not isinstance(v, frozendict)}
     regime_probs = {
         target: float(probability)
         for value in reductions.values()
-        if isinstance(value, Mapping)
+        if isinstance(value, frozendict)
         for target, probability in value.items()
     }
 
@@ -313,7 +313,7 @@ def _summarize_diagnostics(
     return summary
 
 
-def _format_diagnostic_summary(summary: Mapping[str, JSONValue]) -> str:
+def _format_diagnostic_summary(summary: dict[str, JSONValue]) -> str:
     """Format diagnostic summary for exception note.
 
     Args:
@@ -342,7 +342,7 @@ def _format_diagnostic_summary(summary: Mapping[str, JSONValue]) -> str:
 
     probs = summary.get("regime_probs", {})
     if probs:
-        prob_parts = [f"{t}: {p:.4f}" for t, p in probs.items()]
+        prob_parts = [f"{t}: {p:.4f}" for t, p in sorted(probs.items())]
         lines.append(f"  Regime probs: {' | '.join(prob_parts)}")
 
     for label, key in (("U", "U_nan_fraction"), ("CE", "CE_nan_fraction")):

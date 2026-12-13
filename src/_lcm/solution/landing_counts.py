@@ -16,9 +16,7 @@ reduction is the unchanged dense one a regime without counts runs.
 """
 
 import dataclasses
-from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import ClassVar, Literal, cast
 
 import jax
@@ -51,6 +49,7 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap, tiled_productmap, vmap_1d
 from _lcm.utils.functools import allow_args, allow_only_kwargs
@@ -107,7 +106,7 @@ def get_landing_counting_max_Q_over_a(
     n_discrete_action_axes: int = 0,
     has_taste_shocks: bool = False,
     co_map_state_names: tuple[StateName, ...] = (),
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...] = (),
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...] = (),
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
     cell_width_keyword: str | None = None,
@@ -128,7 +127,7 @@ def get_landing_counting_max_Q_over_a(
         Q_and_F=Q_and_F, action_names=action_names, state_names=state_names
     )
     extra_param_names = list(
-        dict.fromkeys((*extra_param_names, *pareto_weights.param_names))
+        unique_in_order((*extra_param_names, *pareto_weights.param_names))
     )
     bounded = bool(runtime_bound_specs(function=Q_and_F))
     action_mapped = productmap(
@@ -186,7 +185,7 @@ def get_landing_counting_max_Q_over_a(
         mapped = vmap_1d(
             func=mapped,
             variables=(state_name,),
-            co_mapped_in_axes=MappingProxyType({"next_regime_to_V_arr": v_arr_in_axes}),
+            co_mapped_in_axes=frozendict({"next_regime_to_V_arr": v_arr_in_axes}),
             callable_with="only_args",
             bound_summary=bounded,
         )
@@ -291,7 +290,7 @@ class _LandingCountingReduction:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> tuple[FloatND, BoolND, IntND] | BoundedResult[ArrayTree]:
         """Return the reduction's value and feasibility, then the landing counts."""

@@ -7,14 +7,14 @@ be reconstructed while preserving only the deliberately trusted runtime types an
 artifact templates.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import partial
-from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import jax
 
 from _lcm.dtypes import CanonicalArrayWriter
+from _lcm.solution.contract import SolvedValues
 from _lcm.solution.host_values import HostValueEntry, is_host_value
 from _lcm.solution.native_values import NativeValueMaterializer
 from _lcm.typing import ArtifactPayload, JSONScalar
@@ -53,18 +53,32 @@ from lcm.solver_api import (
     _same_exact_artifact_contract,
     _validate_axes_and_leaves,
 )
-from lcm.typing import FloatND, RegimeName
+from lcm.typing import RegimeName
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from typing import Protocol
+
+    class _InputItems[K, V](Protocol):
+        """Read a public result field exactly once before it is trusted."""
+
+        def items(self) -> Iterable[tuple[K, V]]: ...
+
+    class _AuthorityLookup(_InputItems[ArtifactRef, ArtifactAuthority], Protocol):
+        """Resolve the authority for one retained artifact."""
+
+        def get(self, key: ArtifactRef, /) -> ArtifactAuthority | None: ...
+
     type _ArtifactStoreBoundary = ArtifactStore
     type _ValueStoreBoundary = ValueStore
-    type _OmissionsInput = Mapping[ArtifactRef, OmissionReason]
-    type _OmissionsSnapshot = MappingProxyType[ArtifactRef, OmissionReason]
-    type _AuthoritiesInput = Mapping[ArtifactRef, ArtifactAuthority]
-    type _AuthoritiesSnapshot = MappingProxyType[ArtifactRef, ArtifactAuthority]
+    type _OmissionsInput = _InputItems[ArtifactRef, OmissionReason]
+    type _OmissionsSnapshot = frozendict[ArtifactRef, OmissionReason]
+    type _AuthoritiesInput = _AuthorityLookup
+    type _AuthoritiesSnapshot = frozendict[ArtifactRef, ArtifactAuthority]
 else:
     # Explicit body checks own these hostile-input boundaries; runtime annotation
     # traversal must not inspect their contents first.
+    type _InputItems[K, V] = object
     type _ArtifactStoreBoundary = object
     type _ValueStoreBoundary = object
     type _OmissionsInput = object
@@ -75,22 +89,20 @@ else:
 
 # keyword-only-exempt: primary-argument=mapping
 def capture_exact_mapping[RawKey, RawValue, Key, Value](
-    mapping: Mapping[RawKey, RawValue],
+    mapping: _InputItems[RawKey, RawValue],
     *,
     label: str,
     snapshot_key: Callable[[RawKey], Key],
     snapshot_value: Callable[[RawValue], Value],
-) -> MappingProxyType[Key, Value]:
+) -> frozendict[Key, Value]:
     """Own one exact mapping through one canonicalizing item traversal.
 
-    ``MappingProxyType`` can proxy an arbitrary ``Mapping`` implementation. Its
-    ``items()``, ``values()``, and ``len()`` operations may therefore execute backing
-    code or expose different views. Consume exactly one item iterator, normalize
-    traversal failures, and only hash keys after their canonical snapshot exists.
+    Reject subclasses before traversal. Consume one item iterator, normalize
+    traversal failures and only hash keys after their canonical snapshot exists.
     """
-    if type(mapping) is not MappingProxyType:
+    if type(mapping) is not frozendict:
         raise TypeError(f"{label} must be an immutable exact mapping.")
-    source = mapping
+    source = cast("frozendict[RawKey, RawValue]", mapping)
     try:
         iterator = iter(source.items())
     except Exception as error:
@@ -116,7 +128,7 @@ def capture_exact_mapping[RawKey, RawValue, Key, Value](
         if key in copied:
             raise ValueError(f"{label} keys collide after exact reconstruction.")
         copied[key] = value
-    return MappingProxyType(copied)
+    return frozendict(copied)
 
 
 def snapshot_artifact_key(key: ArtifactKey) -> ArtifactKey:
@@ -182,13 +194,13 @@ def snapshot_artifact_store(
                 array_writer=array_writer,
                 array_copier=array_copier,
             )
-        entries = MappingProxyType(detached)
+        entries = frozendict(detached)
     return ArtifactStore(entries)
 
 
 def own_artifact_store(
     *,
-    entries: Mapping[ArtifactRef, ArtifactPayload],
+    entries: frozendict[ArtifactRef, ArtifactPayload | _LazyEntry],
     authorities: _AuthoritiesInput,
     array_copier: _ArrayCopier | None = None,
 ) -> _ArtifactStoreBoundary:
@@ -219,8 +231,9 @@ def own_artifact_store(
 
 # keyword-only-exempt: primary-argument=values
 def own_value_store(
-    values: Mapping[int, Mapping[RegimeName, FloatND | _LazyEntry]],
+    values: SolvedValues,
     *,
+    coordinates: tuple[tuple[int, RegimeName], ...],
     host_budget_bytes: int | None = None,
 ) -> _ValueStoreBoundary:
     """Build a value store around the engine's own value arrays, uncopied.
@@ -233,23 +246,23 @@ def own_value_store(
     per-device budget, against which such entries admit a full materialization.
     """
     entries: dict[tuple[int, RegimeName], _LazyEntry] = {}
-    regimes_by_period: dict[int, tuple[RegimeName, ...]] = {}
-    for period, regime_to_value in values.items():
-        # Like the public constructor, a period without a value holds no key.
-        if regime_to_value:
-            regimes_by_period[period] = tuple(regime_to_value)
-        for regime_name, value in regime_to_value.items():
-            if isinstance(value, _LazyEntry):
-                entries[(period, regime_name)] = value
-            elif is_host_value(value):
-                entries[(period, regime_name)] = HostValueEntry(
-                    value=value, budget_bytes=host_budget_bytes
-                )
-            else:
-                entries[(period, regime_name)] = _CanonicalValueEntry(value=value)
+    names: dict[int, list[RegimeName]] = {}
+    for period, regime_name in coordinates:
+        names.setdefault(period, []).append(regime_name)
+        value = values[period][regime_name]
+        if isinstance(value, _LazyEntry):
+            entry = value
+        elif is_host_value(value):
+            entry = HostValueEntry(value=value, budget_bytes=host_budget_bytes)
+        else:
+            entry = _CanonicalValueEntry(value=value)
+        entries[(period, regime_name)] = entry
+    if len(entries) != sum(map(len, values.values())):
+        raise ValueError("The publication coordinates must cover every solved value.")
+    regimes_by_period = {step: tuple(group) for step, group in names.items()}
     store = object.__new__(ValueStore)
-    object.__setattr__(store, "_entries", MappingProxyType(entries))
-    object.__setattr__(store, "_regimes_by_step", MappingProxyType(regimes_by_period))
+    object.__setattr__(store, "_entries", frozendict(entries))
+    object.__setattr__(store, "_regimes_by_step", frozendict(regimes_by_period))
     return store
 
 
@@ -547,11 +560,11 @@ def _snapshot_artifact_authority(
 def _validate_authority_copy(
     *,
     descriptor: ArtifactDescriptor,
-    leaves: Mapping[TreePath, LeafAuthority],
+    leaves: frozendict[TreePath, LeafAuthority],
     axes: tuple[AxisAuthority, ...],
     state_roles: tuple[str, ...],
     action_roles: tuple[str, ...],
-    categories: Mapping[str, CategoryDomain],
+    categories: frozendict[str, CategoryDomain],
     consumer_route: ReplayRouteIdentity | None,
     applicable: bool,
     required: bool,
@@ -559,11 +572,6 @@ def _validate_authority_copy(
     """Validate copied wrapper relations without touching the executable template."""
     if type(applicable) is not bool or type(required) is not bool:
         raise TypeError("Artifact applicability and requiredness must be exact bools.")
-    if not _same_exact_artifact_contract(
-        actual=descriptor.leaf_descriptors,
-        expected=tuple(leaf.descriptor for leaf in leaves.values()),
-    ):
-        raise ValueError("Artifact descriptive leaves differ from model authority.")
     if not _same_exact_artifact_contract(
         actual=descriptor.named_axes,
         expected=tuple(axis.descriptor for axis in axes),
@@ -593,7 +601,7 @@ def _validate_authority_copy(
         raise TypeError("Artifact applicability and requiredness must be exact bools.")
     if descriptor.required is not required:
         raise ValueError("Artifact descriptive requiredness differs from authority.")
-    _validate_axes_and_leaves(axes=axes, leaves=tuple(leaves.values()))
+    _validate_axes_and_leaves(axes=axes, leaves=leaves.values())
 
 
 def _snapshot_value_array_schema(schema: ValueArraySchema) -> ValueArraySchema:
@@ -953,9 +961,12 @@ def _validate_leaf_fields(
 
 # keyword-only-exempt: primary-argument=value
 def _require_exact_mapping[Key, Value](
-    value: Mapping[Key, Value], *, label: str
+    value: _InputItems[Key, Value],
+    *,
+    label: str,
 ) -> None:
-    if type(value) is not MappingProxyType:
+
+    if type(value) is not frozendict:
         raise TypeError(f"{label} must be an immutable exact mapping.")
 
 

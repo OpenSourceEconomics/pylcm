@@ -108,6 +108,13 @@ def _build_model(
 ) -> Model:
     return Model(
         regimes={
+            "target": Regime(
+                states={
+                    "wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
+                    "income": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
+                },
+                functions={"utility": _target_utility},
+            ),
             "source": Regime(
                 functions={"utility": _zero_utility},
                 joint_transitions={
@@ -116,6 +123,7 @@ def _build_model(
                             support_size=2,
                             support=support,
                             probabilities=probabilities,
+                            output_order=("wealth", "income"),
                             outputs={
                                 "wealth": _next_wealth,
                                 "income": _next_income,
@@ -123,13 +131,6 @@ def _build_model(
                         )
                     }
                 },
-            ),
-            "target": Regime(
-                states={
-                    "wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
-                    "income": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
-                },
-                functions={"utility": _target_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
@@ -245,9 +246,10 @@ def test_joint_transition_lowers_to_one_lottery_and_two_outputs() -> None:
     plan = model._regimes["source"].solution.transition_plans["target"]
 
     assert isinstance(plan, TargetTransitionPlan)
-    assert list(plan.lotteries) == ["match"]
+    assert plan.lottery_order == ("match",)
+    assert plan.lotteries.keys() == {"match"}
     assert isinstance(plan.lotteries["match"], TransitionLotteryInfo)
-    assert list(plan.outputs) == ["wealth", "income"]
+    assert plan.outputs.keys() == {"wealth", "income"}
     assert all(
         isinstance(output, TransitionOutputInfo) for output in plan.outputs.values()
     )
@@ -393,6 +395,7 @@ def _bdy_model(*, enable_jit: bool, support_size: int = 2) -> Model:
                             support_size=support_size,
                             support=_bdy_match_support_with_size(support_size),
                             probabilities=_bdy_probabilities_with_size(support_size),
+                            output_order=("wealth", "ybar_p", "eps_p"),
                             outputs={
                                 "wealth": _bdy_next_wealth,
                                 "ybar_p": _bdy_next_ybar_p,
@@ -418,9 +421,10 @@ def _bdy_model(*, enable_jit: bool, support_size: int = 2) -> Model:
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": _bdy_couple_utility_f,
                             "m": _bdy_couple_utility_m,
-                        }
+                            "f": _bdy_couple_utility_f,
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
             ),

@@ -324,19 +324,19 @@ def get_model(
 
     working = Regime(
         actions={
-            "consumption": consumption_grid,
             "deposit": LinSpacedGrid(start=0.0, stop=pension_max, n_points=n_deposit),
+            "consumption": consumption_grid,
         },
         states={
-            "liquid": working_liquid_grid or liquid_grid,
             "pension": working_pension_grid or pension_grid,
+            "liquid": working_liquid_grid or liquid_grid,
         },
         state_transitions={
+            "pension": {"working": pension_working},
             "liquid": {
                 "working": liquid_working,
                 "retired": liquid_retiring,
             },
-            "pension": {"working": pension_working},
         },
         constraints={"feasible": feasible_working},
         functions={

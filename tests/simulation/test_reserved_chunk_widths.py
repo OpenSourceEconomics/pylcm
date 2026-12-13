@@ -1,6 +1,5 @@
 """An outer reservation fixes code even when instantaneous residency is smaller."""
 
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import jax
@@ -65,7 +64,7 @@ def _fixture(
         execution=ResolvedExecution(
             device_ids=(device.id,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({} if fixed is None else {"agent": fixed}),
+            axis_widths=frozendict({} if fixed is None else {"agent": fixed}),
             device_memory_bytes=2**20,
         ),
         enable_jit=True,
@@ -95,7 +94,7 @@ def test_actual_dispatch_preserves_the_outer_reserved_width(
     )
     expected = runtime.dispatch(
         program=program,
-        arguments={"x": source},
+        arguments=frozendict({"x": source}),
         period=0,
         n_agents=8,
         residency=context,
@@ -103,7 +102,7 @@ def test_actual_dispatch_preserves_the_outer_reserved_width(
     assert selected == [8], (
         "The current-residency counterfactual must choose wider code"
     )
-    reserved_widths = MappingProxyType({"agent": 2})
+    reserved_widths = frozendict({"agent": 2})
     reserved = SimulationDispatchContext(
         live_footprint=context.live_footprint,
         budget_devices=context.budget_devices,
@@ -111,7 +110,7 @@ def test_actual_dispatch_preserves_the_outer_reserved_width(
     )
     actual = runtime.dispatch(
         program=program,
-        arguments={"x": source},
+        arguments=frozendict({"x": source}),
         period=0,
         n_agents=8,
         residency=reserved,
@@ -129,13 +128,13 @@ def test_reserved_width_conflicting_with_explicit_configuration_is_refused() -> 
     with pytest.raises(ExecutionPlanningError, match="conflict"):
         runtime.dispatch(
             program=program,
-            arguments={"x": source},
+            arguments=frozendict({"x": source}),
             period=0,
             n_agents=8,
             residency=SimulationDispatchContext(
                 live_footprint=lambda: measure_buffer_footprint(tree=source),
                 budget_devices=runtime.agent_devices,
-                axis_widths=MappingProxyType({"agent": 2}),
+                axis_widths=frozendict({"agent": 2}),
             ),
         )
     assert not runtime.cache

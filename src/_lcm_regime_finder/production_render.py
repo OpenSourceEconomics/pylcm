@@ -10,6 +10,7 @@ from __future__ import annotations
 import binascii
 from collections import Counter
 import hashlib
+from .records import unique_in_order
 import html
 import json
 import math
@@ -24,20 +25,20 @@ import zlib
 METRICS = ("work", "storage", "clarity")
 PAGE_NODES = 12
 MAX_PNG_PAGES = 100
-COLORS = {"transition": "#147d86", "joint": "#7c3aed", "imputation": "#087f9b",
+COLORS = frozendict({"transition": "#147d86", "joint": "#7c3aed", "imputation": "#087f9b",
           "value_read": "#2563eb", "gate": "#a16207", "composition_action": "#c2410c",
-          "fallback": "#64748b", "reporting": "#be185d"}
-KIND_NAMES = {"transition": "Transition", "joint": "Joint lottery", "imputation": "Imputation",
+          "fallback": "#64748b", "reporting": "#be185d"})
+KIND_NAMES = frozendict({"transition": "Transition", "joint": "Joint lottery", "imputation": "Imputation",
               "value_read": "Value read", "gate": "Gate", "composition_action": "Composition action",
-              "fallback": "Fallback", "reporting": "Reporting association"}
-STATUS_NAMES = {"RESTRICTED": "Upper bound: some statuses kept as ordinary coordinates",
+              "fallback": "Fallback", "reporting": "Reporting association"})
+STATUS_NAMES = frozendict({"RESTRICTED": "Upper bound: some statuses kept as ordinary coordinates",
                 "COMPLETE": "Complete within the stated family", "INCOMPLETE": "Incomplete",
                 "UNRESOLVED": "Unresolved obligations", "INVALID": "Verification failed",
                 "FAIL": "Failed", "PASS": "Passed", "VERIFIED": "Independently checked",
-                "DECLARED": "Declared contract", "NOT_RUN": "Not run", "UNKNOWN": "Not supplied"}
-LAYER_NAMES = {"facts": "Dependency facts backend", "source_semantics": "Source and semantic check",
+                "DECLARED": "Declared contract", "NOT_RUN": "Not run", "UNKNOWN": "Not supplied"})
+LAYER_NAMES = frozendict({"facts": "Dependency facts backend", "source_semantics": "Source and semantic check",
                "layouts": "Layout search", "layout_check": "Independent layout check",
-               "native_numerical_execution": "Native solve and simulation"}
+               "native_numerical_execution": "Native solve and simulation"})
 
 
 def _json(value):
@@ -94,7 +95,7 @@ def _model_name(result, declarations):
 
 
 def _dates(values, limit=None):
-    values = list(dict.fromkeys(_text(x) for x in values))
+    values = list(unique_in_order(_text(x) for x in values))
     if not values:
         return "Not supplied"
     if limit and len(values) > limit:
@@ -106,7 +107,7 @@ def _graph(declarations, plan=None, title="Original declaration graph"):
     cells = {c.get("id"): c for c in declarations.get("cells", [])}
     nodes, owner, ordering = [], {}, {}
     if plan is None:
-        ordered = sorted(cells.values(), key=lambda c: (_text(c.get("period")), _text(c.get("age")), _text(c.get("id"))))
+        ordered = sorted(declarations.get("cells", []), key=lambda c: (_text(c.get("period")), _text(c.get("age")), _text(c.get("id"))))
         # Numeric source periods are ordered numerically, without changing them.
         if all(type(c.get("period")) in (int, float) for c in ordered):
             ordered.sort(key=lambda c: (c["period"], _text(c.get("id"))))
@@ -130,7 +131,7 @@ def _graph(declarations, plan=None, title="Original declaration graph"):
     edges, internal = [], []
     for index, relation in enumerate(declarations.get("relations", [])):
         source = owner.get(relation.get("source"))
-        destinations = list(dict.fromkeys(owner[c] for c in relation.get("targets", []) if c in owner))
+        destinations = list(unique_in_order(owner[c] for c in relation.get("targets", []) if c in owner))
         if source is None:
             continue
         base = {"relation_id": relation.get("id"), "kind": relation.get("kind", "unknown"),
@@ -266,7 +267,7 @@ def _plan(point, declarations):
     for group in point["layout"]:
         for block in group["blocks"]:
             fibres = block["fibres"]
-            blocks.append({"cells": list(dict.fromkeys(by_place[f["period"], f["regime"]] for f in fibres)),
+            blocks.append({"cells": list(unique_in_order(by_place[f["period"], f["regime"]] for f in fibres)),
                            "original_regimes": sorted({f["regime"] for f in fibres}),
                            "state_axes": block["states"], "action_axes": block["actions"]})
     return {"blocks": blocks}
@@ -326,7 +327,7 @@ def render_markdown(result, *, _prepared_view=None):
     original = result.get("original_cost") or {}
     lines = ["# " + _md(view["name"]), "", _md(_headline(view)), "",
              "## Checks", ""]
-    lines += [f"- {_md(LAYER_NAMES.get(k, k))}: {_md(_status(v))}" for k, v in (result.get("layers") or {}).items()]
+    lines += [f"- {_md(LAYER_NAMES.get(k, k))}: {_md(_status(v))}" for k, v in sorted((result.get("layers") or {}).items())]
     lines += ["", "## Original model", "",
               f'Evaluations {_md(_number(original.get("work")))}, stored values {_md(_number(original.get("storage")))}, '
               f'regimes {_md(_number(original.get("clarity")))}.', "",
@@ -344,7 +345,7 @@ def render_markdown(result, *, _prepared_view=None):
 def render_html(result, *, _prepared_view=None):
     view = _prepared_view or _view(result)
     original = result.get("original_cost") or {}
-    layers = "".join(f"<li>{_h(LAYER_NAMES.get(k, k))}: {_badge(v)}</li>" for k, v in (result.get("layers") or {}).items())
+    layers = "".join(f"<li>{_h(LAYER_NAMES.get(k, k))}: {_badge(v)}</li>" for k, v in sorted((result.get("layers") or {}).items()))
     parts = [f'<main><p class="eyebrow">Regime layout analysis</p><h1>{_h(view["name"])}</h1>',
              f'<p class="lead">{_h(_headline(view))}</p><p>Status: {_badge(result.get("status"))}</p><ul>{layers}</ul>',
              '<section class="card"><h2>Original model</h2><div class="metrics">' +
@@ -364,7 +365,7 @@ def render_html(result, *, _prepared_view=None):
             f'<title>{_h(view["name"])}</title><style>{CSS}</style></head><body>' + "".join(parts) + "</body></html>")
 
 
-_FONT_ROWS = {
+_FONT_ROWS = frozendict({
     "A":"01110 10001 10001 11111 10001 10001 10001","B":"11110 10001 10001 11110 10001 10001 11110",
     "C":"01111 10000 10000 10000 10000 10000 01111","D":"11110 10001 10001 10001 10001 10001 11110",
     "E":"11111 10000 10000 11110 10000 10000 11111","F":"11111 10000 10000 11110 10000 10000 10000",
@@ -390,8 +391,8 @@ _FONT_ROWS = {
     "(":"00010 00100 01000 01000 01000 00100 00010",")":"01000 00100 00010 00010 00010 00100 01000",
     "+":"00000 00100 00100 11111 00100 00100 00000","=":"00000 11111 00000 11111 00000 00000 00000",
     ">":"10000 01000 00100 00010 00100 01000 10000","?":"01110 10001 00001 00010 00100 00000 00100",
-    ";":"00000 00110 00110 00000 00110 00110 00100","%":"11001 11010 00100 01000 10110 00110 00000"}
-FONT = {char: [int(row, 2) for row in pattern.split()] for char, pattern in _FONT_ROWS.items()}
+    ";":"00000 00110 00110 00000 00110 00110 00100","%":"11001 11010 00100 01000 10110 00110 00000"})
+FONT = frozendict({char: tuple(int(row, 2) for row in pattern.split()) for char, pattern in _FONT_ROWS.items()})
 
 
 def _rgb(color):

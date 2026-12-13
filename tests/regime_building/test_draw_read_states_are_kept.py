@@ -90,7 +90,7 @@ def _model(*, declared_at: Literal["model", "regime"]) -> Model:
         functions={"utility": _bequest},
     )
     return Model(
-        regimes={"active": active, "dead": dead},
+        regimes={"dead": dead, "active": active},
         edges={"active": {"dead": 0}},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_RegimeId,

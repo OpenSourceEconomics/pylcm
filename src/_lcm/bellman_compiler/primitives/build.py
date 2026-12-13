@@ -37,10 +37,12 @@ def _build(  # noqa: C901, PLR0911 - one branch per factor kind
         if not f.coords:
             return tb.etable(v=arr, axes=f.read_axes)
         # joint read of every interpolated axis, as GridSearch: one map_coordinates
-        coords = {
-            i: (evaluate(fn=fn, scope=sc, grids=grids, period=period), sc)
-            for i, fn, sc, _, _ in f.coords
-        }
+        coords = frozendict(
+            {
+                i: (evaluate(fn=fn, scope=sc, grids=grids, period=period), sc)
+                for i, fn, sc, _, _ in f.coords
+            }
+        )
         # the axes the read depends on (V''s plain axes and the coordinates'); a
         # declared axis beyond those (all states and actions, with `scopes` off)
         # is broadcast by name downstream

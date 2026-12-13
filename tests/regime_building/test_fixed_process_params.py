@@ -61,12 +61,12 @@ def _entered_process_model(*, at_construction: bool) -> Model:
     fixed_params = {} if at_construction else {"target": {"shock": _PROCESS_LAW}}
     return Model(
         regimes={
-            "source": Regime(
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={"shock": process},
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -125,11 +125,11 @@ def test_carried_process_law_from_fixed_params_matches_construction() -> None:
         )
         return Model(
             regimes={
-                "source": Regime(
+                "target": Regime(
                     states={"shock": process},
                     functions={"utility": _shock_utility},
                 ),
-                "target": Regime(
+                "source": Regime(
                     states={"shock": process},
                     functions={"utility": _shock_utility},
                 ),
@@ -165,12 +165,12 @@ def _model_with_law_value(value: FloatND) -> Model:
     """Build the entered-process model with one law field set to `value`."""
     return Model(
         regimes={
-            "source": Regime(
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={"shock": _process(at_construction=False)},
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

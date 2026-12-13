@@ -146,7 +146,7 @@ def test_flattening_a_target_keeps_the_scale_its_coefficients_need() -> None:
             product_shifts + node_shifts,
             jnp.asarray([0], dtype=jnp.int32),
         ],
-        ce_flat_param_names={},
+        ce_flat_param_names=frozendict({}),
         states_actions_params={},
     )
 

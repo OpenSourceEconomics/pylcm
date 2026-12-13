@@ -24,7 +24,6 @@ in `_lcm.processes`.
 import math
 from dataclasses import dataclass, field, fields
 from math import comb
-from types import MappingProxyType
 from typing import Literal, Self
 
 import jax
@@ -69,6 +68,7 @@ from lcm.typing import (
     ScalarFloat,
     StateName,
 )
+lazy from _lcm.processes.ar1_on_nodes import _TauchenOnNodesProcess
 
 __all__ = [
     "JointNormalIIDProcess",
@@ -109,7 +109,7 @@ class UniformIIDProcess(_IIDProcess):
         return jnp.full((n_points, n_points), fill_value=1 / n_points)
 
     def draw_shock(
-        self, *, params: MappingProxyType[str, ScalarFloat], key: PRNGKeyND
+        self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
     ) -> ScalarFloat:
         return jax.random.uniform(
             key=key, minval=params["start"], maxval=params["stop"]
@@ -191,7 +191,7 @@ class NormalIIDProcess(_IIDProcess):
         return jnp.full((n_points, n_points), fill_value=P)
 
     def draw_shock(
-        self, *, params: MappingProxyType[str, ScalarFloat], key: PRNGKeyND
+        self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
     ) -> ScalarFloat:
         return params["mu"] + sealed(params["sigma"] * standard_normal(key))
 
@@ -263,7 +263,7 @@ class LogNormalIIDProcess(_IIDProcess):
         return jnp.full((n_points, n_points), fill_value=P)
 
     def draw_shock(
-        self, *, params: MappingProxyType[str, ScalarFloat], key: PRNGKeyND
+        self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
     ) -> ScalarFloat:
         return jnp.exp(params["mu"] + sealed(params["sigma"] * standard_normal(key)))
 
@@ -346,7 +346,7 @@ class NormalMixtureIIDProcess(_IIDProcess):
         return jnp.full((n_points, n_points), fill_value=w)
 
     def draw_shock(
-        self, *, params: MappingProxyType[str, ScalarFloat], key: PRNGKeyND
+        self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
     ) -> ScalarFloat:
         key1, key2 = jax.random.split(key=key)
         component = jax.random.bernoulli(key1, params["p1"])
@@ -442,10 +442,6 @@ class TauchenAR1Process(_AR1Process):
             innovation_nodes=innovation_nodes,
             innovation_weights=innovation_weights,
         )
-        from _lcm.processes.ar1_on_nodes import (  # noqa: PLC0415 - subclasses this class
-            _TauchenOnNodesProcess,
-        )
-
         return _TauchenOnNodesProcess(
             transition_rule=transition_rule,
             innovation_nodes=quadrature_nodes,
@@ -535,7 +531,7 @@ class TauchenAR1Process(_AR1Process):
     def draw_shock(
         self,
         *,
-        params: MappingProxyType[str, ScalarFloat],
+        params: frozendict[str, ScalarFloat],
         key: PRNGKeyND,
         current_value: ScalarFloat,
     ) -> ScalarFloat:
@@ -607,7 +603,7 @@ class RouwenhorstAR1Process(_AR1Process):
     def draw_shock(
         self,
         *,
-        params: MappingProxyType[str, ScalarFloat],
+        params: frozendict[str, ScalarFloat],
         key: PRNGKeyND,
         current_value: ScalarFloat,
     ) -> ScalarFloat:
@@ -738,7 +734,7 @@ class TauchenNormalMixtureAR1Process(_AR1Process):
     def draw_shock(
         self,
         *,
-        params: MappingProxyType[str, ScalarFloat],
+        params: frozendict[str, ScalarFloat],
         key: PRNGKeyND,
         current_value: ScalarFloat,
     ) -> ScalarFloat:

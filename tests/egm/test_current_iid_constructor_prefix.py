@@ -1,12 +1,12 @@
 """Original constructor prefix shares entry admission; dated factories stay closed."""
 
-from types import MappingProxyType
 from typing import Never
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+import _lcm.simulation.entry_allocations as entry_allocations_consumer
 from _lcm.execution.execution_plan import (
     resolve_execution_config,
 )
@@ -36,12 +36,16 @@ def test_passive_canonical_jit_does_not_admit_executable_validator_early_stage(
         raise AssertionError("Canonical EARLY validator traced before refusal.")
 
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
+    monkeypatch.setattr(
+        entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
+    )
     value = jnp.asarray(0.25)
     owner = _owner(roots=(value,))
     try:
         with pytest.raises(ExecutionPlanningError, match="JAX_EARLY"):
             owner.evaluate_validation(
-                function=_original_log1p_declaration, arguments={"value": value}
+                function=_original_log1p_declaration,
+                arguments=frozendict({"value": value}),
             )
         assert not owner.operations.cache
         assert not owner._pending
@@ -64,7 +68,7 @@ def _terminal_utility() -> float:
 
 def test_fixed_zero_pruning_preserves_ordinary_error_but_propagates_admission() -> None:
     regime = Regime(functions={"utility": _terminal_utility})
-    fixed = MappingProxyType({"r__law__value": np.asarray(0.5)})
+    fixed = frozendict({"r__law__value": np.asarray(0.5)})
     owner = _owner()
     try:
         assert (
@@ -113,7 +117,7 @@ def test_hardware_prefix_reuses_pool_rule_and_final_name_validation_order() -> N
     plain = resolve_execution_config(
         config=config,
         visible_device_ids=(7, 3),
-        device_pool_limit_bytes={3: 1024},
+        device_pool_limit_bytes=frozendict({3: 1024}),
         state_names=frozenset(),
     )
     assert plain.device_memory_bytes == 768

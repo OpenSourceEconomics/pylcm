@@ -11,7 +11,6 @@ import itertools
 import math
 import pickle
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -217,7 +216,7 @@ def _by(
     if reversed_order:
         entries.reverse()
     mapping = dict(entries)
-    return MappingProxyType(mapping) if immutable else mapping
+    return frozendict(mapping) if immutable else mapping
 
 
 def _conditioned_process(
@@ -258,7 +257,7 @@ def test_conditioned_law_is_float_and_code_ordered_in_both_builders(
     declaration = StateConditioned(on="risk", by=mapping)
     process = _conditioned_process(family=family, declaration=declaration)
     risk = DiscreteGrid(category_class=_Risk)
-    grids = {"risk": risk, "income": process}
+    grids = frozendict({"risk": risk, "income": process})
 
     assert type(declaration.by["low"]) is float
     assert type(declaration.by["high"]) is float
@@ -266,7 +265,7 @@ def test_conditioned_law_is_float_and_code_ordered_in_both_builders(
     assert process.state_conditioned is declaration
 
     expected = code_ordered_scales(categories=("low", "high"), codes=(0, 1), by=mapping)
-    actual = sigma_array_by_code(cond_grid=risk, by=declaration.by)
+    actual = sigma_array_by_code(cond_grid=risk, by=frozendict(declaration.by))
     np.testing.assert_array_equal(np.asarray(actual), np.asarray(expected))
     assert actual.dtype.kind == "f"
 
@@ -387,7 +386,7 @@ def test_fixed_process_law_is_float_before_any_integer_range_guard(
 
     def bind(leaf: float) -> NormalIIDProcess:
         bound, _, _ = bind_fixed_process_laws(
-            user_regimes=MappingProxyType({"r": regime}),
+            user_regimes=frozendict({"r": regime}),
             fixed_params={"r": {"shock": {"mu": leaf}}},
         )
         law = bound["r"].states["shock"]

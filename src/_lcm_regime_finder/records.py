@@ -2,10 +2,16 @@
 import hashlib
 import json
 from fractions import Fraction
-from collections.abc import Mapping, Sequence
-from typing import NotRequired, TypedDict
+from collections.abc import Hashable, Iterable, Mapping, Sequence
+from typing import Any, NotRequired, TypedDict
 
 type JSONValue = bool | int | float | str | Sequence[JSONValue] | Mapping[str, JSONValue] | None
+
+
+# Admitted declaration fields depend on the input schema. Prepared records also
+# carry objects such as sets, fractions and source callbacks before serialization.
+type Record = dict[str, Any]
+type CoordinateValues = dict[str, JSONValue | Fraction]
 
 
 class Diagnostic(TypedDict, total=False):
@@ -98,3 +104,14 @@ def canonical(value: object) -> str:
 def digest(value: object) -> str:
     """Return the sha256 of the canonical JSON text."""
     return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+def unique_in_order[Item: Hashable](items: Iterable[Item]) -> tuple[Item, ...]:
+    """Keep the first occurrence of each item in a declared sequence."""
+    seen: set[Item] = set()
+    result: list[Item] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return tuple(result)

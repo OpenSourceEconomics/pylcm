@@ -6,7 +6,6 @@ import sys
 from collections.abc import Callable, Mapping
 from fractions import Fraction
 from pathlib import Path
-from types import MappingProxyType
 from typing import Unpack, cast
 
 import jax
@@ -522,7 +521,7 @@ def _make_one_axis_collective_model(
                 actions={"consumption": LinSpacedGrid(start=0.5, stop=1, n_points=2)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": utility_f, "m": utility_m}
+                        utilities={"m": utility_m, "f": utility_f}, tie_order=("f", "m")
                     )
                 },
             ),
@@ -530,7 +529,8 @@ def _make_one_axis_collective_model(
                 states={"wealth": LinSpacedGrid(start=1, stop=4, n_points=4)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": terminal_f, "m": terminal_m}
+                        utilities={"m": terminal_m, "f": terminal_f},
+                        tie_order=("f", "m"),
                     )
                 },
             ),
@@ -680,7 +680,7 @@ def _compiled_solve_kernel_hlo(
     templates = {
         name: _build_V_arr_template(topology=topo) for name, topo in topology.items()
     }
-    next_regime_to_V_arr = MappingProxyType(
+    next_regime_to_V_arr = frozendict(
         {
             name: jnp.zeros(t.shape, dtype=t.dtype, device=t.sharding)
             for name, t in templates.items()
@@ -702,7 +702,7 @@ def _compiled_solve_kernel_hlo(
                     )
                 ),
                 next_regime_to_V_arr=next_regime_to_V_arr,
-                next_regime_to_continuation=MappingProxyType({}),
+                next_regime_to_continuation=frozendict({}),
                 flat_params=flat_params,
                 period=period,
                 ages=model.ages,
@@ -710,12 +710,16 @@ def _compiled_solve_kernel_hlo(
         )
         resolved = backward_induction._resolve_program_for_execution(
             program=materialized,
-            tile_widths={
-                axis.name: (
-                    cell_width if axis.name == "cell" and cell_width else axis.extent
-                )
-                for axis in materialized.requirements.axes
-            },
+            tile_widths=frozendict(
+                {
+                    axis.name: (
+                        cell_width
+                        if axis.name == "cell" and cell_width
+                        else axis.extent
+                    )
+                    for axis in materialized.requirements.axes
+                }
+            ),
             source_value_template=next_regime_to_V_arr[regime_name],
             source=(regime_name, period, core_key),
         )
@@ -1863,12 +1867,8 @@ def _disjoint_device_shared_transfer() -> tuple[
     )
     key = (transfer.target, transfer.source_sharding)
     registry = BufferRegistry()
-    cache = PeriodTransferCache(
-        registry=registry, consumer_counts=MappingProxyType({key: 2})
-    )
-    arguments = MappingProxyType(
-        {"next_regime_to_V_arr": MappingProxyType({"target": stored})}
-    )
+    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 2}))
+    arguments = frozendict({"next_regime_to_V_arr": frozendict({"target": stored})})
     apply_value_transfer_plan(arguments=arguments, plan=(transfer,), cache=cache)
     copy = cache.get(transfer=transfer)
     if copy is None:
@@ -1995,14 +1995,16 @@ def test_a_release_frees_every_shard_of_two_sharing_keys_exactly_once(
     registry = _FreedShardRegistry()
     registry.register(array=stored, artifact="stored")
     registry.register(array=wider, artifact="wider")
-    ledger = PlannedInputLiveness(dispatch_accesses={"d": ("stored", "wider")})
+    ledger = PlannedInputLiveness(
+        dispatch_accesses=frozendict({"d": ("stored", "wider")})
+    )
     ledger.commit_successful_dispatch(dispatch="d")
 
     release_closed_artifacts(
         ledger=ledger,
         registry=registry,
         artifacts=order,
-        arrays_by_artifact=MappingProxyType({"stored": stored, "wider": wider}),
+        arrays_by_artifact=frozendict({"stored": stored, "wider": wider}),
         pending_outputs=(),
         closing_dispatch="d",
         logger=logging.getLogger("lcm.tests.distributed"),
@@ -2018,14 +2020,16 @@ def test_a_shard_two_eligible_keys_share_is_released_once() -> None:
     registry = BufferRegistry()
     registry.register(array=stored, artifact="stored")
     registry.register(array=wider, artifact="wider")
-    ledger = PlannedInputLiveness(dispatch_accesses={"d": ("stored", "wider")})
+    ledger = PlannedInputLiveness(
+        dispatch_accesses=frozendict({"d": ("stored", "wider")})
+    )
     ledger.commit_successful_dispatch(dispatch="d")
 
     records = release_closed_artifacts(
         ledger=ledger,
         registry=registry,
         artifacts=("stored", "wider"),
-        arrays_by_artifact=MappingProxyType({"stored": stored, "wider": wider}),
+        arrays_by_artifact=frozendict({"stored": stored, "wider": wider}),
         pending_outputs=(),
         closing_dispatch="d",
         logger=logging.getLogger("lcm.tests.distributed"),

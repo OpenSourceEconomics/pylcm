@@ -62,6 +62,10 @@ def _build(
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
+            "target": Regime(
+                states={"wealth": _WEALTH, "shock": _SHOCK},
+                functions={"utility": _wealth_and_shock},
+            ),
             "source": Regime(
                 states={"wealth": _WEALTH} if states is None else states,
                 state_transitions=(
@@ -71,10 +75,6 @@ def _build(
                 ),
                 functions=functions,
                 koopmans_aggregator=koopmans_aggregator,
-            ),
-            "target": Regime(
-                states={"wealth": _WEALTH, "shock": _SHOCK},
-                functions={"utility": _wealth_and_shock},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -148,15 +148,15 @@ def test_a_constraint_may_not_read_a_targets_draw() -> None:
         Model(
             edges={"source": {"target": (20, 21)}},
             regimes={
+                "target": Regime(
+                    states={"wealth": _WEALTH, "shock": _SHOCK},
+                    functions={"utility": _wealth_and_shock},
+                ),
                 "source": Regime(
                     states={"wealth": _WEALTH},
                     state_transitions={"wealth": {"target": _keep_wealth}},
                     functions={"utility": _plain_utility},
                     constraints={"affordable": _constraint_of_a_next_name},
-                ),
-                "target": Regime(
-                    states={"wealth": _WEALTH, "shock": _SHOCK},
-                    functions={"utility": _wealth_and_shock},
                 ),
             },
             ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -216,16 +216,16 @@ def test_a_transition_law_may_still_read_a_next_name() -> None:
     model = Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
+            "target": Regime(
+                states={"wealth": _WEALTH, "aime": aime},
+                functions={"utility": _wealth_and_aime},
+            ),
             "source": Regime(
                 states={"wealth": _WEALTH, "aime": aime},
                 state_transitions={
                     "wealth": {"target": _next_wealth_reading_a_sibling},
                     "aime": {"target": _next_aime},
                 },
-                functions={"utility": _wealth_and_aime},
-            ),
-            "target": Regime(
-                states={"wealth": _WEALTH, "aime": aime},
                 functions={"utility": _wealth_and_aime},
             ),
         },
@@ -390,6 +390,10 @@ def test_a_certainty_equivalent_may_not_declare_a_next_prefixed_parameter() -> N
         Model(
             edges={"source": {"target": (20, 21)}},
             regimes={
+                "target": Regime(
+                    states={"wealth": _WEALTH, "shock": _SHOCK},
+                    functions={"utility": _wealth_and_shock},
+                ),
                 "source": Regime(
                     states={"wealth": _WEALTH},
                     state_transitions={"wealth": {"target": _keep_wealth}},
@@ -398,10 +402,6 @@ def test_a_certainty_equivalent_may_not_declare_a_next_prefixed_parameter() -> N
                         transform=_transform_reading_a_next_name,
                         inverse=_transform_reading_a_next_name,
                     ),
-                ),
-                "target": Regime(
-                    states={"wealth": _WEALTH, "shock": _SHOCK},
-                    functions={"utility": _wealth_and_shock},
                 ),
             },
             ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

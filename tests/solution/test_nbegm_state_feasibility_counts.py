@@ -2,7 +2,6 @@
 
 import math
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -78,9 +77,9 @@ def _eligible_job(*, job: FloatND, permitted_job: FloatND) -> BoolND:
 
 def _empty_probabilities(
     *args: EconFunctionArg, **params: EconFunctionArg
-) -> MappingProxyType[RegimeName, FloatND]:
+) -> frozendict[RegimeName, FloatND]:
     del args, params
-    return MappingProxyType({})
+    return frozendict({})
 
 
 def _no_query_plan() -> ContinuationPlan:
@@ -88,7 +87,7 @@ def _no_query_plan() -> ContinuationPlan:
     return ContinuationPlan(
         stateful_targets=(),
         scalar_targets=(),
-        child_reads=MappingProxyType({}),
+        child_reads=frozendict({}),
         compute_regime_transition_probs=_empty_probabilities,
         post_decision_name="savings",
     )
@@ -133,7 +132,7 @@ def test_single_axis_counts_jointly_empty_states(
     )
     inner = _build_nbegm_discrete_core(
         savings_grid=inputs["effective_savings_grid"],
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": allow_args(_utility),
                 "inverse_marginal_utility": allow_args(_inverse),
@@ -218,7 +217,7 @@ def test_economic_infinity_counts_states_once_at_the_wrapper_unit() -> None:
         resources=_resources,
         predicates=(_eligible_job,),
         action_names=("job",),
-        action_bindings=(MappingProxyType({"job": 0}), MappingProxyType({"job": 1})),
+        action_bindings=(frozendict({"job": 0}), frozendict({"job": 1})),
         owns_query_rows=False,
     )
     actual = core(**inputs)

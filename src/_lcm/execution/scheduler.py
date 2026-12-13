@@ -15,8 +15,7 @@ nodes dispatch back to back instead of one at a time.
 import dataclasses
 import logging
 import weakref
-from collections.abc import Hashable, Iterable, Mapping, Sequence
-from types import MappingProxyType
+from collections.abc import Hashable, Iterable, Sequence
 
 import jax
 from jaxtyping import PyTree
@@ -28,6 +27,7 @@ from _lcm.execution.value_transfer import (
     transfer_result_key,
 )
 from _lcm.typing import FootprintTree, RegimeName
+from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ExecutionPlanningError
 
 _logger = logging.getLogger(__name__)
@@ -278,7 +278,7 @@ def release_closed_artifacts(
     ledger: PlannedInputLiveness,
     registry: BufferRegistry,
     artifacts: Iterable[Hashable],
-    arrays_by_artifact: Mapping[Hashable, jax.Array],
+    arrays_by_artifact: frozendict[Hashable, jax.Array],
     pending_outputs: Sequence[jax.Array],
     closing_dispatch: Hashable,
     logger: logging.Logger,
@@ -442,7 +442,7 @@ class DispatchUnit:
 def plan_period_waves(
     *,
     nodes: Sequence[ScheduledNode],
-    device_sets: Mapping[RegimeName, frozenset[int]],
+    device_sets: frozendict[RegimeName, frozenset[int]],
 ) -> tuple[tuple[DispatchUnit, ...], ...]:
     """Group one period's nodes into waves of concurrently dispatchable units.
 
@@ -469,7 +469,7 @@ def plan_period_waves(
         regime: DispatchUnit(period=period, regime=regime, programs=tuple(programs))
         for regime, programs in programs_by_regime.items()
     }
-    remaining = list(units)
+    remaining = list(unique_in_order(node.regime for node in nodes))
     waves: list[tuple[DispatchUnit, ...]] = []
     while remaining:
         wave: list[DispatchUnit] = []
@@ -562,7 +562,7 @@ class PeriodTransferCache:
         self,
         *,
         registry: BufferRegistry,
-        consumer_counts: Mapping[tuple[Hashable, Hashable], int],
+        consumer_counts: frozendict[tuple[Hashable, Hashable], int],
         pending_outputs: Sequence[jax.Array] = (),
         release_enabled: bool = True,
         logger: logging.Logger = _logger,
@@ -580,9 +580,7 @@ class PeriodTransferCache:
         to; `consumer_counts` must be keyed by `transfer_result_key` under the
         same generation.
         """
-        # Keyed by Hashable, not the exact tuple shape, so the mapping widens
-        # cleanly to `release_closed_artifacts`'s `Mapping[Hashable, jax.Array]`
-        # parameter — `Mapping`'s key type parameter is invariant.
+        # Match the key type accepted by release_closed_artifacts.
         self._generation = generation
         self._arrays: dict[Hashable, jax.Array] = {}
         self._before_delete = before_delete
@@ -597,11 +595,13 @@ class PeriodTransferCache:
         self._ledger: PlannedInputLiveness[
             tuple[tuple[Hashable, Hashable], int], tuple[Hashable, Hashable]
         ] = PlannedInputLiveness(
-            dispatch_accesses={
-                (key, index): (key,)
-                for key, count in consumer_counts.items()
-                for index in range(count)
-            }
+            dispatch_accesses=frozendict(
+                {
+                    (key, index): (key,)
+                    for key, count in consumer_counts.items()
+                    for index in range(count)
+                }
+            )
         )
 
     def get(self, *, transfer: ResolvedValueTransfer) -> jax.Array | None:
@@ -668,7 +668,7 @@ class PeriodTransferCache:
             ledger=self._ledger,
             registry=self._registry,
             artifacts=registered,
-            arrays_by_artifact=MappingProxyType(dict(self._arrays)),
+            arrays_by_artifact=frozendict(self._arrays),
             pending_outputs=tuple(self._pending_outputs),
             closing_dispatch=dispatch,
             logger=self._logger,

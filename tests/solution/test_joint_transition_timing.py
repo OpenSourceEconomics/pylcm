@@ -62,6 +62,10 @@ def test_action_maximizes_expected_continuation_not_each_realized_node(
     """Correct `max E` chooses the safe value 6; the folded `E max` mutant is 8."""
     model = Model(
         regimes={
+            "target": Regime(
+                states={"payoff": IrregSpacedGrid(points=np.array([0.0, 6.0, 10.0]))},
+                functions={"utility": _payoff_utility},
+            ),
             "source": Regime(
                 actions={"choice": DiscreteGrid(category_class=Choice)},
                 functions={"utility": _zero_utility},
@@ -75,10 +79,6 @@ def test_action_maximizes_expected_continuation_not_each_realized_node(
                         )
                     }
                 },
-            ),
-            "target": Regime(
-                states={"payoff": IrregSpacedGrid(points=np.array([0.0, 6.0, 10.0]))},
-                functions={"utility": _payoff_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),

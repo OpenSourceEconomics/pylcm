@@ -3,8 +3,6 @@
 import dataclasses
 import functools
 from collections import defaultdict
-from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -32,7 +30,7 @@ from _lcm.typing import (
     RegimeName,
     RegimeNamesToIds,
 )
-from _lcm.utils.containers import invert_regime_ids
+from _lcm.utils.containers import invert_regime_ids, unique_in_order
 from _lcm.utils.counts import sum_counts
 from lcm.exceptions import (
     InvalidInitialConditionsError,
@@ -46,17 +44,17 @@ from lcm.typing import Bool1D, Float1D, FloatND, Int1D, StateName, UserInitialCo
 
 def resolve_shock_paths(  # noqa: C901, PLR0912
     *,
-    paths: Mapping[StateName, jax.Array | np.ndarray] | None,
+    paths: frozendict[StateName, jax.Array | np.ndarray] | None,
     initial: UserInitialConditions,
-    regimes: Mapping[RegimeName, Regime],
-    post_decision_shocks: Mapping[RegimeName, Mapping[StateName, _IIDProcess]],
+    regimes: frozendict[RegimeName, Regime],
+    post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]],
     params: FlatParams,
     ages: TimeAxis,
     regime_names_to_ids: RegimeNamesToIds,
-    process_code_reads: Mapping[
-        RegimeName, Mapping[StateName, _ContinuousStochasticProcess]
-    ] = MappingProxyType({}),
-) -> tuple[MappingProxyType[StateName, np.ndarray], UserInitialConditions]:
+    process_code_reads: frozendict[
+        RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
+    ] = frozendict({}),
+) -> tuple[frozendict[StateName, np.ndarray], UserInitialConditions]:
     """Check given realisations where an agent may read them; seed entry values.
 
     A cell `(agent, period)` is checked against a regime's support only when the
@@ -80,10 +78,10 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
 
     """
     if not paths:
-        return MappingProxyType({}), initial
+        return frozendict({}), initial
     if "age" not in initial or "regime_id" not in initial:
         # Nothing can be read without them; the entry validator reports the gap.
-        return MappingProxyType({}), initial
+        return frozendict({}), initial
     regime_ids = np.asarray(initial["regime_id"])
     occupancy, starts = _agent_occupancy(
         initial_ages=initial["age"],
@@ -196,14 +194,14 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
             ),
             starts=starts,
         )
-    return MappingProxyType(result), seeded
+    return frozendict(result), seeded
 
 
 def fail_if_an_initial_process_code_is_off_node(
     *,
     initial: UserInitialConditions,
-    process_code_reads: Mapping[
-        RegimeName, Mapping[StateName, _ContinuousStochasticProcess]
+    process_code_reads: frozendict[
+        RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
     ],
     regime_names_to_ids: RegimeNamesToIds,
 ) -> None:
@@ -238,8 +236,9 @@ def fail_if_an_initial_process_code_is_off_node(
 
 def fail_if_a_held_process_code_is_off_node(
     *,
-    states: Mapping[StateName, FloatND],
-    processes: Mapping[StateName, _ContinuousStochasticProcess],
+    states: frozendict[StateName, FloatND],
+    processes: frozendict[StateName, _ContinuousStochasticProcess],
+    state_order: tuple[StateName, ...],
     holders: Bool1D,
     where: str,
     memory: SimulationMemory | None,
@@ -256,6 +255,7 @@ def fail_if_a_held_process_code_is_off_node(
     Args:
         states: The receiving regime's state columns.
         processes: The process states that regime reads the position of.
+        state_order: State layout of the receiving regime.
         holders: Rows that hold these states in that regime.
         where: Where the values arise, named in the error.
         memory: The simulation's workspace budget, if any.
@@ -264,18 +264,20 @@ def fail_if_a_held_process_code_is_off_node(
         InvalidStateTransitionError: If a holder's value is none of the nodes.
 
     """
-    read = tuple(name for name in processes if name in states)
+    read = tuple(name for name in state_order if name in processes and name in states)
     if not read:
         return
     counts = jax.device_get(
         run_simulation_operation(
             memory=memory,
             function=_count_off_node_holders,
-            arguments={
-                "values": tuple(states[name] for name in read),
-                "nodes": tuple(_process_nodes(processes[name]) for name in read),
-                "holders": holders,
-            },
+            arguments=frozendict(
+                {
+                    "values": tuple(states[name] for name in read),
+                    "nodes": tuple(_process_nodes(processes[name]) for name in read),
+                    "holders": holders,
+                }
+            ),
             agent_arg_names=("values", "holders"),
         )
     )
@@ -361,14 +363,16 @@ def _seed_entry_values(
 def _shock_declarations(
     *,
     name: StateName,
-    regimes: Mapping[RegimeName, Regime],
-    post_decision_shocks: Mapping[RegimeName, Mapping[StateName, _IIDProcess]],
+    regimes: frozendict[RegimeName, Regime],
+    post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]],
     ages: TimeAxis,
 ) -> list[tuple[RegimeName, Grid, tuple[tuple[int, int], ...], bool]]:
     """List each support, its (reader step, path column) pairs, and whether held."""
     declarations: list[tuple[RegimeName, Grid, tuple[tuple[int, int], ...], bool]] = []
     for regime_name, regime in regimes.items():
-        simulation_periods = tuple(regime.simulation.feasibility_pools_by_period)
+        simulation_periods = tuple(
+            sorted(regime.simulation.feasibility_pools_by_period)
+        )
         grid = regime.simulation.grids.get(name)
         if (
             grid is not None
@@ -384,7 +388,7 @@ def _shock_declarations(
                 )
             )
         local_grid = post_decision_shocks.get(regime_name, {}).get(name, grid)
-        local_reads = dict.fromkeys(
+        local_reads = unique_in_order(
             (step, landing_step(ages=ages, step=step, target=target))
             for step in simulation_periods
             if step < regime.simulation.reachability.n_steps - 1
@@ -401,7 +405,7 @@ def _shock_declarations(
 
 
 def _draws_state(
-    *, name: StateName, regime_name: RegimeName, regimes: Mapping[RegimeName, Regime]
+    *, name: StateName, regime_name: RegimeName, regimes: frozendict[RegimeName, Regime]
 ) -> bool:
     """Whether `regime_name` holds `name` as a stochastic process or a lottery.
 
@@ -472,7 +476,7 @@ def _agent_occupancy(
     initial_ages: jax.Array | np.ndarray,
     regime_ids: np.ndarray,
     ages: TimeAxis,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
 ) -> tuple[dict[RegimeName, np.ndarray], np.ndarray]:
     """Return each regime's possible agent-by-step occupancy and the entry steps.
@@ -531,10 +535,10 @@ def _agent_occupancy(
 
 
 def kernel_param_names(
-    *, regimes: Mapping[RegimeName, Regime], params: FlatParams
-) -> MappingProxyType[RegimeName, frozenset[QualifiedName]]:
+    *, regimes: frozendict[RegimeName, Regime], params: FlatParams
+) -> frozendict[RegimeName, frozenset[QualifiedName]]:
     """Name the parameters each regime's transition kernels bind by name."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: frozenset(regime_kernel_params(params, regime_name=name))
             | frozenset(regime.resolved_fixed_params)
@@ -545,18 +549,18 @@ def kernel_param_names(
 
 def bind_shock_path_programs(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     supplied: frozenset[StateName],
     targeted_supplied_states: frozenset[StateName],
-    param_names: Mapping[RegimeName, frozenset[QualifiedName]],
-) -> MappingProxyType[RegimeName, Regime]:
+    param_names: frozendict[RegimeName, frozenset[QualifiedName]],
+) -> frozendict[RegimeName, Regime]:
     """Replace realised lotteries while retaining solve and decision programs.
 
     The bound programs depend only on which shocks are supplied and on the
     parameter names; values arrive at dispatch. A regime drawing none of the
     supplied shocks keeps its programs.
     """
-    all_grids = MappingProxyType(
+    all_grids = frozendict(
         {name: regime.simulation.grids for name, regime in regimes.items()}
     )
     bound = {}
@@ -570,7 +574,7 @@ def bind_shock_path_programs(
             continue
         pools = regime.simulation.feasibility_pools_by_period
         groups = group_periods_by_key(
-            active_periods=tuple(pools),
+            active_periods=tuple(sorted(pools)),
             key=lambda period: id(pools[period][0]),
         )
         built_by_period: dict[int, _PerAgentFunction] = {}
@@ -611,22 +615,22 @@ def bind_shock_path_programs(
             simulation=dataclasses.replace(
                 regime.simulation,
                 programs=dataclasses.replace(
-                    regime.simulation.programs, transition=MappingProxyType(transitions)
+                    regime.simulation.programs, transition=frozendict(transitions)
                 ),
             ),
         )
-    return MappingProxyType(bound)
+    return frozendict(bound)
 
 
 def shock_path_values(
     *,
-    paths: Mapping[StateName, np.ndarray],
+    paths: frozendict[StateName, np.ndarray],
     argument_names: tuple[ReferenceName, ...],
     ages: TimeAxis,
     source_step: int,
     agent_slice: slice | AgentRows,
     n_agents: int,
-) -> dict[ReferenceName, np.ndarray]:
+) -> frozendict[ReferenceName, np.ndarray]:
     """Gather original rows, repeating the last real row for inert padding.
 
     A step beyond the history yields zeros: `resolve_shock_paths` requires every
@@ -659,7 +663,7 @@ def shock_path_values(
                 else np.arange(agent_slice.start or 0, agent_slice.stop)
             )
             result[argument] = path[np.minimum(rows, path.shape[0] - 1), period]
-    return result
+    return frozendict(result)
 
 
 def parse_supplied_shock_argument(

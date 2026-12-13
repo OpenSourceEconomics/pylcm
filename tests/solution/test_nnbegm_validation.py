@@ -65,8 +65,8 @@ def _valid_regime() -> NestedConsumptionSavingsRegime:
             "illiquid": n_nbegm_toy.durable_transition,
         },
         actions={
-            "consumption": n_nbegm_toy.CONSUMPTION_GRID,
             "illiquid_investment": n_nbegm_toy.ILLIQUID_INVESTMENT_GRID,
+            "consumption": n_nbegm_toy.CONSUMPTION_GRID,
         },
         functions={
             "utility": n_nbegm_toy.utility,
@@ -253,7 +253,7 @@ def test_model_build_runs_the_dynamic_nnbegm_contract_check() -> None:
     )
     with pytest.raises(ModelInitializationError, match="belongs to the inner margin"):
         Model(
-            regimes={"alive": alive, "dead": dead},
+            regimes={"dead": dead, "alive": alive},
             edges={"alive": {"dead": 20}},
             regime_id_class=n_nbegm_toy.RegimeId,
             ages=AgeGrid(start=20, inclusive_stop=25, step="5Y"),

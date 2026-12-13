@@ -12,8 +12,6 @@ exceeds must be refused.
 
 import dataclasses
 import math
-from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -56,7 +54,7 @@ from tests.solution._callback_types import MeasureVariantKwargs
 from tests.solution.test_invariant_blocking import _independent_types_model
 from tests.test_models import independent_types
 
-type _Candidate = tuple[tuple[RegimeName, int, str], tuple[tuple[str, int], ...]]
+type _Candidate = backward_induction._CoreCandidate
 
 
 def _identity(*, value: PytreeValue) -> PytreeValue:
@@ -67,14 +65,14 @@ def _program(*, name: str, binding: InvariantBinding | None) -> ResolvedCoreProg
     return ResolvedCoreProgram(
         name=name,
         function=_identity,
-        arguments=MappingProxyType({}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
         disposition_reason="accounting metadata test",
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(name,),
         input_transfer_plan=(),
         invariant_binding=binding,
@@ -108,24 +106,25 @@ def _blocked_cell(
         )
         # Repeated width candidates must not repeat the destination reservation.
         for width in (1, 2, 4):
-            candidate = (("terminal", 1, f"block_{code}"), (("cell", width),))
+            candidate = (("terminal", 1, f"block_{code}"), frozendict({"cell": width}))
             programs[candidate] = _program(name=f"block_{code}", binding=binding)
     return programs, template, names
 
 
 def _reserved(
     *,
-    programs: Mapping[_Candidate, ResolvedCoreProgram],
+    programs: dict[_Candidate, ResolvedCoreProgram],
     template: jax.ShapeDtypeStruct,
     names: tuple[StateName, ...],
-    internal_templates: Mapping[_Candidate, Mapping[ReferenceName, ShapeDtypePytree]]
+    internal_templates: dict[_Candidate, frozendict[ReferenceName, ShapeDtypePytree]]
     | None = None,
 ) -> int:
     return backward_induction._internal_reservations_by_cell(
         programs=programs,
-        templates=internal_templates or {candidate: {} for candidate in programs},
-        value_templates={"terminal": template},
-        value_axis_names={"terminal": names},
+        templates=internal_templates
+        or {candidate: frozendict({}) for candidate in programs},
+        value_templates=frozendict({"terminal": template}),
+        value_axis_names=frozendict({"terminal": names}),
     )[("terminal", 1)]
 
 
@@ -157,18 +156,24 @@ def test_assembly_adds_to_the_internal_producer_reservations_once() -> None:
         codes=8, blocked_axis=0, dtype="float32", sharding=sharding
     )
     requirements = CoreExecutionRequirements(
-        internal_inputs={"scratch": InternalInputRef(producer="producer", label="bank")}
+        internal_inputs=frozendict(
+            {"scratch": InternalInputRef(producer="producer", label="bank")}
+        )
     )
     programs = {
         candidate: dataclasses.replace(program, requirements=requirements)
         for candidate, program in programs.items()
     }
-    internal_templates = {
-        candidate: {
-            "scratch": jax.ShapeDtypeStruct(
-                (7,), np.dtype("float32"), sharding=sharding
-            )
-        }
+    internal_templates: dict[
+        _Candidate, frozendict[ReferenceName, ShapeDtypePytree]
+    ] = {
+        candidate: frozendict(
+            {
+                "scratch": jax.ShapeDtypeStruct(
+                    (7,), np.dtype("float32"), sharding=sharding
+                )
+            }
+        )
         for candidate in programs
     }
     assert (
@@ -218,11 +223,11 @@ def test_a_budgeted_blocked_solve_reserves_each_assembled_destination(
 
     def _record(
         *,
-        programs: Mapping[_Candidate, ResolvedCoreProgram],
-        templates: Mapping[_Candidate, Mapping[ReferenceName, ShapeDtypePytree]],
-        value_templates: Mapping[RegimeName, ValueTemplate],
-        value_axis_names: Mapping[RegimeName, tuple[StateName, ...]],
-    ) -> MappingProxyType[tuple[RegimeName, int], int]:
+        programs: dict[_Candidate, ResolvedCoreProgram],
+        templates: dict[_Candidate, frozendict[ReferenceName, ShapeDtypePytree]],
+        value_templates: frozendict[RegimeName, ValueTemplate],
+        value_axis_names: frozendict[RegimeName, tuple[StateName, ...]],
+    ) -> frozendict[tuple[RegimeName, int], int]:
         result = reserve(
             programs=programs,
             templates=templates,

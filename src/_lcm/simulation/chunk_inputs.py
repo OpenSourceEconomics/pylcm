@@ -1,8 +1,6 @@
 """Own exact shared inputs once, then place only each chunk's narrow operands."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax
 
@@ -31,7 +29,7 @@ class SimulationCallInputs:
 
     devices: tuple[jax.Device, ...]
     flat_params: FlatParams
-    base_state_action_spaces: Mapping[RegimeName, StateActionSpace]
+    base_state_action_spaces: frozendict[RegimeName, StateActionSpace]
 
     @property
     def array_roots(
@@ -40,8 +38,8 @@ class SimulationCallInputs:
         FlatParams,
         tuple[
             tuple[
-                MappingProxyType[StateName, ContinuousState | DiscreteState],
-                MappingProxyType[ActionName, DiscreteAction | ContinuousAction],
+                frozendict[StateName, ContinuousState | DiscreteState],
+                frozendict[ActionName, DiscreteAction | ContinuousAction],
             ],
             ...,
         ],
@@ -51,7 +49,7 @@ class SimulationCallInputs:
             self.flat_params,
             tuple(
                 (space.states, space.actions)
-                for space in self.base_state_action_spaces.values()
+                for space in self.base_state_action_spaces.values()  # noqa: MOR002 - residency counts buffers by identity
             ),
         )
 
@@ -59,7 +57,7 @@ class SimulationCallInputs:
 def prepare_simulation_call_inputs(
     *,
     flat_params: FlatParams,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...],
     memory: SimulationMemory | None,
     process_grid_resolver: ProcessGridResolver | None = None,
@@ -72,7 +70,7 @@ def prepare_simulation_call_inputs(
     """
     devices = simulation_agent_devices(regimes=regimes, device_ids=device_ids)
     shared = place_simulation_arguments(
-        arguments={"params": flat_params},
+        arguments=frozendict({"params": flat_params}),
         agent_arg_names=(),
         value_reads=(),
         devices=devices,
@@ -96,7 +94,7 @@ def prepare_simulation_call_inputs(
     return SimulationCallInputs(
         devices=devices,
         flat_params=flat_params,
-        base_state_action_spaces=MappingProxyType(spaces),
+        base_state_action_spaces=frozendict(spaces),
     )
 
 
@@ -114,18 +112,18 @@ class SimulationChunkInputs:
     """Seeded member roles in agent layout."""
     starting_periods: Int1D
     """Entry periods in agent layout."""
-    base_state_action_spaces: Mapping[RegimeName, StateActionSpace]
+    base_state_action_spaces: frozendict[RegimeName, StateActionSpace]
     """Parameters-completed spaces shared across the chunk's periods."""
 
 
 def prepare_simulation_chunk_inputs(
     *,
-    initial_states: Mapping[StateOrActionName, Float1D | IntND],
+    initial_states: frozendict[StateOrActionName, Float1D | IntND],
     initial_regime_ids: Int1D,
     initial_own_member: Int1D,
     starting_periods: Int1D,
     flat_params: FlatParams,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...],
     memory: SimulationMemory | None,
     call_inputs: SimulationCallInputs | None = None,
@@ -152,11 +150,13 @@ def prepare_simulation_chunk_inputs(
     if memory is not None:
         memory.hold(tree=flat_params)
     agent_inputs = place_simulation_arguments(
-        arguments={
-            "regime_ids": initial_regime_ids,
-            "roles": initial_own_member,
-            "starting_periods": starting_periods,
-        },
+        arguments=frozendict(
+            {
+                "regime_ids": initial_regime_ids,
+                "roles": initial_own_member,
+                "starting_periods": starting_periods,
+            }
+        ),
         agent_arg_names=("regime_ids", "roles", "starting_periods"),
         value_reads=(),
         devices=devices,
@@ -174,7 +174,7 @@ def prepare_simulation_chunk_inputs(
                 flat_params,
                 tuple(
                     (space.states, space.actions)
-                    for space in base_state_action_spaces.values()
+                    for space in base_state_action_spaces.values()  # noqa: MOR002 - residency counts buffers by identity
                 ),
                 initial_states,
                 initial_regime_ids,

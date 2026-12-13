@@ -63,16 +63,16 @@ def model() -> Model:
     return Model(
         edges={"alive": {"last": 25}},
         regimes={
-            "alive": Regime(
-                states={"health": DiscreteGrid(category_class=_Health)},
-                state_transitions={"health": StochasticTransition(func=_health_probs)},
-                functions={"utility": _alive_utility},
-            ),
             "last": Regime(
                 states={"health": DiscreteGrid(category_class=_Health)},
                 actions={"spend": DiscreteGrid(category_class=_Spend)},
                 constraints={"survives_to_spend": _survives_to_spend},
                 functions={"utility": _last_utility},
+            ),
+            "alive": Regime(
+                states={"health": DiscreteGrid(category_class=_Health)},
+                state_transitions={"health": StochasticTransition(func=_health_probs)},
+                functions={"utility": _alive_utility},
             ),
         },
         ages=AgeGrid(start=25, inclusive_stop=26, step="1Y"),

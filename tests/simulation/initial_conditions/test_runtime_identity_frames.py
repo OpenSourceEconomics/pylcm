@@ -26,6 +26,7 @@ def test_one_compiled_partial_producer_rechecks_identity_and_law(*, base: bool) 
     """The same executable retains only supplied outputs and fresh law status."""
     group = ShockGroup(
         shocks={"eps": Normal(mu=None, sigma=None), "other": Normal(mu=0, sigma=1)},
+        order=("other", "eps"),
         correlation=None,
         nodes=MonteCarlo(2, seed=7),
     )
@@ -88,6 +89,7 @@ def test_complete_base_frame_still_uses_the_correlated_transform() -> None:
     """Runtime identity support must not reinterpret a complete nonidentity frame."""
     group = ShockGroup(
         shocks={"eps": Normal(mu=2, sigma=3), "other": Normal(mu=0, sigma=1)},
+        order=("other", "eps"),
         correlation=None,
         nodes=MonteCarlo(2, seed=7),
     )
@@ -103,9 +105,12 @@ def test_complete_base_frame_still_uses_the_correlated_transform() -> None:
     )
     assert bool(valid)
     assert set(physical) == {"eps", "other"}
-    np.testing.assert_array_equal(physical["eps"], 11.0)
+    # The declared shock order, `other` then `eps`, orders the correlation rows.
+    np.testing.assert_array_equal(physical["other"], 4.0)
     np.testing.assert_allclose(
-        physical["other"], 0.75 + 4.0 * np.sqrt(1.0 - 0.25**2), rtol=1e-6
+        physical["eps"],
+        2.0 + 3.0 * (0.25 * 4.0 + 3.0 * np.sqrt(1.0 - 0.25**2)),
+        rtol=1e-6,
     )
 
 
@@ -151,6 +156,7 @@ def _model(*, needs_other: bool = False) -> Model:
                     "eps": Normal(mu=_location, sigma=None),
                     "other": Normal(mu=0, sigma=1),
                 },
+                order=("other", "eps"),
                 correlation=None,
                 nodes=MonteCarlo(2, seed=7),
             )

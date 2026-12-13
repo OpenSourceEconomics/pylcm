@@ -74,6 +74,10 @@ PARAMS = {
 def _build_model(*, enable_jit: bool) -> Model:
     return Model(
         regimes={
+            "target": Regime(
+                states={"shock": _process(), "other": _process()},
+                functions={"utility": _target_utility},
+            ),
             "source": Regime(
                 state_transitions={
                     "shock": {"target": _enter_shock},
@@ -81,10 +85,6 @@ def _build_model(*, enable_jit: bool) -> Model:
                 },
                 functions={"utility": _zero_utility},
                 certainty_equivalent=PowerMean(),
-            ),
-            "target": Regime(
-                states={"shock": _process(), "other": _process()},
-                functions={"utility": _target_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

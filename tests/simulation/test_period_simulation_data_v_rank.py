@@ -10,7 +10,6 @@ value in the simulated frame.
 """
 
 import dataclasses
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -26,8 +25,8 @@ def _period_data(*, V_arr: jnp.ndarray) -> PeriodRegimeSimulationData:
     column = jnp.arange(_N_AGENTS, dtype=jnp.zeros(()).dtype)
     return PeriodRegimeSimulationData(
         V_arr=V_arr,
-        actions=MappingProxyType({"consumption": column}),
-        states=MappingProxyType({"wealth": column}),
+        actions=frozendict({"consumption": column}),
+        states=frozendict({"wealth": column}),
         in_regime=jnp.arange(_N_AGENTS) % 2 == 0,
         own_member=jnp.zeros(_N_AGENTS, dtype=jnp.int32),
         nested_policy_fallback=jnp.zeros(_N_AGENTS, dtype=bool),

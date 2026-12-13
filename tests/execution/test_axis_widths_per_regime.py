@@ -6,8 +6,7 @@ leaves the planner free everywhere else.
 """
 
 import functools
-from collections.abc import Callable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -29,9 +28,7 @@ from tests.test_models.processes import (
     get_multi_regime_params,
 )
 
-type GroupedCores = MappingProxyType[
-    tuple[RegimeName, int], MappingProxyType[str, PlannedCore]
-]
+type GroupedCores = frozendict[tuple[RegimeName, int], frozendict[str, PlannedCore]]
 
 _N_PERIODS = 6
 _CELL_AXIS = "cell"
@@ -58,10 +55,10 @@ def _model_with(config: ExecutionConfig) -> Model:
 
 # keyword-only-exempt: library-callback=_group_cores_by_regime_period
 def _capture_grouping(
-    cores_by_triple: Mapping[backward_induction._CoreTriple, PlannedCore],
+    cores_by_triple: dict[backward_induction._CoreTriple, PlannedCore],
     *,
     original: Callable[
-        [Mapping[backward_induction._CoreTriple, PlannedCore]], GroupedCores
+        [dict[backward_induction._CoreTriple, PlannedCore]], GroupedCores
     ],
     sink: dict[tuple[str, int, str], dict[str, int]],
 ) -> GroupedCores:
@@ -285,7 +282,7 @@ def test_per_regime_widths_are_read_only_after_construction() -> None:
 
     widths[_CELL_AXIS]["retire"] = 8
 
-    assert config.axis_widths[_CELL_AXIS] == MappingProxyType({"retire": 2})
+    assert config.axis_widths[_CELL_AXIS] == frozendict({"retire": 2})
     with pytest.raises(TypeError):
         config.axis_widths[_CELL_AXIS]["retire"] = 8  # ty: ignore[invalid-assignment]
 

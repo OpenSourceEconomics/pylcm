@@ -21,9 +21,8 @@ import logging
 import math
 import textwrap
 import warnings
-from collections.abc import Callable, Hashable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterator
 from dataclasses import dataclass, field, fields, replace
-from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Literal,
@@ -151,7 +150,7 @@ from _lcm.grids import ContinuousGrid
 from _lcm.grids.base import Grid
 from _lcm.materialization import DatedGenerationMaterializer
 from _lcm.params.edges import EDGES, flat_namespaces, regime_kernel_params
-from _lcm.params.mapping_leaf import MappingLeaf, UserMappingLeaf
+from _lcm.params.mapping_leaf import MappingLeaf, UserMappingLeaf, _ConstantKeyMapping
 from _lcm.post_decision_bound import PostDecisionBoundSpec, grid_origin_bound_spec
 from _lcm.solution.action_reduction import HARD_MAX_REDUCTION
 from _lcm.solution.continuation_arguments import (
@@ -229,7 +228,10 @@ from _lcm.typing import (
     EconFunctionKwargs,
     EconFunctionsMapping,
     FlatParams,
+    FrozenEconFunctionKwargs,
+    NextStateSolutionFunction,
     ParamsLeaf,
+    PytreeChild,
     PytreeValue,
     QualifiedName,
     RegimeName,
@@ -237,12 +239,12 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionsMapping,
 )
+from _lcm.utils.containers import key_by_names, unique_in_order, values_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import map_over_leading_axis
 from _lcm.utils.functools import array_result, is_user_function
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.case_piece import CaseBoundary, EqualityOwner, PiecewiseAffineMeta
-from lcm.collective import CollectiveUtility
 from lcm.condition import Ref
 from lcm.exceptions import (
     ExecutionPlanningError,
@@ -251,7 +253,6 @@ from lcm.exceptions import (
 )
 from lcm.fixed_forms import cash_on_hand_with_subsidy
 from lcm.grids import DiscreteGrid
-from lcm.phased import Phased
 from lcm.solver_api import (
     EGM_CONTINUATION,
     EGM_ENDOGENOUS_COORDINATE,
@@ -279,6 +280,54 @@ from lcm.typing import (
     UserFunction,
     ValueND,
 )
+lazy from _lcm.egm.budget import DCEGM_BUDGET_CONSTRAINT_NAME
+lazy from _lcm.egm.continuation import (
+    _BoundContinuation,
+    _ChildCarryReader,
+    bind_continuation,
+    build_continuation_plan,
+    euler_draw_nodes,
+    get_egm_continuation_targets,
+    stochastic_node_axes,
+)
+lazy from _lcm.egm.interp import locate_on_grid
+lazy from _lcm.egm.nbegm import collect_nbegm_metadata
+lazy from _lcm.egm.nbegm_breakpoints import (
+    affine_coefficients,
+    clamp_breakpoints_to_grid,
+    linear_asset_selection_preimage,
+)
+lazy from _lcm.egm.nbegm_constraint_boundaries import (
+    build_nbegm_feasibility_boundary_compiler,
+)
+lazy from _lcm.egm.nbegm_routes import case_piece_routes
+lazy from _lcm.egm.nbegm_step import (
+    _law_at_savings,
+    nbegm_discrete_envelope_step,
+    nbegm_multi_interval_step_savings,
+    nbegm_per_interval_continuation_step_savings,
+    nbegm_unified_step_savings,
+)
+lazy from _lcm.egm.nbegm_validation import (
+    find_ast_violations,
+    find_jaxpr_violations,
+    is_smooth_helper,
+)
+lazy from _lcm.egm.preferences import (
+    NEWTON_ACTION_FLOOR,
+    concatenate_regime_function,
+    get_preferences_builder,
+    newton_action_ceiling,
+    preferences_from_utility,
+)
+lazy from _lcm.egm.validation import (
+    fail_if_declared_lower_bound_disagrees_with_the_grid,
+    fail_if_kernel_grids_withhold_their_points,
+    fail_if_off_node_process_enters_utility,
+)
+lazy from _lcm.regime_building.age_normalization import periodized_tree_signature
+lazy from lcm.exceptions import NBEGMCaseError
+lazy from lcm.transition import StochasticTransition
 
 if TYPE_CHECKING:
     from _lcm.egm.continuation import ContinuationPlan, _ChildRead
@@ -290,7 +339,7 @@ else:
 
 # A regime's function slot as the probe classifiers read it. Solver runtime
 # modules never import `lcm.regime`, so the slot's union is spelled out here.
-type _FunctionEntry = UserFunction | Phased | CollectiveUtility | None
+
 
 # Key under which ride-along periods share one compiled core: the continuation
 # targets either side of a `"|"` separator, followed by those targets'
@@ -315,8 +364,8 @@ type _ProbeBinding = (
     | ContinuationPlan
     | Float1D
     | tuple[_NBEGMSource, ...]
-    | MappingProxyType[int, _BudgetProbeProgram]
-    | MappingProxyType[_ContinuationLaw, _LawProbeProgram]
+    | frozendict[int, _BudgetProbeProgram]
+    | frozendict[_ContinuationLaw, _LawProbeProgram]
     | str
     | bool
 )
@@ -478,7 +527,7 @@ class _NBEGMScheduleSpec:
     its affinity in the liquid state needs each draw's schedule parameters."""
 
     @property
-    def branch_bindings(self) -> tuple[MappingProxyType[ActionName, int], ...]:
+    def branch_bindings(self) -> tuple[frozendict[ActionName, int], ...]:
         """One binding of every declared discrete action, per envelope branch."""
         return _branch_bindings(self.discrete_actions)
 
@@ -514,7 +563,7 @@ class _NBEGMScheduleDiscreteSpec:
     """Parameter-dependent preconditions for every schedule-action branch."""
 
     @property
-    def branch_bindings(self) -> tuple[MappingProxyType[ActionName, int], ...]:
+    def branch_bindings(self) -> tuple[frozendict[ActionName, int], ...]:
         """One binding of every declared discrete action, per envelope branch."""
         return _branch_bindings(self.discrete_actions)
 
@@ -709,11 +758,6 @@ class NBEGM(OneMarginSolver):
         compiler. Their transitive leaves must fit the actual states, discrete
         actions, parameters and clock; continuous actions remain unavailable.
         """
-        from _lcm.egm.nbegm_constraint_boundaries import (  # noqa: PLC0415
-            build_nbegm_feasibility_boundary_compiler,
-        )
-        from _lcm.egm.nbegm_routes import case_piece_routes  # noqa: PLC0415
-
         bound = cast("_BoundNBEGM", self)
         evaluated_predicate_inputs = (
             (
@@ -748,12 +792,6 @@ class NBEGM(OneMarginSolver):
 
     def validate_model(self, *, context: SolverModelContext) -> None:
         """Validate grids the kernel reads and the declared borrowing limit."""
-        from _lcm.egm.validation import (  # noqa: PLC0415
-            fail_if_declared_lower_bound_disagrees_with_the_grid,
-            fail_if_kernel_grids_withhold_their_points,
-            fail_if_off_node_process_enters_utility,
-        )
-
         user_regime = context.user_regimes[context.regime_name]
         bound = cast("_BoundNBEGM", self)
         fail_if_off_node_process_enters_utility(
@@ -765,12 +803,14 @@ class NBEGM(OneMarginSolver):
         )
         liquid = bound.continuous_state
         fail_if_kernel_grids_withhold_their_points(
-            grids={
-                "savings grid": bound.savings_grid,
-                f"grid of the liquid state '{liquid}'": cast(
-                    "Grid", user_regime.states[liquid]
-                ),
-            },
+            grids=frozendict(
+                {
+                    "savings grid": bound.savings_grid,
+                    f"grid of the liquid state '{liquid}'": cast(
+                        "Grid", user_regime.states[liquid]
+                    ),
+                }
+            ),
             regime_name=context.regime_name,
             solver_name="NBEGM",
         )
@@ -801,7 +841,7 @@ class NBEGM(OneMarginSolver):
         ] = {}
         return replace(
             kernels,
-            period_kernels=MappingProxyType(
+            period_kernels=frozendict(
                 {
                     period: _with_nbegm_scalar_carry_reads(
                         kernel=_with_ride_marginal_reads(
@@ -842,8 +882,6 @@ class NBEGM(OneMarginSolver):
 
         An outer solver nesting this one appends the axis to its own programs.
         """
-        from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-
         bound = cast("_BoundNBEGM", self)
         representative_period = context.regimes_to_active_periods[context.regime_name][
             0
@@ -979,10 +1017,6 @@ class NBEGM(OneMarginSolver):
         is_discrete: bool,
     ) -> SolutionKernels:
         """Build the native case/discrete/schedule kernels on one liquid state."""
-        from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-            periodized_tree_signature,
-        )
-
         bound = cast("_BoundNBEGM", self)
         # Every route below solves the additive expected-utility step; only the
         # ride-along route above carries the Epstein-Zin kernels. Reject a
@@ -1057,7 +1091,10 @@ class NBEGM(OneMarginSolver):
         ).get(context.regime_name)
         plans = {
             period: _build_nbegm_continuation_plan(
-                context=context, period=period, post_decision_name=post_decision_name
+                context=context,
+                period=period,
+                post_decision_name=post_decision_name,
+                source_euler_state_name=liquid_state_name,
             )
             for period, target in period_to_target.items()
             if current_model is not None
@@ -1099,13 +1136,15 @@ class NBEGM(OneMarginSolver):
                                         period=period + 1,
                                     ),
                                     periodized_tree_signature(
-                                        tree={
-                                            "koopmans_aggregator": (
-                                                _nbegm_child_koopmans(
-                                                    plan=plans[period], target=child
+                                        tree=frozendict(
+                                            {
+                                                "koopmans_aggregator": (
+                                                    _nbegm_child_koopmans(
+                                                        plan=plans[period], target=child
+                                                    )
                                                 )
-                                            )
-                                        },
+                                            }
+                                        ),
                                         period=period + 1,
                                     ),
                                 )
@@ -1159,9 +1198,11 @@ class NBEGM(OneMarginSolver):
                         context=context, period=period
                     ),
                     periods=tuple(
-                        candidate
-                        for candidate, key in period_group_keys.items()
-                        if key == group_key
+                        sorted(
+                            candidate
+                            for candidate, key in period_group_keys.items()
+                            if key == group_key
+                        )
                     ),
                 )
                 core, law, checks = _build_nbegm_owned_single_axis_group(
@@ -1212,7 +1253,11 @@ class NBEGM(OneMarginSolver):
                 regime_name=context.regime_name,
                 continuation_target=target,
                 liquid_state=liquid_state_name,
-                transition_target_names=tuple(context.transitions),
+                transition_target_names=tuple(
+                    name
+                    for name in context.regime_names_by_id
+                    if name in context.transitions
+                ),
                 next_liquid_grid=target_period_grid(
                     context=context,
                     period=period,
@@ -1249,8 +1294,8 @@ class NBEGM(OneMarginSolver):
                 )
             period_kernels[period] = kernel
         return SolutionKernels(
-            period_kernels=MappingProxyType(period_kernels),
-            period_group_keys=MappingProxyType(period_group_keys),
+            period_kernels=frozendict(period_kernels),
+            period_group_keys=frozendict(period_group_keys),
             continuation_spec=EGMContinuationSpec(
                 template=_build_nbegm_feasibility_carry_template(
                     liquid_grid=liquid_grid,
@@ -1269,8 +1314,12 @@ class NBEGM(OneMarginSolver):
                     else bool(current_model.authority.action_names),
                 ),
             ),
-            query_input_authorities=query_slots_by_period or None,
-            continuation_reader_capabilities=reader_capabilities or None,
+            query_input_authorities=(
+                frozendict(query_slots_by_period) if query_slots_by_period else None
+            ),
+            continuation_reader_capabilities=(
+                frozendict(reader_capabilities) if reader_capabilities else None
+            ),
             param_checks=tuple(grouped_param_checks),
         )
 
@@ -1293,7 +1342,7 @@ class NBEGM(OneMarginSolver):
         the envelope takes the max over branches.
         """
         bound = cast("_BoundNBEGM", self)
-        action_names = tuple(context.state_action_space.discrete_actions)
+        action_names = context.state_action_space.discrete_action_names
         for action_name in action_names:
             # The envelope binds each action into every branch's period utility and
             # discount factor, so an action either reads is supported (a
@@ -1351,7 +1400,7 @@ class NBEGM(OneMarginSolver):
         liquid_state_name = cast("_BoundNBEGM", self).continuous_state
         return any(name != liquid_state_name for name in space.state_names)
 
-    def _build_ride_along_kernels(  # noqa: PLR0915 - original ride constructor and transient admission
+    def _build_ride_along_kernels(
         self,
         *,
         context: SolverBuildContext,
@@ -1369,10 +1418,6 @@ class NBEGM(OneMarginSolver):
         cell block's continuation and runs its 1-D liquid solve before the next
         block.
         """
-        from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-            periodized_tree_signature,
-        )
-
         bound = cast("_BoundNBEGM", self)
 
         liquid_grid = (
@@ -1407,7 +1452,9 @@ class NBEGM(OneMarginSolver):
         query_slots_by_period = {}
         reader_capabilities = {}
         param_checks: list[ParamCheck] = []
-        transition_target_names = tuple(context.transitions)
+        transition_target_names = tuple(
+            name for name in context.regime_names_by_id if name in context.transitions
+        )
 
         # The ride-along kernel takes the continuation as a probability-weighted
         # blend over the full reachable target set (`bind_continuation` sums the
@@ -1415,12 +1462,10 @@ class NBEGM(OneMarginSolver):
         # stochastic multi-target lifecycle transition. Enumerate the regime's
         # active periods directly rather than resolving a single target per period.
         active_periods = sorted(context.regimes_to_active_periods[context.regime_name])
-        programs_by_key: dict[
-            _RideAlongGroupKey, MappingProxyType[str, CoreProgram]
-        ] = {}
+        programs_by_key: dict[_RideAlongGroupKey, frozendict[str, CoreProgram]] = {}
         statics_by_key: dict[_RideAlongGroupKey, _NBEGMRideAlongStatics] = {}
         cliff_candidates_by_key: dict[_RideAlongGroupKey, bool] = {}
-        period_kernels: dict[int, PeriodKernel] = {}
+        period_kernels: dict[int, _RideAlongNBEGMPeriodKernel] = {}
         contexts = {
             period: resolve_solver_build_context(context=context, period=period)
             for period in active_periods
@@ -1430,6 +1475,7 @@ class NBEGM(OneMarginSolver):
                 context=resolved,
                 period=period,
                 post_decision_name=bound.post_decision_function,
+                source_euler_state_name=bound.continuous_state,
             )
             for period, resolved in contexts.items()
         }
@@ -1466,13 +1512,15 @@ class NBEGM(OneMarginSolver):
                                         period=period + 1,
                                     ),
                                     periodized_tree_signature(
-                                        tree={
-                                            "koopmans_aggregator": (
-                                                _nbegm_child_koopmans(
-                                                    plan=plan, target=target
+                                        tree=frozendict(
+                                            {
+                                                "koopmans_aggregator": (
+                                                    _nbegm_child_koopmans(
+                                                        plan=plan, target=target
+                                                    )
                                                 )
-                                            )
-                                        },
+                                            }
+                                        ),
                                         period=period + 1,
                                     ),
                                 )
@@ -1491,9 +1539,11 @@ class NBEGM(OneMarginSolver):
             resolved = restrict_solver_build_context_to_period_group(
                 context=contexts[period],
                 periods=tuple(
-                    candidate
-                    for candidate, candidate_key in period_group_keys.items()
-                    if candidate_key == key
+                    sorted(
+                        candidate
+                        for candidate, candidate_key in period_group_keys.items()
+                        if candidate_key == key
+                    )
                 ),
             )
             plan = plans[period]
@@ -1509,7 +1559,7 @@ class NBEGM(OneMarginSolver):
             )
             if child_slots:
                 query_slots_by_period[period] = child_slots
-                reader_capabilities[period] = MappingProxyType(
+                reader_capabilities[period] = frozendict(
                     {
                         target: _required_nbegm_child_query(
                             plan=plan, target=target
@@ -1684,21 +1734,26 @@ class NBEGM(OneMarginSolver):
                 and query_model.retain_nested_feasibility,
             )
         n_carry_breakpoints = (
-            next(iter(statics_by_key.values())).n_published_jumps
-            if statics_by_key
+            period_kernels[min(period_kernels)].statics.n_published_jumps
+            if period_kernels
             else 0
         ) + sum(
             len(constraint.program.surfaces) for constraint in feasibility_constraints
         )
         return SolutionKernels(
-            continuation_reader_capabilities=reader_capabilities or None,
-            query_input_authorities=query_slots_by_period or None,
-            period_kernels=MappingProxyType(period_kernels),
-            period_group_keys=MappingProxyType(period_group_keys),
+            continuation_reader_capabilities=(
+                frozendict(reader_capabilities) if reader_capabilities else None
+            ),
+            query_input_authorities=(
+                frozendict(query_slots_by_period) if query_slots_by_period else None
+            ),
+            period_kernels=frozendict(period_kernels),
+            period_group_keys=frozendict(period_group_keys),
             continuation_spec=EGMContinuationSpec(
                 template=query_template
                 if query_template is not None
                 else _shard_ride_carry_template(
+                    state_order=context.state_action_space.state_names,
                     template=_build_ride_along_carry_template(
                         materializer=materializer,
                         liquid_grid=liquid_grid,
@@ -1760,7 +1815,7 @@ def _bind_nbegm_feasibility_literals(
             return jnp.asarray(value, dtype=dtype)
         return materializer.evaluate_validation(
             function=functools.partial(jnp.asarray, value, dtype=dtype),
-            arguments={},
+            arguments=frozendict({}),
         )
 
     return tuple(
@@ -1874,9 +1929,9 @@ def _fail_if_feasibility_composition_is_unsupported(
         )
         raise RegimeInitializationError(msg)
 
-    schedule_kinds = tuple(
+    schedule_kinds = frozenset(
         breakpoint_meta.kind
-        for schedule in registry.piecewise_affine_schedules
+        for schedule in registry.piecewise_affine_schedules.values()
         for breakpoint_meta in schedule.breakpoints
     )
     if "jump" in schedule_kinds:
@@ -1934,7 +1989,7 @@ def _resolve_nbegm_feasibility(
     liquid: Float1D,
     schedule_breakpoints: Float1D,
     schedule_kinds: tuple[str, ...],
-    params: Mapping[str, FloatND | IntND | BoolND],
+    params: frozendict[str, ValueND],
 ) -> _ResolvedNBEGMFeasibility:
     """Resolve one owner-aware partition and evaluate every interval predicate."""
     schedule_sources = tuple(
@@ -2197,15 +2252,15 @@ class _NBEGMArgumentBuilder(_EGMArgumentBuilder):
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Retain the existing law preparation and add only the actual carry channel."""
         arguments = super().__call__(context)
         if not self.owned_child_reads:
             return arguments
-        return MappingProxyType(
+        return frozendict(
             {
                 **arguments,
-                "next_regime_to_continuation": MappingProxyType(
+                "next_regime_to_continuation": frozendict(
                     {
                         self.continuation_target: cast(
                             "EGMCarry",
@@ -2291,8 +2346,6 @@ def _build_nbegm_source_floor(
         )
     if bound.lower_target is None:
         raise TypeError("An NB callable bound lacks its canonical target.")
-    from _lcm.egm.preferences import concatenate_regime_function  # noqa: PLC0415
-
     lower = concatenate_regime_function(
         functions=context.functions, target=bound.lower_target
     )
@@ -2358,18 +2411,18 @@ class _RideAlongArgumentBuilder:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> MappingProxyType[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Return the exact kwargs shared by lowering and the runtime call."""
         state_action_space = cast("StateActionSpace", context.state_action_space)
-        flat_params = cast("FlatParams", context.flat_params)
+        flat_params = context.flat_params
         ages = cast("TimeAxis", context.ages)
-        states = dict(state_action_space.states)
+        states = state_action_space.states
         interval_arguments = (
             {_INTERVAL_COORDINATE: jnp.arange(self.n_intervals, dtype=jnp.int32)}
             if self.n_intervals > 1
             else {}
         )
-        return MappingProxyType(
+        return frozendict(
             {
                 **states,
                 **state_action_space.discrete_actions,
@@ -2391,9 +2444,9 @@ class _RideAlongArgumentBuilder:
     def _co_map_carry(
         self,
         *,
-        states: Mapping[StateName, ContinuousState | DiscreteState],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
-    ) -> MappingProxyType[RegimeName, EGMCarry]:
+        states: frozendict[StateName, ContinuousState | DiscreteState],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
+    ) -> frozendict[RegimeName, EGMCarry]:
         """Filter the carry to this period's targets and place it on the co-map mesh.
 
         With a distributed ride state the programs run on the co-map mesh, and every
@@ -2416,7 +2469,7 @@ class _RideAlongArgumentBuilder:
                     "NB ride-along projected child readers are not installed."
                 )
             ordinary[name] = payload
-        carry = MappingProxyType(ordinary)
+        carry = frozendict(ordinary)
         co_map_sharding = self._co_map_sharding(states=states)
         if co_map_sharding is None:
             return carry
@@ -2429,7 +2482,7 @@ class _RideAlongArgumentBuilder:
         )
 
     def _co_map_sharding(
-        self, *, states: Mapping[StateName, ContinuousState | DiscreteState]
+        self, *, states: frozendict[StateName, ContinuousState | DiscreteState]
     ) -> jax.NamedSharding | None:
         """Sharding of the flattened ride-cell axis over the co-mapped states.
 
@@ -2494,7 +2547,7 @@ class _RideAlongNBEGMPeriodKernel:
     retention; calling the kernel runs whichever program was compiled.
     """
 
-    _core_programs: MappingProxyType[str, CoreProgram]
+    _core_programs: frozendict[str, CoreProgram]
     """The immutable two-node program graph, `main` then `replay`."""
 
     statics: _NBEGMRideAlongStatics
@@ -2548,18 +2601,22 @@ class _RideAlongNBEGMPeriodKernel:
 
     def __post_init__(self) -> None:
         """Snapshot the graph and require exactly the two scoped programs."""
-        programs = MappingProxyType(dict(self._core_programs))
-        if tuple(programs) != ("main", "replay"):
+        programs = frozendict(self._core_programs)
+        if programs.keys() != {"main", "replay"}:
             msg = (
                 "A ride-along NB-EGM kernel publishes exactly the programs 'main' "
-                f"and 'replay'; got {tuple(programs)}."
+                f"and 'replay'; got {sorted(programs)}."
             )
             raise ValueError(msg)
         object.__setattr__(self, "_core_programs", programs)
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the native graph used by eager, JIT, AOT, and replay paths."""
         return self._core_programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the order of the programs: the values program, then its replay."""
+        return ("main", "replay")
 
     def with_fixed_params(
         self, *, fixed_flat_params: FlatParams
@@ -2578,7 +2635,7 @@ class _RideAlongNBEGMPeriodKernel:
             return self
         return replace(
             self,
-            _core_programs=MappingProxyType(
+            _core_programs=frozendict(
                 {
                     name: bind_core_program_fixed_params(program=program, params=bound)
                     for name, program in self._core_programs.items()
@@ -2589,10 +2646,10 @@ class _RideAlongNBEGMPeriodKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -2692,16 +2749,18 @@ class _RideAlongNBEGMPeriodKernel:
             branch_value = None
             branch_inner_action = None
             branch_discrete_actions = None
-        replay = {
-            SIMULATION_POLICY: NBEGMGridPolicy(
-                action=inner_action,
-                state_names=tuple(state_action_space.states),
-                branch_inner_action=branch_inner_action,
-                branch_value=branch_value,
-                branch_discrete_actions=branch_discrete_actions,
-                discrete_action_names=self.statics.discrete_action_names,
-            )
-        }
+        replay = frozendict(
+            {
+                SIMULATION_POLICY: NBEGMGridPolicy(
+                    action=inner_action,
+                    state_names=state_action_space.state_names,
+                    branch_inner_action=branch_inner_action,
+                    branch_value=branch_value,
+                    branch_discrete_actions=branch_discrete_actions,
+                    discrete_action_names=self.statics.discrete_action_names,
+                )
+            }
+        )
         if summary is not None:
             return _bounded_nbegm_kernel_output(
                 value=V_arr,
@@ -2840,17 +2899,6 @@ def _validate_nbegm_case_piece_declarations(
             branching the Euler inversion cannot absorb.
 
     """
-    import inspect  # noqa: PLC0415
-
-    import jax.numpy as jnp  # noqa: PLC0415
-
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-    from _lcm.egm.nbegm_validation import (  # noqa: PLC0415
-        find_ast_violations,
-        find_jaxpr_violations,
-        is_smooth_helper,
-    )
-
     user_regime = context.user_regimes[context.regime_name]
     bound = cast("_BoundNBEGM", solver)
     functions = context.solve_functions
@@ -2895,8 +2943,6 @@ def _validate_nbegm_case_piece_declarations(
                 probe_failure=solver.probe_failure,
             )
     if violations:
-        from lcm.exceptions import NBEGMCaseError  # noqa: PLC0415
-
         msg = "NBEGM smoothness gate failed:\n" + "\n".join(violations)
         raise NBEGMCaseError(msg)
 
@@ -2904,7 +2950,7 @@ def _validate_nbegm_case_piece_declarations(
 def _validate_nbegm_boundary_scope(
     *,
     registry: NBEGMRegistry,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     liquid_state_name: StateName,
     reserved_names: frozenset[str],
 ) -> None:
@@ -2918,10 +2964,6 @@ def _validate_nbegm_boundary_scope(
     A budget outside that shape is declarable as a `lcm.piecewise_affine`
     schedule, which carries kinks, jumps, and floors together.
     """
-    import inspect  # noqa: PLC0415
-
-    from lcm.exceptions import NBEGMCaseError  # noqa: PLC0415
-
     for piece_set in registry.piece_sets:
         if piece_set.output != _NBEGM_SPLIT_OUTPUT:
             msg = (
@@ -2957,8 +2999,6 @@ def _normalize_case_boundary(
     reserved_names: frozenset[str],
 ) -> tuple[Const | Ref, bool, EqualityOwner]:
     """Normalize either operand direction to lower/upper coordinate ownership."""
-    from lcm.exceptions import NBEGMCaseError  # noqa: PLC0415
-
     if boundary.kind != "jump":
         msg = (
             "NBEGM case boundaries declare `kind='jump'`; "
@@ -3150,8 +3190,6 @@ def _fail_if_budget_node_differs_from_kernel_cash_on_hand(
 
 def _parameter_names(func: TransitionFunction) -> frozenset[str]:
     """Return a function's parameter names, empty when it has no signature."""
-    import inspect  # noqa: PLC0415
-
     try:
         return frozenset(inspect.signature(func).parameters)
     except TypeError, ValueError:
@@ -3242,10 +3280,6 @@ def _collect_nbegm_case_spec(
     A literal threshold is bound as a JAX scalar of `dtype`, the float dtype of the
     kernel's grids, so the compiled body compares against it without converting.
     """
-    import inspect  # noqa: PLC0415
-
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-
     functions = context.solve_functions
     registry = collect_nbegm_metadata(functions=functions)
     if len(registry.piece_sets) != 1:
@@ -3254,7 +3288,7 @@ def _collect_nbegm_case_spec(
             f"{len(registry.piece_sets)}."
         )
         raise RegimeInitializationError(msg)
-    piece_set = registry.piece_sets[0]
+    (piece_set,) = registry.piece_sets
     space = context.state_action_space
     liquid_state_name = _single_liquid_state_name(
         context=context, declared=continuous_state, path="case-piece path"
@@ -3303,10 +3337,6 @@ def _case_threshold_resolver(
     dtype: DTypeLike,
 ) -> _LiteralCaseThreshold | _ParameterCaseThreshold | _ComputedCaseThreshold:
     """Compile a case threshold without inventing a second predicate."""
-    import inspect  # noqa: PLC0415
-
-    from lcm.exceptions import NBEGMCaseError  # noqa: PLC0415
-
     if isinstance(threshold, Const):
         return _LiteralCaseThreshold(literal=jnp.asarray(threshold.value, dtype=dtype))
 
@@ -3352,10 +3382,6 @@ def _build_nbegm_core(
     threshold from the regime's flat params, runs the two-case EGM merge, and
     returns the value array and the marginal-value carry on the liquid grid.
     """
-    from _lcm.egm.preferences import (  # noqa: PLC0415
-        get_preferences_builder,
-    )
-
     return _NBEGMCaseCore(
         savings_grid=savings_grid,
         build_preferences=get_preferences_builder(
@@ -3411,8 +3437,6 @@ class _NBEGMCaseCore:
         **params: ValueND,
     ) -> _RawNBEGMOutput:
         """Solve one period of the case-piece regime on the liquid grid."""
-        from _lcm.egm.nbegm_step import nbegm_one_asset_step  # noqa: PLC0415
-
         case_spec = self.case_spec
         preferences = self.build_preferences(params)
         subsidy_below = case_spec.below_callable(
@@ -3499,8 +3523,6 @@ def _fail_if_discrete_action_feeds_continuation(
     regime transition all become branch-dependent for free. Each branch then reads its
     own next-state coordinate and its own alive-vs-target weighting.
     """
-    import inspect  # noqa: PLC0415
-
     transition_probs = context.compute_regime_transition_probs
     if (
         not allow_continuation_feed
@@ -3563,7 +3585,7 @@ def _law_reads_action(
     *,
     law: Callable[..., FloatND | IntND],
     cut_budget: bool,
-    funcs: Mapping[FunctionName, UserFunction],
+    funcs: dict[FunctionName, UserFunction],
     budget_nodes: frozenset[str | None],
     action_name: ActionName,
 ) -> bool:
@@ -3598,8 +3620,6 @@ def _state_laws(
     targets. The regime transition and the stochastic weight laws carry no
     state coordinate, so neither is yielded.
     """
-    from lcm.transition import StochasticTransition  # noqa: PLC0415
-
     for target_laws in transitions.values():
         for law_name, candidate in target_laws.items():
             if law_name.startswith("weight_"):
@@ -3619,9 +3639,9 @@ def _state_laws(
 def _continuation_action_names(
     *,
     regime_transition: _ContinuationLaw,
-    target_laws: Mapping[RegimeName, tuple[_ContinuationLaw, ...]],
-    target_weight_laws: Mapping[RegimeName, _ContinuationLaw | None],
-    target_resources_arg_names: Mapping[RegimeName, frozenset[str]],
+    target_laws: frozendict[RegimeName, tuple[_ContinuationLaw, ...]],
+    target_weight_laws: frozendict[RegimeName, _ContinuationLaw | None],
+    target_resources_arg_names: frozendict[RegimeName, frozenset[str]],
     discount_factor_dag: Callable[..., FloatND] | None,
     interval_schedule_dags: tuple[Callable[..., FloatND] | None, ...],
     action_names: tuple[ActionName, ...],
@@ -3670,7 +3690,7 @@ def _declared_parameter_names(func: _ContinuationLaw | None) -> frozenset[str]:
 
 def _continuation_branch_classes(
     *,
-    branch_bindings: tuple[MappingProxyType[ActionName, int], ...],
+    branch_bindings: tuple[frozendict[ActionName, int], ...],
     continuation_action_names: tuple[ActionName, ...],
 ) -> tuple[tuple[int, ...], tuple[int, ...]]:
     """Partition the envelope branches by their continuation actions' codes.
@@ -3683,7 +3703,7 @@ def _continuation_branch_classes(
         tuple(binding[name] for name in continuation_action_names)
         for binding in branch_bindings
     ]
-    distinct = list(dict.fromkeys(keys))
+    distinct = list(unique_in_order(keys))
     class_of_branch = tuple(distinct.index(key) for key in keys)
     representatives = tuple(keys.index(key) for key in distinct)
     return class_of_branch, representatives
@@ -3698,16 +3718,17 @@ def _ride_discrete_actions(*, context: SolverBuildContext) -> DiscreteActionCode
 
 
 def _discrete_actions_of(*, space: StateActionSpace) -> DiscreteActionCodes:
-    """Pair each declared discrete action with its grid codes, in declared order."""
+    """Pair each discrete action with its grid codes, in the space's variable order."""
     return tuple(
-        (name, tuple(int(code) for code in codes))
-        for name, codes in space.discrete_actions.items()
+        (name, tuple(int(code) for code in space.discrete_actions[name]))
+        for name in space.state_and_discrete_action_names
+        if name in space.discrete_actions
     )
 
 
 def _stacked_branch_codes(
     *,
-    branch_bindings: tuple[MappingProxyType[ActionName, int], ...],
+    branch_bindings: tuple[frozendict[ActionName, int], ...],
     action_names: tuple[ActionName, ...],
 ) -> IntND:
     """Stack the branch bindings into a `(n_branches, n_actions)` code array.
@@ -3729,7 +3750,7 @@ def _branch_inputs(
     cont_marginal: FloatND | None,
     extra_cont_value: FloatND | None,
     cliff_savings: FloatND | None,
-) -> MappingProxyType[str, FloatND | IntND]:
+) -> frozendict[str, FloatND | IntND]:
     """Assemble the pytree `lax.map` streams over the branch axis.
 
     The optional continuations enter only where the regime supplies them, so a
@@ -3745,12 +3766,12 @@ def _branch_inputs(
         inputs["extra_cont_value"] = extra_cont_value
     if cliff_savings is not None:
         inputs["cliff_savings"] = cliff_savings
-    return MappingProxyType(inputs)
+    return frozendict(inputs)
 
 
 def _branch_bindings(
     discrete_actions: DiscreteActionCodes,
-) -> tuple[MappingProxyType[ActionName, int], ...]:
+) -> tuple[frozendict[ActionName, int], ...]:
     """Bind every combination of the declared discrete actions, in envelope order.
 
     The envelope's branch axis is the *product* of the declared grids: a regime
@@ -3768,7 +3789,7 @@ def _branch_bindings(
     names = tuple(name for name, _ in discrete_actions)
     code_sets = tuple(codes for _, codes in discrete_actions)
     return tuple(
-        MappingProxyType(dict(zip(names, combination, strict=True)))
+        frozendict(zip(names, combination, strict=True))
         for combination in itertools.product(*code_sets)
     )
 
@@ -3808,7 +3829,8 @@ def _budget_affinity_check(
         _liquid_affinity_samples(context=context, liquid_state_name=liquid_state_name)
         if materializer is None
         else materializer.evaluate_validation(
-            function=_liquid_affinity_grid_samples, arguments={"grid": liquid_grid}
+            function=_liquid_affinity_grid_samples,
+            arguments=frozendict({"grid": liquid_grid}),
         )
     )
     return _deferred_probe(
@@ -3837,7 +3859,7 @@ def _fail_if_budget_nonaffine_in_liquid(
     liquid_samples: Float1D,
     breakpoint_sources: tuple[_NBEGMSource, ...] = (),
     probe_failure: Literal["reject", "assume_declared"] = "reject",
-    derivative_programs: MappingProxyType[int, _BudgetProbeProgram] | None = None,
+    derivative_programs: frozendict[int, _BudgetProbeProgram] | None = None,
     materializer: DatedGenerationMaterializer | None = None,
 ) -> None:
     """Reject budgets violating affinity or required slope on any live interval.
@@ -4064,28 +4086,6 @@ def _fail_if_flow_not_single_power(
         raise RegimeInitializationError(msg)
 
 
-class _ConstantKeyMapping(Mapping[str, FloatND]):
-    """Mapping answering every key with the same value.
-
-    Which keys a grouped param carries is a property of the params, which arrive
-    long after the kernels are built, so the probe cannot enumerate them and
-    answers whatever the model's own code asks for. It reports itself as empty,
-    since there is no key set to iterate.
-    """
-
-    def __init__(self, value: FloatND) -> None:
-        self._value = value
-
-    def __getitem__(self, key: str) -> FloatND:
-        return self._value
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(())
-
-    def __len__(self) -> int:
-        return 0
-
-
 class _ProbeMappingLeaf(MappingLeaf):
     """A `MappingLeaf` whose every entry is the same probe fill.
 
@@ -4098,11 +4098,15 @@ class _ProbeMappingLeaf(MappingLeaf):
     entries to appear does not.
     """
 
-    __slots__ = ("value",)
+    __slots__ = ()
 
-    def __init__(self, value: FloatND) -> None:
-        self.value = value
-        self.data = _ConstantKeyMapping(value)
+    def __init__(self, value: PytreeChild) -> None:
+        self._data = _ConstantKeyMapping(value)
+
+    @property
+    def value(self) -> PytreeChild:
+        """Give JAX and symbolic lookups the same fill, even for placeholders."""
+        return cast("PytreeChild", self.data["value"])
 
 
 # Registered in its own right: JAX matches a pytree node by exact type, so
@@ -4110,10 +4114,8 @@ class _ProbeMappingLeaf(MappingLeaf):
 # rejected as not-an-array by the first compiled DAG a probe reaches. One child,
 # the fill itself, so a traced round trip returns a leaf that still answers every
 # key.
-jax.tree_util.register_pytree_node(
-    _ProbeMappingLeaf,
-    lambda leaf: ((leaf.value,), None),
-    lambda _aux, children: _ProbeMappingLeaf(children[0]),
+jax.tree_util.register_dataclass(
+    _ProbeMappingLeaf, data_fields=("value",), meta_fields=()
 )
 
 
@@ -4121,7 +4123,7 @@ jax.tree_util.register_pytree_node(
 # classes and type aliases plus the grouped-param leaf types — the vocabulary
 # model functions annotate their parameters in, and so the whole of what a
 # composed function's stringified annotations can name.
-_PROBE_ANNOTATION_VOCABULARY: MappingProxyType[str, AnnotationForm] = MappingProxyType(
+_PROBE_ANNOTATION_VOCABULARY: frozendict[str, AnnotationForm] = frozendict(
     {
         **{
             name: value
@@ -4151,11 +4153,11 @@ class _ProbeArguments:
     known until the user supplies params.
     """
 
-    int_arg_values: MappingProxyType[str, tuple[int, ...]] = MappingProxyType({})
+    int_arg_values: frozendict[str, tuple[int, ...]] = frozendict({})
     """Grid codes per integer-coded argument, swept one code at a time."""
     array_float_arg_names: frozenset[ReferenceName] = frozenset()
     """Arguments whose consumers annotate them as float arrays."""
-    array_arg_ranks: MappingProxyType[str, int] = MappingProxyType({})
+    array_arg_ranks: frozendict[str, int] = frozendict({})
     """Axis count per array argument, read off how its consumers subscript it."""
     annotated_int_arg_names: frozenset[ReferenceName] = frozenset()
     """Arguments whose consumers annotate them with an integer dtype."""
@@ -4163,7 +4165,7 @@ class _ProbeArguments:
     """Arguments whose consumers annotate them with a boolean dtype."""
     mapping_leaf_arg_names: frozenset[ReferenceName] = frozenset()
     """Arguments whose consumers annotate them as grouped params."""
-    param_values: MappingProxyType[QualifiedName, ParamsLeaf] = MappingProxyType({})
+    param_values: frozendict[QualifiedName, ParamsLeaf] = frozendict({})
     """The model's own parameter values, empty until `with_params` runs."""
 
     @property
@@ -4185,7 +4187,7 @@ class _ProbeArguments:
             if path != (regime_name,) and path[0] != EDGES:
                 merged.update(regime_params)
         merged.update(regime_kernel_params(flat_params, regime_name=regime_name))
-        return replace(self, param_values=MappingProxyType(merged))
+        return replace(self, param_values=frozendict(merged))
 
     def fill(
         self,
@@ -4213,7 +4215,7 @@ class _ProbeArguments:
         )
         return evaluate_probe_stage(
             function=function,
-            arguments={"param_values": self.param_values},
+            arguments=frozendict({"param_values": self.param_values}),
             materializer=materializer,
         )
 
@@ -4236,7 +4238,7 @@ class _ProbeFillRung:
     """Floor on the axis count of array-typed arguments."""
     leaf_rank: int
     """Axis count of a grouped param's probe entries."""
-    int_overrides: MappingProxyType[str, int]
+    int_overrides: frozendict[str, int]
     """Integer-coded arguments pinned to one grid code each."""
 
     def argument(
@@ -4252,7 +4254,7 @@ class _ProbeFillRung:
                 function=functools.partial(
                     probe_int_fill, value=self.int_overrides[name]
                 ),
-                arguments={},
+                arguments=frozendict({}),
                 materializer=materializer,
             )
         return probe_arguments.fill(
@@ -4324,9 +4326,9 @@ class _LiquidAffinityProbe:
     """The declared breakpoints, resolved per rung into liquid-space values."""
     dtype: DTypeLike
     """The canonical float dtype every probe value is cast to."""
-    int_sweeps: tuple[MappingProxyType[str, int], ...]
+    int_sweeps: tuple[frozendict[str, int], ...]
     """The one-at-a-time integer-code overrides every fill is swept over."""
-    derivative_programs: MappingProxyType[int, _BudgetProbeProgram] | None = None
+    derivative_programs: frozendict[int, _BudgetProbeProgram] | None = None
     """Model-owned derivatives with current filled arguments supplied dynamically."""
     materializer: DatedGenerationMaterializer | None = None
     """Call-local validation owner, never retained by a source core or check."""
@@ -4345,10 +4347,6 @@ class _LiquidAffinityProbe:
         self, *, source: _NBEGMSource, rung: _ProbeFillRung
     ) -> FloatND:
         """Resolve one declared breakpoint into its liquid-space value."""
-        from _lcm.egm.nbegm_breakpoints import (  # noqa: PLC0415
-            linear_asset_selection_preimage,
-        )
-
         cell_names = frozenset(
             name
             for name in (
@@ -4377,12 +4375,12 @@ class _LiquidAffinityProbe:
                 index_state=source.threshold_index_state,
                 static_index=source.threshold_static_index,
             ),
-            arguments={"table": table, "cell": cell},
+            arguments=frozendict({"table": table, "cell": cell}),
             materializer=self.materializer,
         )
         threshold = evaluate_probe_stage(
             function=functools.partial(probe_scalar, dtype=self.dtype),
-            arguments={"value": threshold_value},
+            arguments=frozendict({"value": threshold_value}),
             materializer=self.materializer,
         )
         if source.derived_of_liquid_dag is None:
@@ -4392,7 +4390,7 @@ class _LiquidAffinityProbe:
                     equality_above=source.equality_owner == "above",
                     dtype=self.dtype,
                 ),
-                arguments={"threshold": threshold},
+                arguments=frozendict({"threshold": threshold}),
                 materializer=self.materializer,
             )
         if self.materializer is not None:
@@ -4418,12 +4416,14 @@ class _LiquidAffinityProbe:
         dtype = self.dtype
         raw = evaluate_probe_stage(
             function=functools.partial(probe_raw_breakpoints, dtype=dtype),
-            arguments={
-                "values": tuple(
-                    self.resolved_breakpoint(source=source, rung=rung)
-                    for source in self.breakpoint_sources
-                )
-            },
+            arguments=frozendict(
+                {
+                    "values": tuple(
+                        self.resolved_breakpoint(source=source, rung=rung)
+                        for source in self.breakpoint_sources
+                    )
+                }
+            ),
             materializer=self.materializer,
         )
         # The original raw stage already owns the explicit-dtype empty vector.
@@ -4432,7 +4432,7 @@ class _LiquidAffinityProbe:
         clamped = (
             evaluate_probe_stage(
                 function=functools.partial(probe_clamped_breakpoints, dtype=dtype),
-                arguments={"raw": raw, "liquid_grid": self.liquid_grid},
+                arguments=frozendict({"raw": raw, "liquid_grid": self.liquid_grid}),
                 materializer=self.materializer,
             )
             if self.breakpoint_sources
@@ -4440,25 +4440,25 @@ class _LiquidAffinityProbe:
         )
         domain_start = evaluate_probe_stage(
             function=functools.partial(probe_grid_scalar, index=0, dtype=dtype),
-            arguments={"grid": self.liquid_grid},
+            arguments=frozendict({"grid": self.liquid_grid}),
             materializer=self.materializer,
         )
         domain_stop = evaluate_probe_stage(
             function=functools.partial(probe_grid_scalar, index=-1, dtype=dtype),
-            arguments={"grid": self.liquid_grid},
+            arguments=frozendict({"grid": self.liquid_grid}),
             materializer=self.materializer,
         )
 
         internal: list[FloatND] = []
         sorted_values = evaluate_probe_stage(
             function=probe_sorted,
-            arguments={"values": clamped},
+            arguments=frozendict({"values": clamped}),
             materializer=self.materializer,
         )
         boundaries = (
             evaluate_probe_stage(
                 function=probe_unstack,
-                arguments={"values": sorted_values},
+                arguments=frozendict({"values": sorted_values}),
                 materializer=self.materializer,
             )
             if sorted_values.shape[0]
@@ -4467,17 +4467,19 @@ class _LiquidAffinityProbe:
         for raw_boundary in boundaries:
             boundary = evaluate_probe_stage(
                 function=functools.partial(probe_scalar, dtype=dtype),
-                arguments={"value": raw_boundary},
+                arguments=frozendict({"value": raw_boundary}),
                 materializer=self.materializer,
             )
             if bool(
                 evaluate_probe_stage(
                     function=probe_between,
-                    arguments={
-                        "value": boundary,
-                        "lower": domain_start,
-                        "upper": domain_stop,
-                    },
+                    arguments=frozendict(
+                        {
+                            "value": boundary,
+                            "lower": domain_start,
+                            "upper": domain_stop,
+                        }
+                    ),
                     materializer=self.materializer,
                 )
             ) and (
@@ -4485,7 +4487,9 @@ class _LiquidAffinityProbe:
                 or bool(
                     evaluate_probe_stage(
                         function=probe_distinct,
-                        arguments={"value": boundary, "previous": internal[-1]},
+                        arguments=frozendict(
+                            {"value": boundary, "previous": internal[-1]}
+                        ),
                         materializer=self.materializer,
                     )
                 )
@@ -4498,14 +4502,14 @@ class _LiquidAffinityProbe:
             if not bool(
                 evaluate_probe_stage(
                     function=probe_greater,
-                    arguments={"upper": upper, "lower": lower},
+                    arguments=frozendict({"upper": upper, "lower": lower}),
                     materializer=self.materializer,
                 )
             ):
                 continue
             midpoint = evaluate_probe_stage(
                 function=probe_midpoint,
-                arguments={"lower": lower, "upper": upper},
+                arguments=frozendict({"lower": lower, "upper": upper}),
                 materializer=self.materializer,
             )
             inside = functools.partial(
@@ -4514,15 +4518,23 @@ class _LiquidAffinityProbe:
                 materializer=self.materializer,
             )
             if not bool(
-                inside(arguments={"value": midpoint, "lower": lower, "upper": upper})
+                inside(
+                    arguments=frozendict(
+                        {"value": midpoint, "lower": lower, "upper": upper}
+                    )
+                )
             ):
                 midpoint = evaluate_probe_stage(
                     function=probe_nextafter,
-                    arguments={"lower": lower, "upper": upper},
+                    arguments=frozendict({"lower": lower, "upper": upper}),
                     materializer=self.materializer,
                 )
             if not bool(
-                inside(arguments={"value": midpoint, "lower": lower, "upper": upper})
+                inside(
+                    arguments=frozendict(
+                        {"value": midpoint, "lower": lower, "upper": upper}
+                    )
+                )
             ):
                 msg = (
                     "resolved economic interval has positive width but no "
@@ -4541,10 +4553,12 @@ class _LiquidAffinityProbe:
             function=functools.partial(
                 probe_points, with_grid_samples=with_grid_samples, dtype=self.dtype
             ),
-            arguments={
-                "liquid_samples": self.liquid_samples,
-                "interval_samples": interval_samples,
-            },
+            arguments=frozendict(
+                {
+                    "liquid_samples": self.liquid_samples,
+                    "interval_samples": interval_samples,
+                }
+            ),
             materializer=self.materializer,
         )
 
@@ -4572,7 +4586,7 @@ class _LiquidAffinityProbe:
                     _evaluate_liquid_probe_program,
                     program=self.derivative_programs[order],
                 ),
-                arguments={"points": points, "arguments": arguments},
+                arguments=frozendict({"points": points, "arguments": arguments}),
                 materializer=self.materializer,
             )
         if self.materializer is not None:
@@ -4694,7 +4708,7 @@ _FLOW_PROBE_FILL = 1.7
 # keyword-only-exempt: library-callback=jax.grad
 def _flow_of_consumption(
     consumption: ScalarFloat,
-    int_overrides: Mapping[str, int],
+    int_overrides: frozendict[str, int],
     *,
     array_floats: bool,
     array_rank: int,
@@ -4782,7 +4796,7 @@ def _deferred_probe(
     not can sit in the same model.
     """
     if probe is _fail_if_budget_nonaffine_in_liquid:
-        bound["derivative_programs"] = MappingProxyType(
+        bound["derivative_programs"] = frozendict(
             {
                 order: _make_liquid_probe_program(
                     func=cast("Callable[..., FloatND]", bound["coh_dag"]),
@@ -4814,13 +4828,13 @@ def _deferred_probe(
             for func in funcs
             if liquid_name in inspect.signature(func).parameters
         }
-        bound["derivative_programs"] = MappingProxyType(law_programs)
+        bound["derivative_programs"] = frozendict(law_programs)
     return _DeferredProbe(
         probe=probe,
         regime_name=regime_name,
         probe_arguments=probe_arguments,
         probe_schedule=probe_schedule,
-        bound=MappingProxyType(bound),
+        bound=frozendict(bound),
     )
 
 
@@ -4908,7 +4922,7 @@ class _DeferredProbe:
     probe_schedule: Literal["first_solve", "every_solve", "never"]
     """Which draws the probe evaluates."""
 
-    bound: MappingProxyType[str, _ProbeBinding]
+    bound: frozendict[str, _ProbeBinding]
     """The probe's structural arguments, fixed at model build."""
 
     checked: bool = False
@@ -4953,7 +4967,7 @@ def _probe_arguments(*, context: SolverBuildContext) -> _ProbeArguments:
     """Classify a regime's probe arguments from its grids and annotations."""
     annotation_sources = _probe_annotation_sources(context=context)
     return _ProbeArguments(
-        int_arg_values=MappingProxyType(
+        int_arg_values=frozendict(
             {
                 **_int_probe_arg_values(context.grids),
                 "period": context.regimes_to_active_periods[context.regime_name],
@@ -4975,10 +4989,10 @@ def _probe_fill(
     fill: float,
     int_arg_names: frozenset[ReferenceName],
     array_float_arg_names: frozenset[ReferenceName] = frozenset(),
-    array_arg_ranks: Mapping[str, int] = MappingProxyType({}),
+    array_arg_ranks: frozendict[str, int] = frozendict({}),
     bool_arg_names: frozenset[ReferenceName] = frozenset(),
     mapping_leaf_arg_names: frozenset[ReferenceName] = frozenset(),
-    param_values: Mapping[QualifiedName, ParamsLeaf] = MappingProxyType({}),
+    param_values: frozendict[QualifiedName, ParamsLeaf] = frozendict({}),
     array_floats: bool = False,
     array_rank: int = 1,
     leaf_rank: int = 1,
@@ -5139,20 +5153,32 @@ def _evaluate_probe_fill_rungs[T](
 def _probe_annotation_sources(
     *,
     context: SolverBuildContext,
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """The functions whose signatures classify this regime's probe fills."""
     return _annotation_source_functions(
         functions=context.functions,
         transitions=context.transitions,
-        user_regimes=context.user_regimes,
+        functions_by_target=frozendict(
+            {
+                target: frozendict(
+                    {
+                        name: func
+                        for name, func in context.user_regimes[target].functions.items()
+                        if is_user_function(func)
+                    }
+                )
+                for target in context.transitions
+                if target in context.user_regimes
+            }
+        ),
         compute_regime_transition_probs=context.compute_regime_transition_probs,
     )
 
 
 def _indexed_arg_ranks(
     *,
-    functions: Mapping[str, UserFunction],
-) -> MappingProxyType[str, int]:
+    functions: frozendict[str, UserFunction],
+) -> frozendict[str, int]:
     """Axis count per leaf parameter, read off how its consumers subscript it.
 
     An array annotation states that a parameter is an array, not how many axes it
@@ -5192,7 +5218,7 @@ def _indexed_arg_ranks(
                     func_name=func_name, arg_name=param
                 ):
                     ranks[spelling] = max(ranks.get(spelling, 1), n_indices)
-    return MappingProxyType(ranks)
+    return frozendict(ranks)
 
 
 def _resolved_annotation(annotation: AnnotationForm) -> AnnotationForm | None:
@@ -5230,23 +5256,17 @@ def _probe_arg_spellings(
     return (arg_name, f"{func_name}__{arg_name}")
 
 
-@runtime_checkable
-class _DeclaresFunctions(Protocol):
-    """A regime as the probe classifiers read it: through its declared functions."""
-
-    @property
-    def functions(self) -> Mapping[FunctionName, _FunctionEntry]:
-        """The regime's functions, keyed by name."""
-        ...
-
-
 def _annotation_source_functions(
     *,
-    functions: Mapping[str, UserFunction],
-    transitions: Mapping[RegimeName, Mapping[TransitionFunctionName, UserFunction]],
-    user_regimes: Mapping[RegimeName, _DeclaresFunctions] = MappingProxyType({}),
+    functions: frozendict[str, UserFunction],
+    transitions: frozendict[
+        RegimeName, frozendict[TransitionFunctionName, UserFunction]
+    ],
+    functions_by_target: frozendict[
+        RegimeName, frozendict[FunctionName, UserFunction]
+    ] = frozendict(),
     compute_regime_transition_probs: UserFunction | None = None,
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Every function whose signature classifies a probe fill.
 
     A probe differentiates a composed DAG, and `concatenate_functions` carries
@@ -5272,18 +5292,16 @@ def _annotation_source_functions(
             func = getattr(candidate, "func", candidate)
             if callable(func):
                 sources[f"{target}__{law_name}"] = func
-        target_functions = getattr(user_regimes.get(target), "functions", {})
-        for func_name, func in target_functions.items():
-            if callable(func) and func_name not in sources:
-                sources[func_name] = func
+        for func_name, func in functions_by_target.get(target, frozendict()).items():
+            sources[f"{target}__{func_name}"] = func
     if compute_regime_transition_probs is not None:
         sources["compute_regime_transition_probs"] = compute_regime_transition_probs
-    return MappingProxyType(sources)
+    return frozendict(sources)
 
 
 def _array_float_arg_names(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
 ) -> frozenset[str]:
     """Leaf parameter names that must be filled as unit-1D arrays, from annotations.
 
@@ -5311,7 +5329,7 @@ def _array_float_arg_names(
 
 def _annotated_int_arg_names(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
 ) -> frozenset[str]:
     """Leaf parameter names that must be filled as integers, from annotations.
 
@@ -5325,7 +5343,7 @@ def _annotated_int_arg_names(
 
 def _annotated_bool_arg_names(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
 ) -> frozenset[str]:
     """Leaf parameter names that must be filled as booleans, from annotations.
 
@@ -5339,7 +5357,7 @@ def _annotated_bool_arg_names(
 
 def _annotated_mapping_leaf_arg_names(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
 ) -> frozenset[str]:
     """Leaf parameter names declared as grouped param mappings, from annotations.
 
@@ -5364,7 +5382,7 @@ def _annotated_mapping_leaf_arg_names(
 
 def _annotated_dtype_arg_names(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
     dtype_prefix: str,
 ) -> frozenset[str]:
     """Leaf parameter names every consumer annotates with the given dtype family.
@@ -5392,23 +5410,23 @@ def _annotated_dtype_arg_names(
 def _int_code_sweeps(
     *,
     arg_names: tuple[ReferenceName, ...],
-    int_arg_values: Mapping[str, tuple[int, ...]],
-) -> tuple[MappingProxyType[str, int], ...]:
+    int_arg_values: frozendict[str, tuple[int, ...]],
+) -> tuple[frozendict[str, int], ...]:
     """One-at-a-time overrides sweeping each discrete argument's actual codes.
 
     Each assignment pins one discrete argument while the others keep their fills.
     Time-reading probes repeat these assignments at every active source period;
     synthetic time fills could skip an active row or inspect an inactive one.
     """
-    assignments: list[MappingProxyType[str, int]] = [MappingProxyType({})]
+    assignments: list[frozendict[str, int]] = [frozendict({})]
     for name in arg_names:
         if name == "period":
             continue
         codes = int_arg_values.get(name, ())
-        assignments.extend(MappingProxyType({name: code}) for code in codes)
+        assignments.extend(frozendict({name: code}) for code in codes)
     if "period" in arg_names and "period" in int_arg_values:
         return tuple(
-            MappingProxyType({**assignment, "period": period})
+            frozendict({**assignment, "period": period})
             for period in int_arg_values["period"]
             for assignment in assignments
         )
@@ -5416,15 +5434,15 @@ def _int_code_sweeps(
 
 
 def _int_probe_arg_values(
-    grids: Mapping[StateOrActionName, Grid],
-) -> MappingProxyType[str, tuple[int, ...]]:
+    grids: frozendict[StateOrActionName, Grid],
+) -> frozendict[str, tuple[int, ...]]:
     """Actual grid codes of the regime's integer-coded states and actions.
 
     The probes sweep each integer-coded argument over these codes one at a time
     (holding the other fills fixed), so a dependence that is dead at the synthetic
     fill values but live at another valid code is still detected.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: tuple(int(code) for code in grid.to_jax())
             for name, grid in grids.items()
@@ -5440,7 +5458,7 @@ def _fail_if_liquid_reading_next_state_varies_within_interval(
     regime_name: RegimeName,
     probe_arguments: _ProbeArguments,
     probe_failure: Literal["reject", "assume_declared"] = "reject",
-    derivative_programs: Mapping[_ContinuationLaw, _LawProbeProgram] | None = None,
+    derivative_programs: frozendict[_ContinuationLaw, _LawProbeProgram] | None = None,
     materializer: DatedGenerationMaterializer | None = None,
 ) -> None:
     """Reject a carried-state law that varies smoothly in the liquid state.
@@ -5529,7 +5547,7 @@ def _max_abs_first_liquid_derivative(
     regime_name: RegimeName,
     probe_arguments: _ProbeArguments,
     probe_failure: Literal["reject", "assume_declared"],
-    derivative_programs: Mapping[_ContinuationLaw, _LawProbeProgram] | None = None,
+    derivative_programs: frozendict[_ContinuationLaw, _LawProbeProgram] | None = None,
     materializer: DatedGenerationMaterializer | None = None,
 ) -> float | None:
     """Largest absolute liquid derivative of `func` over the probe's fills.
@@ -5627,7 +5645,7 @@ def _worst_liquid_jacobian(
     worst = 0.0
     samples = evaluate_probe_stage(
         function=functools.partial(probe_law_samples, values=_LIQUID_PROBE_POINTS),
-        arguments={},
+        arguments=frozendict({}),
         materializer=materializer,
     )
     sweeps = tuple(
@@ -5650,7 +5668,7 @@ def _worst_liquid_jacobian(
                 if name not in overrides
                 else evaluate_probe_stage(
                     function=functools.partial(probe_int_fill, value=overrides[name]),
-                    arguments={},
+                    arguments=frozendict({}),
                     materializer=materializer,
                 )
                 for name, fill in zip(arg_names, fills, strict=True)
@@ -5662,16 +5680,18 @@ def _worst_liquid_jacobian(
                     function=functools.partial(
                         _evaluate_liquid_probe_program, program=program
                     ),
-                    arguments={
-                        "points": samples,
-                        "arguments": {
-                            name: arg
-                            for position, (name, arg) in enumerate(
-                                zip(arg_names, args, strict=True)
-                            )
-                            if position != liquid_pos
-                        },
-                    },
+                    arguments=frozendict(
+                        {
+                            "points": samples,
+                            "arguments": {
+                                name: arg
+                                for position, (name, arg) in enumerate(
+                                    zip(arg_names, args, strict=True)
+                                )
+                                if position != liquid_pos
+                            },
+                        }
+                    ),
                     materializer=materializer,
                 )
                 if program is not None
@@ -5735,15 +5755,13 @@ def _collect_nbegm_schedule_spec(
     The budget node (`budget_target`) is composed once as a function of the liquid
     state, read per interval to recover the active affine segment.
     """
-    import inspect  # noqa: PLC0415
-
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-
     user_functions = context.solve_functions
     registry = collect_nbegm_metadata(functions=user_functions)
     # Zero declared schedules produce an empty breakpoint partition: one
     # interval covering the whole liquid axis, solved as plain EGM.
-    schedules = registry.piecewise_affine_schedules
+    schedules = registry.ordered_schedules(
+        functions=context.functions, budget_target=budget_target
+    )
     state_names = context.state_action_space.state_names
     # The Euler axis is one continuous state, not the first state axis: the
     # canonical order leads with discrete states, so a ride-along co-state sorts
@@ -6262,7 +6280,9 @@ class _NBEGMContinuousCore:
         coh_of_liquid = _BoundScalarFunction(
             func=self.schedule_spec.coh_of_liquid_dag,
             argument_name=self.schedule_spec.liquid_state_name,
-            bound={name: params[name] for name in self.schedule_spec.coh_param_names},
+            bound=frozendict(
+                {name: params[name] for name in self.schedule_spec.coh_param_names}
+            ),
         )
 
         # Zero declared breakpoints ⇒ an empty partition: one interval covering
@@ -6287,7 +6307,7 @@ class _NBEGMContinuousCore:
             liquid=liquid,
             schedule_breakpoints=breakpoints,
             schedule_kinds=kinds,
-            params=params,
+            params=frozendict(params),
         )
         query_liquid, unsort = _augment_liquid_for_feasibility(
             liquid=liquid,
@@ -6407,10 +6427,6 @@ def _build_nbegm_continuous_core(
     active affine cash-on-hand segment per interval by differentiating the composed
     `coh` at each interval's representative, and runs the kind-appropriate EGM step.
     """
-    from _lcm.egm.preferences import (  # noqa: PLC0415
-        get_preferences_builder,
-    )
-
     return _NBEGMContinuousCore(
         savings_grid=savings_grid,
         build_preferences=get_preferences_builder(
@@ -6443,7 +6459,7 @@ class _BoundScalarFunction:
     argument_name: str
     """Name of the argument each call supplies."""
 
-    bound: EconFunctionKwargs
+    bound: FrozenEconFunctionKwargs
     """The other arguments, by parameter name."""
 
     def __call__(self, value: FloatND) -> FloatND:
@@ -6456,13 +6472,9 @@ def _build_nbegm_continuation_plan(
     context: SolverBuildContext,
     period: int,
     post_decision_name: FunctionName,
+    source_euler_state_name: StateName,
 ) -> ContinuationPlan:
     """Assemble the period's continuation plan for the ride-along case-piece core."""
-    from _lcm.egm.continuation import (  # noqa: PLC0415
-        build_continuation_plan,
-        get_egm_continuation_targets,
-    )
-
     # A regime running the case-piece solver is non-terminal, so it always has a
     # regime transition; narrow the optional for the continuation reader.
     compute_regime_transition_probs = context.compute_regime_transition_probs
@@ -6510,6 +6522,7 @@ def _build_nbegm_continuation_plan(
         scalar_targets=scalar_targets,
         compute_regime_transition_probs=compute_regime_transition_probs,
         post_decision_name=post_decision_name,
+        source_euler_state_name=source_euler_state_name,
         regime_to_v_interpolation_info=v_interpolation_info,
         age_values=context.ages.values,
         risk_aversion_param_name=risk_aversion_param_name,
@@ -6553,11 +6566,6 @@ def _solve_ride_along_cell_step(
     static for a single variable, a per-cell traced tuple when several variables
     reorder per cell.
     """
-    from _lcm.egm.nbegm_step import (  # noqa: PLC0415
-        nbegm_multi_interval_step_savings,
-        nbegm_unified_step_savings,
-    )
-
     if has_jump and (source_query is not None or return_owner):
         raise UnsupportedOperationError(
             "Owned NB ride point reads require the original continuous savings bank."
@@ -6632,7 +6640,7 @@ def _ride_along_jump_config(
             if materializer is None
             else materializer.evaluate_validation(
                 function=functools.partial(jnp.asarray, index, dtype=jnp.int32),
-                arguments={},
+                arguments=frozendict({}),
             )
         )
         for index, is_jump in enumerate(jump_flags)
@@ -6646,7 +6654,7 @@ def _ride_along_jump_config(
             if materializer is None
             else materializer.evaluate_validation(
                 function=functools.partial(jnp.asarray, jump_flags, dtype=bool),
-                arguments={},
+                arguments=frozendict({}),
             )
         ),
         n_jumps,
@@ -6683,7 +6691,7 @@ def _indexed_threshold_value(
     subkey: str | None,
     index_state: StateName | None,
     static_index: int | None,
-    cell: Mapping[StateName, EconFunctionArg],
+    cell: EconFunctionKwargs,
 ) -> EconFunctionArg:
     """Read a breakpoint threshold from its param for one ride-along cell.
 
@@ -6852,8 +6860,6 @@ def _nbegm_ride_along_statics(
     each component DAG's argument names (utility, cash-on-hand, discount factor) into
     the per-cell parameter and state splits the core applies.
     """
-    import inspect  # noqa: PLC0415
-
     sources = schedule_spec.sources
     kinds = tuple(source.kind for source in sources)
     if "hard_constraint" in kinds:
@@ -6955,28 +6961,36 @@ def _nbegm_ride_along_statics(
         )
     continuation_action_names = _continuation_action_names(
         regime_transition=continuation_plan.compute_regime_transition_probs,
-        target_laws={
-            target: (
-                continuation_plan.child_reads[target].next_state_func,
-                continuation_plan.child_reads[target].euler_state_func,
-            )
-            for target in continuation_plan.stateful_targets
-        },
-        target_weight_laws={
-            target: continuation_plan.child_reads[target].weights_func
-            for target in continuation_plan.stateful_targets
-        },
-        target_resources_arg_names={
-            target: frozenset(continuation_plan.child_reads[target].resources_arg_names)
-            | (
-                _required_nbegm_child_query(
-                    plan=continuation_plan, target=target
-                ).input_names
-                if continuation_plan.child_reads[target].query is not None
-                else frozenset()
-            )
-            for target in continuation_plan.stateful_targets
-        },
+        target_laws=frozendict(
+            {
+                target: (
+                    continuation_plan.child_reads[target].next_state_func,
+                    continuation_plan.child_reads[target].euler_state_func,
+                )
+                for target in continuation_plan.stateful_targets
+            }
+        ),
+        target_weight_laws=frozendict(
+            {
+                target: continuation_plan.child_reads[target].weights_func
+                for target in continuation_plan.stateful_targets
+            }
+        ),
+        target_resources_arg_names=frozendict(
+            {
+                target: frozenset(
+                    continuation_plan.child_reads[target].resources_arg_names
+                )
+                | (
+                    _required_nbegm_child_query(
+                        plan=continuation_plan, target=target
+                    ).input_names
+                    if continuation_plan.child_reads[target].query is not None
+                    else frozenset()
+                )
+                for target in continuation_plan.stateful_targets
+            }
+        ),
         discount_factor_dag=schedule_spec.discount_factor_dag,
         interval_schedule_dags=(
             tuple(source.derived_of_liquid_dag for source in sources)
@@ -7041,10 +7055,10 @@ def _nbegm_cell_breakpoints(
     *,
     statics: _NBEGMRideAlongStatics,
     kwargs: EconFunctionKwargs,
-    cell: Mapping[StateName, EconFunctionArg],
+    cell: EconFunctionKwargs,
     liquid_grid: Float1D,
     dtype: DTypeLike,
-    action_binding: Mapping[ActionName, EconFunctionArg] = MappingProxyType({}),
+    action_binding: EconFunctionKwargs = frozendict({}),
 ) -> tuple[Float1D, tuple[JumpPosition, ...]]:
     """Build one ride-along cell's sorted liquid breakpoints and jump positions.
 
@@ -7056,10 +7070,6 @@ def _nbegm_cell_breakpoints(
     just outside the grid collapses it to an empty edge interval instead of poisoning a
     live interval's affine segment.
     """
-    from _lcm.egm.nbegm_breakpoints import (  # noqa: PLC0415
-        clamp_breakpoints_to_grid,
-    )
-
     # Zero declared breakpoints ⇒ an empty partition (one interval per cell).
     preimages = (
         clamp_breakpoints_to_grid(
@@ -7095,9 +7105,9 @@ def _cell_breakpoint(
     source: _NBEGMSource,
     liquid_name: str,
     kwargs: EconFunctionKwargs,
-    cell: Mapping[StateName, EconFunctionArg],
+    cell: EconFunctionKwargs,
     dtype: DTypeLike,
-    action_binding: Mapping[ActionName, EconFunctionArg],
+    action_binding: EconFunctionKwargs,
 ) -> FloatND:
     """One source's threshold as the liquid value where the cell crosses it.
 
@@ -7105,10 +7115,6 @@ def _cell_breakpoint(
     boundary point given to the side that owns equality; a derived-variable
     schedule's threshold is mapped through the per-cell affine preimage.
     """
-    from _lcm.egm.nbegm_breakpoints import (  # noqa: PLC0415
-        linear_asset_selection_preimage,
-    )
-
     threshold_value = _indexed_threshold_value(
         table=kwargs[source.threshold_param_name],
         subkey=source.threshold_subkey,
@@ -7129,15 +7135,17 @@ def _cell_breakpoint(
         z_of_liquid=_BoundScalarFunction(
             func=dag,
             argument_name=liquid_name,
-            bound={
-                **{name: cell[name] for name in source.derived_state_names},
-                **{name: kwargs[name] for name in source.derived_param_names},
-                **{
-                    name: value
-                    for name, value in action_binding.items()
-                    if name in dag_arg_names
-                },
-            },
+            bound=frozendict(
+                {
+                    **{name: cell[name] for name in source.derived_state_names},
+                    **{name: kwargs[name] for name in source.derived_param_names},
+                    **{
+                        name: value
+                        for name, value in action_binding.items()
+                        if name in dag_arg_names
+                    },
+                }
+            ),
         ),
         threshold=threshold,
         equality_owner=source.equality_owner,
@@ -7301,13 +7309,11 @@ def _cliff_targets_for_pool(
             child's state axes followed by one jump axis.
 
     """
-    from _lcm.egm.continuation import euler_draw_nodes  # noqa: PLC0415
-    from _lcm.egm.interp import locate_on_grid  # noqa: PLC0415
-
     next_states = read.next_state_func(
         **pool, **{post_decision_name: jnp.asarray(0.0, dtype=dtype)}
     )
-    law_draws = euler_draw_nodes(read=read, combo_pool=pool)
+    draw_nodes = euler_draw_nodes(read=read, combo_pool=pool)
+    law_draws = frozendict(draw_nodes)
     # Per carry axis: a fixed row index, or the name of the node axis supplying it.
     row: list[IntND | str] = []
     node_axes: dict[str, IntND] = {}
@@ -7342,9 +7348,7 @@ def _cliff_targets_for_pool(
             row.append(f"segment_{name}")
         else:
             row.append(lower)
-    local_draws = {
-        name: values for name, values in law_draws.items() if name not in node_axes
-    }
+    extra_draws = tuple(name for name, _ in draw_nodes if name not in node_axes)
     if breakpoints.ndim != len(row) + 1:
         msg = (
             f"The child carry publishes breakpoints of shape {breakpoints.shape}, "
@@ -7352,7 +7356,7 @@ def _cliff_targets_for_pool(
         )
         raise ValueError(msg)
 
-    def targets_at(node: Mapping[str, FloatND | IntND]) -> FloatND:
+    def targets_at(node: frozendict[str, FloatND | IntND]) -> FloatND:
         draws = {
             name: law_draws[name][node[name]] if name in node_axes else node[name]
             for name in law_draws
@@ -7368,18 +7372,19 @@ def _cliff_targets_for_pool(
             dtype=dtype,
         )
 
-    axes = {**node_axes, **local_draws}
-    if not axes:
-        return targets_at({})
-    mesh = jnp.meshgrid(*axes.values(), indexing="ij")
-    flat = {name: grid.ravel() for name, grid in zip(axes, mesh, strict=True)}
+    names = (*(axis for axis in row if isinstance(axis, str)), *extra_draws)
+    if not names:
+        return targets_at(frozendict({}))
+    axes = {**law_draws, **node_axes}
+    mesh = jnp.meshgrid(*values_in_order(mapping=axes, names=names), indexing="ij")
+    flat = key_by_names(names=names, values=(grid.ravel() for grid in mesh))
     return jax.vmap(targets_at)(flat).reshape(-1)
 
 
 def _cliff_targets_at_node(
     *,
     pool: EconFunctionKwargs,
-    next_state_func: Callable[..., Mapping[TransitionFunctionName, FloatND | IntND]],
+    next_state_func: NextStateSolutionFunction,
     next_state_key: str,
     post_decision_name: str,
     jumps: Float1D,
@@ -7423,7 +7428,7 @@ def _next_euler_state(
     *,
     savings_value: FloatND,
     pool: EconFunctionKwargs,
-    next_state_func: Callable[..., Mapping[TransitionFunctionName, FloatND | IntND]],
+    next_state_func: NextStateSolutionFunction,
     next_state_key: str,
     post_decision_name: str,
     dtype: DTypeLike,
@@ -7435,9 +7440,9 @@ def _next_euler_state(
 
 def _carry_comap_in_axes(
     *,
-    carry: MappingProxyType[RegimeName, EGMCarry],
+    carry: frozendict[RegimeName, EGMCarry],
     slice_targets: frozenset[RegimeName],
-) -> MappingProxyType[RegimeName, EGMCarry]:
+) -> frozendict[RegimeName, EGMCarry]:
     """Build the `vmap` `in_axes` pytree slicing each sliced target's leading axis.
 
     A target in `slice_targets` carries the co-mapped state as its leading axis,
@@ -7452,7 +7457,7 @@ def _carry_comap_in_axes(
         result[target] = jax.tree_util.tree_map(
             functools.partial(_leading_axis_or_none, axis=axis), target_carry
         )
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 # keyword-only-exempt: library-callback=jax.tree_util.tree_map
@@ -7475,7 +7480,7 @@ def _ride_along_core_programs(
     enable_jit: bool,
     query_template: EGMCarry | None = None,
     materializer: DatedGenerationMaterializer | None = None,
-) -> MappingProxyType[str, CoreProgram]:
+) -> frozendict[str, CoreProgram]:
     """Declare the ride-along kernel's `main` and `replay` programs.
 
     Both declare the independent inner ride-cell mesh. Co-mapped state axes
@@ -7639,12 +7644,12 @@ def _ride_along_core_programs(
             checked_variant=checked,
             scope=scope,
             retained_artifact_keys=(SIMULATION_POLICY,) if publish_replay else (),
-            retained_artifact_payload_types=(
+            retained_artifact_payload_types=frozendict(
                 {SIMULATION_POLICY: NBEGMGridPolicy} if publish_replay else {}
             ),
             replaces_program="main" if publish_replay else None,
         )
-    return MappingProxyType(programs)
+    return frozendict(programs)
 
 
 def _with_ride_marginal_reads(
@@ -7708,20 +7713,22 @@ def _with_ride_marginal_reads(
     return replace(
         kernel,
         _core_programs=with_continuation_leaf_reads(
-            programs=programs,
-            reads_by_core_key={
-                name: marginal_leaf_reads(
-                    continuation_leaf_reads(
-                        template=template,
-                        artifact_key=EGM_CONTINUATION,
-                        target=kernel.regime_name,
-                        source_regime=kernel.regime_name,
-                        source_period=period,
-                        core_key=name,
+            programs=frozendict(programs),
+            reads_by_core_key=frozendict(
+                {
+                    name: marginal_leaf_reads(
+                        continuation_leaf_reads(
+                            template=template,
+                            artifact_key=EGM_CONTINUATION,
+                            target=kernel.regime_name,
+                            source_regime=kernel.regime_name,
+                            source_period=period,
+                            core_key=name,
+                        )
                     )
-                )
-                for name in kernel.core_programs()
-            },
+                    for name in kernel.core_programs()
+                }
+            ),
         ),
     )
 
@@ -7736,8 +7743,6 @@ def _ride_along_stochastic_axes(
     As in DC-EGM, absent, singleton, and cross-grid meshes have no partitionable
     coordinate argument and keep their complete continuation fold.
     """
-    from _lcm.egm.continuation import stochastic_node_axes  # noqa: PLC0415
-
     mesh = stochastic_node_axes(plan=continuation_plan)
     grids = state_action_space.states
     if math.prod(count for _, count in mesh) <= 1 or not all(
@@ -7854,7 +7859,7 @@ def _ride_along_output_roles(
 class _NBEGMIntervalContinuation:
     """Bind a discrete branch to a fixed-width continuation block reader."""
 
-    bind: Callable[..., Callable[[IntND], _NBEGMIntervalRows]]
+    bind: functools.partial[_NBEGMIntervalBlockReader]
     """Return ``read(interval_indices)`` for one cell and action binding."""
     query_targets: tuple[RegimeName, ...] = ()
     collect_continuation_read_counts: bool = field(
@@ -8011,7 +8016,7 @@ class _NBEGMTiledCore:
     def __call__(
         self,
         *,
-        next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         __lcm_cell_width__: int = 0,
         __lcm_interval_width__: int = 0,
         __lcm_branch_width__: int = 0,
@@ -8166,8 +8171,8 @@ def _nbegm_bounded_ride_outputs(
 # Import-time beartype decoration precedes the concrete cell solver definition.
 def _solve_nbegm_inner_mesh(
     *,
-    carry: MappingProxyType[RegimeName, EGMCarry],
-    comap_bindings: MappingProxyType[StateName, _RideCoordinate],
+    carry: frozendict[RegimeName, EGMCarry],
+    comap_bindings: frozendict[StateName, _RideCoordinate],
     kwargs: EconFunctionKwargs,
     solve_one_cell: "_NBEGMCellSolver",  # noqa: UP037
     savings_grid: Float1D,
@@ -8355,7 +8360,7 @@ def _nbegm_inner_ride_cells(
 def _solve_nbegm_over_co_map(
     *,
     kwargs: EconFunctionKwargs,
-    carry: MappingProxyType[RegimeName, EGMCarry],
+    carry: frozendict[RegimeName, EGMCarry],
     continuation_plan: ContinuationPlan,
     co_map_names: tuple[str, ...],
     solve_inner: Callable[..., _NBEGMCellOutput],
@@ -8371,7 +8376,7 @@ def _solve_nbegm_over_co_map(
     return _solve_with_co_map(
         carry=carry,
         remaining=co_map_names,
-        comap_bindings=MappingProxyType({}),
+        comap_bindings=frozendict({}),
         kwargs=kwargs,
         continuation_plan=continuation_plan,
         solve_inner=solve_inner,
@@ -8380,9 +8385,9 @@ def _solve_nbegm_over_co_map(
 
 def _solve_with_co_map(
     *,
-    carry: MappingProxyType[RegimeName, EGMCarry],
+    carry: frozendict[RegimeName, EGMCarry],
     remaining: tuple[str, ...],
-    comap_bindings: MappingProxyType[StateName, _RideCoordinate],
+    comap_bindings: frozendict[StateName, _RideCoordinate],
     kwargs: EconFunctionKwargs,
     continuation_plan: ContinuationPlan,
     solve_inner: Callable[..., _NBEGMCellOutput],
@@ -8438,11 +8443,11 @@ def _solve_with_co_map(
 # keyword-only-exempt: library-callback=jax.vmap
 def _slice_solve(
     head_value: _RideCoordinate,
-    sliced_carry: MappingProxyType[RegimeName, EGMCarry],
+    sliced_carry: frozendict[RegimeName, EGMCarry],
     *,
     head: str,
     tail: tuple[str, ...],
-    comap_bindings: MappingProxyType[StateName, _RideCoordinate],
+    comap_bindings: frozendict[StateName, _RideCoordinate],
     kwargs: EconFunctionKwargs,
     continuation_plan: ContinuationPlan,
     solve_inner: Callable[..., _NBEGMCellOutput],
@@ -8451,7 +8456,7 @@ def _slice_solve(
     return _solve_with_co_map(
         carry=sliced_carry,
         remaining=tail,
-        comap_bindings=MappingProxyType({**comap_bindings, head: head_value}),
+        comap_bindings=frozendict({**comap_bindings, head: head_value}),
         kwargs=kwargs,
         continuation_plan=continuation_plan,
         solve_inner=solve_inner,
@@ -8472,13 +8477,13 @@ class _NBEGMCellContinuation:
     scan requests and consumes one fixed-width row block at a time.
     """
 
-    kwargs: EconFunctionKwargs
+    kwargs: FrozenEconFunctionKwargs
     """The period's state grids and flat params."""
 
-    carry: MappingProxyType[RegimeName, EGMCarry]
+    carry: frozendict[RegimeName, EGMCarry]
     """The filtered child carries, sliced to this co-map slice."""
 
-    comap_bindings: MappingProxyType[StateName, _RideCoordinate]
+    comap_bindings: frozendict[StateName, _RideCoordinate]
     """The co-mapped ride states' coordinates of this slice."""
 
     savings_grid: Float1D
@@ -8516,7 +8521,7 @@ class _NBEGMCellContinuation:
     action_names: tuple[ActionName, ...] = field(init=False)
     """The declared discrete actions' names; derived at construction."""
 
-    param_pool: EconFunctionKwargs = field(init=False)
+    param_pool: FrozenEconFunctionKwargs = field(init=False)
     """Every non-state entry of `kwargs`; derived at construction."""
 
     def __post_init__(self) -> None:
@@ -8536,11 +8541,13 @@ class _NBEGMCellContinuation:
         object.__setattr__(
             self,
             "param_pool",
-            {
-                key: v
-                for key, v in self.kwargs.items()
-                if key not in self.statics.state_names
-            },
+            frozendict(
+                {
+                    key: v
+                    for key, v in self.kwargs.items()
+                    if key not in self.statics.state_names
+                }
+            ),
         )
 
     def __call__(self, ride_values: tuple[_RideCoordinate, ...]) -> _NBEGMPreparedRead:
@@ -8548,7 +8555,7 @@ class _NBEGMCellContinuation:
         statics = self.statics
         inner_ride_names = statics.ride_names[len(statics.co_map_state_names) :]
         cell = dict(zip(inner_ride_names, ride_values, strict=True))
-        base_pool = {**self.param_pool, **self.comap_bindings, **cell}
+        base_pool = frozendict({**self.param_pool, **self.comap_bindings, **cell})
         if self.current_floor is not None:
             _floor, nodes, status = self.current_floor.evaluate_floor(
                 pool=base_pool,
@@ -8620,28 +8627,26 @@ class _NBEGMCellContinuation:
 
     # keyword-only-exempt: library-callback=_lcm.utils.dispatchers.map_over_leading_axis
     def _rows_for_codes(
-        self, codes_row: IntND, *, base_pool: EconFunctionKwargs
+        self, codes_row: IntND, *, base_pool: FrozenEconFunctionKwargs
     ) -> _NBEGMContinuationRows:
         """Read the rows of the branch class one representative's codes name."""
         binding = {
             name: codes_row[position] for position, name in enumerate(self.action_names)
         }
-        return self._cell_rows_for_pool(combo_pool={**base_pool, **binding})
+        return self._cell_rows_for_pool(combo_pool=frozendict({**base_pool, **binding}))
 
     def _bind_interval_reader_for_branch(
-        self, *, action_binding: Mapping[str, IntND], base_pool: EconFunctionKwargs
+        self, *, action_binding: dict[str, IntND], base_pool: FrozenEconFunctionKwargs
     ) -> _NBEGMIntervalBlockReader:
         """Bind one branch's action codes into the cell's interval reader."""
         return self._bind_cell_interval_reader_for_pool(
-            combo_pool={**base_pool, **action_binding}
+            combo_pool=frozendict({**base_pool, **action_binding})
         )
 
     def _bind_cell_interval_reader_for_pool(
-        self, *, combo_pool: EconFunctionKwargs
+        self, *, combo_pool: FrozenEconFunctionKwargs
     ) -> _NBEGMIntervalBlockReader:
         """Bind one branch and return read access to the intervals a scan asks for."""
-        from _lcm.egm.nbegm_breakpoints import interval_midpoints  # noqa: PLC0415
-
         statics = self.statics
         cell = {name: combo_pool[name] for name in statics.ride_names}
         cell_action_binding = {
@@ -8668,12 +8673,9 @@ class _NBEGMCellContinuation:
         )
 
     def _cell_rows_for_pool(
-        self, *, combo_pool: EconFunctionKwargs
+        self, *, combo_pool: FrozenEconFunctionKwargs
     ) -> _NBEGMContinuationRows:
         """Read one cell's rows under one combo pool, interval by interval if needed."""
-        from _lcm.egm.continuation import bind_continuation  # noqa: PLC0415
-        from _lcm.egm.nbegm_breakpoints import interval_midpoints  # noqa: PLC0415
-
         statics = self.statics
         cell = {name: combo_pool[name] for name in statics.ride_names}
 
@@ -8784,7 +8786,7 @@ class _NBEGMCellContinuation:
     def _cliff_targets_for(
         self,
         *,
-        combo_pool: EconFunctionKwargs,
+        combo_pool: FrozenEconFunctionKwargs,
         midpoints: Float1D | None,
     ) -> FloatND:
         """The cell's save-to-cliff savings targets under one combo pool.
@@ -8806,7 +8808,7 @@ class _NBEGMCellContinuation:
         )
 
     def _interval_rows_for(
-        self, *, combo_pool: EconFunctionKwargs
+        self, *, combo_pool: FrozenEconFunctionKwargs
     ) -> Callable[[tuple[FloatND, ...]], _NBEGMReadResult]:
         """The per-interval row read with this cell's combo pool bound."""
         return functools.partial(
@@ -8826,8 +8828,8 @@ class _NBEGMCellContinuation:
 def _bind_nbegm_cell_continuation(
     *,
     kwargs: EconFunctionKwargs,
-    carry: MappingProxyType[RegimeName, EGMCarry],
-    comap_bindings: MappingProxyType[StateName, _RideCoordinate],
+    carry: frozendict[RegimeName, EGMCarry],
+    comap_bindings: frozendict[StateName, _RideCoordinate],
     savings_grid: Float1D,
     continuation_plan: ContinuationPlan,
     statics: _NBEGMRideAlongStatics,
@@ -8849,7 +8851,7 @@ def _bind_nbegm_cell_continuation(
     the interval scan requests and consumes one fixed-width row block at a time.
     """
     return _NBEGMCellContinuation(
-        kwargs=kwargs,
+        kwargs=frozendict(kwargs),
         carry=carry,
         comap_bindings=comap_bindings,
         savings_grid=savings_grid,
@@ -8867,10 +8869,10 @@ def _bind_nbegm_cell_continuation(
 def _interval_rows(
     interval_inputs: tuple[FloatND, ...],
     *,
-    combo_pool: EconFunctionKwargs,
+    combo_pool: FrozenEconFunctionKwargs,
     liquid_name: str,
     continuation_plan: ContinuationPlan,
-    carry: MappingProxyType[RegimeName, EGMCarry],
+    carry: frozendict[RegimeName, EGMCarry],
     dtype: DTypeLike,
     stochastic_node_width: int | None,
     co_map_names: tuple[str, ...],
@@ -8878,8 +8880,6 @@ def _interval_rows(
     collect_continuation_read_counts: bool = False,
 ) -> _NBEGMReadResult:
     """One interval's continuation rows with the liquid state bound to its node."""
-    from _lcm.egm.continuation import bind_continuation  # noqa: PLC0415
-
     midpoint, *interval_targets = interval_inputs
     interval_pool = {**combo_pool, liquid_name: midpoint}
     interval_continuation = (
@@ -9006,18 +9006,18 @@ class _NBEGMCellBinder:
         dtype = canonical_float_dtype()
         return _NBEGMCellSolver(
             binder=self,
-            kwargs=kwargs,
+            kwargs=frozendict(kwargs),
             dtype=dtype,
             liquid=jnp.asarray(kwargs[self.statics.liquid_name], dtype=dtype),
-            coh_params={
-                name: kwargs[name] for name in self.schedule_spec.coh_param_names
-            },
-            utility_params={
-                name: kwargs[name] for name in self.statics.utility_param_names
-            },
-            discount_params={
-                name: kwargs[name] for name in self.statics.discount_param_names
-            },
+            coh_params=frozendict(
+                {name: kwargs[name] for name in self.schedule_spec.coh_param_names}
+            ),
+            utility_params=frozendict(
+                {name: kwargs[name] for name in self.statics.utility_param_names}
+            ),
+            discount_params=frozendict(
+                {name: kwargs[name] for name in self.statics.discount_param_names}
+            ),
             # Epstein-Zin: the aggregator curvature is `rho = 1/psi` where `psi` is
             # the Koopmans aggregator's `intertemporal_elasticity_of_substitution`.
             # The step reads the continuation pair as `(nu, dnu/ds)` and inverts
@@ -9078,11 +9078,6 @@ def _build_nbegm_envelope_core(
     block's continuation read, and as the split oracle's `core`, which consumes the
     complete continuation stacks the split continuation core materializes.
     """
-    from _lcm.egm.preferences import (  # noqa: PLC0415
-        NEWTON_ACTION_FLOOR,
-        newton_action_ceiling,
-    )
-
     # This route composes period utility from the DAG, so the Euler equation has no
     # closed form to invert and its root is always bracketed numerically. The
     # clamped near-zero-marginal corner whose root exceeds the bracket lands far to
@@ -9091,7 +9086,8 @@ def _build_nbegm_envelope_core(
         newton_action_ceiling(savings_grid)
         if materializer is None
         else materializer.evaluate_validation(
-            function=newton_action_ceiling, arguments={"scale_grid": savings_grid}
+            function=newton_action_ceiling,
+            arguments=frozendict({"scale_grid": savings_grid}),
         )
     )
     action_lower = (
@@ -9101,7 +9097,7 @@ def _build_nbegm_envelope_core(
             function=functools.partial(
                 jnp.asarray, NEWTON_ACTION_FLOOR, dtype=action_upper.dtype
             ),
-            arguments={},
+            arguments=frozendict({}),
         )
     )
 
@@ -9149,8 +9145,8 @@ class _NBEGMCellGrid(NamedTuple):
 def _nbegm_cell_publication_grid(
     *,
     binder: _NBEGMCellBinder,
-    kwargs: EconFunctionKwargs,
-    cell: Mapping[StateName, EconFunctionArg],
+    kwargs: FrozenEconFunctionKwargs,
+    cell: FrozenEconFunctionKwargs,
     liquid: Float1D,
     dtype: DTypeLike,
 ) -> _NBEGMCellGrid:
@@ -9188,7 +9184,7 @@ def _nbegm_cell_publication_grid(
             liquid=liquid,
             schedule_breakpoints=cell_breakpoints,
             schedule_kinds=binder.schedule_kinds,
-            params=cast("Mapping[str, FloatND | IntND | BoolND]", kwargs),
+            params=cast("frozendict[str, ValueND]", kwargs),
         )
         query_grid, unsort = _augment_liquid_for_feasibility(
             liquid=liquid,
@@ -9226,7 +9222,7 @@ class _NBEGMCellSolver:
     binder: _NBEGMCellBinder
     """The period-invariant half of the solve."""
 
-    kwargs: EconFunctionKwargs
+    kwargs: FrozenEconFunctionKwargs
     """The period's state grids and flat params."""
 
     dtype: DTypeLike
@@ -9235,13 +9231,13 @@ class _NBEGMCellSolver:
     liquid: Float1D
     """The liquid grid in the canonical dtype."""
 
-    coh_params: EconFunctionKwargs
+    coh_params: FrozenEconFunctionKwargs
     """The composed budget's params, read off `kwargs`."""
 
-    utility_params: EconFunctionKwargs
+    utility_params: FrozenEconFunctionKwargs
     """The utility DAG's params, read off `kwargs`."""
 
-    discount_params: EconFunctionKwargs
+    discount_params: FrozenEconFunctionKwargs
     """The per-cell discount factor's params, read off `kwargs`."""
 
     inverse_eis: FloatND | None
@@ -9276,7 +9272,7 @@ class _NBEGMCellSolver:
                 "Owned NB ride points require continuous literal-floor "
                 "ordinary-child cells without extra feasibility boundaries."
             )
-        cell = MappingProxyType(dict(zip(statics.ride_names, ride_values, strict=True)))
+        cell = frozendict(zip(statics.ride_names, ride_values, strict=True))
         branch_solver = _NBEGMBranchSolver(
             cell_solver=self,
             cell=cell,
@@ -9379,7 +9375,7 @@ class _NBEGMCellSolver:
             savings_grid=binder.savings_grid,
             cliff_savings=cliff_savings,
         )
-        cell = MappingProxyType(dict(zip(statics.ride_names, ride_values, strict=True)))
+        cell = frozendict(zip(statics.ride_names, ride_values, strict=True))
 
         # With published jump breakpoints, the cell publishes each jump's preimage
         # and its exact one-sided value limits: the liquid query grid is augmented
@@ -9612,7 +9608,7 @@ class _NBEGMBranchSolver:
     cell_solver: _NBEGMCellSolver
     """The cell's period-bound solve."""
 
-    cell: MappingProxyType[StateName, _RideCoordinate]
+    cell: frozendict[StateName, _RideCoordinate]
     """Every ride state's coordinate of this cell."""
 
     query_grid: Float1D
@@ -9659,7 +9655,7 @@ class _NBEGMBranchSolver:
     def solve(
         self,
         *,
-        action_binding: Mapping[str, IntND],
+        action_binding: dict[str, IntND],
         branch_cont_value: FloatND | None,
         branch_cont_marginal: FloatND | None,
         branch_extra_cont_value: FloatND | None,
@@ -9672,7 +9668,7 @@ class _NBEGMBranchSolver:
     def solve(
         self,
         *,
-        action_binding: Mapping[str, IntND],
+        action_binding: dict[str, IntND],
         branch_cont_value: FloatND | None,
         branch_cont_marginal: FloatND | None,
         branch_extra_cont_value: FloatND | None,
@@ -9684,7 +9680,7 @@ class _NBEGMBranchSolver:
     def solve(
         self,
         *,
-        action_binding: Mapping[str, IntND],
+        action_binding: dict[str, IntND],
         branch_cont_value: FloatND | None,
         branch_cont_marginal: FloatND | None,
         branch_extra_cont_value: FloatND | None,
@@ -9701,15 +9697,6 @@ class _NBEGMBranchSolver:
         its own next-state continuation when the action feeds a co-state's law of
         motion, and identical rows when it feeds only the budget.
         """
-        from _lcm.egm.nbegm_breakpoints import (  # noqa: PLC0415
-            interval_midpoints,
-            interval_segment_coefficients,
-        )
-        from _lcm.egm.nbegm_step import (  # noqa: PLC0415
-            nbegm_per_interval_continuation_step_savings,
-        )
-        from _lcm.egm.preferences import preferences_from_utility  # noqa: PLC0415
-
         cell_solver = self.cell_solver
         binder = cell_solver.binder
         if return_owner and (
@@ -9749,15 +9736,17 @@ class _NBEGMBranchSolver:
         coh_of_liquid = _BoundScalarFunction(
             func=schedule_spec.coh_of_liquid_dag,
             argument_name=statics.liquid_name,
-            bound={
-                **{name: cell[name] for name in statics.coh_state_names},
-                **cell_solver.coh_params,
-                **{
-                    name: value
-                    for name, value in action_binding.items()
-                    if name in coh_arg_names
-                },
-            },
+            bound=frozendict(
+                {
+                    **{name: cell[name] for name in statics.coh_state_names},
+                    **cell_solver.coh_params,
+                    **{
+                        name: value
+                        for name, value in action_binding.items()
+                        if name in coh_arg_names
+                    },
+                }
+            ),
         )
         utility_action_binding = {
             name: value
@@ -9767,11 +9756,13 @@ class _NBEGMBranchSolver:
         utility_of_consumption = _BoundScalarFunction(
             func=schedule_spec.utility_dag,
             argument_name=statics.consumption_action_name,
-            bound={
-                **{name: cell[name] for name in statics.utility_state_names},
-                **cell_solver.utility_params,
-                **utility_action_binding,
-            },
+            bound=frozendict(
+                {
+                    **{name: cell[name] for name in statics.utility_state_names},
+                    **cell_solver.utility_params,
+                    **utility_action_binding,
+                }
+            ),
         )
         preferences = preferences_from_utility(
             utility_of_action=utility_of_consumption,
@@ -9875,7 +9866,7 @@ class _NBEGMBranchSolver:
 
 # keyword-only-exempt: library-callback=_lcm.utils.dispatchers.map_over_leading_axis
 def _solve_one_owned_branch(
-    inputs: Mapping[str, FloatND | IntND],
+    inputs: frozendict[str, FloatND | IntND],
     *,
     branch_solver: _NBEGMBranchSolver,
     branch_action_names: tuple[ActionName, ...],
@@ -9908,7 +9899,7 @@ def _solve_one_owned_branch(
 
 # keyword-only-exempt: library-callback=_lcm.utils.dispatchers.map_over_leading_axis
 def _solve_one_branch(
-    inputs: Mapping[str, FloatND | IntND],
+    inputs: frozendict[str, FloatND | IntND],
     *,
     branch_solver: _NBEGMBranchSolver,
     branch_action_names: tuple[ActionName, ...],
@@ -9996,7 +9987,7 @@ class _NBEGMDiscreteSpec:
     """Parameter-dependent preconditions for every discrete budget branch."""
 
     @property
-    def branch_bindings(self) -> tuple[MappingProxyType[ActionName, int], ...]:
+    def branch_bindings(self) -> tuple[frozendict[ActionName, int], ...]:
         """One binding of every declared discrete action, per envelope branch."""
         return _branch_bindings(self.discrete_actions)
 
@@ -10017,8 +10008,6 @@ def _collect_nbegm_discrete_spec(
     with ride-along states (discrete states order first), so a multi-state
     config must pass its declared axis.
     """
-    import inspect  # noqa: PLC0415
-
     space = context.state_action_space
     discrete_actions = _discrete_actions_of(space=space)
     action_names = frozenset(name for name, _ in discrete_actions)
@@ -10068,10 +10057,6 @@ def _collect_nbegm_schedule_discrete_spec(
     probe_schedule: Literal["first_solve", "every_solve", "never"] = "never",
 ) -> _NBEGMScheduleDiscreteSpec:
     """Collect the discrete actions layered over a single-liquid cliff schedule."""
-    import inspect  # noqa: PLC0415
-
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-
     space = context.state_action_space
     discrete_actions = _discrete_actions_of(space=space)
     action_names = frozenset(name for name, _ in discrete_actions)
@@ -10091,8 +10076,10 @@ def _collect_nbegm_schedule_discrete_spec(
     user_functions = {
         name: func for name, func in context.functions.items() if callable(func)
     }
-    registry = collect_nbegm_metadata(functions=user_functions)
-    schedules = registry.piecewise_affine_schedules
+    registry = collect_nbegm_metadata(functions=frozendict(user_functions))
+    schedules = registry.ordered_schedules(
+        functions=context.functions, budget_target=budget_target
+    )
     if any(schedule.variable != liquid_state_name for schedule in schedules):
         msg = (
             "NBEGM schedule+discrete path handles schedules on the liquid state "
@@ -10204,10 +10191,6 @@ def _build_nbegm_schedule_discrete_core(
     envelope over the branch values — the hard maximum, or the EV1 logsum under a
     taste-shock scale.
     """
-    from _lcm.egm.preferences import (  # noqa: PLC0415
-        get_preferences_builder,
-    )
-
     return _NBEGMScheduleDiscreteCore(
         savings_grid=savings_grid,
         build_preferences=get_preferences_builder(
@@ -10273,11 +10256,6 @@ class _NBEGMScheduleDiscreteCore:
         **params: ValueND,
     ) -> _RawNBEGMOutput:
         """Solve one period of the regime, branch by branch, on the liquid grid."""
-        from _lcm.egm.nbegm_breakpoints import (  # noqa: PLC0415
-            interval_midpoints,
-            interval_segment_coefficients,
-        )
-
         spec = self.spec
         is_single_jump, is_multi_jump, is_mixed, jump_mask, flat_mask = (
             _schedule_kind_flags(spec.breakpoint_kinds)
@@ -10301,13 +10279,15 @@ class _NBEGMScheduleDiscreteCore:
             coh_of_liquid = _BoundScalarFunction(
                 func=spec.coh_of_liquid_action_dag,
                 argument_name=spec.liquid_state_name,
-                bound={
-                    **{
-                        name: jnp.asarray(binding[name])
-                        for name in spec.coh_action_names
-                    },
-                    **coh_params,
-                },
+                bound=frozendict(
+                    {
+                        **{
+                            name: jnp.asarray(binding[name])
+                            for name in spec.coh_action_names
+                        },
+                        **coh_params,
+                    }
+                ),
             )
             coh_slopes, coh_intercepts = interval_segment_coefficients(
                 schedule=coh_of_liquid,
@@ -10390,10 +10370,6 @@ def _build_nbegm_discrete_core(
     hand and solves the continuous subproblem with the multi-interval step, then
     takes the discrete choice by the upper envelope (`nbegm_discrete_envelope_step`).
     """
-    from _lcm.egm.preferences import (  # noqa: PLC0415
-        get_preferences_builder,
-    )
-
     return _NBEGMDiscreteCore(
         savings_grid=savings_grid,
         build_preferences=get_preferences_builder(
@@ -10453,11 +10429,6 @@ class _NBEGMDiscreteCore:
         **params: ValueND,
     ) -> _RawNBEGMOutput:
         """Solve one period of the regime, branch by branch, on the liquid grid."""
-        from _lcm.egm.nbegm_breakpoints import affine_coefficients  # noqa: PLC0415
-        from _lcm.egm.nbegm_step import (  # noqa: PLC0415
-            nbegm_discrete_envelope_step,
-        )
-
         discrete_spec = self.discrete_spec
         coh_params = {name: params[name] for name in discrete_spec.coh_param_names}
         branch_preferences = tuple(
@@ -10465,26 +10436,30 @@ class _NBEGMDiscreteCore:
             for binding in discrete_spec.branch_bindings
         )
         empty_breakpoints = jnp.zeros((0,), dtype=liquid.dtype)
-        choices: list[dict[str, Float1D]] = []
+        choices: list[frozendict[str, Float1D]] = []
         for binding in discrete_spec.branch_bindings:
             coh_of_liquid = _BoundScalarFunction(
                 func=discrete_spec.coh_of_liquid_dag,
                 argument_name=discrete_spec.liquid_state_name,
-                bound={
-                    **{
-                        name: jnp.asarray(binding[name])
-                        for name in discrete_spec.coh_action_names
-                    },
-                    **coh_params,
-                },
+                bound=frozendict(
+                    {
+                        **{
+                            name: jnp.asarray(binding[name])
+                            for name in discrete_spec.coh_action_names
+                        },
+                        **coh_params,
+                    }
+                ),
             )
             slope, intercept = affine_coefficients(coh_of_liquid)
             choices.append(
-                {
-                    "coh_slopes": jnp.reshape(slope, (1,)),
-                    "coh_intercepts": jnp.reshape(intercept, (1,)),
-                    "breakpoints": empty_breakpoints,
-                }
+                frozendict(
+                    {
+                        "coh_slopes": jnp.reshape(slope, (1,)),
+                        "coh_intercepts": jnp.reshape(intercept, (1,)),
+                        "breakpoints": empty_breakpoints,
+                    }
+                )
             )
         step = nbegm_discrete_envelope_step(
             next_value=next_value,
@@ -10866,13 +10841,15 @@ def _augment_liquid_with_jump_sides(
 def _shard_ride_carry_template(
     *,
     template: EGMCarry,
-    grids: Mapping[StateOrActionName, Grid],
+    state_order: tuple[StateName, ...],
+    grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
     ride_along_state_names: tuple[StateName, ...],
     submesh_device_ids: tuple[int, ...],
 ) -> EGMCarry:
     """Shard the ride-along carry template over its distributed ride axes."""
     return shard_carry_template(
+        state_order=state_order,
         template=template,
         grids=grids,
         sharded_state_names=sharded_state_names,
@@ -10915,7 +10892,7 @@ def _build_ride_along_carry_template(
                 n_breakpoints=n_breakpoints,
                 carry_policy=carry_policy,
             ),
-            arguments={"liquid_grid": liquid_grid},
+            arguments=frozendict({"liquid_grid": liquid_grid}),
         )
     row = jnp.concatenate(
         [liquid_grid, jnp.repeat(liquid_grid[-1:], 2 * n_breakpoints)]
@@ -10966,13 +10943,15 @@ class _NBEGMQueryIntervalEvaluators:
                 function = _BoundScalarFunction(
                     func=source.derived_of_liquid_dag,
                     argument_name=self.liquid_name,
-                    bound={
-                        name: pool[name]
-                        for name in inspect.signature(
-                            source.derived_of_liquid_dag
-                        ).parameters
-                        if name != self.liquid_name
-                    },
+                    bound=frozendict(
+                        {
+                            name: pool[name]
+                            for name in inspect.signature(
+                                source.derived_of_liquid_dag
+                            ).parameters
+                            if name != self.liquid_name
+                        }
+                    ),
                 )
                 increasing.append(
                     jax.grad(function)(jnp.asarray(0.0, dtype=dtype)) > 0.0
@@ -11017,20 +10996,21 @@ class _NBEGMQueryIntervalEvaluators:
 
 def build_nbegm_interval_recipe(
     *,
-    declarations: Mapping[FunctionName, UserFunction],
+    budget_target: FunctionName,
+    declarations: frozendict[FunctionName, UserFunction],
     functions: EconFunctionsMapping,
     liquid_name: StateName,
     state_names: tuple[StateName, ...],
     action_names: tuple[ActionName, ...],
 ) -> NBEGMIntervalRecipe:
     """Resolve canonical schedule declarations without inspecting a numeric bank."""
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-
     registry = collect_nbegm_metadata(functions=declarations)
     sources = []
     identities = []
     inputs = set()
-    for schedule in registry.piecewise_affine_schedules:
+    for schedule in registry.ordered_schedules(
+        functions=functions, budget_target=budget_target
+    ):
         derived = (
             None
             if schedule.variable == liquid_name
@@ -11080,7 +11060,11 @@ def build_nbegm_interval_recipe(
     )
     if registry.piece_sets:
         # The admitted case route has one state-independent liquid comparison.
-        piece = registry.piece_sets[0]
+        if sources or len(registry.piece_sets) != 1:
+            raise RegimeInitializationError(
+                "The admitted NB case route requires its single canonical boundary."
+            )
+        (piece,) = registry.piece_sets
         threshold, _when_below, owner = _normalize_case_boundary(
             boundary=registry.boundaries[piece.predicate_name],
             predicate_name=piece.predicate_name,
@@ -11110,10 +11094,6 @@ def build_nbegm_interval_recipe(
             liquid_name=liquid_name,
             equal_above=owner == "otherwise",
         )
-        if sources or len(registry.piece_sets) != 1:
-            raise RegimeInitializationError(
-                "The admitted NB case route requires its single canonical boundary."
-            )
         return NBEGMIntervalRecipe(
             source_identity=(
                 ("case", piece.predicate_name, threshold_identity, owner),
@@ -11318,6 +11298,7 @@ def _build_nbegm_query_carry_template(
         else None,
     )
     return shard_carry_template(
+        state_order=context.state_action_space.state_names,
         template=template,
         grids=context.grids,
         leading_axis_names=spec.state_names,
@@ -11423,7 +11404,7 @@ def _with_nbegm_source_arguments(
                 owned_child_reads=owned_child_reads,
             ),
         )
-    return replace(kernel, _core_programs=MappingProxyType(programs))
+    return replace(kernel, _core_programs=frozendict(programs))
 
 
 def _nbegm_own_bound_specs(
@@ -11443,14 +11424,20 @@ def _nbegm_current_predicates(
     bound: PostDecisionBoundSpec | None,
 ) -> tuple[Callable[..., BoolND], ...]:
     """Retain existing route predicates independently of their budget proof."""
-    from _lcm.egm.budget import DCEGM_BUDGET_CONSTRAINT_NAME  # noqa: PLC0415
-
     proved = () if bound is None else bound.declaration_names
-    evaluated = tuple(
-        predicate
-        for name, predicate in context.constraints.items()
-        if name not in proved and name != DCEGM_BUDGET_CONSTRAINT_NAME
+    remaining = set(context.constraints).difference(
+        proved, {DCEGM_BUDGET_CONSTRAINT_NAME}
     )
+    predicates = []
+    if context.constraint_plan is not None:
+        for entry in context.constraint_plan.entries:
+            if entry.constraint_name in remaining:
+                predicates.append(context.constraints[entry.constraint_name])
+                remaining.remove(entry.constraint_name)
+    if remaining:
+        msg = f"NBEGM predicates missing from the constraint plan: {remaining!r}."
+        raise RegimeInitializationError(msg)
+    evaluated = tuple(predicates)
     model = context.nbegm_source_query_model or (context.nbegm_query_models or {}).get(
         context.regime_name
     )
@@ -11582,7 +11569,7 @@ def _prepare_nbegm_scalar_child_reads(
     *,
     plan: ContinuationPlan,
     params: EconFunctionKwargs,
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: DTypeLike,
     effective_savings_grid: Float1D,
     next_liquid: Float1D,
@@ -11590,12 +11577,6 @@ def _prepare_nbegm_scalar_child_reads(
     collect_continuation_read_counts: bool = False,
 ) -> _NBEGMScalarChildReads:
     """Bind original node and off-node laws to one prepared child geometry."""
-    from _lcm.egm.continuation import (  # noqa: PLC0415
-        _BoundContinuation,
-        _ChildCarryReader,
-        bind_continuation,
-    )
-
     continuation = (
         functools.partial(bind_continuation, collect_continuation_read_counts=True)
         if collect_continuation_read_counts
@@ -11608,7 +11589,7 @@ def _prepare_nbegm_scalar_child_reads(
     )
     offnode_plan = replace(
         plan,
-        child_reads=MappingProxyType(
+        child_reads=frozendict(
             {
                 target: replace(
                     child,
@@ -11639,7 +11620,7 @@ def _prepare_nbegm_scalar_child_reads(
     offnode_continuation = replace(
         continuation,
         plan=offnode_plan,
-        child_readers=MappingProxyType(offnode_readers),
+        child_readers=frozendict(offnode_readers),
     )
     return _NBEGMScalarChildReads(
         continuation=continuation,
@@ -11654,9 +11635,9 @@ def _prepare_nbegm_scalar_child_reads(
 class _NBEGMActionEligibility:
     """Bind one actual action beside source resources and current predicates."""
 
-    params: EconFunctionKwargs
+    params: FrozenEconFunctionKwargs
     """The current source's already qualified fixed inputs."""
-    binding: Mapping[ActionName, int]
+    binding: frozendict[ActionName, int]
     """One immutable product of the actual discrete action codes."""
     liquid_name: StateName
     """The source's declared physical liquid role."""
@@ -11698,7 +11679,7 @@ class _NBEGMOwnedSingleAxisCore:
     """Current fixed-state/action predicates admitted by this solver route."""
     action_names: tuple[ActionName, ...]
     """Canonical conditional action axes."""
-    action_bindings: tuple[Mapping[ActionName, int], ...]
+    action_bindings: tuple[frozendict[ActionName, int], ...]
     """The exact product of existing discrete action codes, or one empty binding."""
     owns_query_rows: bool
     """Whether the current regime independently declares conditional query rows."""
@@ -11719,9 +11700,7 @@ class _NBEGMOwnedSingleAxisCore:
         effective_savings_grid: Float1D,
         boundary_savings_targets: Float1D,
         boundary_next_liquid: Float1D,
-        next_regime_to_continuation: MappingProxyType[
-            RegimeName, EGMCarry
-        ] = MappingProxyType({}),
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry] = frozendict({}),
         source_bound_status: BoundInputStatus | None = None,
         next_query_data: EGMQueryData | None = None,
         next_query_pool: EconFunctionKwargs | None = None,
@@ -11782,7 +11761,7 @@ class _NBEGMOwnedSingleAxisCore:
         )
         for binding in self.action_bindings:
             eligible = _NBEGMActionEligibility(
-                params=params,
+                params=frozendict(params),
                 binding=binding,
                 liquid_name=self.liquid_name,
                 resources=self.resources,
@@ -11837,7 +11816,7 @@ def _record_nbegm_scalar_child_slots(
     query_slots_by_period: dict[
         int, tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...]
     ],
-    reader_capabilities: dict[int, Mapping[RegimeName, ContinuationCapabilities]],
+    reader_capabilities: dict[int, frozendict[RegimeName, ContinuationCapabilities]],
 ) -> tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...]:
     """Keep canonical child slots and installed read capabilities in plan order."""
     child_slots = (
@@ -11856,7 +11835,7 @@ def _record_nbegm_scalar_child_slots(
     )
     if child_slots:
         query_slots_by_period[period] = child_slots
-        reader_capabilities[period] = MappingProxyType(
+        reader_capabilities[period] = frozendict(
             {
                 child: _required_nbegm_child_query(
                     plan=_required_nbegm_plan(plan=plan), target=child
@@ -11937,7 +11916,7 @@ def _bounded_nbegm_kernel_output(
     summary: BoundedResult[PytreeValue],
     current_feasibility: BoolND | None,
     prepared_source_floor: PreparedNestedFloor | None,
-    replay: Mapping[ArtifactKey, NBEGMGridPolicy] | None = None,
+    replay: frozendict[ArtifactKey, NBEGMGridPolicy] | None = None,
 ) -> FeasibilityKernelOutput:
     """Publish accepted values and carry beside the unchanged mandatory summaries."""
     if current_feasibility is not None:
@@ -12047,7 +12026,7 @@ def _with_nbegm_scalar_output_roles(
     roles = jax.tree.map_with_path(_scalar_egm_output_role, numeric)
     return replace(
         kernel,
-        _core_programs=MappingProxyType(
+        _core_programs=frozendict(
             {
                 name: replace(
                     program,
@@ -12098,16 +12077,18 @@ def _with_nbegm_scalar_carry_reads(
         kernel,
         _core_programs=with_continuation_leaf_reads(
             programs=kernel.core_programs(),
-            reads_by_core_key={
-                "main": continuation_leaf_reads(
-                    template=template,
-                    artifact_key=EGM_CONTINUATION,
-                    target=kernel.continuation_target,
-                    source_regime=kernel.regime_name,
-                    source_period=period,
-                    core_key="main",
-                )
-            },
+            reads_by_core_key=frozendict(
+                {
+                    "main": continuation_leaf_reads(
+                        template=template,
+                        artifact_key=EGM_CONTINUATION,
+                        target=kernel.continuation_target,
+                        source_regime=kernel.regime_name,
+                        source_period=period,
+                        core_key="main",
+                    )
+                }
+            ),
         ),
     )
 
@@ -12127,8 +12108,6 @@ class _NBEGMTabulatedEulerLaw:
 
     def __call__(self, **pool: ValueND) -> dict[str, FloatND]:
         """Preserve interpolation and endpoint clipping before the target query."""
-        from _lcm.egm.nbegm_step import _law_at_savings  # noqa: PLC0415
-
         return {
             self.next_state_key: _law_at_savings(
                 savings=pool[self.post_decision_name],

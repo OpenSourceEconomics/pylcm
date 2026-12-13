@@ -7,9 +7,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import NoReturn
 
 import jax
@@ -32,6 +30,7 @@ from _lcm.solution.period_capture import (
 )
 from _lcm.time import age_at
 from _lcm.typing import DataclassInstance, JSONValue, RegimeName, ValueTemplate
+from _lcm.utils.containers import freeze_json
 from _lcm.utils.logging import get_run_policy
 from lcm.period_capture import PeriodCapture, PeriodCaptureRecord
 
@@ -39,11 +38,16 @@ _GRID_SEARCH_ROUTE = "_lcm.solution.grid_search._GridSearchPeriodKernel"
 
 # What `plain_metadata` converts: an enum, a dataclass instance, a mapping keyed
 # by name or number, a sequence, a set of names or numbers, or a JSON scalar.
+# The source identity of a public `PeriodCapture`, which freezes the
+# `Mapping` it is given to a `frozendict`.
+type SourceIdentity = frozendict[str, str]
+
 type _Metadata = (
     enum.Enum
     | DataclassInstance
-    | Mapping[str, _Metadata]
-    | Mapping[int, _Metadata]
+    | frozendict[str, _Metadata]
+    | dict[str, _Metadata]
+    | frozendict[int, _Metadata]
     | tuple[_Metadata, ...]
     | list[_Metadata]
     | set[str | int]
@@ -69,7 +73,7 @@ class CaptureContext:
     """Carry validated selection and identities through the ordinary solve chain."""
 
     request: PeriodCapture
-    identity: Mapping[str, JSONValue]
+    identity: dict[str, JSONValue]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -83,7 +87,7 @@ class CapturedEntry:
 def prepare_period_capture(
     *,
     request: PeriodCapture,
-    regimes: Mapping[str, Regime],
+    regimes: frozendict[RegimeName, Regime],
     execution: ResolvedExecution,
     enable_jit: bool,
     model_fingerprint: str,
@@ -105,7 +109,7 @@ def prepare_period_capture(
         identity=period_identity(
             model_fingerprint=model_fingerprint,
             params_fingerprint=params_fingerprint,
-            source_identity=request.source_identity,
+            source_identity=frozendict(request.source_identity),
             execution=execution,
         ),
     )
@@ -114,7 +118,7 @@ def prepare_period_capture(
 def validate_capture_route(
     *,
     periods: tuple[tuple[str, int], ...],
-    regimes: Mapping[str, Regime],
+    regimes: frozendict[RegimeName, Regime],
     execution: ResolvedExecution,
     enable_jit: bool,
 ) -> None:
@@ -141,7 +145,7 @@ def period_identity(
     *,
     model_fingerprint: str,
     params_fingerprint: str,
-    source_identity: Mapping[str, str],
+    source_identity: SourceIdentity,
     execution: ResolvedExecution,
 ) -> dict[str, JSONValue]:
     """Bind mathematical identity separately from strict execution provenance."""
@@ -193,9 +197,9 @@ def capture_public_entry(
     regime: Regime,
     period: int,
     kernel_kwargs: PeriodKernelKwargs,
-    compiled_cores: Mapping[str, PlannedCore],
-    admission: Mapping[str, Mapping[str, int | None]],
-    next_value_templates: Mapping[RegimeName, ValueTemplate],
+    compiled_cores: frozendict[str, PlannedCore],
+    admission: frozendict[str, frozendict[str, int | None]],
+    next_value_templates: frozendict[RegimeName, ValueTemplate],
 ) -> CapturedEntry | None:
     """Commit numerical entry inputs before the selected adapter is dispatched.
 
@@ -214,7 +218,7 @@ def capture_public_entry(
         regime.gated_edges and kernel_kwargs["next_edge_to_V_arr"]
     ):
         raise ValueError("Unsupported continuation or edge inputs in period capture.")
-    kernel_kwargs = {**kernel_kwargs, "next_edge_to_V_arr": MappingProxyType({})}
+    kernel_kwargs = {**kernel_kwargs, "next_edge_to_V_arr": frozendict({})}
     if kernel_kwargs["selected_artifact_keys"] or any(
         core.donated_arguments for core in compiled_cores.values()
     ):
@@ -315,14 +319,14 @@ def load_period_capture(*, directory: Path) -> PeriodCaptureRecord:
             raise ValueError("Invalid completed reference timing.")
         reference.flags.writeable = False
     return PeriodCaptureRecord(
-        metadata=MappingProxyType(metadata),
+        metadata=freeze_json(metadata),
         reference=reference,
         in_context_seconds=seconds,
     )
 
 
 def optimized_hlo_records(
-    *, compiled_cores: Mapping[str, PlannedCore]
+    *, compiled_cores: frozendict[str, PlannedCore]
 ) -> dict[str, dict[str, str]]:
     """Require compiler evidence and identify complete optimized HLO modules."""
     options = _hlo.HloPrintOptions.canonical()
@@ -477,7 +481,7 @@ def plain_metadata(value: _Metadata) -> JSONValue:
             field.name: plain_metadata(getattr(value, field.name))
             for field in dataclasses.fields(value)
         }
-    if isinstance(value, Mapping):
+    if isinstance(value, dict | frozendict):
         return {str(key): plain_metadata(item) for key, item in value.items()}
     if isinstance(value, (tuple, list, set, frozenset)):
         items = sorted(value) if isinstance(value, (set, frozenset)) else value

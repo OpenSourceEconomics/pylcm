@@ -5,9 +5,7 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import h5py
 import numpy as np
@@ -27,8 +25,8 @@ from _lcm.typing import JSONValue
 PERIOD_ARCHIVE_SCHEMA = 2
 
 
-def write_period_archive(
-    *, path: Path, metadata: Mapping[str, JSONValue], arrays: Mapping[str, np.ndarray]
+def write_period_archive[Meta: JSONValue, Payload: np.ndarray](
+    *, path: Path, metadata: dict[str, Meta], arrays: dict[str, Payload]
 ) -> str:
     """Publish one complete archive atomically and return its manifest identity."""
     descriptor, filename = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
@@ -38,12 +36,15 @@ def write_period_archive(
         with h5py.File(temporary, "w") as archive:
             payloads = archive.create_group("payloads")
             entries = {}
-            for index, (name, array) in enumerate(arrays.items()):
+            # The manifest is serialised, so payload addresses follow the names in
+            # a canonical order rather than the order the arrays were written in.
+            for index, name in enumerate(sorted(arrays)):
+                array = arrays[name]
                 entries[name] = _write_payload_entry(
                     payloads=payloads,
                     address=f"{index:08d}",
                     prepared=_PreparedPayload(
-                        identity=MappingProxyType({"name": name}),
+                        identity=frozendict({"name": name}),
                         payload_kind="array",
                         leaf_paths=((),),
                         leaves=(np.asarray(array),),
@@ -113,7 +114,7 @@ def read_period_archive(
         name: _lazy_entry(path=path, entry=entry, label=name, identity={"name": name})
         for name, entry in manifest["arrays"].items()
     }
-    _validate_archive_structure(path=path, entries=tuple(entries.values()))
+    _validate_archive_structure(path=path, entries=tuple(entries.values()))  # noqa: MOR002 - validated as a set of addresses
     arrays = {
         name: _read_and_verify_leaves(
             path=path,

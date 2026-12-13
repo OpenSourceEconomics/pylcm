@@ -118,14 +118,14 @@ def test_explicit_entry_feeds_another_explicit_entry(
     )
     model = Model(
         regimes={
+            "target": Regime(
+                states=target_states,
+                functions={"utility": _two_process_utility},
+            ),
             "source": Regime(
                 state_transitions=state_transitions,
                 functions={"utility": _zero_utility},
                 certainty_equivalent=PowerMean(),
-            ),
-            "target": Regime(
-                states=target_states,
-                functions={"utility": _two_process_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -172,13 +172,13 @@ def test_explicit_entry_feeds_stochastic_weight_law(
     )
     model = Model(
         regimes={
-            "source": Regime(
-                state_transitions=state_transitions,
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states=target_states,
                 functions={"utility": _good_utility},
+            ),
+            "source": Regime(
+                state_transitions=state_transitions,
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -232,13 +232,13 @@ def test_explicit_entry_feeds_an_ordinary_deterministic_law(
     )
     model = Model(
         regimes={
-            "source": Regime(
-                state_transitions=state_transitions,
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states=target_states,
                 functions={"utility": _wealth_utility},
+            ),
+            "source": Regime(
+                state_transitions=state_transitions,
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

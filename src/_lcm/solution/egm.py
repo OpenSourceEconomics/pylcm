@@ -10,14 +10,14 @@ numerical engine modules.
 import functools
 import inspect
 import logging
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import Literal, NamedTuple, cast, overload
 
 import jax
 import jax.numpy as jnp
 from beartype import beartype
+lazy from dags import concatenate_functions
 
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.constraints.bounds import proves_the_savings_grids_lower_bound
@@ -147,6 +147,37 @@ from lcm.typing import (
     StateName,
     ValueND,
 )
+lazy from _lcm.egm.declared_law import (
+    build_declared_liquid_law,
+    fail_if_declared_law_is_not_increasing,
+)
+lazy from _lcm.egm.interp import interp_on_prepared_grid, prepare_padded_grid
+lazy from _lcm.egm.one_asset_egm_step import egm_one_asset_step
+lazy from _lcm.egm.preferences import (
+    get_discount_factor_reader,
+    get_preferences_builder,
+)
+lazy from _lcm.egm.regime_introspection import (
+    _as_dcegm,
+    _get_child_discrete_actions,
+    _get_child_resources,
+)
+lazy from _lcm.egm.validation import (
+    _call_with_varied,
+    _continuous_non_process_names,
+    _dag_ancestors,
+    _grid_sample,
+    _isclose,
+    _solve_grids,
+    fail_if_custom_koopmans_aggregator,
+    fail_if_declared_lower_bound_disagrees_with_the_grid,
+)
+lazy from _lcm.regime_building.age_normalization import (
+    periodized_tree_signature,
+    resolve_periodized_node,
+    resolve_periodized_nodes,
+)
+lazy from lcm.solvers import DCEGM
 
 # A jit-able one-row core: the value array and the marginal-value carry on the
 # liquid grid.
@@ -260,19 +291,6 @@ class EGM(OneMarginSolver):
         callable is rejected.
         """
         bound = cast("_BoundEGM", self)
-        from dags import concatenate_functions  # noqa: PLC0415
-
-        from _lcm.egm.validation import (  # noqa: PLC0415
-            _call_with_varied,
-            _continuous_non_process_names,
-            _dag_ancestors,
-            _grid_sample,
-            _isclose,
-            _solve_grids,
-            fail_if_custom_koopmans_aggregator,
-            fail_if_declared_lower_bound_disagrees_with_the_grid,
-        )
-
         regime_name = context.regime_name
         user_regime = context.user_regimes[regime_name]
         fail_if_custom_koopmans_aggregator(
@@ -294,10 +312,14 @@ class EGM(OneMarginSolver):
             )
             raise ModelInitializationError(msg)
 
-        state_grids = _solve_grids(slot=user_regime.states)
-        action_grids = _solve_grids(slot=user_regime.actions)
-        continuous_states = _continuous_non_process_names(grids=state_grids)
-        continuous_actions = _continuous_non_process_names(grids=action_grids)
+        state_grids = _solve_grids(slot=frozendict(user_regime.states))
+        action_grids = _solve_grids(slot=frozendict(user_regime.actions))
+        continuous_states = _continuous_non_process_names(
+            order=user_regime.state_order, grids=state_grids
+        )
+        continuous_actions = _continuous_non_process_names(
+            order=user_regime.action_order, grids=action_grids
+        )
         if len(continuous_states) != 1:
             msg = (
                 f"EGM regime '{regime_name}' must have exactly one continuous "
@@ -406,7 +428,9 @@ class EGM(OneMarginSolver):
         # evaluations establishes an identity between the nodes.
         all_state_nodes = state_grids[liquid_state].to_jax()
         resources_at_nodes = _call_with_varied(
-            func=composed_resources, fixed={}, varied={liquid_state: all_state_nodes}
+            func=composed_resources,
+            fixed=frozendict({}),
+            varied=frozendict({liquid_state: all_state_nodes}),
         )
         disagreeing = ~jnp.isclose(
             jnp.asarray(resources_at_nodes), all_state_nodes, rtol=rtol, atol=atol
@@ -428,11 +452,13 @@ class EGM(OneMarginSolver):
             for action_value in action_sample:
                 actual = _call_with_varied(
                     func=composed_post,
-                    fixed={},
-                    varied={
-                        liquid_state: state_value,
-                        consumption_action: action_value,
-                    },
+                    fixed=frozendict({}),
+                    varied=frozendict(
+                        {
+                            liquid_state: state_value,
+                            consumption_action: action_value,
+                        }
+                    ),
                 )
                 expected = state_value - action_value
                 if not _isclose(actual=actual, expected=expected, rtol=rtol, atol=atol):
@@ -505,16 +531,12 @@ class EGM(OneMarginSolver):
         cover, and the Euler inversion the step runs is the one that
         aggregator implies.
         """
-        from _lcm.egm.validation import (  # noqa: PLC0415
-            fail_if_custom_koopmans_aggregator,
-        )
-
         fail_if_custom_koopmans_aggregator(
             regime_name=context.regime_name,
             user_regime=context.user_regimes[context.regime_name],
             solver_name="EGM",
         )
-        discrete_actions = tuple(context.state_action_space.discrete_actions)
+        discrete_actions = context.state_action_space.discrete_action_names
         if discrete_actions:
             msg = (
                 f"EGM regime '{context.regime_name}' has discrete actions "
@@ -543,14 +565,15 @@ class EGM(OneMarginSolver):
                 msg = (
                     f"EGM regime '{context.regime_name}' continues into terminal "
                     f"regime '{target}', which has actions "
-                    f"{list(target_user_regime.actions)}. A terminal EGM carry "
+                    f"{list(target_user_regime.action_order)}. A terminal EGM carry "
                     "is utility on the state grid and cannot represent a final-"
                     "period optimization; remove the actions or use GridSearch "
                     "for the parent."
                 )
                 raise ModelInitializationError(msg)
+            info = context.regime_to_v_interpolation_info[target]
             target_states = tuple(
-                context.regime_to_v_interpolation_info[target].continuous_states
+                name for name in info.state_names if name in info.continuous_states
             )
             if len(target_states) != 1:
                 msg = (
@@ -562,7 +585,7 @@ class EGM(OneMarginSolver):
                 )
                 raise ModelInitializationError(msg)
             target_discrete = tuple(
-                context.regime_to_v_interpolation_info[target].discrete_states
+                name for name in info.state_names if name in info.discrete_states
             )
             if target_discrete:
                 msg = (
@@ -602,9 +625,7 @@ class EGM(OneMarginSolver):
         # The regime's single continuous action fills the consumption role, the
         # same positional reading as the liquid state above. It is the argument
         # the regime's felicity, its marginal, and its inverse are functions of.
-        consumption_action = next(iter(context.state_action_space.continuous_actions))
-
-        from _lcm.egm.declared_law import build_declared_liquid_law  # noqa: PLC0415
+        consumption_action = context.state_action_space.continuous_action_names[0]
 
         variable_names = (
             frozenset(context.state_action_space.states)
@@ -616,7 +637,7 @@ class EGM(OneMarginSolver):
         source_queries: dict[Hashable, ScalarEGMQuery | None] = {}
         child_capabilities: dict[Hashable, ContinuationCapabilities] = {}
         reader_capabilities: dict[
-            int, Mapping[RegimeName, ContinuationCapabilities]
+            int, frozendict[RegimeName, ContinuationCapabilities]
         ] = {}
         laws: dict[Hashable, Callable[..., tuple[Float1D, Float1D]]] = {}
         period_kernels: dict[int, PeriodKernel] = {}
@@ -630,7 +651,10 @@ class EGM(OneMarginSolver):
         # neither is inherited from this regime's spelling.
         target_state_names = {
             target: next(
-                iter(context.regime_to_v_interpolation_info[target].continuous_states)
+                name
+                for name in context.regime_to_v_interpolation_info[target].state_names
+                if name
+                in context.regime_to_v_interpolation_info[target].continuous_states
             )
             for target in period_to_target.values()
         }
@@ -640,12 +664,6 @@ class EGM(OneMarginSolver):
             next_dc_model = (context.dcegm_query_models or {}).get(target) or (
                 context.nbegm_query_models or {}
             ).get(target)
-            from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-                periodized_tree_signature,
-                resolve_periodized_node,
-                resolve_periodized_nodes,
-            )
-
             literal_dc_resources = (
                 _build_literal_dc_resource_transport(
                     context=context,
@@ -768,7 +786,7 @@ class EGM(OneMarginSolver):
                     child_capabilities[group_key] = core.next_dc_query.capabilities
             period_group_keys[period] = group_key
             if group_key in child_capabilities:
-                reader_capabilities[period] = MappingProxyType(
+                reader_capabilities[period] = frozendict(
                     {target: child_capabilities[group_key]}
                 )
             query_slots = (
@@ -787,7 +805,11 @@ class EGM(OneMarginSolver):
                 regime_name=context.regime_name,
                 continuation_target=target,
                 liquid_state=liquid_state,
-                transition_target_names=tuple(context.transitions),
+                transition_target_names=tuple(
+                    name
+                    for name in context.regime_names_by_id
+                    if name in context.transitions
+                ),
                 next_liquid_grid=target_period_grid(
                     context=context,
                     period=period,
@@ -815,10 +837,14 @@ class EGM(OneMarginSolver):
                 literal_dc_resources=literal_dc_resources,
             )
         kernels = SolutionKernels(
-            query_input_authorities=query_slots_by_period or None,
-            continuation_reader_capabilities=reader_capabilities or None,
-            period_kernels=MappingProxyType(period_kernels),
-            period_group_keys=MappingProxyType(period_group_keys),
+            query_input_authorities=(
+                frozendict(query_slots_by_period) if query_slots_by_period else None
+            ),
+            continuation_reader_capabilities=(
+                frozendict(reader_capabilities) if reader_capabilities else None
+            ),
+            period_kernels=frozendict(period_kernels),
+            period_group_keys=frozendict(period_group_keys),
             continuation_spec=EGMContinuationSpec(
                 template=replace(
                     _build_one_asset_carry_template(liquid_grid=liquid_grid),
@@ -870,7 +896,7 @@ class _BoundEGM(EGM):
 
 # The carry rows `_EGMArgumentBuilder.__call__` flattens into named program
 # arguments, keyed by the leaf path each row occupies in the target's payload.
-_EGM_ARGUMENT_BY_LEAF: MappingProxyType[tuple[str, ...], str] = MappingProxyType(
+_EGM_ARGUMENT_BY_LEAF: frozendict[tuple[str, ...], str] = frozendict(
     {
         ("endog_grid",): "next_liquid_grid",
         ("value",): "next_value",
@@ -893,7 +919,7 @@ def declare_egm_carry_reads(
     """
     return replace(
         kernels,
-        period_kernels=MappingProxyType(
+        period_kernels=frozendict(
             {
                 period: _with_declared_carry_reads(
                     kernel=kernel, context=context, period=period
@@ -920,17 +946,19 @@ def _with_declared_carry_reads(
         kernel,
         _core_programs=with_continuation_leaf_reads(
             programs=kernel.core_programs(),
-            reads_by_core_key={
-                "main": continuation_leaf_reads(
-                    template=template,
-                    artifact_key=EGM_CONTINUATION,
-                    target=kernel.continuation_target,
-                    source_regime=kernel.regime_name,
-                    source_period=period,
-                    core_key="main",
-                    argument_by_leaf=_EGM_ARGUMENT_BY_LEAF,
-                )
-            },
+            reads_by_core_key=frozendict(
+                {
+                    "main": continuation_leaf_reads(
+                        template=template,
+                        artifact_key=EGM_CONTINUATION,
+                        target=kernel.continuation_target,
+                        source_regime=kernel.regime_name,
+                        source_period=period,
+                        core_key="main",
+                        argument_by_leaf=_EGM_ARGUMENT_BY_LEAF,
+                    )
+                }
+            ),
         ),
     )
 
@@ -1004,13 +1032,6 @@ def _build_literal_dc_resource_transport(
     target_period: int,
 ) -> _LiteralDCResourceTransport | None:
     """Bind a literal one-row DC target's canonical resource coordinate map."""
-    from _lcm.egm.regime_introspection import (  # noqa: PLC0415
-        _as_dcegm,
-        _get_child_discrete_actions,
-        _get_child_resources,
-    )
-    from lcm.solvers import DCEGM  # noqa: PLC0415
-
     user_regime = context.user_regimes_at(period=target_period)[target]
     if not isinstance(user_regime.solver, DCEGM):
         return None
@@ -1027,7 +1048,10 @@ def _build_literal_dc_resource_transport(
             f"its discrete actions are {action_names}."
         )
     resources, inputs = _get_child_resources(
-        regime_name=target, user_regime=user_regime, law=context.laws[target]
+        regime_name=target,
+        user_regime=user_regime,
+        law=context.laws[target],
+        source_euler_state_name=solver.continuous_state,
     )
     return _LiteralDCResourceTransport(
         resources=resources,
@@ -1167,7 +1191,7 @@ def _build_egm_period_kernel(
         ),
     )
     return _EGMPeriodKernel(
-        _core_programs=MappingProxyType({"main": program}),
+        _core_programs=frozendict({"main": program}),
         regime_name=regime_name,
         continuation_target=continuation_target,
         liquid_state=liquid_state,
@@ -1217,7 +1241,7 @@ class _EGMArgumentBuilder:
     compute_regime_transition_probs: RegimeTransitionFunction | None
     """The regime's transition probabilities, possibly periodized by age."""
 
-    bound_params: Mapping[QualifiedName, ParamsLeaf] = MappingProxyType({})
+    bound_params: frozendict[QualifiedName, ParamsLeaf] = frozendict({})
     """Fixed params bound into the core, kept so the law can read them too."""
     current_query: ScalarEGMQuery | None = None
     """Installed source floor evaluator, absent on literal and legacy adapters."""
@@ -1233,10 +1257,10 @@ class _EGMArgumentBuilder:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Return the exact kwargs shared by lowering and the runtime call."""
         state_action_space = cast("StateActionSpace", context.state_action_space)
-        flat_params = cast("FlatParams", context.flat_params)
+        flat_params = context.flat_params
         next_carry = context.next_regime_to_continuation[self.continuation_target]
         next_carry = cast("EGMCarry", next_carry)
         leaves = next_carry.leaves()
@@ -1280,7 +1304,7 @@ class _EGMArgumentBuilder:
         if self.has_child_query:
             prefix = f"{self.continuation_target}__"
             child_args = {
-                "next_query_pool": MappingProxyType(
+                "next_query_pool": frozendict(
                     {
                         **{
                             name.removeprefix(prefix): value
@@ -1298,7 +1322,7 @@ class _EGMArgumentBuilder:
             child_args["next_resource_age"] = cast("TimeAxis", context.ages).values[
                 self.literal_dc_resources.target_period
             ]
-        return MappingProxyType(
+        return frozendict(
             {
                 "liquid": state_action_space.states[self.liquid_state],
                 "next_liquid_grid": leaves[("endog_grid",)],
@@ -1347,10 +1371,6 @@ class _EGMArgumentBuilder:
         probability must be a distribution on its own, under the same tolerance
         and sign test the grid-search continuation applies, at every liquid node.
         """
-        from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-            resolve_periodized_node,
-        )
-
         pool = {
             **self.bound_params,
             **union_free_params(
@@ -1418,10 +1438,6 @@ class _EGMArgumentBuilder:
             "period": jnp.int32(period),
             "age": age,
         }
-        from _lcm.egm.declared_law import (  # noqa: PLC0415
-            fail_if_declared_law_is_not_increasing,
-        )
-
         saving_nodes = self.savings_grid
         floor = saving_nodes[0]
         status = None
@@ -1530,7 +1546,7 @@ class _EGMPeriodKernel:
     builder and returns a public `KernelOutput`.
     """
 
-    _core_programs: Mapping[str, CoreProgram]
+    _core_programs: frozendict[str, CoreProgram]
     """The immutable one-node program graph, `main`."""
 
     regime_name: RegimeName
@@ -1564,16 +1580,16 @@ class _EGMPeriodKernel:
 
     def __post_init__(self) -> None:
         """Snapshot the graph and require exactly the `main` program."""
-        programs = MappingProxyType(dict(self._core_programs))
-        if tuple(programs) != ("main",):
+        programs = frozendict(self._core_programs)
+        if programs.keys() != {"main"}:
             msg = (
                 "An EGM kernel publishes exactly the program 'main'; got "
-                f"{tuple(programs)}."
+                f"{sorted(programs)}."
             )
             raise ValueError(msg)
         object.__setattr__(self, "_core_programs", programs)
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the native graph used by eager, JIT, AOT, and replay paths."""
         return self._core_programs
 
@@ -1594,13 +1610,13 @@ class _EGMPeriodKernel:
         argument_builder = cast("_EGMArgumentBuilder", program.argument_builder)
         return replace(
             self,
-            _core_programs=MappingProxyType(
+            _core_programs=frozendict(
                 {
                     "main": replace(
                         bind_core_program_fixed_params(program=program, params=bound),
                         argument_builder=replace(
                             argument_builder,
-                            bound_params=MappingProxyType(
+                            bound_params=frozendict(
                                 {**argument_builder.bound_params, **bound}
                             ),
                         ),
@@ -1623,10 +1639,10 @@ class _EGMPeriodKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -1806,8 +1822,6 @@ def _read_literal_dc_linear_child(
     prepared: tuple[Float1D, ScalarInt],
 ) -> tuple[FloatND, FloatND]:
     """Read a refined literal child row using its shared prepared linear prefix."""
-    from _lcm.egm.interp import interp_on_prepared_grid  # noqa: PLC0415
-
     search_grid, valid_length = prepared
     read = functools.partial(
         interp_on_prepared_grid,
@@ -1849,12 +1863,6 @@ def _build_egm_core(
     felicity trio is bound out of `functions` at each call, and beta is read
     off the aggregator's own signature.
     """
-    from _lcm.egm.one_asset_egm_step import egm_one_asset_step  # noqa: PLC0415
-    from _lcm.egm.preferences import (  # noqa: PLC0415
-        get_discount_factor_reader,
-        get_preferences_builder,
-    )
-
     build_preferences = get_preferences_builder(
         functions=functions,
         utility_name=utility_name,
@@ -1880,7 +1888,7 @@ def _build_egm_core(
 class _PreparedChildContinuation(NamedTuple):
     """The actual initial read and immutable floor operands reused by valuation."""
 
-    continuation_args: dict[ReferenceName, Float1D]
+    continuation_args: frozendict[ReferenceName, Float1D]
     scalar: PreparedScalarEGMQuery | None
     dc: tuple[ScalarFloat, Float1D, BoundInputStatus] | None
     literal: tuple[Float1D, ScalarInt] | None
@@ -2179,8 +2187,6 @@ class _EGMCore:
                 "Feature rows require the model-bound query adapter."
             )
         elif self.literal_dc_child:
-            from _lcm.egm.interp import prepare_padded_grid  # noqa: PLC0415
-
             prepared_literal_child = prepare_padded_grid(next_liquid_grid)
             child_value, child_marginal = _read_literal_dc_linear_child(
                 query=next_liquid,
@@ -2194,7 +2200,7 @@ class _EGMCore:
                 "continuation_marginal": child_marginal,
             }
         return _PreparedChildContinuation(
-            continuation_args,
+            frozendict(continuation_args),
             prepared_child,
             prepared_dc_child,
             prepared_literal_child,
@@ -2292,8 +2298,6 @@ class _EGMCore:
                 raise TypeError(
                     "A literal DC valuation lacks its canonical resource map."
                 )
-            from _lcm.egm.interp import interp_on_prepared_grid  # noqa: PLC0415
-
             resource_landing = self.literal_dc_resources.value(
                 next_liquid=valuation_landing,
                 params=params,

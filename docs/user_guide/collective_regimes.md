@@ -24,9 +24,13 @@ The [collective reference](../reference/collective_regimes.md) gives the exact A
 
 ## A regime with two members
 
-The `utilities` keys **are** the regime's members, in the order you write them. That
-order fixes the trailing axis of the regime's value function and of every published
-array, so `value_f` comes before `value_m` in the simulated frame.
+The `utilities` keys **are** the regime's members. With two or more members, name their
+order in `tie_order`; the order in which you write the `utilities` keys means nothing.
+`tie_order` fixes the trailing axis of the regime's value function and of every
+published array, so `value_f` comes before `value_m` in the simulated frame. It also
+breaks ties in the members' joint choice: among the actions that maximize the
+Pareto-weighted sum, the members take those the first member in `tie_order` values most,
+then the second, and so on. A regime with one member may omit `tie_order`.
 
 ```python
 from lcm import CollectiveUtility, Regime
@@ -38,6 +42,7 @@ couple = Regime(
     functions={
         "utility": CollectiveUtility(
             utilities={"f": her_utility, "m": his_utility},
+            tie_order=("f", "m"),
         )
     },
 )
@@ -53,6 +58,7 @@ from lcm import ParetoObjective
 
 CollectiveUtility(
     utilities={"f": her_utility, "m": his_utility},
+    tie_order=("f", "m"),
     objective=ParetoObjective(weights={"f": her_pareto_weight, "m": 1.0}),
 )
 ```
@@ -164,6 +170,7 @@ separation = CompositionAction(
         transfer=Transfer(
             name="share",
             candidates=LinSpacedGrid(start=0.0, stop=1.0, n_points=21),
+            increasing_favours="f",
             default=equal_split,
         )
     ),
@@ -186,11 +193,12 @@ The rule for the transfer evaluates the values of the outside options at a trans
    feasible action there, the node has no value.
 1. If exactly one member wants to leave, the other member is compensated. Among the
    candidates beyond the default on the other member's side (increasing values favour
-   the first member), take the nearest at which the other member prefers the value of
-   its outside option to staying and every destination has a feasible action. The
-   members separate there if the member who wants to leave prefers the value of its
-   outside option there to staying. Otherwise they stay; no farther candidate is tried.
-   Without such a candidate, they stay.
+   the member named in `increasing_favours`, decreasing values the other member), take
+   the nearest at which the other member prefers the value of its outside option to
+   staying and every destination has a feasible action. The members separate there if
+   the member who wants to leave prefers the value of its outside option there to
+   staying. Otherwise they stay; no farther candidate is tried. Without such a
+   candidate, they stay.
 
 A shifted transfer is searched on the candidates only, never between them. A transfer
 needs a regime with two members. The default is one number at the members' node before
@@ -241,11 +249,12 @@ couple = Regime(
     functions={
         "utility": CollectiveUtility(
             utilities={"f": her_utility, "m": his_utility},
+            tie_order=("f", "m"),
             objective=ParetoObjective(weights={"f": her_weight, "m": his_weight}),
         )
     },
     composition_action=CompositionAction(
-        rule=PCOnWeight(state="weight"),
+        rule=PCOnWeight(state="weight", increasing_favours="f"),
         destinations={
             "f": Destination(
                 regime="single_f", projection={"wealth": half_of_couple_wealth}
@@ -258,10 +267,11 @@ couple = Regime(
 )
 ```
 
-The grid order of the state sets the direction. A higher node favours the first member
-in `utilities` (`f` here), a lower node the second. Here the higher node is the larger
-Pareto weight on her utility, so the grid and the objective agree. The engine reads only
-the order of the nodes, not what the objective does with them.
+The grid order of the state and `increasing_favours` set the direction. A higher node
+favours the member that `increasing_favours` names (`f` here), a lower node the other
+member. Here the higher node is the larger Pareto weight on her utility, so the grid and
+the objective agree. The engine reads only the order of the nodes, not what the
+objective does with them.
 
 At every node of the state, the members' optimum is computed without the composition
 action, with all other states held at their current values. Each member's value at that
@@ -300,6 +310,7 @@ one.
 What `PCOnWeight(state=...)` requires:
 
 - a regime with exactly two members;
+- `increasing_favours`, naming one of them;
 - a state declared on an ordered `DiscreteGrid`: a grid declared by its `values`, or by
   a `@categorical(ordered=True)` class. An unordered or continuous state, or a name that
   is not a state, is refused.
@@ -328,7 +339,9 @@ def couple(rule):
         state_transitions={"wealth": next_couple_wealth},
         actions={"consumption": consumption},
         functions={
-            "utility": CollectiveUtility(utilities={"f": her_utility, "m": his_utility})
+            "utility": CollectiveUtility(
+                utilities={"f": her_utility, "m": his_utility}, tie_order=("f", "m")
+            )
         },
         composition_action=CompositionAction(
             rule=rule,

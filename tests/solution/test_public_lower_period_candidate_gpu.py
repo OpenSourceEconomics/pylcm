@@ -12,7 +12,6 @@ import sys
 from collections.abc import Callable, Hashable, Mapping
 from importlib.metadata import distribution, distributions
 from pathlib import Path
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -301,7 +300,7 @@ def _observe_gpu_lower(
         lowered_ids[_manifest_text(manifest=manifest, key="dedup_key")] = id(result)
         # Public contract: actual wave count is unavailable precompile under
         # a configured budget. Keep the real observed integer separately.
-        observed[-1] = (MappingProxyType({**manifest, "dedup_fanout": None}), ir)
+        observed[-1] = (frozendict({**manifest, "dedup_fanout": None}), ir)
     return result
 
 
@@ -409,7 +408,7 @@ def _capture_gpu_source_runtime_identity() -> Mapping[str, JSONValue]:
     assert tuple(jax.devices()) == tuple(jax.devices("cuda"))
     assert jax.devices("cpu"), "The ordinary retention backend must be available"
     gpu_identity = _capture_cuda_identity()
-    return MappingProxyType(
+    return frozendict(
         {
             "source_files": sources,
             "source_identity": _semantic_fingerprint(sources),
@@ -489,7 +488,7 @@ def _capture_cuda_identity() -> Mapping[str, JSONValue]:
     visible = os.environ.get("CUDA_VISIBLE_DEVICES")
     assert visible in (None, "0", rows[0][0])
     assert jax.devices()[0].local_hardware_id == 0
-    return MappingProxyType(
+    return frozendict(
         {
             "profile": "cuda12-source-checkout-v1",
             "package_files": package_bytes,

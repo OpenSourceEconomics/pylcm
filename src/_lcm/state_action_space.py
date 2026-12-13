@@ -5,9 +5,6 @@ arrays, substituting a placeholder for any grid whose support only runtime
 parameters fix, and fails closed when a declared state has no entry.
 """
 
-from types import MappingProxyType
-from typing import TYPE_CHECKING
-
 import jax.numpy as jnp
 
 from _lcm.engine import StateActionSpace, Variables
@@ -16,17 +13,11 @@ from _lcm.typing import StateName, StateOrActionName
 from lcm.grids import IrregSpacedGrid
 from lcm.typing import FloatND, IntND
 
-if TYPE_CHECKING:
-    from _lcm.materialization import DatedGenerationMaterializer
-else:
-    # The owner protocol imports engine state/action declarations while initializing.
-    type DatedGenerationMaterializer = object
-
 
 def create_state_action_space(
     *,
     variables: Variables,
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     states: dict[StateName, FloatND | IntND] | None = None,
 ) -> StateActionSpace:
     """Create a state-action-space.
@@ -65,9 +56,10 @@ def create_state_action_space(
     }
 
     return StateActionSpace(
-        states=MappingProxyType(_states),
-        discrete_actions=MappingProxyType(discrete_actions),
-        continuous_actions=MappingProxyType(continuous_actions),
+        states=frozendict(_states),
+        discrete_actions=frozendict(discrete_actions),
+        continuous_actions=frozendict(continuous_actions),
+        continuous_action_names=variables.continuous_action_names,
         state_and_discrete_action_names=variables.state_and_discrete_action_names,
     )
 

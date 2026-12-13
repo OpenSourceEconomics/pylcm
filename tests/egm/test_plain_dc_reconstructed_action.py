@@ -675,7 +675,9 @@ def _run(
 ) -> KernelOutput:
     function = kernel.core_programs()["main"].function
     return kernel(
-        compiled_cores={"main": jax.jit(function) if compiled else function},
+        compiled_cores=frozendict(
+            {"main": jax.jit(function) if compiled else function}
+        ),
         **context,
         logger=logging.getLogger(__name__),
     )

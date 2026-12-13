@@ -16,7 +16,6 @@ primitives.
 """
 
 import itertools
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -92,7 +91,7 @@ class _RegimeId:
     final: ScalarInt
 
 
-_N_NODES = MappingProxyType({"income": 4, "bonus": 2, "health": 5, "pref": 7})
+_N_NODES = frozendict({"income": 4, "bonus": 2, "health": 5, "pref": 7})
 _WEALTH = (0.0, 4.0, 5)
 _CONSUMPTION = (0.0, 1.5, 6)
 _DISCOUNT_FACTOR = 0.9
@@ -106,7 +105,7 @@ def _markov_rows(*, n: int, decay: float, tilt: float) -> np.ndarray:
     return raw / raw.sum(axis=1, keepdims=True)
 
 
-_TRANSITION_ROWS = MappingProxyType(
+_TRANSITION_ROWS = frozendict(
     {
         "income": np.array(
             [
@@ -162,7 +161,7 @@ def _same_pref(*, pref: DiscreteState) -> DiscreteState:
     return pref
 
 
-_PROBABILITY_LAWS = MappingProxyType(
+_PROBABILITY_LAWS = frozendict(
     {
         "income": _income_probs,
         "bonus": _bonus_probs,
@@ -170,7 +169,7 @@ _PROBABILITY_LAWS = MappingProxyType(
         "pref": _pref_probs,
     }
 )
-_IDENTITY_LAWS = MappingProxyType(
+_IDENTITY_LAWS = frozendict(
     {
         "income": _same_income,
         "bonus": _same_bonus,
@@ -205,7 +204,7 @@ def _next_wealth_reading_income_and_bonus(
     return wealth - consumption + 0.5 + 0.5 * next_income + 0.25 * next_bonus
 
 
-_WEALTH_LAWS = MappingProxyType(
+_WEALTH_LAWS = frozendict(
     {
         (): _next_wealth_reading_no_draw,
         ("income",): _next_wealth_reading_income,
@@ -268,7 +267,7 @@ def _model(
         name: StochasticTransition(func=_PROBABILITY_LAWS[name])
         if name in drawn
         else _IDENTITY_LAWS[name]
-        for name in _N_NODES
+        for name in _AXES[1:]
     }
     if health_law is not None:
         laws["health"] = health_law
@@ -295,7 +294,7 @@ def _model(
         functions={"utility": _final_utility},
     )
     return Model(
-        regimes={"alive": alive, "final": final},
+        regimes={"final": final, "alive": alive},
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"alive": {"final": 0}},
@@ -313,6 +312,7 @@ def _params(*, power_mean: bool = False) -> dict[str, UserParamsNode]:
 
 
 _AXES = ("wealth", "income", "bonus", "health", "pref")
+_NODE_COUNTS = tuple(_N_NODES[name] for name in _AXES[1:])
 
 
 def _interpolate_in_wealth(*, values: np.ndarray, wealth: np.ndarray) -> np.ndarray:
@@ -350,7 +350,7 @@ def _oracle(
     wealth = _along(axis=0, values=wealth_grid)
     income, bonus, health, pref = (
         _along(axis=axis, values=np.arange(n))
-        for axis, n in enumerate(_N_NODES.values(), start=1)
+        for axis, n in enumerate(_NODE_COUNTS, start=1)
     )
     consumption = _along(axis=5, values=consumption_grid)
     final_values = {
@@ -361,10 +361,10 @@ def _oracle(
             health=node[2],
             pref=node[3],
         )
-        for node in itertools.product(*(range(n) for n in _N_NODES.values()))
+        for node in itertools.product(*(range(n) for n in _NODE_COUNTS))
     }
 
-    expectation = np.zeros((_WEALTH[2], *_N_NODES.values(), _CONSUMPTION[2]))
+    expectation = np.zeros((_WEALTH[2], *_NODE_COUNTS, _CONSUMPTION[2]))
     for node, values in final_values.items():
         next_income, next_bonus, next_health, next_pref = node
         probability = (
@@ -408,7 +408,7 @@ def _policy_on_the_grid(
     """Return the consumption the decision program picks at every grid state."""
     grids = np.meshgrid(
         np.linspace(*_WEALTH),
-        *(np.arange(n) for n in _N_NODES.values()),
+        *(np.arange(n) for n in _NODE_COUNTS),
         indexing="ij",
     )
     states = {
@@ -558,7 +558,7 @@ class _Slice:
 # in the dtype that carries them: seventeen copies of the rounded `1/18` and the
 # exactly representable residual. A row summing to one exactly leaves no
 # rounding headroom for a sum of `p * max` terms to absorb.
-_UNIT_SLICE_ROWS = MappingProxyType(
+_UNIT_SLICE_ROWS = frozendict(
     {
         "float32": (
             *(float.fromhex("0x1.c71c72p-5"),) * 17,
@@ -647,7 +647,7 @@ def _finite_range_model(
         },
     )
     return Model(
-        regimes={"alive": alive, "final": final},
+        regimes={"final": final, "alive": alive},
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"alive": {"final": 0}},
@@ -833,7 +833,7 @@ def _outer_weighted_model(
     )
     nothing = Regime(functions={"utility": _nothing_value})
     return Model(
-        regimes={"alive": alive, "high": high, "nothing": nothing},
+        regimes={"nothing": nothing, "high": high, "alive": alive},
         regime_id_class=_OuterRegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={

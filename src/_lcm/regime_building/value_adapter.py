@@ -21,7 +21,6 @@ import dataclasses
 import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast, no_type_check
 
 import jax.numpy as jnp
@@ -111,12 +110,15 @@ type AdaptableEntry = (
     | ConstraintEntry
     | Decoupled
     | JointTransition
-    | Mapping[str, JointTransition | Phased]
+    | frozendict[str, JointTransition | Phased]
 )
+
+# The model-level derived categoricals, as the user passes them to `Model`.
+type DeclaredDerivedCategoricals = frozendict[FunctionName, DiscreteGrid]
 
 # The adapters built for one model, keyed by every input of the adapter's
 # constructor: the authored function, the encoding grid, and each argument's
-# decoding grid, code variable and process grid (grids by identity). An equal key
+# decoding grid, code variable, process grid and clock (grids by identity). An equal key
 # means equal constructor inputs, so a shared adapter binds exactly as a fresh one.
 # An age-specialized marker is keyed by itself, its encoding grid and every grid
 # it binds; its adapted twin adapts each built function afresh.
@@ -124,10 +126,12 @@ type AdapterMemo = dict[
     tuple[
         int,
         int,
-        tuple[tuple[str, int], ...],
-        tuple[tuple[str, str], ...],
-        tuple[tuple[str, int], ...],
-    ],
+        frozendict[str, int],
+        frozendict[str, str],
+        frozendict[str, int],
+        StageClock | None,
+    ]
+    | tuple[int, int, frozendict[str, int]],
     tuple[UserFunction, ValueAdapter]
     | tuple[AgeSpecializedFunction, AgeSpecializedFunction],
 ]
@@ -151,9 +155,9 @@ _ADAPTER_OWN_ATTRIBUTES: frozenset[str] = frozenset(
 
 def collect_value_grids(
     *,
-    regimes: Mapping[RegimeName, UserRegime],
-    derived_categoricals: Mapping[FunctionName, DiscreteGrid],
-) -> MappingProxyType[StateOrActionName, DiscreteGrid]:
+    regimes: frozendict[RegimeName, UserRegime],
+    derived_categoricals: DeclaredDerivedCategoricals,
+) -> frozendict[StateOrActionName, DiscreteGrid]:
     """Return the value grid of every variable a model declares by its values.
 
     A name declared with values in one place must be declared with the same
@@ -208,16 +212,17 @@ def collect_value_grids(
         # A grid built at another precision holds its nodes at the model's
         # from here on; values that do not survive that precision raise now.
         value_grid.values_to_jax()
-    if value_grids:
-        _fail_if_unsupported_reader(regimes=regimes, value_grids=value_grids)
-    return MappingProxyType(value_grids)
+    frozen = frozendict(value_grids)
+    if frozen:
+        _fail_if_unsupported_reader(regimes=regimes, value_grids=frozen)
+    return frozen
 
 
 def collect_adapter_grids(
     *,
-    regimes: Mapping[RegimeName, UserRegime],
-    derived_categoricals: Mapping[FunctionName, DiscreteGrid],
-) -> MappingProxyType[StateOrActionName, AdapterGrid]:
+    regimes: frozendict[RegimeName, UserRegime],
+    derived_categoricals: DeclaredDerivedCategoricals,
+) -> frozendict[StateOrActionName, AdapterGrid]:
     """Return the grid of every discrete variable a user function can read.
 
     A variable declared by its values maps to its value grid, which decodes and
@@ -246,14 +251,14 @@ def collect_adapter_grids(
     }
     _fail_if_a_name_spells_a_code(regimes=regimes, discrete_names=frozenset(grids))
     _fail_if_a_condition_reads_a_code(regimes=regimes, discrete_names=frozenset(grids))
-    return MappingProxyType({**grids, **value_grids})
+    return frozendict({**grids, **value_grids})
 
 
 def bind_reading_regimes(
     *,
-    value_grids: Mapping[StateOrActionName, AdapterGrid],
-    regimes: Mapping[RegimeName, UserRegime],
-) -> MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, AdapterGrid]]:
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
+    regimes: frozendict[RegimeName, UserRegime],
+) -> frozendict[RegimeName, frozendict[StateOrActionName, AdapterGrid]]:
     """Return, per reading regime, `value_grids` with each process bound to its own.
 
     A `<name>_code` argument reads the position of the value the reading regime
@@ -269,10 +274,10 @@ def bind_reading_regimes(
     process, its value is a node and `<name>_code` its position; elsewhere the
     name keeps its discrete grid, whose `<name>_code` is the category code.
     """
-    process_names = tuple(_declared_process_grids(regimes=regimes))
-    return MappingProxyType(
+    process_names = frozenset(_declared_process_grids(regimes=regimes))
+    return frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {
                     **value_grids,
                     **{
@@ -290,10 +295,12 @@ def bind_reading_regimes(
 
 def process_code_reads(
     *,
-    value_grids_by_regime: Mapping[RegimeName, Mapping[StateOrActionName, AdapterGrid]],
+    value_grids_by_regime: frozendict[
+        RegimeName, frozendict[StateOrActionName, AdapterGrid]
+    ],
     adapters: AdapterMemo,
-) -> MappingProxyType[
-    RegimeName, MappingProxyType[StateOrActionName, _ContinuousStochasticProcess]
+) -> frozendict[
+    RegimeName, frozendict[StateOrActionName, _ContinuousStochasticProcess]
 ]:
     """Return, per regime, the process states some adapter reads the position of.
 
@@ -307,9 +314,9 @@ def process_code_reads(
         if isinstance(adapter, ValueAdapter)
         for process in adapter.positions.values()
     }
-    return MappingProxyType(
+    return frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {
                     name: grid
                     for name, grid in grids.items()
@@ -324,9 +331,9 @@ def process_code_reads(
 
 def fail_if_a_fixed_entry_is_off_a_read_node(
     *,
-    regimes: Mapping[RegimeName, UserRegime],
-    process_code_reads: Mapping[
-        RegimeName, Mapping[StateOrActionName, _ContinuousStochasticProcess]
+    regimes: frozendict[RegimeName, UserRegime],
+    process_code_reads: frozendict[
+        RegimeName, frozendict[StateOrActionName, _ContinuousStochasticProcess]
     ],
 ) -> None:
     """Refuse an entry law that names one value off the nodes its target reads.
@@ -397,8 +404,8 @@ def _local_process(
 
 def declared_discrete_names(
     *,
-    regimes: Mapping[RegimeName, UserRegime],
-    derived_categoricals: Mapping[FunctionName, DiscreteGrid],
+    regimes: frozendict[RegimeName, UserRegime],
+    derived_categoricals: DeclaredDerivedCategoricals,
 ) -> frozenset[StateOrActionName]:
     """Return the name of every variable whose code `<name>_code` is readable.
 
@@ -418,7 +425,7 @@ def declared_discrete_names(
 
 
 def _declared_process_grids(
-    *, regimes: Mapping[RegimeName, UserRegime]
+    *, regimes: frozendict[RegimeName, UserRegime]
 ) -> dict[StateOrActionName, _ContinuousStochasticProcess]:
     """Return one declaration per process state name, both sides of `Phased`.
 
@@ -447,11 +454,11 @@ def _stands_on_nodes(process: _ContinuousStochasticProcess) -> bool:
 
 def _declared_discrete_grids(
     *,
-    regimes: Mapping[RegimeName, UserRegime],
-    derived_categoricals: Mapping[FunctionName, DiscreteGrid],
+    regimes: frozendict[RegimeName, UserRegime],
+    derived_categoricals: DeclaredDerivedCategoricals,
 ) -> list[tuple[StateOrActionName, DiscreteGrid]]:
     """Return every declared discrete grid with its name, both sides of `Phased`."""
-    found = list(derived_categoricals.items())
+    found = list(derived_categoricals.items())  # noqa: MOR002 - pairs carry their names and are checked one by one
     for regime in regimes.values():
         for name, entry in {
             **dict(regime.states),
@@ -468,7 +475,7 @@ def _declared_discrete_grids(
 
 
 def _fail_if_a_name_spells_a_code(
-    *, regimes: Mapping[RegimeName, UserRegime], discrete_names: frozenset[str]
+    *, regimes: frozendict[RegimeName, UserRegime], discrete_names: frozenset[str]
 ) -> None:
     """Raise where a declared name is `<name>_code` of a discrete variable."""
     collisions = sorted(
@@ -493,7 +500,7 @@ def _fail_if_a_name_spells_a_code(
 
 
 def _fail_if_a_condition_reads_a_code(
-    *, regimes: Mapping[RegimeName, UserRegime], discrete_names: frozenset[str]
+    *, regimes: frozendict[RegimeName, UserRegime], discrete_names: frozenset[str]
 ) -> None:
     """Raise where a condition constraint names `<name>_code` of a discrete variable.
 
@@ -530,7 +537,7 @@ def _value_grid_key(
 def adapt_user_function(
     *,
     func: UserFunction,
-    value_grids: Mapping[StateOrActionName, AdapterGrid],
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
     encode: DiscreteGrid | None,
     adapters: AdapterMemo | None = None,
 ) -> UserFunction:
@@ -589,18 +596,19 @@ def adapt_user_function(
     key = (
         id(func),
         id(encode),
-        tuple(sorted((name, id(grid)) for name, grid in decoded.items())),
-        tuple(sorted(codes.items())),
-        tuple(sorted((name, id(grid)) for name, grid in positions.items())),
+        frozendict({name: id(grid) for name, grid in decoded.items()}),
+        frozendict(codes),
+        frozendict({name: id(grid) for name, grid in positions.items()}),
+        clock,
     )
     if adapters is not None and key in adapters:
         return adapters[key][1]
     _fail_if_an_array_is_indexed_by_a_value(func=func, decoded=decoded)
     adapter = ValueAdapter(
         func=func,
-        decoded=MappingProxyType(decoded),
-        codes=MappingProxyType(codes),
-        positions=MappingProxyType(
+        decoded=frozendict(decoded),
+        codes=frozendict(codes),
+        positions=frozendict(
             cast("dict[str, _ContinuousStochasticProcess]", positions)
         ),
         encode=encode,
@@ -616,9 +624,11 @@ def adapt_user_function(
 def adapt_regime_laws(
     *,
     laws: RegimeLaws,
-    value_grids_by_regime: Mapping[RegimeName, Mapping[StateOrActionName, AdapterGrid]],
+    value_grids_by_regime: frozendict[
+        RegimeName, frozendict[StateOrActionName, AdapterGrid]
+    ],
     adapters: AdapterMemo | None = None,
-) -> MappingProxyType[RegimeName, RegimeLaw]:
+) -> frozendict[RegimeName, RegimeLaw]:
     """Adapt every regime transition law to read the values of value grids.
 
     A law still returns a regime code or probabilities over regimes, so nothing
@@ -627,7 +637,7 @@ def adapt_regime_laws(
     fallbacks read the states of the target it lands in.
     """
     adapters = {} if adapters is None else adapters
-    return MappingProxyType(
+    return frozendict(
         {
             name: law
             if not value_grids_by_regime[name] or law.terminal
@@ -646,7 +656,9 @@ def _adapt_regime_law(
     *,
     law: RegimeLaw,
     source: RegimeName,
-    value_grids_by_regime: Mapping[RegimeName, Mapping[StateOrActionName, AdapterGrid]],
+    value_grids_by_regime: frozendict[
+        RegimeName, frozendict[StateOrActionName, AdapterGrid]
+    ],
     adapters: AdapterMemo,
 ) -> RegimeLaw:
     """Adapt the source law and target-dated gate callbacks."""
@@ -678,15 +690,15 @@ def _adapt_regime_law(
     return dataclasses.replace(
         law,
         transition=transition,
-        gated_edges=MappingProxyType(gated_edges),
+        gated_edges=frozendict(gated_edges),
     )
 
 
 def adapt_collective_utility(
     *,
     declaration: CollectiveUtility,
-    engine_functions: Mapping[FunctionName, UserFunction | Phased | None],
-    value_grids: Mapping[StateOrActionName, AdapterGrid],
+    engine_functions: frozendict[FunctionName, UserFunction | Phased | None],
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
     adapters: AdapterMemo,
 ) -> CollectiveUtility:
     """Return the collective utility declaration with the bodies the engine runs.
@@ -726,7 +738,7 @@ def adapt_collective_utility(
 def _adapt_gated_edge(
     *,
     edge: GatedEdge,
-    value_grids: Mapping[StateOrActionName, AdapterGrid],
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
     adapters: AdapterMemo,
 ) -> GatedEdge:
     """Adapt a gated edge's gate and its routes' fallbacks.
@@ -749,7 +761,7 @@ def _adapt_gated_edge(
     return dataclasses.replace(
         edge,
         gate=gate,
-        legs=MappingProxyType(
+        legs=frozendict(
             {
                 name: dataclasses.replace(route, fallback=fallbacks[name])
                 for name, route in edge.legs.items()
@@ -761,7 +773,7 @@ def _adapt_gated_edge(
 def _adapt_reference(
     *,
     reference: ProjectedRegimeValue | Phased,
-    value_grids: Mapping[StateOrActionName, AdapterGrid],
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
     adapters: AdapterMemo,
 ) -> ProjectedRegimeValue | Phased:
     """Adapt a projection: it reads values and returns each value-grid state's code.
@@ -794,7 +806,7 @@ def _adapt_reference(
 def adapt_entry(  # noqa: PLR0911
     *,
     entry: AdaptableEntry,
-    value_grids: Mapping[StateOrActionName, AdapterGrid],
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
     encode: DiscreteGrid | None,
     adapters: AdapterMemo | None = None,
 ) -> AdaptableEntry:
@@ -824,7 +836,7 @@ def adapt_entry(  # noqa: PLR0911
         return Condition.from_callable(
             adapt_user_function(
                 func=expression.func if isinstance(expression, Opaque) else entry,
-                value_grids={"period": clock},
+                value_grids=frozendict({"period": clock}),
                 encode=None,
                 adapters=adapters,
             )
@@ -858,7 +870,7 @@ def adapt_entry(  # noqa: PLR0911
         }
         if all(adapted[key] is value for key, value in entry.items()):
             return entry
-        return cast("AdaptableEntry", MappingProxyType(adapted))
+        return cast("AdaptableEntry", frozendict(adapted))
     if isinstance(entry, Decoupled):
         return _adapt_decoupled(entry=entry, value_grids=value_grids, adapters=adapters)
     if isinstance(entry, JointTransition):
@@ -887,7 +899,7 @@ def adapt_entry(  # noqa: PLR0911
 def _adapt_phased(
     *,
     entry: Phased,
-    value_grids: Mapping[StateOrActionName, AdapterGrid],
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
     encode: DiscreteGrid | None,
     adapters: AdapterMemo,
 ) -> Phased:
@@ -906,7 +918,7 @@ def _adapt_phased(
 def _adapt_age_specialized(
     *,
     entry: AgeSpecializedFunction,
-    value_grids: Mapping[StateOrActionName, AdapterGrid],
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
     encode: DiscreteGrid | None,
     adapters: AdapterMemo,
 ) -> AgeSpecializedFunction:
@@ -921,9 +933,7 @@ def _adapt_age_specialized(
     key = (
         id(entry),
         id(encode),
-        tuple(sorted((name, id(grid)) for name, grid in value_grids.items())),
-        (),
-        (),
+        frozendict({name: id(grid) for name, grid in value_grids.items()}),
     )
     if key in adapters:
         return cast("AgeSpecializedFunction", adapters[key][1])
@@ -931,7 +941,7 @@ def _adapt_age_specialized(
         entry,
         build=AdaptedBuild(
             build=entry.build,
-            value_grids=MappingProxyType(dict(value_grids)),
+            value_grids=frozendict(value_grids),
             encode=encode,
         ),
     )
@@ -951,7 +961,7 @@ class AdaptedBuild:
 
     build: Callable[[float], UserFunction]
     """The marker's own factory, which builds functions that read values."""
-    value_grids: MappingProxyType[StateOrActionName, AdapterGrid]
+    value_grids: frozendict[StateOrActionName, AdapterGrid]
     """The grid of every variable a built function can read the value or code of."""
     encode: DiscreteGrid | None
     """The grid whose code a built function's returned value names, if any."""
@@ -976,7 +986,7 @@ class AdaptedBuild:
 def _adapt_joint(
     *,
     entry: JointTransition,
-    value_grids: Mapping[StateOrActionName, AdapterGrid],
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
     adapters: AdapterMemo,
 ) -> JointTransition:
     """Adapt a joint lottery: each output returns its state's code.
@@ -1023,7 +1033,7 @@ def _adapt_joint(
 def _adapt_decoupled(
     *,
     entry: Decoupled,
-    value_grids: Mapping[StateOrActionName, AdapterGrid],
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
     adapters: AdapterMemo,
 ) -> Decoupled:
     """Adapt the objective and the value, keeping the entry if neither changes."""
@@ -1052,13 +1062,11 @@ class ValueAdapter:
 
     func: UserFunction
     """The user function, which reads values."""
-    decoded: MappingProxyType[str, DiscreteGrid]
+    decoded: frozendict[str, DiscreteGrid]
     """The grid of each argument the function reads as a value."""
-    codes: MappingProxyType[str, StateOrActionName] = MappingProxyType({})
+    codes: frozendict[str, StateOrActionName] = frozendict({})
     """The variable each `<name>_code` argument reads the code of."""
-    positions: MappingProxyType[str, _ContinuousStochasticProcess] = MappingProxyType(
-        {}
-    )
+    positions: frozendict[str, _ContinuousStochasticProcess] = frozendict({})
     """The process of each `<name>_code` argument whose variable holds a node value."""
     encode: DiscreteGrid | None
     """The grid whose code the returned value names, if any."""
@@ -1115,7 +1123,7 @@ class ValueAdapter:
             self,
             "__signature__",
             signature.replace(
-                parameters=list(published.values()),
+                parameters=list(published.values()),  # noqa: MOR002 - signature parameter order is the function's declaration
                 return_annotation=annotations.get(
                     "return", signature.return_annotation
                 ),
@@ -1161,8 +1169,8 @@ def _node_position(*, process: _ContinuousStochasticProcess, value: ValueND) -> 
 def _fail_if_a_position_has_no_node(
     *,
     func: UserFunction,
-    positions: Mapping[str, _ContinuousStochasticProcess | UnreadableProcessCode],
-    codes: Mapping[str, StateOrActionName],
+    positions: dict[str, _ContinuousStochasticProcess | UnreadableProcessCode],
+    codes: dict[str, StateOrActionName],
 ) -> None:
     """Raise where `func` reads the node position of a process that may hold none.
 
@@ -1176,8 +1184,11 @@ def _fail_if_a_position_has_no_node(
         else f"`{name}` (fix the parameters of `{codes[name]}` at construction)"
         if not process.is_fully_specified
         else f"`{name}` (declare `{codes[name]}` with `simulated_draws='nodes'`)"
-        for name, process in positions.items()
-        if isinstance(process, UnreadableProcessCode) or not _stands_on_nodes(process)
+        for name in _read_names(func)
+        if (process := positions.get(name)) is not None
+        and (
+            isinstance(process, UnreadableProcessCode) or not _stands_on_nodes(process)
+        )
     ]
     if problems:
         func_name = getattr(func, "__name__", type(func).__name__)
@@ -1193,7 +1204,7 @@ def _read_names(func: UserFunction) -> tuple[str, ...]:
 
 
 def _value_grid_name(
-    *, name: str, value_grids: Mapping[StateOrActionName, AdapterGrid]
+    *, name: str, value_grids: frozendict[StateOrActionName, AdapterGrid]
 ) -> StateOrActionName | None:
     """Return the value grid an argument reads: `x` or the next state `next_x`."""
     for grid_name in (name, name.removeprefix("next_")):
@@ -1204,7 +1215,7 @@ def _value_grid_name(
 
 
 def encoding_grid(
-    *, value_grids: Mapping[StateOrActionName, AdapterGrid], name: str
+    *, value_grids: frozendict[StateOrActionName, AdapterGrid], name: str
 ) -> DiscreteGrid | None:
     """Return the value grid a returned value of `name` is encoded on, if any."""
     grid = value_grids.get(name)
@@ -1212,7 +1223,7 @@ def encoding_grid(
 
 
 def _fail_if_an_array_is_indexed_by_a_value(
-    *, func: UserFunction, decoded: Mapping[str, DiscreteGrid]
+    *, func: UserFunction, decoded: dict[str, DiscreteGrid]
 ) -> None:
     """Raise where `func` indexes an array argument by a value-grid variable's value.
 
@@ -1238,16 +1249,16 @@ def _fail_if_an_array_is_indexed_by_a_value(
 
 def _fail_if_unsupported_reader(
     *,
-    regimes: Mapping[RegimeName, UserRegime],
-    value_grids: Mapping[StateOrActionName, DiscreteGrid],
+    regimes: frozendict[RegimeName, UserRegime],
+    value_grids: frozendict[StateOrActionName, DiscreteGrid],
 ) -> None:
     """Raise where a value grid meets a declaration that would read its codes."""
-    problems = [
+    problems = sorted(
         f"the condition constraint '{name}' of '{regime_name}'"
         for regime_name, regime in regimes.items()
         for name, entry in regime.constraints.items()
         if isinstance(entry, Condition) and entry.dependencies & set(value_grids)
-    ]
+    )
     if problems:
         raise RegimeInitializationError(
             "Value grids are not supported where these declarations read them: "
