@@ -606,8 +606,14 @@ _WIDE = (("working", 0, "main"), frozendict({"consumption": 2}))
 _NARROW = (("working", 0, "main"), frozendict({"consumption": 1}))
 
 
-def _uncompiled_candidates() -> Mapping[Hashable, Hashable]:
-    return _uncompiled(keys={_WIDE: "shared", _NARROW: "narrow"}, compiled={})
+def test_uncompiled_uses_the_planned_representative_for_shared_keys() -> None:
+    """The first planned core supplies a shared executable even after rekeying."""
+    keys: dict[_CoreCandidate, Hashable] = {_WIDE: "shared", _NARROW: "shared"}
+    wave = _uncompiled(keys=keys, order=(_NARROW, _WIDE), compiled={})
+    assert wave == (("shared", _NARROW),)
+
+    leaves, treedef = jax.tree_util.tree_flatten(wave)
+    assert jax.tree_util.tree_unflatten(treedef, leaves) == wave
 
 
 def _triples_per_lowering() -> frozendict[Hashable, int]:
@@ -618,8 +624,8 @@ def _triples_per_lowering() -> frozendict[Hashable, int]:
 
 _PLANNING_MAPS = pytest.mark.parametrize(
     "build",
-    [_grouped_cores, _uncompiled_candidates, _triples_per_lowering],
-    ids=["cores_by_cell", "uncompiled", "triples_per_lowering"],
+    [_grouped_cores, _triples_per_lowering],
+    ids=["cores_by_cell", "triples_per_lowering"],
 )
 
 

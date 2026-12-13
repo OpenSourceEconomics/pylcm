@@ -242,6 +242,7 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
     ages = AgeGrid(start=0, inclusive_stop=2, step="Y")
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
+            regime_order=("couple", "couple_terminal"),
             user_regimes=finalize_regimes(
                 user_regimes=frozendict(
                     {"couple": couple, "couple_terminal": couple_terminal}
@@ -349,6 +350,7 @@ def test_nonterminal_collective_regime_with_singleton_target_is_rejected() -> No
     with pytest.raises(NotImplementedError, match="identical `members`"):
         process_regimes(
             prepared_structure=build_prepared_structure(
+                regime_order=("couple", "single_terminal"),
                 user_regimes=finalize_regimes(
                     user_regimes=frozendict(
                         {"couple": couple, "single_terminal": single_terminal}

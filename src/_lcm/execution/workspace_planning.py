@@ -371,7 +371,7 @@ class BoundedWidthSelector:
             for axis in self.axes
         }
         self._decisions: list[WidthDecision] = []
-        self._seen: set[tuple[tuple[str, int], ...]] = set()
+        self._seen: set[frozendict[str, int]] = set()
         self._last_refused: dict[str, int] = {}
         self._shrunk: list[str] = []
         self._best: WidthDecision | None = None
@@ -438,7 +438,7 @@ class BoundedWidthSelector:
             admitted=admitted,
         )
         self._decisions.append(decision)
-        self._seen.add(_widths_key(widths=frozen))
+        self._seen.add(frozen)
         _logger.info(
             "bounded width search %s: evaluation %d at %r — %d reservation plus %d "
             "resident bytes, %s",
@@ -520,7 +520,7 @@ class BoundedWidthSelector:
         self._shrunk.append(name)
         if len(self._decisions) >= self.policy.max_evaluations:
             return None
-        if _widths_key(widths=narrower) in self._seen:
+        if narrower in self._seen:
             msg = (
                 "The bounded width search proposed the already evaluated widths "
                 f"{dict(narrower)!r} a second time. Every shrink narrows one axis "
@@ -636,7 +636,7 @@ class BoundedWidthSelector:
                         for axis in self.axes
                     ),
                 )
-                if _widths_key(widths=widths) not in self._seen:
+                if widths not in self._seen:
                     return widths
             self._refine_queue.pop(0)
             self._ceiling = (
@@ -654,11 +654,6 @@ def _most_recent_first(*, names: list[str]) -> tuple[str, ...]:
         if name not in ordered:
             ordered.append(name)
     return tuple(ordered)
-
-
-def _widths_key(*, widths: frozendict[str, int]) -> tuple[tuple[str, int], ...]:
-    """Return the hashable identity of one width mapping."""
-    return tuple(sorted(widths.items()))
 
 
 def _search_exhausted_message(

@@ -19,6 +19,7 @@ from _lcm.regime_building.processing import (
     _rename_params_to_qnames,
     process_regimes,
 )
+from _lcm.regime_building.schedules import resolve_regime_schedules
 from _lcm.regime_building.transition_support import (
     _SupportedDeterministicTransition,
 )
@@ -32,6 +33,7 @@ from lcm import (
     LinearAggregator,
     LinearExpectation,
     Phased,
+    StochasticTransition,
 )
 from lcm.ages import AgeGrid
 from lcm.exceptions import RegimeInitializationError
@@ -171,6 +173,20 @@ def test_get_grids_reorder(binary_category_class: type[DataclassInstance]) -> No
     assert list(got.keys()) == ["c", "b", "f", "e", "d", "a"]
 
 
+def test_schedule_support_uses_ids_even_when_probability_cells_are_reversed() -> None:
+    probability = StochasticTransition(func=lambda: jnp.asarray(0.5))
+    laws = bind_laws(
+        {"source": {"a": probability, "z": probability}, "z": None, "a": None}
+    )
+    schedules = resolve_regime_schedules(
+        laws=laws,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_order=("source", "z", "a"),
+    )
+    for phase in ("solution", "simulation"):
+        assert schedules.support_by_phase[phase]["source"][0] == ("z", "a")
+
+
 def test_process_regimes() -> None:
     ages = AgeGrid(start=0, inclusive_stop=4, step="Y")
     user_regimes = {"working_life": working_life, "dead": dead}
@@ -181,7 +197,7 @@ def test_process_regimes() -> None:
         }
     )
     regime_names_to_ids = frozendict(
-        {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
+        {name: jnp.int32(idx) for idx, name in enumerate(("working_life", "dead"))}
     )
     finalized_user_regimes = finalize_regimes(
         user_regimes=frozendict(user_regimes),
@@ -196,7 +212,14 @@ def test_process_regimes() -> None:
         regime_names_to_ids=regime_names_to_ids,
         enable_jit=True,
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized_user_regimes, laws=laws, ages=ages
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
+            user_regimes=finalized_user_regimes,
+            laws=laws,
+            ages=ages,
         ),
     )
     working_regime = regimes["working_life"]
@@ -320,7 +343,10 @@ def _two_non_terminal_regimes() -> frozendict[str, Regime]:
         ),
         enable_jit=True,
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized_user_regimes, laws=laws, ages=ages
+            regime_order=("early", "late", "done"),
+            user_regimes=finalized_user_regimes,
+            laws=laws,
+            ages=ages,
         ),
     )
 

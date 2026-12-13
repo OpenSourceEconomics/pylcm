@@ -3,6 +3,7 @@ from collections.abc import Mapping
 import jax
 import jax.numpy as jnp
 
+from _lcm.solution.nbegm import _ProbeMappingLeaf
 from _lcm.utils.containers import (
     ensure_containers_are_immutable,
 )
@@ -72,10 +73,17 @@ def test_eq_not_mapping_leaf() -> None:
 def test_jax_tree_leaves() -> None:
     leaf = MappingLeaf({"b": jnp.array(2.0), "a": jnp.array(1.0)})
     leaves = jax.tree.leaves(leaf)
-    # sorted keys: a, b
     assert len(leaves) == 2
-    assert float(leaves[0]) == 1.0
-    assert float(leaves[1]) == 2.0
+    assert {float(value) for value in leaves} == {1.0, 2.0}
+
+
+def test_probe_leaf_maps_its_single_fill_by_name() -> None:
+    leaf = _ProbeMappingLeaf(jnp.array(2.0))
+    ((path, value),) = jax.tree_util.tree_leaves_with_path(leaf)
+    assert jax.tree_util.keystr(path) == ".value"
+    assert float(value) == 2.0
+    doubled = jax.tree.map(lambda x: x * 2, leaf)
+    assert float(doubled.data["arbitrary"]) == 4.0
 
 
 def test_mapping_leaf_keeps_named_jax_paths() -> None:

@@ -118,7 +118,7 @@ type DeclaredDerivedCategoricals = frozendict[FunctionName, DiscreteGrid]
 
 # The adapters built for one model, keyed by every input of the adapter's
 # constructor: the authored function, the encoding grid, and each argument's
-# decoding grid, code variable and process grid (grids by identity). An equal key
+# decoding grid, code variable, process grid and clock (grids by identity). An equal key
 # means equal constructor inputs, so a shared adapter binds exactly as a fresh one.
 # An age-specialized marker is keyed by itself, its encoding grid and every grid
 # it binds; its adapted twin adapts each built function afresh.
@@ -126,10 +126,12 @@ type AdapterMemo = dict[
     tuple[
         int,
         int,
-        tuple[tuple[str, int], ...],
-        tuple[tuple[str, str], ...],
-        tuple[tuple[str, int], ...],
-    ],
+        frozendict[str, int],
+        frozendict[str, str],
+        frozendict[str, int],
+        StageClock | None,
+    ]
+    | tuple[int, int, frozendict[str, int]],
     tuple[UserFunction, ValueAdapter]
     | tuple[AgeSpecializedFunction, AgeSpecializedFunction],
 ]
@@ -594,9 +596,10 @@ def adapt_user_function(
     key = (
         id(func),
         id(encode),
-        tuple(sorted((name, id(grid)) for name, grid in decoded.items())),
-        tuple(sorted(codes.items())),
-        tuple(sorted((name, id(grid)) for name, grid in positions.items())),
+        frozendict({name: id(grid) for name, grid in decoded.items()}),
+        frozendict(codes),
+        frozendict({name: id(grid) for name, grid in positions.items()}),
+        clock,
     )
     if adapters is not None and key in adapters:
         return adapters[key][1]
@@ -930,9 +933,7 @@ def _adapt_age_specialized(
     key = (
         id(entry),
         id(encode),
-        tuple(sorted((name, id(grid)) for name, grid in value_grids.items())),
-        (),
-        (),
+        frozendict({name: id(grid) for name, grid in value_grids.items()}),
     )
     if key in adapters:
         return cast("AgeSpecializedFunction", adapters[key][1])

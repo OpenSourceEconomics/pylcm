@@ -119,7 +119,7 @@ class _WaveCallback(Protocol):
     def __call__(
         self,
         *,
-        new_lowerings: frozendict[Hashable, engine._CoreCandidate],
+        new_lowerings: engine._LoweringWave,
         resolved_programs: dict[engine._CoreCandidate, engine.ResolvedCoreProgram],
         all_layouts: dict[engine._CoreTriple, engine.ResolvedOutputLayout],
         internal_templates: dict[
@@ -633,7 +633,7 @@ def _observe_wave(
     **kwargs: Unpack[_WaveKwargs],
 ) -> None:
     assert not active
-    for key, candidate in kwargs["new_lowerings"].items():
+    for key, candidate in kwargs["new_lowerings"]:
         context = contexts.get(candidate)
         if context is None:
             active.append(None)

@@ -4130,10 +4130,8 @@ class _ProbeMappingLeaf(MappingLeaf):
 # rejected as not-an-array by the first compiled DAG a probe reaches. One child,
 # the fill itself, so a traced round trip returns a leaf that still answers every
 # key.
-jax.tree_util.register_pytree_node(
-    _ProbeMappingLeaf,
-    lambda leaf: ((leaf.value,), None),
-    lambda _aux, children: _ProbeMappingLeaf(children[0]),
+jax.tree_util.register_dataclass(
+    _ProbeMappingLeaf, data_fields=("value",), meta_fields=()
 )
 
 

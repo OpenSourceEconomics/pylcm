@@ -100,20 +100,20 @@ def _solve_and_process(
     regimes_dict: dict[str, Regime],
     laws: dict[RegimeName, TransitionLaw | Transition | None],
     ages: AgeGrid,
-    regime_names: list[RegimeName],
+    regime_names: tuple[RegimeName, ...],
 ) -> tuple[frozendict[RegimeName, EngineRegime], RegimeNamesToIds]:
     """Shared build+solve harness (kernel-level, mirrors the solve-side tests).
 
     `laws` maps each regime to its law as `Model(edges=...)` would bind it;
     `None` is terminal.
     """
-    # Regime codes follow `regimes_dict`, so the laws are bound in its order.
-    bound_laws = bind_laws({name: laws[name] for name in regimes_dict})
+    bound_laws = bind_laws(laws)
     regime_names_to_ids = frozendict(
         {name: jnp.int32(i) for i, name in enumerate(regime_names)}
     )
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
+            regime_order=regime_names,
             user_regimes=finalize_regimes(
                 user_regimes=frozendict(regimes_dict),
                 derived_categoricals=frozendict(),
@@ -226,7 +226,7 @@ def test_couple_simulates_recomputed_joint_argmax_two_periods() -> None:
         regimes_dict=regimes_dict,
         laws=_couple_laws(),
         ages=ages,
-        regime_names=list(regimes_dict),
+        regime_names=("couple", "couple_terminal"),
     )
     flat_params = frozendict(
         {
@@ -302,7 +302,7 @@ def test_couple_simulate_with_runtime_validation_enabled() -> None:
         regimes_dict=regimes_dict,
         laws=_couple_laws(),
         ages=ages,
-        regime_names=list(regimes_dict),
+        regime_names=("couple", "couple_terminal"),
     )
     flat_params = frozendict(
         {
@@ -469,7 +469,12 @@ def _solve_consent() -> _Solved:
         regimes_dict=regimes_dict,
         laws=_consent_laws(),
         ages=ages,
-        regime_names=list(regimes_dict),
+        regime_names=(
+            "single_f",
+            "single_f_terminal",
+            "single_m_terminal",
+            "married_terminal",
+        ),
     )
     flat_params = frozendict(
         {
@@ -771,7 +776,15 @@ def _solve_dissolution() -> _Solved:
         regimes_dict=regimes_dict,
         laws=_dissolution_laws(),
         ages=ages,
-        regime_names=list(regimes_dict),
+        regime_names=(
+            "married",
+            "married_ir",
+            "married_terminal",
+            "single_f",
+            "single_f_terminal",
+            "single_m",
+            "single_m_terminal",
+        ),
     )
     flat_params = frozendict(
         {
@@ -1081,7 +1094,12 @@ def _solve_consent_discrete_axis() -> _Solved:
         regimes_dict=regimes_dict,
         laws=_consent_discrete_axis_laws(),
         ages=ages,
-        regime_names=list(regimes_dict),
+        regime_names=(
+            "single_f",
+            "single_f_terminal",
+            "single_m_terminal",
+            "married_terminal",
+        ),
     )
     flat_params = frozendict(
         {
@@ -1457,7 +1475,7 @@ def test_to_dataframe_singleton_only_value_column_is_unchanged() -> None:
         regimes_dict=regimes_dict,
         laws=_solo_laws(),
         ages=ages,
-        regime_names=list(regimes_dict),
+        regime_names=("solo", "solo_terminal"),
     )
     flat_params = frozendict(
         {

@@ -5343,18 +5343,21 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             wave_candidates = {
                 triple: source.candidate(triple=triple) for triple in pending
             }
-            for triple, candidate in wave_candidates.items():
+            for triple in pending:
+                candidate = wave_candidates[triple]
                 logger.debug(
                     "candidate evaluation %r %r",
                     triple,
                     dict(resolved_programs[candidate].tile_widths),
                 )
+            candidate_order = tuple(wave_candidates[triple] for triple in pending)
             wave_lowering_keys = {
-                candidate: lowering_keys[candidate]
-                for candidate in wave_candidates.values()
+                candidate: lowering_keys[candidate] for candidate in candidate_order
             }
             compiled_before_lowerings = frozenset(compiled)
-            new_lowerings = _uncompiled(keys=wave_lowering_keys, compiled=compiled)
+            new_lowerings = _uncompiled(
+                keys=wave_lowering_keys, order=candidate_order, compiled=compiled
+            )
             logger.info(
                 "AOT compilation wave %d: %d unique lowerings for %d "
                 "regime-period-core triples (%d workers)",
@@ -5382,7 +5385,8 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 out_of_memory=out_of_memory,
             )
             admission_keys.update(wave_lowering_keys)
-            for triple, candidate in wave_candidates.items():
+            for triple in pending:
+                candidate = wave_candidates[triple]
                 source.note_variants(
                     triple=triple,
                     keys=(lowering_keys[candidate],),
@@ -5451,10 +5455,14 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                         peak_bytes=memory_by_lowering_key[primary_key].peak_bytes,
                         admitted=False,
                     )
+            survivor_order = tuple(triple for triple in pending if triple in survivors)
+            fallback_order = tuple(
+                survivors[triple]
+                for triple in survivor_order
+                if survivors[triple] in fallback_keys
+            )
             wave_fallback_keys = {
-                candidate: fallback_keys[candidate]
-                for candidate in survivors.values()
-                if candidate in fallback_keys
+                candidate: fallback_keys[candidate] for candidate in fallback_order
             }
             avoided_fallback_requests = len(
                 {
@@ -5467,7 +5475,9 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 - set(compiled)
             )
             compiled_before_fallbacks = frozenset(compiled)
-            new_fallbacks = _uncompiled(keys=wave_fallback_keys, compiled=compiled)
+            new_fallbacks = _uncompiled(
+                keys=wave_fallback_keys, order=fallback_order, compiled=compiled
+            )
             _lower_and_compile_wave(
                 new_lowerings=new_fallbacks,
                 resolved_programs=resolved_programs,
@@ -5486,7 +5496,8 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 refusable=_refusable_keys(keys=wave_fallback_keys, searched=searched),
                 out_of_memory=out_of_memory,
             )
-            for triple, candidate in survivors.items():
+            for triple in survivor_order:
+                candidate = survivors[triple]
                 if candidate in fallback_keys:
                     source.note_variants(
                         triple=triple,
@@ -5504,7 +5515,8 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             )
             if budget_bytes is None:
                 break
-            for triple, candidate in survivors.items():
+            for triple in survivor_order:
+                candidate = survivors[triple]
                 if (
                     fallback_keys.get(candidate, lowering_keys[candidate])
                     not in compiled
@@ -6090,7 +6102,9 @@ def _lower_and_compile_candidate(
         *(((fallback_keys, fallback_donations),) if candidate in fallback_keys else ()),
     )
     for keys, variant_donations in variants:
-        new = _uncompiled(keys={candidate: keys[candidate]}, compiled=compiled)
+        new = _uncompiled(
+            keys={candidate: keys[candidate]}, order=(candidate,), compiled=compiled
+        )
         _lower_and_compile_wave(
             new_lowerings=new,
             resolved_programs=resolved_programs,
@@ -6464,17 +6478,24 @@ class _BoundedCandidateSource:
         )
 
 
+type _LoweringWave = tuple[tuple[Hashable, _CoreCandidate], ...]
+
+
 def _uncompiled(
     *,
     keys: dict[_CoreCandidate, Hashable],
+    order: tuple[_CoreCandidate, ...],
     compiled: dict[Hashable, jax.stages.Compiled],
-) -> frozendict[Hashable, _CoreCandidate]:
-    """Name one representative candidate per key no wave has compiled yet."""
-    new: dict[Hashable, _CoreCandidate] = {}
-    for candidate, key in keys.items():
-        if key not in compiled:
-            new.setdefault(key, candidate)
-    return frozendict(new)
+) -> _LoweringWave:
+    """Take the first planned representative of each uncompiled key."""
+    seen: set[Hashable] = set()
+    new: list[tuple[Hashable, _CoreCandidate]] = []
+    for candidate in order:
+        key = keys[candidate]
+        if key not in compiled and key not in seen:
+            seen.add(key)
+            new.append((key, candidate))
+    return tuple(new)
 
 
 def _refusable_keys(
@@ -6569,7 +6590,7 @@ def _queue_next_candidate(
 
 def _lower_and_compile_wave(
     *,
-    new_lowerings: frozendict[Hashable, _CoreCandidate],
+    new_lowerings: _LoweringWave,
     resolved_programs: dict[_CoreCandidate, ResolvedCoreProgram],
     all_layouts: dict[_CoreTriple, ResolvedOutputLayout],
     internal_templates: dict[
@@ -6607,7 +6628,7 @@ def _lower_and_compile_wave(
             compiled=compiled,
             refusable=refusable,
         ) as wave:
-            for i, (lowering_key, candidate) in enumerate(batch.items(), 1):  # noqa: MOR004 - a progress counter for the log
+            for i, (lowering_key, candidate) in enumerate(batch, 1):
                 triple, _ = candidate
                 regime_name, period, core_key = triple
                 resolved = resolved_programs[candidate]
@@ -6635,16 +6656,18 @@ def _lower_and_compile_wave(
                         label=label,
                     ),
                 )
-        for lowering_key in batch:
+        for lowering_key, _ in batch:
             refused.pop(lowering_key, None)
         refused.update(wave.out_of_memory)
         if len(batch) > 1:
-            for lowering_key in wave.out_of_memory:
+            for lowering_key, candidate in batch:
+                if lowering_key not in wave.out_of_memory:
+                    continue
                 logger.info(
                     "  compiling %s ran out of device memory; compiling it alone",
                     labels[lowering_key],
                 )
-                batches.append({lowering_key: batch[lowering_key]})
+                batches.append(((lowering_key, candidate),))
 
 
 def _lower_resolved_candidate(
@@ -7662,12 +7685,10 @@ def _build_structural_blueprint(
     resolved_programs.update(
         _apply_transfer_marks(programs=resolved_programs, consumers=transfer_consumers)
     )
-    # The first candidate of a triple is its representative: the width frontier
-    # is listed widest first, and neither the declared reads nor the transfer
-    # plan the ledger consults depends on the width.
-    representatives: dict[_CoreTriple, ResolvedCoreProgram] = {}
-    for candidate, resolved in resolved_programs.items():
-        representatives.setdefault(candidate[0], resolved)
+    # Only the widest candidate has been bound for each core at this point.
+    representatives = {
+        candidate[0]: resolved for candidate, resolved in resolved_programs.items()
+    }
     # One derivation per program group, handed to both the liveness ledger and
     # the resident-bytes walk, so the two read the same declaration facts.
     return _StructuralBlueprint(

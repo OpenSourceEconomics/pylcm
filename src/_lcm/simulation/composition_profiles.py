@@ -76,7 +76,7 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     widths: frozendict[str, int],
     logger: logging.Logger,
     max_compilation_workers: int | None = None,
-    current_iid_override_schema: CurrentIIDOverrideSchema = (),
+    current_iid_override_schema: CurrentIIDOverrideSchema = frozendict(),
 ) -> tuple[
     _Carrier,
     jax.ShapeDtypeStruct,

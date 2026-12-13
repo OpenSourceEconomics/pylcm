@@ -128,7 +128,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
     taste_key: jax.ShapeDtypeStruct | None,
     policy: SimulationPolicy | None = None,
     wave: CompilationWave | None = None,
-    current_iid_override_schema: CurrentIIDOverrideSchema = (),
+    current_iid_override_schema: CurrentIIDOverrideSchema = frozendict(),
     prepared_decision: PreparedDecisionProfile | None = None,
 ) -> frozendict[str, ForwardProgramProfile]:
     """Bind one actual current carrier to its decision, transition and route.

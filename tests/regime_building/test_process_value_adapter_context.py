@@ -32,7 +32,12 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.regime_building.value_adapter import adapt_entry, adapt_user_function
+from _lcm.regime_building.value_adapter import (
+    AdapterMemo,
+    StageClock,
+    adapt_entry,
+    adapt_user_function,
+)
 from lcm import (
     AgeGrid,
     AgeSpecializedFunction,
@@ -175,6 +180,23 @@ def _build_level(_age: float) -> UserFunction:
 
 def _one_signature(_age: float) -> int:
     return 0
+
+
+def test_shared_adapter_memo_distinguishes_stage_clocks() -> None:
+    """The same step can belong to different periods under different clocks."""
+
+    def read_period(*, period: ScalarInt) -> ScalarInt:
+        return period
+
+    adapters: AdapterMemo = {}
+    for stages, expected in ((2, 3), (3, 2)):
+        adapted = adapt_user_function(
+            func=read_period,
+            value_grids=frozendict({"period": StageClock(n_stages=stages)}),
+            encode=None,
+            adapters=adapters,
+        )
+        assert adapted(period=jnp.int32(6)) == expected
 
 
 def test_one_callable_reads_a_code_only_where_its_variable_is_discrete() -> None:

@@ -9,7 +9,7 @@ import contextlib
 import dataclasses
 import functools
 import pickle
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Hashable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Concatenate, Literal, cast
 
@@ -42,9 +42,10 @@ from _lcm.bellman_compiler.solver.admission import (
     PlanOptions,
 )
 from _lcm.grids import Grid
+from _lcm.regime_building.age_normalization import PeriodizedEconFunction
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import ModelTime
-from _lcm.typing import ArgumentTree
+from _lcm.typing import ArgumentTree, EconFunctionArg
 from lcm import ExecutionConfig, LinSpacedGrid, Model, Regime
 from lcm import shocks as lcm_shocks
 from lcm.composition_actions import (
@@ -831,6 +832,32 @@ def _captured_builds(
         patch.setattr(adapter, "unsupported_reason", recording)
         build()
     return seen
+
+
+def test_period_signature_is_keyed_by_function_name() -> None:
+    build = _captured_builds(lambda: fm.divorce_model("actions_stay"))["couple"]
+
+    def zero(*_args: EconFunctionArg, **_kwargs: EconFunctionArg) -> FloatND:
+        return jnp.asarray(0.0)
+
+    def at(label: str) -> PeriodizedEconFunction:
+        return PeriodizedEconFunction(
+            representative=zero,
+            function_by_signature=frozendict({label: zero}),
+            signature_by_period=frozendict({0: label}),
+        )
+
+    def signature(*pairs: tuple[str, str]) -> Hashable:
+        return model_context.period_signature(
+            build=dataclasses.replace(
+                build, functions=frozendict({key: at(value) for key, value in pairs})
+            ),
+            period=0,
+        )
+
+    first = signature(("z", "first"), ("a", "second"))
+    assert first == signature(("a", "second"), ("z", "first"))
+    assert first != signature(("a", "first"), ("z", "second"))
 
 
 def _shared_shock(build: SolverBuildContext) -> SolverBuildContext:

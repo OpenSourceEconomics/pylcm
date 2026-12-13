@@ -309,6 +309,7 @@ def prepare_graph(
     after = resolve_regime_schedules(
         laws=fixed_support.laws,
         ages=ages,
+        regime_order=regime_order,
         source_ages_by_phase=source_ages,
     )
     policy_reads, composition_action_targets = _composition_policy_demand(
@@ -1496,7 +1497,7 @@ def _bind_law(
     *,
     law: PhaseLaw,
     targets: tuple[RegimeName, ...],
-    fallbacks: tuple[RegimeName, ...],
+    fallbacks: frozenset[RegimeName],
     source: RegimeName,
     age: UserAge,
     side: Side,
@@ -1576,7 +1577,7 @@ def _bind_cells(
     *,
     law: frozendict[RegimeName, ProbabilityCell],
     targets: tuple[RegimeName, ...],
-    fallbacks: tuple[RegimeName, ...],
+    fallbacks: frozenset[RegimeName],
     source: RegimeName,
     regime_names: tuple[RegimeName, ...],
 ) -> frozendict[RegimeName, ProbabilityCell]:
@@ -1606,9 +1607,9 @@ def _gate_fallbacks(
     gated_edges: frozendict[RegimeName, GatedEdge],
     targets: tuple[RegimeName, ...],
     side: Side,
-) -> tuple[RegimeName, ...]:
+) -> frozenset[RegimeName]:
     """The gate-closed regimes of the gated targets among `targets`, for one side."""
-    return unique_in_order(
+    return frozenset(
         (
             (leg.solve_fallback if side == "solve" else leg.simulate_fallback).regime
             for target, edge in gated_edges.items()
@@ -1620,7 +1621,7 @@ def _gate_fallbacks(
 
 def _fail_if_a_fallback_has_no_edge(
     *,
-    fallbacks: tuple[RegimeName, ...],
+    fallbacks: frozenset[RegimeName],
     targets: tuple[RegimeName, ...],
     source: RegimeName,
     age: UserAge,

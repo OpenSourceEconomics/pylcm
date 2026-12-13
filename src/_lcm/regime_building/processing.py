@@ -2808,12 +2808,18 @@ def _attach_gated_edge_folds(
     grid's nodes enter it.
     """
     regimes = dict(canonical_regimes)
-    for source_name in user_regimes:
+    regime_order = tuple(
+        sorted(canonical_regimes, key=lambda name: canonical_regimes[name].regime_id)
+    )
+    for source_name in regime_order:
         gated_edges = laws[source_name].gated_edges
         if not gated_edges:
             continue
         resolved: dict[RegimeName, ResolvedGatedEdge] = {}
-        for target_name, edge in gated_edges.items():
+        for target_name in sorted(
+            gated_edges, key=lambda name: canonical_regimes[name].regime_id
+        ):
+            edge = gated_edges[target_name]
             resolved_edge = _resolve_gated_edge(
                 source_name=source_name,
                 target_name=target_name,
@@ -2824,6 +2830,7 @@ def _attach_gated_edge_folds(
             target_deterministic_transitions = _merge_deterministic_transitions(
                 transitions=target_solution.transitions,
                 transition_plans=target_solution.transition_plans,
+                target_order=regime_order,
             )
             # The periods the edge can ever fold at: those after a source
             # period whose selected law declares this gate, where the target
@@ -3019,6 +3026,7 @@ def _edge_grid_group_key(
 
 def _merge_deterministic_transitions(
     *,
+    target_order: tuple[RegimeName, ...],
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
 ) -> frozendict[TransitionFunctionName, TransitionFunction]:
@@ -3029,9 +3037,9 @@ def _merge_deterministic_transitions(
     within-period read. That is why it may read a `next_<state>` at all: the ban
     is on `utility` and constraints, which run at this period's states.
 
-    Own-regime laws are target-independent, so the first occurrence of each name
-    wins. Stochastic transitions are excluded: an unrealised draw has no value to
-    project.
+    Own-regime laws are target-independent, so the lowest regime ID declaring
+    each name supplies its law. An unrealised draw has no value to project, so
+    stochastic transitions are excluded.
 
     The merge needs no cross-target conflict check. The merged law is bound
     only into transition-role reads, never into the WITHIN-PERIOD decision, so
@@ -3040,8 +3048,10 @@ def _merge_deterministic_transitions(
     bundle.
     """
     merged: dict[TransitionFunctionName, TransitionFunction] = {}
-    for target_regime_name, bundle in transitions.items():
-        for name, func in bundle.items():
+    for target_regime_name in target_order:
+        if target_regime_name not in transitions:
+            continue
+        for name, func in transitions[target_regime_name].items():
             if transition_plans[target_regime_name].is_lottery(name):
                 continue
             merged.setdefault(name, func)
@@ -8698,11 +8708,11 @@ def _validate_conditioning_codes_agree_across_regimes(
     plumbing that could itself introduce the swap this prevents.
     """
     maps = {
-        regime: dict(zip(grid.categories, grid.codes, strict=True))
+        regime: frozendict(zip(grid.categories, grid.codes, strict=True))
         for regime, grids in all_grids.items()
         if isinstance(grid := grids.get(on), DiscreteGrid)
     }
-    distinct = {tuple(sorted(m.items())) for m in maps.values()}
+    distinct = set(maps.values())
     if len(distinct) > 1:
         msg = (
             f"The conditioning state '{on}' must map categories to the same integer "

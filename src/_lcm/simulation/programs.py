@@ -471,7 +471,7 @@ def attach_gated_simulation_programs(
             folded_targets = tuple(
                 target
                 for target in sorted(
-                    regime.gated_edges, key=regime_names_to_ids.__getitem__
+                    regime.gated_edges, key=lambda target: regimes[target].regime_id
                 )
                 if step + 1 in regime.gated_edges[target].folds_by_period
             )

@@ -167,7 +167,7 @@ def prepare_simulation_chunks(
     process_grid_resolver: ProcessGridResolver | None = None,
     max_compilation_workers: int | None = None,
     group_sizes: tuple[int, ...] | None = None,
-    current_iid_override_schema: CurrentIIDOverrideSchema = (),
+    current_iid_override_schema: CurrentIIDOverrideSchema = frozendict(),
 ) -> PreparedSimulationChunks:
     """Select a complete admitted outer cohort with the top-first planner.
 
@@ -409,7 +409,7 @@ def _simulation_chunk_profile_key(
     log_level: LogLevel,
     runtime_checks: bool = True,
     group_sizes: tuple[int, ...] | None = None,
-    current_iid_override_schema: CurrentIIDOverrideSchema = (),
+    current_iid_override_schema: CurrentIIDOverrideSchema = frozendict(),
 ) -> tuple[Hashable, ...]:
     """Return the canonical, versioned cache key for `profile_simulation_chunk`.
 
@@ -449,7 +449,6 @@ def _simulation_chunk_profile_key(
         _hashable_metadata(regime_names_to_ids),
         step_count(ages),
     )
-    axes_and_widths = tuple(sorted(widths.items()))
     argument_metadata = (
         current_iid_override_schema,
         _abstract_value_key(value=call_inputs.flat_params),
@@ -489,7 +488,7 @@ def _simulation_chunk_profile_key(
     return (
         key_version,
         program_identity,
-        axes_and_widths,
+        widths,
         argument_metadata,
         population_metadata,
         devices_and_backend,
@@ -521,7 +520,7 @@ class _ChunkProfiler:
     policies: StoredPolicies | None = None
     max_compilation_workers: int | None = None
     group_sizes: tuple[int, ...] | None = None
-    current_iid_override_schema: CurrentIIDOverrideSchema = ()
+    current_iid_override_schema: CurrentIIDOverrideSchema = frozendict()
 
     def planning_population(self, *, alignment: int) -> int:
         """Return the largest extent one chunk can need: a group, or everyone."""

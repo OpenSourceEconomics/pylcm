@@ -936,7 +936,7 @@ def _compile_edge_gate(
     return _CompiledEdgeGate(
         target_component_names=target_component_names,
         gate_evaluator=gate_evaluator,
-        gate_arg_names=tuple(get_union_of_args([gate_evaluator])),
+        gate_arg_names=tuple(inspect.signature(gate_evaluator).parameters),
     )
 
 
@@ -1400,10 +1400,10 @@ def build_fallback_state_projector(
             set_annotations=True,
         )
         projection_args[state_name] = tuple(
-            get_union_of_args([projection_funcs[state_name]])
+            inspect.signature(projection_funcs[state_name]).parameters
         )
-    arg_names = tuple(
-        sorted({arg for args in projection_args.values() for arg in args})
+    arg_names = unique_in_order(
+        arg for state in fallback_simulate_state_names for arg in projection_args[state]
     )
 
     context_args = EDGE_PERIOD_CONTEXT_ARGS & set(arg_names)
@@ -1458,7 +1458,7 @@ def _build_landing_reader(
         v_mapping_arg=EDGE_REF_V_ARG,
         params_mapping_arg=EDGE_REF_PARAMS_ARG,
     )
-    args = tuple(get_union_of_args([reader]))
+    args = tuple(inspect.signature(reader).parameters)
     return ProjectedLandingReader(
         name=name,
         reader=reader,

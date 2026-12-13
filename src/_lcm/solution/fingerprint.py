@@ -2851,7 +2851,7 @@ def _require_original_cond_operand_default(*, function: types.FunctionType) -> N
         or vars(module).get("_no_operand_sentinel") is not _JAX_COND_OPERAND_DEFAULT
         or original.__defaults__ is not None
         or original.__kwdefaults__ is None
-        or tuple(original.__kwdefaults__) != ("operand",)
+        or original.__kwdefaults__.keys() != {"operand"}
         or original.__kwdefaults__["operand"] is not _JAX_COND_OPERAND_DEFAULT
         # The API-boundary wrapper has no defaults; these are still walked below.
         or function.__defaults__ is not None

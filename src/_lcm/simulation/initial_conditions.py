@@ -515,7 +515,7 @@ def _read_initial_cohorts(
         )
     ):
         raise _SerialValidationRequired
-    names = tuple(sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__))
+    names = tuple(sorted(regimes, key=lambda name: regimes[name].regime_id))
     specs = tuple(
         spec
         for spec in _discrete_initial_specs(regimes=regimes, names=names)
@@ -1314,9 +1314,10 @@ def _initial_own_member(
             code the model's vocabulary does not define.
     """
     regime_ids = initial_conditions["regime_id"]
-    role_ids = next(
-        (regime.member_names_to_ids for regime in regimes.values()),
-        frozendict({}),
+    role_ids = (
+        min(regimes.values(), key=lambda regime: regime.regime_id).member_names_to_ids
+        if regimes
+        else frozendict()
     )
     # The member `"self"` occupies no role: a row of a regime whose only member
     # is `"self"` carries `NO_ROLE`, the code an unseeded row already has, so
@@ -1330,7 +1331,7 @@ def _initial_own_member(
     member_codes = {
         name: codes for name, codes in all_member_codes.items() if NO_ROLE not in codes
     }
-    collective_names = sorted(member_codes, key=regime_names_to_ids.__getitem__)
+    collective_names = sorted(member_codes, key=lambda name: regimes[name].regime_id)
     role_routing = frozenset(
         {
             name
@@ -1366,8 +1367,9 @@ def _initial_own_member(
     if declared is None:
         occupied = sorted(
             name
-            for name in starts_needing_a_role
-            if bool(
+            for name in collective_names
+            if name in starts_needing_a_role
+            and bool(
                 run_simulation_operation(
                     memory=memory,
                     function=population_operations.regime_is_occupied,
@@ -1428,7 +1430,8 @@ def _initial_own_member(
     # own members is what establishes the invariant routing then keeps:
     # every row in a collective regime carries one of ITS roles, so the leg
     # selection always has a leg to find.
-    for name, codes in member_codes.items():
+    for name in collective_names:
+        codes = member_codes[name]
         mismatch = run_simulation_operation(
             memory=memory,
             function=population_operations.role_mismatch,

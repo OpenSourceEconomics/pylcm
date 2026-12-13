@@ -173,7 +173,7 @@ def _solve_f3_fixture() -> tuple[
         regimes_dict=regimes_dict,
         laws=_make_f3_laws(),
         ages=_AGES,
-        regime_names=list(regimes_dict),
+        regime_names=("src", "stateless_target", "stateless_fallback"),
     )
     flat_params = frozendict(
         {

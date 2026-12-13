@@ -294,7 +294,19 @@ def _solve_kernel_level(
     declared = _make_laws(carrying_fallback=carrying_fallback)
     laws = bind_laws({name: declared[name] for name in regimes_dict})
     regime_names_to_ids = frozendict(
-        {name: jnp.int32(index) for index, name in enumerate(regimes_dict)}
+        {
+            name: jnp.int32(index)
+            for index, name in enumerate(
+                (
+                    "married",
+                    "married_terminal",
+                    "single_f",
+                    "single_f_terminal",
+                    "single_m",
+                    "single_m_terminal",
+                )
+            )
+        }
     )
     user_regimes = finalize_regimes(
         user_regimes=frozendict(regimes_dict),
@@ -305,7 +317,14 @@ def _solve_kernel_level(
     )
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
-            user_regimes=user_regimes, laws=laws, ages=_AGES
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
+            user_regimes=user_regimes,
+            laws=laws,
+            ages=_AGES,
         ),
         user_regimes=user_regimes,
         ages=_AGES,

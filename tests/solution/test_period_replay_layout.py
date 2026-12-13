@@ -157,11 +157,11 @@ def test_a_mismatched_recorded_output_sharding_is_refused_naming_both_values(
         broken = dataclasses.replace(descriptor, partition_spec=(None, None))
         payload[period_capture.LAYOUTS_KEY] = dataclasses.replace(
             layouts,
-            cores={
+            cores=frozendict({
                 "main": dataclasses.replace(
                     core, compiled_output_shardings=((name, broken), *counts)
                 )
-            },
+            }),
         )
 
     rewrite(break_output_sharding)
@@ -382,13 +382,13 @@ def test_a_recorded_donation_is_reinstated_and_replays_on_its_layout(
         core = layouts.cores["main"]
         payload[period_capture.LAYOUTS_KEY] = dataclasses.replace(
             layouts,
-            cores={
+            cores=frozendict({
                 "main": dataclasses.replace(
                     core,
                     donated_arguments=("next_regime_to_V_arr",),
                     variant=period_capture.DONATING_VARIANT,
                 )
-            },
+            }),
         )
 
     rewrite(record_a_donation)
@@ -412,13 +412,13 @@ def test_a_mismatched_recorded_variant_is_refused_naming_both_values(
         core = layouts.cores["main"]
         payload[period_capture.LAYOUTS_KEY] = dataclasses.replace(
             layouts,
-            cores={
+            cores=frozendict({
                 "main": dataclasses.replace(
                     core,
                     donated_arguments=(),
                     variant=period_capture.DONATING_VARIANT,
                 )
-            },
+            }),
         )
 
     rewrite(claim_a_donation_without_naming_one)
@@ -463,13 +463,13 @@ def test_a_recorded_donation_reaches_the_compiled_executable(tmp_path: Path) -> 
         core = layouts.cores["main"]
         payload[period_capture.LAYOUTS_KEY] = dataclasses.replace(
             layouts,
-            cores={
+            cores=frozendict({
                 "main": dataclasses.replace(
                     core,
                     donated_arguments=("next_regime_to_V_arr",),
                     variant=period_capture.DONATING_VARIANT,
                 )
-            },
+            }),
         )
 
     rewrite(record_a_donation)
@@ -668,9 +668,9 @@ def test_a_two_mesh_capture_with_a_different_recorded_input_spec_is_refused(
     inputs[sharded[0]] = (name, dataclasses.replace(descriptor, partition_spec=()))
     payload[period_capture.LAYOUTS_KEY] = dataclasses.replace(
         payload[period_capture.LAYOUTS_KEY],
-        cores={
+        cores=frozendict({
             "main": dataclasses.replace(core, compiled_input_shardings=tuple(inputs))
-        },
+        }),
     )
     with two_mesh_payload.open("wb") as stream:
         cloudpickle.dump(payload, stream)

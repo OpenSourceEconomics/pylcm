@@ -1922,7 +1922,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     candidate = (triple, frozendict({}))
     compiled: dict[Hashable, jax.stages.Compiled] = {}
     backward_induction._lower_and_compile_wave(
-        new_lowerings=frozendict({"transferred": candidate}),
+        new_lowerings=(("transferred", candidate),),
         resolved_programs={candidate: program},
         all_layouts={triple: layout},
         internal_templates={candidate: frozendict({})},

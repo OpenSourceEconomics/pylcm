@@ -5158,7 +5158,7 @@ class Model:
                         initial_conditions=initial_conditions,
                         regime_names_to_ids=self.regime_names_to_ids,
                         original_population=original_n_agents,
-                        current_iid_override_schema=()
+                        current_iid_override_schema=frozendict()
                         if current_iid_overrides is None
                         else current_iid_overrides.schema,
                         retained_footprint=entry_allocations.snapshot(),
@@ -6796,7 +6796,7 @@ def _joint_policy_rows(*, states: PolicyStates) -> int:
     lengths = {len(column) for column in states.values()}
     if len(lengths) > 1:
         raise InvalidInitialConditionsError(
-            "Joint normal policy inputs must have equal lengths."
+            "Joint normal policy inputs must have matching lengths."
         )
     return max(lengths, default=1)
 

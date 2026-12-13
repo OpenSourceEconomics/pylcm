@@ -229,7 +229,10 @@ def _solve_fixture() -> tuple[
     regimes_dict = _make_regimes()
     laws = _laws()
     regime_names_to_ids = frozendict(
-        {name: jnp.int32(index) for index, name in enumerate(regimes_dict)}
+        {
+            name: jnp.int32(index)
+            for index, name in enumerate(("src", "target", "fallback"))
+        }
     )
     finalized = finalize_regimes(
         user_regimes=frozendict(regimes_dict),
@@ -240,7 +243,14 @@ def _solve_fixture() -> tuple[
     )
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized, laws=laws, ages=_AGES
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
+            user_regimes=finalized,
+            laws=laws,
+            ages=_AGES,
         ),
         user_regimes=finalized,
         ages=_AGES,

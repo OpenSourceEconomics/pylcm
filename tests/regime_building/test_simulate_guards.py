@@ -248,7 +248,7 @@ def test_two_legs_sharing_a_fallback_regime_is_rejected_at_construction() -> Non
             regimes_dict=regimes_dict,
             laws=_shared_fallback_laws(),
             ages=ages,
-            regime_names=list(regimes_dict),
+            regime_names=("married", "married_ir", "single_shared"),
         )
 
 
@@ -420,7 +420,7 @@ def _solve_all_collective() -> tuple[
         regimes_dict=regimes_dict,
         laws=_all_collective_laws(),
         ages=ages,
-        regime_names=list(regimes_dict),
+        regime_names=("couple", "couple_terminal"),
     )
     flat_params = frozendict(
         {
@@ -529,7 +529,7 @@ def test_stateless_collective_regime_simulate_carries_agent_axis() -> None:
         regimes_dict=regimes_dict,
         laws=_stateless_collective_laws(),
         ages=ages,
-        regime_names=list(regimes_dict),
+        regime_names=("stateless_couple",),
     )
     flat_params = frozendict({"stateless_couple": frozendict()})
     _bi_result = solve(

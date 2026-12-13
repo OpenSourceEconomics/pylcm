@@ -35,7 +35,7 @@ type Triple = backward_induction._CoreTriple
 
 
 class _WaveKwargs(TypedDict):
-    new_lowerings: frozendict[Hashable, backward_induction._CoreCandidate]
+    new_lowerings: backward_induction._LoweringWave
     resolved_programs: dict[
         backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
     ]
@@ -322,18 +322,18 @@ class CensusRecorder:
             self._candidate_of_program[id(program)] = candidate
         donations = kwargs["donations"]
         if role == FALLBACK:
-            assert not any(
-                donations.get(c) for c in kwargs["new_lowerings"].values()
-            ), "A call labelled a fallback carried a donating candidate."
+            assert not any(donations.get(c) for _, c in kwargs["new_lowerings"]), (
+                "A call labelled a fallback carried a donating candidate."
+            )
             self._fallback_eligible.update(donations)
-            for key, candidate in kwargs["new_lowerings"].items():
+            for key, candidate in kwargs["new_lowerings"]:
                 self._fallback_key_of_candidate[candidate] = key
         return role
 
     def _close_call(self, *, role: str, **kwargs: Unpack[_WaveKwargs]) -> None:
         """Read back the executables the finished call left behind."""
-        keys = tuple(kwargs["new_lowerings"])
-        candidates = tuple(kwargs["new_lowerings"].values())
+        keys = tuple(k for k, _ in kwargs["new_lowerings"])
+        candidates = tuple(c for _, c in kwargs["new_lowerings"])
         for key in keys:
             compiled = kwargs["compiled"][key]
             self._role_of_compiled.setdefault(id(compiled), role)

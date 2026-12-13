@@ -2073,7 +2073,7 @@ def _original_schedule(source, dates):
                     law = law_at(data.get("law"), side, period)
                     if law is None: targets = []
                     elif isinstance(law, str): targets = [law]
-                    elif isinstance(law, dict) and "kind" not in law: targets = list(law)
+                    elif isinstance(law, dict) and "kind" not in law: targets = set(law)
                     else: raise ValueError("Original numerical routing law lacks declared targets")
                 gate_map = _independent_gate_map(data, "gates", "arrivals")
             elif isinstance(entry, dict) and "kind" not in entry:

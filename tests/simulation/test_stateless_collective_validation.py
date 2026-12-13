@@ -51,7 +51,7 @@ def _simulate_stateless_collective_at_debug() -> PeriodRegimeSimulationData:
         regimes_dict=regimes_dict,
         laws=_stateless_collective_laws(),
         ages=ages,
-        regime_names=list(regimes_dict),
+        regime_names=("stateless_couple",),
     )
     flat_params = frozendict({_REGIME_NAME: frozendict({})})
     solution = solve(

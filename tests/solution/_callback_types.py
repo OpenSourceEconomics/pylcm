@@ -122,9 +122,7 @@ class CompileFunctionsKwargs(TypedDict):
 
 
 class LowerWaveKwargs(TypedDict):
-    new_lowerings: frozendict[
-        backward_induction.Hashable, backward_induction._CoreCandidate
-    ]
+    new_lowerings: backward_induction._LoweringWave
     resolved_programs: dict[
         backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
     ]

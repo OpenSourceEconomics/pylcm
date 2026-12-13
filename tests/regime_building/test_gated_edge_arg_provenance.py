@@ -176,7 +176,7 @@ def _process(
 ) -> tuple[frozendict[RegimeName, InternalRegime], RegimeNamesToIds]:
     """Finalize and process the regimes under their bound laws."""
     regime_names_to_ids = frozendict(
-        {name: jnp.int32(i) for i, name in enumerate(regimes_dict)}
+        {name: jnp.int32(i) for i, name in enumerate(("src", "target", "fallback"))}
     )
     bound = bind_laws(laws)
     finalized = finalize_regimes(
@@ -188,7 +188,14 @@ def _process(
     )
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized, laws=bound, ages=ages
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
+            user_regimes=finalized,
+            laws=bound,
+            ages=ages,
         ),
         user_regimes=finalized,
         ages=ages,

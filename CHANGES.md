@@ -5,6 +5,20 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Python 3.15 and explicit orders for stages, transition outputs and policy axes
+
+- PyLCM now requires Python 3.15 or later. Use the built-in `frozendict` for immutable
+  solver inputs and outputs.
+- Pass `Model.stages` as a tuple of pairs in chronological order. For example, use
+  `stages=(("work", ("working",)), ("spend", ("spending", "final")))`.
+- For a `JointTransition` with several outputs, set `output_order` to a tuple naming
+  every output exactly once. A single output needs no separate order.
+- Use `PolicyLookup.action_names` to interpret the action axes of the returned arrays.
+  These names are available even when taste shocks leave `actions` unset.
+- A regime records its state, action and constraint declarations in `state_order`,
+  `action_order` and `constraint_order`. Use the returned layout for each array.
+  Discrete actions precede continuous ones on a policy grid.
+
 ### A kernel names the order of its programs; solvers hand over frozendicts
 
 - A period kernel with several core programs implements `core_program_order()`,
@@ -71,16 +85,28 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   transfers favour. Each must name a member of the regime. Both directions used to
   favour the first `utilities` key.
 
-### A law for a state that no regime carries is refused
+### The simulation planner narrows the agent tile before the action product
 
-- A `state_transitions` entry for a state that neither its own regime nor any of its
-  target regimes carries was dropped without a word. It now raises
-  `ModelInitializationError` that names the entry (`state_transitions['<state>']`), its regime and the
-  targets that lack the state. The targets are the edges declared in
-  `Model(edges=...)`, so a target that a probability fixed at zero removes still
-  counts. A law for a state that some targets carry keeps its laws toward those
-  targets, as before. A law for one of the regime's own states is still required,
-  also where no target carries that state.
+- Under a device-memory budget without a pinned `axis_widths["agent"]`, a simulation
+  whose whole population does not fit beside the whole action product first narrows the
+  inner agent tile and keeps every other axis at its full extent, or at the width a pin
+  or ceiling gives it. The tile is found by bisection over the powers of two from 64 up
+  to the population, after the 64-agent tile is shown to fit. Only when the narrowest
+  such tile is refused does the planner fall back to the conservative map that narrows
+  the action product. Splitting agents adds no reduction, while a narrow action block
+  reduces the product in many sequential blocks and loses the structure of the action
+  grids, which can make a simulation several times slower.
+- Chunk receipts report `frontier_version=4`.
+
+### An argument naming another regime's state or action is refused
+
+- An argument of a regime function, constraint, state law, joint transition, composition
+  action function or regime law that names a state or action declared only by other
+  regimes of the model became a free parameter without notice. It now raises
+  `ModelInitializationError` at model creation, naming the regime, the function, the
+  argument and the regimes that declare it, also when `fixed_params` supplies the name.
+- Gate predicates and route projections keep reading such a name as an edge parameter:
+  they run on the target's grid, not the source's.
 
 ### Fan, Seshadri and Taber (2024) and Hurst, Keys, Seru and Vavra (2016) as examples in two regime layouts
 
@@ -100,28 +126,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   carries both income states. A test solves and simulates both on a small grid and
   checks that values, choices and simulated paths agree.
 
-### An argument naming another regime's state or action is refused
+### A law for a state that no regime carries is refused
 
-- An argument of a regime function, constraint, state law, joint transition, composition
-  action function or regime law that names a state or action declared only by other
-  regimes of the model became a free parameter without notice. It now raises
-  `ModelInitializationError` at model creation, naming the regime, the function, the
-  argument and the regimes that declare it, also when `fixed_params` supplies the name.
-- Gate predicates and route projections keep reading such a name as an edge parameter:
-  they run on the target's grid, not the source's.
-
-### The simulation planner narrows the agent tile before the action product
-
-- Under a device-memory budget without a pinned `axis_widths["agent"]`, a simulation
-  whose whole population does not fit beside the whole action product first narrows the
-  inner agent tile and keeps every other axis at its full extent, or at the width a pin
-  or ceiling gives it. The tile is found by bisection over the powers of two from 64 up
-  to the population, after the 64-agent tile is shown to fit. Only when the narrowest
-  such tile is refused does the planner fall back to the conservative map that narrows
-  the action product. Splitting agents adds no reduction, while a narrow action block
-  reduces the product in many sequential blocks and loses the structure of the action
-  grids, which can make a simulation several times slower.
-- Chunk receipts report `frontier_version=4`.
+- A `state_transitions` entry for a state that neither its own regime nor any of its
+  target regimes carries was dropped without a word. It now raises
+  `ModelInitializationError` that names the entry (`state_transitions['<state>']`), its regime and the
+  targets that lack the state. The targets are the edges declared in
+  `Model(edges=...)`, so a target that a probability fixed at zero removes still
+  counts. A law for a state that some targets carry keeps its laws toward those
+  targets, as before. A law for one of the regime's own states is still required,
+  also where no target carries that state.
 
 ### A shock observed through a pass-through is refused by name
 

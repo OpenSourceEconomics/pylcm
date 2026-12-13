@@ -563,7 +563,7 @@ def _closure_arguments() -> _ClosureArguments:
         "all_regime_names": frozenset(merged_regimes),
         "ages": _CHAIN_AGES,
         "active_periods_by_regime": resolve_regime_schedules(
-            laws=laws, ages=_CHAIN_AGES
+            laws=laws, ages=_CHAIN_AGES, regime_order=("early", "middle", "late")
         ).coverage_by_regime,
         "visited_periods_by_regime": None,
         "targets_by_phase": None,

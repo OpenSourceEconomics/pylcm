@@ -34,7 +34,7 @@ def test_get_next_state_function_with_solve_target() -> None:
         }
     )
     regime_names_to_ids = frozendict(
-        {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
+        {name: jnp.int32(idx) for idx, name in enumerate(("working_life", "dead"))}
     )
     finalized_user_regimes = finalize_regimes(
         user_regimes=frozendict(user_regimes),
@@ -49,7 +49,14 @@ def test_get_next_state_function_with_solve_target() -> None:
         regime_names_to_ids=regime_names_to_ids,
         enable_jit=True,
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized_user_regimes, laws=laws, ages=ages
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
+            user_regimes=finalized_user_regimes,
+            laws=laws,
+            ages=ages,
         ),
     )
 

@@ -224,7 +224,7 @@ def _compile_solve_read(
     candidate = (triple, frozendict({}))
     compiled: dict[Hashable, jax.stages.Compiled] = {}
     backward_induction._lower_and_compile_wave(
-        new_lowerings=frozendict({"shape-only": candidate}),
+        new_lowerings=(("shape-only", candidate),),
         resolved_programs={candidate: resolved},
         all_layouts={
             triple: resolve_output_layout(

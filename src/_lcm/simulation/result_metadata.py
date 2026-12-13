@@ -228,9 +228,8 @@ def _compute_metadata(
     regime_to_members = {
         regime_name: regime.members for regime_name, regime in regimes.items()
     }
-    member_names_to_ids = next(
-        (regime.member_names_to_ids for regime in regimes.values()),
-        frozendict({}),
+    member_names_to_ids = (
+        regimes[regime_names[0]].member_names_to_ids if regime_names else frozendict()
     )
 
     n_agents = _get_n_agents(raw_results)

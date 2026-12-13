@@ -61,6 +61,7 @@ def test_terminal_collective_regime_solves_with_member_axis() -> None:
     ages = AgeGrid(start=0, inclusive_stop=2, step="Y")
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
+            regime_order=("couple",),
             user_regimes=finalize_regimes(
                 user_regimes=frozendict({"couple": regime}),
                 derived_categoricals=frozendict(),

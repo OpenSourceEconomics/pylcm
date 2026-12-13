@@ -2885,7 +2885,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 regimes=regimes,
                 targets=_drawn_code_targets(
                     targets=realization_targets_next_period,
-                    regime_names_to_ids=regime_names_to_ids,
+                    regimes=regimes,
                 ),
                 source=regime_name,
                 when=describe_step(ages=ages, step=period),
@@ -2961,9 +2961,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             )
             if new_entered_through is not None:
                 route_targets = tuple(
-                    sorted(
-                        route_delta, key=lambda target: int(regime_names_to_ids[target])
-                    )
+                    sorted(route_delta, key=lambda target: regimes[target].regime_id)
                 )
                 new_entered_through = run_simulation_operation(
                     memory=memory,
@@ -3006,7 +3004,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     *(
                         leg.realized_fallback.regime
                         for target in sorted(
-                            regime.gated_edges, key=regime_names_to_ids.__getitem__
+                            regime.gated_edges, key=lambda name: regimes[name].regime_id
                         )
                         for leg in regime.gated_edges[target].legs
                     ),
@@ -3118,7 +3116,7 @@ def _take_dissolution_routes(
         base_spaces=base_spaces,
         targets=unique_in_order(
             leg.realized_fallback.regime
-            for source in sorted(regimes, key=regime_names_to_ids.__getitem__)
+            for source in sorted(regimes, key=lambda name: regimes[name].regime_id)
             if (edge := regimes[source].gated_edges.get(regime_name)) is not None
             for leg in edge.legs
         ),
@@ -5630,12 +5628,10 @@ def _egm_value_with_member_axis(*, value: FloatND, regime: Regime) -> FloatND:
 def _drawn_code_targets(
     *,
     targets: Iterable[RegimeName],
-    regime_names_to_ids: RegimeNamesToIds,
+    regimes: frozendict[RegimeName, Regime],
 ) -> tuple[RegimeName, ...]:
     """Order the drawn targets by regime id, as the memory profile records them."""
-    return tuple(
-        sorted(dict.fromkeys(targets), key=lambda name: int(regime_names_to_ids[name]))
-    )
+    return tuple(sorted(set(targets), key=lambda name: regimes[name].regime_id))
 
 
 def _genuine_rows(*, agent_slice: slice | AgentRows, n_real: int) -> np.ndarray:

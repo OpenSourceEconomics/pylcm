@@ -1085,7 +1085,7 @@ def _build_same_period_ref_reader(
             set_annotations=True,
         )
         projection_args[state_name] = tuple(
-            get_union_of_args([projection_funcs[state_name]])
+            inspect.signature(projection_funcs[state_name]).parameters
         )
     coordinate_names = {
         f"{_REF_STATE_PREFIX}{state}" for state in v_interpolation_info.state_names
@@ -1103,9 +1103,16 @@ def _build_same_period_ref_reader(
         - {_REF_V_ARR_NAME},
         ref=ref,
     )
-    arg_names = sorted(
-        {arg for args in projection_args.values() for arg in args}
-        | {v_mapping_arg, params_mapping_arg}
+    arg_names = unique_in_order(
+        (
+            *(
+                arg
+                for state in v_interpolation_info.state_names
+                for arg in projection_args[state]
+            ),
+            v_mapping_arg,
+            params_mapping_arg,
+        )
     )
 
     return _SamePeriodReferenceReader(
@@ -1674,10 +1681,16 @@ def get_member_aggregator(*, aggregators: tuple[EconFunction, ...]) -> EconFunct
         "EconFunction",
         _MemberAggregator(
             aggregators=aggregators,
-            arg_names=(
-                "utility",
-                "CE",
-                *sorted(get_union_of_args(list(aggregators)) - {"utility", "CE"}),
+            arg_names=unique_in_order(
+                (
+                    "utility",
+                    "CE",
+                    *(
+                        arg
+                        for aggregator in aggregators
+                        for arg in inspect.signature(aggregator).parameters
+                    ),
+                )
             ),
         ),
     )
@@ -1785,7 +1798,7 @@ def _get_member_sliced_interpolator(
         per-member interpolated values, member axis trailing.
 
     """
-    arg_names = tuple(get_union_of_args([base_interpolator]))
+    arg_names = tuple(inspect.signature(base_interpolator).parameters)
 
     return _MemberSlicedInterpolator(
         base_interpolator=base_interpolator,
@@ -1968,8 +1981,8 @@ def _get_pointwise_gated_interpolator(
             "ExecutionConfig.sharded_states."
         )
         raise ValueError(msg)
-    interpolator_args = tuple(get_union_of_args([base_interpolator]))
-    combine_args = tuple(get_union_of_args([combine]))
+    interpolator_args = tuple(inspect.signature(base_interpolator).parameters)
+    combine_args = tuple(inspect.signature(combine).parameters)
     reader_context_args = _EDGE_CONTEXT_ARGS & {
         arg for reader in projected_readers for arg in reader.other_args
     }
@@ -1998,34 +2011,34 @@ def _get_pointwise_gated_interpolator(
         landing for landing in landing_names.values() if landing in resolved_names
     }
     landing_counter_args = (
-        set(get_union_of_args([landing_counter])) if landing_counter else set()
+        tuple(inspect.signature(landing_counter).parameters) if landing_counter else ()
     )
-    outer_arg_names = sorted(
-        (
-            set(interpolator_args)
-            | {
-                landing_names.get(name, name)
-                for name in combine_args
-                if name not in context_args
-            }
-            | {
+    hidden = {EDGE_CHANNELS_ARG, *reader_names, *resolved_landing}
+    outer_arg_names = unique_in_order(
+        name
+        for name in (
+            *interpolator_args,
+            *(
+                landing_names.get(arg, arg)
+                for arg in combine_args
+                if arg not in context_args
+            ),
+            *(
                 landing_names[arg]
                 for reader in projected_readers
                 for arg in reader.state_args
-            }
-            | {
+            ),
+            *(
                 arg
                 for reader in projected_readers
                 for arg in reader.other_args
                 if arg not in context_args
-            }
-            | ({"period"} if context_args else set())
-            | (set(resolver_arg_names) if resolved_landing else set())
-            | landing_counter_args
+            ),
+            *(("period",) if context_args else ()),
+            *(resolver_arg_names if resolved_landing else ()),
+            *landing_counter_args,
         )
-        - {EDGE_CHANNELS_ARG}
-        - reader_names
-        - resolved_landing
+        if name not in hidden
     )
 
     return _PointwiseGatedInterpolator(
@@ -2045,7 +2058,7 @@ def _get_pointwise_gated_interpolator(
         resolved_landing=frozenset(resolved_landing),
         projected_readers=projected_readers,
         landing_counter=landing_counter,
-        landing_counter_args=tuple(sorted(landing_counter_args)),
+        landing_counter_args=landing_counter_args,
         fallback_checks=fallback_checks,
         process_nodes=frozendict(process_nodes),
         arg_names=tuple(outer_arg_names),
@@ -2500,7 +2513,7 @@ def _get_compute_CE(
     }
     gated_scalar_arg_names = {
         target_regime_name: tuple(
-            arg for arg in get_union_of_args([reader]) if arg != "next_V_arr"
+            arg for arg in inspect.signature(reader).parameters if arg != "next_V_arr"
         )
         for target_regime_name, reader in gated_scalar_readers.items()
     }
@@ -2541,13 +2554,14 @@ def _get_compute_CE(
         ),
     )
 
+    ordered = tuple(continuations[name] for name in period_targets)
     deps = (
         compute_regime_transition_probs,
-        *(c.next_states for c in continuations.values()),
-        *(c.lottery_weights for c in continuations.values()),
+        *(c.next_states for c in ordered),
+        *(c.lottery_weights for c in ordered),
         *(
             weights
-            for c in continuations.values()
+            for c in ordered
             if c.lottery_contraction is not None
             for weights in c.lottery_contraction.weight_functions
         ),
@@ -3880,19 +3894,21 @@ def _get_interpolator_resolving_draws(
         enforce_signature=False,
         set_annotations=True,
     )
-    resolver_args = get_union_of_args([resolve])
-    interpolator_args = get_union_of_args([next_V_interpolator])
+    resolver_args = tuple(inspect.signature(resolve).parameters)
+    interpolator_args = tuple(inspect.signature(next_V_interpolator).parameters)
     read_as_a_draw = tuple(name for name in stochastic_names if name in resolver_args)
-    support_args = {
+    support_args = tuple(
         support_provider_names[name]
         for name in read_as_a_draw
         if name in support_provider_names
-    }
-    arg_names = sorted(
-        (interpolator_args - set(draw_dependent_names)) | resolver_args | support_args
     )
-
-    resolver_arg_names = sorted(resolver_args | support_args)
+    resolver_arg_names = unique_in_order((*resolver_args, *support_args))
+    arg_names = unique_in_order(
+        (
+            *(arg for arg in interpolator_args if arg not in draw_dependent_names),
+            *resolver_arg_names,
+        )
+    )
 
     resolve_at_this_node = _ResolveAtNode(
         read_as_a_draw=read_as_a_draw,
@@ -4532,7 +4548,7 @@ def _get_landing_process_nodes(
 
     """
     nodes: dict[TransitionFunctionName, Float1D] = {}
-    for state_name in sorted(set(read_state_names)):
+    for state_name in unique_in_order(read_state_names):
         next_name = f"next_{state_name}"
         grid = v_interpolation_info.discrete_states.get(state_name)
         if next_name not in node_variables or not isinstance(
@@ -4799,8 +4815,8 @@ def _with_landing_counts(
     *, read_value: Callable[..., FloatND], count_landings: Callable[..., IntND]
 ) -> _WithLandingCounts:
     """Pair a target's value reader with the counter of its raw landings."""
-    value_args = tuple(get_union_of_args([read_value]))
-    count_args = tuple(get_union_of_args([count_landings]))
+    value_args = tuple(inspect.signature(read_value).parameters)
+    count_args = tuple(inspect.signature(count_landings).parameters)
     return _WithLandingCounts(
         read_value=read_value,
         value_args=value_args,

@@ -19,7 +19,10 @@ def _no_op() -> None:
 
 
 def _device(*, platform: str, index: int) -> jax.Device:
-    return cast("jax.Device", Mock(spec=jax.Device, id=index, platform=platform))
+    return cast(
+        "jax.Device",
+        Mock(spec=jax.Device, id=index, platform=platform, process_index=0),
+    )
 
 
 def _bytes(spans: tuple[tuple[int, int], ...]) -> set[int]:

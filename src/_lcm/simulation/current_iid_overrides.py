@@ -32,8 +32,8 @@ from lcm.typing import (
 lazy from _lcm.simulation.initial_conditions import resolve_initial_periods
 lazy from _lcm.simulation.shock_paths import _agent_occupancy
 
-type CurrentIIDOverrideSchema = tuple[
-    tuple[ShockName, Literal["base", "physical"], str], ...
+type CurrentIIDOverrideSchema = frozendict[
+    ShockName, tuple[Literal["base", "physical"], str]
 ]
 
 
@@ -51,13 +51,14 @@ class CurrentIIDOverrides:
     @property
     def schema(self) -> CurrentIIDOverrideSchema:
         """Return array-free tag/dtype identity for exact native prototypes."""
-        return tuple(
-            (
-                name,
-                "base" if isinstance(value, BaseInnovations) else "physical",
-                value.values.dtype.str,  # noqa: PD011 - tagged numeric record
-            )
-            for name, value in sorted((dict(self.entries) | dict(self.paths)).items())
+        return frozendict(
+            {
+                name: (
+                    "base" if isinstance(value, BaseInnovations) else "physical",
+                    value.values.dtype.str,  # noqa: PD011 - tagged numeric record
+                )
+                for name, value in (self.entries | self.paths).items()
+            }
         )
 
 
@@ -289,13 +290,13 @@ def current_iid_override_prototype(
     return frozendict(
         {
             name: CurrentIIDOverride(
-                kind=kind,
+                kind=schema[name][0],
                 values=jax.ShapeDtypeStruct(
-                    (n_agents,), np.dtype(dtype), sharding=sharding
+                    (n_agents,), np.dtype(schema[name][1]), sharding=sharding
                 ),
                 active=jax.ShapeDtypeStruct((n_agents,), np.bool_, sharding=sharding),
             )
-            for name, kind, dtype in schema
-            if name in names
+            for name in names
+            if name in schema
         }
     )

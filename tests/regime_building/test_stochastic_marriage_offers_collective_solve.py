@@ -265,12 +265,20 @@ def _solve_offer_regimes(
     )
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized, laws=laws, ages=ages
+            regime_order=("single_f", "single_f_terminal", "married_terminal"),
+            user_regimes=finalized,
+            laws=laws,
+            ages=ages,
         ),
         user_regimes=finalized,
         ages=ages,
         regime_names_to_ids=frozendict(
-            {name: jnp.int32(i) for i, name in enumerate(user_regimes)}
+            {
+                name: jnp.int32(i)
+                for i, name in enumerate(
+                    ("single_f", "single_f_terminal", "married_terminal")
+                )
+            }
         ),
         enable_jit=enable_jit,
     )
@@ -474,12 +482,20 @@ def test_endogenous_offer_distribution_is_rejected() -> None:
     )
     processed = process_regimes(
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized, laws=laws, ages=ages
+            regime_order=("single_f", "single_f_terminal", "married_terminal"),
+            user_regimes=finalized,
+            laws=laws,
+            ages=ages,
         ),
         user_regimes=finalized,
         ages=ages,
         regime_names_to_ids=frozendict(
-            {n: jnp.int32(i) for i, n in enumerate(regimes)}
+            {
+                n: jnp.int32(i)
+                for i, n in enumerate(
+                    ("single_f", "single_f_terminal", "married_terminal")
+                )
+            }
         ),
         enable_jit=False,
     )

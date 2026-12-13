@@ -97,7 +97,7 @@ def unsupported_reason(  # noqa: C901, PLR0911, PLR0912 - one refusal per constr
         reason = _unsupported_destination(build)
         if reason:
             return reason
-    if any(build.current_iid_plans.values()) and _post_decision_lotteries(build):
+    if any(build.current_iid_plans.values()) and _has_post_decision_lotteries(build):
         # the IR lowers current-period shocks and post-decision shocks, not both in one
         # regime (pylcm's shock timing is not in the build context, so a lottery that is
         # not a target state's law counts as a post-decision shock)
@@ -158,21 +158,35 @@ def period_signature(*, build: SolverBuildContext, period: int) -> Hashable:
     the targets' grids as this period reads them (period + 1), and the current shocks'
     node banks (resolved per exact age).
     """
-    sig: list[Hashable] = []
-    for name, f in {**build.functions, **build.constraints}.items():
-        if isinstance(f, PeriodizedEconFunction):
-            sig.append((name, f.signature(period)))
-    if build.period_to_state_nodes is not None:
-        for name, nodes in sorted(build.period_to_state_nodes.get(period, {}).items()):
-            sig.append((name, np.asarray(nodes).tobytes()))
+    functions = frozendict(
+        {
+            name: func.signature(period)
+            for name, func in {**build.functions, **build.constraints}.items()
+            if isinstance(func, PeriodizedEconFunction)
+        }
+    )
+    state_nodes = (
+        frozendict()
+        if build.period_to_state_nodes is None
+        else frozendict(
+            {
+                name: np.asarray(nodes).tobytes()
+                for name, nodes in build.period_to_state_nodes.get(period, {}).items()
+            }
+        )
+    )
+    target_nodes = {}
     if build.period_to_regime_v_interp is not None:
-        infos = target_infos(build=build, period=period + 1)
-        for target, info in sorted(infos.items()):
-            for name, grid in sorted(
-                {**info.discrete_states, **info.continuous_states}.items()
-            ):
+        for target, info in target_infos(build=build, period=period + 1).items():
+            for name, grid in {
+                **info.discrete_states,
+                **info.continuous_states,
+            }.items():
                 values = grid_values(grid)
-                sig.append((target, name, None if values is None else values.tobytes()))
+                target_nodes[target, name] = (
+                    None if values is None else values.tobytes()
+                )
+    sig: list[Hashable] = [functions, state_nodes, frozendict(target_nodes)]
     plan = build.current_iid_plans.get(period)
     if plan is not None:
         leaves = jax.tree.leaves(plan.node_operands)
@@ -199,18 +213,17 @@ def target_infos(
     )
 
 
-def _post_decision_lotteries(build: SolverBuildContext) -> list[QualifiedName]:
-    """Return the weight functions of lotteries that are not a target state's law."""
-    out = []
+def _has_post_decision_lotteries(build: SolverBuildContext) -> bool:
+    """Whether a lottery has weights but is not a target state's law."""
     for target, info in build.regime_to_v_interpolation_info.items():
         states = {f"next_{s}" for s in info.state_names}
         prefix = f"weight_{target}__"
-        out += [
-            n
+        if any(
+            n.startswith(prefix) and n.removeprefix(prefix) not in states
             for n in build.functions
-            if n.startswith(prefix) and n.removeprefix(prefix) not in states
-        ]
-    return out
+        ):
+            return True
+    return False
 
 
 def _resolved[F: (EconFunctionsMapping, ConstraintFunctionsMapping)](

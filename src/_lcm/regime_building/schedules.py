@@ -315,6 +315,7 @@ def resolve_regime_schedules(
     *,
     laws: frozendict[RegimeName, RegimeLaw],
     ages: TimeAxis,
+    regime_order: tuple[RegimeName, ...],
     source_ages_by_phase: frozendict[
         PhaseKey, frozendict[RegimeName, frozendict[RegimeName, frozenset[UserAge]]]
     ]
@@ -325,6 +326,11 @@ def resolve_regime_schedules(
     Nothing is lowered here: `lower_demanded_transitions` lowers only the laws
     demand selects. `laws` maps each regime to its graph-bound `RegimeLaw`.
     """
+
+    def ordered(names: frozenset[RegimeName]) -> tuple[RegimeName, ...]:
+        """Emit each reached destination once, by regime ID."""
+        return tuple(name for name in regime_order if name in names)
+
     all_periods = tuple(range(step_count(ages)))
     coverage: dict[RegimeName, tuple[int, ...]] = {}
     support: dict[PhaseKey, dict[RegimeName, frozendict[int, tuple[str, ...]]]] = {
@@ -376,15 +382,17 @@ def resolve_regime_schedules(
         for phase, side_by_period in side_by_phase.items():
             support[phase][name] = frozendict(
                 {
-                    step: _edge_support(
-                        law=law,
-                        source=name,
-                        period=step,
-                        ages=ages,
-                        regime_names=frozenset(laws),
-                        source_ages=None
-                        if source_ages_by_phase is None
-                        else source_ages_by_phase[phase],
+                    step: ordered(
+                        _edge_support(
+                            law=law,
+                            source=name,
+                            period=step,
+                            ages=ages,
+                            regime_names=frozenset(laws),
+                            source_ages=None
+                            if source_ages_by_phase is None
+                            else source_ages_by_phase[phase],
+                        )
                     )
                     for step, law in side_by_period.items()
                 }
@@ -394,7 +402,9 @@ def resolve_regime_schedules(
         simulation_support = support["simulation"][name]
         value_reads["solution"][name] = frozendict(
             {
-                step: _fallbacks(gated_edges=gated, targets=targets, side="solve")
+                step: ordered(
+                    _fallbacks(gated_edges=gated, targets=targets, side="solve")
+                )
                 for step, targets in solution_support.items()
             }
         )
@@ -403,7 +413,9 @@ def resolve_regime_schedules(
         )
         landings[name] = frozendict(
             {
-                step: _fallbacks(gated_edges=gated, targets=targets, side="simulate")
+                step: ordered(
+                    _fallbacks(gated_edges=gated, targets=targets, side="simulate")
+                )
                 for step, targets in simulation_support.items()
             }
         )
@@ -979,13 +991,13 @@ def _fallbacks(
     gated_edges: frozendict[RegimeName, GatedEdge],
     targets: tuple[RegimeName, ...],
     side: Side,
-) -> tuple[RegimeName, ...]:
+) -> frozenset[RegimeName]:
     """The gate-closed regimes of the reached gated `targets`, for one phase side."""
-    return tuple(
+    return frozenset(
         (route.solve_fallback if side == "solve" else route.simulate_fallback).regime
         for target in targets
         if target in gated_edges
-        for route in gated_edges[target].legs.values()  # noqa: MOR002 - feeds the demand worklist and the read-kind lookup, whose results are sets
+        for route in gated_edges[target].legs.values()
     )
 
 
@@ -1388,13 +1400,13 @@ def _edge_support(
     regime_names: frozenset[RegimeName],
     source_ages: frozendict[RegimeName, frozendict[RegimeName, frozenset[UserAge]]]
     | None,
-) -> tuple[str, ...]:
+) -> frozenset[str]:
     """The targets one phase side of a law declares that an edge admits.
 
     `source_ages` maps source to target to the source ages its edges select;
     `None` admits every declared target.
     """
-    return tuple(
+    return frozenset(
         target
         for target in _declared_support(law=law, regime_names=regime_names)
         if source_ages is None
@@ -1405,24 +1417,24 @@ def _edge_support(
 
 def _declared_support(
     *, law: PhaseLaw, regime_names: frozenset[RegimeName]
-) -> tuple[str, ...]:
+) -> frozenset[str]:
     """The targets one nonterminal law declares."""
     if isinstance(law, str):
-        support: tuple[str, ...] = (law,)
+        support = frozenset({law})
     elif isinstance(
         law, _SupportedDeterministicTransition | _SupportedStochasticTransition
     ):
-        support = tuple(law.targets)
+        support = frozenset(law.targets)
     elif isinstance(law, frozendict):
-        support = tuple(law)
+        support = frozenset(law)
     else:
-        support = ()
+        support = frozenset()
     _fail_if_unknown_targets(targets=support, regime_names=regime_names)
     return support
 
 
 def _fail_if_unknown_targets(
-    *, targets: tuple[RegimeName, ...], regime_names: frozenset[RegimeName]
+    *, targets: frozenset[RegimeName], regime_names: frozenset[RegimeName]
 ) -> None:
     unknown = sorted(set(targets) - regime_names)
     if unknown:

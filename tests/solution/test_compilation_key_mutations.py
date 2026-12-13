@@ -388,7 +388,7 @@ def test_admission_is_checked_per_candidate_not_per_lowering_key(
         return original_measure(**kwargs)
 
     def _count_wave(**kwargs: Unpack[LowerWaveKwargs]) -> None:
-        lowered.extend(kwargs["new_lowerings"])
+        lowered.extend(k for k, _ in kwargs["new_lowerings"])
         original_wave(**kwargs)
 
     monkeypatch.setattr(backward_induction, "_measure_variant", _count_measure)

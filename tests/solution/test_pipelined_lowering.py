@@ -13,6 +13,7 @@ from _lcm.execution.core_program import (
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     ResolvedCoreProgram,
+    TiledOutputAxis,
 )
 from _lcm.execution.output_layout import (
     VALUE,
@@ -62,27 +63,37 @@ def _run_wave(*, n_workers: int) -> dict[Hashable, jax.stages.Compiled]:
     """Lower and compile one wave of three distinct programs."""
     wealth = jnp.linspace(0.0, 1.0, 8)
     candidates: dict[Hashable, backward_induction._CoreCandidate] = {
-        key: ((key, 0, key), frozendict({})) for key in _KEYS
+        key: ((key, 0, key), frozendict({"wealth": i + 1}))
+        for i, key in enumerate(_KEYS)
     }
     resolved = {
-        candidate: ResolvedCoreProgram(
-            name=candidate[0][2],
+        candidates[key]: ResolvedCoreProgram(
+            name=key,
             function=_program,
             arguments=frozendict({"wealth": wealth}),
             static_kwargs=frozendict({"scale": i + 1}),
-            requirements=CoreExecutionRequirements(),
+            requirements=CoreExecutionRequirements(
+                tiled_axes=(
+                    TiledOutputAxis(
+                        name="wealth",
+                        state_names=("wealth",),
+                        extent=len(_KEYS),
+                        width_keyword="scale",
+                    ),
+                ),
+            ),
             output_roles=VALUE,
             disposition=CoreExecutionDisposition.PLANNED,
             donation_candidates=(),
-            tile_widths=frozendict({}),
+            tile_widths=candidates[key][1],
             specialization_key=(),
             input_transfer_plan=(),
         )
-        for i, (key, candidate) in enumerate(candidates.items())
+        for i, key in enumerate(_KEYS)
     }
     compiled: dict[Hashable, jax.stages.Compiled] = {}
     backward_induction._lower_and_compile_wave(
-        new_lowerings=frozendict(candidates),
+        new_lowerings=tuple((key, candidates[key]) for key in _KEYS),
         resolved_programs=resolved,
         all_layouts={
             triple: _layout(core_key=triple[2], wealth=wealth)

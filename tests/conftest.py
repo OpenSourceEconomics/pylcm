@@ -815,6 +815,7 @@ def _frozen_law(law: TransitionLaw | None) -> RegimeLawDeclaration:
 
 def build_prepared_structure(
     *,
+    regime_order: tuple[RegimeName, ...],
     user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
     ages: AgeGrid,
@@ -827,15 +828,15 @@ def build_prepared_structure(
     regime's law as `Model(edges=...)` binds it (see `bind_laws`); the
     structure carries the engine laws demand lowers them to.
     """
-    # Regime codes follow the regimes' order, as in `Model`.
-    laws = frozendict({name: laws[name] for name in user_regimes})
-    schedules = resolve_regime_schedules(laws=laws, ages=ages)
+    schedules = resolve_regime_schedules(
+        laws=laws, ages=ages, regime_order=regime_order
+    )
     lowered = lower_demanded_transitions(
         schedules=schedules,
         declared_transitions=frozendict(
             {name: law.transition for name, law in laws.items()}
         ),
-        code_by_name=frozendict({name: code for code, name in enumerate(laws)}),
+        code_by_name=frozendict({name: code for code, name in enumerate(regime_order)}),
     )
     # Lowering keeps the law; source-owned gates stay attached.
     bound = frozendict(
@@ -848,7 +849,7 @@ def build_prepared_structure(
         }
     )
     return prepare_model_structure(
-        regime_names_by_id=tuple(laws),
+        regime_names_by_id=regime_order,
         user_regimes=user_regimes,
         laws=bound,
         ages=ages,

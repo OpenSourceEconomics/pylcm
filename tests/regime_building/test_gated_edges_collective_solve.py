@@ -243,6 +243,12 @@ def _solve_consent(
     ages = AgeGrid(start=0, inclusive_stop=2, step="Y")
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
+            regime_order=(
+                "single_f",
+                "single_f_terminal",
+                "single_m_terminal",
+                "married_terminal",
+            ),
             user_regimes=finalize_regimes(
                 user_regimes=frozendict(_make_consent_regimes()),
                 derived_categoricals=frozendict(),
@@ -362,6 +368,12 @@ def test_raw_ungated_mixed_transition_still_rejected() -> None:
     with pytest.raises(NotImplementedError, match="members"):
         process_regimes(
             prepared_structure=build_prepared_structure(
+                regime_order=(
+                    "single_f",
+                    "single_f_terminal",
+                    "single_m_terminal",
+                    "married_terminal",
+                ),
                 user_regimes=finalize_regimes(
                     user_regimes=frozendict(regimes),
                     derived_categoricals=frozendict(),
@@ -381,7 +393,17 @@ def test_raw_ungated_mixed_transition_still_rejected() -> None:
             ),
             ages=ages,
             regime_names_to_ids=frozendict(
-                {n: jnp.int32(i) for i, n in enumerate(regimes)}
+                {
+                    n: jnp.int32(i)
+                    for i, n in enumerate(
+                        (
+                            "single_f",
+                            "single_f_terminal",
+                            "single_m_terminal",
+                            "married_terminal",
+                        )
+                    )
+                }
             ),
             enable_jit=False,
         )
