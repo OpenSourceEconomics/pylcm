@@ -22,6 +22,8 @@ from lcm.exceptions import GateReadsValueError, RegimeInitializationError
 from lcm.phased import Phased
 from lcm.typing import MemberName, UserFunction
 
+type ParetoNormalization = Literal["pointwise", "none"]
+
 
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
@@ -59,7 +61,7 @@ class ParetoObjective:
     candidate, whose maximizer is a Pareto optimum of no fixed weighting.
     """
 
-    normalization: str = "pointwise"
+    normalization: ParetoNormalization = "pointwise"
     """How the declared weights are turned into the weights actually used.
 
     - `"pointwise"` (the default) divides by the total at each cell, so the

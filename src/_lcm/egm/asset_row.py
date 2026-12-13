@@ -535,7 +535,7 @@ class _SolveOneNode:
         utility_of_action = BoundUtilityOfAction(
             utility_func=pieces.utility_func,
             action_name=pieces.action_name,
-            bound=node_pool,
+            bound=frozendict(node_pool),
         )
         compute_node = _get_compute_node(
             pieces=pieces,

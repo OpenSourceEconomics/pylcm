@@ -260,7 +260,7 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
     initial = household.get_initial_conditions(n_agents=4, model=model)
     solution = model.solve(params=params, log_level="off", max_compilation_workers=1)
     profiles: dict[
-        tuple[int, int, tuple[tuple[str, int], ...]],
+        tuple[int, int, frozendict[str, int]],
         tuple[tuple[Hashable, ...], CompiledSimulationProgram, Hashable],
     ] = {}
     planning = [False]
@@ -318,7 +318,7 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
             assert compiled.memory.records
             keys = [key for key, entry in self.cache.items() if entry is compiled]
             assert len(keys) == 1
-            identity = id(self), id(program.function), tuple(call["widths"].items())
+            identity = id(self), id(program.function), frozendict(call["widths"])
             record = (
                 cast("tuple[Hashable, ...]", keys[0]),
                 compiled,
@@ -339,7 +339,7 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
     ) -> CompiledSimulationProgram:
         if not planning[0] and not checked and program.name == "simulate_exit_full":
             assert profiles
-            identity = id(self), id(program.function), tuple(widths.items())
+            identity = id(self), id(program.function), widths
             assert identity in profiles, (
                 "Real exit needs its same-runtime/function/width profile"
             )

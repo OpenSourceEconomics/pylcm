@@ -631,9 +631,7 @@ class _ContinuationInfoLookup:
     def __call__(self, period: int) -> frozendict[RegimeName, VInterpolationInfo]:
         if self.period_to_regime_v_interp is None:
             return self.regime_to_v_interpolation_info
-        per_period = self.period_to_regime_v_interp.get(
-            period + 1, cast("frozendict[RegimeName, VInterpolationInfo]", {})
-        )
+        per_period = self.period_to_regime_v_interp.get(period + 1, frozendict())
         return frozendict(
             {
                 regime_name: per_period.get(regime_name, info)
@@ -945,7 +943,7 @@ def _representative_regime(
         )
         for name, spec in user_regime.states.items()
     }
-    return user_regime.replace(
+    return user_regime.rebuild(
         functions=functions,
         constraints=constraints,
         states=states,

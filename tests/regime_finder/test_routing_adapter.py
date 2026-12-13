@@ -2,6 +2,7 @@
 
 import pytest
 import ast
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -121,3 +122,34 @@ def test_answer_bearing_pairs_are_rejected() -> None:
     config["pairs"] = [["one", "two"]]
     with pytest.raises(SourceAdapterError):
         analyze_routing_source(source, api, config)
+
+
+def test_foerster_fixture_records_current_and_original_bytes() -> None:
+    root = Path(__file__).parent / "examples/source_inputs"
+    metadata = json.loads((root / "source-provenance.json").read_text())
+    (entry,) = (
+        row for row in metadata["sources"] if row["path"] == "foerster/model.py"
+    )
+    payload = (root / "foerster/model.py.txt").read_bytes()
+    insertion = b"        tie_order=names,\n"
+    original = payload.replace(insertion, b"", 1)
+    original_hash = "050a1be629e7275d16bf110d10ccfffeef0d27c4859d7d5c54934fd9b40a302d"
+    assert (
+        entry["sha256"],
+        entry["bytes"],
+        entry["copy"],
+        entry.get("original_sha256"),
+        entry.get("original_bytes"),
+        "tie_order=names" in entry.get("adaptation", ""),
+        payload.count(insertion),
+        hashlib.sha256(original).hexdigest(),
+    ) == (
+        hashlib.sha256(payload).hexdigest(),
+        len(payload),
+        "ADAPTED_FOR_PYTHON_315_API",
+        original_hash,
+        len(original),
+        True,
+        1,
+        original_hash,
+    )

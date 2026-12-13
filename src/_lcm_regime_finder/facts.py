@@ -16,6 +16,7 @@ they read and forces at most what they force.
 
 import ast
 import time
+from fractions import Fraction
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ProcessPoolExecutor
 import functools
@@ -23,7 +24,7 @@ from itertools import product
 from typing import Literal, Protocol
 
 from .expressions import AdmissionError, jsonable, partial
-from .records import canonical
+from .records import JSONValue, canonical
 from .implicit.implicit_core import MDD
 from .semantic_check import (
     _UNKNOWN,
@@ -39,7 +40,12 @@ from .semantic_check import (
     _static,
 )
 
+# Declarations are input records whose keys depend on the admitted schema.
 type Record = dict
+type CoordinateValues = dict[str, JSONValue | Fraction]
+type MetadataReadKey = tuple[str, str, str, tuple[str, ...], tuple[tuple[str, str], ...]]
+type DiagramKey = tuple[str, str, str, frozenset[str], int | None]
+type DenseReadKey = tuple[*DiagramKey, tuple[tuple[str, int], ...]]
 type FactsBackendName = Literal["metadata", "dense", "implicit"]
 
 FACTS_BACKENDS: tuple[FactsBackendName, ...] = ("metadata", "dense", "implicit")
@@ -69,12 +75,12 @@ class Facts(Protocol):
         ...
 
     @property
-    def constants(self) -> Mapping[str, dict]:
+    def constants(self) -> Mapping[str, CoordinateValues]:
         """Each cell's states with a single value."""
         ...
 
     @property
-    def forced(self) -> Mapping[str, dict]:
+    def forced(self) -> Mapping[str, CoordinateValues]:
         """Each cell's actions with a single admissible value."""
         ...
 
@@ -106,7 +112,7 @@ class Facts(Protocol):
         ...
 
 
-def phases(record: Mapping) -> tuple[str, ...]:
+def phases(record: Record) -> tuple[str, ...]:
     """Return the phases a consumer or relation applies in."""
     phase = record.get("phase", "both")
     return ("solve", "simulation") if phase == "both" else (phase,)
@@ -336,10 +342,10 @@ class MetadataFacts:
         self.domains = declarations["domains"]
         self.relations = declarations["relations"]
         self._transition_contexts = transition_provider_index(relations=self.relations, callbacks=self.callbacks)
-        self._cache: dict = {}
+        self._cache: dict[MetadataReadKey, frozenset[str]] = {}
         self._env_cache: dict = {}
-        self.forced: dict[str, dict] = {}
-        self.constants: dict[str, dict] = {}
+        self.forced: dict[str, CoordinateValues] = {}
+        self.constants: dict[str, CoordinateValues] = {}
         for c in self.cells.values():
             for kind in ("states", "actions"):
                 if not isinstance(c[kind], dict):
@@ -480,7 +486,7 @@ class MetadataFacts:
                     pass
         return False
 
-    def forced_actions(self, cell):
+    def forced_actions(self, cell) -> CoordinateValues:
         result = {}
         constraints = [x for x in cell.get("consumers", [])
                        if x.get("kind") in ("constraint", "feasibility", "feasible") and x.get("callback")]
@@ -637,10 +643,10 @@ class SourceFacts:
         self._contexts = _original_transition_contexts(
             relations=[r for r in self.relations if r.get("support") != "zero"], callbacks=self.callbacks
         )
-        self._cache: dict = {}
-        self.constants: dict[str, dict] = {}
-        self.forced: dict[str, dict] = {}
-        self._static: dict[str, dict] = {}
+        self._cache: dict[DenseReadKey, frozenset[str]] = {}
+        self.constants: dict[str, CoordinateValues] = {}
+        self.forced: dict[str, CoordinateValues] = {}
+        self._static: dict[str, CoordinateValues] = {}
 
     def _cell_facts(self, cid: str) -> None:
         """Compute one cell's forced actions, then the reads the closure will ask for."""
@@ -677,7 +683,7 @@ class SourceFacts:
         except (TimeoutError, FactsBudgetError):
             raise FactsBudgetError(backend="dense", unfinished=set(self.cells) - finished, limit="time budget") from None
 
-    def _forced_actions(self, cell: Record, static: dict) -> dict:
+    def _forced_actions(self, cell: Record, static: dict) -> CoordinateValues:
         result = {}
         constraints = [c for c in cell.get("consumers", []) if c.get("kind") in {"constraint", "feasible", "feasibility"}]
         decision_phases = cell.get("decision_phases", ("solve", "simulation"))
@@ -787,7 +793,7 @@ class ImplicitFacts:
         self.decl = dense.decl
         self.cells, self.callbacks, self.domains = dense.cells, dense.callbacks, dense.domains
         self.relations, self.constants, self.forced = dense.relations, dense.constants, dense.forced
-        self._diagrams: dict = {}
+        self._diagrams: dict[DiagramKey, tuple[MDD, int]] = {}
 
     def identity_update(self, update, axis, target_axis):
         return self.dense.identity_update(update, axis, target_axis)

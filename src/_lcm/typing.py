@@ -447,6 +447,10 @@ type LoweringDescriptor = (
 
 # A value that `json.dumps` writes and `json.loads` reads back.
 type JSONValue = JSONScalar | Sequence[JSONValue] | _TreeDict[str, JSONValue] | None
+# A published JSON tree with immutable object and array nodes.
+type FrozenJSONValue = (
+    JSONScalar | tuple[FrozenJSONValue, ...] | frozendict[str, FrozenJSONValue] | None
+)
 
 # A host NumPy operand, as opposed to a device `jax.Array`.
 type HostArray = npt.NDArray[np.generic]

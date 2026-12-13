@@ -59,7 +59,9 @@ _TREE_FIELDS: dict[str, Callable[[], _EngineTree]] = {
 }
 
 
-@pytest.mark.parametrize("read", list(_TREE_FIELDS.values()), ids=list(_TREE_FIELDS))
+@pytest.mark.parametrize(
+    "read", [pytest.param(read, id=name) for name, read in _TREE_FIELDS.items()]
+)
 def test_engine_tree_field_round_trips_through_jax_tree_utilities(
     read: Callable[[], _EngineTree],
 ) -> None:
@@ -69,8 +71,6 @@ def test_engine_tree_field_round_trips_through_jax_tree_utilities(
 
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
-    assert (type(field), type(rebuilt), tuple(rebuilt)) == (
-        frozendict,
-        frozendict,
-        tuple(field),
-    )
+    assert type(field) is type(rebuilt) is frozendict
+    assert rebuilt.keys() == field.keys()
+    assert all(rebuilt[name] is field[name] for name in field)

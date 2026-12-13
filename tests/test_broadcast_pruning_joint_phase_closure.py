@@ -25,6 +25,7 @@ from typing_extensions import TypedDict
 
 from _lcm.model_graph import bind_edge_laws
 from _lcm.regime_building.broadcast import (
+    ModelSlotOrder,
     ModelSlots,
     _joint_phase_closure,
     merge_model_slots,
@@ -537,7 +538,10 @@ def _closure_arguments() -> _ClosureArguments:
         "actions": frozendict({}),
     }
     merged_regimes, broadcast_variables = merge_model_slots(
-        user_regimes=regimes, laws=laws, model_slots=model_slots
+        user_regimes=regimes,
+        laws=laws,
+        model_slots=model_slots,
+        model_order=ModelSlotOrder(states=("flag", "late_flag", "endowment")),
     )
     seed = frozendict(
         {

@@ -16,8 +16,8 @@ The code is data of the shared executable, never a compilation constant. None
 of these steps asks JAX for a program of its own except the block write.
 """
 
-import dataclasses
 import functools
+from typing import Protocol, Self, runtime_checkable
 
 import jax
 import jax.numpy as jnp
@@ -34,10 +34,22 @@ from _lcm.execution.value_transfer import (
 )
 from _lcm.typing import StateName, ValueTemplate
 from lcm.exceptions import ExecutionPlanningError
-from lcm.typing import FloatND
+from lcm.typing import ContinuousState, DiscreteState, FloatND
 
 
-def block_state_action_space[SpaceT](
+@runtime_checkable
+class _BlockSpace(Protocol):
+    """The state grid and reconstruction contract needed during engine import."""
+
+    @property
+    def states(self) -> frozendict[StateName, ContinuousState | DiscreteState]: ...
+
+    def replace(
+        self, *, states: frozendict[StateName, ContinuousState | DiscreteState]
+    ) -> Self: ...
+
+
+def block_state_action_space[SpaceT: _BlockSpace](
     *, space: SpaceT, binding: InvariantBinding
 ) -> SpaceT:
     """Return `space` with the bound state's grid narrowed to the bound code.
@@ -53,7 +65,7 @@ def block_state_action_space[SpaceT](
             reproduce.
 
     """
-    states = space.states  # ty: ignore[missing-attribute]
+    states = space.states
     grid = states[binding.state_name]
     if getattr(grid, "weak_type", False):
         msg = (
@@ -61,8 +73,7 @@ def block_state_action_space[SpaceT](
             "typed; a bound code would change its arithmetic promotion."
         )
         raise TypeError(msg)
-    return dataclasses.replace(
-        space,  # ty: ignore[invalid-argument-type]
+    return space.replace(
         states=frozendict(
             {
                 **states,

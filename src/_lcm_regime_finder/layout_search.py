@@ -158,6 +158,11 @@ class LayoutProblem:
         self.facts, self.guard = facts, guard
         self.cell_order = tuple(cell["id"] for cell in declarations["cells"])
         self.cells = {cid: facts.cells[cid] for cid in self.cell_order}
+        # Break equal regime-period ties by the declared cell sequence.
+        self.cells_by_regime_period = tuple(sorted(
+            (self.cells[cid] for cid in self.cell_order),
+            key=lambda cell: (cell["regime"], cell["period"]),
+        ))
         self.domains = facts.domains
         self.kinds = regime_kinds(declarations)
         self.dense = dense_regimes(self.kinds)
@@ -312,8 +317,9 @@ class LayoutProblem:
         """A member without a status holds it at the first label of its grid (fill rule)."""
         fill: dict[tuple[int, str], StatusValue] = {}
         for index, members in enumerate(self.dense):
-            for cell in sorted((c for c in self.cells.values() if c["regime"] in members),
-                               key=lambda c: (c["regime"], c["period"])):
+            for cell in self.cells_by_regime_period:
+                if cell["regime"] not in members:
+                    continue
                 for name, did in cell["states"].items():
                     if self.domains[did].get("kind") == "categorical" and self.domains[did].get("values"):
                         first = self.domains[did]["values"][0]
@@ -368,7 +374,7 @@ class LayoutProblem:
         # whose hull no member has j excludes them, so j is not among its actions.
         present = {c["regime"] for c in cells}
         excluded = {}
-        for c in sorted(self.cells.values(), key=lambda c: (c["regime"], c["period"])):
+        for c in self.cells_by_regime_period:
             if c["regime"] in self.dense[index]:
                 for name, did in c["actions"].items():
                     values = self.domains[did].get("values")

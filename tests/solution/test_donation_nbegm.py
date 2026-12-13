@@ -152,9 +152,9 @@ def test_donation_off_preserves_values_and_the_model_fingerprint(
     assert all(not args for flag, args in seen if not flag)
     left, right = results
     assert left.metadata.model_fingerprint == right.metadata.model_fingerprint
-    assert tuple(left.values) == tuple(right.values)
+    assert left.values.keys() == right.values.keys()
     for period, regimes in left.values.items():
-        assert tuple(regimes) == tuple(right.values[period])
+        assert regimes.keys() == right.values[period].keys()
         for regime, value in regimes.items():
             np.testing.assert_array_equal(value, right.values[period][regime])
     assert carries[True].keys() == carries[False].keys()

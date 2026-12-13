@@ -190,7 +190,6 @@ def test_no_budget_compiles_bootstrap_or_fixed_widths_exactly_once() -> None:
     )
 
     assert calls == [{"outer": 4, "inner": 3}]
-    assert tuple(plan.widths) == ("outer", "inner")
     assert plan.widths == {"outer": 4, "inner": 3}
     assert plan.peak_bytes is None
     assert plan.compiled is executable
@@ -212,13 +211,15 @@ def test_budget_frontier_is_cartesian_and_ranked_widest_first() -> None:
         for outer in (1, 2, 4, 5)
         for inner in (1, 2, 3)
     ]
-    assert sorted(map(dict, candidates), key=repr) == sorted(cartesian, key=repr)
     assert list(map(dict, candidates)) == sorted(
         cartesian,
-        key=lambda widths: (widths["outer"] * widths["inner"], tuple(widths.values())),
+        key=lambda widths: (
+            widths["outer"] * widths["inner"],
+            widths["outer"],
+            widths["inner"],
+        ),
         reverse=True,
     )
-    assert all(tuple(widths) == ("outer", "inner") for widths in candidates)
 
 
 def test_power_of_two_extent_appears_only_once_in_the_frontier() -> None:

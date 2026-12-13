@@ -137,8 +137,10 @@ def _caller_arrays(
         seen.add(id(value))
         if isinstance(value, jax.Array):
             arrays.append(value)
-        elif isinstance(value, UserMappingLeaf | UserSequenceLeaf):
-            pending.append(value.data)
+        elif isinstance(value, UserMappingLeaf):
+            pending.extend(value.data.values())
+        elif isinstance(value, UserSequenceLeaf):
+            pending.extend(value.data)
         elif isinstance(value, BaseInnovations | PhysicalValues):
             pending.append(value.values)
         elif isinstance(value, Mapping):

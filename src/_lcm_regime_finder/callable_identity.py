@@ -460,6 +460,11 @@ class CaptureSession:
                                     'value': normalize(value, depth=0, seen=frozenset()), 'obligations': []}
                     finally:
                         self.binding_expansion = False
+                    # JSON sorts object keys. Preserve the order observable by a
+                    # callback, even when the binding itself is stored by reference.
+                    # Non-string keys already use an ordered sequence of pairs.
+                    if isinstance(value, Mapping) and all(isinstance(k, str) for k in value):
+                        captured['mapping_key_order_sha256'] = _observation_digest(value)[1]
                     from .current_api_contract import inspect_native_floatnd_alias
                     annotation = inspect_native_floatnd_alias(value)
                     configuration = _beartype_input_config(value)
@@ -640,7 +645,7 @@ def _numeric_implementation_sealed(
 
 def _dtype_primitive(
     value: object,  # noqa: PAN001 - authenticate arbitrary captured dtype bindings
-) -> Mapping[str, JSONValue] | None:
+) -> dict[str, JSONValue] | None:
     """A finite genuine numeric dtype token, never a callable value contract."""
     try:
         from _lcm.solution.fingerprint import _is_native_numeric_type
@@ -765,7 +770,7 @@ def _beartype_default_renames(
     actual: types.FunctionType,
     regenerated: types.FunctionType,
     public_names: frozenset[str],
-) -> Mapping[str, str] | None:
+) -> frozendict[str, str] | None:
     """Reconcile generated tuple names only after checking their bound type predicates."""
     left, right = actual.__code__, regenerated.__code__
     defaults, expected = actual.__kwdefaults__ or {}, regenerated.__kwdefaults__ or {}
@@ -827,7 +832,7 @@ def _same_annotation_identity(left: object, right: object) -> bool:
 
 def _beartype_input_config(
     value: object,  # noqa: PAN001 - reject arbitrary captured wrapper configuration values
-) -> Mapping[str, JSONValue] | None:
+) -> dict[str, JSONValue] | None:
     """Observe finite input-check fields and the exact builtin numeric tower."""
     from beartype import BeartypeConf, BeartypeStrategy
     from beartype._util.kind.maplike.utilmapfrozen import FrozenDict
@@ -866,7 +871,7 @@ def _floatnd_signature_refs(
     signature: inspect.Signature | None,
     session: CaptureSession,
     normalize: _ValueNormalizer,
-) -> tuple[Mapping[str, JSONValue], Mapping[str, JSONValue]]:
+) -> tuple[dict[str, JSONValue], dict[str, JSONValue]]:
     """Observe effective annotations and their actual source bindings separately."""
     from .current_api_contract import inspect_native_floatnd_alias, inspect_source_bound_function
     if (type(target) is not types.FunctionType or signature is None
@@ -1145,12 +1150,16 @@ def _capture_record(value, normalize, session):
     if partial is not None:
         result['partial_args'] = [norm(item) for item in partial.args]
         result['partial_keywords'] = {name: norm(item) for name, item in (partial.keywords or {}).items()}
+        result['partial_keyword_order'] = list(partial.keywords)
         result['partial_target'] = session.reference(partial.func, normalize)
         try:
             result['partial_bindings'] = {name: norm(item) for name, item in inspect.signature(partial.func, follow_wrapped=False).bind_partial(
                 *partial.args, **(partial.keywords or {})).arguments.items()}
         except (TypeError, ValueError):
             result['obligations'].append('Partial argument binding could not be reconstructed')
+    binding_fields = ('defaults', 'partial_bindings', 'bound_self')
+    if partial is not None:
+        binding_fields += ('partial_keyword_order',)
     result.update(bindings={}, referenced_functions={}, call_targets={})
     boundary = _library_boundary(raw)
     if isinstance(value, type):
@@ -1171,8 +1180,7 @@ def _capture_record(value, normalize, session):
         if callable(wrapped) and wrapped is not value:
             result['wrapped_target'] = session.reference(wrapped, normalize)
         _canonical_beartype_names(result, value, raw)
-        result['binding_sha256'] = _digest({key: result.get(key) for key in
-                                          ('defaults', 'partial_bindings', 'bound_self')})
+        result['binding_sha256'] = _digest({key: result.get(key) for key in binding_fields})
         return result
     if receiver is not None:
         if not hasattr(receiver, '__dict__'):
@@ -1270,7 +1278,7 @@ def _capture_record(value, normalize, session):
             pass
     _canonical_beartype_names(result, value, raw)
     result['binding_sha256'] = _digest({key: callable_record_payload({'value': result.get(key)})['value']
-                                       for key in ('bindings', 'defaults', 'bound_self', 'partial_bindings')})
+                                       for key in ('bindings', *binding_fields)})
     return result
 
 

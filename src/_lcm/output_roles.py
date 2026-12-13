@@ -42,11 +42,13 @@ class OutputRole(Enum):
     CODE = "code"
 
 
-_ADAPTERS = {
-    OutputRole.FLOAT: as_canonical_float,
-    OutputRole.BOOL: as_bool,
-    OutputRole.CODE: as_code,
-}
+_ADAPTERS = frozendict(
+    {
+        OutputRole.FLOAT: as_canonical_float,
+        OutputRole.BOOL: as_bool,
+        OutputRole.CODE: as_code,
+    }
+)
 
 
 def target_role(grid: Grid) -> OutputRole:

@@ -173,22 +173,30 @@ def _collect_piece_sets(
     boundaries: frozendict[FunctionName, CaseBoundary],
 ) -> tuple[PieceSet, ...]:
     """Group pieces by (output, predicate) and require both sides exactly once."""
-    boundary_name_by_identity = {
-        id(boundary): name for name, boundary in boundaries.items()
-    }
+    boundary_names_by_identity: dict[int, set[FunctionName]] = {}
+    for name, boundary in boundaries.items():
+        boundary_names_by_identity.setdefault(id(boundary), set()).add(name)
     sides: dict[tuple[FunctionName, FunctionName], dict[str, FunctionName]] = {}
     for name, func in functions.items():
         meta: PieceMeta | None = getattr(func, "__lcm_piece__", None)
         if meta is None:
             continue
-        predicate_name = boundary_name_by_identity.get(id(meta.predicate))
-        if predicate_name is None:
+        predicate_names = boundary_names_by_identity.get(id(meta.predicate))
+        if predicate_names is None:
             msg = (
                 f"Piece {name!r} splits {meta.output!r} on a case boundary that "
                 "is not present in the regime's function mapping. Add that exact "
                 "`lcm.case_boundary(...)` object to `functions`."
             )
             raise NBEGMCaseError(msg)
+        if len(predicate_names) != 1:
+            msg = (
+                f"Piece {name!r} references a case boundary declared under multiple "
+                f"names {sorted(predicate_names)!r}. Give each referenced boundary "
+                "one name so its parameter namespace is unambiguous."
+            )
+            raise NBEGMCaseError(msg)
+        (predicate_name,) = predicate_names
         key = (meta.output, predicate_name)
         bucket = sides.setdefault(key, {})
         if meta.side in bucket:

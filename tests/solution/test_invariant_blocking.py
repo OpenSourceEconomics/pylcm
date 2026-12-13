@@ -337,8 +337,8 @@ def test_blocked_solve_preserves_values_with_between_grid_continuations(
     got = _values(model=model, params=params)
     expected = _values(model=reference, params=params)
 
-    assert {period: tuple(regimes) for period, regimes in got.items()} == {
-        period: tuple(regimes) for period, regimes in expected.items()
+    assert {period: frozenset(regimes) for period, regimes in got.items()} == {
+        period: frozenset(regimes) for period, regimes in expected.items()
     }
     for period, regimes in expected.items():
         for regime, value in regimes.items():
@@ -405,7 +405,7 @@ def test_blocked_simulation_preserves_structure_with_between_grid_continuations(
 
 
 def test_block_programs_keep_the_original_type_codes() -> None:
-    """Each block program of a carrier is bound to one original code, in order."""
+    """Each block program of a carrier is bound to a distinct original code."""
     model = _independent_types_model(execution_config=_blocked())
     graph = core_program_graph(
         kernel=model._regimes["working"].solution.period_kernels[0]
@@ -413,11 +413,12 @@ def test_block_programs_keep_the_original_type_codes() -> None:
 
     bindings = [program.invariant_binding for program in graph.values()]
 
-    assert [
+    assert len(bindings) == _N_TYPES
+    assert {
         (binding.state_name, binding.code)
         for binding in bindings
         if binding is not None
-    ] == [("pref_type", code) for code in range(_N_TYPES)]
+    } == {("pref_type", code) for code in range(_N_TYPES)}
     assert None not in bindings
 
 

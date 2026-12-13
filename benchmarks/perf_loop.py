@@ -171,11 +171,15 @@ def _broadcast_off() -> Generator[None]:
 
 
 # Arm name -> context manager held around every model build and solve.
-ARM_PATCHES: Mapping[str, Callable[[], contextlib.AbstractContextManager[None]]] = {
-    "shipped": contextlib.nullcontext,
-    "halving_on": _halving_on,
-    "broadcast_off": _broadcast_off,
-}
+ARM_PATCHES: frozendict[str, Callable[[], contextlib.AbstractContextManager[None]]] = (
+    frozendict(
+        {
+            "shipped": contextlib.nullcontext,
+            "halving_on": _halving_on,
+            "broadcast_off": _broadcast_off,
+        }
+    )
+)
 
 
 def assert_jax_floor(*, version: str | None = None, spec: str | None = None) -> str:

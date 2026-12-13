@@ -682,7 +682,7 @@ def test_a_labelled_parameter_of_a_member_aggregator_is_read_by_label(
     With `Q(a) = -a + beta * 2a` the household invests iff its weighted gain
     `sum_s w_s (2 beta_s - 1)` is positive; each member then values `2 beta_s - 1`.
     """
-    members = tuple(aggregators)
+    members = ("a", "b")
     household = CollectiveUtility(
         utilities=dict.fromkeys(members, _invest),
         objective=None if weights is None else ParetoObjective(weights=weights),

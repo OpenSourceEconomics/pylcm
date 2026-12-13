@@ -44,6 +44,7 @@ from _lcm.typing import (
     StateName,
     StatesPerRegime,
 )
+from _lcm.utils.containers import by_position
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.logging import validation_enabled
 from lcm.exceptions import (
@@ -594,8 +595,9 @@ def calculate_next_regime_membership(
     if runtime_checks:
         validate_realized_regime_transition_probs(
             regime_order=tuple(
-                sorted(
-                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                by_position(
+                    items=regime_names_to_ids,
+                    position=lambda name: regime_names_to_ids[name],
                 )
             ),
             regime_transition_probs=regime_transition_probs,
@@ -700,7 +702,7 @@ def draw_key_from_dict(
     # Sorted by regime id, not `d`'s insertion order: the draw for a fixed key
     # must not depend on which order an upstream caller happened to list
     # candidates in (e.g. a reachability graph's alphabetical convention).
-    regime_names = sorted(d, key=lambda name: int(regime_names_to_ids[name]))
+    regime_names = by_position(items=d, position=lambda name: regime_names_to_ids[name])
     regime_id_scalars = tuple(
         regime_names_to_ids[regime_name] for regime_name in regime_names
     )

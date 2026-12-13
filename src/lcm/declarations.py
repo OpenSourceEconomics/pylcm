@@ -65,11 +65,11 @@ class ModelDeclarations:
     """
     functions: tuple[FunctionDeclaration, ...]
     """Unique callable identities and the input signatures construction accepts."""
-    original_steps_by_regime: Mapping[RegimeName, tuple[int, ...]]
+    original_steps_by_regime: frozendict[RegimeName, tuple[int, ...]]
     """Steps of the physical entry cohorts before same-period composition actions."""
-    value_steps_by_regime: Mapping[RegimeName, tuple[int, ...]] | None
+    value_steps_by_regime: frozendict[RegimeName, tuple[int, ...]] | None
     """Steps with stored full values, or `None` when not separately recorded."""
-    query_steps_by_phase: Mapping[str, Mapping[RegimeName, tuple[int, ...]]]
+    query_steps_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]]
     """Query-only decisions keyed by `solution` and `simulation`, with compositions."""
     composition_action_function_demand: CompositionActionFunctionDemand | None
     """Declared callback paths demanded by same-period composition actions."""

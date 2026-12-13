@@ -133,7 +133,7 @@ from _lcm.typing import (
     StateOrActionName,
     StatesPerRegime,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.dispatchers import map_over_leading_axis, productmap
 from lcm.exceptions import ExecutionPlanningError
 from lcm.shocks import Discrete
@@ -470,8 +470,9 @@ def attach_gated_simulation_programs(
                 continue
             folded_targets = tuple(
                 target
-                for target in sorted(
-                    regime.gated_edges, key=lambda target: regimes[target].regime_id
+                for target in by_position(
+                    items=regime.gated_edges,
+                    position=lambda target: regimes[target].regime_id,
                 )
                 if step + 1 in regime.gated_edges[target].folds_by_period
             )
@@ -663,7 +664,7 @@ def order_targets_before_fallbacks(
                 fallback = leg.realized_fallback.regime
                 if target in active and fallback in active and fallback != target:
                     must_follow[fallback].add(target)
-    waiting = sorted(active, key=lambda name: active[name].regime_id)
+    waiting = by_position(items=active, position=lambda name: active[name].regime_id)
     ordered: list[tuple[RegimeName, Regime]] = []
     completed: set[RegimeName] = set()
     while waiting:

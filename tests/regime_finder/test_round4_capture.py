@@ -156,3 +156,28 @@ def test_set_identity_uses_captured_values_not_process_representation() -> None:
     assert (first) == (second)
     assert ([x["fields"]["value"] for x in first]) == ([1, 2])
     assert (json.dumps(first, sort_keys=True)) == (json.dumps(second, sort_keys=True))
+
+
+def test_executable_mapping_identity_in_nested_capture() -> None:
+    """Canonical JSON must retain insertion order inside captured Python values."""
+
+    def identity(values: dict[str, int]) -> str:
+        nested = (values,)
+
+        def read() -> dict[str, int]:
+            return nested[0]
+
+        return source_function(read)["identity_sha256"]
+
+    assert identity({"a": 1, "b": 2}) != identity({"b": 2, "a": 1})
+
+
+def test_partial_keyword_order_in_source_identity() -> None:
+    """Reversing the keyword table can change an ordinary Python call."""
+
+    def read(**values: int) -> dict[str, int]:
+        return values
+
+    forward = source_function(functools.partial(read, a=1, b=2))
+    reverse = source_function(functools.partial(read, b=2, a=1))
+    assert forward["identity_sha256"] != reverse["identity_sha256"]

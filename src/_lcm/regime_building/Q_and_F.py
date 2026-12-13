@@ -3359,8 +3359,11 @@ class _ComputeCE:
         """
         counted = frozenset(target for target, _ in self.gated_scalar_landing_checks)
         values: dict[RegimeName, FloatND] = {}
-        landing_counts: list[IntND] = []
-        for target_regime_name, reader in self.gated_scalar_readers.items():
+        landing_counts: dict[RegimeName, IntND] = {}
+        for target_regime_name in self.scalar_targets:
+            reader = self.gated_scalar_readers.get(target_regime_name)
+            if reader is None:
+                continue
             values[target_regime_name] = reader(
                 next_V_arr=next_regime_to_V_arr[target_regime_name],
                 **{
@@ -3370,12 +3373,12 @@ class _ComputeCE:
             )
             if target_regime_name in counted:
                 values[target_regime_name], counts = values[target_regime_name]
-                landing_counts.append(
-                    jnp.where(
-                        is_live(active_regime_probs[target_regime_name]), counts, 0
-                    )
+                landing_counts[target_regime_name] = jnp.where(
+                    is_live(active_regime_probs[target_regime_name]), counts, 0
                 )
-        return values, landing_counts
+        return values, [
+            landing_counts[target] for target, _ in self.gated_scalar_landing_checks
+        ]
 
 
 def prepare_contracted_values(

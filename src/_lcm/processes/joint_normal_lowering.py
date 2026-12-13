@@ -52,6 +52,7 @@ type JointFunctionEntry = UserFunction | Phased | CollectiveUtility | None
 def lower_joint_normal_processes(
     *,
     states: frozendict[StateName, JointStateEntry],
+    state_order: tuple[StateName, ...],
     functions: frozendict[FunctionName, JointFunctionEntry],
     other_names: frozenset[str],
 ) -> tuple[
@@ -59,16 +60,21 @@ def lower_joint_normal_processes(
         StateName, Grid | Phased | AgeSpecializedGrid | PeriodSpecializedGrid | None
     ],
     frozendict[FunctionName, JointFunctionEntry],
+    tuple[StateName, ...],
 ]:
     """Expand joint declarations without changing scalar-process regimes."""
     expanded_states = {}
     expanded_functions = dict(functions)
     occupied = set(states) | set(functions) | set(other_names)
-    for group, declaration in states.items():
+    expanded_order: list[StateName] = []
+    for group in state_order:
+        declaration = states[group]
         if not isinstance(declaration, JointNormalIIDProcess):
+            expanded_order.append(group)
             expanded_states[group] = declaration
             continue
         latent_names = coordinate_names(group=group, process=declaration)
+        expanded_order.extend(latent_names)
         generated_names = set(declaration.states) | set(latent_names)
         if (
             group in set(functions) | set(other_names)
@@ -95,7 +101,11 @@ def lower_joint_normal_processes(
             expanded_functions[name] = _output_function(
                 group=group, dimension=dimension
             )
-    return frozendict(expanded_states), frozendict(expanded_functions)
+    return (
+        frozendict(expanded_states),
+        frozendict(expanded_functions),
+        tuple(expanded_order),
+    )
 
 
 def coordinate_names(

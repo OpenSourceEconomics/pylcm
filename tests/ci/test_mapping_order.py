@@ -10,6 +10,48 @@ from tests.ci.mapping_order import (
 )
 
 FINDINGS = (
+    pytest.param(
+        "def f(m: dict[str, int]):\n"
+        "    if isinstance(m, dict):\n        return tuple(m)\n    return ()\n",
+        [(3, "MOR002", "tuple")],
+        id="positive-mapping-branch",
+    ),
+    pytest.param(
+        "def f(m: dict[str, int]):\n    assert isinstance(m, dict)\n"
+        "    return tuple(m)",
+        [(3, "MOR002", "tuple")],
+        id="asserted-mapping",
+    ),
+    *(
+        pytest.param(
+            "def f(scores: dict[str, int]):\n"
+            f"    return {consumer}({operand}, key=scores.__getitem__)",
+            [(2, "MOR002", consumer)],
+            id=f"tied-{consumer}-{kind}",
+        )
+        for consumer in ("min", "max", "sorted")
+        for kind, operand in (
+            ("list", "[name for name in scores]"),
+            ("generator", "(name for name in scores)"),
+            ("mapping", "scores"),
+        )
+    ),
+    pytest.param(
+        "def f(m: dict[str, int]):\n    first, second = m\n    return first, second",
+        [(2, "MOR002", "unpack")],
+        id="unpack-keys",
+    ),
+    pytest.param(
+        "def f(names: dict[str, int], values: dict[str, int]):\n"
+        "    return dict(zip(names, values.values(), strict=True))",
+        [(2, "MOR002", "zip"), (2, "MOR002", "zip")],
+        id="independent-mappings",
+    ),
+    pytest.param(
+        "def f(m: dict[str, int]):\n    view = m.values()\n    return tuple(view)",
+        [(3, "MOR002", "tuple")],
+        id="aliased-view",
+    ),
     pytest.param("f(*m.values())\n", [(1, "MOR001", "splat")], id="splat-values"),
     pytest.param("f(x, *m.keys())\n", [(1, "MOR001", "splat")], id="splat-keys"),
     pytest.param("t = tuple(m.values())\n", [(1, "MOR002", "tuple")], id="tuple"),
@@ -90,6 +132,14 @@ FINDINGS = (
 )
 
 ORDER_FREE = (
+    pytest.param("(only,) = m.values()", id="singleton-view"),
+    pytest.param("m = {}\nt = sorted(m.keys(), key=None)", id="natural-key-order"),
+    pytest.param(
+        "def f(scores: dict[str, int], names: tuple[str, ...]):\n"
+        "    return min(names, key=scores.__getitem__)",
+        id="explicit-tie-order",
+    ),
+    pytest.param("m = {}\nfound = name in m", id="membership"),
     pytest.param("s = sum(m.values())\n", id="reduction"),
     pytest.param("s = frozenset(m.items())\n", id="frozenset"),
     pytest.param("d = dict(m.items())\n", id="mapping-again"),

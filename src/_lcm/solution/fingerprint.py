@@ -1057,7 +1057,7 @@ def _dated_continuation_identity(*, spec: ContinuationSpec) -> _Reachable:
                         _continuation_origin_identity(alias),
                         _continuation_origin_identity(origin),
                     )
-                    for alias, origin in spec.stored_value_aliases().items()
+                    for alias, origin in spec.stored_value_aliases().items()  # noqa: MOR002 - canonical serialization of named alias pairs
                 ),
                 key=_semantic_sort_key,
             )
@@ -1265,7 +1265,8 @@ class _SemanticHasher:
     user function, for example) is walked once: later visits replay the frames
     and recorder calls of the first, so the digest is the one a full walk gives.
     A visit that emitted a back-reference depends on where it was reached and
-    is never replayed.
+    is never replayed. A function always projects its own bindings as executable
+    values, independent of how the visitor reached the function.
     """
 
     def __init__(
@@ -1342,11 +1343,17 @@ class _SemanticHasher:
         self._array_recorder(value)
 
     def visit(
-        self, *, value: _Reachable, _ignore_beartype_guards: bool = False
+        self,
+        *,
+        value: _Reachable,
+        _ignore_beartype_guards: bool = False,
+        executable: bool = False,
     ) -> None:
         if not isinstance(value, types.FunctionType) or id(value) in self._active:
             self._visit_value(
-                value=value, _ignore_beartype_guards=_ignore_beartype_guards
+                value=value,
+                _ignore_beartype_guards=_ignore_beartype_guards,
+                executable=executable,
             )
             return
         key = (id(value), _ignore_beartype_guards)
@@ -1405,7 +1412,11 @@ class _SemanticHasher:
                 self._record_array(event)
 
     def _visit_value(  # noqa: C901, PLR0911, PLR0912, PLR0915
-        self, *, value: _Reachable, _ignore_beartype_guards: bool = False
+        self,
+        *,
+        value: _Reachable,
+        _ignore_beartype_guards: bool = False,
+        executable: bool = False,
     ) -> None:
         if value is Ellipsis:
             self.frame(label="ellipsis")
@@ -1428,7 +1439,8 @@ class _SemanticHasher:
             semantic_slice = cast("slice", value)
             self.frame(label="slice-start")
             self.visit(
-                value=(semantic_slice.start, semantic_slice.stop, semantic_slice.step)
+                value=(semantic_slice.start, semantic_slice.stop, semantic_slice.step),
+                executable=executable,
             )
             self.frame(label="slice-end")
             return
@@ -1634,10 +1646,19 @@ class _SemanticHasher:
                         f"{type(value).__module__}.{type(value).__qualname__}."
                     )
                     raise TypeError(msg)
+                # Keyed declaration records keep their canonical projection.
+                # A callback can inspect both the mapping kind and iteration order.
+                # The new frame also separates such captures from older archives.
+                if executable:
+                    self.frame(
+                        label="executable-mapping-kind",
+                        payload=type(value).__name__.encode(),
+                    )
                 self.frame(label="mapping-start", payload=str(len(value)).encode())
-                for key in sorted(value, key=_semantic_sort_key):
-                    self.visit(value=key)
-                    self.visit(value=value[key])
+                keys = value if executable else sorted(value, key=_semantic_sort_key)
+                for key in keys:
+                    self.visit(value=key, executable=executable)
+                    self.visit(value=value[key], executable=executable)
                 self.frame(label="mapping-end")
                 return
             if _has_exact_type(
@@ -1653,15 +1674,15 @@ class _SemanticHasher:
                     payload=str(len(value)).encode(),
                 )
                 for child in children:
-                    self.visit(value=child)
+                    self.visit(value=child, executable=executable)
                 self.frame(label=type(value).__name__ + "-end")
                 return
             if isinstance(value, functools.partial):
                 self._validate_partial_arguments(value)
                 self.frame(label="partial-start")
                 self.visit(value=value.func)
-                self.visit(value=value.args)
-                self.visit(value=value.keywords or {})
+                self.visit(value=value.args, executable=True)
+                self.visit(value=value.keywords, executable=True)
                 self._visit_named_state(state=value.__dict__)
                 self.frame(label="partial-end")
                 return
@@ -1683,7 +1704,7 @@ class _SemanticHasher:
                 )
                 owner = getattr(value, "__self__", None)
                 if owner is not None and not isinstance(owner, types.ModuleType):
-                    self.visit(value=owner)
+                    self.visit(value=owner, executable=True)
                 return
             if _is_solver_instance(value):
                 self._visit_solver(value)
@@ -1691,7 +1712,7 @@ class _SemanticHasher:
             if self._visit_certainty_equivalent(value):
                 return
             if dataclasses.is_dataclass(value) and not isinstance(value, type):
-                self._visit_dataclass(value)
+                self._visit_dataclass(value=value, executable=executable)
                 return
             if callable(value):
                 self._visit_callable_object(value)
@@ -1703,8 +1724,8 @@ class _SemanticHasher:
                     label="object-state-start",
                     payload=f"{type(value).__module__}.{type(value).__qualname__}".encode(),
                 )
-                self._visit_named_state(state=state or {})
-                self._visit_named_state(state=slots)
+                self._visit_named_state(state=state or {}, executable=executable)
+                self._visit_named_state(state=slots, executable=executable)
                 self.frame(label="object-state-end")
                 return
             msg = (
@@ -1915,8 +1936,8 @@ class _SemanticHasher:
             self.visit(value=_JAX_COND_ORIGINAL_CODE)
         self._visit_signature(function=function, cond_operand=cond_operand)
         self.visit(value=function.__code__)
-        self.visit(value=function.__defaults__)
-        self.visit(value=function.__kwdefaults__)
+        self.visit(value=function.__defaults__, executable=True)
+        self.visit(value=function.__kwdefaults__, executable=True)
         self.frame(label="native-python-function-end")
 
     def _visit_native_numeric_type(self, value: type[_Reachable]) -> None:
@@ -1962,7 +1983,7 @@ class _SemanticHasher:
                     raise TypeError("Original JAX cond operand signature changed.")
                 self.frame(label="jax-cond-omitted-operand")
             else:
-                self.visit(value=parameter.default)
+                self.visit(value=parameter.default, executable=True)
             self._visit_annotation(parameter.annotation)
         self.frame(label="return-annotation")
         self._visit_annotation(signature.return_annotation)
@@ -2085,8 +2106,8 @@ class _SemanticHasher:
         )
         self._visit_signature(function=function)
         self.visit(value=function.__code__)
-        self.visit(value=function.__defaults__)
-        self.visit(value=function.__kwdefaults__)
+        self.visit(value=function.__defaults__, executable=True)
+        self.visit(value=function.__kwdefaults__, executable=True)
         self._visit_function_annotations(_function_annotations(function))
         self.frame(label="function-type-params-start")
         for type_parameter in getattr(function, "__type_params__", ()):
@@ -2252,7 +2273,7 @@ class _SemanticHasher:
             self._visit_referenced_bound_method(value)
             return
         if _is_closed_terminal_reference(value=value):
-            self.visit(value=value)
+            self.visit(value=value, executable=True)
             return
         if type(value) is typing.TypeVar:
             # A PEP 695 type parameter closed over by deferred annotations.
@@ -2314,7 +2335,7 @@ class _SemanticHasher:
             )
             if has_opaque_use:
                 self.frame(label="bound-receiver-full")
-                self.visit(value=receiver)
+                self.visit(value=receiver, executable=True)
             receiver_type = receiver if isinstance(receiver, type) else type(receiver)
             self.frame(
                 label="bound-receiver-type",
@@ -2394,7 +2415,10 @@ class _SemanticHasher:
             self._visit_terminal_reference(current)
         self.frame(label="module-reference-end")
 
-    def _visit_dataclass(self, value: DataclassInstance) -> None:
+    def _visit_dataclass(self, *, value: DataclassInstance, executable: bool) -> None:
+        executable_fields = executable or (
+            callable(value) and not _is_engine_callable_dataclass(value)
+        )
         type_name = f"{type(value).__module__}.{type(value).__qualname__}"
         self.frame(
             label="dataclass-start",
@@ -2414,7 +2438,9 @@ class _SemanticHasher:
                 (type_name, declaration.name), declaration.name
             )
             self.frame(label="field", payload=field_name.encode())
-            self.visit(value=getattr(value, declaration.name))
+            self.visit(
+                value=getattr(value, declaration.name), executable=executable_fields
+            )
         # Exact pylcm declarations have their implementation sealed by the
         # separately checked pylcm version; their fully traversed fields carry
         # instance semantics. Extension dataclasses still bind their own call code.
@@ -2501,7 +2527,7 @@ class _SemanticHasher:
                 ):
                     continue
                 self.frame(label="solver-field", payload=declaration.name.encode())
-                self.visit(value=getattr(value, declaration.name))
+                self.visit(value=getattr(value, declaration.name), executable=True)
         else:
             self._visit_named_state(state=getattr(value, "__dict__", {}) or {})
             self._visit_named_state(state=_slot_state(value))
@@ -2564,12 +2590,13 @@ class _SemanticHasher:
         self,
         *,
         state: dict[str, _Reachable] | frozendict[str, _Reachable],
+        executable: bool = True,
     ) -> None:
         entries = state
         self.frame(label="state-start", payload=str(len(entries)).encode())
         for name in sorted(entries):
             self.frame(label="state-field", payload=name.encode())
-            self.visit(value=entries[name])
+            self.visit(value=entries[name], executable=executable)
         self.frame(label="state-end")
 
 

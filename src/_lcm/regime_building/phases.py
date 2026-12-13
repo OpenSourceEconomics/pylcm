@@ -512,7 +512,7 @@ def project_onto_solve_phase(user_regime: Regime) -> Regime:
         for name, spec in user_regime.states.items()
         if isinstance(spec, Phased) and callable(spec.solve)
     }
-    return user_regime.replace(
+    return user_regime.rebuild(
         composition_action=composition_action_for_phase(
             declaration=user_regime.composition_action, phase="solve"
         ),

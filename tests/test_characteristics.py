@@ -448,10 +448,8 @@ def test_category_with_int64_neighbourhoods_of_every_characteristic(
             2**31: MISSING_CAT_CODE,
             2**32 - 1: MISSING_CAT_CODE,
         }
-        np.testing.assert_array_equal(
-            np.asarray(found)[[values.index(value) for value in literal]],
-            np.array(list(literal.values())),
-        )
+        for value, expected_code in literal.items():
+            assert np.asarray(found)[values.index(value)] == expected_code
 
 
 @pytest.mark.parametrize("mode", ["eager", "jit", "vmap", "jit_vmap"])

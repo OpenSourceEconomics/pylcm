@@ -210,7 +210,7 @@ def _physical_device() -> tuple[tuple[str, ...], ...]:
 
 
 def _capture_cuda_packages() -> tuple[
-    dict[str, tuple[tuple[str, str], ...]], set[Path]
+    frozendict[str, tuple[tuple[str, str], ...]], frozenset[Path]
 ]:
     """Identify installed CUDA package bytes and actual PJRT library paths.
 
@@ -224,8 +224,7 @@ def _capture_cuda_packages() -> tuple[
     )
     if inventory not in _CUDA_PACKAGE_DIGESTS:
         _CUDA_PACKAGE_DIGESTS[inventory] = _hash_cuda_packages(packages=installed)
-    packages, pjrt_libraries = _CUDA_PACKAGE_DIGESTS[inventory]
-    return dict(packages), set(pjrt_libraries)
+    return _CUDA_PACKAGE_DIGESTS[inventory]
 
 
 def _hash_cuda_packages(

@@ -204,10 +204,12 @@ def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
     }
     discrete_state_names: set[StateName] = set()
 
-    # Process per regime group (vectorised .map() within each group)
-    for regime_name, group in df.groupby("regime_name"):
+    # Output arrays follow row positions; DataFrame index labels may be
+    # reordered, noninteger, nonconsecutive, or repeated.
+    for regime_name, positions in df.groupby("regime_name").indices.items():
+        idx = np.asarray(positions, dtype=np.intp)
+        group = df.iloc[idx]
         user_regime = user_regimes[str(regime_name)]
-        idx = group.index
         discrete_grids = {
             name: grid
             for name, grid in _state_grids_with_carried_domains(user_regime).items()
@@ -372,7 +374,7 @@ def _map_discrete_labels(
     values: pd.Series,
     grid: DiscreteGrid,
     result_array: np.ndarray,
-    idx: pd.Index,
+    idx: np.ndarray,
     col: str,
     regime_name: RegimeName,
 ) -> None:

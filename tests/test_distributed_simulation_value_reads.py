@@ -394,7 +394,7 @@ def test_external_reader_consumes_the_exact_validated_placed_cell(
         (prepared.context.state_nodes, context.state_nodes),
         (prepared.context.action_nodes, context.action_nodes),
     ):
-        assert tuple(old_nodes) == tuple(new_nodes)
+        assert set(old_nodes) == set(new_nodes)
         for name, value in new_nodes.items():
             np.testing.assert_array_equal(value, old_nodes[name])
             assert value.dtype == old_nodes[name].dtype

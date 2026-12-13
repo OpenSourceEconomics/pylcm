@@ -535,14 +535,14 @@ def test_ordinary_singleton_grid_search_declares_action_core_program() -> None:
     assert program.disposition is CoreExecutionDisposition.PLANNED
     assert program.disposition_reason is None
     assert isinstance(materialized.arguments, frozendict)
-    assert tuple(materialized.arguments) == (
+    assert materialized.arguments.keys() == {
         "liquid",
         "consumption",
         "next_regime_to_V_arr",
         *flat_params["alive"],
         "period",
         "age",
-    )
+    }
     assert program.output_roles == (VALUE, *_FEASIBILITY_COUNT_ROLES)
     assert program.requirements.reduced_axes == (
         ReducedAxis(

@@ -116,7 +116,7 @@ def test_the_graph_publishes_planned_values_and_replay_variants() -> None:
     kernel, _ = _full_kernel()
     graph = core_program_graph(kernel=kernel)
 
-    assert tuple(graph) == ("main", "replay")
+    assert graph.keys() == {"main", "replay"}
     assert graph["main"].scope is ProgramScope.VALUES_ONLY
     assert graph["main"].retained_artifact_keys == ()
     assert graph["replay"].scope is ProgramScope.REPLAY

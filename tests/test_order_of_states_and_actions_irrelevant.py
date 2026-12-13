@@ -38,7 +38,10 @@ def _solve(
     regimes = dict(model.user_regimes)
     if reverse_working_states:
         regimes["working"] = regimes["working"].replace(
-            states=dict(reversed(tuple(regimes["working"].states.items())))
+            states={
+                name: regimes["working"].states[name]
+                for name in reversed(regimes["working"].state_order)
+            }
         )
     reordered = Model(
         regimes=regimes,
@@ -54,7 +57,7 @@ def _solve(
 def _periods_with(
     *, solution: Mapping[int, Mapping[RegimeName, FloatND]], regime: RegimeName
 ) -> list[int]:
-    return [period for period, regimes in solution.items() if regime in regimes]
+    return sorted(period for period, regimes in solution.items() if regime in regimes)
 
 
 def test_declaring_the_pension_grid_explicitly_changes_nothing() -> None:

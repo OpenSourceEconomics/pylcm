@@ -21,6 +21,7 @@ from _lcm.egm.nbegm_step import (
     nbegm_unified_step,
 )
 from lcm.typing import FloatND
+from tests.conftest import assert_agrees_to_ulp
 from tests.solution._crra_preferences import crra_preferences
 from tests.solution._nbegm_step_helpers import crra_utility, dense_brute_value
 
@@ -189,16 +190,27 @@ def test_multi_interval_step_matches_brute_through_two_continuous_kinks() -> Non
     def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
         return liquid ** (-crra)
 
-    # Segment slopes: 1, 1-rate_low, 1-rate_low-rate_high; intercepts continuous.
-    coh_slopes = jnp.asarray([1.0, 1.0 - rate_low, 1.0 - rate_low - rate_high])
+    # The first bracket stops accruing at knot_high. Beyond that point only
+    # rate_high applies to additional liquid wealth.
+    coh_slopes = jnp.asarray([1.0, 1.0 - rate_low, 1.0 - rate_high])
     coh_intercepts = jnp.asarray(
         [
             base,
             base + rate_low * knot_low,
-            base + rate_low * knot_low + rate_high * knot_high,
+            base + rate_low * knot_low + (rate_high - rate_low) * knot_high,
         ]
     )
     breakpoints = jnp.asarray([knot_low, knot_high])
+
+    # Check the two budget representations on both sides and at each bracket
+    # edge before approximation error in the Bellman comparison can hide a mismatch.
+    probes = jnp.concatenate((liquid_grid, breakpoints))
+    interval = jnp.searchsorted(breakpoints, probes, side="right")
+    assert_agrees_to_ulp(
+        got=coh_slopes[interval] * probes + coh_intercepts[interval],
+        expected=coh_of_liquid(probes),
+        n_ulp=4,
+    )
 
     value, _marginal, _policy = nbegm_multi_interval_step(
         next_value=next_value_of_liquid(liquid_grid),

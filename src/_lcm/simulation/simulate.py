@@ -236,6 +236,7 @@ from _lcm.typing import (
     StatesPerRegime,
 )
 from _lcm.utils.containers import (
+    by_position,
     invert_regime_ids,
     key_by_names,
     unique_in_order,
@@ -425,9 +426,9 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
             n_agents if agent_batch_size == 0 else min(agent_batch_size, n_agents)
         )
 
-        grouping = min(
-            regimes.values(), key=lambda item: item.regime_id
-        ).simulation.programs.grouping
+        grouping = by_position(
+            items=regimes.values(), position=lambda item: item.regime_id
+        )[0].simulation.programs.grouping
         agent_codes = None if component_values is None else component_values.agent_codes
         group_plan = (
             None
@@ -451,9 +452,9 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
                 "agents grouped by that code."
             )
 
-        runtime = min(
-            regimes.values(), key=lambda item: item.regime_id
-        ).simulation.programs.executor
+        runtime = by_position(
+            items=regimes.values(), position=lambda item: item.regime_id
+        )[0].simulation.programs.executor
         memory = None
         if (
             isinstance(runtime, SimulationRuntime)
@@ -1305,9 +1306,9 @@ def _agent_chunk_periods(  # noqa: PLR0915
 
         period_policies = (period_to_regime_to_sim_policy or {}).get(step, {})
         period_readers = period_to_regime_to_replay_reader.get(step, {})
-        executor = min(
-            regimes.values(), key=lambda item: item.regime_id
-        ).simulation.programs.executor
+        executor = by_position(
+            items=regimes.values(), position=lambda item: item.regime_id
+        )[0].simulation.programs.executor
         owner = PeriodSimulationReads(
             period=step,
             devices=devices,
@@ -1329,9 +1330,9 @@ def _agent_chunk_periods(  # noqa: PLR0915
             before_transfer=None if memory is None else memory.before_transfer,
             grouping=None
             if code is None
-            else min(
-                regimes.values(), key=lambda item: item.regime_id
-            ).simulation.programs.grouping,
+            else by_position(
+                items=regimes.values(), position=lambda item: item.regime_id
+            )[0].simulation.programs.grouping,
             code=code,
             stored_codes=stored_codes,
         )
@@ -2961,7 +2962,10 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             )
             if new_entered_through is not None:
                 route_targets = tuple(
-                    sorted(route_delta, key=lambda target: regimes[target].regime_id)
+                    by_position(
+                        items=route_delta,
+                        position=lambda target: regimes[target].regime_id,
+                    )
                 )
                 new_entered_through = run_simulation_operation(
                     memory=memory,
@@ -3003,8 +3007,9 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     *realization_targets_next_period,
                     *(
                         leg.realized_fallback.regime
-                        for target in sorted(
-                            regime.gated_edges, key=lambda name: regimes[name].regime_id
+                        for target in by_position(
+                            items=regime.gated_edges,
+                            position=lambda name: regimes[name].regime_id,
                         )
                         for leg in regime.gated_edges[target].legs
                     ),
@@ -3116,7 +3121,9 @@ def _take_dissolution_routes(
         base_spaces=base_spaces,
         targets=unique_in_order(
             leg.realized_fallback.regime
-            for source in sorted(regimes, key=lambda name: regimes[name].regime_id)
+            for source in by_position(
+                items=regimes, position=lambda name: regimes[name].regime_id
+            )
             if (edge := regimes[source].gated_edges.get(regime_name)) is not None
             for leg in edge.legs
         ),
@@ -4999,8 +5006,8 @@ def _invert_nnbegm_outer_targets(
         target_function=target_function,
         accepted_names=frozenset(accepted),
         flat_params=flat_params,
-        state_inputs=state_inputs,
-        discrete_inputs=discrete_inputs,
+        state_inputs=frozendict(state_inputs),
+        discrete_inputs=frozendict(discrete_inputs),
         inner_action_name=sim_policy.inner_action_name,
         outer_action_name=sim_policy.outer_action_name,
         candidate_inner=candidate_inner,
@@ -5085,9 +5092,9 @@ class _NNBEGMOuterForward:
     """Parameter names `target_function` accepts; every other input is dropped."""
     flat_params: FlatRegimeParams
     """The regime's flat parameters."""
-    state_inputs: dict[str, FloatND | IntND]
+    state_inputs: frozendict[str, FloatND | IntND]
     """Per-agent states broadcast to the candidate bank's shape."""
-    discrete_inputs: dict[str, IntND]
+    discrete_inputs: frozendict[str, IntND]
     """Candidate discrete action codes broadcast to the bank's shape, if any."""
     inner_action_name: ActionName
     """Name under which the candidate inner actions are bound."""
@@ -5631,7 +5638,9 @@ def _drawn_code_targets(
     regimes: frozendict[RegimeName, Regime],
 ) -> tuple[RegimeName, ...]:
     """Order the drawn targets by regime id, as the memory profile records them."""
-    return tuple(sorted(set(targets), key=lambda name: regimes[name].regime_id))
+    return tuple(
+        by_position(items=set(targets), position=lambda name: regimes[name].regime_id)
+    )
 
 
 def _genuine_rows(*, agent_slice: slice | AgentRows, n_real: int) -> np.ndarray:

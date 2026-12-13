@@ -49,7 +49,7 @@ from _lcm.solution.contract import SolverBuildContext
 from _lcm.solution.grid_search import GridSearch
 from _lcm.time import landing_step, period_of_step
 from _lcm.typing import PytreeValue, QualifiedName, QueryKey
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.functools import (
     ComposedProjection,
     NamedOperand,
@@ -150,6 +150,30 @@ class _CompositionReducer:
             raise RegimeInitializationError(
                 "Composition action alternatives must fit stable int32 IDs."
             )
+
+    def operand_order(self) -> tuple[str, ...]:
+        """Visit members, consent reads and candidate grids in declaration order.
+
+        Several operands can share a producer, so its ordinal alone cannot
+        distinguish their names.
+        """
+        targets = (
+            (self.targets,)
+            if self.transfer is None
+            else (self.targets, *self.transfer.targets)
+        )
+        return unique_in_order(
+            (
+                *(
+                    row[member][0]
+                    for row in targets
+                    for member in self.members
+                    if member in row
+                ),
+                *(() if self.consent_read is None else self.consent_read[:2]),
+                *(() if self.renegotiation is None else self.renegotiation.operands),
+            )
+        )
 
     def composition_actions(
         self,
@@ -887,9 +911,14 @@ class _QueryGraphBuilder:
             for name, path in self.operand_paths.items()
             if name in needed_aliases
         }
+        input_order = reducer.operand_order()
+        if frozenset(input_order) != inputs.keys():
+            raise RegimeInitializationError(
+                "Composition reads disagree with the declared operands."
+            )
         names = unique_in_order(
             (
-                *sorted(inputs, key=lambda name: self.nodes[inputs[name]].ordinal),
+                *input_order,
                 *needed_aliases,
                 *context.state_action_space.state_names,
                 *context.state_action_space.action_names,
@@ -923,6 +952,7 @@ class _QueryGraphBuilder:
             ),
             context=context,
             inputs=frozendict(inputs),
+            input_order=input_order,
             own_raw=(
                 None
                 if reducer.consent_read is None
@@ -1834,9 +1864,7 @@ def _bind_observation_sources(
         counts = {}
         positions: dict[ShockGroupName, tuple[int, int]] = {}
         operands = {}
-        for operand in sorted(
-            node.inputs, key=lambda name: nodes[node.inputs[name]].ordinal
-        ):
+        for operand in node.input_order:
             producer = node.inputs[operand]
             operands.setdefault(producer, operand)
             target = nodes[producer]
@@ -1910,7 +1938,9 @@ def _bind_observation_sources(
             ),
             observation_axes=tuple(
                 (group, counts[group])
-                for group in sorted(positions, key=positions.__getitem__)
+                for group in by_position(
+                    items=positions, position=positions.__getitem__
+                )
             ),
         )
 

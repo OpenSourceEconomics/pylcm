@@ -111,7 +111,13 @@ def test_width_keyword_selector_covers_every_runtime_namespace(
 
 
 @pytest.mark.parametrize(
-    ("utility", "actions", "expected_width_keyword", "expected_value"),
+    (
+        "utility",
+        "actions",
+        "expected_names",
+        "expected_width_keyword",
+        "expected_value",
+    ),
     [
         pytest.param(
             _one_lookalike_utility,
@@ -122,6 +128,7 @@ def test_width_keyword_selector_covers_every_runtime_namespace(
                     n_points=3,
                 )
             },
+            ("lcm_action_block_width",),
             "_lcm_action_block_width",
             3.0,
             id="base-name-lookalike",
@@ -140,6 +147,7 @@ def test_width_keyword_selector_covers_every_runtime_namespace(
                     n_points=2,
                 ),
             },
+            ("lcm_action_block_width", "lcm_action_block_width_1"),
             "_lcm_action_block_width",
             23.0,
             id="two-consecutive-lookalikes",
@@ -150,6 +158,7 @@ def test_width_keyword_collision_keeps_grid_search_streamed(
     *,
     utility: Callable[..., FloatND],
     actions: dict[str, LinSpacedGrid],
+    expected_names: tuple[str, ...],
     expected_width_keyword: str,
     expected_value: float,
 ) -> None:
@@ -177,7 +186,7 @@ def test_width_keyword_collision_keeps_grid_search_streamed(
 
     assert len(program.requirements.axes) == 1
     axis = program.requirements.reduced_axes[0]
-    assert axis.coordinate_names == tuple(actions)
+    assert axis.coordinate_names == expected_names
     assert axis.width_keyword == expected_width_keyword
     assert axis.width_keyword not in actions
     assert axis.width_keyword in inspect.signature(program.function).parameters

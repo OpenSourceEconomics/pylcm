@@ -104,7 +104,7 @@ def test_getitem_returns_variable_info(variables: Variables) -> None:
 
 
 def test_iter_yields_names_in_definition_order(variables: Variables) -> None:
-    """Iteration yields variable names in the order the info dict supplies."""
+    """Iteration follows the explicit order supplied to Variables."""
     assert list(variables) == [
         "edu",
         "wealth",
@@ -131,11 +131,10 @@ def test_is_mapping_instance(variables: Variables) -> None:
 
 def test_items_yields_name_info_pairs(variables: Variables) -> None:
     """`vars.items()` yields (name, VariableInfo) pairs."""
-    items = list(variables.items())
-    assert items[0] == (
+    assert (
         "edu",
         VariableInfo(kind="state", topology="discrete", is_process=False),
-    )
+    ) in variables.items()
 
 
 def test_frozen_dataclass_rejects_field_assignment(

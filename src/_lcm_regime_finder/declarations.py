@@ -7,7 +7,7 @@ Unknown capture data creates an obligation, never a fictitious domain or role.
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 import copy
 from fractions import Fraction
 import hashlib
@@ -58,7 +58,7 @@ def plain(value):
 
 def _items(value):
     if isinstance(value,dict) and value.get("kind")=="mapping": return value.get("items",[])
-    return list(value.items()) if isinstance(value,dict) else list(value or [])  # noqa: MOR002 - capture source entries at the serialization boundary
+    return value.items() if isinstance(value, dict) else value or ()
 
 
 def _select(value, phase, period, age):
@@ -421,13 +421,13 @@ class ScalarSource:
             if isinstance(node.op,ast.Invert):raise DeclarationError('Bitwise inversion requires an original array-type proof; no logical-not substitution')
             if isinstance(val,str) and isinstance(node.op,(ast.UAdd,ast.USub)):return '('+('+' if isinstance(node.op,ast.UAdd) else '-')+val+')'
         if isinstance(node,ast.BinOp):
-            symbols={ast.Add:'+',ast.Sub:'-',ast.Mult:'*',ast.Div:'/',ast.FloorDiv:'//',ast.Mod:'%',ast.Pow:'**'}
+            symbols=frozendict({ast.Add:'+',ast.Sub:'-',ast.Mult:'*',ast.Div:'/',ast.FloorDiv:'//',ast.Mod:'%',ast.Pow:'**'})
             if type(node.op) in symbols:
                 left,right=self.node(node.left),self.node(node.right)
                 if isinstance(left,str) and isinstance(right,str):return '('+left+' '+symbols[type(node.op)]+' '+right+')'
                 return {"opaque":digest(ast.dump(node)),"reads":[],"arguments":[left,right],"source_operator":symbols[type(node.op)]}
         if isinstance(node,ast.Compare):
-            symbols: Mapping[type[ast.cmpop], str] = {ast.Lt:'<',ast.LtE:'<=',ast.Gt:'>',ast.GtE:'>=',ast.Eq:'==',ast.NotEq:'!=',ast.In:'in',ast.NotIn:'not in'}  # codespell:ignore
+            symbols: frozendict[type[ast.cmpop], str] = frozendict({ast.Lt:'<',ast.LtE:'<=',ast.Gt:'>',ast.GtE:'>=',ast.Eq:'==',ast.NotEq:'!=',ast.In:'in',ast.NotIn:'not in'})  # codespell:ignore
             values=[self.node(node.left)]+[self.node(x) for x in node.comparators]
             if all(isinstance(x,str) for x in values):
                 return '('+values[0]+' '+ ' '.join(symbols[type(op)]+' '+v for op,v in zip(node.ops,values[1:]))+')'
@@ -500,9 +500,9 @@ def expression_names(expr):
 
 def metadata_scalar(text,env):
     """Evaluate one categorical construction characteristic, never model rows."""
-    binary={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv,
-            ast.FloorDiv:operator.floordiv,ast.Mod:operator.mod,ast.Pow:operator.pow}
-    compare: Mapping[type[ast.cmpop], Callable[..., bool]] = {ast.Eq:operator.eq,ast.NotEq:operator.ne,ast.Lt:operator.lt,ast.LtE:operator.le,ast.Gt:operator.gt,ast.GtE:operator.ge}
+    binary=frozendict({ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv,
+            ast.FloorDiv:operator.floordiv,ast.Mod:operator.mod,ast.Pow:operator.pow})
+    compare: frozendict[type[ast.cmpop], Callable[..., bool]] = frozendict({ast.Eq:operator.eq,ast.NotEq:operator.ne,ast.Lt:operator.lt,ast.LtE:operator.le,ast.Gt:operator.gt,ast.GtE:operator.ge})
     def visit(n):
         if isinstance(n,ast.Constant):return n.value
         if isinstance(n,ast.Name):return env[n.id]

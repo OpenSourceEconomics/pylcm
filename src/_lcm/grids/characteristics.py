@@ -16,7 +16,7 @@ from _lcm.beartype_conf import CATEGORICAL_CONF
 from _lcm.grids.categorical import get_category_codes, validate_category_class
 from _lcm.grids.discrete import MISSING_CAT_CODE
 from _lcm.typing import DataclassInstance, JaxDict
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import CategoricalDefinitionError
 from lcm.typing import IntND, ValueND
@@ -230,7 +230,9 @@ def _check_rows(
     error_messages.extend(
         f"Categories {', '.join(f'`{case}`' for case in group)} have the same "
         f"characteristics; every category needs a combination of its own."
-        for group in sorted(groups.values(), key=lambda group: cases.index(group[0]))
+        for group in by_position(
+            items=groups.values(), position=lambda group: cases.index(group[0])
+        )
         if len(group) > 1
     )
     return error_messages

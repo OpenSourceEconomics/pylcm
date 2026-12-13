@@ -36,7 +36,7 @@ class Decoupled:
     caveats, and the beta-delta explanation notebook works it through.
     """
 
-    __slots__ = ("objective", "value")
+    __slots__ = ("_objective", "_value")
 
     @beartype(conf=REGIME_CONF)
     def __init__(
@@ -46,10 +46,20 @@ class Decoupled:
         value: UserFunction,
     ) -> None:
         _fail_if_an_objective_variant_is_not_an_aggregator(objective=objective)
-        self.objective: Final[UserFunction | Phased[UserFunction, UserFunction]] = (
+        self._objective: Final[UserFunction | Phased[UserFunction, UserFunction]] = (
             objective
         )
-        self.value: Final[UserFunction] = value
+        self._value: Final[UserFunction] = value
+
+    @property
+    def objective(self) -> UserFunction | Phased[UserFunction, UserFunction]:
+        """The declaration used to rank actions."""
+        return self._objective
+
+    @property
+    def value(self) -> UserFunction:
+        """The aggregator whose value is stored at the chosen action."""
+        return self._value
 
     def __repr__(self) -> str:
         return f"Decoupled(objective={self.objective!r}, value={self.value!r})"

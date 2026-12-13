@@ -28,7 +28,7 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = '52bb8c4ef4768135a74b839ec69dce1bd18fff417db112506737afe03009b0d1'
+_TRANSITION_FILE = 'd0c8f6b58c30bbccdbfa6673284ec3c8cd1e3b2c9a28fbdd4b3b6492cbc41d14'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`; the
@@ -78,7 +78,7 @@ _AUTHORITIES = {
     ),
     '_lcm.output_roles.InRole': (
         'debd4c4c4de6800dcdb328f4909cdecf033df81ff76e8433f048c439aeae794b',
-        ('f45412aaf78d6a1e1ab9c7561e491f5f8e192e3748574dee02da6034f4a79bb3',),
+        ('ebf358d4bd5bb76046cd102fd9b871f4688e38a20740ca4da46aa0b28b4d45d3',),
     ),
     '_lcm.utils.functools._WrappedCallable': (
         'd873f3c4cd5c0ac4254ea31e5bffba5181e4b520d0bef9be200c5667021529d9',
@@ -86,7 +86,7 @@ _AUTHORITIES = {
     ),
     '_lcm.output_roles.OutputRole': (
         '8a528a29ed7f27c87d1bebd2de6fe42276af2cedc8d986758ef2cc8988f57e4f',
-        ('f45412aaf78d6a1e1ab9c7561e491f5f8e192e3748574dee02da6034f4a79bb3',),
+        ('ebf358d4bd5bb76046cd102fd9b871f4688e38a20740ca4da46aa0b28b4d45d3',),
     ),
     # The finder reads `targets`, `law`, `gates` and `arrivals` of this class;
     # `validate_original_types` refuses a non-empty `roles`.
@@ -106,7 +106,7 @@ _NATIVE_CALL_SOURCES = frozendict({
          '991053e32d97e7ea21bf0cb93648389d63d2cb6133e858de90074786457ed618'),
     }),
     '_lcm.output_roles.InRole': frozenset({
-        ('f45412aaf78d6a1e1ab9c7561e491f5f8e192e3748574dee02da6034f4a79bb3',
+        ('ebf358d4bd5bb76046cd102fd9b871f4688e38a20740ca4da46aa0b28b4d45d3',
          '7a5565d7bde4bd3bdf2053a6de0ded841594fb997e7e409690becb26a50c1b4a'),
     }),
 })
@@ -274,7 +274,7 @@ def inspect_native_input_authority(value: object, raw: object) -> dict[str, JSON
         adapters = getattr(module, '_ADAPTERS', None)
         dtype_module = sys.modules.get('_lcm.dtypes')
         expected = {'FLOAT': 'as_canonical_float', 'BOOL': 'as_bool', 'CODE': 'as_code'}
-        if (not isinstance(adapters, dict) or set(adapters) != set(role_class)
+        if (type(adapters) is not frozendict or set(adapters) != set(role_class)
                 or any(adapters[getattr(role_class, key)] is not getattr(dtype_module, target, None)
                        for key, target in expected.items())):
             return None

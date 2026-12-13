@@ -13,6 +13,26 @@ IMPORT = "from collections.abc import Mapping\n"
 
 COUNTED = (
     pytest.param(
+        "from typing import cast as narrow, Mapping as Table\n"
+        "value = narrow(typ='Table[str, int]', val={})",
+        (2,),
+        id="renamed-keyword-cast",
+    ),
+    pytest.param(IMPORT + "class C[T = Mapping[str, int]]: ...", (2,), id="class"),
+    pytest.param(IMPORT + "type C[T = Mapping[str, int]] = tuple[T]", (2,), id="alias"),
+    pytest.param(
+        "from typing import Mapping, TypeVar as Parameter\n"
+        "T = Parameter('T', Mapping, str)\n"
+        "U = Parameter('U', bound=Mapping[str, int], default='Mapping[str, int]')",
+        (2, 3, 3),
+        id="legacy-type-parameters",
+    ),
+    pytest.param(
+        IMPORT + "def f(): ...\nf.__annotations__ = {'return': Mapping[str, int]}",
+        (3,),
+        id="generated-dictionary",
+    ),
+    pytest.param(
         IMPORT + "def f(m: Mapping[str, int]) -> None: ...\n",
         (2,),
         id="parameter",
@@ -87,6 +107,19 @@ COUNTED = (
 )
 
 NOT_COUNTED = (
+    pytest.param(IMPORT + "class Table(Mapping[str, int]): ...", id="base-class"),
+    pytest.param(
+        IMPORT + "from typing import Literal as Tag\nx: Tag['Mapping']",
+        id="aliased-literal",
+    ),
+    pytest.param(
+        IMPORT + "from typing import Annotated\nx: Annotated[int, 'Mapping[str, int]']",
+        id="annotated-metadata",
+    ),
+    pytest.param(
+        IMPORT + "from typing import Literal\nx: Literal['Mapping']",
+        id="imported-literal",
+    ),
     pytest.param(
         IMPORT + "ok = isinstance(x, Mapping)\n",
         id="isinstance",
@@ -147,3 +180,39 @@ def test_checks_every_engine_file(
     out = capsys.readouterr().out
     assert "src/_lcm/sub/new.py:2: EMA001" in out
     assert "src/_lcm/sub/new.py:2: EMA002" in out
+
+
+@pytest.mark.parametrize(
+    ("imports", "spelling"),
+    [
+        (IMPORT, "Mapping"),
+        ("from typing import Mapping as Table\n", "Table"),
+        ("import typing as tp\n", "tp.Mapping"),
+        ("import collections.abc as abc\n", "abc.Mapping"),
+    ],
+)
+@pytest.mark.parametrize(
+    "form",
+    [
+        "def identity[T = {name}[str, int]](value: T) -> T: return value",
+        "value = cast(typ={name}[str, int], val={{}})",
+    ],
+)
+def test_mapping_aliases_in_type_operands(
+    *, imports: str, spelling: str, form: str
+) -> None:
+    source = imports + "from typing import cast\n" + form.format(name=spelling)
+    result = count_source(source=source)
+    assert (result.lines, result.findings) == ((3,), ())
+
+
+def test_keyword_cast_rejects_exemptions() -> None:
+    source = (
+        "from typing import cast, Mapping\n"
+        "x = cast(typ=Mapping[str, int], val={})  # noqa: EMA001 - attempted exemption"
+    )
+    result = count_source(source=source)
+    assert (result.lines, result.findings) == (
+        (2,),
+        ("2: EMA002 engine mapping annotations cannot be exempted",),
+    )

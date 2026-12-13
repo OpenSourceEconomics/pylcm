@@ -408,14 +408,16 @@ type _ExactValues = dict[tuple[int, RegimeName], _ExactTable]
 type _ExactPolicies = dict[tuple[int, RegimeName], dict[_Coordinate, int]]
 
 
+_COORDINATES = tuple((p, s, i) for p in range(3) for s in range(3) for i in range(24))
+
+
 @cache
 def _reference() -> tuple[_ExactValues, _ExactPolicies]:
     """Exact independent finite-grid Bellman values and first maximizing actions."""
-    coords = [(p, s, i) for p in range(3) for s in range(3) for i in range(24)]
     values = {
         (2, "terminal"): {
             (p, s, i): -40 + p + Fraction(s, 4) - Fraction((i - 9) ** 2, 8)
-            for p, s, i in coords
+            for p, s, i in _COORDINATES
         }
     }
     policies = {}
@@ -429,7 +431,7 @@ def _reference() -> tuple[_ExactValues, _ExactPolicies]:
     for period in (1, 0):
         for regime in range(2):
             table, policy = {}, {}
-            for p, s, i in coords:
+            for p, s, i in _COORDINATES:
                 assets = i - 4
                 candidates = []
                 for decision in range(3):
@@ -617,7 +619,8 @@ def test_eight_assets_shards_use_full_reads_and_match_exact_bellman_reference(  
             snapshot = np.asarray(value).copy()
             originals.append((value, snapshot))
             expected = np.array(
-                [float(x) for x in exact[period, regime].values()], dtype=snapshot.dtype
+                [float(exact[period, regime][cell]) for cell in _COORDINATES],
+                dtype=snapshot.dtype,
             ).reshape(3, 3, 24, 1)
             assert_agrees_to_ulp(got=snapshot, expected=expected, n_ulp=8)
             assert_agrees_to_ulp(
@@ -664,7 +667,9 @@ def test_eight_assets_shards_use_full_reads_and_match_exact_bellman_reference(  
             data = result.raw_results[regime][period]
             mask = np.asarray(data.in_regime)
             assert mask.sum() == 216
-            expected_actions = np.array(list(policies[period, regime].values()))
+            expected_actions = np.array(
+                [policies[period, regime][cell] for cell in _COORDINATES]
+            )
             np.testing.assert_array_equal(
                 np.asarray(data.actions["decision"])[mask], expected_actions
             )
@@ -1114,8 +1119,8 @@ def _renamed_public_model(*, original: Model) -> Model:
     return Model(
         regimes=regimes,
         states={
-            "liquid" if key == "assets" else key: grid
-            for key, grid in terminal.states.items()
+            "liquid" if key == "assets" else key: terminal.states[key]
+            for key in terminal.state_order
         },
         ages=original.ages,
         regime_id_class=_RegimeId,
@@ -1159,7 +1164,8 @@ def _assert_renamed_values(
                 )
             assert_agrees_to_ulp(got=actual, expected=value, n_ulp=8)
             expected = np.array(
-                [float(x) for x in exact[period, regime].values()], dtype=actual.dtype
+                [float(exact[period, regime][cell]) for cell in _COORDINATES],
+                dtype=actual.dtype,
             ).reshape(3, 3, 24, 1)
             assert_agrees_to_ulp(got=actual, expected=expected, n_ulp=8)
 

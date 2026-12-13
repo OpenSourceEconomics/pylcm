@@ -1181,11 +1181,15 @@ def _working_values_by_education(
         .solve(params=_EDUCATION_PARAMS, log_level="off")
         .values
     )
-    working = [np.asarray(v["working"]) for v in values.values() if "working" in v]
+    working = [
+        np.asarray(values[t]["working"])
+        for t in sorted(values)
+        if "working" in values[t]
+    ]
     # `education` is the only axis with three points.
     return {
         edu: [np.take(v, code, axis=v.shape.index(3)) for v in working]
-        for code, edu in enumerate(_WAGE_LAW)
+        for code, edu in enumerate(("low", "middle", "high"))
     }
 
 

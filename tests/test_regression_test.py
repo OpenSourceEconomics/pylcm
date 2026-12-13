@@ -221,12 +221,10 @@ def test_representative_float_outputs_match_their_stored_values(name: str) -> No
         for key, value in _stored_outputs(name).items()
         if value.dtype.kind == "f"
     }
-    np.testing.assert_allclose(
-        np.concatenate([np.ravel(got[key]) for key in expected]),
-        np.concatenate([np.ravel(value) for value in expected.values()]),
-        rtol=_TOLERANCE,
-        atol=_TOLERANCE,
-    )
+    for key, value in expected.items():
+        np.testing.assert_allclose(
+            got[key], value, rtol=_TOLERANCE, atol=_TOLERANCE, err_msg=key
+        )
 
 
 @pytest.mark.parametrize("name", REPRESENTATIVE_MODELS)

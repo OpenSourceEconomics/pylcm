@@ -13,11 +13,15 @@ from pathlib import Path
 
 from tests.ci.precise_annotations import (
     SourceText,
+    _cast_target,
     _comments,
+    _generated_annotations,
+    _head_name,
     _imported_names,
     _Names,
     _noqa_reason,
-    _parse_type_string,
+    _type_children,
+    _type_var_operands,
 )
 
 ENGINE = Path("src/_lcm")
@@ -81,48 +85,57 @@ def _annotations(*, tree: ast.Module, names: _Names) -> Iterator[ast.expr]:
             and node.returns is not None
         ):
             yield node.returns
-        elif isinstance(node, ast.AnnAssign):
-            yield node.annotation
+        elif isinstance(node, ast.Assign | ast.AnnAssign):
+            yield from _assignment_annotations(node=node, names=names)
         elif isinstance(node, ast.TypeAlias):
             yield node.value
-        elif isinstance(node, ast.TypeVar) and node.bound is not None:
-            yield node.bound
-        elif isinstance(node, ast.Assign) and isinstance(
-            node.value, ast.Name | ast.Attribute | ast.Subscript | ast.BinOp
-        ):
-            yield node.value
+        elif isinstance(node, ast.TypeVar | ast.ParamSpec | ast.TypeVarTuple):
+            if isinstance(node, ast.TypeVar) and node.bound is not None:
+                yield node.bound
+            if node.default_value is not None:
+                yield node.default_value
         elif isinstance(node, ast.Call):
             yield from _call_annotations(node=node, names=names)
 
 
+def _assignment_annotations(
+    *, node: ast.Assign | ast.AnnAssign, names: _Names
+) -> Iterator[ast.expr]:
+    if isinstance(node, ast.AnnAssign):
+        yield node.annotation
+        if (
+            _head_name(node=node.annotation, names=names) == "TypeAlias"
+            and node.value is not None
+        ):
+            yield node.value
+    elif generated := tuple(_generated_annotations(node)):
+        yield from generated
+    elif isinstance(node.value, ast.Name | ast.Attribute | ast.Subscript | ast.BinOp):
+        yield node.value
+
+
 def _call_annotations(*, node: ast.Call, names: _Names) -> Iterator[ast.expr]:
     func = node.func
-    if node.args and (
-        (isinstance(func, ast.Name) and names.resolve(func.id) == "cast")
-        or (
-            isinstance(func, ast.Attribute)
-            and func.attr == "cast"
-            and _module(node=func.value, names=names) in _MODULES
-        )
+    if isinstance(func, ast.Name) or (
+        isinstance(func, ast.Attribute)
+        and _module(node=func.value, names=names) in _MODULES
     ):
-        yield node.args[0]
+        callee = _head_name(node=func, names=names)
+        if callee == "cast" and (operand := _cast_target(node)) is not None:
+            yield operand
+        elif callee == "TypeVar":
+            yield from _type_var_operands(node)
+        elif callee in {"NewType", "TypeAliasType"} and len(node.args) >= 2:
+            yield node.args[1]
     for keyword in node.keywords:
         if keyword.arg in {"annotation", "return_annotation"}:
             yield keyword.value
 
 
-def _mapping_lines(*, node: ast.AST, names: _Names, line: int | None) -> Iterator[int]:
-    """Yield the line of every `Mapping` in a type expression.
-
-    `line` fixes the line of everything inside a string annotation to the
-    string's own line.
-    """
-    at = line if line is not None else getattr(node, "lineno", 0)
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        parsed = _parse_type_string(node.value)
-        if parsed is not None:
-            yield from _mapping_lines(node=parsed, names=names, line=at)
-    elif isinstance(node, ast.Name):
+def _mapping_lines(*, node: ast.expr, names: _Names, line: int | None) -> Iterator[int]:
+    """Count mapping heads and type operands, excluding literal values and metadata."""
+    at = line if line is not None else node.lineno
+    if isinstance(node, ast.Name):
         if names.imported.get(node.id) in _MAPPINGS:
             yield at
     elif isinstance(node, ast.Attribute):
@@ -130,11 +143,10 @@ def _mapping_lines(*, node: ast.AST, names: _Names, line: int | None) -> Iterato
             yield at
     elif isinstance(node, ast.Subscript):
         yield from _mapping_lines(node=node.value, names=names, line=line)
-        if not (isinstance(node.value, ast.Name) and node.value.id == "Literal"):
-            yield from _mapping_lines(node=node.slice, names=names, line=line)
-    else:
-        for child in ast.iter_child_nodes(node):
-            yield from _mapping_lines(node=child, names=names, line=line)
+    for child, _ in _type_children(node=node, names=names, line_offset=0):
+        yield from _mapping_lines(
+            node=child, names=names, line=at if isinstance(node, ast.Constant) else line
+        )
 
 
 def _module(*, node: ast.expr, names: _Names) -> str | None:

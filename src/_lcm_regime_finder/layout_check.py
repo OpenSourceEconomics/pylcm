@@ -14,7 +14,7 @@ models.
 """
 
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from itertools import product
 from math import prod
 
@@ -30,6 +30,11 @@ class _Model:
         self.facts = facts
         self.cell_order = tuple(cell["id"] for cell in declarations["cells"])
         self.cells = {cid: facts.cells[cid] for cid in self.cell_order}
+        # Break equal regime-period ties by the declared cell sequence.
+        self.cells_by_regime_period = tuple(sorted(
+            (self.cells[cid] for cid in self.cell_order),
+            key=lambda cell: (cell["regime"], cell["period"]),
+        ))
         self.domains = facts.domains
         self.axes = {cid: dict(status_axes(facts, c)) for cid, c in self.cells.items()}
         self.memo: dict = {}
@@ -113,8 +118,10 @@ class _Model:
                 return domain["values"][domain["codes"].index(dict(point)[name])]
             if len(domain.get("values", [])) == 1:
                 return domain["values"][0]
-        first = min((c for c in self.cells.values() if c["regime"] in members and name in c["states"]),
-                    key=lambda c: (c["regime"], c["period"]))
+        first = next((c for c in self.cells_by_regime_period
+                      if c["regime"] in members and name in c["states"]), None)
+        if first is None:
+            raise ValueError(f"No grid for {name} among regimes {members}")
         return self.domains[first["states"][name]]["values"][0]
 
     def size(self, domain_id: str) -> int:
@@ -160,7 +167,7 @@ def literal_block_payload(*, model: _Model, members: tuple[str, ...], fibres: li
     hull_actions = {name for c in model.cells.values()
                     if c["regime"] in present and c["period"] in periods for name in c["actions"]}
     excluded = {}
-    for cell in sorted(model.cells.values(), key=lambda c: (c["regime"], c["period"])):
+    for cell in model.cells_by_regime_period:
         if cell["regime"] in members:
             for name, did in cell["actions"].items():
                 values = model.domains[did].get("values")

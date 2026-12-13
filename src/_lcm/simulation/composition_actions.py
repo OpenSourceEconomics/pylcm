@@ -36,7 +36,7 @@ from _lcm.typing import (
     QueryArguments,
     QueryKey,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.dispatchers import vary_carry_like_body
 from lcm.shocks import (
     BaseInnovations,
@@ -175,7 +175,7 @@ def install_composition_simulation_queries(
 
     full_queries = {}
     actors = set(roots)
-    for owner, period in sorted(roots, key=by_period_and_id):
+    for owner, period in by_position(items=roots, position=by_period_and_id):
         definitions, root = bind_composition_query_graph(
             contexts=contexts,
             canonical_regimes=canonical_regimes,
@@ -193,8 +193,9 @@ def install_composition_simulation_queries(
             for query in targets.values()
             if definitions[query].landing is None
         )
-    for owner, period in sorted(
-        (actors & original_actors) - full_queries.keys(), key=by_period_and_id
+    for owner, period in by_position(
+        items=(actors & original_actors) - full_queries.keys(),
+        position=by_period_and_id,
     ):
         definitions, root = bind_composition_query_graph(
             contexts=contexts,
@@ -210,12 +211,12 @@ def install_composition_simulation_queries(
         contexts=contexts,
         readers=tuple(
             (owner, queries.definitions, queries.root, queries.period)
-            for owner, p in sorted(full_queries, key=by_period_and_id)
+            for owner, p in by_position(items=full_queries, position=by_period_and_id)
             for queries in (full_queries[owner, p],)
         ),
     )
     participating = {}
-    for owner, period in sorted(actors, key=by_period_and_id):
+    for owner, period in by_position(items=actors, position=by_period_and_id):
         definitions, root = bind_composition_query_graph(
             contexts=contexts,
             canonical_regimes=canonical_regimes,
@@ -228,7 +229,7 @@ def install_composition_simulation_queries(
             definitions=definitions, root=root, period=period
         )
     updated = dict(canonical_regimes)
-    for owner, period in sorted(actors, key=by_period_and_id):
+    for owner, period in by_position(items=actors, position=by_period_and_id):
         queries = full_queries.get((owner, period))
         actor_queries = participating[owner, period]
         draw = contexts[owner].current_iid_draw_plan or CurrentIIDDrawPlan(
@@ -460,8 +461,10 @@ class OriginalCompositionDecision:
                 **states,
                 **frame.physical,
             }
+            # A bare Python zero produces a weak array whose compiled out_info
+            # drops that flag, forcing another route specialization at dispatch.
             adjustments[query] = (
-                adjustments.get(query, jnp.asarray(0.0))
+                adjustments.get(query, jnp.asarray(0.0, dtype=float))
                 if helper is None
                 else jnp.where(
                     selected,

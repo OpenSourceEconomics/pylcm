@@ -103,6 +103,15 @@ type SlotEntry = (
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class ModelSlotOrder:
+    """Authored layouts for the three model slots with positional semantics."""
+
+    states: tuple[StateName, ...] = ()
+    actions: tuple[ActionName, ...] = ()
+    constraints: tuple[FunctionName, ...] = ()
+
+
 class ModelSlots(TypedDict, total=False):
     """The model-level slots, each with the type its `Model` argument declares."""
 
@@ -118,6 +127,7 @@ def merge_model_slots(
     user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     model_slots: ModelSlots,
+    model_order: ModelSlotOrder,
     output_only_functions: tuple[FunctionName, ...] = (),
 ) -> tuple[
     frozendict[RegimeName, UserRegime],
@@ -129,6 +139,7 @@ def merge_model_slots(
         user_regimes: Mapping of regime names to user-provided `Regime`
             instances.
         laws: Each regime's law, which says whether it is terminal.
+        model_order: Names captured before freezing the model slots.
         model_slots: Mapping of slot names (`functions`, `constraints`,
             `states`, `state_transitions`, `actions`) to model-level entries.
         output_only_functions: Reporting targets declared at model level.
@@ -146,11 +157,6 @@ def merge_model_slots(
     merged_regimes: dict[RegimeName, UserRegime] = {}
     broadcast_variables: dict[RegimeName, frozenset[StateOrActionName]] = {}
     resolved_outputs: set[FunctionName] = set()
-    # Read the model-level declarations once at the model input boundary.
-    model_states = tuple(model_slots.get("states", ()))
-    model_actions = tuple(model_slots.get("actions", ()))
-    model_constraints = tuple(model_slots.get("constraints", ()))
-
     for regime_name, user_regime in user_regimes.items():
         household = _names_the_household_writes(user_regime=user_regime)
         # A masked state's broadcast law is dropped with it.
@@ -209,16 +215,18 @@ def merge_model_slots(
             model_slot=model_slots.get("actions", frozendict()),
         )
         state_order = tuple(
-            name for name in (*model_states, *user_regime.state_order) if name in states
+            name
+            for name in (*model_order.states, *user_regime.state_order)
+            if name in states
         )
         action_order = tuple(
             name
-            for name in (*model_actions, *user_regime.action_order)
+            for name in (*model_order.actions, *user_regime.action_order)
             if name in actions
         )
         constraint_order = tuple(
             name
-            for name in (*model_constraints, *user_regime.constraint_order)
+            for name in (*model_order.constraints, *user_regime.constraint_order)
             if name in constraints
         )
         constraints, pin_names, pin_errors = add_conditional_action_pins(
@@ -265,14 +273,15 @@ def merge_model_slots(
             resolved_outputs.update(broadcast_outputs)
             # A joint process may arrive from the model level, so the engine
             # form is taken after the merge.
-            merged = user_regime.replace(
+            merged = user_regime.rebuild(
                 functions=functions,
-                constraints={
-                    name: constraints[name] for name in (*constraint_order, *pin_names)
-                },
-                states={name: states[name] for name in state_order},
+                constraints=constraints,
+                constraint_order=(*constraint_order, *pin_names),
+                states=states,
+                state_order=state_order,
                 state_transitions=state_transitions,
-                actions={name: actions[name] for name in action_order},
+                actions=actions,
+                action_order=action_order,
                 output_only_functions=(
                     *user_regime.output_only_functions,
                     *broadcast_outputs,
@@ -412,7 +421,7 @@ def prune_broadcast_variables(
             )
             if retained is not None:
                 state_transitions[name] = retained
-        pruned_regimes[regime_name] = user_regime.replace(
+        pruned_regimes[regime_name] = user_regime.rebuild(
             states={
                 name: user_regime.states[name]
                 for name in user_regime.state_order
@@ -645,7 +654,7 @@ def split_post_decision_states(
             post_decision_states[name] = unread
 
     regimes = {
-        name: regime.replace(
+        name: regime.rebuild(
             states={
                 state: regime.states[state]
                 for state in regime.state_order

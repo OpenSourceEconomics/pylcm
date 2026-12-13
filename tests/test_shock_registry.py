@@ -211,7 +211,7 @@ def test_choice_and_realized_draw_dependencies_are_refused(argument: str) -> Non
 
     @with_signature(kwargs=[argument])
     def law(**kwargs: float) -> FloatND:
-        return jnp.asarray(next(iter(kwargs.values())))
+        return jnp.asarray(kwargs[argument])
 
     group = ShockGroup(
         shocks={"eps": Normal(mu=0.0, sigma=law)},

@@ -40,6 +40,7 @@ from _lcm.solution.public_period_capture import (
     load_period_capture,
     optimized_hlo_records,
     period_identity,
+    plain_metadata,
     validate_capture_route,
 )
 from _lcm.solution.v_topology import _get_regime_V_shapes_and_shardings
@@ -169,7 +170,8 @@ def replay_public_period(
 ) -> CapturedPeriodReplay:
     """Bind, compile and validate one captured period before dispatching it."""
     record = load_period_capture(directory=directory)
-    metadata: dict[str, JSONValue] = dict(record.metadata)
+    # The archive validator checks decoded JSON objects and arrays exactly.
+    metadata = {key: plain_metadata(value) for key, value in record.metadata.items()}
     expected_identity = period_identity(
         model_fingerprint=model_fingerprint,
         params_fingerprint=params_fingerprint,

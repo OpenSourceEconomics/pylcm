@@ -45,6 +45,7 @@ from _lcm.simulation.time_inputs import lower_initial_time
 from _lcm.time import TimeAxis, step_count
 from _lcm.transition_plans import TargetTransitionPlans
 from _lcm.typing import JaxDict, PRNGKeyND, RegimeNamesToIds
+from _lcm.utils.containers import by_position
 from lcm._solver_api.contract import ValueArraySchema
 from lcm._solver_api.identity import AxisDescriptor, AxisRole
 from lcm._solver_api.result import SolutionResult
@@ -156,8 +157,9 @@ class NodeAxisInputs:
         for group_name, group in self.groups.items():
             readers = tuple(
                 regime_names_to_ids[name]
-                for name in sorted(
-                    self.regime_shocks, key=lambda name: int(regime_names_to_ids[name])
+                for name in by_position(
+                    items=self.regime_shocks,
+                    position=lambda name: regime_names_to_ids[name],
                 )
                 if group_name in self.regime_shocks[name]
             )
@@ -332,7 +334,7 @@ class NodeAxisAdapter:
         """Return the regimes with their declared shock groups and no node states."""
         return frozendict(
             {
-                name: regime.replace(
+                name: regime.rebuild(
                     states={
                         state: grid
                         for state, grid in regime.states.items()
@@ -651,13 +653,15 @@ class NodeAxisAdapter:
         )
         if not nodes:
             return schema
-        position = {name: index for index, name in enumerate(state_names)}
+        state_set = frozenset(state_names)
         lengths = dict(zip(schema.axis_names, schema.shape, strict=True))
         descriptors = {name: self._node_axis(name) for name in nodes}
         lengths.update({name: axis.length for name, axis in descriptors.items()})
         if schema.named_axes:
             descriptors.update(zip(schema.axis_names, schema.named_axes, strict=True))
-        order = sorted(lengths, key=lambda name: position.get(name, len(position)))
+        order = tuple(name for name in state_names if name in lengths) + tuple(
+            name for name in schema.axis_names if name not in state_set
+        )
         return ValueArraySchema(
             shape=tuple(lengths[name] for name in order),
             dtype=schema.dtype,
@@ -715,7 +719,11 @@ def adapt_declaration(
     for regime_name, regime in regimes.items():
         read = tuple(name for name in regime.shocks if name in adapted)
         internal[regime_name] = (
-            regime.replace(
+            regime.rebuild(
+                state_order=(
+                    *regime.state_order,
+                    *(shock for name in read for shock in adapted[name].order),
+                ),
                 states={
                     **regime.states,
                     **{

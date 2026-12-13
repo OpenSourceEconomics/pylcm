@@ -2,7 +2,7 @@
 
 import math
 from functools import partial
-from typing import Unpack, cast
+from typing import Literal, Unpack, cast
 
 import jax
 import jax.numpy as jnp
@@ -21,6 +21,7 @@ from _lcm.simulation.composition_actions import (
     OriginalCompositionOutput,
     ParticipatingCompositionOutput,
     _BatchedCompositionDecision,
+    apply_retained_state_updates,
     route_original_agents,
 )
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
@@ -45,7 +46,7 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.composition_actions import CompositionRule, PCOnActions
+from lcm.composition_actions import CompositionRule, Consent, Counterparty, PCOnActions
 from lcm.exceptions import (
     InvalidSimulationInputError,
     ShockDeclarationError,
@@ -64,8 +65,10 @@ from lcm.typing import BoolND, FloatND, RegimeName, ScalarInt
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
 from tests.simulation._callback_types import HostDispatch, RuntimeDispatch
 from tests.simulation.test_aot_collective_and_gated import _capture_compiled_dispatches
+from tests.solution import test_renegotiation as renegotiation
 from tests.solution.test_public_composition_action_queries import (
     _household,
+    _newlywed,
     _rule_model,
 )
 
@@ -1304,3 +1307,107 @@ def test_composition_action_decision_values_match_one_agent_at_a_time(
     got = jax.jit(_decide_batched)(rows)["decision_value"]
     expected = jax.jit(_decide_one_by_one)(rows)["decision_value"]
     assert_agrees_to_ulp(got=got, expected=expected, n_ulp=4)
+
+
+def _joining_household(*, config: ExecutionConfig) -> Model:
+    """A new couple starts at node zero and renegotiates before choosing."""
+    base = renegotiation._model(values=renegotiation._VALUES)
+    single = Regime(
+        functions={"utility": _zero},
+        composition_action=CompositionAction(
+            destinations={
+                "self": Destination(
+                    regime="couple", role="f", projection={"mu": _newlywed}
+                )
+            },
+            rule=Consent(
+                counterparty=Counterparty(regime="single_m", role="m", projection={})
+            ),
+        ),
+    )
+    return Model(
+        regimes={**base.user_regimes, "single_f": single},
+        initial_nodes=InitialNodes(by_period={0: "single_f"}),
+        regime_id_class=renegotiation._Household,
+        n_periods=1,
+        edges={},
+        execution_config=config,
+        enable_jit=True,
+    )
+
+
+@pytest.mark.parametrize("case", ["none", "original", "participating"])
+def test_profile_covers_composition_update_specializations(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    case: Literal["none", "original", "participating"],
+) -> None:
+    """Profile each exact host specialization before the first concrete dispatch."""
+    config = ExecutionConfig(device_memory_bytes=2**30, axis_widths={"agent": 3})
+    if case == "none":
+        model = _hidden_offer_model(
+            observed=True, enable_jit=True, execution_config=config
+        )
+        initial = "source"
+    elif case == "original":
+        model = renegotiation._model(
+            values=renegotiation._VALUES, execution_config=config
+        )
+        initial = "couple"
+    else:
+        model = _joining_household(config=config)
+        initial = "single_f"
+    inputs = {
+        "period": jnp.zeros(3, dtype=jnp.int32),
+        "regime_id": jnp.full(3, model.regime_names_to_ids[initial], dtype=jnp.int32),
+    }
+    if case == "original":
+        inputs["mu"] = jnp.asarray([0, 3, 1], dtype=jnp.int32)
+        inputs["own_member"] = jnp.full(
+            3, model.member_names_to_ids["f"], dtype=jnp.int32
+        )
+
+    dispatched = set()
+    missing = []
+    dispatch = ProfiledSimulationOperations.dispatch
+
+    def observe_host(
+        self: ProfiledSimulationOperations, **call: Unpack[HostDispatch]
+    ) -> PytreeValue:
+        operation = call["function"]
+        if operation is route_original_agents:
+            name = "route_original_agents"
+        elif operation is apply_retained_state_updates:
+            name = "apply_retained_state_updates"
+        else:
+            return dispatch(self, **call)
+        before = set(self.cache)
+        output = dispatch(self, **call)
+        dispatched.add(name)
+        if self.cache.keys() - before:
+            missing.append(name)
+        return output
+
+    solution = model.solve(params={}, log_level="off", runtime_checks=False)
+    monkeypatch.setattr(ProfiledSimulationOperations, "dispatch", observe_host)
+    frame = (
+        model.simulate(
+            params={},
+            solution=solution,
+            initial_conditions=inputs,
+            seed=17,
+            log_level="off",
+            runtime_checks=False,
+        )
+        .to_dataframe(use_categorical_codes=True)
+        .sort_values("agent_id")
+    )
+    np.testing.assert_array_equal(frame["agent_id"], [0, 1, 2])
+    if case != "none":
+        np.testing.assert_array_equal(frame["regime_name"], "couple")
+        expected = [2, 3, 2] if case == "original" else [2, 2, 2]
+        np.testing.assert_array_equal(frame["mu"], expected)
+        np.testing.assert_array_equal(frame["choice"], expected)
+        assert "apply_retained_state_updates" in dispatched
+    assert "route_original_agents" in dispatched
+    assert not missing

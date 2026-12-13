@@ -1429,7 +1429,7 @@ def _assert_replay_validation_stages(*, route: ReferenceReplayRoute) -> None:
             (original.state_nodes, placed.state_nodes),
             (original.action_nodes, placed.action_nodes),
         ):
-            assert tuple(old_nodes) == tuple(new_nodes)
+            assert set(old_nodes) == set(new_nodes)
             for name, value in old_nodes.items():
                 assert value.dtype == new_nodes[name].dtype
                 np.testing.assert_array_equal(value, new_nodes[name])

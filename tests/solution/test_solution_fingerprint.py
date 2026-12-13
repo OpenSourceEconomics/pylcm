@@ -2576,10 +2576,16 @@ def test_a_function_reached_repeatedly_is_walked_once(
         *,
         value: fingerprints._Reachable,
         _ignore_beartype_guards: bool = False,
+        executable: bool = False,
     ) -> None:
         if value is _shared_helper:
             walked.append(value)
-        full_walk(self, value=value, _ignore_beartype_guards=_ignore_beartype_guards)
+        full_walk(
+            self,
+            value=value,
+            _ignore_beartype_guards=_ignore_beartype_guards,
+            executable=executable,
+        )
 
     monkeypatch.setattr(fingerprints._SemanticHasher, "_visit_value", counting_walk)
     fingerprints._semantic_fingerprint(
@@ -2677,3 +2683,100 @@ def test_jax_transformation_arguments_outside_public_api_are_not_fingerprinted(
     assert fingerprints._semantic_fingerprint(first) == (
         fingerprints._semantic_fingerprint(second)
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _OrderedCoefficients:
+    coefficients: dict[str, int]
+
+    def __call__(self) -> dict[str, int]:
+        return self.coefficients
+
+
+def test_executable_mapping_context_is_local_to_the_callback() -> None:
+    """A shared record can be visited as keyed data and as executable state."""
+    forward = {"a": 1, "b": 2}
+    reverse = {"b": 2, "a": 1}
+    digest = fingerprints._semantic_fingerprint
+    callback = _dependency_closure(forward)
+    changed = _dependency_closure(reverse)
+    assert digest((forward, callback, callback)) == digest(
+        (reverse, callback, callback)
+    )
+    assert digest((callback, callback, forward)) == digest(
+        (callback, callback, reverse)
+    )
+    assert digest((forward, callback, callback)) != digest((forward, changed, changed))
+    assert digest((callback, callback, forward)) != digest((changed, changed, forward))
+
+
+def test_executable_mapping_kind_is_observable() -> None:
+    """Callbacks can distinguish a mutable mapping even with a single entry."""
+    digest = fingerprints._semantic_fingerprint
+    assert digest(_dependency_closure({"a": 1})) != digest(
+        _dependency_closure(frozendict({"a": 1}))
+    )
+
+
+def test_executable_mapping_nested_values() -> None:
+    """Nested state remains observable through every callable binding path."""
+
+    def bindings(
+        values: dict[str, int],
+    ) -> tuple[Callable[..., dict[str, int] | tuple[list[frozendict[str, int]]]], ...]:
+        def positional(coefficients: dict[str, int] = values) -> dict[str, int]:
+            return coefficients
+
+        def keyword(*, coefficients: dict[str, int] = values) -> dict[str, int]:
+            return coefficients
+
+        return (
+            _dependency_closure(([frozendict(values)],)),
+            _OrderedCoefficients(values),
+            _OrderedCoefficients(values).__call__,
+            positional,
+            keyword,
+            partial(positional, values),
+            partial(keyword, coefficients=values),
+        )
+
+    digest = fingerprints._semantic_fingerprint
+    for original, equivalent, changed in zip(
+        bindings({"a": 1, "b": 2}),
+        bindings({"a": 1, "b": 2}),
+        bindings({"b": 2, "a": 1}),
+        strict=True,
+    ):
+        assert digest(original) == digest(equivalent)
+        assert digest(original) != digest(changed)
+
+
+def test_executable_mapping_referenced_by_module_and_global(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Referenced terminals retain the order exposed by their bindings."""
+
+    def global_read() -> int:
+        return _GLOBAL_OFFSET
+
+    def module_read() -> int:
+        return _HELPER_MODULE.OFFSET
+
+    digest = fingerprints._semantic_fingerprint
+    monkeypatch.setitem(globals(), "_GLOBAL_OFFSET", {"a": 1, "b": 2})
+    monkeypatch.setattr(_HELPER_MODULE, "OFFSET", {"a": 1, "b": 2})
+    baseline = digest(global_read), digest(module_read)
+    monkeypatch.setitem(globals(), "_GLOBAL_OFFSET", {"b": 2, "a": 1})
+    monkeypatch.setattr(_HELPER_MODULE, "OFFSET", {"b": 2, "a": 1})
+    assert digest(global_read) != baseline[0]
+    assert digest(module_read) != baseline[1]
+
+
+def test_partial_keyword_order_is_part_of_durable_identity() -> None:
+    """A partial forwards its keyword table to the variadic consumer."""
+
+    def read(**values: int) -> dict[str, int]:
+        return values
+
+    digest = fingerprints._semantic_fingerprint
+    assert digest(partial(read, a=1, b=2)) != digest(partial(read, b=2, a=1))

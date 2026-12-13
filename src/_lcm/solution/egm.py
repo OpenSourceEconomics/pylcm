@@ -1888,7 +1888,7 @@ def _build_egm_core(
 class _PreparedChildContinuation(NamedTuple):
     """The actual initial read and immutable floor operands reused by valuation."""
 
-    continuation_args: dict[ReferenceName, Float1D]
+    continuation_args: frozendict[ReferenceName, Float1D]
     scalar: PreparedScalarEGMQuery | None
     dc: tuple[ScalarFloat, Float1D, BoundInputStatus] | None
     literal: tuple[Float1D, ScalarInt] | None
@@ -2200,7 +2200,7 @@ class _EGMCore:
                 "continuation_marginal": child_marginal,
             }
         return _PreparedChildContinuation(
-            continuation_args,
+            frozendict(continuation_args),
             prepared_child,
             prepared_dc_child,
             prepared_literal_child,

@@ -261,7 +261,8 @@ def _inventories(
         name: footprint(shape=(cells, 2), item_bytes=value_bytes) for name in owners
     }
     queries: dict[int, tuple[_QueryBuffer, ...]] = {}
-    for root in range(3):
+    roots = range(3)
+    for root in roots:
         members = []
         for view in range(5):
             for channel in ("value", "action", "mask"):
@@ -309,9 +310,10 @@ def _inventories(
     if retain_all:
         unit(
             regime="all_queries",
-            produces=tuple(key for keys in queries.values() for key in keys),
+            produces=tuple(key for root in roots for key in queries[root]),
         )
-    for root, keys in queries.items():
+    for root in roots:
+        keys = queries[root]
         if not retain_all:
             unit(regime=f"queries_{root}", produces=keys)
         unit(regime=f"full_{root}", produces=(), consumes=owners + keys)

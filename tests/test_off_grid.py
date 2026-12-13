@@ -192,7 +192,7 @@ def _current_off_grid_model(
                     if rare_mass is None
                     else {"wealth": transition}
                 ),
-                shocks=tuple(shocks),
+                shocks=("income_risk",) if rare_mass is None else ("first", "second"),
             ),
             "terminal": Regime(
                 functions={"utility": _terminal}, states={"wealth": grid}
@@ -1384,12 +1384,12 @@ def test_blocked_off_grid_count_equals_the_exhaustive_count(
         "z": np.linspace(-1.0, 1.0, 5),
     }
     limit = 1.75
-    x, y, z = np.meshgrid(*axes.values(), indexing="ij")
+    x, y, z = np.meshgrid(axes["x"], axes["y"], axes["z"], indexing="ij")
     expected = int(np.count_nonzero(x + y + z > limit))
     counts = transition_checks._off_grid_counts_law(
         grid_args={name: jnp.asarray(values) for name, values in axes.items()},
         scalar_kwargs=frozendict({"limit": limit}),
-        grid_names=tuple(axes),
+        grid_names=("x", "y", "z"),
         func=_exterior_sum_point,
     )
     np.testing.assert_array_equal(counts, [[expected, 0]])
@@ -1407,7 +1407,7 @@ def test_off_grid_count_workspace_is_bounded_by_one_block() -> None:
         jax.jit(
             partial(
                 transition_checks._off_grid_counts_law,
-                grid_names=tuple(axes),
+                grid_names=("x", "y", "z"),
                 func=_exterior_sum_point,
             )
         )
@@ -1554,7 +1554,7 @@ def test_off_grid_count_loop_hides_its_trip_count_from_the_compiler(
         jax.jit(
             partial(
                 transition_checks._off_grid_counts_law,
-                grid_names=tuple(axes),
+                grid_names=("x", "y"),
                 func=_exterior_sum_point_xy,
             )
         )

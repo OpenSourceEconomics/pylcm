@@ -138,7 +138,7 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionName,
 )
-from _lcm.utils.containers import unique_in_order, values_in_order
+from _lcm.utils.containers import by_position, unique_in_order, values_in_order
 from _lcm.utils.counts import COUNT_CAPACITY, add_counts, sum_counts
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.logging import raise_or_warn, validation_enabled
@@ -624,7 +624,9 @@ def validate_off_grid_transitions(
         and logger.isEnabledFor(logging.DEBUG)
     )
     for step in range(step_count(ages) - 1):
-        for name in sorted(regimes, key=lambda key: regimes[key].regime_id):
+        for name in by_position(
+            items=regimes, position=lambda key: regimes[key].regime_id
+        ):
             regime = regimes[name]
             if regime.solution.counts_raise_landings:
                 continue
@@ -1575,7 +1577,9 @@ def validate_regime_transition_probs_all_periods(
         return
 
     for step in range(step_count(ages) - 1):
-        for regime_name in sorted(regimes, key=lambda key: regimes[key].regime_id):
+        for regime_name in by_position(
+            items=regimes, position=lambda key: regimes[key].regime_id
+        ):
             regime = regimes[regime_name]
             if regime.terminal:
                 continue
@@ -1702,7 +1706,9 @@ def _validate_regime_transition_single(
         _check_and_release_regime_probability(
             regime_transition_probs=regime_transition_probs,
             regime_order=tuple(
-                sorted(regimes, key=lambda name: regimes[name].regime_id)
+                by_position(
+                    items=regimes, position=lambda name: regimes[name].regime_id
+                )
             ),
             active_regimes_next_period=active_regimes_next_period,
             regime_name=regime_name,
@@ -1727,7 +1733,9 @@ def _validate_regime_transition_single(
             regime_params=frozendict({**regime.resolved_fixed_params, **regime_params}),
             scalar_kwargs=frozendict(period_kwargs),
             regime_order=tuple(
-                sorted(regimes, key=lambda name: regimes[name].regime_id)
+                by_position(
+                    items=regimes, position=lambda name: regimes[name].regime_id
+                )
             ),
             active_regimes_next_period=active_regimes_next_period,
             regime_name=regime_name,
@@ -2207,7 +2215,9 @@ def validate_state_transitions_all_periods(  # noqa: C901
         return
 
     for step in range(step_count(ages) - 1):
-        for regime_name in sorted(regimes, key=lambda key: regimes[key].regime_id):
+        for regime_name in by_position(
+            items=regimes, position=lambda key: regimes[key].regime_id
+        ):
             regime = regimes[regime_name]
             if step not in regime.active_periods:
                 continue
@@ -2319,7 +2329,9 @@ def validate_discrete_state_laws_all_periods(
     ):
         return
     for step in range(step_count(ages) - 1):
-        for regime_name in sorted(regimes, key=lambda key: regimes[key].regime_id):
+        for regime_name in by_position(
+            items=regimes, position=lambda key: regimes[key].regime_id
+        ):
             regime = regimes[regime_name]
             if regime.terminal or step not in regime.active_periods:
                 continue
@@ -3151,7 +3163,9 @@ def validate_joint_transitions_all_periods(
     for step in range(step_count(ages) - 1):
         period_int32 = jnp.int32(step)
         age = ages.values[step]  # noqa: PD011
-        for regime_name in sorted(regimes, key=lambda key: regimes[key].regime_id):
+        for regime_name in by_position(
+            items=regimes, position=lambda key: regimes[key].regime_id
+        ):
             regime = regimes[regime_name]
             if regime.terminal or step not in regime.active_periods:
                 continue

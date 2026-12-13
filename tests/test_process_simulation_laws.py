@@ -1115,6 +1115,7 @@ def _build_literal_process_corners(
     *,
     functions: EconFunctionsMapping,
     period_targets: tuple[RegimeName, ...],
+    transition_plans: TargetTransitionPlans,
     build: Callable[..., _EdgeBuildResult],
 ) -> tuple[q_and_f._ComputeCE, ...]:
     """Enumerate original row substitutions independently of the index/loop program."""
@@ -1125,16 +1126,21 @@ def _build_literal_process_corners(
         if name.startswith(prefixes)
         and isinstance(rows := getattr(func, "edge_rows", None), q_and_f.EdgeRows)
     }
+    names = tuple(
+        transition_plans[target].lotteries[axis].weight_name
+        for target in period_targets
+        for axis in transition_plans[target].lottery_order
+        if transition_plans[target].lotteries[axis].weight_name in edges
+    )
+    assert set(names) == set(edges)
     corners = []
     for choices in itertools.product((False, True), repeat=len(edges)):
         corner = build(
             functions=frozendict(
                 dict(functions)
                 | {
-                    name: rows.neighbour
-                    for (name, rows), use_neighbour in zip(
-                        edges.items(), choices, strict=True
-                    )
+                    name: edges[name].neighbour
+                    for name, use_neighbour in zip(names, choices, strict=True)
                     if use_neighbour
                 }
             ),
@@ -1354,6 +1360,7 @@ def test_process_edge_corners_keep_nonfinite_and_zero_semantics(
                 (
                     result[0],
                     _build_literal_process_corners(
+                        transition_plans=transition_plans,
                         functions=functions,
                         period_targets=period_targets,
                         build=build,
@@ -1477,6 +1484,7 @@ def test_process_edges_retain_the_original_cartesian_corners(
                 (
                     result[0],
                     _build_literal_process_corners(
+                        transition_plans=transition_plans,
                         functions=functions,
                         period_targets=period_targets,
                         build=build,

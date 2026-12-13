@@ -131,6 +131,16 @@ PRESENT_BIAS = lcm.Decoupled(
 )
 
 
+@pytest.mark.parametrize("name", ["objective", "value", "solve", "simulate"])
+def test_decoupled_bindings_are_read_only(*, name: str) -> None:
+    """A phase-specific objective cannot change underneath a constructed model."""
+    choice = lcm.Phased(solve=perceived_future_choice, simulate=current_choice)
+    declaration = lcm.Decoupled(objective=choice, value=long_run)
+    owner = declaration if name in {"objective", "value"} else choice
+    with pytest.raises(AttributeError):
+        setattr(owner, name, indifferent)
+
+
 def _model(
     *,
     koopmans_aggregator: UserFunction | lcm.Phased | lcm.Decoupled = PRESENT_BIAS,

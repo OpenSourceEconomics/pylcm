@@ -286,7 +286,7 @@ def bind_specialized_annotations(
                 ),
             )
         )
-        bound[name] = regime.replace(
+        bound[name] = regime.rebuild(
             constraints={
                 key: _sign(pin=pins[key].pin, readers=resolved)
                 if key in pins

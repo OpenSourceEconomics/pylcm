@@ -317,7 +317,7 @@ class BoundUtilityOfAction:
     action_name: ActionName
     """The regime's name for the consumption action."""
 
-    bound: EconFunctionKwargs
+    bound: frozendict[ReferenceName, EconFunctionArg]
     """Every other argument of `utility_func`, by name."""
 
     def __call__(self, action_value: FloatND) -> FloatND:
@@ -331,7 +331,7 @@ class AnalyticInverseMarginalUtility:
     analytic_inverse: Callable[..., FloatND]
     """The regime's concatenated inverse-marginal-utility function."""
 
-    bound: EconFunctionKwargs
+    bound: frozendict[ReferenceName, EconFunctionArg]
     """Every argument of `analytic_inverse` but `marginal_continuation`."""
 
     def __call__(self, marginal_continuation: FloatND) -> FloatND:
@@ -387,14 +387,15 @@ class _PreferencesBuilder:
     """Initial upper bracket for the Newton inverse."""
 
     def __call__(self, params: EconFunctionKwargs) -> Preferences:
+        bound: frozendict[ReferenceName, EconFunctionArg] = frozendict(params)
         utility_of_action = BoundUtilityOfAction(
-            utility_func=self.utility_func, action_name=self.action_name, bound=params
+            utility_func=self.utility_func, action_name=self.action_name, bound=bound
         )
         marginal_utility = _elementwise(jax.grad(utility_of_action))
         inverse_marginal_utility: Callable[[FloatND], FloatND]
         if self.analytic_inverse is not None:
             inverse_marginal_utility = AnalyticInverseMarginalUtility(
-                analytic_inverse=self.analytic_inverse, bound=params
+                analytic_inverse=self.analytic_inverse, bound=bound
             )
         else:
             inverse_marginal_utility = _elementwise(

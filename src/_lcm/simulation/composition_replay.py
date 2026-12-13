@@ -50,7 +50,7 @@ from _lcm.typing import (
     RegimeNamesToIds,
     StatesPerRegime,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.counts import sum_counts
 from lcm.exceptions import (
     ExecutionPlanningError,
@@ -101,7 +101,9 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     )
     if not actors:
         return states, regime_ids, roles, frozendict({})
-    actor_order = tuple(sorted(actors, key=lambda name: actors[name].regime_id))
+    actor_order = tuple(
+        by_position(items=actors, position=lambda name: actors[name].regime_id)
+    )
     # The union permission binding is used only to enumerate named key sites.
     # Physical laws are evaluated solely by their actual source/target producer.
     bindings = composition_action_bindings(

@@ -867,10 +867,15 @@ class ByAge:
                     "ByAge requires age selectors, not period selectors."
                 )
             _fail_if_invalid_age_selector(selector)
+        indexed = {_selector_order(selector): selector for selector in cases}
+        if len(indexed) != len(cases):
+            raise RegimeInitializationError(
+                "Distinct schedule selectors must have distinct ordering keys."
+            )
         self._cases: tuple[tuple[AgeSelector | PeriodSelector, AgeCaseLaw], ...] = (
             tuple(
-                (selector, snapshot_transition_containers(cases[selector]))
-                for selector in sorted(cases, key=_selector_start)
+                (indexed[key], snapshot_transition_containers(cases[indexed[key]]))
+                for key in sorted(indexed)
             )
         )
         # Stored as `None` rather than the signature sentinel, so the model
@@ -1169,17 +1174,26 @@ def _fail_if_not_a_nonterminal_law(law: _DeclaredCaseLaw) -> None:
             )
 
 
-def _selector_start(selector: _DeclaredSelector) -> UserAge | float:
-    """Rank disjoint cases by their earliest coordinate, open starts first."""
+def _selector_order(
+    selector: AgeSelector | PeriodSelector,
+) -> tuple[UserAge | float, str, tuple[UserAge | float, ...]]:
+    """Order laws by earliest coordinate, then by selector form and contents.
+
+    Equal starts imply overlap or an empty case on any grid. The tie break
+    keeps the public laws and overlap diagnostics stable before resolution.
+    """
     if isinstance(selector, AgeRange | PeriodRange):
-        return -math.inf if selector.start is None else selector.start
+        start = -math.inf if selector.start is None else selector.start
+        stop = math.inf if selector.exclusive_stop is None else selector.exclusive_stop
+        return start, "interval", (stop,)
     if isinstance(selector, Periods):
-        return min(selector.values, default=math.inf)
+        return min(selector.values, default=math.inf), "periods", selector.values
     if isinstance(selector, range):
-        return min(selector[0], selector[-1]) if selector else math.inf
+        first = min(selector[0], selector[-1]) if selector else math.inf
+        return first, "range", (selector.start, selector.stop, selector.step)
     if isinstance(selector, tuple):
-        return min(selector, default=math.inf)
-    return selector
+        return min(selector, default=math.inf), "tuple", selector
+    return selector, "scalar", ()
 
 
 def _fail_if_invalid_age_selector(selector: _DeclaredSelector) -> None:

@@ -8,7 +8,7 @@ Only original model source and ordinary parameter/grid inputs are accepted.
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 import hashlib
 import itertools
 import json
@@ -63,13 +63,13 @@ _CONSTRUCTORS = {
     # The route's spelling in sources written before it was named `MemberRoute`.
     "StakeholderRoute",
 }
-_BINARY = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+_BINARY = frozendict({ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
            ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
            ast.Mod: operator.mod, ast.Pow: operator.pow,
-           ast.BitOr: operator.or_, ast.BitAnd: operator.and_}
-_COMPARISON: Mapping[type[ast.cmpop], Callable[..., bool]] = {ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt,
+           ast.BitOr: operator.or_, ast.BitAnd: operator.and_})
+_COMPARISON: frozendict[type[ast.cmpop], Callable[..., bool]] = frozendict({ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt,
                ast.GtE: operator.ge, ast.Eq: operator.eq, ast.NotEq: operator.ne,
-               ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b}  # codespell:ignore
+               ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b})  # codespell:ignore
 
 _SUPPORTED_KEYWORDS = {
     "Model": {"ages", "regimes", "edges", "initial_nodes", "fixed_params", "regime_id_class", "enable_jit", "description"},
@@ -605,13 +605,13 @@ class CallbackAnalysis:
             if isinstance(value, (int, float, bool)): return repr(value)
             raise SourceAdapterError("Nonliteral attribute")
         if isinstance(node, ast.Compare):
-            operators: Mapping[type[ast.cmpop], str]={ast.Lt:"<", ast.LtE:"<=", ast.Gt:">", ast.GtE:">=",
-                         ast.Eq:"==", ast.NotEq:"!=", ast.In:"in", ast.NotIn:"not in"}  # codespell:ignore
+            operators: frozendict[type[ast.cmpop], str]=frozendict({ast.Lt:"<", ast.LtE:"<=", ast.Gt:">", ast.GtE:">=",
+                         ast.Eq:"==", ast.NotEq:"!=", ast.In:"in", ast.NotIn:"not in"})  # codespell:ignore
             return "(" + self._scalar(fn, node.left, local, seen) + " " + " ".join(
                 operators[type(op)] + " " + self._scalar(fn, rhs, local, seen)
                 for op, rhs in zip(node.ops, node.comparators)) + ")"
         if isinstance(node, ast.BinOp) and type(node.op) in _BINARY and not isinstance(node.op, (ast.BitAnd, ast.BitOr)):
-            operators = {ast.Add:"+", ast.Sub:"-", ast.Mult:"*", ast.Div:"/", ast.FloorDiv:"//", ast.Mod:"%", ast.Pow:"**"}
+            operators = frozendict({ast.Add:"+", ast.Sub:"-", ast.Mult:"*", ast.Div:"/", ast.FloorDiv:"//", ast.Mod:"%", ast.Pow:"**"})
             return f"({self._scalar(fn,node.left,local,seen)} {operators[type(node.op)]} {self._scalar(fn,node.right,local,seen)})"
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
             return f"({'-' if isinstance(node.op,ast.USub) else '+'}{self._scalar(fn,node.operand,local,seen)})"

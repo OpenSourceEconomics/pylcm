@@ -252,9 +252,8 @@ def _validate_composition_action_is_common_to_both_phases(
             "A payment",
             target.utility_adjustment,
         )
-        for target in sorted(
-            declaration.destinations.values(), key=lambda value: value.regime
-        )
+        for member in sorted(declaration.destinations)
+        for target in (declaration.destinations[member],)
     ]
     callbacks.append(
         (
@@ -429,9 +428,8 @@ def _validate_transfer(
         )
     callbacks = [
         function
-        for target in sorted(
-            declaration.destinations.values(), key=lambda value: value.regime
-        )
+        for member in sorted(declaration.destinations)
+        for target in (declaration.destinations[member],)
         for function in (
             *cast("frozendict[str, UserFunction]", target.projection).values(),
             *(
@@ -664,7 +662,8 @@ def fail_if_a_joint_target_is_unreachable(
     error_messages = [
         f"Regime '{name}': joint-transition targets must be reachable under the "
         f"declared edges {sorted(targets)}; got '{target_name}'."
-        for name, regime in sorted(user_regimes.items(), key=lambda item: item[0])
+        for name in sorted(user_regimes)
+        for regime in (user_regimes[name],)
         if regime.joint_transitions
         for targets in (targets_by_regime.get(name, frozenset()),)
         for target_name in sorted(regime.joint_transitions)

@@ -13,7 +13,9 @@ import hashlib
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
+
+from .records import JSONValue
 
 from .source_adapter import CallbackAnalysis, Function, SourceAdapterError
 from .callable_identity import primitive_operation
@@ -81,7 +83,7 @@ class _RuntimeModule:
         bindings = {**metadata.get("bindings", {}), **metadata.get("partial_keywords", {})}
         self.scope = _RuntimeScope(bindings)
 
-    def anchor(self, node: ast.AST) -> dict[str, Any]:
+    def anchor(self, node: ast.AST) -> dict[str, JSONValue]:
         return {"path": self.metadata.get("source_file"), "sha256": self.metadata.get("source_sha256"),
                 "line": self.metadata.get("source_line"), "callable_fingerprint": self.digest}
 
@@ -290,7 +292,22 @@ def _walk(value: Any):
             yield from _walk(child)
 
 
-def _grid(value: dict[str, Any]) -> dict[str, Any]:
+class _GridRecord(TypedDict):
+    grid_id: str
+    kind: str
+    size: NotRequired[int]
+    declaration: NotRequired[dict[str, JSONValue]]
+    phase_declaration: NotRequired[dict[str, JSONValue]]
+    conditional_action: NotRequired[dict[str, JSONValue]]
+    specialized_declaration: NotRequired[dict[str, JSONValue]]
+    solve_axis: NotRequired[bool]
+    values: NotRequired[list[JSONValue | Fraction]]
+    codes: NotRequired[JSONValue]
+    category_labels: NotRequired[JSONValue]
+
+
+def _grid(value: dict[str, Any]) -> _GridRecord:
+    result: _GridRecord
     attrs = fields(value)
     short = value.get("type", "").split(".")[-1]
     if short == "Phased":
@@ -310,10 +327,13 @@ def _grid(value: dict[str, Any]) -> dict[str, Any]:
         resolved = value.get("resolved_representative")
         if resolved:
             count = value.get("resolved_cardinality")
-            result = ({"size": count, "kind": short} if isinstance(count, int) and count > 0 else _grid(resolved))
+            if isinstance(count, int) and count > 0:
+                return {"size": count, "kind": short, "grid_id": digest(value),
+                        "specialized_declaration": value}
+            result = _grid(resolved)
             result.update(grid_id=digest(value), specialized_declaration=value)
             return result
-    result: dict[str, Any] = {"grid_id": digest(value), "kind": short, "declaration": value}
+    result = {"grid_id": digest(value), "kind": short, "declaration": value}
     if short == "DiscreteGrid":
         codes = plain(attrs.get("codes"))
         vals = plain(attrs.get("values"))
@@ -358,7 +378,8 @@ def _lanes(nodes: dict[str, list[int]]) -> dict[str, int]:
     """Sequential nonoverlapping modes can share a lane; parallel modes cannot."""
     occupied: list[set[int]] = []
     result = {}
-    for name in sorted(nodes, key=lambda n: (min(nodes[n]), max(nodes[n]), n)):
+    intervals = sorted((min(ages), max(ages), name) for name, ages in nodes.items())
+    for _, _, name in intervals:
         ages = set(nodes[name])
         lane = next((i for i, admitted in enumerate(occupied) if not ages & admitted), len(occupied))
         if lane == len(occupied):
@@ -392,7 +413,7 @@ def _semantic_shape(value: Any) -> Any:
     return {k: _semantic_shape(v) for k, v in value.items() if k not in omitted}
 
 
-def _stage_channels(snapshot: dict, regimes: dict, nodes: dict) -> tuple[dict[str, str], int]:
+def _stage_channels(snapshot: dict, regimes: dict, nodes: dict[str, list[int]]) -> tuple[dict[str, str], int]:
     graph = fields(snapshot.get("graph"))
     if graph.get("coordinate_kind", "age") != "period":
         return {name: "main" for name in regimes}, 1

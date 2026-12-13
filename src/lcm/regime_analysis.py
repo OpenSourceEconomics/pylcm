@@ -263,9 +263,7 @@ def result_from_report(
                     regime=str(lane["regime"]),
                     statuses=tuple(
                         (str(n), _integer(c))
-                        for n, c in sorted(
-                            _mapping(lane["statuses"]).items(), key=lambda item: item[0]
-                        )
+                        for n, c in sorted(_mapping(lane["statuses"]).items())
                     ),
                 )
                 for lane in _rows(group["lanes"])
@@ -383,9 +381,7 @@ def result_from_report(
         recommendation=recommendation,
         checks=tuple(
             RegimeCheck(key, str(value))
-            for key, value in sorted(
-                _mapping(report.get("layers", {})).items(), key=lambda item: item[0]
-            )
+            for key, value in sorted(_mapping(report.get("layers", {})).items())
         ),
         cost_model=cost_model,
         facts_backend=cast("FactsBackend", report["facts_backend"]),

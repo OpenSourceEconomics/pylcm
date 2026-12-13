@@ -163,7 +163,17 @@ def test_runtime_process_support_matches_eager_bytes_with_fixed_or_runtime_param
     strong_runtime: bool,
 ) -> None:
     """Every composite family preserves bytes across scalar binding strengths."""
-    fixed_names = tuple(parameters)[::2] if fixed else ()
+    # Preserve the selected mixed fixed/runtime cases by physical parameter.
+    fixed_names: tuple[str, ...] = ()
+    if fixed:
+        if "p1" in parameters:
+            fixed_names = ("n_std", "mu1", "sigma1")
+            if "rho" in parameters:
+                fixed_names = ("rho", *fixed_names)
+        elif "rho" in parameters:
+            fixed_names = ("rho", "sigma")
+        else:
+            fixed_names = ("mu", "n_std") if "n_std" in parameters else ("mu",)
     resolved_spec = dataclasses.replace(
         spec, **{name: parameters[name] for name in fixed_names}
     )

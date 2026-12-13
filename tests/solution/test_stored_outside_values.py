@@ -882,7 +882,8 @@ _AGREEMENT_CASES: dict[str, tuple[Callable[[], Model], Mapping[str, float]]] = {
 
 
 @pytest.mark.parametrize(
-    ("model", "params"), list(_AGREEMENT_CASES.values()), ids=list(_AGREEMENT_CASES)
+    ("model", "params"),
+    [pytest.param(*case, id=label) for label, case in _AGREEMENT_CASES.items()],
 )
 def test_stored_reads_agree_with_point_reads(
     *,
@@ -914,7 +915,8 @@ def test_stored_reads_agree_with_point_reads(
 
 
 @pytest.mark.parametrize(
-    ("model", "params"), list(_AGREEMENT_CASES.values()), ids=list(_AGREEMENT_CASES)
+    ("model", "params"),
+    [pytest.param(*case, id=label) for label, case in _AGREEMENT_CASES.items()],
 )
 def test_point_reads_agree_with_themselves_across_chunk_widths(
     *,
@@ -1138,8 +1140,7 @@ _KEPT_NODE_CASES: dict[str, tuple[Callable[[], Model], bool, float]] = {
 
 @pytest.mark.parametrize(
     ("model", "runtime_checks", "intercept"),
-    list(_KEPT_NODE_CASES.values()),
-    ids=list(_KEPT_NODE_CASES),
+    [pytest.param(*case, id=label) for label, case in _KEPT_NODE_CASES.items()],
 )
 def test_a_failed_kept_node_fails_no_read_of_another_node(
     *,

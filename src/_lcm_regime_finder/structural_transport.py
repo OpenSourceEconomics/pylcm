@@ -4,7 +4,8 @@ import hashlib
 import json
 import struct
 import sys
-from collections.abc import MutableMapping
+
+from .structural_files import FilePayloads
 
 
 def canonical(value):
@@ -42,7 +43,7 @@ class Writer:
         self.check = check or (lambda: None)
         self.array_type = logical_array_type
         self.records, self.rows, self.memo = [], {}, {}
-        self.payloads: MutableMapping[str, bytes] = {}
+        self.payloads: dict[str, bytes] | FilePayloads = {}
         self.blobs, self.content = {}, {}
         self.watchers, self.active = [], set()
 

@@ -13,7 +13,9 @@ so a model without an age-specialized state pays nothing and traces identically.
 """
 
 from collections.abc import Hashable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
+
+from beartype.vale import Is
 
 from _lcm.typing import RegimeName
 lazy from _lcm.regime_building.V import VInterpolationInfo
@@ -21,11 +23,11 @@ lazy from _lcm.regime_building.V import VInterpolationInfo
 if TYPE_CHECKING:
     type RegimeToVInterpolationInfo = frozendict[RegimeName, VInterpolationInfo]
 else:
-    # `VInterpolationInfo`'s module imports `lcm.regime`, which closes a cycle
-    # through the `lcm.solvers` façade and the solvers that call these helpers.
-    # ty reads the precise element type above; at runtime the wider mapping is
-    # all the annotation has to resolve to.
-    RegimeToVInterpolationInfo = frozendict
+    # Resolve the grid class at call time, after lcm.regime has initialized.
+    type RegimeToVInterpolationInfo = frozendict[
+        RegimeName,
+        Annotated[object, Is[lambda info: isinstance(info, VInterpolationInfo)]],
+    ]
 
 
 def continuation_v_interpolation_info(

@@ -994,7 +994,11 @@ def test_native_supported_probability_law_rejects_rebound_array_constructor(
 def test_native_role_wrapper_rejects_an_unapproved_conversion_binding() -> None:
     roles = pytest.importorskip("_lcm.output_roles")
     wrapper = _native_wrapper("role")
-    with patch.dict(roles._ADAPTERS, {roles.OutputRole.FLOAT: _native_history_input}):
+    with patch.object(
+        roles,
+        "_ADAPTERS",
+        frozendict({**roles._ADAPTERS, roles.OutputRole.FLOAT: _native_history_input}),
+    ):
         original, native = _native_wrapper_source(wrapper)
     answer = SourceProof(
         {"utility": {"original": native}},

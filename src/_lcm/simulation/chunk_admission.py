@@ -66,6 +66,7 @@ from _lcm.typing import (
     RegimeName,
     RegimeNamesToIds,
 )
+from _lcm.utils.containers import by_position
 from _lcm.utils.logging import LogLevel
 from lcm.exceptions import ExecutionPlanningError
 
@@ -177,9 +178,9 @@ def prepare_simulation_chunks(
     regimes group agents by an invariant state: no candidate then exceeds the
     largest group, and each candidate is profiled for every group's chunks.
     """
-    runtime = min(
-        regimes.values(), key=lambda item: item.regime_id
-    ).simulation.programs.executor
+    runtime = by_position(items=regimes.values(), position=lambda item: item.regime_id)[
+        0
+    ].simulation.programs.executor
     if (
         not isinstance(runtime, SimulationRuntime)
         or runtime.execution.device_memory_bytes is None
@@ -305,12 +306,14 @@ def prepare_simulation_chunks(
                 alignment=alignment,
             )
         except ExecutionPlanningError as error:
+            carry_bytes = dict(sorted(carry.items(), key=str))  # noqa: MOR002 - device diagnostics only
+            prefetch_bytes = dict(sorted(prefetch.items(), key=str))  # noqa: MOR002 - device diagnostics only
             msg = (
                 "Simulating values kept off the device in several chunks runs every "
                 "chunk through a period before the next, so every agent's state "
-                f"stays on the device: about {dict(sorted(carry.items(), key=str))!r} "
+                f"stays on the device: about {carry_bytes!r} "
                 "bytes, and the next period's reads are copied early: about "
-                f"{dict(sorted(prefetch.items(), key=str))!r} bytes, beside a chunk's "
+                f"{prefetch_bytes!r} bytes, beside a chunk's "
                 "workspace. Simulate fewer agents per call or raise "
                 "ExecutionConfig.device_memory_bytes."
                 f"{runtime.execution.device_memory_cap_note()}"
@@ -439,7 +442,7 @@ def _simulation_chunk_profile_key(
     version = 7  # bump when any component below changes meaning
     key_version = ("chunk-profile-key", version)
     program_identity = (
-        tuple(sorted(regimes)),
+        frozenset(regimes),
         frozendict(
             {
                 name: tuple(sorted(regime.active_periods))

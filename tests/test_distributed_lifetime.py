@@ -222,7 +222,14 @@ def _terminal_arguments(
 ) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grids to the terminal program."""
     assert build.state_action_space is not None
-    return frozendict({"states": tuple(build.state_action_space.states.values())})
+    return frozendict(
+        {
+            "states": tuple(
+                build.state_action_space.states[name]
+                for name in build.state_action_space.state_names
+            )
+        }
+    )
 
 
 def _reading_arguments(
@@ -236,7 +243,10 @@ def _reading_arguments(
     assert build.state_action_space is not None
     return frozendict(
         {
-            "states": tuple(build.state_action_space.states.values()),
+            "states": tuple(
+                build.state_action_space.states[name]
+                for name in build.state_action_space.state_names
+            ),
             "count": count,
         }
     )
@@ -252,7 +262,10 @@ def _two_leaf_reading_arguments(
     assert build.state_action_space is not None
     return frozendict(
         {
-            "states": tuple(build.state_action_space.states.values()),
+            "states": tuple(
+                build.state_action_space.states[name]
+                for name in build.state_action_space.state_names
+            ),
             "count": payload.count,
             "echo": payload.echo,
         }
@@ -299,7 +312,10 @@ def _placed_zeros(
 
 def _terminal_template(*, context: SolverBuildContext) -> _Carry:
     """The solve-lifetime payload of the publishing regime, on its own mesh."""
-    states = tuple(context.state_action_space.states.values())
+    states = tuple(
+        context.state_action_space.states[name]
+        for name in context.state_action_space.state_names
+    )
     return _Carry(
         count=_placed_zeros(
             shape=(*(int(node.size) for node in states), 1),

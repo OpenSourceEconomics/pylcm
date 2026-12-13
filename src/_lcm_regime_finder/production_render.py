@@ -107,7 +107,7 @@ def _graph(declarations, plan=None, title="Original declaration graph"):
     cells = {c.get("id"): c for c in declarations.get("cells", [])}
     nodes, owner, ordering = [], {}, {}
     if plan is None:
-        ordered = sorted(cells.values(), key=lambda c: (_text(c.get("period")), _text(c.get("age")), _text(c.get("id"))))
+        ordered = sorted(declarations.get("cells", []), key=lambda c: (_text(c.get("period")), _text(c.get("age")), _text(c.get("id"))))
         # Numeric source periods are ordered numerically, without changing them.
         if all(type(c.get("period")) in (int, float) for c in ordered):
             ordered.sort(key=lambda c: (c["period"], _text(c.get("id"))))

@@ -11,7 +11,8 @@ positional consumer:
 - `MOR002`: the view or mapping passed directly to `tuple(...)` or `list(...)`,
   or iterated by a generator passed directly to `tuple(...)` or `list(...)`, or
   by a list comprehension that is not reduced in place (`all`, `sum`, `sorted`,
-  `frozenset`, ...);
+  `frozenset`, ...), or used for unpacking, positional pairing with `zip`,
+  or keyed extrema and sorting where ties retain input order;
 - `MOR003`: the view, or a comprehension over the mapping, anywhere inside the
   arguments of an array constructor (`stack`, `concatenate`, `array`,
   `meshgrid`, ...);
@@ -24,7 +25,8 @@ The check is syntactic and cannot know types. A name or attribute counts as a
 mapping only where its own function (or an enclosing one) calls a view on the
 same spelling, annotates it with a mapping type (`Mapping`, `dict`,
 `frozendict`, ...; for `self.x`, a class field), or assigns it a dict display or
-a mapping constructor, and does not test it with `isinstance`. A mapping
+a mapping constructor or a view. An `isinstance` test limits evidence from
+view calls on polymorphic values, while declared mappings retain their type. A mapping
 hidden behind a type alias or passed in without such evidence is missed, as is
 a loop that appends to a list; `tuple(m)` that a `for` loop only iterates is
 not reported.
@@ -258,6 +260,15 @@ def _consumer(
     parent = parents.get(view)
     if isinstance(parent, ast.Starred) and isinstance(parents.get(parent), ast.Call):
         return ("MOR001", "splat", "")
+    if iteration and _unpacks(parent=parent, value=view):
+        return ("MOR002", "unpack", "sequence unpacking")
+    if (
+        iteration
+        and isinstance(parent, ast.Call)
+        and view in parent.args
+        and (consumer := _positional_call(parent)) is not None
+    ):
+        return ("MOR002", consumer, consumer)
     direct = _direct_consumer(view=view, parents=parents, is_view=is_view)
     if direct is not None:
         return direct
@@ -266,6 +277,42 @@ def _consumer(
             view=view, comprehension=parents[parent], parents=parents
         )
     return _array_consumer(view=view, parents=parents) if is_view else None
+
+
+def _unpacks(*, parent: ast.AST | None, value: ast.expr) -> bool:
+    """A single unstarred target forces a singleton, so order is irrelevant."""
+    return (
+        isinstance(parent, ast.Assign)
+        and parent.value is value
+        and any(
+            isinstance(target, ast.Tuple | ast.List)
+            and (
+                len(target.elts) > 1
+                or any(isinstance(item, ast.Starred) for item in target.elts)
+            )
+            for target in parent.targets
+        )
+    )
+
+
+def _positional_call(call: ast.Call) -> str | None:
+    """Keyed ordering can choose the first of several equal-ranked entries."""
+    name = _callee_name(call)
+    if name == "zip" and len(call.args) > 1:
+        return name
+    if (
+        name in {"sorted", "min", "max"}
+        and len(call.args) == 1
+        and any(
+            keyword.arg == "key"
+            and not (
+                isinstance(keyword.value, ast.Constant) and keyword.value.value is None
+            )
+            for keyword in call.keywords
+        )
+    ):
+        return name
+    return None
 
 
 def _comprehension_consumer(
@@ -277,6 +324,13 @@ def _comprehension_consumer(
     comprehension unless an order-free consumer reduces it in place.
     """
     call = parents.get(comprehension)
+    if (
+        isinstance(comprehension, ast.GeneratorExp | ast.ListComp)
+        and isinstance(call, ast.Call)
+        and comprehension in call.args
+        and (consumer := _positional_call(call)) is not None
+    ):
+        return ("MOR002", consumer, consumer)
     name = _callee_name(call) if isinstance(call, ast.Call) else None
     if (
         isinstance(comprehension, ast.GeneratorExp)
@@ -340,6 +394,7 @@ def _mapping_spellings(
     type, so that its methods see it.
     """
     found: dict[ast.AST, set[str]] = {}
+    viewed: dict[ast.AST, set[str]] = {}
     narrowed: dict[ast.AST, set[str]] = {}
     for node in ast.walk(tree):
         if (
@@ -351,7 +406,7 @@ def _mapping_spellings(
             narrowed.setdefault(scope, set()).add(ast.unparse(node.args[0]))
         elif _is_view(node) and isinstance(node.func, ast.Attribute):
             spelling = ast.unparse(node.func.value)
-            found.setdefault(_scope(node=node, parents=parents), set()).add(spelling)
+            viewed.setdefault(_scope(node=node, parents=parents), set()).add(spelling)
         elif isinstance(node, ast.arg) and _is_mapping_type(node.annotation):
             scope = _scope(node=node, parents=parents)
             found.setdefault(scope, set()).add(node.arg)
@@ -369,16 +424,13 @@ def _mapping_spellings(
             isinstance(node, ast.Assign)
             and len(node.targets) == 1
             and isinstance(node.targets[0], ast.Name)
-            and _is_mapping_value(node.value)
+            and (_is_mapping_value(node.value) or _is_view(node.value))
         ):
             scope = _scope(node=node, parents=parents)
             found.setdefault(scope, set()).add(node.targets[0].id)
-    return frozendict(
-        {
-            scope: frozenset(spellings - narrowed.get(scope, set()))
-            for scope, spellings in found.items()
-        }
-    )
+    for scope, spellings in viewed.items():
+        found.setdefault(scope, set()).update(spellings - narrowed.get(scope, set()))
+    return frozendict({scope: frozenset(names) for scope, names in found.items()})
 
 
 def _is_known_mapping(

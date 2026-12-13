@@ -20,7 +20,7 @@ from dags import concatenate_functions
 
 from _lcm.grids.categorical import categorical
 from _lcm.identity_transition import _IdentityTransition
-from _lcm.regime_building.broadcast import merge_model_slots
+from _lcm.regime_building.broadcast import ModelSlotOrder, merge_model_slots
 from _lcm.regime_building.value_adapter import DeclaredDerivedCategoricals
 from _lcm.regime_law import RegimeLaws
 from _lcm.simulation.initial_conditions import MISSING_CAT_CODE
@@ -169,6 +169,7 @@ def split_initial_conditions(
 
 def factor_fixed_components(
     *,
+    model_order: ModelSlotOrder,
     regimes: frozendict[str, Regime],
     laws: RegimeLaws,
     fixed_params: UserParams,
@@ -203,6 +204,7 @@ def factor_fixed_components(
         )
     # Resolve masks and the exactly-one-level rule without changing ownership.
     merged, _ = merge_model_slots(
+        model_order=model_order,
         user_regimes=regimes,
         laws=laws,
         model_slots={
@@ -260,7 +262,10 @@ def factor_fixed_components(
             next_outputs=next_outputs,
         )
         regime_functions = {
-            name: _lower_next_output_reads(node=func, next_outputs=next_outputs)
+            name: cast(
+                "FunctionEntry",
+                _lower_next_output_reads(node=func, next_outputs=next_outputs),
+            )
             for name, func in regime.functions.items()
         }
         for name, split in splits.items():
@@ -273,19 +278,26 @@ def factor_fixed_components(
                 regime_functions[name] = _recombine(
                     name=name, code_by_parts=parts[name]
                 )
-        new_regimes[regime_name] = dataclasses.replace(
-            regime,
+        new_regimes[regime_name] = regime.rebuild(
+            state_order=tuple(
+                f"{name}_rest" if name in splits else name
+                for name in regime.state_order
+            ),
             states=regime_states,
             state_transitions=state_laws,
             functions=regime_functions,
-            joint_transitions=_lower_next_output_reads(
-                node=frozendict(
-                    {
-                        target: frozendict(kernels)
-                        for target, kernels in regime.joint_transitions.items()
-                    }
+            # Rewriting output dependencies preserves every kernel's kind.
+            joint_transitions=cast(
+                "frozendict[RegimeName, frozendict[str, JointTransition | Phased]]",
+                _lower_next_output_reads(
+                    node=frozendict(
+                        {
+                            target: frozendict(kernels)
+                            for target, kernels in regime.joint_transitions.items()
+                        }
+                    ),
+                    next_outputs=next_outputs,
                 ),
-                next_outputs=next_outputs,
             ),
         )
     return (

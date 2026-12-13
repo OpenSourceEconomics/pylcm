@@ -86,12 +86,14 @@ def _owned_values(*, value: FloatND, in_regime: BoolND) -> FloatND:
 
 type LogLevel = Literal["off", "warning", "progress", "debug"]
 
-_LOG_LEVEL_MAP: dict[str, int] = {
-    "off": logging.CRITICAL,
-    "warning": logging.WARNING,
-    "progress": logging.INFO,
-    "debug": logging.DEBUG,
-}
+_LOG_LEVEL_MAP: frozendict[str, int] = frozendict(
+    {
+        "off": logging.CRITICAL,
+        "warning": logging.WARNING,
+        "progress": logging.INFO,
+        "debug": logging.DEBUG,
+    }
+)
 
 
 class RunPolicy(TypedDict):

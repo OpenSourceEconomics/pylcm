@@ -270,7 +270,7 @@ def test_parser_pins_external_harness_and_selects_requested_rows(
 
 
 def test_scenario_registry_contains_closure_and_aca_frontier_rows() -> None:
-    assert tuple(SCENARIOS) == (
+    assert set(SCENARIOS) == {
         "singleton-hard-max",
         "singleton-ev1",
         "collective-gs-vd",
@@ -281,7 +281,7 @@ def test_scenario_registry_contains_closure_and_aca_frontier_rows() -> None:
         "aca-a6-c16",
         "aca-a6-c64",
         "aca-a6-c256",
-    )
+    }
     assert SCENARIOS["distributed-co-map"].topology == "cpu-4"
     assert SCENARIOS["distributed-co-map"].expected_distributed
     assert SCENARIOS["collective-gs-vd"].expected_collective

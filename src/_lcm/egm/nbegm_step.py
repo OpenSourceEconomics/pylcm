@@ -926,8 +926,8 @@ class _NBEGMFlatIntervalCandidates(NamedTuple):
     consumption: Float1D
     marginal_endog: Float1D
     saving_endog: Float1D
-    flat_corners: list[tuple[Float1D, Float1D, Float1D, Float1D]]
-    flat_savings: list[ScalarFloat]
+    flat_corners: tuple[tuple[Float1D, Float1D, Float1D, Float1D], ...]
+    flat_savings: tuple[ScalarFloat, ...]
 
 
 def _nbegm_flat_interval_candidates(
@@ -995,8 +995,8 @@ def _nbegm_flat_interval_candidates(
         consumption,
         marginal_endog,
         saving_endog,
-        flat_corners,
-        flat_savings,
+        tuple(flat_corners),
+        tuple(flat_savings),
     )
 
 

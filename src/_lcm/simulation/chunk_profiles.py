@@ -123,7 +123,7 @@ from _lcm.typing import (
     RegimeNamesToIds,
     ShapeDtypePytree,
 )
-from _lcm.utils.containers import unique_in_order, values_in_order
+from _lcm.utils.containers import by_position, unique_in_order, values_in_order
 from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError
 from lcm.grids import DiscreteGrid
@@ -993,8 +993,9 @@ def _profile_clip_next_states(
             *targets,
             *(
                 leg.realized_fallback.regime
-                for destination in sorted(
-                    regime.gated_edges, key=lambda name: regimes[name].regime_id
+                for destination in by_position(
+                    items=regime.gated_edges,
+                    position=lambda name: regimes[name].regime_id,
                 )
                 for leg in regime.gated_edges[destination].legs
             ),
@@ -1080,9 +1081,9 @@ def _profile_population_roles(
                 agent_outputs=True,
             ),
         )
-    role_ids = min(
-        regimes.values(), key=lambda item: item.regime_id
-    ).member_names_to_ids
+    role_ids = by_position(
+        items=regimes.values(), position=lambda item: item.regime_id
+    )[0].member_names_to_ids
     roles, _ = cast(
         "tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct]",
         inventory.operation(
@@ -1440,7 +1441,9 @@ def _period_copy_reservation(
 ) -> dict[jax.Device, int]:
     """Reserve declared nonaligned copies once per period/address/ordered layout."""
     policy_sources = _policy_read_sources(policies=policies, period=period)
-    regime_order = tuple(sorted(regimes, key=lambda name: regimes[name].regime_id))
+    regime_order = tuple(
+        by_position(items=regimes, position=lambda name: regimes[name].regime_id)
+    )
     reads = tuple(
         read
         for name in regime_order

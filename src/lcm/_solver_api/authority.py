@@ -137,14 +137,12 @@ class _ArtifactAuthorityPickleState:
     descriptor: ArtifactDescriptor
     payload_runtime_type: ArtifactRuntimeType
     template_snapshot: _CanonicalArtifactTemplate | None
-    # The mappings are the canonical authority's read-only proxies, typed like the
-    # `ArtifactAuthority` fields, whose constructor also accepts plain dicts.
-    container_runtime_types: Mapping[TreePath, ArtifactRuntimeType]
-    leaves: Mapping[TreePath, LeafAuthority]
+    container_runtime_types: frozendict[TreePath, ArtifactRuntimeType]
+    leaves: frozendict[TreePath, LeafAuthority]
     axes: tuple[AxisAuthority, ...]
     state_roles: tuple[str, ...]
     action_roles: tuple[str, ...]
-    categorical_domains: Mapping[str, CategoryDomain]
+    categorical_domains: frozendict[str, CategoryDomain]
     consumer_route: ReplayRouteIdentity | None
     applicable: bool
     required: bool
@@ -363,12 +361,17 @@ class _ArtifactAuthorityTemplateBinding:
     authority_ref: weakref.ReferenceType[ArtifactAuthority]
     template: ArtifactPayload | None
     payload_runtime_type: ArtifactRuntimeType
-    # The bound authority's own read-only proxies, compared by identity, so typed
-    # like its fields, whose constructor also accepts plain dicts.
-    container_runtime_types: Mapping[TreePath, ArtifactRuntimeType]
-    leaves: Mapping[TreePath, LeafAuthority]
+    container_runtime_types: frozendict[TreePath, ArtifactRuntimeType]
+    leaves: frozendict[TreePath, LeafAuthority]
     snapshot: _CanonicalArtifactTemplate | None
     public_template_leaves: tuple[jax.Array, ...]
+
+
+def _sealed_mapping[K, V](value: Mapping[K, V]) -> frozendict[K, V]:
+    """Retain the exact binding frozen by the authority constructor."""
+    if not isinstance(value, frozendict):
+        raise TypeError("Sealed authority mappings must be frozen.")
+    return value
 
 
 _ARTIFACT_AUTHORITY_TEMPLATE_LOCK = RLock()
@@ -448,8 +451,8 @@ def _bind_artifact_authority_template(
         authority_ref=authority_ref,
         template=authority.template,
         payload_runtime_type=authority.payload_runtime_type,
-        container_runtime_types=authority.container_runtime_types,
-        leaves=authority.leaves,
+        container_runtime_types=_sealed_mapping(authority.container_runtime_types),
+        leaves=_sealed_mapping(authority.leaves),
         snapshot=snapshot,
         public_template_leaves=public_template_leaves,
     )
@@ -2185,12 +2188,12 @@ def _artifact_authority_pickle_state(
         descriptor=canonical.descriptor,
         payload_runtime_type=canonical.payload_runtime_type,
         template_snapshot=_artifact_authority_template_snapshot(canonical),
-        container_runtime_types=canonical.container_runtime_types,
-        leaves=canonical.leaves,
+        container_runtime_types=_sealed_mapping(canonical.container_runtime_types),
+        leaves=_sealed_mapping(canonical.leaves),
         axes=canonical.axes,
         state_roles=canonical.state_roles,
         action_roles=canonical.action_roles,
-        categorical_domains=canonical.categorical_domains,
+        categorical_domains=_sealed_mapping(canonical.categorical_domains),
         consumer_route=canonical.consumer_route,
         applicable=canonical.applicable,
         required=canonical.required,

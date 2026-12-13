@@ -19,6 +19,7 @@ from _lcm.simulation.agent_groups import AgentGroupPlan
 from _lcm.simulation.chunk_admission import PreparedSimulationChunks
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.typing import RegimeName
+from _lcm.utils.containers import by_position
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -126,9 +127,9 @@ def build_simulation_plan_summary(
         The frozen plan summary.
 
     """
-    runtime = min(
-        regimes.values(), key=lambda item: item.regime_id
-    ).simulation.programs.executor
+    runtime = by_position(items=regimes.values(), position=lambda item: item.regime_id)[
+        0
+    ].simulation.programs.executor
     if not isinstance(runtime, SimulationRuntime):
         return SimulationPlanSummary(
             route="legacy",
@@ -168,9 +169,9 @@ def build_simulation_plan_summary(
             len(group_plan.chunks[0].rows) if group_plan.chunks else chunk_width
         )
         outer_chunk_count = len(group_plan.chunks)
-    grouping = min(
-        regimes.values(), key=lambda item: item.regime_id
-    ).simulation.programs.grouping
+    grouping = by_position(
+        items=regimes.values(), position=lambda item: item.regime_id
+    )[0].simulation.programs.grouping
     return SimulationPlanSummary(
         route=execution.simulation_sharding,
         agent_device_ids=tuple(device.id for device in agent_devices),

@@ -169,8 +169,36 @@ def _factor_key(
         return fn(values=frozendict(zip(scope, values, strict=True)), period=period)
 
     try:
-        with params.runtime(flat), params.recording() as seen:
-            closed = jax.make_jaxpr(traced)(jnp.asarray(0, jnp.int32), *xs)
+        with params.runtime(flat):
+            with params.recording() as seen:
+                closed = jax.make_jaxpr(traced)(jnp.asarray(0, jnp.int32), *xs)
+            addresses = unique_in_order(seen)
+            parameter_values = tuple(
+                params.get(regime=regime, key=key) for regime, key in addresses
+            )
+
+            # keyword-only-exempt: library-callback=jax.make_jaxpr
+            def traced_with_parameters(
+                period: ScalarInt,
+                values: tuple[ValueND, ...],
+                runtime_values: tuple[params.ParamValue, ...],
+            ) -> ArgumentTree:
+                with params.overriding(
+                    frozendict(zip(addresses, runtime_values, strict=True))
+                ):
+                    return traced(period, *values)
+
+            # Runtime parameters must be jaxpr inputs: their build-time zeros
+            # do not distinguish different bindings of the same parameter set.
+            # A parameter-free factor keeps its already traced expression.
+            if addresses:
+                closed = jax.make_jaxpr(traced_with_parameters)(
+                    jnp.asarray(0, jnp.int32), tuple(xs), parameter_values
+                )
+            parameter_bindings = tuple(
+                (address, jax.tree.structure(value))
+                for address, value in zip(addresses, parameter_values, strict=True)
+            )
     except Exception:  # noqa: BLE001 - an untraceable factor is simply not shared
         return None
     consts = tuple(
@@ -185,5 +213,5 @@ def _factor_key(
         scope,
         str(closed.jaxpr),
         consts,
-        frozenset(seen),
+        parameter_bindings,
     )

@@ -340,7 +340,7 @@ def _bind_regime(
         states[state_name] = _bind_declaration(
             declaration=states[state_name], values=values
         )
-    return user_regime.replace(states=frozendict(states))
+    return user_regime.rebuild(states=frozendict(states))
 
 
 @overload

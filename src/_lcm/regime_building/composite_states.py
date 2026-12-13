@@ -15,7 +15,6 @@ on the user regimes before anything else reads them:
 Codes off the generated set read as `MISSING_CAT_CODE`, whose value read is NaN.
 """
 
-import dataclasses
 import inspect
 from collections.abc import Callable
 from dataclasses import dataclass, make_dataclass
@@ -672,8 +671,12 @@ def _rewrite_regime(
         returns=BoolND,
     )
     constraints = dict(regime.constraints) | {reachable_name: check}
-    return dataclasses.replace(
-        regime,
+    return regime.rebuild(
+        state_order=(
+            name,
+            *(state for state in regime.state_order if state not in members),
+        ),
+        constraint_order=(*regime.constraint_order, reachable_name),
         states={name: grid}
         | {state: g for state, g in regime.states.items() if state not in members},
         functions=functions,

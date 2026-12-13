@@ -113,9 +113,9 @@ def test_component_plan_rejects_supplied_entry_frames_before_publication(
 
 
 type _LeafBytes = tuple[str, tuple[int, ...], bytes]
-type _ValueBytes = tuple[tuple[int, RegimeName, _LeafBytes], ...]
-type _RawOrder = tuple[tuple[RegimeName, tuple[int, ...]], ...]
-type _RawBytes = tuple[_RawOrder, jax.tree_util.PyTreeDef, tuple[_LeafBytes, ...]]
+type _ValueBytes = frozenset[tuple[int, RegimeName, _LeafBytes]]
+type _RawKeys = frozenset[tuple[RegimeName, frozenset[int]]]
+type _RawBytes = tuple[_RawKeys, jax.tree_util.PyTreeDef, tuple[_LeafBytes, ...]]
 type _ColumnBytes = tuple[Hashable, str, str, tuple[int, ...], bytes | str]
 type _PanelBytes = tuple[
     tuple[Hashable | None, ...], tuple[str, ...], str, tuple[_ColumnBytes, ...]
@@ -132,7 +132,7 @@ def _complete_result_bytes[Result](
     if not isinstance(solution, SolutionResult):
         msg = "A complete component result includes a SolutionResult."
         raise TypeError(msg)
-    values = tuple(
+    values = frozenset(
         (period, regime, lifetime._leaf_bytes(value))
         for period, regimes in solution.values.items()
         for regime, value in regimes.items()
@@ -140,10 +140,11 @@ def _complete_result_bytes[Result](
     if simulation is None:
         return values, None
     leaves, structure = jax.tree.flatten(simulation.raw_results)
-    raw_order = tuple(
-        (regime, tuple(periods)) for regime, periods in simulation.raw_results.items()
+    raw_keys = frozenset(
+        (regime, frozenset(periods))
+        for regime, periods in simulation.raw_results.items()
     )
-    raw = raw_order, structure, tuple(lifetime._leaf_bytes(leaf) for leaf in leaves)
+    raw = raw_keys, structure, tuple(lifetime._leaf_bytes(leaf) for leaf in leaves)
     frame = simulation.to_dataframe()
     columns = []
     for name in frame.columns:
@@ -224,6 +225,11 @@ def test_collected_jobs_equal_complete_single_process_result_bitwise(
     """Three component jobs preserve every value, raw leaf and agent's panel."""
     component_jobs = importlib.import_module("lcm.component_jobs")
     directory, model, params, reference = complete_campaign
+    plan = component_jobs.load_component_job_plan(directory=directory)
+    config = plan.identity["solve_config"]
+    assert isinstance(config, frozendict)
+    assert isinstance(config["axis_widths_by_regime"], frozendict)
+    assert isinstance(config["sharded_states"], tuple)
     collected = component_jobs.collect_component_jobs(
         model=model, params=params, directory=directory, log_level="off"
     )

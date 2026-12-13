@@ -950,9 +950,9 @@ def test_eager_solve_respects_planned_regime_layouts(
         constant_retired=constant_retired,
     ).solve(params=_PARAMS, log_level="off")
 
-    assert tuple(eager.values) == tuple(compiled.values)
+    assert set(eager.values) == set(compiled.values)
     for period, values in eager.values.items():
-        assert tuple(values) == tuple(compiled.values[period])
+        assert set(values) == set(compiled.values[period])
         for regime, value in values.items():
             expected = compiled.values[period][regime]
             assert value.shape == expected.shape

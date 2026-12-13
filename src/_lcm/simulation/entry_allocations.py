@@ -54,7 +54,7 @@ from _lcm.typing import (
     PytreeValue,
     RegimeName,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import by_position, unique_in_order
 from lcm.typing import Float1D, Int1D
 lazy from _lcm.constraints.dynamic_bound import _literal_bound_isfinite
 lazy from _lcm.egm.validation_materialization import (
@@ -244,8 +244,8 @@ class SimulationEntryAllocations:
                 if path[-1] in regimes
                 else tuple(
                     regime.solution
-                    for regime in sorted(
-                        regimes.values(), key=lambda item: item.regime_id
+                    for regime in by_position(
+                        items=regimes.values(), position=lambda item: item.regime_id
                     )
                     if any(
                         name == path[-1]

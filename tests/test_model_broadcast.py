@@ -15,7 +15,7 @@ import jax.numpy as jnp
 import pytest
 
 from _lcm.model_graph import bind_edge_laws
-from _lcm.regime_building.broadcast import ModelSlots, merge_model_slots
+from _lcm.regime_building.broadcast import ModelSlotOrder, ModelSlots, merge_model_slots
 from lcm import (
     AgeGrid,
     ByAge,
@@ -174,7 +174,9 @@ def test_merging_preserves_declared_axes_when_regime_storage_is_reversed() -> No
         regimes=regimes,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
     )
-    merged, _ = merge_model_slots(user_regimes=regimes, laws=laws, model_slots={})
+    merged, _ = merge_model_slots(
+        user_regimes=regimes, laws=laws, model_slots={}, model_order=ModelSlotOrder()
+    )
     assert merged["dead"].state_order == ("z", "a")
     assert merged["dead"].action_order == ("effort", "choice")
     assert merged["dead"].constraint_order == ("within_wealth", "below_cap")
@@ -224,28 +226,38 @@ def test_merge_model_slots_composes_each_slot_from_both_levels() -> None:
     }
 
     merged, broadcast = merge_model_slots(
-        user_regimes=frozendict(regimes), laws=laws, model_slots=model_slots
+        user_regimes=frozendict(regimes),
+        laws=laws,
+        model_slots=model_slots,
+        model_order=ModelSlotOrder(
+            states=("skill", "health"), actions=("effort",), constraints=("below_cap",)
+        ),
     )
 
-    slots = ("functions", "constraints", "states", "state_transitions", "actions")
     observed = {
-        name: {slot: tuple(getattr(regime, slot)) for slot in slots}
+        name: {
+            "functions": frozenset(regime.functions),
+            "constraints": regime.constraint_order,
+            "states": regime.state_order,
+            "state_transitions": frozenset(regime.state_transitions),
+            "actions": regime.action_order,
+        }
         for name, regime in merged.items()
     }
     assert (observed, dict(broadcast)) == (
         {
             "work": {
-                "functions": ("income", "utility"),
+                "functions": frozenset({"income", "utility"}),
                 "constraints": ("below_cap", "within_wealth"),
                 "states": ("health", "wealth"),
-                "state_transitions": ("health", "wealth"),
+                "state_transitions": frozenset({"health", "wealth"}),
                 "actions": ("effort", "consumption"),
             },
             "dead": {
-                "functions": ("bonus", "income", "utility"),
+                "functions": frozenset({"bonus", "income", "utility"}),
                 "constraints": ("below_cap",),
                 "states": ("skill", "health"),
-                "state_transitions": (),
+                "state_transitions": frozenset(),
                 "actions": ("effort",),
             },
         },

@@ -42,7 +42,7 @@ def normalize(value: Any, *, depth: int = 0, seen: frozenset[int] = frozenset())
     return result
 
 
-def _normalize(value: Any, *, depth: int = 0, seen: frozenset[int] = frozenset()) -> Any:
+def _normalize(value: Any, *, depth: int = 0, seen: frozenset[int] = frozenset()) -> JSONValue:
     from .callable_identity import current_capture_session
     session = current_capture_session()
     if session is not None:
@@ -352,7 +352,7 @@ def read_model(model: Any, *, checkpoint=None, capture_limits=None, structural_s
     return result
 
 
-def _refuse_stages(stages: Any) -> None:
+def _refuse_stages(stages: object) -> None:
     """Refuse a model whose periods hold several decisions, which no layout reads."""
     if stages:
         raise ValueError(

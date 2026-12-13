@@ -17,6 +17,10 @@ SPELLINGS = (
 
 CONSTRUCTS = (
     pytest.param(
+        "f.__annotations__ = {'return': {T}}\n", 1, "generated", id="annotation-dict"
+    ),
+    pytest.param("f.replace(return_annotation={T})\n", 1, "generated", id="signature"),
+    pytest.param(
         "def f(*, value: {T}) -> None: ...\n", 1, "param", id="keyword-parameter"
     ),
     pytest.param(
@@ -581,6 +585,11 @@ LABEL_NAME_POSITIONS = (
 )
 
 BARE_GENERICS = (
+    pytest.param(
+        "from types import " + "Mapping" + "ProxyType as ReadOnly\nvalue: ReadOnly",
+        [(2, "PAN006", "variable")],
+        id="read-only-mapping",
+    ),
     pytest.param(
         "from collections.abc import Callable\n\n"
         "def f(*, func: Callable) -> None: ...\n",

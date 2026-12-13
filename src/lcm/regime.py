@@ -93,6 +93,9 @@ class _SlotsBesideFunctions(TypedDict, total=False):
     """
 
     states: Mapping[StateName, StateEntry]
+    state_order: tuple[StateName, ...]
+    action_order: tuple[ActionName, ...]
+    constraint_order: tuple[FunctionName, ...]
     state_transitions: Mapping[StateName, StateTransitionEntry]
     joint_transitions: Mapping[RegimeName, Mapping[str, JointTransition | Phased]]
     actions: Mapping[ActionName, ActionEntry]
@@ -119,6 +122,19 @@ class RegimeReplacement(_SlotsBesideFunctions, total=False):
     """
 
     functions: Mapping[FunctionName, FunctionEntry]
+
+
+def _declaration_order[V](
+    *, slot: Mapping[str, V], order: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Capture authored names or validate the layout retained with a frozen slot."""
+    if not order or not isinstance(slot, frozendict):
+        return tuple(slot)  # noqa: MOR002 - public declaration boundary
+    if len(order) != len(slot) or set(order) != slot.keys():
+        raise RegimeInitializationError(
+            f"Declaration order {order!r} must name each slot entry exactly once."
+        )
+    return order
 
 
 @beartype(conf=REGIME_CONF)
@@ -360,13 +376,13 @@ class Regime:
     description: str = ""
     """Description of the regime."""
 
-    state_order: tuple[StateName, ...] = field(init=False)
+    state_order: tuple[StateName, ...] = ()
     """State declaration order, before grouping by topology and sharding."""
 
-    action_order: tuple[ActionName, ...] = field(init=False)
+    action_order: tuple[ActionName, ...] = ()
     """Action declaration order, including the tie-breaking layout."""
 
-    constraint_order: tuple[FunctionName, ...] = field(init=False)
+    constraint_order: tuple[FunctionName, ...] = ()
     """Constraint declaration order, before removing broadcast masks."""
 
     members: tuple[str, ...] = field(init=False, default=("self",))
@@ -434,10 +450,21 @@ class Regime:
             raise RegimeInitializationError(
                 "shocks must contain unique ordinary group names."
             )
-        # Read declaration order only at the public constructor boundary.
-        object.__setattr__(self, "state_order", tuple(self.states))  # noqa: MOR002 - public declaration boundary
-        object.__setattr__(self, "action_order", tuple(self.actions))  # noqa: MOR002 - public declaration boundary
-        object.__setattr__(self, "constraint_order", tuple(self.constraints))  # noqa: MOR002 - public declaration boundary
+        object.__setattr__(
+            self,
+            "state_order",
+            _declaration_order(slot=self.states, order=self.state_order),
+        )
+        object.__setattr__(
+            self,
+            "action_order",
+            _declaration_order(slot=self.actions, order=self.action_order),
+        )
+        object.__setattr__(
+            self,
+            "constraint_order",
+            _declaration_order(slot=self.constraints, order=self.constraint_order),
+        )
         self._lower_collective_utility()
         self._fail_if_egm_solver_has_no_margin_declaration()
         # What depends on the law is validated once the model binds it from
@@ -488,14 +515,15 @@ class Regime:
             isinstance(state, JointNormalIIDProcess) for state in self.states.values()
         ):
             return self
-        states, functions = lower_joint_normal_processes(
+        states, functions, state_order = lower_joint_normal_processes(
+            state_order=self.state_order,
             states=frozendict(self.states),
             functions=frozendict(self.functions),
             other_names=frozenset(self.actions)
             | frozenset(self.constraints)
             | frozenset(self.state_transitions),
         )
-        return self.replace(states=states, functions=functions)
+        return self.rebuild(states=states, state_order=state_order, functions=functions)
 
     @cached_property
     def decomposed_functions(
@@ -871,7 +899,7 @@ class Regime:
             }
         )
         if not isinstance(declaration, CollectiveUtility):
-            return self.replace(functions=engine_functions, **other_slots)
+            return self.rebuild(functions=engine_functions, **other_slots)
 
         declared_bodies = {
             f"utility_{member}": body
@@ -901,7 +929,7 @@ class Regime:
             for name, func in self.functions.items()
             if name not in declared_bodies
         }
-        written = self.replace(functions=frozendict({**raw, **overlay}), **other_slots)
+        written = self.rebuild(functions=frozendict({**raw, **overlay}), **other_slots)
         disagreement = sorted(
             expected_function_names ^ set(written.decomposed_functions)
         )
@@ -913,6 +941,47 @@ class Regime:
                 "a function but never drop what a declaration produces."
             )
         return written
+
+    def rebuild(self, **kwargs: Unpack[RegimeReplacement]) -> Regime:
+        """Rebuild engine declarations, filtering removed names in the saved layout.
+
+        A transformation adding names supplies their full layout. Validate it
+        before the new regime can run any nested lowering or validation.
+        """
+        if "states" in kwargs:
+            states = frozendict(kwargs["states"])
+            kwargs["states"] = states
+            if "state_order" not in kwargs:
+                kwargs["state_order"] = tuple(
+                    name for name in self.state_order if name in states
+                )
+            if len(kwargs["state_order"]) != len(states):
+                raise RegimeInitializationError(
+                    "Rebuilding states requires a complete layout."
+                )
+        if "actions" in kwargs:
+            actions = frozendict(kwargs["actions"])
+            kwargs["actions"] = actions
+            if "action_order" not in kwargs:
+                kwargs["action_order"] = tuple(
+                    name for name in self.action_order if name in actions
+                )
+            if len(kwargs["action_order"]) != len(actions):
+                raise RegimeInitializationError(
+                    "Rebuilding actions requires a complete layout."
+                )
+        if "constraints" in kwargs:
+            constraints = frozendict(kwargs["constraints"])
+            kwargs["constraints"] = constraints
+            if "constraint_order" not in kwargs:
+                kwargs["constraint_order"] = tuple(
+                    name for name in self.constraint_order if name in constraints
+                )
+            if len(kwargs["constraint_order"]) != len(constraints):
+                raise RegimeInitializationError(
+                    "Rebuilding constraints requires a complete layout."
+                )
+        return dataclasses.replace(self, **kwargs)
 
     def replace(self, **kwargs: Unpack[RegimeReplacement]) -> Regime:
         """Replace the attributes of the regime.
@@ -930,6 +999,12 @@ class Regime:
             A new regime with the replaced attributes.
 
         """
+        if "states" in kwargs:
+            kwargs.setdefault("state_order", ())
+        if "actions" in kwargs:
+            kwargs.setdefault("action_order", ())
+        if "constraints" in kwargs:
+            kwargs.setdefault("constraint_order", ())
         try:
             return dataclasses.replace(self, **kwargs)
         except (TypeError, ValueError) as e:

@@ -644,3 +644,84 @@ def test_simulation_budget_refuses_unaccounted_forward_residency() -> None:
             period=0,
             n_agents=7,
         )
+
+
+def _ordered_bias(
+    *, sample: FloatND, __lcm_agent_width__: int, **biases: float
+) -> FloatND:
+    """An ordinary Python callable can observe its partial's keyword order."""
+    del __lcm_agent_width__
+    # This is intentional ordered keyword input, not a mapping axis declaration.
+    first = next(iter(biases))
+    return sample + biases[first]
+
+
+def _ordered_bias_partials() -> tuple[partial[FloatND], partial[FloatND]]:
+    left_bias, right_bias = 1.0, 2.0
+    return (
+        partial(_ordered_bias, left=left_bias, right=right_bias),
+        partial(_ordered_bias, right=right_bias, left=left_bias),
+    )
+
+
+class _ScaledPartial(partial[FloatND]):
+    def __call__(self, *, sample: FloatND, __lcm_agent_width__: int) -> FloatND:
+        return 2 * super().__call__(
+            sample=sample, __lcm_agent_width__=__lcm_agent_width__
+        )
+
+
+def test_partial_override_keeps_its_own_program_identity() -> None:
+    base, _ = _ordered_bias_partials()
+    override = _ScaledPartial(base.func, **base.keywords)
+    assert runtime_module._func_dedup_key(func=base) != runtime_module._func_dedup_key(
+        func=override
+    )
+
+
+def test_partial_keyword_order_changes_program_identity() -> None:
+    left, right = _ordered_bias_partials()
+    assert runtime_module._func_dedup_key(func=left) != runtime_module._func_dedup_key(
+        func=right
+    )
+
+
+@pytest.mark.parametrize("reverse_first", [False, True])
+def test_simulation_cache_preserves_partial_keyword_order(
+    *, reverse_first: bool
+) -> None:
+    """Both insertion orders must match their independent direct-call oracle."""
+    devices = (jax.devices()[0],)
+    runtime = SimulationRuntime(
+        execution=ResolvedExecution(
+            device_ids=(0,),
+            sharded_states=frozenset(),
+            axis_widths=frozendict({}),
+            device_memory_bytes=None,
+        ),
+        enable_jit=True,
+        agent_devices=devices,
+    )
+    functions = _ordered_bias_partials()
+    if reverse_first:
+        functions = functions[::-1]
+    sample = jax.device_put(jnp.asarray([0.0, 4.0]), devices[0])
+    for function in functions:
+        program = CoreProgram(
+            name="ordered_bias",
+            function=function,
+            argument_builder=_ArgumentsBoundAtDispatch(
+                program_name="ordered_bias", agent_arg_names=("sample",)
+            ),
+            requirements=CoreExecutionRequirements(),
+            output_roles="agents",
+            disposition=CoreExecutionDisposition.PLANNED,
+        )
+        expected = function(sample=sample, __lcm_agent_width__=2)
+        actual = runtime.dispatch(
+            program=program,
+            arguments=frozendict({"sample": sample}),
+            period=0,
+            n_agents=2,
+        )
+        np.testing.assert_array_equal(actual, expected)

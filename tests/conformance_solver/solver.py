@@ -455,7 +455,7 @@ class _SnapshotObservation:
     """Host-only evidence of immutable authority and exact transported values."""
 
     metadata_identity: int
-    authority_identities: tuple[tuple[ArtifactKey, int], ...]
+    authority_identities: frozenset[tuple[ArtifactKey, int]]
     payload_type: type[Policy]
     values: np.ndarray
     device_ids: tuple[int, ...]
@@ -466,7 +466,7 @@ def _observe_snapshot(snapshot: ReplayRouteSnapshot) -> _SnapshotObservation:
     policy = cast("Policy", snapshot.artifacts[POLICY_KEY])
     return _SnapshotObservation(
         metadata_identity=id(snapshot.metadata),
-        authority_identities=tuple(
+        authority_identities=frozenset(
             (key, id(authority)) for key, authority in snapshot.authorities.items()
         ),
         payload_type=type(policy),

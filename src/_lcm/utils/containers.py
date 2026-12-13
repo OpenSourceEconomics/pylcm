@@ -9,11 +9,11 @@ are the small lookups several build stages share.
 """
 
 from collections import Counter
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from typing import Protocol, TypeVar, cast, overload, runtime_checkable
 
 from _lcm.params.mapping_leaf import LeafEntry
-from _lcm.typing import JaxDict
+from _lcm.typing import FrozenJSONValue, JaxDict, JSONValue
 from lcm.params import UserMappingLeaf, UserSequenceLeaf
 from lcm.phased import Phased
 from lcm.typing import ScalarInt
@@ -56,6 +56,36 @@ def ensure_containers_are_immutable[K, V](
     if isinstance(value, frozendict):
         return cast("frozendict[K, V]", _make_immutable(value))
     return frozendict((k, cast("V", _make_immutable(v))) for k, v in value.items())
+
+
+def freeze_json(value: _Items[str, JSONValue]) -> frozendict[str, FrozenJSONValue]:
+    """Snapshot a decoded JSON object, including nested arrays and objects."""
+    return cast(
+        "frozendict[str, FrozenJSONValue]", ensure_containers_are_immutable(value)
+    )
+
+
+def by_position[Item](
+    *,
+    items: Iterable[Item],
+    position: Callable[[Item], int | ScalarInt | tuple[int, ...]],
+) -> list[Item]:
+    """Collect items by a unique position such as a regime ID.
+
+    Ties would make a stable sort depend on the input traversal.
+
+    Raises:
+        ValueError: Two items were assigned the same position.
+    """
+    indexed: dict[tuple[int, ...], Item] = {}
+    for item in items:
+        rank = position(item)
+        index = rank if isinstance(rank, tuple) else (int(rank),)
+        if index in indexed:
+            msg = f"Position {index} is assigned more than once."
+            raise ValueError(msg)
+        indexed[index] = item
+    return [indexed[index] for index in sorted(indexed)]
 
 
 def unique_in_order[Item: Hashable](items: Iterable[Item]) -> tuple[Item, ...]:

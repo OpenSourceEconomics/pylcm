@@ -266,18 +266,24 @@ def test_reuse_keeps_reduced_flags_without_retaining_probability_grids(
         summary.close()
 
 
-def test_mutable_canonical_wrapper_is_evaluated_again(
+def test_replaced_canonical_wrapper_is_evaluated_again(
     *,
     evaluations: list[Callable[..., FloatND]],
 ) -> None:
-    """A wrapper can replace its data even though each contained array is immutable."""
+    """Replacing a grouped parameter must invalidate any previous validation."""
     arguments = _arguments(function=_mapping_law)
     wrapper = MappingLeaf({"values": jnp.array([[0.4, 0.6], [0.5, 0.5]])})
     arguments["regime_params"] = frozendict({"probability": wrapper})
     summary = checks._ValidationSummary()
     try:
         checks._validate_state_transition_single(**arguments, summary=summary)
-        wrapper.data = frozendict({"values": jnp.array([[0.2, 0.2], [0.5, 0.5]])})
+        arguments["regime_params"] = frozendict(
+            {
+                "probability": MappingLeaf(
+                    {"values": jnp.array([[0.2, 0.2], [0.5, 0.5]])}
+                )
+            }
+        )
         checks._validate_state_transition_single(**arguments, summary=summary)
         assert len(evaluations) == 2
         assert not summary.state_probabilities

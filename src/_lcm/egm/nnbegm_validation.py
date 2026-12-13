@@ -103,8 +103,8 @@ def _fail_if_removed_outer_action_is_reachable(
             str, UserFunction, frozendict[TransitionFunctionName, StateTransitionEntry]
         ]
     ] = [
-        (f"function {name!r}", func, sibling_laws)
-        for name, func in sorted(opaque_functions.items(), key=lambda item: item[0])
+        (f"function {name!r}", opaque_functions[name], sibling_laws)
+        for name in sorted(opaque_functions)
     ]
     for state_name, law in user_regime.state_transitions.items():
         siblings = frozendict(

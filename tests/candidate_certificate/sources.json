@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "6cda2cce200828cd321655b74f838afa05b62e9467fcc882e2f71e05e7c4e923",
+  "source_inventory_sha256": "32f73b8be6586cbcc0df1b82e5b0a058833a0ec86b51344d661407a8baa5784c",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -46,7 +46,7 @@
     },
     {
       "path": "src/_lcm/egm/asset_row.py",
-      "sha256": "f7f4fd2a27dde38792b9559b4cd2f758581842a7484d4ee11b963118b9fb83df"
+      "sha256": "10676f6d303a34efab09ff528fbee89fa227c6f0698084cd48865a9f4e8f377c"
     },
     {
       "path": "src/_lcm/egm/budget.py",
@@ -58,7 +58,7 @@
     },
     {
       "path": "src/_lcm/egm/continuation.py",
-      "sha256": "5e1dc38de7e71df27931adb4cce70712ce487dc0f1c3cbc37dc038be44df22a9"
+      "sha256": "8ace2160182a6b7662a60d4fe7c4ce9bc283687949da3195ad5e1a2e06280537"
     },
     {
       "path": "src/_lcm/egm/dcegm_query.py",
@@ -106,7 +106,7 @@
     },
     {
       "path": "src/_lcm/egm/nbegm_step.py",
-      "sha256": "cabac7883815ea6b931c36d09aec17152d8c4bd444f3aa1029252ea26ac4e51d"
+      "sha256": "177a644dce5836f30adb879fe30e36cb9a043e7d670f855e0bcefbd626eaaca5"
     },
     {
       "path": "src/_lcm/egm/nested_floor.py",
@@ -138,11 +138,11 @@
     },
     {
       "path": "src/_lcm/egm/preferences.py",
-      "sha256": "440fcc548f4fc42c94519c2ec5015c89341415d0e90634da233aaef993ab0d99"
+      "sha256": "322e1969f4a044456598a01417fe95c4dc216cc9fa75875a69f5a90c0e3d2851"
     },
     {
       "path": "src/_lcm/egm/published_policy.py",
-      "sha256": "945b7561e8742d9a76fb744e16d816244a31d94c4c42329fb69ebdf873f9ed12"
+      "sha256": "f15068c2c99b7c83be2aa2ab65d9668e57f55fb15fd587f230bf7e97810a280a"
     },
     {
       "path": "src/_lcm/egm/query_data.py",
@@ -162,7 +162,7 @@
     },
     {
       "path": "src/_lcm/egm/step_core.py",
-      "sha256": "01ef556f19aa4bf2de18bf217fdfdd31f9d92fa2b0cbf21d813d53c381c2a5af"
+      "sha256": "92459183466d109a9f260150216b8f53a3bc3b712b978f1b23adde3f9dc8a213"
     },
     {
       "path": "src/_lcm/egm/upper_envelope/__init__.py",
@@ -230,7 +230,7 @@
     },
     {
       "path": "src/_lcm/execution/workspace_planning.py",
-      "sha256": "23d1e93d18943d620bc7710c8be7dc933acd8b6e8c0663d5540ab441e667d3a9"
+      "sha256": "0f7dd9ca9c2e10727842eabcb5ad096febaceedde5865384be6f78badc0bf134"
     },
     {
       "path": "src/_lcm/grids/__init__.py",
@@ -262,7 +262,7 @@
     },
     {
       "path": "src/_lcm/model_processing.py",
-      "sha256": "51e44fde62d10237fdbe42a7eea008e32a87d13cfd6fec01fd1bfd0df0383f79"
+      "sha256": "21f0ad6b92fe3fdb821796883b6b547816437a2f0525d10016e132a6df30e108"
     },
     {
       "path": "src/_lcm/optimization/golden_section.py",
@@ -270,7 +270,7 @@
     },
     {
       "path": "src/_lcm/pandas_utils.py",
-      "sha256": "797598809fd6655bfe637bc1c3bde0addf1c08912bd7013d60a9c22edb25c765"
+      "sha256": "423321071a2ee047178fef70fd6fcfa5241d308516650c7c7caf911f932e0093"
     },
     {
       "path": "src/_lcm/params/processing.py",
@@ -322,11 +322,11 @@
     },
     {
       "path": "src/_lcm/regime_building/Q_and_F.py",
-      "sha256": "3f0af127eaba552908506c93b121fa90678d4119f0b645d56d786969b3dc7e52"
+      "sha256": "5b3d86734305d60b4e0d3de3eb1d2448462abaeaa9a7d5a3b306bbbf11b9d68c"
     },
     {
       "path": "src/_lcm/regime_building/age_normalization.py",
-      "sha256": "1f735f396184d4b62c92e2f6b31cd3c3413be896a9abb7ed4da2b7c1cb9678ed"
+      "sha256": "0c94b7a2c64410776b54ee6ef5455fc9f39f9ae81ee9f0f5c0f8374e718cb475"
     },
     {
       "path": "src/_lcm/regime_building/argmax.py",
@@ -334,7 +334,7 @@
     },
     {
       "path": "src/_lcm/regime_building/collective.py",
-      "sha256": "6a0f2e90e0d2dbdffe352e14a8a41f3af8b82fa257f206a38a03855349f30d2b"
+      "sha256": "f47ed62dda96d9ed34a0243b271f413483450c54355c3f93a60601fc134ed38f"
     },
     {
       "path": "src/_lcm/regime_building/decoupled.py",
@@ -346,7 +346,7 @@
     },
     {
       "path": "src/_lcm/regime_building/processing.py",
-      "sha256": "cea2647ea01c9249e36510e2b4c2c95ce08295a92ca48d8a89d8b43bacae1676"
+      "sha256": "60414fff2a94be4ee29da5166a4f1d95660fe3280f859d3e7c2fec4a13ad009c"
     },
     {
       "path": "src/_lcm/regime_building/zero_safe.py",
@@ -374,7 +374,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_admission.py",
-      "sha256": "8c8c0294725b0c02db57b490539f9dd5494eee24366c18f3ea72f43b56d3cb9a"
+      "sha256": "2f68f35bf4967b77dc6d9ee6d1b3acadc90eabe8f72f9017e3546967c355325e"
     },
     {
       "path": "src/_lcm/simulation/chunk_inputs.py",
@@ -398,7 +398,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_profiles.py",
-      "sha256": "110000aaefea0ee4157d93f8f73ade9533cb68574646b176b7965f67985c2377"
+      "sha256": "a540bb8f76b2b6a9d61b390eee046ab9195108c2acdcb1cc68991a7e07d61dd8"
     },
     {
       "path": "src/_lcm/simulation/compile.py",
@@ -422,11 +422,11 @@
     },
     {
       "path": "src/_lcm/simulation/entry_allocations.py",
-      "sha256": "732670266cc4cf1adc73c23d61b9ac4425e85e8e1c83efa4af2173e3dad9edcb"
+      "sha256": "575c1e40afc3839da5d4627a6f3d489edde958848d7c60ef3076674ec21264a4"
     },
     {
       "path": "src/_lcm/simulation/entry_inputs.py",
-      "sha256": "d292a7528d63f6df1853ccb6caf7bb5d9e5e9c76668b7baf945608a5bd8a45f4"
+      "sha256": "4ae151ec214e66f9267bdcfdfd6eee474612f0b194da0c262cc50c2be8045f00"
     },
     {
       "path": "src/_lcm/simulation/forward_program_profiles.py",
@@ -442,7 +442,7 @@
     },
     {
       "path": "src/_lcm/simulation/initial_conditions.py",
-      "sha256": "7395556dc76dccd5e339ab1d17b72b784da024b273db48932d0bb3f302949212"
+      "sha256": "a579fdac97d329e361dd0b0b9e49a9829d6248107e62ae86cf3ecc4640f327da"
     },
     {
       "path": "src/_lcm/simulation/membership.py",
@@ -482,7 +482,7 @@
     },
     {
       "path": "src/_lcm/simulation/programs.py",
-      "sha256": "e883ce0d37f0533b3cc990ef63bcee82093a56eee55694bf5aa2b2e152910568"
+      "sha256": "6989d674250fcca47bfb17cc4e1ca235e4494eedabb0a1b6a2fc47f5d93e7d51"
     },
     {
       "path": "src/_lcm/simulation/random.py",
@@ -498,11 +498,11 @@
     },
     {
       "path": "src/_lcm/simulation/residency.py",
-      "sha256": "794d1f6f0b63cc85d199164b94578b499493b73da95b05a775332430eb4df1f6"
+      "sha256": "5d868a26c306dfa6b64e41c86cc91aaf5867b93ce8cdf562acf71bbfb138dae7"
     },
     {
       "path": "src/_lcm/simulation/result_dataframe.py",
-      "sha256": "42495844d3d009c1406cb4c9ce5d197f7fca4df75b5f6111111d3f2537219b55"
+      "sha256": "18a03a812c3a813b81ace5c0e64be662c72f8e358e07912cd28c2db42a3d7ac1"
     },
     {
       "path": "src/_lcm/simulation/result_metadata.py",
@@ -514,7 +514,7 @@
     },
     {
       "path": "src/_lcm/simulation/simulate.py",
-      "sha256": "a6265a1d76cc0d692705c5f4eb266311e97a4a2764b7e736ecdb53398189ef59"
+      "sha256": "bda9e4f16c766ee566be08732a16ea4e1e8b9e1f54aa3975c7c98acc13a77b12"
     },
     {
       "path": "src/_lcm/simulation/solution_copies.py",
@@ -526,7 +526,7 @@
     },
     {
       "path": "src/_lcm/simulation/transitions.py",
-      "sha256": "35022fb1d627be395565c98651514adda0d9d540dd5b0832bd5000db1d9bd984"
+      "sha256": "427ea8180c2a65299e2fdef3058d4b7ab3139d486bc8fd627c5d6ea870d673c3"
     },
     {
       "path": "src/_lcm/simulation/unit_executor.py",
@@ -550,7 +550,7 @@
     },
     {
       "path": "src/_lcm/solution/backward_induction.py",
-      "sha256": "a9bb07952eb3114ae6e9f66099ddf54471ca04ce98a529731a87fe25c77e1d70"
+      "sha256": "3519b6a0c9d892957e01fc0273ea63c77c8f9142400483aef3dd7c1f7e4de55c"
     },
     {
       "path": "src/_lcm/solution/collective_action_reduction.py",
@@ -574,11 +574,11 @@
     },
     {
       "path": "src/_lcm/solution/diagnostics.py",
-      "sha256": "69a5891910d08800339bd01c08c4ef2cf04fbb99cda30d10a5e5331902d2a561"
+      "sha256": "568f7bc461f4dea34f350a7bb071f1b78b584a127306ca8b6740b675451d4e83"
     },
     {
       "path": "src/_lcm/solution/egm.py",
-      "sha256": "9820f6516992107b42169dea978f4a4bdb0985ad7b07d165a8ca51c19b762985"
+      "sha256": "7cc979b03379be6d1452d27200511e06236a1382a3360b6bffebfe57fa57b357"
     },
     {
       "path": "src/_lcm/solution/feasibility.py",
@@ -586,11 +586,11 @@
     },
     {
       "path": "src/_lcm/solution/fingerprint.py",
-      "sha256": "e577890654e7261b3ce911b98f1a7b4c2eb97d0c68a77daed4727230393f1331"
+      "sha256": "a75127398a837108c8ec215d1606ad2d0b39c6536379e0c3d214bc1f25263c74"
     },
     {
       "path": "src/_lcm/solution/grid_search.py",
-      "sha256": "5923ec379f28fcb7f88cc6aa9f807da3f6cea41e9f10f8205ebc402c416da9c9"
+      "sha256": "b0fd6a2194f5938dd758b5bce106c12ad44a9ca0607f2830b4f38fca653d4dc7"
     },
     {
       "path": "src/_lcm/solution/kernel_output.py",
@@ -610,7 +610,7 @@
     },
     {
       "path": "src/_lcm/solution/nbegm.py",
-      "sha256": "c8530a8142db09accf54eb140292a08b19e3575b9a1c8aea656787c0d84017bf"
+      "sha256": "08573314456f4e7ed9296ba3f28cd555b642a0917f1761bbda1fb63076525838"
     },
     {
       "path": "src/_lcm/solution/negm.py",
@@ -654,11 +654,11 @@
     },
     {
       "path": "src/_lcm/transition_checks.py",
-      "sha256": "6eda5443838aa123d663caca14ac98a46019616e342bb36fd64546f45f9d0978"
+      "sha256": "1948f9b4aa1d1f448175119a91ecb07e6cdada240f8505dde7e7327995204345"
     },
     {
       "path": "src/_lcm/utils/containers.py",
-      "sha256": "b1f109e005f8dfdfabec4f80d3dff6c45e58d48a0aaea9382a14257b0564cbcb"
+      "sha256": "9f69be42a780ca1539206adc3fa2b170de1313c861602dc7e01c999787845081"
     },
     {
       "path": "src/_lcm/utils/counts.py",
@@ -674,7 +674,7 @@
     },
     {
       "path": "src/_lcm/utils/logging.py",
-      "sha256": "c2a7abd2cdbfb4f12f2f700a0cf1cf4be84f93291f68c25cf3c3034137511e28"
+      "sha256": "9e2c14176ebfa4ac1f4eb968424baf43bceed95fbfb81c2ef0cbe8e0ff02c891"
     },
     {
       "path": "src/_lcm/utils/namespace.py",
@@ -690,7 +690,7 @@
     },
     {
       "path": "src/lcm/_solver_api/authority.py",
-      "sha256": "a4184af8ac6891e57a7c6c3be116bd8ada5fb3cd0c1abe310d905121e5665a72"
+      "sha256": "fd9704a25e104f8d7bf9eafcf61d7329ac4b9d18e62be8e830d58614004f7ca9"
     },
     {
       "path": "src/lcm/_solver_api/entries.py",
@@ -714,7 +714,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "dd34dff6309a97bb407f107dfbeb42bdd96f54f4e1decc47fa60cd9e5011cdcf"
+      "sha256": "2fd55e06a57581e464418b91ef906d274bc2cec16c948ffc22c356335571b7f2"
     },
     {
       "path": "src/lcm/processes.py",
@@ -722,7 +722,7 @@
     },
     {
       "path": "src/lcm/regime.py",
-      "sha256": "804f2fa5010a6a2435a4d84cb42a7d9b4049cf3dfb7f233d233fca1f9e16e454"
+      "sha256": "f1aec8d269d54afcefbf1cac61d7f8230cef6becb3f85a50314894951b65d328"
     },
     {
       "path": "src/lcm/result.py",

@@ -47,7 +47,7 @@ from _lcm.typing import (
 from _lcm.utils.containers import unique_in_order, values_in_order
 from _lcm.utils.functools import get_union_of_args, is_user_function
 from _lcm.zero_safe import sum_in_value_order, zero_safe_weighted_term
-from lcm.collective import ParetoObjective
+from lcm.collective import ParetoNormalization, ParetoObjective
 from lcm.typing import (
     BoolND,
     FloatND,
@@ -575,7 +575,7 @@ class ParetoWeights:
     param_names: tuple[QualifiedName, ...]
     """The subset of `arg_names` supplied from the regime's flat params."""
 
-    normalization: str
+    normalization: ParetoNormalization
     """`"pointwise"` divides by the total at each cell; `"none"` does not."""
 
 
@@ -661,14 +661,14 @@ def build_pareto_weights(
     arg_names = unique_in_order(arg for name in members for arg in per_member[name][1])
     normalization = "pointwise" if objective is None else objective.normalization
 
-    @with_signature(args=list(arg_names), return_annotation="dict")
+    @with_signature(args=list(arg_names), return_annotation="dict[str, FloatND]")
     def declared_weights(**kwargs: ParamsLeaf) -> dict[str, FloatND]:
         return {
             name: jnp.asarray(func(**{arg: kwargs[arg] for arg in args}))
             for name, (func, args) in per_member.items()
         }
 
-    @with_signature(args=list(arg_names), return_annotation="dict")
+    @with_signature(args=list(arg_names), return_annotation="dict[str, FloatND]")
     def compute(**kwargs: ParamsLeaf) -> dict[str, FloatND]:
         raw = declared_weights(**kwargs)
         if normalization == "pointwise" and len(raw) > 1:

@@ -21,6 +21,7 @@ from _lcm.simulation import compile as simulation_compile
 from _lcm.simulation import simulate as simulation_module
 from _lcm.simulation.simulate import _replay_nnbegm_candidates
 from _lcm.solution.feasibility import BoundedResult
+from _lcm.typing import EconFunctionArg
 from lcm import ExecutionConfig, LinSpacedGrid
 from lcm.exceptions import RegimeInitializationError
 from lcm.solver_api import SIMULATION_POLICY
@@ -818,3 +819,54 @@ def test_finite_replay_scores_canonical_q_once_on_the_read_winner(
     _simulate_rows(wealth=np.array([1.0467, 9.3]), illiquid=np.array([2.04, 7.7]))
     assert calls
     assert all(actions == states for actions, states, _ in calls), calls
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+def test_public_nnbegm_factory_publishes_immutable_forward_inputs(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real factory retains frozen maps and preserves the public scalar oracle.
+
+    Observe only host metadata from actual factory-produced objects, avoiding
+    retention of traced/device arrays. Every bind delegates to the original
+    implementation. The existing public test supplies six distinct off-grid
+    states and compares candidate target, consumption and value with a literal
+    scalar reconstruction of the represented candidate bank.
+    """
+    forward_type = simulation_module._NNBEGMOuterForward
+    original_bind = forward_type.bind
+    observed: list[tuple[bool, bool, int, int]] = []
+
+    # keyword-only-exempt: library-callback=monkeypatch.bind
+    def observe_bind(
+        self: simulation_module._NNBEGMOuterForward,
+        *,
+        outer_action: FloatND,
+    ) -> dict[str, EconFunctionArg]:
+        state_frozen = type(self.state_inputs) is frozendict
+        discrete_frozen = type(self.discrete_inputs) is frozendict
+        observed.append(
+            (
+                state_frozen,
+                discrete_frozen,
+                len(self.state_inputs),
+                len(self.discrete_inputs),
+            )
+        )
+        return original_bind(self, outer_action=outer_action)
+
+    monkeypatch.setattr(forward_type, "bind", observe_bind)
+
+    # This calls ordinary Model.simulate and its independent scalar bank oracle;
+    # it neither injects a policy nor relaxes the existing numerical tolerances.
+    test_scalar_bank_oracle_matches_public_replay_on_off_grid_mutations()
+
+    assert observed, "The public replay must exercise the real forward factory."
+    assert any(state_count >= 2 for _, _, state_count, _ in observed)
+    assert all(state_frozen for state_frozen, _, _, _ in observed), (
+        "The factory retained mutable per-agent state inputs."
+    )
+    assert all(discrete_frozen for _, discrete_frozen, _, _ in observed), (
+        "The factory retained mutable candidate discrete-action inputs."
+    )

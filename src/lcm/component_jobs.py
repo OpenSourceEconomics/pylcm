@@ -91,7 +91,8 @@ from _lcm.solution.component_fragments import (
     write_json_atomically,
 )
 from _lcm.transition_checks import validate_transitions
-from _lcm.typing import FlatParams, InitialConditions, JSONValue
+from _lcm.typing import FlatParams, FrozenJSONValue, InitialConditions, JSONValue
+from _lcm.utils.containers import freeze_json
 from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError, SolutionIntegrityError
 from lcm.model import _VALUES_RETAINED_ON_THE_HOST, Model
@@ -142,7 +143,7 @@ class ComponentJobPlan:
     jobs: tuple[tuple[int, ...], ...]
     """The codes of each job, each in grid order."""
 
-    identity: frozendict[str, JSONValue]
+    identity: frozendict[str, FrozenJSONValue]
     """Model, parameter, precision, build and solve-configuration identity."""
 
     seed: int | None
@@ -376,9 +377,7 @@ def load_component_job_plan(*, directory: Path) -> ComponentJobPlan:
             state_name=str(plan["state_name"]),
             codes=codes,
             jobs=jobs,
-            identity=frozendict(
-                dict(cast("Mapping[str, JSONValue]", plan["identity"]))
-            ),
+            identity=freeze_json(cast("Mapping[str, JSONValue]", plan["identity"])),
             seed=cast("int | None", seed),
             n_agents=n_agents,
             initial_conditions_sha256=None

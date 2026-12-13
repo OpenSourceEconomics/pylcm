@@ -135,7 +135,9 @@ WHITELIST = frozenset(
 )
 INCREASING = frozenset({"exp", "log", "sqrt", "log1p", "logistic"})
 COMPARISONS = frozenset({"eq", "ne", "lt", "le", "gt", "ge"})
-FLIP = {"eq": "ne", "ne": "eq", "lt": "ge", "ge": "lt", "le": "gt", "gt": "le"}
+FLIP = frozendict(
+    {"eq": "ne", "ne": "eq", "lt": "ge", "ge": "lt", "le": "gt", "gt": "le"}
+)
 SHAPE_ONLY = frozenset(
     {
         "convert_element_type",
@@ -208,14 +210,14 @@ class Abstract:
     """The jaxpr variable holding the value."""
 
 
-@dataclass
+@dataclass(frozen=True)
 class Facts:
     """What the compiler knows about one function's body."""
 
     name: str
     """The function's name in the regime's DAG."""
 
-    signature: list[ReferenceName]
+    signature: tuple[ReferenceName, ...]
     """The function's arguments."""
 
     closed: ClosedJaxpr
@@ -227,7 +229,7 @@ class Facts:
     terms: tuple[Term, ...] | None
     """The output's additive decomposition."""
 
-    mono: Monotonicity | None
+    mono: frozendict[ReferenceName, int | None] | None
     """The output's monotonicity in each input."""
 
     pred: Predicate | None
@@ -242,7 +244,7 @@ class Facts:
     origin: ReferenceName | None
     """The input the output is exactly, if any."""
 
-    unsupported: set[str]
+    unsupported: frozenset[str]
     """Primitives without a transfer rule; the facts keep only dependence there."""
 
     opaque: bool = False
@@ -310,7 +312,7 @@ def analyze(
     Returns:
         The facts of the body.
     """
-    signature = list(inspect.signature(fn).parameters)
+    signature = tuple(inspect.signature(fn).parameters)
     closed, param_keys = trace(fn=fn, signature=signature, dtypes=dtypes)
     in_abstract: list[Abstract] = []
     invars: dict[ReferenceName, Var] = {}
@@ -367,7 +369,7 @@ def analyze(
             select=None,
             lookup=None,
             origin=None,
-            unsupported=set(),
+            unsupported=frozenset(),
             opaque=True,
             param_keys=param_keys,
         )
@@ -381,7 +383,7 @@ def analyze(
     mono = (
         None
         if out.mono is None
-        else {k: v for k, v in out.mono.items() if k in out.deps}
+        else frozendict({k: v for k, v in out.mono.items() if k in out.deps})
     )
     return Facts(
         name=name,
@@ -394,7 +396,7 @@ def analyze(
         select=out.select,
         lookup=out.lookup,
         origin=out.origin,
-        unsupported=unsupported,
+        unsupported=frozenset(unsupported),
         param_keys=param_keys,
     )
 

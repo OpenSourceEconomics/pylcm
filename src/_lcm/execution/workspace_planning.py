@@ -365,11 +365,13 @@ class BoundedWidthSelector:
 
     def __post_init__(self) -> None:
         """Announce the policy and compute the seed the first proposal carries."""
-        self._declared = {axis.name: axis for axis in self.axes}
-        self._width_ceiling_by_axis = {
-            axis.name: _ceiling_for(axis=axis, width_ceilings=self.width_ceilings)
-            for axis in self.axes
-        }
+        self._declared = frozendict({axis.name: axis for axis in self.axes})
+        self._width_ceiling_by_axis = frozendict(
+            {
+                axis.name: _ceiling_for(axis=axis, width_ceilings=self.width_ceilings)
+                for axis in self.axes
+            }
+        )
         self._decisions: list[WidthDecision] = []
         self._seen: set[frozendict[str, int]] = set()
         self._last_refused: dict[str, int] = {}

@@ -398,7 +398,10 @@ _CASES = {
 }
 
 
-@pytest.mark.parametrize(("model", "reason"), list(_CASES.values()), ids=list(_CASES))
+@pytest.mark.parametrize(
+    ("model", "reason"),
+    [pytest.param(*case, id=label) for label, case in _CASES.items()],
+)
 def test_a_projection_is_aligned_exactly_when_it_lands_on_the_grid(
     *, model: Callable[[], Model], reason: str | None
 ) -> None:

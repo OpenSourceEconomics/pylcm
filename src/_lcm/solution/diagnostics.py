@@ -102,7 +102,7 @@ def emit_component_feasibility_warnings(
             diagnostic_rows=[
                 dataclasses.replace(row, feasibility_counts=value)
                 for row, value in sorted(
-                    counts.items(),
+                    counts.items(),  # noqa: MOR002 - one diagnostic per regime and period
                     key=lambda item: (-item[0].period, item[0].regime_name),
                 )
             ],

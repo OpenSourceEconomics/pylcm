@@ -151,7 +151,7 @@ def test_failure_reports_the_smallest_total_not_the_smallest_raw_peak() -> None:
             resident_bytes=10,
             resident_bytes_for=lambda item: item.resident,
         )
-    assert compiler.calls == list(candidates.values())
+    assert compiler.calls == [candidates[width] for width in (8, 4, 2, 1)]
     assert "130" in str(error.value)
     assert "100" in str(error.value)
 

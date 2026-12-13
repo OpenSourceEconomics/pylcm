@@ -150,6 +150,7 @@ def test_public_replay_accepts_a_completed_unchecked_capture(
         target=target,
     )
     record = load_period_capture(directory=directory)
+    assert isinstance(record.metadata["call_policy"], frozendict)
     assert record.completed
     assert record.reference is not None
     if target == ("done", 1):

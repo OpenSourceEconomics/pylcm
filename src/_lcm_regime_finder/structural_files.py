@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 
-class FilePayloads(MutableMapping):
+class FilePayloads(MutableMapping[str, bytes]):
     def __init__(self, directory, keys=(), *, writable=False, reads=None):
         self.directory = Path(directory).resolve()
         self.keys_set = set(keys)

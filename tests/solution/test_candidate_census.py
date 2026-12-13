@@ -44,7 +44,7 @@ def census_as_json(*, census: Census) -> str:
                     "candidates": [
                         [
                             list(triple),
-                            [[name, width] for name, width in widths.items()],
+                            [[name, width] for name, width in sorted(widths.items())],
                         ]
                         for triple, widths in call.candidates
                     ],
@@ -54,7 +54,9 @@ def census_as_json(*, census: Census) -> str:
             "rows": [
                 {
                     "triple": list(row.triple),
-                    "widths": [[name, width] for name, width in row.widths.items()],
+                    "widths": [
+                        [name, width] for name, width in sorted(row.widths.items())
+                    ],
                     "role": row.role,
                     "reservation": row.reservation,
                     "residency": row.residency,

@@ -92,7 +92,7 @@ from _lcm.typing import (
     StateName,
     StatesPerRegime,
 )
-from _lcm.utils.containers import invert_regime_ids, values_in_order
+from _lcm.utils.containers import by_position, invert_regime_ids, values_in_order
 from _lcm.utils.dispatchers import map_over_leading_axis
 from _lcm.utils.error_messages import format_messages
 from _lcm.utils.functools import get_union_of_args
@@ -515,7 +515,9 @@ def _read_initial_cohorts(
         )
     ):
         raise _SerialValidationRequired
-    names = tuple(sorted(regimes, key=lambda name: regimes[name].regime_id))
+    names = tuple(
+        by_position(items=regimes, position=lambda name: regimes[name].regime_id)
+    )
     specs = tuple(
         spec
         for spec in _discrete_initial_specs(regimes=regimes, names=names)
@@ -1315,7 +1317,9 @@ def _initial_own_member(
     """
     regime_ids = initial_conditions["regime_id"]
     role_ids = (
-        min(regimes.values(), key=lambda regime: regime.regime_id).member_names_to_ids
+        by_position(items=regimes.values(), position=lambda regime: regime.regime_id)[
+            0
+        ].member_names_to_ids
         if regimes
         else frozendict()
     )
@@ -1331,7 +1335,9 @@ def _initial_own_member(
     member_codes = {
         name: codes for name, codes in all_member_codes.items() if NO_ROLE not in codes
     }
-    collective_names = sorted(member_codes, key=lambda name: regimes[name].regime_id)
+    collective_names = by_position(
+        items=member_codes, position=lambda name: regimes[name].regime_id
+    )
     role_routing = frozenset(
         {
             name
@@ -1349,9 +1355,9 @@ def _initial_own_member(
             )
         }
     )
-    reachability = min(
-        regimes.values(), key=lambda item: item.regime_id
-    ).simulation.reachability
+    reachability = by_position(
+        items=regimes.values(), position=lambda item: item.regime_id
+    )[0].simulation.reachability
     starts_needing_a_role = {
         name: sorted(
             _regimes_reachable_from(start=name, reachability=reachability)
@@ -1873,7 +1879,7 @@ def _batched_feasibility_check(
     results: list[BoolND] = []
     for start in range(0, n_agents, batch_size):
         end = min(start + batch_size, n_agents)
-        batch = {k: v[start:end] for k, v in agent_states.items()}
+        batch = frozendict({k: v[start:end] for k, v in agent_states.items()})
         results.append(vmapped_check(batch))
     return jnp.concatenate(results)
 
@@ -1907,7 +1913,7 @@ def _regime_feasibility_function(
     if memory is None:
         return _get_feasibility(**inputs)
     return memory.producers.built(
-        builder=_get_feasibility, **cast("frozendict[str, _BuilderInput]", inputs)
+        builder=_get_feasibility, **cast("dict[str, _BuilderInput]", inputs)
     )
 
 

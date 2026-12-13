@@ -1,7 +1,6 @@
 """A Sequence wrapper that is a JAX pytree but not itself a Sequence."""
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
 
 import jax
 
@@ -23,13 +22,15 @@ class UserSequenceLeaf:
 
     """
 
-    __slots__ = ("data",)
+    __slots__ = ("_data",)
 
-    if TYPE_CHECKING:
-        data: tuple[LeafEntry, ...]
+    @property
+    def data(self) -> tuple[LeafEntry, ...]:
+        """The immutable sequence captured at construction."""
+        return self._data
 
     def __init__(self, data: Sequence[LeafEntry]) -> None:
-        self.data = tuple(_make_immutable(v) for v in data)
+        self._data = tuple(_make_immutable(v) for v in data)
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({list(self.data)!r})"

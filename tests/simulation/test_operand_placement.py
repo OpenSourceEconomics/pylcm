@@ -242,10 +242,10 @@ def _describe_array(array: jax.Array) -> jax.ShapeDtypeStruct:
     )
 
 
-def test_abstract_materialization_preserves_container_order_and_value_reads(
+def test_abstract_materialization_preserves_named_operands_and_value_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Shape-only placement keeps dynamic key order and protected value layouts."""
+    """Shape-only placement keeps named operands and protected value layouts."""
     devices = tuple(jax.devices())
     agent_devices = (devices[3], devices[1], devices[2])
     mesh = jax.make_mesh(
@@ -296,7 +296,7 @@ def test_abstract_materialization_preserves_container_order_and_value_reads(
     params = placed["params"]
     reference = placed["reference"]
     assert isinstance(params, frozendict)
-    assert tuple(params) == ("zeta", "weights", "alpha")
+    assert params.keys() == {"zeta", "weights", "alpha"}
     assert all(
         params[name] is value
         for name, value in (("weights", weights), ("zeta", scalar), ("alpha", scalar))

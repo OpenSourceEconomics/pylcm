@@ -2,6 +2,7 @@ from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
+import pytest
 
 from _lcm.solution.nbegm import _ProbeMappingLeaf
 from _lcm.utils.containers import (
@@ -186,3 +187,25 @@ def test_as_leaf_tuple() -> None:
     assert isinstance(result, UserSequenceLeaf)
     assert not isinstance(result, SequenceLeaf)
     assert result.data == (1, 2)
+
+
+@pytest.mark.parametrize(
+    "leaf",
+    [
+        UserMappingLeaf({"x": 1}),
+        MappingLeaf({"x": 1}),
+        UserSequenceLeaf([1]),
+        SequenceLeaf([1]),
+        _ProbeMappingLeaf(jnp.asarray(1.0)),
+    ],
+)
+def test_leaf_payload_cannot_be_replaced_or_deleted(
+    *, leaf: UserMappingLeaf | UserSequenceLeaf
+) -> None:
+    """Freezing the nested containers must also protect their binding."""
+    attr = "data"
+    for candidate in (leaf, jax.tree.map(lambda x: x, leaf)):
+        with pytest.raises(AttributeError):
+            setattr(candidate, attr, candidate.data)
+        with pytest.raises(AttributeError):
+            delattr(candidate, attr)

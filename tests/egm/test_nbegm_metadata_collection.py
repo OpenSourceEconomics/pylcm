@@ -68,3 +68,34 @@ def test_collect_rejects_a_schedule_without_breakpoints() -> None:
     """An empty schedule still routes the regime through the breakpoint kernels."""
     with pytest.raises(NBEGMCaseError, match=r"'rebate' declares no breakpoint"):
         collect_nbegm_metadata(functions=frozendict({"rebate": rebate}))
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_referenced_boundary_requires_one_name(*, reverse: bool) -> None:
+    """Two names for one predicate would select a cutoff namespace by chance."""
+    boundary = lcm.case_boundary(
+        condition=lcm.ref("income") < lcm.ref("cutoff"), kind="jump"
+    )
+
+    @lcm.piece(output="benefit", when=boundary)
+    def benefit_when(income: FloatND) -> FloatND:
+        return income
+
+    @lcm.piece(output="benefit", otherwise=boundary)
+    def benefit_otherwise(income: FloatND) -> FloatND:
+        return income * 0
+
+    names = ("a", "z") if reverse else ("z", "a")
+    aliases = dict.fromkeys(names, boundary)
+    pieces = {"benefit_when": benefit_when, "benefit_otherwise": benefit_otherwise}
+    regime = lcm.Regime(functions={**aliases, **pieces})
+    with pytest.raises(NBEGMCaseError, match=r"case boundary.*multiple.*names"):
+        collect_nbegm_metadata(functions=frozendict(regime.decomposed_functions))
+
+    # An unreferenced alias and two distinct predicates remain unambiguous.
+    assert not collect_nbegm_metadata(functions=frozendict(aliases)).piece_sets
+    aliases["a"] = lcm.case_boundary(
+        condition=lcm.ref("income") < lcm.ref("cutoff"), kind="jump"
+    )
+    registry = collect_nbegm_metadata(functions=frozendict({**aliases, **pieces}))
+    assert registry.piece_sets[0].predicate_name == "z"

@@ -35,6 +35,7 @@ import json
 import re
 import sys
 import tokenize
+import types
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
@@ -121,6 +122,7 @@ _GENERICS = frozenset(
         "Iterator",
         "KeysView",
         "Mapping",
+        *(name for name, cls in vars(types).items() if cls is type(vars(type))),
         "frozendict",
         "MutableMapping",
         "MutableSequence",
@@ -463,6 +465,8 @@ class _AnnotationVisitor(ast.NodeVisitor):
         self._check_alias_value(node=node.value)
 
     def visit_Assign(self, node: ast.Assign) -> None:
+        for annotation in _generated_annotations(node):
+            self._check_type(node=annotation, construct="generated")
         target = node.targets[0] if len(node.targets) == 1 else None
         if (
             not self._scopes
@@ -478,6 +482,9 @@ class _AnnotationVisitor(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         callee = _head_name(node=node.func, names=self._names)
         keywords = node.keywords
+        for keyword in keywords:
+            if keyword.arg in {"annotation", "return_annotation"}:
+                self._check_type(node=keyword.value, construct="generated")
         if callee == "cast" and (target := _cast_target(node)) is not None:
             self._check_type(node=target, construct="cast")
             arguments = node.args[1:]
@@ -496,14 +503,7 @@ class _AnnotationVisitor(ast.NodeVisitor):
             self._check_type(node=node.args[1], construct="type-alias")
             arguments = node.args[2:]
         elif callee == "TypeVar":
-            for expression in (
-                *node.args[1:],
-                *(
-                    keyword.value
-                    for keyword in node.keywords
-                    if keyword.arg in {"bound", "default"}
-                ),
-            ):
+            for expression in _type_var_operands(node):
                 self._check_type(node=expression, construct="type-param")
             return
         else:
@@ -782,6 +782,29 @@ def _head_name(*, node: ast.expr, names: _Names) -> str | None:
     if isinstance(node, ast.Attribute):
         return node.attr
     return None
+
+
+def _generated_annotations(node: ast.Assign) -> Iterator[ast.expr]:
+    """Only values of generated signature dictionaries describe types."""
+    for target in node.targets:
+        if _target_name(target) == "__annotations__" and isinstance(
+            node.value, ast.Dict
+        ):
+            yield from node.value.values
+            return
+        if (
+            isinstance(target, ast.Subscript)
+            and _target_name(target.value) == "__annotations__"
+        ):
+            yield node.value
+            return
+
+
+def _type_var_operands(node: ast.Call) -> Iterator[ast.expr]:
+    yield from node.args[1:]
+    for keyword in node.keywords:
+        if keyword.arg in {"bound", "default"}:
+            yield keyword.value
 
 
 def _cast_target(node: ast.Call) -> ast.expr | None:

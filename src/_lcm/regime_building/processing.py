@@ -305,6 +305,7 @@ from _lcm.typing import (
     VmappedRegimeTransitionFunction,
 )
 from _lcm.utils.containers import (
+    by_position,
     ensure_containers_are_immutable,
     unique_in_order,
     values_in_order,
@@ -922,7 +923,10 @@ def prepare_regime_builder(
     variable_owners = create_variable_owners(
         user_regimes=representative_user_regimes,
         regime_names=tuple(
-            sorted(representative_user_regimes, key=regime_names_to_ids.__getitem__)
+            by_position(
+                items=representative_user_regimes,
+                position=regime_names_to_ids.__getitem__,
+            )
         ),
     )
     regime_to_params_template = frozendict(
@@ -2809,15 +2813,18 @@ def _attach_gated_edge_folds(
     """
     regimes = dict(canonical_regimes)
     regime_order = tuple(
-        sorted(canonical_regimes, key=lambda name: canonical_regimes[name].regime_id)
+        by_position(
+            items=canonical_regimes,
+            position=lambda name: canonical_regimes[name].regime_id,
+        )
     )
     for source_name in regime_order:
         gated_edges = laws[source_name].gated_edges
         if not gated_edges:
             continue
         resolved: dict[RegimeName, ResolvedGatedEdge] = {}
-        for target_name in sorted(
-            gated_edges, key=lambda name: canonical_regimes[name].regime_id
+        for target_name in by_position(
+            items=gated_edges, position=lambda name: canonical_regimes[name].regime_id
         ):
             edge = gated_edges[target_name]
             resolved_edge = _resolve_gated_edge(
@@ -2977,9 +2984,7 @@ def _v_interpolation_info_at_period(
     """
     if period_to_regime_v_interp is None:
         return regime_to_v_interpolation_info
-    per_period = period_to_regime_v_interp.get(
-        period, cast("frozendict[RegimeName, VInterpolationInfo]", {})
-    )
+    per_period = period_to_regime_v_interp.get(period, frozendict())
     return frozendict(
         {
             regime_name: per_period.get(regime_name, info)
@@ -3740,7 +3745,7 @@ def _build_period_v_interpolation_info(
         result[period] = frozendict(
             {
                 regime_name: create_v_interpolation_info(
-                    user_regime=representative_user_regimes[regime_name].replace(
+                    user_regime=representative_user_regimes[regime_name].rebuild(
                         states={
                             **representative_user_regimes[regime_name].states,
                             **{
@@ -4908,7 +4913,9 @@ def _prepare_numerical_solution_phase(
     # max-Q-over-a grid search; `DCEGM` wraps the EGM step.
     context = SolverBuildContext(
         regime_names_by_id=tuple(
-            sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__)
+            by_position(
+                items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
+            )
         ),
         current_iid_plans=frozendict(
             {
@@ -6751,8 +6758,8 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         edge_reference_regimes_by_period=frozendict(
             {
                 step: tuple(
-                    sorted(
-                        _edge_reference_regimes(
+                    by_position(
+                        items=_edge_reference_regimes(
                             law=law,
                             targets=tuple(
                                 target
@@ -6761,7 +6768,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
                                 and step + 1 in gated_continuations[target].by_period
                             ),
                         ),
-                        key=regime_names_to_ids.__getitem__,
+                        position=regime_names_to_ids.__getitem__,
                     )
                 )
                 for step, func in per_agent_decisions.items()
@@ -8114,7 +8121,7 @@ def _lottery_order(
             "into one kernel."
         )
         raise ModelInitializationError(msg)
-    joint = tuple(sorted(joint_kernels, key=positions.__getitem__))
+    joint = tuple(by_position(items=joint_kernels, position=positions.__getitem__))
     local = tuple(
         f"next_{state}"
         for state in source_order
@@ -9338,13 +9345,18 @@ def compute_merged_discrete_categories(
         first_grid = entries[0][1]
         ordered_flags[var_name] = first_grid.ordered
 
-        if len(entries) == 1 or not first_grid.ordered:
-            categories[var_name] = first_grid.categories
-            continue
-
         all_cats = [grid.categories for _, grid in entries]
         if len(set(all_cats)) <= 1:
             categories[var_name] = first_grid.categories
+            continue
+
+        if not first_grid.ordered:
+            # This is the output-label vocabulary, not a local code layout.
+            # Every regime keeps its own code-to-label decoder; publish the
+            # union so pandas does not turn another regime's labels into NA.
+            categories[var_name] = tuple(
+                sorted({category for cats in all_cats for category in cats})
+            )
             continue
 
         merged = _merge_ordered_categories(
@@ -9646,7 +9658,9 @@ def _route_target_regime_names(
     """
     return tuple(
         name
-        for name in sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__)
+        for name in by_position(
+            items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
+        )
         if next_regime_cells is None or name in next_regime_cells
     )
 
@@ -9759,13 +9773,9 @@ def _wrap_regime_transition_probs(
         names to probability scalars.
 
     """
-    # Get regime names in index order from regime_names_to_ids. Coerce
-    # `ScalarInt` ids to Python `int` so `sorted` has a comparable key.
-    regime_names_by_id: list[tuple[int, str]] = sorted(
-        [(int(idx), name) for name, idx in regime_names_to_ids.items()],
-        key=lambda x: x[0],
+    regime_names = by_position(
+        items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
     )
-    regime_names = [name for _, name in regime_names_by_id]
 
     # The return annotation describes the regime-name → probability mapping;
     # `func`'s own return annotation (a bare probability array) does not

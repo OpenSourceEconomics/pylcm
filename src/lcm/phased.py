@@ -61,7 +61,7 @@ class Phased[S, T]:
 
     """
 
-    __slots__ = ("simulate", "solve")
+    __slots__ = ("_simulate", "_solve")
 
     def __init__(self, *, solve: S, simulate: T) -> None:
         if isinstance(solve, Phased) or isinstance(simulate, Phased):
@@ -72,8 +72,18 @@ class Phased[S, T]:
             raise RegimeInitializationError(msg)
         # `Final` keeps both variants read-only, which makes `Phased` covariant:
         # a `Phased` of narrower values is a `Phased` of wider ones.
-        self.solve: Final[S] = solve
-        self.simulate: Final[T] = simulate
+        self._solve: Final[S] = solve
+        self._simulate: Final[T] = simulate
+
+    @property
+    def solve(self) -> S:
+        """The perceived variant."""
+        return self._solve
+
+    @property
+    def simulate(self) -> T:
+        """The realized variant."""
+        return self._simulate
 
     def __repr__(self) -> str:
         return f"Phased(solve={self.solve!r}, simulate={self.simulate!r})"

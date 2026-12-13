@@ -21,7 +21,7 @@ import logging
 import math
 import textwrap
 import warnings
-from collections.abc import Callable, Hashable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterator
 from dataclasses import dataclass, field, fields, replace
 from typing import (
     TYPE_CHECKING,
@@ -150,7 +150,7 @@ from _lcm.grids import ContinuousGrid
 from _lcm.grids.base import Grid
 from _lcm.materialization import DatedGenerationMaterializer
 from _lcm.params.edges import EDGES, flat_namespaces, regime_kernel_params
-from _lcm.params.mapping_leaf import MappingLeaf, UserMappingLeaf
+from _lcm.params.mapping_leaf import MappingLeaf, UserMappingLeaf, _ConstantKeyMapping
 from _lcm.post_decision_bound import PostDecisionBoundSpec, grid_origin_bound_spec
 from _lcm.solution.action_reduction import HARD_MAX_REDUCTION
 from _lcm.solution.continuation_arguments import (
@@ -4084,28 +4084,6 @@ def _fail_if_flow_not_single_power(
         raise RegimeInitializationError(msg)
 
 
-class _ConstantKeyMapping(Mapping[str, FloatND]):
-    """Mapping answering every key with the same value.
-
-    Which keys a grouped param carries is a property of the params, which arrive
-    long after the kernels are built, so the probe cannot enumerate them and
-    answers whatever the model's own code asks for. It reports itself as empty,
-    since there is no key set to iterate.
-    """
-
-    def __init__(self, value: FloatND) -> None:
-        self._value = value
-
-    def __getitem__(self, key: str) -> FloatND:
-        return self._value
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(())
-
-    def __len__(self) -> int:
-        return 0
-
-
 class _ProbeMappingLeaf(MappingLeaf):
     """A `MappingLeaf` whose every entry is the same probe fill.
 
@@ -4122,7 +4100,7 @@ class _ProbeMappingLeaf(MappingLeaf):
 
     def __init__(self, value: FloatND) -> None:
         self.value = value
-        self.data = _ConstantKeyMapping(value)
+        self._data = _ConstantKeyMapping(value)
 
 
 # Registered in its own right: JAX matches a pytree node by exact type, so

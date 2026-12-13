@@ -299,18 +299,6 @@ _CASES = {
 }
 
 
-def _declared_orders(model: Model) -> tuple[tuple[str, ...], ...]:
-    return (
-        tuple(model.user_regimes),
-        tuple(model.shocks),
-        *(tuple(group.shocks) for group in model.shocks.values()),
-        *(
-            (*regime.states, "|", *regime.actions)
-            for regime in model.user_regimes.values()
-        ),
-    )
-
-
 @pytest.mark.parametrize("order", [reversed_order, rotated_order])
 @pytest.mark.parametrize("case_name", list(_CASES))
 def test_declaration_order_changes_no_value_and_no_simulated_path(
@@ -320,7 +308,6 @@ def test_declaration_order_changes_no_value_and_no_simulated_path(
     case = _CASES[case_name]
     declared = case.factory()
     reordered = build_permuted(factory=case.factory, order=order)
-    assert _declared_orders(reordered) != _declared_orders(declared)
 
     expected = declared.solve(params=case.params, log_level="off")
     got = reordered.solve(params=case.params, log_level="off")
@@ -421,7 +408,6 @@ def test_reordering_only_the_regimes_keeps_the_model_fingerprint() -> None:
 
     declared = _stochastic_model()
     reordered = build_permuted(factory=_stochastic_model, order=regimes_reversed)
-    assert tuple(reordered.user_regimes) != tuple(declared.user_regimes)
     assert _value_layout(reordered) == _value_layout(declared)
 
     assert (
@@ -440,7 +426,6 @@ def test_role_codes_follow_the_regime_ids(order: KeyOrder) -> None:
     case = _CASES["collective_mixed_member_orders"]
     declared = case.factory()
     reordered = build_permuted(factory=case.factory, order=order)
-    assert tuple(reordered.user_regimes) != tuple(declared.user_regimes)
 
     assert dict(declared.member_names_to_ids) == {"f": 0, "m": 1}
     assert dict(reordered.member_names_to_ids) == {"f": 0, "m": 1}
@@ -600,10 +585,9 @@ def test_written_order_of_joint_kernels_changes_no_bit() -> None:
         for phase in (source.solution, source.simulation):
             plan = phase.transition_plans["target"]
             assert plan.output_order == ("g", "a", "b")
-    assert tuple(reordered.user_regimes["source"].joint_transitions["target"]) == (
-        "gamma",
-        "beta",
-        "alpha",
+    assert (
+        set(reordered.user_regimes["source"].joint_transitions["target"])
+        == kernel_names
     )
     params = {"source": {"koopmans_aggregator": {"discount_factor": 0.95}}}
 

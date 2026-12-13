@@ -170,7 +170,11 @@ def test_get_grids_reorder(binary_category_class: type[DataclassInstance]) -> No
     got = get_grids(user_regime=mock_regime, sharded_state_names=frozenset({"c"}))
     # Sharded first, then discrete before continuous states, each group in
     # declaration order; actions last.
-    assert list(got.keys()) == ["c", "b", "f", "e", "d", "a"]
+    variables = from_regime(
+        user_regime=mock_regime, sharded_state_names=frozenset({"c"})
+    )
+    assert variables.order == ("c", "b", "f", "e", "d", "a")
+    assert set(got) == set(variables.order)
 
 
 def test_schedule_support_uses_ids_even_when_probability_cells_are_reversed() -> None:

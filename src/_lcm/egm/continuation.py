@@ -847,6 +847,7 @@ def stochastic_node_axes(
     cannot be two lengths on it.
     """
     counts: dict[StateName, int] = {}
+    axes: list[tuple[StateName, int]] = []
     for target in plan.stateful_targets:
         read = plan.child_reads[target]
         local_counts = tuple(
@@ -859,14 +860,17 @@ def stochastic_node_axes(
             )
         )
         for name, count in (*carry_counts, *local_counts):
-            if counts.setdefault(name, count) != count:
+            if name not in counts:
+                counts[name] = count
+                axes.append((name, count))
+            elif counts[name] != count:
                 msg = (
                     f"Child stochastic state {name!r} carries {counts[name]} nodes "
                     f"under one target and {count} under {target!r}; the streamed "
                     "stochastic-node axis admits one node count per state."
                 )
                 raise ExecutionPlanningError(msg)
-    return tuple(counts.items())  # noqa: MOR002 - pairs keep their names; first-seen order across targets enumerates the node mesh
+    return tuple(axes)
 
 
 def _with_co_map_states(

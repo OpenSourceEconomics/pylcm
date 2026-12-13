@@ -30,6 +30,7 @@ from _lcm.solution.period_capture import (
 )
 from _lcm.time import age_at
 from _lcm.typing import DataclassInstance, JSONValue, RegimeName, ValueTemplate
+from _lcm.utils.containers import freeze_json
 from _lcm.utils.logging import get_run_policy
 from lcm.period_capture import PeriodCapture, PeriodCaptureRecord
 
@@ -318,7 +319,7 @@ def load_period_capture(*, directory: Path) -> PeriodCaptureRecord:
             raise ValueError("Invalid completed reference timing.")
         reference.flags.writeable = False
     return PeriodCaptureRecord(
-        metadata=frozendict(metadata),
+        metadata=freeze_json(metadata),
         reference=reference,
         in_context_seconds=seconds,
     )

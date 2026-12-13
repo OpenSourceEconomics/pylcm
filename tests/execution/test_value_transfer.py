@@ -446,10 +446,13 @@ def test_plan_rebuilds_nested_mappings_and_tuples_without_mutation() -> None:
     result = apply_value_transfer_plan(arguments=arguments, plan=(transfer,))
 
     assert isinstance(result, frozendict)
-    assert tuple(result) == tuple(arguments)
+    assert result.keys() == arguments.keys()
+    assert result["before"] is arguments["before"]
+    assert result["after"] == arguments["after"]
     rebuilt_inner = result[ValueInputChannel.NEXT_REGIME_VALUE.value]
     assert isinstance(rebuilt_inner, frozendict)
-    assert tuple(rebuilt_inner) == tuple(inner)
+    assert rebuilt_inner.keys() == inner.keys()
+    assert rebuilt_inner["unused"] is inner["unused"]
     assert rebuilt_inner is not inner
     rebuilt_working = rebuilt_inner["working"]
     assert isinstance(rebuilt_working, tuple)

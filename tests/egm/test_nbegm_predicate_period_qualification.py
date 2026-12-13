@@ -252,7 +252,7 @@ def _assert_ordinary_control(*, pools: list[dict[int, EconFunctionsMapping]]) ->
 def _assert_period_pools(
     *, pools: dict[int, EconFunctionsMapping], expected_kinds: tuple[str, str]
 ) -> None:
-    assert tuple(pools) == (0, 1)
+    assert pools.keys() == {0, 1}
     for period, expected_kind in enumerate(expected_kinds):
         registry = collect_nbegm_metadata(functions=pools[period])
         assert registry.piece_sets == ()

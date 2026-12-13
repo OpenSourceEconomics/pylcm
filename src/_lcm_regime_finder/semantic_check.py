@@ -801,7 +801,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
     bindings = meta.get('bindings', {})
     if not isinstance(bindings, Mapping):
         return unknown('role conversion bindings are unavailable')
-    table = binding(bindings.get('_ADAPTERS'), {'builtins.dict'})
+    table = binding(bindings.get('_ADAPTERS'), {'builtins.frozendict'})
     entries = table.get('items') if isinstance(table, Mapping) else None
     if not isinstance(table, Mapping) or table.get('kind') != 'mapping' or not isinstance(entries, list):
         return unknown('role conversion table is not a complete captured mapping')

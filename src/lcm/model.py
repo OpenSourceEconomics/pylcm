@@ -108,6 +108,7 @@ from _lcm.regime_building.action_partitioning import (
     fail_if_action_partition_route_is_unsupported,
 )
 from _lcm.regime_building.broadcast import (
+    ModelSlotOrder,
     ModelSlots,
     merge_model_slots,
     prune_broadcast_variables,
@@ -339,6 +340,7 @@ from _lcm.user_regime_validation import (
     validate_regimes,
 )
 from _lcm.utils.containers import (
+    by_position,
     ensure_containers_are_immutable,
     key_by_names,
     unique_in_order,
@@ -756,7 +758,9 @@ def _constructor_container_children(value: object) -> tuple[object, ...]:  # noq
         # Compare bindings by key identity while retaining both original objects.
         return tuple(
             item
-            for pair in sorted(value.items(), key=lambda pair: id(pair[0]))
+            for pair in by_position(
+                items=value.items(), position=lambda pair: id(pair[0])
+            )
             for item in pair
         )
     if isinstance(value, set | frozenset):
@@ -854,6 +858,7 @@ class _ModelConstructorInputs:
     edges: DeclaredModelEdges
     composite_states: Mapping[StateName, CompositeState] = frozendict({})
 
+    _slot_order: ModelSlotOrder = dataclasses.field(init=False)
     _container_bindings: tuple[
         _ConstructorContainerBinding
         | _ConstructorNumericBinding
@@ -866,6 +871,15 @@ class _ModelConstructorInputs:
 
     def __post_init__(self) -> None:
         """Retain and seal declaration bindings without copying numerical operands."""
+        object.__setattr__(
+            self,
+            "_slot_order",
+            ModelSlotOrder(
+                states=tuple(self.states),  # noqa: MOR002 - public declaration boundary
+                actions=tuple(self.actions),  # noqa: MOR002 - public declaration boundary
+                constraints=tuple(self.constraints),  # noqa: MOR002 - public declaration boundary
+            ),
+        )
         for name in (
             "regimes",
             "shocks",
@@ -883,7 +897,9 @@ class _ModelConstructorInputs:
             )
         object.__setattr__(self, "edges", snapshot_transition_containers(self.edges))
         inputs = tuple(
-            getattr(self, item.name) for item in dataclasses.fields(self) if item.init
+            getattr(self, item.name)
+            for item in dataclasses.fields(self)
+            if item.init or item.name == "_slot_order"
         )
         object.__setattr__(self, "_input_bindings", inputs)
         object.__setattr__(
@@ -893,7 +909,9 @@ class _ModelConstructorInputs:
     def check_retained(self) -> None:
         """Check raw retained bindings and contents before any declaration effects."""
         current_inputs = tuple(
-            getattr(self, item.name) for item in dataclasses.fields(self) if item.init
+            getattr(self, item.name)
+            for item in dataclasses.fields(self)
+            if item.init or item.name == "_slot_order"
         )
         if any(
             left is not right
@@ -927,6 +945,7 @@ class _ModelConstructorInputs:
         """Check retained inputs before the common declaration factory reads them."""
         self.check_retained()
         return model._prepare_declarations(  # noqa: SLF001 - canonical generation owns this private lifecycle handoff
+            model_order=self._slot_order,
             description=self.description,
             ages=self.ages,
             n_periods=self.n_periods,
@@ -1373,6 +1392,7 @@ class Model:
     def _prepare_declarations(  # noqa: PLR0915
         self,
         *,
+        model_order: ModelSlotOrder,
         description: str = "",
         ages: AgeGrid | None = None,
         n_periods: int | None = None,
@@ -1420,11 +1440,13 @@ class Model:
                     fixed_params=fixed_params,
                     derived_categoricals=derived_categoricals,
                     functions=functions,
-                    constraints=constraints,
+                    constraints={
+                        name: constraints[name] for name in model_order.constraints
+                    },
                     output_only_functions=output_only_functions,
-                    states=states,
+                    states={name: states[name] for name in model_order.states},
                     state_transitions=state_transitions,
-                    actions=actions,
+                    actions={name: actions[name] for name in model_order.actions},
                     koopmans_aggregator=koopmans_aggregator,
                     certainty_equivalent=certainty_equivalent,
                     execution_config=execution_config,
@@ -1472,6 +1494,7 @@ class Model:
             factored_functions,
             self._fixed_component_splits,
         ) = factor_fixed_components(
+            model_order=model_order,
             regimes=regimes,
             laws=laws,
             fixed_params={
@@ -1549,6 +1572,30 @@ class Model:
                 for name, code in get_category_codes(regime_id_class).items()
             }
         )
+        if splits := self._fixed_component_splits:
+            # The residual stays in place. Fixed components become broadcast
+            # states in first declaration order across the regime ID axis.
+            fixed_names = unique_in_order(
+                name
+                for regime_name in by_position(
+                    items=regimes, position=regime_names_to_ids.__getitem__
+                )
+                for name in (
+                    *model_order.states,
+                    *declared_shock_regimes[regime_name].state_order,
+                )
+                if name in splits
+            )
+            model_order = dataclasses.replace(
+                model_order,
+                states=(
+                    *(
+                        f"{name}_rest" if name in splits else name
+                        for name in model_order.states
+                    ),
+                    *(f"{name}_fixed" for name in fixed_names),
+                ),
+            )
         model_slots: ModelSlots = {
             "functions": frozendict(factored_functions),
             "constraints": frozendict(constraints),
@@ -1558,6 +1605,7 @@ class Model:
         }
         validate_model_slots(model_slots=model_slots)
         merged_regimes, broadcast_variables = merge_model_slots(
+            model_order=model_order,
             user_regimes=regimes,
             laws=laws,
             model_slots=model_slots,
@@ -1618,7 +1666,9 @@ class Model:
                 }
             ),
             regime_order=tuple(
-                sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__)
+                by_position(
+                    items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
+                )
             ),
         )
         merged_regimes, schedules = prepared_graph.regimes, prepared_graph.schedules
@@ -7043,16 +7093,15 @@ def _note_near_miss_params(
         if isinstance(node, dict):
             _note_near_miss_params(template=node, candidates=candidates)
             continue
-        closest = max(
-            candidates,
-            key=lambda name: SequenceMatcher(None, arg_name, name).ratio(),
-            default=None,
+        # Break equal similarity scores by name in the displayed suggestion.
+        score, closest = max(
+            (
+                (SequenceMatcher(None, arg_name, name).ratio(), name)
+                for name in candidates
+            ),
+            default=(0.0, ""),
         )
-        if (
-            closest is not None
-            and SequenceMatcher(None, arg_name, closest).ratio()
-            >= _PARAM_NAME_SIMILARITY_THRESHOLD
-        ):
+        if score >= _PARAM_NAME_SIMILARITY_THRESHOLD:
             template[arg_name] = (
                 f"{node}  [close to {candidates[closest]} {closest!r}; typo?]"
             )

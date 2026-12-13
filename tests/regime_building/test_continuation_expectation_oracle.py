@@ -267,7 +267,7 @@ def _model(
         name: StochasticTransition(func=_PROBABILITY_LAWS[name])
         if name in drawn
         else _IDENTITY_LAWS[name]
-        for name in _N_NODES
+        for name in _AXES[1:]
     }
     if health_law is not None:
         laws["health"] = health_law
@@ -312,6 +312,7 @@ def _params(*, power_mean: bool = False) -> dict[str, UserParamsNode]:
 
 
 _AXES = ("wealth", "income", "bonus", "health", "pref")
+_NODE_COUNTS = tuple(_N_NODES[name] for name in _AXES[1:])
 
 
 def _interpolate_in_wealth(*, values: np.ndarray, wealth: np.ndarray) -> np.ndarray:
@@ -349,7 +350,7 @@ def _oracle(
     wealth = _along(axis=0, values=wealth_grid)
     income, bonus, health, pref = (
         _along(axis=axis, values=np.arange(n))
-        for axis, n in enumerate(_N_NODES.values(), start=1)
+        for axis, n in enumerate(_NODE_COUNTS, start=1)
     )
     consumption = _along(axis=5, values=consumption_grid)
     final_values = {
@@ -360,10 +361,10 @@ def _oracle(
             health=node[2],
             pref=node[3],
         )
-        for node in itertools.product(*(range(n) for n in _N_NODES.values()))
+        for node in itertools.product(*(range(n) for n in _NODE_COUNTS))
     }
 
-    expectation = np.zeros((_WEALTH[2], *_N_NODES.values(), _CONSUMPTION[2]))
+    expectation = np.zeros((_WEALTH[2], *_NODE_COUNTS, _CONSUMPTION[2]))
     for node, values in final_values.items():
         next_income, next_bonus, next_health, next_pref = node
         probability = (
@@ -407,7 +408,7 @@ def _policy_on_the_grid(
     """Return the consumption the decision program picks at every grid state."""
     grids = np.meshgrid(
         np.linspace(*_WEALTH),
-        *(np.arange(n) for n in _N_NODES.values()),
+        *(np.arange(n) for n in _NODE_COUNTS),
         indexing="ij",
     )
     states = {

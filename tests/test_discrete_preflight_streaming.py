@@ -73,7 +73,7 @@ def test_compact_witness_matches_literal_complete_ij_reference(
             law=law,
             feasibility=feasible,
             name="next_kind",
-            grid_names=tuple(grids),
+            grid_names=("x", "y", "z"),
             target_size=2,
             block_rows=width,
         )
@@ -90,7 +90,7 @@ def test_compact_witness_matches_literal_complete_ij_reference(
     assert bool(found) is (expected is not None)
     assert all(value.shape == () for value in point.values())
     if expected is not None:
-        assert tuple(int(point[name]) for name in grids) == expected
+        assert tuple(int(point[name]) for name in ("x", "y", "z")) == expected
     changed, _ = run(grids, {"age": jnp.int32(0), "period": jnp.int32(0)})
     assert not bool(changed)
 

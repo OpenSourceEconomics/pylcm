@@ -20,7 +20,7 @@ from jax.typing import ArrayLike
 
 from _lcm.grids.discrete import MISSING_CAT_CODE
 from _lcm.typing import DiscreteGridValue, RegimeName, RegimeNamesToIds
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import by_position, unique_in_order
 from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
 from lcm.regime import Regime as UserRegime
@@ -190,7 +190,7 @@ def encode_initial_values(
             )
             continue
         # A name declared with values carries the same grid in every regime.
-        owners = sorted(holders, key=regime_names_to_ids.__getitem__)
+        owners = by_position(items=holders, position=regime_names_to_ids.__getitem__)
         grid = holders[owners[0]]
         if regime_ids is None:
             encoded[name] = encode_grid_values(

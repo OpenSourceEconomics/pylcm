@@ -522,7 +522,7 @@ class _SolveOneCombo:
         utility_of_action = BoundUtilityOfAction(
             utility_func=pieces.utility_func,
             action_name=pieces.action_name,
-            bound=combo_pool,
+            bound=frozendict(combo_pool),
         )
         compute_node = _get_compute_node(
             pieces=pieces,
@@ -555,7 +555,7 @@ class _SolveOneCombo:
         own_resources_of_state = ResourcesOfState(
             resources_func=pieces.own_resources_func,
             euler_state_name=pieces.euler_state_name,
-            bound=combo_pool,
+            bound=frozendict(combo_pool),
         )
         publish_resources = jax.vmap(own_resources_of_state)(self.state_grid)
 
@@ -1065,7 +1065,7 @@ def _get_compute_node(
     inverse_marginal_utility: Callable[[ScalarFloat], ScalarFloat]
     if analytic_inverse is not None:
         inverse_marginal_utility = AnalyticInverseMarginalUtility(
-            analytic_inverse=analytic_inverse, bound=combo_pool
+            analytic_inverse=analytic_inverse, bound=frozendict(combo_pool)
         )
     else:
         # iEGM: no analytic inverse supplied, so invert `u'` numerically. The

@@ -97,7 +97,7 @@ from _lcm.typing import (
     QueryLandingCheck,
     ShapeDtypePytree,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap, vary_carry_like_body
 from lcm.exceptions import ExecutionPlanningError, UnsupportedOperationError
@@ -308,6 +308,8 @@ class QueryNode:
     """Position reserved by the graph builder before expanding dependencies."""
     inputs: frozendict[str, QueryKey] = frozendict({})
     """Predicate operand name to demanded producer key."""
+    input_order: tuple[str, ...] = ()
+    """Predicate operands in the order declared by members and candidate grids."""
     participation: Callable[..., BoolND] | None = None
     """Canonical kept-set extension; never replaces ordinary feasibility."""
     decision: Callable[..., PolicyAnswer] | None = None
@@ -635,7 +637,9 @@ def _definition_order(
     """Visit nodes by their reservation in the graph, including disconnected reads."""
     if len({node.ordinal for node in definitions.values()}) != len(definitions):
         raise ValueError("Query nodes must have distinct ordinals.")
-    return tuple(sorted(definitions, key=lambda key: definitions[key].ordinal))
+    return tuple(
+        by_position(items=definitions, position=lambda key: definitions[key].ordinal)
+    )
 
 
 def _graph_order(
@@ -649,9 +653,8 @@ def _graph_order(
         dependencies=frozendict(
             {
                 name: tuple(
-                    sorted(
-                        set(node.inputs.values()),
-                        key=positions.__getitem__,
+                    by_position(
+                        items=set(node.inputs.values()), position=positions.__getitem__
                     )
                 )
                 for name, node in definitions.items()

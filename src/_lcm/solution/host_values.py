@@ -12,10 +12,11 @@ from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Literal, cast
 
 import jax
 import numpy as np
+from beartype.vale import Is
 
 from _lcm.execution.footprint import per_device_footprint
 from _lcm.typing import ArtifactPayload, SimulationPolicy
@@ -24,6 +25,7 @@ from lcm._solver_api.identity import LoadState
 from lcm.exceptions import ExecutionPlanningError, ValueStorageError
 from lcm.typing import FloatND, RegimeName
 lazy from _lcm.typing import PeriodToRegimeToSimulationPolicy, PeriodToRegimeToVArr
+lazy from lcm._solver_api.stores import ValueStore
 
 # The memory kind a stored value lives in.
 HOST_MEMORY_KIND: Literal["pinned_host"] = "pinned_host"
@@ -41,10 +43,8 @@ type _OnDevice = jax.Array | SimulationPolicy
 type _StandIn = jax.ShapeDtypeStruct | SimulationPolicy
 
 
-# Annotations for any parameter that may receive a read-through view. A runtime
-# check samples one entry of a mapping, and sampling a view copies that value
-# onto the device, so at runtime they check nothing. Annotate such a parameter
-# with one of these, never with a precise mapping type.
+# Checking a view must not sample a value and copy it onto the device.
+# The shared runtime aliases check only the outer container or view class.
 if TYPE_CHECKING:
     type StoredValues = PeriodToRegimeToVArr
     """Stored values by period and regime, or a read-through view of them."""
@@ -58,11 +58,22 @@ if TYPE_CHECKING:
     type _ViewPeriod[V: _OnDevice] = _DeviceReadPeriod[V]
     """One period of a read-through view."""
 else:
-    # A runtime check would sample a view's entry, copying it onto the device.
-    type _ViewPeriod[V] = object
-    type StoredValues = object
-    type DeclaredValues = object
-    type StoredPolicies = object
+    # Resolve the classes at call time without sampling a lazy period or
+    # transferring its first value during annotation checks.
+    type _ViewPeriod[V] = Annotated[
+        object, Is[lambda view: isinstance(view, _DeviceReadPeriod)]
+    ]
+    type StoredValues = (
+        frozendict[int, object]
+        | Annotated[
+            object, Is[lambda view: isinstance(view, (_ViewPeriods, ValueStore))]
+        ]
+    )
+    type DeclaredValues = StoredValues
+    type StoredPolicies = (
+        frozendict[int, object]
+        | Annotated[object, Is[lambda view: isinstance(view, _ViewPeriods)]]
+    )
 
 
 # Where a host copy goes, as a failed copy names it.

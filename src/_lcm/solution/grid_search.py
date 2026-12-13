@@ -30,6 +30,7 @@ from beartype import beartype
 from dags import with_signature
 
 from _lcm.beartype_conf import REGIME_CONF
+from _lcm.utils.containers import by_position
 lazy from _lcm.current_iid import (
     CURRENT_IID_ARGUMENT,
     CURRENT_IID_NODES_ARGUMENT,
@@ -1053,7 +1054,7 @@ class _GridSearchPeriodKernel:
             )
             for name, program in self._core_programs.items()
         }
-        return tuple(sorted(starts, key=starts.__getitem__))
+        return tuple(by_position(items=starts, position=starts.__getitem__))
 
     def with_fixed_params(
         self, *, fixed_flat_params: FlatParams

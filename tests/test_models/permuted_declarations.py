@@ -38,6 +38,15 @@ def rotated_order(names: tuple[str, ...]) -> tuple[str, ...]:
 def build_permuted(*, factory: Callable[[], Model], order: KeyOrder) -> Model:
     """Build `factory()` with every declaration mapping's keys put in `order`."""
     original = Model.__init__
+    changed = False
+
+    def checked_order(names: tuple[str, ...]) -> tuple[str, ...]:
+        nonlocal changed
+        result = order(names)
+        assert set(result) == set(names)
+        assert len(result) == len(names)
+        changed |= result != names
+        return result
 
     def permuted_init(
         self: Model,
@@ -45,22 +54,24 @@ def build_permuted(*, factory: Callable[[], Model], order: KeyOrder) -> Model:
     ) -> None:
         for key in _MODEL_MAPPINGS:
             if key in kwargs:
-                kwargs[key] = _permuted(mapping=kwargs[key], order=order)
+                kwargs[key] = _permuted(mapping=kwargs[key], order=checked_order)
         if "shocks" in kwargs:
             kwargs["shocks"] = {
-                name: _permuted_group(group=group, order=order)
+                name: _permuted_group(group=group, order=checked_order)
                 for name, group in kwargs["shocks"].items()
             }
         if "regimes" in kwargs:
             kwargs["regimes"] = {
-                name: _permuted_regime(regime=regime, order=order)
+                name: _permuted_regime(regime=regime, order=checked_order)
                 for name, regime in kwargs["regimes"].items()
             }
         original(self, **kwargs)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Model, "__init__", permuted_init)
-        return factory()
+        model = factory()
+    assert changed, "The fixture must exercise a nontrivial permutation."
+    return model
 
 
 def _permuted_group(*, group: ShockGroup, order: KeyOrder) -> ShockGroup:

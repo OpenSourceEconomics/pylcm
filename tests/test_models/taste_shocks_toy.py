@@ -158,15 +158,16 @@ HOUSEHOLD_UTILITIES = {
 def get_household_model(*, weights: Mapping[str, float]) -> Model:
     """Return the toy as a household with the members and weights in `weights`.
 
-    The keys of `weights` are the members, in order, each `"x"` or `"y"`. With
+    Members follow the utility declaration, x then y. With
     `weights={"x": 1.0}` it is the single above written as a household of one.
     """
+    members = tuple(name for name in ("x", "y") if name in weights)
     alive_household = alive.replace(
         functions={
             "utility": CollectiveUtility(
                 utilities={name: HOUSEHOLD_UTILITIES[name][0] for name in weights},
                 objective=ParetoObjective(weights=weights),
-                tie_order=tuple(weights),
+                tie_order=members,
             )
         },
     )
@@ -174,7 +175,7 @@ def get_household_model(*, weights: Mapping[str, float]) -> Model:
         functions={
             "utility": CollectiveUtility(
                 utilities={name: HOUSEHOLD_UTILITIES[name][1] for name in weights},
-                tie_order=tuple(weights),
+                tie_order=members,
             )
         },
     )

@@ -7,7 +7,7 @@ from pathlib import Path
 import jax
 import numpy as np
 
-from _lcm.typing import JSONValue
+from _lcm.typing import FrozenJSONValue
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -63,7 +63,7 @@ class PeriodCapture:
 class PeriodCaptureRecord:
     """Inspect a checksum-verified entry and its optional completed reference."""
 
-    metadata: Mapping[str, JSONValue]
+    metadata: frozendict[str, FrozenJSONValue]
     """Identity, layout, widths, compiler admission and optimized HLO records."""
 
     reference: np.ndarray | None

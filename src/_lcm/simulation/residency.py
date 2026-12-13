@@ -46,7 +46,7 @@ class DeviceBufferFootprint:
         """Name resident devices by backend, process and device ID."""
         return tuple(
             sorted(
-                self.spans,
+                self.spans,  # noqa: MOR002 - the backend, process and device ID uniquely identify a device
                 key=lambda item: (item.platform, item.process_index, item.id),
             )
         )

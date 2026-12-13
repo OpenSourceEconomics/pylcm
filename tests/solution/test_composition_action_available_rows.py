@@ -486,7 +486,7 @@ def _rare_pair(
                 else utility
             },
             constraints={"never_feasible": _never_feasible} if infeasible else {},
-            shocks=tuple(shocks),
+            shocks=("pair", "other") if several else ("pair",),
             state_transitions={"wealth": _past_the_grid} if landing else {},
             composition_action=CompositionAction(
                 destinations=dict.fromkeys(

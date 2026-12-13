@@ -489,9 +489,7 @@ def test_independent_outer_cohorts_preserve_profiled_shapes_and_real_rows(
         right = results[1].to_dataframe(
             use_categorical_codes=True, additional_targets=targets
         )
-        eps = (
-            8 * np.finfo(np.asarray(next(iter(solution.values[0].values()))).dtype).eps
-        )
+        eps = 8 * np.finfo(np.asarray(solution.values[0]["working"]).dtype).eps
         pd.testing.assert_frame_equal(left, right, rtol=eps, atol=eps)
 
 

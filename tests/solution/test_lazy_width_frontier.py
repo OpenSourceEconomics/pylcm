@@ -53,7 +53,7 @@ class _SolveObservation:
     frontier_lengths: Mapping[tuple[str, int, str], int]
     resolutions: int
     argument_keys: int
-    selected_widths: dict[tuple[str, int], tuple[tuple[str, int], ...]]
+    selected_widths: dict[tuple[str, int], frozendict[str, int]]
     axes_by_triple: dict[
         tuple[str, int, str], tuple[ReducedAxis | TiledOutputAxis, ...]
     ]
@@ -169,7 +169,7 @@ def _observe_solve(
         resolutions=resolutions,
         argument_keys=argument_keys,
         selected_widths={
-            cell: tuple(cores["main"].tile_widths.items())
+            cell: cores["main"].tile_widths
             for cell, cores in programs.executables.items()
         },
         axes_by_triple={
@@ -226,7 +226,7 @@ def test_the_bound_candidate_count_is_the_selected_rank(
             axes=observed.axes_by_triple[triple],
             budget_bytes=_NARROWING_BUDGET,
         )
-        rank = [tuple(candidate.items()) for candidate in frontier].index(widths)
+        rank = frontier.index(widths)
         assert observed.bound_per_triple[triple] == rank + 1
 
 
@@ -292,6 +292,6 @@ def test_the_width_product_of_the_selection_is_unchanged(
     observed = _observe_solve(monkeypatch=monkeypatch, budget_bytes=_GENEROUS_BUDGET)
 
     assert (
-        math.prod(dict(observed.selected_widths[("acting", 2)]).values())
+        math.prod(observed.selected_widths[("acting", 2)].values())
         == _FULL_WIDTH_PRODUCT
     )

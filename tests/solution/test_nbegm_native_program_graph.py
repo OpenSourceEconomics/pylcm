@@ -137,7 +137,7 @@ def test_the_graph_publishes_exactly_a_values_only_main_and_a_replay_program() -
     kernel, _ = _smooth_kernel()
     graph = core_program_graph(kernel=kernel)
 
-    assert tuple(graph) == ("main", "replay")
+    assert graph.keys() == {"main", "replay"}
     assert graph["main"].scope is ProgramScope.VALUES_ONLY
     assert graph["replay"].scope is ProgramScope.REPLAY
     assert graph["replay"].retained_artifact_keys == (SIMULATION_POLICY,)

@@ -44,6 +44,9 @@ def test_capture_cuda_packages_hashes_an_unchanged_inventory_once(
     first = cuda_lowering_identity._capture_cuda_packages()
     second = cuda_lowering_identity._capture_cuda_packages()
     assert (len(hashed), first == second) == (2, True)
+    assert first is second
+    assert isinstance(first[0], frozendict)
+    assert isinstance(first[1], frozenset)
 
 
 def test_cuda_runtime_identity_rejects_a_present_but_unloaded_native_library(
@@ -52,7 +55,9 @@ def test_cuda_runtime_identity_rejects_a_present_but_unloaded_native_library(
     """File presence cannot substitute for the process's loaded native identity."""
     (tmp_path / "libcertified_affine_ffi_cuda.so").touch()
     monkeypatch.setattr(
-        cuda_lowering_identity, "_capture_cuda_packages", lambda: ({}, set())
+        cuda_lowering_identity,
+        "_capture_cuda_packages",
+        lambda: (frozendict(), frozenset()),
     )
     monkeypatch.setattr(cuda_lowering_identity, "_loaded_libraries", frozenset)
     with pytest.raises(

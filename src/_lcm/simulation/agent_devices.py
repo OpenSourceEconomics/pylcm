@@ -7,6 +7,7 @@ import jax
 from _lcm.engine import Regime, placed_devices_for_ids
 from _lcm.execution.execution_plan import ResolvedExecution
 from _lcm.typing import RegimeName
+from _lcm.utils.containers import by_position
 from lcm.exceptions import ExecutionPlanningError
 
 
@@ -41,7 +42,9 @@ def simulation_agent_devices(
     else:
         executors = tuple(
             regime.simulation.programs.executor
-            for regime in sorted(regimes.values(), key=lambda item: item.regime_id)
+            for regime in by_position(
+                items=regimes.values(), position=lambda item: item.regime_id
+            )
         )
         bound = tuple(
             item for item in executors if isinstance(item, _AgentDeviceExecutor)

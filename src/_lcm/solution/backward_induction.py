@@ -299,7 +299,7 @@ from _lcm.typing import (
     ValueND,
     ValueTemplate,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.counts import add_counts
 from _lcm.utils.logging import (
     format_duration,
@@ -3368,7 +3368,9 @@ def _unique_value_artifacts(
 
 def _by_regime_id(*, regimes: frozendict[RegimeName, Regime]) -> tuple[RegimeName, ...]:
     """Order a solve or its active subset by model id."""
-    return tuple(sorted(regimes, key=lambda name: regimes[name].regime_id))
+    return tuple(
+        by_position(items=regimes, position=lambda name: regimes[name].regime_id)
+    )
 
 
 def _retained_solution_artifacts(
@@ -3495,8 +3497,9 @@ def _folded_edge_keys_at_period(
     return tuple(
         (source_name, target_name)
         for source_name in _by_regime_id(regimes=regimes)
-        for target_name in sorted(
-            regimes[source_name].gated_edges, key=lambda name: regimes[name].regime_id
+        for target_name in by_position(
+            items=regimes[source_name].gated_edges,
+            position=lambda name: regimes[name].regime_id,
         )
         if edge_may_fold_at_period(
             edge=regimes[source_name].gated_edges[target_name],
@@ -4691,7 +4694,10 @@ def _log_resident_split(
         )
         owner = "other" if address is None else f"{address.kind}:{address.regime}"
         owners[owner] = owners.get(owner, 0) + size
-    ranked = sorted(owners.items(), key=lambda item: item[1], reverse=True)
+    ranked = [
+        (owner, owners[owner])
+        for _, owner in sorted((-size, owner) for owner, size in owners.items())
+    ]
     shown = ranked[:_RESIDENT_SPLIT_OWNERS]
     rest = ranked[_RESIDENT_SPLIT_OWNERS:]
     live = [f"live[{owner}]={size}" for owner, size in shown]
@@ -6040,15 +6046,13 @@ def _materialised_gather_fusion(
         raise UnrecognisedHloError(msg)
     verdicts = classify_reduce_fusions(text)
     # Only the diagnostic needs a name. Report the first witness in the HLO.
-    materialised = min(
-        (
-            name
-            for name, verdict in verdicts.items()
-            if verdict is ReduceFusionVerdict.MATERIALISED_GATHER
-        ),
-        key=text.index,
-        default=None,
+    witnesses = (
+        (text.index(name), name)
+        for name, verdict in verdicts.items()
+        if verdict is ReduceFusionVerdict.MATERIALISED_GATHER
     )
+    first_witness = min(witnesses, default=None)
+    materialised = None if first_witness is None else first_witness[1]
     unknown = {
         name
         for name, verdict in verdicts.items()
@@ -8125,8 +8129,8 @@ def _programs_in_producer_order(
     for (regime_name, period, core_key), program in all_programs.items():
         cells.setdefault((regime_name, period), {})[core_key] = program
     ordered: list[_CoreTriple] = []
-    for regime_name, period in sorted(
-        cells, key=lambda cell: (regimes[cell[0]].regime_id, cell[1])
+    for regime_name, period in by_position(
+        items=cells, position=lambda cell: (regimes[cell[0]].regime_id, cell[1])
     ):
         graph = cells[regime_name, period]
         declared = core_program_order(
@@ -8577,7 +8581,7 @@ def _spelled_trace_value(value: Hashable) -> Hashable:
         return value
     return (
         "axis_env",
-        tuple(sorted(value.axis_sizes.items(), key=repr)),
+        tuple(sorted(value.axis_sizes.items(), key=repr)),  # noqa: MOR002 - serialized mesh identity includes each named axis
         tuple(sorted(value.spmd_axis_names, key=repr)),
         tuple(sorted(value.explicit_mesh_axis_names, key=repr)),
     )
@@ -8883,15 +8887,17 @@ def _func_dedup_key(*, func: Callable[..., PytreeValue]) -> Hashable:
     by the underlying function's identity together with the `id()` of every
     positional- and keyword-argument value. This is correct even when different
     partials bind different value objects — two partials share a compiled
-    program only when every bound value is the same object.
+    program only when every bound value is the same object and the keyword
+    order agrees. A variadic keyword parameter exposes that order to the callee.
 
     For plain callables, use object identity.
 
     """
-    if isinstance(func, functools.partial):
+    # A subclass may override __call__ while binding the same values.
+    if type(func) is functools.partial:
         return (
             id(func.func),
-            tuple((k, id(v)) for k, v in sorted(func.keywords.items())),
+            tuple((k, id(v)) for k, v in func.keywords.items()),  # noqa: MOR002 - kwargs order
             tuple(id(value) for value in func.args),
         )
     return id(func)

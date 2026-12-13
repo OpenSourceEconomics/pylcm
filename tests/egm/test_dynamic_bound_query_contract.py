@@ -87,9 +87,8 @@ def test_query_payload_roundtrip_preserves_named_numeric_leaves(*, corner: str) 
     restored = jax.tree_util.tree_unflatten(tree, leaves)
     original = template.leaves()
     observed = restored.leaves()
-    assert tuple(
-        (path, observed[path] is value) for path, value in original.items()
-    ) == (tuple((path, True) for path in original))
+    assert original.keys() == observed.keys()
+    assert all(observed[path] is value for path, value in original.items())
 
 
 @pytest.mark.parametrize("feature", [False, True])

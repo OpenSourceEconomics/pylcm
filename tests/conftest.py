@@ -288,8 +288,8 @@ def assert_general_values_agree(
     expected: Mapping[int, Mapping[RegimeName, FloatND | NDArray[np.floating]]],
 ) -> None:
     """Require exact value coordinates and metadata, with at most eight ULP per cell."""
-    assert {period: tuple(regimes) for period, regimes in got.items()} == {
-        period: tuple(regimes) for period, regimes in expected.items()
+    assert {period: frozenset(regimes) for period, regimes in got.items()} == {
+        period: frozenset(regimes) for period, regimes in expected.items()
     }
     for period, regimes in expected.items():
         for regime, value in regimes.items():

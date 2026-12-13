@@ -29,7 +29,7 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import by_position, unique_in_order
 from lcm.processes import JointNormalIIDProcess
 from lcm.typing import BoolND, FloatND, FunctionName, IntND
 
@@ -632,7 +632,9 @@ def _roles_to_categorical(
         the order of their codes.
     """
     # The categories follow the role codes, never the vocabulary's key order.
-    names = sorted(member_names_to_ids, key=member_names_to_ids.__getitem__)
+    names = by_position(
+        items=member_names_to_ids, position=member_names_to_ids.__getitem__
+    )
     raw = codes.to_numpy()
     labels = np.full(raw.shape, -1, dtype=np.int64)
     for position, name in enumerate(names):

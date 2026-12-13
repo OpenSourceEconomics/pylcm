@@ -612,7 +612,8 @@ def _validate_function_usage(
         declared = declared_regimes[name]
         # Retain declared phase variants without restoring pruned broadcast states;
         # finalization contributes generated case and resource producers.
-        complete = declared.replace(
+        complete = declared.rebuild(
+            state_order=regime.state_order,
             states={
                 state_name: declared.states.get(state_name, state)
                 for state_name, state in regime.states.items()

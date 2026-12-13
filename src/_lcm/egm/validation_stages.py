@@ -268,7 +268,11 @@ class ValidationCaptureHasher(_SemanticHasher):
     _preserve_eager_boundary = True
 
     def visit(
-        self, *, value: _Reachable, _ignore_beartype_guards: bool = False
+        self,
+        *,
+        value: _Reachable,
+        _ignore_beartype_guards: bool = False,
+        executable: bool = False,
     ) -> None:
         if any(value is forbidden for forbidden in _UNSAFE_TRACE_CONTEXTS):
             raise ExecutionPlanningError(
@@ -287,7 +291,11 @@ class ValidationCaptureHasher(_SemanticHasher):
             _require_original_jit_policy(
                 value=value, preserve_eager_boundary=self._preserve_eager_boundary
             )
-        super().visit(value=value, _ignore_beartype_guards=_ignore_beartype_guards)
+        super().visit(
+            value=value,
+            _ignore_beartype_guards=_ignore_beartype_guards,
+            executable=executable,
+        )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)

@@ -174,7 +174,7 @@ def _compile_solve_read(
     resolved = ResolvedCoreProgram(
         name="main",
         function=_shape_only_solve,
-        arguments=frozendict({"next_regime_to_V_arr": {"done": source}}),
+        arguments=frozendict({"next_regime_to_V_arr": frozendict({"done": source})}),
         static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(value_reads=(read,)),
         output_roles=VALUE,
@@ -270,7 +270,7 @@ def test_solve_refuses_a_declared_shape_only_read_over_budget() -> None:
         budget_bytes=_GENEROUS_BYTES,
         resident_bytes_for=resident,
     )
-    output = generous.compiled(next_regime_to_V_arr={"done": source})
+    output = generous.compiled(next_regime_to_V_arr=frozendict({"done": source}))
     _assert_exact_distinct_output(source=source, output=output)
     del output
 
@@ -284,7 +284,7 @@ def test_solve_refuses_a_declared_shape_only_read_over_budget() -> None:
             resident_bytes_for=resident,
         )
         executions.append(None)
-        insufficient.compiled(next_regime_to_V_arr={"done": source})
+        insufficient.compiled(next_regime_to_V_arr=frozendict({"done": source}))
 
     with pytest.raises(ExecutionPlanningError, match="No workspace-width candidate"):
         dispatch_if_admitted()
