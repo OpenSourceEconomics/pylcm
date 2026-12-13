@@ -1,7 +1,7 @@
 """Place eager inputs and mapped computations before executing a numerical core."""
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -19,7 +19,7 @@ def make_eager_core(
     *,
     program: ResolvedCoreProgram,
     execution_sharding: jax.sharding.Sharding,
-    internal_input_templates: Mapping[
+    internal_input_templates: frozendict[
         ReferenceName, PytreeValue | ShapeDtypePytree
     ] = frozendict({}),
 ) -> Callable[..., PytreeValue]:

@@ -406,7 +406,9 @@ class ProfiledSimulationOperations:
             ).compile()
             compiled = _ProfiledOperation(
                 executable=executable,
-                memory=compiler_memory_reservation(compiled=executable, widths={}),
+                memory=compiler_memory_reservation(
+                    compiled=executable, widths=frozendict({})
+                ),
             )
         except BaseException as error:
             with self.lock:
@@ -423,7 +425,9 @@ class ProfiledSimulationOperations:
         """Cache an executable compiled by a wave under its operation key."""
         compiled = _ProfiledOperation(
             executable=executable,
-            memory=compiler_memory_reservation(compiled=executable, widths={}),
+            memory=compiler_memory_reservation(
+                compiled=executable, widths=frozendict({})
+            ),
         )
         with self.lock:
             self.cache.setdefault(key, compiled)

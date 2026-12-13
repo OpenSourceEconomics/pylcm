@@ -47,7 +47,7 @@ def _candidates(*, ceilings: Mapping[str, int]) -> tuple[Mapping[str, int], ...]
     """Enumerate the budgeted frontier of one reduced and one tiled axis."""
     return workspace_width_candidates(
         axes=(_axis(extent=6), _tiled(extent=8)),
-        width_ceilings=ceilings,
+        width_ceilings=frozendict(ceilings),
         budget_bytes=1_000_000,
     )
 

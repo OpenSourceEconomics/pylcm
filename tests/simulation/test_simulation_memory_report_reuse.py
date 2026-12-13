@@ -9,7 +9,7 @@ operations (see `host_operations._operation_memory`).
 """
 
 from collections import Counter
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Never
 
@@ -61,7 +61,7 @@ def _count_memory_reads(*, monkeypatch: pytest.MonkeyPatch) -> Generator[Counter
     original = workspace_planning.compiler_memory_reservation
 
     def counted(
-        *, compiled: jax.stages.Compiled, widths: Mapping[str, int]
+        *, compiled: jax.stages.Compiled, widths: frozendict[str, int]
     ) -> CompilerMemoryReservation:
         counts["reservation_reads"] += 1
         if any(previous is compiled for previous in read):

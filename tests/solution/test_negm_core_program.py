@@ -162,7 +162,9 @@ def _compiled_cores(
         materialized = materialize_core_program(
             program=graph[name], context=build_context
         )
-        templates = internal_input_templates(program=materialized, producers=producers)
+        templates = internal_input_templates(
+            program=materialized, producers=frozendict(producers)
+        )
         # The width bindings the planner would supply; the sweep's own reads are
         # resolved into transfers by the solve loop, not by this helper.
         static_kwargs = {

@@ -63,9 +63,9 @@ class _SpaceKwargs(TypedDict):
 
 class _WidthKwargs(TypedDict):
     axes: tuple[ReducedAxis | TiledOutputAxis, ...]
-    fixed_widths: NotRequired[Mapping[str, int]]
+    fixed_widths: NotRequired[frozendict[str, int]]
     budget_bytes: NotRequired[int | None]
-    width_ceilings: NotRequired[Mapping[str, int]]
+    width_ceilings: NotRequired[frozendict[str, int]]
     covered_axes: NotRequired[Collection[str]]
 
 

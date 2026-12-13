@@ -305,5 +305,5 @@ def test_internal_eager_builder_requires_exact_abstract_declared_inputs(
         make_eager_core(
             program=program,
             execution_sharding=target,
-            internal_input_templates=templates,
+            internal_input_templates=frozendict(templates),
         )

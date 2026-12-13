@@ -259,7 +259,7 @@ class ResolvedExecution:
 
 
 def _split_axis_widths(
-    *, axis_widths: Mapping[str, AxisWidth]
+    *, axis_widths: frozendict[str, AxisWidth]
 ) -> tuple[frozendict[str, int], frozendict[RegimeName, frozendict[str, int]]]:
     """Split one declaration into model-wide widths and per-regime overrides.
 
@@ -387,7 +387,7 @@ def resolve_execution_config(
             )
             raise ExecutionPlanningError(msg)
     model_wide_widths, widths_by_regime = _split_axis_widths(
-        axis_widths=config.axis_widths
+        axis_widths=frozendict(config.axis_widths)
     )
     _fail_if_a_width_names_an_unknown_regime(
         widths_by_regime=widths_by_regime, regime_names=regime_names
@@ -449,7 +449,7 @@ def _requested_budget(
         return None, "none"
     if requested != "device":
         return requested, "explicit"
-    reported = [limit for limit in pool_limits.values() if limit is not None]
+    reported = {limit for limit in pool_limits.values() if limit is not None}
     if not reported:
         return None, "none"
     return min(reported), "device"
@@ -505,11 +505,11 @@ def _effective_device_memory_bytes(
     """
     if requested_bytes is None:
         return None
-    caps = [
+    caps = {
         limit - _headroom_bytes(limit=limit, fraction=headroom_fraction)
         for limit in pool_limits.values()
         if limit is not None
-    ]
+    }
     if not caps:
         return requested_bytes
     # A pool small enough that its headroom consumes all of it still leaves a
@@ -727,8 +727,8 @@ type _RecordField = (
     | float
     | str
     | tuple[_RecordField, ...]
-    | Mapping[str, _RecordField]
-    | Mapping[int, _RecordField]
+    | frozendict[str, _RecordField]
+    | frozendict[int, _RecordField]
     | None
 )
 
@@ -835,16 +835,16 @@ def build_core_plan_record(
     state_names: tuple[StateName, ...],
     value_shape: tuple[int, ...],
     value_sharding: jax.sharding.Sharding,
-    axis_extents: Mapping[str, int],
-    widths: Mapping[str, int],
+    axis_extents: frozendict[str, int],
+    widths: frozendict[str, int],
     transfer_costs: Iterable[TransferCost],
-    stored_owner_bytes: Mapping[int, int],
+    stored_owner_bytes: frozendict[int, int],
     resident_bytes: int | None,
-    period_transfer_scratch_bytes: Mapping[int, int],
+    period_transfer_scratch_bytes: frozendict[int, int],
     compiler_peak_bytes: int | None,
     compiler_reservation_bytes: int | None,
     hlo_text: str | None,
-    selected_block: Mapping[StateName, tuple[int, int]] | None = None,
+    selected_block: frozendict[StateName, tuple[int, int]] | None = None,
 ) -> CorePlanRecord:
     """Assemble one core's plan record from planning results already in hand.
 

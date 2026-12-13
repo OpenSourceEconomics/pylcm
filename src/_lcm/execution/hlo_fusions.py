@@ -189,7 +189,7 @@ class _HloModule:
         body = self.computations[callee]
         if not any(i.opcode == "reduce" for i in body.values()):
             return None
-        gathers = [i for i in body.values() if i.opcode == "gather"]
+        gathers = {i for i in body.values() if i.opcode == "gather"}
         if not gathers:
             return ReduceFusionVerdict.NO_GATHER
         origins = {

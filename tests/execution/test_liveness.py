@@ -265,7 +265,7 @@ def test_has_sole_remaining_consumer_names_the_one_dispatch_left(
     expected: bool,
 ) -> None:
     """A dispatch is the sole remaining consumer when it is the last reader."""
-    ledger = PlannedInputLiveness(dispatch_accesses=accesses)
+    ledger = PlannedInputLiveness(dispatch_accesses=frozendict(accesses))
 
     assert ledger.has_sole_remaining_consumer(artifact="x", dispatch=dispatch) is (
         expected

@@ -682,7 +682,7 @@ def _independent_anchor_widths(
             | dict(
                 workspace_width_candidates(
                     axes=axes,
-                    fixed_widths=pins,
+                    fixed_widths=frozendict(pins),
                     width_ceilings=ceilings,
                     budget_bytes=None,
                 )[0]
@@ -805,7 +805,7 @@ def _agent_tile_maps(
             | dict(
                 workspace_width_candidates(
                     axes=axes,
-                    fixed_widths=dict(full) | {"agent": tile},
+                    fixed_widths=frozendict(dict(full) | {"agent": tile}),
                     width_ceilings=ceilings,
                     budget_bytes=None,
                 )[0]

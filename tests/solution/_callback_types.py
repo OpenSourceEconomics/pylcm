@@ -226,9 +226,9 @@ class WidthCandidatesKwargs(TypedDict):
     axes: tuple[
         workspace_planning.ReducedAxis | workspace_planning.TiledOutputAxis, ...
     ]
-    fixed_widths: NotRequired[workspace_planning.Mapping[str, int]]
+    fixed_widths: NotRequired[frozendict[str, int]]
     budget_bytes: NotRequired[int | None]
-    width_ceilings: NotRequired[workspace_planning.Mapping[str, int]]
+    width_ceilings: NotRequired[frozendict[str, int]]
     covered_axes: NotRequired[workspace_planning.Collection[str]]
 
 

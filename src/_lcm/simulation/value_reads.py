@@ -289,7 +289,7 @@ class PeriodSimulationReads:
                 )
             )
             ledger: PlannedInputLiveness[RegimeName, _CopyKey] = PlannedInputLiveness(
-                dispatch_accesses=dict.fromkeys(units, (key,))
+                dispatch_accesses=frozendict(dict.fromkeys(units, (key,)))
             )
             uploaded = jax.device_put(value, required, may_alias=False)
             # Aligned NumPy storage can alias a CPU upload despite may_alias=False.

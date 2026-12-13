@@ -27,6 +27,7 @@ from _lcm.execution.value_transfer import (
     transfer_result_key,
 )
 from _lcm.typing import FootprintTree, RegimeName
+from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ExecutionPlanningError
 
 _logger = logging.getLogger(__name__)
@@ -468,7 +469,7 @@ def plan_period_waves(
         regime: DispatchUnit(period=period, regime=regime, programs=tuple(programs))
         for regime, programs in programs_by_regime.items()
     }
-    remaining = list(units)
+    remaining = list(unique_in_order(node.regime for node in nodes))
     waves: list[tuple[DispatchUnit, ...]] = []
     while remaining:
         wave: list[DispatchUnit] = []
@@ -579,9 +580,7 @@ class PeriodTransferCache:
         to; `consumer_counts` must be keyed by `transfer_result_key` under the
         same generation.
         """
-        # Keyed by Hashable, not the exact tuple shape, so the mapping widens
-        # cleanly to `release_closed_artifacts`'s `Mapping[Hashable, jax.Array]`
-        # parameter — `Mapping`'s key type parameter is invariant.
+        # Match the key type accepted by release_closed_artifacts.
         self._generation = generation
         self._arrays: dict[Hashable, jax.Array] = {}
         self._before_delete = before_delete

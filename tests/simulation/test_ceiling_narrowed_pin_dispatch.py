@@ -181,7 +181,7 @@ def test_singleton_forwarded_pin_plans_no_width(item: ReservedCase) -> None:
     forwarded = _dispatch(**_kw(case), reserved=reserved)
     planned = bootstrap_widths(
         axes=_program(case[0]).requirements.axes,
-        fixed_widths=forwarded,
+        fixed_widths=frozendict(forwarded),
         width_ceilings=frozendict({"agent": case[2]}),
     )
     assert dict(planned) == {}
@@ -207,7 +207,7 @@ def test_unbudgeted_dispatch_plans_reference_effective_pin(case: WidthCase) -> N
     forwarded = _dispatch(**_kw(case), reserved=None)
     planned = bootstrap_widths(
         axes=_program(axis).requirements.axes,
-        fixed_widths=forwarded,
+        fixed_widths=frozendict(forwarded),
         width_ceilings=frozendict({"agent": ceiling}),
     )
     assert planned["agent"] == _expected(**_kw(case))

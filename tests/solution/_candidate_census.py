@@ -111,7 +111,7 @@ class _CompilationKwargs(TypedDict):
 
 class _ReservationKwargs(TypedDict):
     compiled: jax.stages.Compiled
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
 
 
 # Role of the wave call that lowers each triple's donating variant.

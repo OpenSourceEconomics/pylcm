@@ -8,7 +8,7 @@ the exact shapes, dtypes and weak typing it will receive instead of a stand-in.
 
 import dataclasses
 import functools
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from typing import cast
 
 import jax
@@ -83,7 +83,7 @@ class ResolvedProducer:
 def resolve_producer(
     *,
     program: ResolvedCoreProgram,
-    templates: Mapping[ReferenceName, ShapeDtypePytree],
+    templates: frozendict[ReferenceName, ShapeDtypePytree],
 ) -> ResolvedProducer:
     """Trace one resolved program's complete invocation and keep its output.
 
@@ -110,7 +110,7 @@ def resolve_producer(
 def internal_input_templates(
     *,
     program: MaterializedCoreProgram,
-    producers: Mapping[str, Mapping[Hashable, ResolvedProducer]],
+    producers: frozendict[str, frozendict[Hashable, ResolvedProducer]],
 ) -> frozendict[ReferenceName, ShapeDtypePytree]:
     """Return abstract templates for one program's internal inputs.
 

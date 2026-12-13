@@ -400,7 +400,9 @@ def _compile_cores_for_one_period(
     ):
         declaration = graph[core_name]
         materialized = materialize_core_program(program=declaration, context=context)
-        templates = internal_input_templates(program=materialized, producers=producers)
+        templates = internal_input_templates(
+            program=materialized, producers=frozendict(producers)
+        )
         widths = captured_widths[core_name]
         source_value_template = kernel_kwargs["next_regime_to_V_arr"][
             kernel_kwargs["regime_name"]

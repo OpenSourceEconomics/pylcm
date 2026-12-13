@@ -59,7 +59,7 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
     def __init__(
         self,
         *,
-        dispatch_accesses: Mapping[DispatchKey, Iterable[ArtifactKey]],
+        dispatch_accesses: frozendict[DispatchKey, Iterable[ArtifactKey]],
         pinned_artifacts: Iterable[ArtifactKey] = (),
         retained_artifacts: Iterable[ArtifactKey] = (),
         aliases: frozendict[ArtifactKey, ArtifactKey] = frozendict({}),

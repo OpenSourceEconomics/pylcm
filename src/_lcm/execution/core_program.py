@@ -782,9 +782,11 @@ def retained_artifact_payload_type(
     declarations across programs in the same graph.
     """
     producers = tuple(
-        (name, program)
-        for name, program in graph.items()
-        if key in program.retained_artifact_keys
+        (name, graph[name])
+        for name in sorted(
+            graph
+        )  # Only diagnostic order matters for this equality check.
+        if key in graph[name].retained_artifact_keys
     )
     if not producers:
         return None
@@ -1008,7 +1010,7 @@ def _validate_internal_edges(
                 msg = (
                     f"CoreProgram {name!r} takes internal input {argument_name!r} "
                     f"from {ref.producer!r}, which is not a program of the same "
-                    f"graph: {tuple(graph)!r}."
+                    f"graph: {order!r}."
                 )
                 raise ValueError(msg)
             declared = tuple(spec.label for spec in producer.internal_outputs)
@@ -1586,7 +1588,11 @@ def _resolve_input_transfer_plan(
     planned = set(transfer_by_access)
     if declared != planned:
         missing = tuple(key for key in read_keys if key not in planned)
-        unexpected = tuple(key for key in transfer_by_access if key not in declared)
+        unexpected = tuple(
+            (item.target, item.source)
+            for item in transfers
+            if (item.target, item.source) not in declared
+        )
         msg = (
             "Input transfer plan must match every declared value read "
             f"one-to-one; missing={missing!r}, unexpected={unexpected!r}."

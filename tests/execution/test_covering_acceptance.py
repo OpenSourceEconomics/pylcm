@@ -156,10 +156,12 @@ def _bootstrap_case(case: _WidthCase) -> Mapping[str, int]:
             ),
         ),
         covered_axes=("branch",) if case["covered"] else (),
-        fixed_widths=frozendict({}) if case["pin"] is None else {"branch": case["pin"]},
+        fixed_widths=frozendict({})
+        if case["pin"] is None
+        else frozendict({"branch": case["pin"]}),
         width_ceilings=frozendict({})
         if case["ceiling"] is None
-        else {"branch": case["ceiling"]},
+        else frozendict({"branch": case["ceiling"]}),
     )
 
 
@@ -279,7 +281,7 @@ def test_bounded_width_selector_lets_pins_hints_and_widest_seed_take_precedence(
         axes=(_axis(extent=20),),
         fixed_widths=fixed_widths,
         covered_axes=covered_axes,
-        hint=hint,
+        hint=None if hint is None else frozendict(hint),
         policy=WidthSearchPolicy(kind=WidthSearch.BOUNDED, seed=seed),
     )
 

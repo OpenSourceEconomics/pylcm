@@ -18,7 +18,7 @@ conservative per-device storage, allowing documented overlap with compiler peaks
 
 import dataclasses
 import math
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 
 import jax
 
@@ -165,7 +165,7 @@ class ResidentInventory:
         *,
         consumes: tuple[Hashable, ...] | None = None,
         consumed_copies: frozenset[Hashable] | None = None,
-        temporary_bytes: Mapping[int, int] = frozendict({}),
+        temporary_bytes: frozendict[int, int] = frozendict({}),
     ) -> int:
         """Charge every live buffer except this candidate's compiled arguments.
 

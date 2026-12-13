@@ -4246,7 +4246,7 @@ def _resident_bytes_excluding_reads(
     return inventory.resident_bytes(
         consumes=consumes,
         consumed_copies=frozenset(copied_inputs),
-        temporary_bytes=temporary_bytes,
+        temporary_bytes=frozendict(temporary_bytes),
     )
 
 
@@ -6221,7 +6221,9 @@ def _bounded_candidate_source(
             width_ceilings=execution.ceilings_for(regime_name=triple[0]),
             covered_axes=execution.covered_axes,
             policy=policy,
-            hint=policy.hints.get(triple[0]),
+            hint=frozendict(policy.hints[triple[0]])
+            if triple[0] in policy.hints
+            else None,
             label=_describe_triple(triple=triple),
         )
         selectors[triple] = selector
@@ -7584,7 +7586,9 @@ def _build_structural_blueprint(
             edge_regime_to_V_arr=edge_kwargs.get("edge_regime_to_V_arr"),
         )
         materialized = materialize_core_program(program=declaration, context=context)
-        templates = internal_input_templates(program=materialized, producers=producers)
+        templates = internal_input_templates(
+            program=materialized, producers=frozendict(producers)
+        )
         materialized, transfer_plan = _prepare_abstract_program(
             program=materialized,
             source_value_template=next_regime_to_V_arr[regime_name],
@@ -8817,20 +8821,22 @@ def _log_core_plan_record(
         state_names=tuple(regime.solution.state_names),
         value_shape=layout.expected_value_shape,
         value_sharding=layout.expected_leaves[0].sharding,
-        axis_extents={
-            axis.name: (
-                math.prod(axis.coordinate_extents)
-                if isinstance(axis, ReducedAxis)
-                else axis.extent
-            )
-            for axis in program.requirements.axes
-        },
+        axis_extents=frozendict(
+            {
+                axis.name: (
+                    math.prod(axis.coordinate_extents)
+                    if isinstance(axis, ReducedAxis)
+                    else axis.extent
+                )
+                for axis in program.requirements.axes
+            }
+        ),
         widths=widths,
         transfer_costs=tuple(transfer.cost for transfer in program.input_transfer_plan),
-        stored_owner_bytes={} if inventory is None else inventory.fixed_bytes,
+        stored_owner_bytes=frozendict() if inventory is None else inventory.fixed_bytes,
         resident_bytes=resident_bytes,
         period_transfer_scratch_bytes=(
-            {} if inventory is None else inventory.transfer_scratch_bytes
+            frozendict() if inventory is None else inventory.transfer_scratch_bytes
         ),
         compiler_peak_bytes=peak_bytes,
         compiler_reservation_bytes=None if memory is None else memory.reservation_bytes,
@@ -8838,7 +8844,7 @@ def _log_core_plan_record(
         selected_block=(
             None
             if (binding := program.invariant_binding) is None
-            else {binding.state_name: (binding.start, binding.start + 1)}
+            else frozendict({binding.state_name: (binding.start, binding.start + 1)})
         ),
     )
     logger.debug(

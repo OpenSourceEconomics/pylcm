@@ -59,7 +59,10 @@ def _walk(
 ) -> tuple[list[dict[str, int]], BoundedWidthSelector]:
     """Run one selector to completion; return its proposals and the selector."""
     selector = BoundedWidthSelector(
-        axes=axes, fixed_widths=fixed_widths, policy=policy, hint=hint
+        axes=axes,
+        fixed_widths=fixed_widths,
+        policy=policy,
+        hint=None if hint is None else frozendict(hint),
     )
     proposals: list[dict[str, int]] = []
     while (widths := selector.propose()) is not None:

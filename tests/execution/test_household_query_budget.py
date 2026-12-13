@@ -315,7 +315,9 @@ def _inventories(
         if not retain_all:
             unit(regime=f"queries_{root}", produces=keys)
         unit(regime=f"full_{root}", produces=(), consumes=owners + keys)
-    ledger = PlannedInputLiveness(dispatch_accesses=accesses, pinned_artifacts=owners)
+    ledger = PlannedInputLiveness(
+        dispatch_accesses=frozendict(accesses), pinned_artifacts=owners
+    )
     inventory = plan_resident_inventory(
         waves_by_period=frozendict({0: tuple(waves)}),
         fold_dispatches=frozendict({}),

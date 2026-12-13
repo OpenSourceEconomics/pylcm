@@ -321,7 +321,9 @@ def _consumer_templates() -> _ConsumerTemplates:
         "_ConsumerTemplates",
         internal_input_templates(
             program=materialized["consumer"],
-            producers=_records(materialized=materialized, names=("producer",)),
+            producers=frozendict(
+                _records(materialized=materialized, names=("producer",))
+            ),
         ),
     )
 
@@ -362,7 +364,7 @@ def test_a_consumer_lowers_against_the_templates_and_runs_on_real_arrays() -> No
     }
     templates = internal_input_templates(
         program=materialized["consumer"],
-        producers=_records(materialized=materialized, names=("producer",)),
+        producers=frozendict(_records(materialized=materialized, names=("producer",))),
     )
     lowered = jax.jit(_consumer_function).lower(
         **materialized["consumer"].arguments, **templates
@@ -448,7 +450,9 @@ def test_an_internal_input_may_not_collide_with_a_built_argument() -> None:
     with pytest.raises(ValueError, match="'x'"):
         internal_input_templates(
             program=materialized["consumer"],
-            producers=_records(materialized=materialized, names=("producer",)),
+            producers=frozendict(
+                _records(materialized=materialized, names=("producer",))
+            ),
         )
 
 
@@ -484,7 +488,9 @@ def test_a_template_for_an_undeclared_label_names_the_program_and_the_label() ->
     with pytest.raises(ValueError, match=r"'consumer'.*'not_declared'.*'producer'"):
         internal_input_templates(
             program=materialized["consumer"],
-            producers=_records(materialized=materialized, names=("producer",)),
+            producers=frozendict(
+                _records(materialized=materialized, names=("producer",))
+            ),
         )
 
 
@@ -507,7 +513,9 @@ def test_a_template_for_an_unreachable_path_names_the_path() -> None:
     with pytest.raises(ValueError, match=r"path \(5,\)"):
         internal_input_templates(
             program=materialized["consumer"],
-            producers=_records(materialized=materialized, names=("producer",)),
+            producers=frozendict(
+                _records(materialized=materialized, names=("producer",))
+            ),
         )
 
 
@@ -582,7 +590,7 @@ def test_a_producer_is_traced_with_its_own_internal_input_template() -> None:
     materialized = _materialized_graph(programs=programs, order=_CHAIN_ORDER)
     root_records = _records(materialized=materialized, names=("root",))
     middle_templates = internal_input_templates(
-        program=materialized["middle"], producers=root_records
+        program=materialized["middle"], producers=frozendict(root_records)
     )
     middle_record: dict[Hashable, ResolvedProducer] = {
         (): resolve_producer(
@@ -678,7 +686,9 @@ def test_one_producer_feeding_two_consumers_is_traced_once() -> None:
     materialized = _materialized_graph(programs=programs)
     records = _records(materialized=materialized, names=("producer",))
     for _ in range(2):
-        internal_input_templates(program=materialized["consumer"], producers=records)
+        internal_input_templates(
+            program=materialized["consumer"], producers=frozendict(records)
+        )
 
     assert counter.calls == [1]
 

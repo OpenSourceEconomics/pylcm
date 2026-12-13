@@ -37,7 +37,7 @@ import functools
 import logging
 import re
 import tempfile
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from pathlib import Path
 
 import cloudpickle
@@ -569,7 +569,7 @@ def _solve_under(
         return map_window(self, **kwargs)
 
     def refusing_reserve(
-        *, compiled: jax.stages.Compiled, widths: Mapping[str, int]
+        *, compiled: jax.stages.Compiled, widths: frozendict[str, int]
     ) -> CompilerMemoryReservation:
         memory = reserve(compiled=compiled, widths=widths)
         if widths.get(CELL_AXIS, 0) < _BROADCAST_EXTENT:

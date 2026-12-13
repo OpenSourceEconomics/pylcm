@@ -56,8 +56,8 @@ class WidthProfileInputs(TypedDict):
 class WorkspacePlanning[Compiled](TypedDict):
     axes: tuple[ReducedAxis | TiledOutputAxis, ...]
     compile_candidate: Callable[[Mapping[str, int]], Compiled]
-    fixed_widths: NotRequired[Mapping[str, int]]
-    width_ceilings: NotRequired[Mapping[str, int]]
+    fixed_widths: NotRequired[frozendict[str, int]]
+    width_ceilings: NotRequired[frozendict[str, int]]
     budget_bytes: NotRequired[int | None]
     memory_for: NotRequired[Callable[[Compiled], CompilerMemoryReservation] | None]
     resident_bytes: NotRequired[int]

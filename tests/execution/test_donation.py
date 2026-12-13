@@ -120,7 +120,7 @@ def _ledger(
     if readers == 2:
         accesses[(2, "other")] = (_leaf(period=3),)
     return PlannedInputLiveness(
-        dispatch_accesses=accesses,
+        dispatch_accesses=frozendict(accesses),
         pinned_artifacts=(_leaf(period=3),) if pinned else (),
         retained_artifacts=(_leaf(period=3),) if retained else (),
         aliases=frozendict({_leaf(period=3): _leaf(period=4)})

@@ -31,7 +31,7 @@ things and the planner owes a different answer to each:
 """
 
 import dataclasses
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Hashable, Iterable
 from enum import StrEnum
 
 from _lcm.execution.core_program import ResolvedCoreProgram
@@ -205,7 +205,7 @@ def withhold_shared_donations(
     *,
     program: ResolvedCoreProgram,
     donations: tuple[ResolvedDonation, ...],
-    unit_readers: Mapping[ValueArtifactAddress, frozenset[ValueConsumerAddress]],
+    unit_readers: frozendict[ValueArtifactAddress, frozenset[ValueConsumerAddress]],
 ) -> tuple[ResolvedDonation, ...]:
     """Withhold every nomination a second locator of the unit still reads.
 
@@ -250,7 +250,7 @@ def _second_locator(
     *,
     artifacts: tuple[ValueArtifactAddress, ...],
     declared: frozenset[ValueConsumerAddress],
-    unit_readers: Mapping[ValueArtifactAddress, frozenset[ValueConsumerAddress]],
+    unit_readers: frozendict[ValueArtifactAddress, frozenset[ValueConsumerAddress]],
 ) -> ValueConsumerAddress | None:
     """Return a locator other than this argument's own reading one artifact.
 
