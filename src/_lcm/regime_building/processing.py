@@ -4231,7 +4231,7 @@ class _ConstraintRoutingResult:
     plan: ConstraintPlan | None
     """Complete route ledger, or `None` when the solver declares no routes."""
 
-    evaluated_names: frozenset[FunctionName]
+    evaluated_names: tuple[FunctionName, ...]
     """Constraint names every applicable route evaluates."""
 
 
@@ -4728,6 +4728,7 @@ def _prepare_numerical_solution_phase(
                     flat_param_names=flat_param_names,
                     functions=core.functions,
                     constraints=core.constraints,
+                    constraint_order=routing.evaluated_names,
                     members=members,
                 ),
             )
@@ -4785,6 +4786,7 @@ def _prepare_numerical_solution_phase(
         )
         decision_Q_and_F = functools.partial(
             _build_Q_and_F_per_period,
+            constraint_order=routing.evaluated_names,
             phase_name="solution",
             bound_specs=tuple(
                 bound for bound in post_decision_bounds if bound.kind == "dag"
@@ -5156,6 +5158,7 @@ def _finish_solution_phase(
 
     capabilities = solver_kernels.continuation_reader_capabilities
     phase = SolutionPhase(
+        constraint_order=routing.evaluated_names,
         current_iid_plans=context.current_iid_plans,
         continuation_reader_capabilities=(
             None
@@ -6040,6 +6043,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         )
     functions = core.functions
     constraints = core.constraints
+    constraint_order = routing.evaluated_names
     if isinstance(solver, INTRINSIC_BUDGET_SOLVERS):
         if (
             DCEGM_BUDGET_CONSTRAINT_NAME in core.functions
@@ -6066,6 +6070,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             active_periods=simulated_periods[regime_name],
             grids=all_grids[regime_name],
         )
+        constraint_order = (*constraint_order, DCEGM_BUDGET_CONSTRAINT_NAME)
         constraints = frozendict(
             {
                 **core.constraints,
@@ -6129,6 +6134,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
                     flat_param_names=flat_param_names,
                     functions=functions,
                     constraints=constraints,
+                    constraint_order=constraint_order,
                     members=members,
                 ),
             )
@@ -6218,6 +6224,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         )
         decision_Q_and_F = functools.partial(
             _build_Q_and_F_per_period,
+            constraint_order=constraint_order,
             phase_name="simulation",
             bound_specs=tuple(
                 bound for bound in post_decision_bounds if bound.kind == "dag"
@@ -6700,6 +6707,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     )
 
     phase = SimulationPhase(
+        constraint_order=constraint_order,
         current_iid_draw_plan=draw_plan,
         _variables=simulation_variables,
         grids=simulate_grids,
@@ -6966,7 +6974,7 @@ def _process_regime_core(
     source_regime_name: RegimeName,
     functions: frozendict[FunctionName, UserFunction],
     constraints: ProcessedConstraintsMapping,
-    evaluated_constraint_names: frozenset[FunctionName],
+    evaluated_constraint_names: tuple[FunctionName, ...],
     koopmans_aggregator: UserFunction | frozendict[str, UserFunction] | None,
     objective_aggregator: UserFunction | None,
     state_transitions: frozendict[StateName, _PhaseStateTransition],
@@ -10125,6 +10133,7 @@ class _GroupedQAndF:
 
 def _build_Q_and_F_per_period(
     *,
+    constraint_order: tuple[str, ...],
     phase_name: PhaseName,
     active_periods: tuple[int, ...],
     bound_specs: tuple[PostDecisionBoundSpec, ...] = (),
@@ -10169,6 +10178,7 @@ def _build_Q_and_F_per_period(
     exactly as an age-invariant model.
 
     Args:
+        constraint_order: Active constraints in declaration order.
         active_periods: The source regime's active periods (the periods built).
         phase_reachability: Static graph for this phase.
         source_regime_name: Regime whose continuation targets are requested.
@@ -10278,6 +10288,7 @@ def _build_Q_and_F_per_period(
             }
         )
         built[key] = get_Q_and_F_collective(
+            constraint_order=constraint_order,
             phase_name=phase_name,
             bound_specs=bound_specs,
             flat_param_names=flat_param_names,
@@ -10849,14 +10860,13 @@ def _route_constraints(
             active_periods=active_periods,
         )
     )
+    active = tuple(name for name in constraint_order if name in constraints)
+    if len(active) != len(constraints) or set(active) != constraints.keys():
+        raise ValueError("The declaration must name each active constraint once.")
     if routes is None:
-        return _ConstraintRoutingResult(
-            plan=None, evaluated_names=frozenset(constraints)
-        )
+        return _ConstraintRoutingResult(plan=None, evaluated_names=active)
     plan = plan_constraints(
-        constraint_order=tuple(
-            name for name in constraint_order if name in constraints
-        ),
+        constraint_order=active,
         constraints=constraints,
         routes=routes,
         context=ConstraintContext(
@@ -10869,7 +10879,9 @@ def _route_constraints(
     )
     _fail_if_a_constraint_cannot_be_met(plan=plan)
     evaluated = _names_every_route_evaluates(plan=plan, regime_name=regime_name)
-    return _ConstraintRoutingResult(plan=plan, evaluated_names=evaluated)
+    return _ConstraintRoutingResult(
+        plan=plan, evaluated_names=tuple(name for name in active if name in evaluated)
+    )
 
 
 def _routing_pool(

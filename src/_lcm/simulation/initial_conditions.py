@@ -143,6 +143,7 @@ class _FeasibilityInputs(TypedDict):
 
     functions: EconFunctionsMapping
     constraints: ConstraintFunctionsMapping
+    constraint_order: tuple[str, ...]
     bound_specs: NotRequired[tuple[PostDecisionBoundSpec, ...]]
     bound_periods: NotRequired[tuple[int, ...]]
 
@@ -1893,6 +1894,7 @@ def _regime_feasibility_function(
     inputs: _FeasibilityInputs = {
         "functions": regime.simulation.functions,
         "constraints": regime.simulation.constraints,
+        "constraint_order": regime.simulation.constraint_order,
     }
     if any(bound.kind == "dag" for bound in regime.simulation.post_decision_bounds):
         inputs.update(
@@ -2611,6 +2613,7 @@ def _per_constraint_feasibility(
             _get_feasibility(
                 functions=functions,
                 constraints=frozendict({name: constraint_func}),
+                constraint_order=(name,),
             ),
         )
         accepted = get_union_of_args([single_feasibility])

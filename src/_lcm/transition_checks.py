@@ -246,6 +246,7 @@ class _OffGridCellInputs(TypedDict):
 
     functions: EconFunctionsMapping
     constraints: ConstraintFunctionsMapping
+    constraint_order: tuple[str, ...]
     bundle: frozendict[TransitionFunctionName, TransitionFunction]
     transition_plans: TargetTransitionPlans
     target: RegimeName
@@ -782,6 +783,7 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
     builder_inputs: _OffGridCellInputs = {
         "functions": functions,
         "constraints": constraints,
+        "constraint_order": phase.constraint_order,
         "bundle": bundle,
         "transition_plans": phase.transition_plans,
         "target": target,
@@ -942,6 +944,7 @@ def _build_unbudgeted_off_grid_count(
     grid_names: tuple[StateOrActionName, ...],
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
+    constraint_order: tuple[str, ...],
     bundle: frozendict[TransitionFunctionName, TransitionFunction],
     transition_plans: TargetTransitionPlans,
     target: RegimeName,
@@ -960,6 +963,7 @@ def _build_unbudgeted_off_grid_count(
             func=_build_off_grid_cell(
                 functions=functions,
                 constraints=constraints,
+                constraint_order=constraint_order,
                 bundle=bundle,
                 transition_plans=transition_plans,
                 target=target,
@@ -979,6 +983,7 @@ def _build_off_grid_cell(
     *,
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
+    constraint_order: tuple[str, ...],
     bundle: frozendict[TransitionFunctionName, TransitionFunction],
     transition_plans: TargetTransitionPlans,
     target: RegimeName,
@@ -993,6 +998,7 @@ def _build_off_grid_cell(
     feasibility = _get_feasibility(
         functions=functions,
         constraints=constraints,
+        constraint_order=constraint_order,
         bound_specs=bound_specs,
         bound_periods=bound_periods,
     )
@@ -2715,6 +2721,7 @@ def _discrete_law_feasibility(
     inputs = {
         "functions": functions,
         "constraints": constraints,
+        "constraint_order": phase.constraint_order,
         "regime_law": regime_law,
         "target": target,
     }
@@ -2733,6 +2740,7 @@ def _get_routed_feasibility(
     *,
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
+    constraint_order: tuple[str, ...],
     regime_law: RegimeTransitionFunction | None,
     target: RegimeName,
 ) -> Callable[..., BoolND]:
@@ -2740,7 +2748,11 @@ def _get_routed_feasibility(
     # Without bound specifications the conjunction is a plain boolean.
     feasibility = cast(
         "ConstraintFunction",
-        _get_feasibility(functions=functions, constraints=constraints),
+        _get_feasibility(
+            functions=functions,
+            constraints=constraints,
+            constraint_order=constraint_order,
+        ),
     )
     if regime_law is None:
         return feasibility
@@ -3029,10 +3041,17 @@ def _evaluate_on_feasible_rows(
     """
     functions, constraints = phase.feasibility_pools_by_period[period]
     feasibility = (
-        _get_feasibility(functions=functions, constraints=constraints)
+        _get_feasibility(
+            functions=functions,
+            constraints=constraints,
+            constraint_order=phase.constraint_order,
+        )
         if memory is None
         else memory.producers.built(
-            builder=_get_feasibility, functions=functions, constraints=constraints
+            builder=_get_feasibility,
+            functions=functions,
+            constraints=constraints,
+            constraint_order=phase.constraint_order,
         )
     )
     feasibility = cast("ConstraintFunction", feasibility)

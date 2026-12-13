@@ -62,6 +62,7 @@ def test_native_action_partition_replicates_active_owner_integrity(
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
+        constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
         functions=frozendict(

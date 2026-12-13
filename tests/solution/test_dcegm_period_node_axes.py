@@ -257,7 +257,7 @@ def test_period_groups_keep_their_actual_child_health_extents(
 
 def test_conflicting_target_meshes_within_one_group_remain_refused() -> None:
     with pytest.raises(
-        ExecutionPlanningError, match="under one target and 3 under 'young'"
+        ExecutionPlanningError, match="3 nodes under one target and 2 under 'old'"
     ):
         _model(short_old_health=True, overlapping_children=True)
 

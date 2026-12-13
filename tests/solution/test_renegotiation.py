@@ -367,17 +367,7 @@ def _assert_same_raw_results(
 ) -> None:
     import jax  # noqa: PLC0415
 
-    # Compare every field and leaf with the same mapping-container representation.
-    actual_tree, expected_tree = (
-        {
-            name: {
-                period: replace(data, shocks=dict(data.shocks))
-                for period, data in periods.items()
-            }
-            for name, periods in result.raw_results.items()
-        }
-        for result in (actual, expected)
-    )
+    actual_tree, expected_tree = actual.raw_results, expected.raw_results
     assert jax.tree.structure(actual_tree) == jax.tree.structure(expected_tree)
     for got, want in zip(
         jax.tree.leaves(actual_tree),

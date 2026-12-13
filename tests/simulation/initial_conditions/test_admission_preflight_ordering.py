@@ -140,12 +140,20 @@ def test_unused_regime_feasibility_is_neither_built_nor_traced(
     visited = []
 
     def observe(
-        *, functions: EconFunctionsMapping, constraints: ConstraintFunctionsMapping
+        *,
+        functions: EconFunctionsMapping,
+        constraints: ConstraintFunctionsMapping,
+        constraint_order: tuple[str, ...],
     ) -> ConstraintFunction:
         assert constraints is not unused, "Unused-regime constraints were composed."
         visited.append(constraints)
         return cast(
-            "ConstraintFunction", original(functions=functions, constraints=constraints)
+            "ConstraintFunction",
+            original(
+                functions=functions,
+                constraints=constraints,
+                constraint_order=constraint_order,
+            ),
         )
 
     monkeypatch.setattr(initial_module, "_get_feasibility", observe)

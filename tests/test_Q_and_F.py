@@ -122,6 +122,7 @@ def test_get_Q_and_F_function() -> None:
         flat_param_names=flat_param_names,
         functions=solve.functions,
         constraints=solve.constraints,
+        constraint_order=solve.constraint_order,
         members=SELF,
     )
 
@@ -155,6 +156,7 @@ class _FeasibilityInputs(TypedDict, closed=True):
 
     functions: frozendict[str, UserFunction]
     constraints: frozendict[str, UserFunction]
+    constraint_order: tuple[str, ...]
 
 
 def _zero_utility() -> FloatND:
@@ -202,7 +204,15 @@ def internal_functions_illustrative() -> _FeasibilityInputs:
 
     functions = frozendict({"utility": _zero_utility, "age": age})
 
-    return {"functions": functions, "constraints": constraints}
+    return {
+        "functions": functions,
+        "constraints": constraints,
+        "constraint_order": (
+            "mandatory_retirement_constraint",
+            "mandatory_lagged_retirement_constraint",
+            "absorbing_retirement_constraint",
+        ),
+    }
 
 
 @pytest.mark.illustrative
@@ -306,7 +316,14 @@ def test_get_combined_constraint() -> None:
     def h() -> None:
         return None
 
+    with pytest.raises(ValueError, match="each active constraint once"):
+        _get_feasibility(
+            functions=frozendict(),
+            constraints=frozendict({"f": f, "g": g}),  # ty: ignore[invalid-argument-type]
+            constraint_order=("f", "f"),
+        )
     combined_constraint = _get_feasibility(
+        constraint_order=("g", "f"),
         functions=frozendict({"utility": _zero_utility, "h": h}),  # ty: ignore[invalid-argument-type]
         constraints=frozendict({"f": f, "g": g}),  # ty: ignore[invalid-argument-type]
     )
@@ -350,6 +367,7 @@ def test_get_U_and_F_with_annotated_constraints() -> None:
 
     # This should not raise AnnotationMismatchError
     U_and_F = _get_U_and_F(
+        constraint_order=("budget_constraint", "positive_consumption_constraint"),
         functions=frozendict({"utility": utility_func}),  # ty: ignore[invalid-argument-type]
         constraints=frozendict(  # ty: ignore[invalid-argument-type]
             {
@@ -598,6 +616,7 @@ def _build_two_target_closure(
         flat_param_names=flat_param_names,
         functions=frozendict({"utility": cast("EconFunction", _sum_utility)}),
         koopmans_aggregator=cast("EconFunction", _epstein_zin_W),
+        constraint_order=(),
         constraints=frozendict(),
         period_targets=period_targets,
         scalar_targets=scalar_targets,
@@ -660,6 +679,7 @@ def test_one_aggregator_for_every_member_is_traced_as_one_call(
             ),
             koopmans_aggregator=cast("EconFunction", LinearAggregator()),
             objective_aggregator=cast("EconFunction", LinearAggregator()),
+            constraint_order=(),
             constraints=frozendict(),
             period_targets=("low", "high"),
             transitions=frozendict(),

@@ -361,6 +361,7 @@ def test_actual_utility_feasibility_and_validity_share_one_floor_evaluation(
     evaluate = cast(
         "q_and_f_module._BoundUtilitiesAndF",
         builder(
+            constraint_order=("borrowing",),
             functions=frozendict(
                 {
                     "floor": cast("EconFunction", floor),
@@ -428,6 +429,7 @@ def test_terminal_action_evaluation_keeps_bound_status_separate_from_F(
     kernel = cast(
         "q_and_f_module._TerminalCollectiveQAndF",
         q_and_f_module.get_Q_and_F_terminal_collective(
+            constraint_order=("borrowing",),
             flat_param_names=frozenset(),
             functions=frozendict(functions),
             constraints=frozendict(
@@ -485,6 +487,7 @@ def test_nonterminal_action_evaluation_shares_flow_before_continuation(
 
     utility_name = member_name(base="utility", member=regime_members[0])
     flow = q_and_f_module._get_U_and_F(
+        constraint_order=("borrowing",),
         functions=frozendict(
             {
                 "floor": cast("EconFunction", floor),
@@ -550,6 +553,7 @@ def test_private_flow_transport_does_not_shadow_user_inputs(*, evaluated: bool) 
         return {}
 
     flow = q_and_f_module._get_U_and_F(
+        constraint_order=("borrowing",),
         functions=frozendict(
             {
                 "floor": cast("EconFunction", floor),
@@ -616,6 +620,7 @@ def test_literal_floors_keep_the_feature_free_utility_feasibility_path() -> None
         return savings >= 0.0
 
     evaluate = q_and_f_module._get_U_and_F(
+        constraint_order=("borrowing",),
         functions=frozendict({"utility": cast("EconFunction", utility)}),
         constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(bound,),

@@ -425,6 +425,9 @@ class SolutionPhase:
     `None` — the regime has nothing age-specialized — falls back to `functions`.
     """
 
+    constraint_order: tuple[str, ...]
+    """Constraint names in the order used to build the feasibility DAG."""
+
     constraints: ConstraintFunctionsMapping
     """Immutable mapping of constraint names to feasibility predicates."""
 
@@ -1258,6 +1261,9 @@ class SimulationPhase:
 
     functions: EconFunctionsMapping
     """Immutable mapping of function names to internal user functions."""
+
+    constraint_order: tuple[str, ...]
+    """Constraint names in the order used to build the feasibility DAG."""
 
     constraints: ConstraintFunctionsMapping
     """Immutable mapping of constraint names to feasibility predicates."""

@@ -4879,6 +4879,7 @@ def _nnbegm_bank_feasibility(
         bound for bound in regime.simulation.post_decision_bounds if bound.kind == "dag"
     )
     feasibility = _get_feasibility(
+        constraint_order=regime.simulation.constraint_order,
         functions=functions,
         constraints=constraints,
         bound_specs=dag_bounds,

@@ -684,6 +684,7 @@ def get_Q_and_F_terminal_collective(
     flat_param_names: frozenset[QualifiedName],
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
+    constraint_order: tuple[str, ...],
     members: tuple[str, ...],
     bound_specs: tuple[PostDecisionBoundSpec, ...] = (),
 ) -> QAndFFunction:
@@ -704,6 +705,7 @@ def get_Q_and_F_terminal_collective(
         flat_param_names: Frozenset of flat parameter names for the regime.
         functions: Immutable mapping of function names to internal user functions;
             carries `utility_<s>` for each member in place of `utility`.
+        constraint_order: Names of the active constraints in declaration order.
         constraints: Immutable mapping of constraint names to internal user functions.
         members: Ordered member names; fixes the trailing-axis order.
 
@@ -715,6 +717,7 @@ def get_Q_and_F_terminal_collective(
     utilities_and_F = _get_U_and_F(
         functions=functions,
         constraints=constraints,
+        constraint_order=constraint_order,
         utility_names=tuple(map(_member_utility_name, members)),
         bound_specs=bound_specs,
     )
@@ -1271,6 +1274,7 @@ def get_Q_and_F_collective(
     flat_param_names: frozenset[QualifiedName],
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
+    constraint_order: tuple[str, ...],
     period_targets: tuple[RegimeName, ...],
     scalar_targets: tuple[RegimeName, ...] = (),
     transitions: TransitionFunctionsMapping,
@@ -1324,6 +1328,7 @@ def get_Q_and_F_collective(
         functions: Immutable mapping of function names to internal user
             functions; carries `utility_<s>` for each member in place of
             `utility`, plus the shared `H`.
+        constraint_order: Names of the active constraints in declaration order.
         constraints: Immutable mapping of constraint names to internal user
             functions.
         period_targets: Carry targets whose continuation enters E[V^κ] this
@@ -1394,6 +1399,7 @@ def get_Q_and_F_collective(
     utilities_and_F = _get_U_and_F(
         functions=functions,
         constraints=constraints,
+        constraint_order=constraint_order,
         utility_names=tuple(map(_member_utility_name, members)),
         bound_specs=bound_specs,
     )
@@ -5184,6 +5190,7 @@ def _get_U_and_F(
     *,
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
+    constraint_order: tuple[str, ...],
     utility_names: tuple[str, ...] = ("utility",),
     bound_specs: tuple[PostDecisionBoundSpec, ...] = (),
 ) -> Callable[..., UtilitiesAndF]:
@@ -5204,6 +5211,7 @@ def _get_U_and_F(
 
     Args:
         functions: Immutable mapping of function names to internal user functions.
+        constraint_order: Names of the active constraints in declaration order.
         constraints: Immutable mapping of constraint names to internal user functions.
         utility_names: DAG target names of the felicity functions, in the order
             their values are returned. `("utility",)` (the default) is the
@@ -5230,13 +5238,18 @@ def _get_U_and_F(
             },
         }
     )
+    if (
+        len(constraint_order) != len(constraints)
+        or set(constraint_order) != constraints.keys()
+    ):
+        raise ValueError("The feasibility order must name each active constraint once.")
     runtime_bounds = tuple(bound for bound in bound_specs if bound.kind == "dag")
     if runtime_bounds:
         target_names = tuple(
             dict.fromkeys(
                 (
                     *utility_names,
-                    *constraints,
+                    *constraint_order,
                     *(cast("str", bound.lower_target) for bound in runtime_bounds),
                 )
             )
@@ -5250,14 +5263,16 @@ def _get_U_and_F(
             ),
             target_names=target_names,
             utility_names=utility_names,
-            constraint_names=tuple(constraints),
+            constraint_names=constraint_order,
             bound_specs=runtime_bounds,
         )
     return _CanonicalUtilitiesAndF(
         function=concatenate_functions(
             functions={
                 "feasibility": _get_feasibility(
-                    functions=functions, constraints=constraints
+                    functions=functions,
+                    constraints=constraints,
+                    constraint_order=constraint_order,
                 ),
                 **dict(functions),
             },
@@ -5311,6 +5326,7 @@ def _get_feasibility(
     *,
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
+    constraint_order: tuple[str, ...],
     bound_specs: tuple[PostDecisionBoundSpec, ...] = (),
     bound_periods: tuple[int, ...] = (),
 ) -> ConstraintFunction | _BoundFeasibility:
@@ -5318,16 +5334,23 @@ def _get_feasibility(
 
     Args:
         functions: Immutable mapping of function names to internal user functions.
+        constraint_order: Names of the active constraints in declaration order.
         constraints: Immutable mapping of constraint names to internal user functions.
 
     Returns:
         The combined constraint function (feasibility).
 
     """
+    if (
+        len(constraint_order) != len(constraints)
+        or set(constraint_order) != constraints.keys()
+    ):
+        raise ValueError("The feasibility order must name each active constraint once.")
     if any(bound.kind == "dag" for bound in bound_specs):
         flow = _get_U_and_F(
             functions=functions,
             constraints=constraints,
+            constraint_order=constraint_order,
             utility_names=(),
             bound_specs=bound_specs,
         )
@@ -5340,7 +5363,7 @@ def _get_feasibility(
         "ConstraintFunction",
         concatenate_functions(
             functions=dict(constraints) | dict(functions),
-            targets=list(constraints),
+            targets=list(constraint_order),
             aggregator=jnp.logical_and,
             aggregator_return_type="Feasibility",
             set_annotations=True,
