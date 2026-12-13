@@ -12,9 +12,12 @@ from dataclasses import dataclass, field
 from typing import cast
 
 import pytest
+from beartype.door import is_bearable
 
 from _lcm.solution.contract import (
+    ContinuationReaderCapabilities,
     ParamCheck,
+    PeriodKernels,
     SolutionKernels,
     SolverBuildContext,
 )
@@ -191,3 +194,10 @@ def test_param_checks_are_a_mapping_free_tuple() -> None:
 
     assert isinstance(kernels.param_checks, tuple)
     assert not isinstance(kernels.param_checks, Mapping)
+
+
+def test_solver_publication_checks_nested_entries() -> None:
+    """The outer snapshot does not establish a solver entry's type."""
+    assert is_bearable(frozendict({0: frozendict()}), ContinuationReaderCapabilities)
+    assert not is_bearable(frozendict({0: {}}), ContinuationReaderCapabilities)
+    assert not is_bearable(frozendict({0: None}), PeriodKernels)

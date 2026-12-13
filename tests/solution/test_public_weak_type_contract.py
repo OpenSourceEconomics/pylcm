@@ -9,7 +9,7 @@ typed throughout or strongly typed throughout — publishes one subtree and is
 admitted.
 """
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from typing import Literal, Unpack
 
@@ -152,7 +152,7 @@ class _StateAndCandidates:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue]:
+    ) -> frozendict[ReferenceName, PytreeValue]:
         """Return the wealth row and the candidate coordinate it reduces over."""
         assert context.state_action_space is not None
         x = context.state_action_space.states["wealth"]
@@ -165,13 +165,13 @@ class _StateOnly:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue]:
+    ) -> frozendict[ReferenceName, PytreeValue]:
         """Return the wealth row alone."""
         assert context.state_action_space is not None
         return frozendict({"x": context.state_action_space.states["wealth"]})
 
 
-def _programs(*, convention: str) -> Mapping[str, CoreProgram]:
+def _programs(*, convention: str) -> frozendict[str, CoreProgram]:
     """Declare a planned producer publishing a scalar and the consumer reading it."""
     producer = CoreProgram(
         name="source",
@@ -213,10 +213,10 @@ def _programs(*, convention: str) -> Mapping[str, CoreProgram]:
 class _ScalarEdgeKernel:
     """Dispatch the producer, then the consumer reading its published scalar."""
 
-    programs: Mapping[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
     """The two-program graph this kernel publishes."""
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the graph as the sole execution authority."""
         return self.programs
 

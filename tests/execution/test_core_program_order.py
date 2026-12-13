@@ -5,8 +5,6 @@ programs that do not depend on each other keep the order the kernel declares
 through `core_program_order()`. A kernel with one program may omit it.
 """
 
-from collections.abc import Mapping
-
 import jax.numpy as jnp
 import pytest
 
@@ -45,12 +43,12 @@ def _program(name: str) -> CoreProgram:
 
 class _OrderedKernel:
     def __init__(
-        self, *, programs: Mapping[str, CoreProgram], order: tuple[str, ...]
+        self, *, programs: frozendict[str, CoreProgram], order: tuple[str, ...]
     ) -> None:
         self.programs = programs
         self.order = order
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         return self.programs
 
     def core_program_order(self) -> tuple[str, ...]:
@@ -58,10 +56,10 @@ class _OrderedKernel:
 
 
 class _UnorderedKernel:
-    def __init__(self, *, programs: Mapping[str, CoreProgram]) -> None:
+    def __init__(self, *, programs: frozendict[str, CoreProgram]) -> None:
         self.programs = programs
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         return self.programs
 
 

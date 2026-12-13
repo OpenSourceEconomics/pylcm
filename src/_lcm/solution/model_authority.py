@@ -10,15 +10,14 @@ applicability.
 import functools
 import itertools
 import math
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from typing import Annotated, cast
+from typing import cast
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from beartype.vale import IsInstance
 from jax import Array
 
 from _lcm.continuation import (
@@ -116,10 +115,7 @@ lazy from _lcm.regime_building.processing import _TerminalCarryPeriodKernel
 
 # The artifact descriptors of a loaded result's public `SolutionMetadata`, whose
 # field is a `Mapping` the metadata freezes to a `frozendict` on construction.
-type DeclaredArtifactDescriptors = Annotated[
-    Mapping[ArtifactRef, ArtifactDescriptor],  # noqa: EMA001 - the field of the public SolutionMetadata
-    IsInstance[frozendict],
-]
+type DeclaredArtifactDescriptors = frozendict[ArtifactRef, ArtifactDescriptor]
 _EGM_CONTINUATION_ROUTE = ReplayRouteIdentity(
     route_id="pylcm.egm_continuation",
     route_version=1,

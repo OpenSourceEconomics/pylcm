@@ -19,7 +19,6 @@ models' global state are outside this known payload inventory. Canonical descrip
 metadata contains no payload arrays. Host NumPy storage is not JAX device storage.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
@@ -66,12 +65,19 @@ lazy from lcm.solver_api import ArtifactRef
 lazy from lcm.typing import RegimeName
 
 if TYPE_CHECKING:
+    from _lcm.typing import PeriodToRegimeToSimulationPolicy, PeriodToRegimeToVArr
+    from lcm._solver_api.result import _SolutionValuesInput
+    from lcm._solver_api.stores import _ArtifactEntriesInput
+
     type _SolutionInput = SolutionResult
     # A value the budget walk reaches: a store, entry, authority, owned view or
     # prepared reader, a payload or inert metadata, or a container of those.
     type _RetainedValue = (
         ArtifactPayload
-        | ValueStore
+        | _SolutionValuesInput
+        | _ArtifactEntriesInput
+        | PeriodToRegimeToVArr
+        | PeriodToRegimeToSimulationPolicy
         | ArtifactStore
         | _LazyEntry
         | authority_module.ArtifactAuthority
@@ -85,14 +91,10 @@ if TYPE_CHECKING:
         | tuple[_RetainedValue, ...]
         | list[_RetainedValue]
         | frozendict[int, _RetainedValue]
-        # `SolutionResult.values`, typed as the mapping a caller may supply.
-        | Mapping[int, _RetainedValue]  # noqa: EMA001 - a public result field typed as its input
         | frozendict[RegimeName, _RetainedValue]
         | frozendict[tuple[int, RegimeName], _RetainedValue]
         | frozendict[tuple[str, str], _RetainedValue]
         | frozendict[ArtifactRef, _RetainedValue]
-        # `ArtifactStore._entries`, typed as the mapping a caller may supply.
-        | Mapping[ArtifactRef, _RetainedValue]  # noqa: EMA001 - a public store field typed as its input
         | frozendict[ArtifactKey, _RetainedValue]
         | None
     )

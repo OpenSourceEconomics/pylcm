@@ -13,7 +13,7 @@ import dataclasses
 import functools
 import logging
 import operator
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Literal, TypeGuard
 
 import jax
@@ -531,7 +531,9 @@ def _reading_kernels(
     *,
     context: SolverBuildContext,
     function: Callable[..., PytreeValue],
-    argument_builder: Callable[[CoreBuildContext], Mapping[ReferenceName, PytreeValue]],
+    argument_builder: Callable[
+        [CoreBuildContext], frozendict[ReferenceName, PytreeValue]
+    ],
     template: _Carry | _TwoLeafCarry,
     argument_by_leaf: frozendict[tuple[str, ...], str],
     donation_candidates: tuple[str, ...],

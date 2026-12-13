@@ -396,7 +396,7 @@ def test_value_input_planning_accepts_core_without_value_consumers() -> None:
 class _Provider:
     program: CoreProgram
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         return frozendict({"main": self.program})
 
 

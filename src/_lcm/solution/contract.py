@@ -31,7 +31,7 @@ field annotations to resolve to real objects when an instance is constructed.
 
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, fields
 from typing import (
     TYPE_CHECKING,
@@ -44,7 +44,8 @@ from typing import (
 )
 
 import jax
-from beartype.vale import IsInstance
+from beartype.door import is_bearable
+from beartype.vale import Is
 
 from _lcm.certainty_equivalent import CertaintyEquivalent, MemberCertaintyEquivalents
 from _lcm.constraints.processed import ProcessedConstraintsMapping
@@ -768,30 +769,66 @@ class _BoundOuterContinuousMargin:
     a declaration its kernels cannot aggregate."""
 
 
-# The mappings of `SolutionKernels`, which a solver builds: each is a `frozendict`.
+# Solvers publish immutable snapshots. Beartype checks a frozendict's outer
+# type but not its entries. Check the entire publication at the solver boundary.
 type PeriodKernels = Annotated[
-    Mapping[int, PeriodKernel],  # noqa: EMA001 - built by out-of-tree solvers
-    IsInstance[frozendict],
+    frozendict[int, PeriodKernel],
+    Is[
+        lambda data: all(
+            isinstance(period, int) and isinstance(kernel, PeriodKernel)
+            for period, kernel in data.items()
+        )
+    ],
 ]
 type PeriodGroupKeys = Annotated[
-    Mapping[int, Hashable],  # noqa: EMA001 - built by out-of-tree solvers
-    IsInstance[frozendict],
+    frozendict[int, Hashable],
+    Is[
+        lambda data: all(
+            isinstance(period, int) and isinstance(key, Hashable)
+            for period, key in data.items()
+        )
+    ],
 ]
 type TargetReaderCapabilities = Annotated[
-    Mapping[RegimeName, ContinuationCapabilities],  # noqa: EMA001 - built by out-of-tree solvers
-    IsInstance[frozendict],
+    frozendict[RegimeName, ContinuationCapabilities],
+    Is[
+        lambda data: all(
+            isinstance(name, str) and isinstance(reader, ContinuationCapabilities)
+            for name, reader in data.items()
+        )
+    ],
 ]
 type ContinuationReaderCapabilities = Annotated[
-    Mapping[int, TargetReaderCapabilities],  # noqa: EMA001 - built by out-of-tree solvers
-    IsInstance[frozendict],
+    frozendict[int, TargetReaderCapabilities],
+    Is[
+        lambda data: all(
+            isinstance(period, int) and is_bearable(readers, TargetReaderCapabilities)
+            for period, readers in data.items()
+        )
+    ],
 ]
 type QueryInputAuthorities = Annotated[
-    Mapping[int, tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...]],  # noqa: EMA001 - built by out-of-tree solvers
-    IsInstance[frozendict],
+    frozendict[int, tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...]],
+    Is[
+        lambda data: all(
+            isinstance(period, int)
+            and isinstance(slots, tuple)
+            and all(
+                is_bearable(slot, tuple[RegimeName, int, PostDecisionBoundSpec])
+                for slot in slots
+            )
+            for period, slots in data.items()
+        )
+    ],
 ]
 type ArtifactAuthorities = Annotated[
-    Mapping[ArtifactKey, ArtifactAuthority],  # noqa: EMA001 - built by out-of-tree solvers
-    IsInstance[frozendict],
+    frozendict[ArtifactKey, ArtifactAuthority],
+    Is[
+        lambda data: all(
+            isinstance(key, ArtifactKey) and isinstance(authority, ArtifactAuthority)
+            for key, authority in data.items()
+        )
+    ],
 ]
 
 

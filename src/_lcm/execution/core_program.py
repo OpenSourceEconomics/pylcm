@@ -13,10 +13,9 @@ import weakref
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
 
 import jax
-from beartype.vale import IsInstance
 
 from _lcm.continuation import ContinuationPayload
 from _lcm.execution.reductions import ReductionDeclaration
@@ -57,10 +56,7 @@ if TYPE_CHECKING:
     from _lcm.solution.contract import PeriodKernel
 
     type _RetainedArtifactKeys = tuple[ArtifactKey, ...]
-    type _RetainedArtifactPayloadTypes = Annotated[
-        Mapping[ArtifactKey, type[ArtifactPayload]],  # noqa: EMA001 - built by out-of-tree solvers
-        IsInstance[frozendict],
-    ]
+    type _RetainedArtifactPayloadTypes = frozendict[ArtifactKey, type[ArtifactPayload]]
 else:
     # Runtime construction deliberately reaches CoreProgram's exact, deterministic
     # validation instead of a decorator-generated annotation error.
@@ -516,10 +512,7 @@ class CoreBuildContext:
 
 
 # A core's dynamic argument tree, as a solver's argument builder returns it.
-type CoreArguments = Annotated[
-    Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],  # noqa: EMA001 - returned by out-of-tree argument builders
-    IsInstance[frozendict],
-]
+type CoreArguments = frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
 
 # Builds a core's dynamic argument tree: concrete operands at dispatch, shape
 # descriptors when the engine lowers against abstract inputs.
@@ -678,10 +671,7 @@ class MaterializedCoreProgram:
 
 
 # A kernel's programs by name, as `core_programs()` publishes them.
-type CorePrograms = Annotated[
-    Mapping[str, CoreProgram],  # noqa: EMA001 - published by out-of-tree kernels
-    IsInstance[frozendict],
-]
+type CorePrograms = frozendict[str, CoreProgram]
 
 
 @runtime_checkable
@@ -977,7 +967,8 @@ def _snapshot_and_validate_graph(
         raise ValueError(msg)
     order = _resolved_order(names=frozenset(graph), order=order)
     snapshot = frozendict((name, graph[name]) for name in order)
-    for name, program in snapshot.items():
+    for name in order:
+        program = snapshot[name]
         if not isinstance(name, str) or not name:
             msg = f"A core-program graph name must be a non-empty string; got {name!r}."
             raise TypeError(msg)
@@ -1243,10 +1234,7 @@ def materialize_core_program(
     materialized = MaterializedCoreProgram(
         name=program.name,
         function=program.function,
-        # The check above makes the builder's annotated frozendict a concrete one.
-        arguments=cast(
-            "frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]", arguments
-        ),
+        arguments=arguments,
         requirements=program.requirements,
         output_roles=program.output_roles,
         disposition=program.disposition,

@@ -7,9 +7,9 @@ be reconstructed while preserving only the deliberately trusted runtime types an
 artifact templates.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import jax
 
@@ -56,15 +56,29 @@ from lcm.solver_api import (
 from lcm.typing import RegimeName
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from typing import Protocol
+
+    class _InputItems[K, V](Protocol):
+        """Read a public result field exactly once before it is trusted."""
+
+        def items(self) -> Iterable[tuple[K, V]]: ...
+
+    class _AuthorityLookup(_InputItems[ArtifactRef, ArtifactAuthority], Protocol):
+        """Resolve the authority for one retained artifact."""
+
+        def get(self, key: ArtifactRef, /) -> ArtifactAuthority | None: ...
+
     type _ArtifactStoreBoundary = ArtifactStore
     type _ValueStoreBoundary = ValueStore
-    type _OmissionsInput = Mapping[ArtifactRef, OmissionReason]  # noqa: EMA001 - hostile public input; the body refuses a non-frozendict with its own TypeError
+    type _OmissionsInput = _InputItems[ArtifactRef, OmissionReason]
     type _OmissionsSnapshot = frozendict[ArtifactRef, OmissionReason]
-    type _AuthoritiesInput = Mapping[ArtifactRef, ArtifactAuthority]  # noqa: EMA001 - hostile public input; the body refuses a non-frozendict with its own TypeError
+    type _AuthoritiesInput = _AuthorityLookup
     type _AuthoritiesSnapshot = frozendict[ArtifactRef, ArtifactAuthority]
 else:
     # Explicit body checks own these hostile-input boundaries; runtime annotation
     # traversal must not inspect their contents first.
+    type _InputItems[K, V] = object
     type _ArtifactStoreBoundary = object
     type _ValueStoreBoundary = object
     type _OmissionsInput = object
@@ -75,7 +89,7 @@ else:
 
 # keyword-only-exempt: primary-argument=mapping
 def capture_exact_mapping[RawKey, RawValue, Key, Value](
-    mapping: Mapping[RawKey, RawValue],  # noqa: EMA001 - hostile public input; the body refuses a non-frozendict with its own TypeError
+    mapping: _InputItems[RawKey, RawValue],
     *,
     label: str,
     snapshot_key: Callable[[RawKey], Key],
@@ -83,14 +97,12 @@ def capture_exact_mapping[RawKey, RawValue, Key, Value](
 ) -> frozendict[Key, Value]:
     """Own one exact mapping through one canonicalizing item traversal.
 
-    ``frozendict`` can proxy an arbitrary ``Mapping`` implementation. Its
-    ``items()``, ``values()``, and ``len()`` operations may therefore execute backing
-    code or expose different views. Consume exactly one item iterator, normalize
-    traversal failures, and only hash keys after their canonical snapshot exists.
+    Reject subclasses before traversal. Consume one item iterator, normalize
+    traversal failures and only hash keys after their canonical snapshot exists.
     """
     if type(mapping) is not frozendict:
         raise TypeError(f"{label} must be an immutable exact mapping.")
-    source = mapping
+    source = cast("frozendict[RawKey, RawValue]", mapping)
     try:
         iterator = iter(source.items())
     except Exception as error:
@@ -949,7 +961,7 @@ def _validate_leaf_fields(
 
 # keyword-only-exempt: primary-argument=value
 def _require_exact_mapping[Key, Value](
-    value: Mapping[Key, Value],  # noqa: EMA001 - hostile public input; the body refuses a non-frozendict with its own TypeError
+    value: _InputItems[Key, Value],
     *,
     label: str,
 ) -> None:

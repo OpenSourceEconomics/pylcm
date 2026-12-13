@@ -265,7 +265,7 @@ def _terminal_value_and_counter() -> tuple[FloatND, Counter]:  # noqa: PAN006 - 
 class _TerminalArgumentBuilder:
     """Build the empty dynamic argument map for the terminal scalar core."""
 
-    def __call__(self, _context: CoreBuildContext) -> Mapping[str, jax.Array]:
+    def __call__(self, _context: CoreBuildContext) -> frozendict[str, jax.Array]:
         """Return the terminal core's public empty argument view."""
         return frozendict({})
 
@@ -276,7 +276,7 @@ class _ArgumentBuilder:
 
     regime_name: RegimeName
 
-    def __call__(self, context: CoreBuildContext) -> Mapping[str, jax.Array]:
+    def __call__(self, context: CoreBuildContext) -> frozendict[str, jax.Array]:
         """Read only public state, action, and continuation views."""
         state_action_space = cast("StateActionSpace", context.state_action_space)
         continuation = cast(
@@ -297,11 +297,11 @@ class _ArgumentBuilder:
 class _PeriodKernel:
     """Uniform period adapter dispatching one retention-scoped core."""
 
-    programs: Mapping[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
     order: tuple[str, ...] = ()
     """The programs' names in the order the kernel declares; empty for one program."""
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the core graph consumed by the common planner."""
         return self.programs
 
@@ -919,7 +919,7 @@ class _TargetValueArgumentBuilder:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, jax.Array | Mapping[RegimeName, FloatND]]:
+    ) -> frozendict[str, jax.Array | frozendict[RegimeName, FloatND]]:
         """Read public states, the counter, and the declared targets' values."""
         state_action_space = cast("StateActionSpace", context.state_action_space)
         continuation = cast(

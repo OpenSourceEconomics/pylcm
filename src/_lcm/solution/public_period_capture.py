@@ -7,14 +7,12 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import NoReturn
 
 import jax
 import jaxlib
 import numpy as np
-from beartype.vale import IsInstance
 from jaxlib import (
     _hlo,  # ty: ignore[missing-module-member] - installed native API has no stub
 )
@@ -41,10 +39,7 @@ _GRID_SEARCH_ROUTE = "_lcm.solution.grid_search._GridSearchPeriodKernel"
 # by name or number, a sequence, a set of names or numbers, or a JSON scalar.
 # The source identity of a public `PeriodCapture`, which freezes the
 # `Mapping` it is given to a `frozendict`.
-type SourceIdentity = Annotated[
-    Mapping[str, str],  # noqa: EMA001 - the field of the public PeriodCapture
-    IsInstance[frozendict],
-]
+type SourceIdentity = frozendict[str, str]
 
 type _Metadata = (
     enum.Enum
@@ -113,7 +108,7 @@ def prepare_period_capture(
         identity=period_identity(
             model_fingerprint=model_fingerprint,
             params_fingerprint=params_fingerprint,
-            source_identity=request.source_identity,
+            source_identity=frozendict(request.source_identity),
             execution=execution,
         ),
     )

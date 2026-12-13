@@ -3664,7 +3664,7 @@ class Model:
             authority = snapshot_solution_authority(
                 bind_declared_solution_authority(
                     authority=declared_authority,
-                    artifact_descriptors=metadata.artifact_descriptors,
+                    artifact_descriptors=frozendict(metadata.artifact_descriptors),
                     regimes=self._regimes,
                     flat_params=flat_params,
                     array_copier=array_copier,
