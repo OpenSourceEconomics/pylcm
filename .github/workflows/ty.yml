@@ -53,11 +53,8 @@ jobs:
         # No mapping view under `src/` feeds a splat, a tuple or list, an array
         # constructor or `enumerate`, or it carries a `# noqa: MORxxx - <reason>`.
         run: pixi run -e type-checking prek run mapping-order --all-files
-      - name: Ratchet engine Mapping annotations down to frozendict
+      - name: Require concrete mapping annotations in the engine
         shell: bash {0}
-        # No file under `src/_lcm` gains a `Mapping` annotation over its count in
-        # `tests/ci/engine-mapping-baseline.json`, and a lowered count lowers the
-        # baseline; a deliberate use carries a `# noqa: EMA001 - <reason>`.
         run: pixi run -e type-checking prek run engine-mapping-annotations --all-files
       - name: Refuse dead internal and test code
         shell: bash {0}

@@ -41,14 +41,18 @@ def simulate_subsidy(*, income: FloatND, cutoff: FloatND) -> FloatND:
 def test_collect_reads_a_schedule_declared_on_a_phased_solve_variant() -> None:
     """A `Phased` entry contributes the declaration its solve variant carries."""
     registry = collect_nbegm_metadata(
-        functions={"subsidy": Phased(solve=subsidy, simulate=simulate_subsidy)}
+        functions=frozendict(
+            {"subsidy": Phased(solve=subsidy, simulate=simulate_subsidy)}
+        )
     )
     assert registry.piecewise_affine_schedules[0].output == "subsidy"
 
 
 def test_collect_ignores_a_none_entry() -> None:
     """A `None` entry (a model-level broadcast mask) contributes no declaration."""
-    registry = collect_nbegm_metadata(functions={"mask": None, "subsidy": subsidy})
+    registry = collect_nbegm_metadata(
+        functions=frozendict({"mask": None, "subsidy": subsidy})
+    )
     assert len(registry.piecewise_affine_schedules) == 1
 
 
@@ -56,11 +60,11 @@ def test_collect_rejects_two_schedules_declaring_the_same_output() -> None:
     """Two schedules on one output would collide in the threshold parameter names."""
     with pytest.raises(NBEGMCaseError, match=r"both declare the output 'subsidy'"):
         collect_nbegm_metadata(
-            functions={"subsidy": subsidy, "subsidy_again": subsidy_again}
+            functions=frozendict({"subsidy": subsidy, "subsidy_again": subsidy_again})
         )
 
 
 def test_collect_rejects_a_schedule_without_breakpoints() -> None:
     """An empty schedule still routes the regime through the breakpoint kernels."""
     with pytest.raises(NBEGMCaseError, match=r"'rebate' declares no breakpoint"):
-        collect_nbegm_metadata(functions={"rebate": rebate})
+        collect_nbegm_metadata(functions=frozendict({"rebate": rebate}))

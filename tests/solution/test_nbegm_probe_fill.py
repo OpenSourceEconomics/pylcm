@@ -18,7 +18,6 @@ only ever appears in a state-transition law is classified from that law.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from typing import NotRequired, TypedDict, Unpack, cast
 
 import jax
@@ -47,7 +46,6 @@ from lcm.typing import (
     ScalarBool,
     ScalarFloat,
     ScalarInt,
-    UserFunction,
 )
 
 
@@ -82,14 +80,6 @@ def _schedule_fill(**kwargs: Unpack[_ProbeFillKwargs]) -> MappingLeaf:
 def _schedule_entry(*, schedule: MappingLeaf, key: str) -> FloatND:
     """One entry of a grouped param, as the array its consumers read."""
     return cast("Mapping[str, FloatND]", schedule.data)[key]
-
-
-@dataclass(frozen=True)
-class _FakeRegime:
-    """Stand-in carrying only the regime slot the classifiers read."""
-
-    functions: Mapping[str, UserFunction] = field(default_factory=dict)
-    """The regime's functions, keyed by name."""
 
 
 def _rate_term(*, liquid: ContinuousState, rate_of_return: ScalarFloat) -> FloatND:
@@ -587,12 +577,8 @@ def test_annotation_source_functions_includes_a_reachable_target_regime() -> Non
     sources = _annotation_source_functions(
         functions=frozendict({}),
         transitions=frozendict({"retired": frozendict({})}),
-        user_regimes=frozendict(
-            {
-                "retired": _FakeRegime(
-                    functions=frozendict({"eligible": _reads_a_threshold_flag})
-                )
-            }
+        functions_by_target=frozendict(
+            {"retired": frozendict({"eligible": _reads_a_threshold_flag})}
         ),
     )
     assert "crossed_threshold" in _annotated_bool_arg_names(functions=sources)
@@ -607,12 +593,10 @@ def test_annotation_source_functions_skips_an_unreachable_regime() -> None:
     sources = _annotation_source_functions(
         functions=frozendict({}),
         transitions=frozendict({"retired": frozendict({})}),
-        user_regimes=frozendict(
+        functions_by_target=frozendict(
             {
-                "retired": _FakeRegime(functions=frozendict({})),
-                "working": _FakeRegime(
-                    functions=frozendict({"eligible": _reads_a_threshold_flag})
-                ),
+                "retired": frozendict({}),
+                "working": frozendict({"eligible": _reads_a_threshold_flag}),
             }
         ),
     )

@@ -13,12 +13,13 @@ re-measured conservatively on every snapshot.
 """
 
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import cast
 
 import jax
 
+from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.execution.value_transfer import ResolvedValueTransfer
 from _lcm.simulation.host_operations import (
     ProfiledSimulationOperations,
@@ -181,7 +182,7 @@ class SimulationMemory:
         )
 
     def replace_outputs(
-        self, *, tree: Sequence[Mapping[RegimeName, PytreeByPeriod]]
+        self, *, tree: Sequence[dict[RegimeName, dict[int, PeriodRegimeSimulationData]]]
     ) -> None:
         """Reset publication metadata after offload and release of the old owners."""
         self.outputs = measure_buffer_footprint(tree=tuple(tree))

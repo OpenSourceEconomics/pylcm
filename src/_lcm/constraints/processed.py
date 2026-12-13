@@ -14,7 +14,6 @@ normalizes to the comparison it stands for, which is what lets a solver prove
 it against its own savings grid.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 from _lcm.constraints.ir import Compare, Const, conjuncts, dependencies_of
@@ -77,7 +76,7 @@ class ProcessedConstraint:
         return conjuncts(self.condition.expression)
 
     def as_function(
-        self, *, pool: Mapping[FunctionName, UserFunction] | None = None
+        self, *, pool: frozendict[FunctionName, UserFunction] | None = None
     ) -> ConstraintFunction:
         """Build the DAG-composable predicate this constraint is evaluated through.
 
@@ -91,7 +90,7 @@ class ProcessedConstraint:
             A callable whose signature names the constraint's dependencies.
 
         """
-        return as_constraint_function(constraint=self, pool=pool or {})
+        return as_constraint_function(constraint=self, pool=pool or frozendict())
 
     @property
     def is_opaque(self) -> bool:
@@ -113,7 +112,7 @@ class ProcessedConstraint:
 
 def normalize_constraints(
     *,
-    constraints: Mapping[FunctionName, ConstraintLike],
+    constraints: frozendict[FunctionName, ConstraintLike],
 ) -> frozendict[FunctionName, ProcessedConstraint]:
     """Bring every declared constraint into the form solvers consume.
 

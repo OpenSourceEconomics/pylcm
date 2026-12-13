@@ -4,7 +4,7 @@ A conditional action is a continuous action that is active only under some value
 discrete actions; these helpers normalize its conditions and locate its inactive node.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 
 import numpy as np
@@ -24,7 +24,7 @@ type UserDiscreteValues = (
 
 def normalize_conditions(
     *,
-    active_when: Mapping[ActionName, UserDiscreteValues],
+    active_when: frozendict[ActionName, UserDiscreteValues],
 ) -> frozendict[ActionName, frozenset[DiscreteGridValue]]:
     """Return each condition's admitted values as a frozenset of Python numbers.
 

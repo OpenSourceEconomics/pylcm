@@ -312,8 +312,8 @@ class EGM(OneMarginSolver):
             )
             raise ModelInitializationError(msg)
 
-        state_grids = _solve_grids(slot=user_regime.states)
-        action_grids = _solve_grids(slot=user_regime.actions)
+        state_grids = _solve_grids(slot=frozendict(user_regime.states))
+        action_grids = _solve_grids(slot=frozendict(user_regime.actions))
         continuous_states = _continuous_non_process_names(grids=state_grids)
         continuous_actions = _continuous_non_process_names(grids=action_grids)
         if len(continuous_states) != 1:

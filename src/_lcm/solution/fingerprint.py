@@ -337,7 +337,7 @@ _JAX_NUMERIC_PYTHON_FUNCTIONS = tuple(
     (value, value.__code__)
     for ufunc in _JAX_NUMPY_UFUNCS
     for value in cast(  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
-        "Mapping[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
+        "frozendict[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
     ).values()
     if isinstance(value, types.FunctionType)
 )
@@ -361,7 +361,7 @@ _JAX_NUMERIC_PJIT_FUNCTIONS = tuple(
     (value, vars(value).get("_fun"), getattr(vars(value).get("_fun"), "__code__", None))
     for ufunc in _JAX_NUMPY_UFUNCS
     for value in cast(  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
-        "Mapping[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
+        "frozendict[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
     ).values()
     if type(value) is _JAX_PJIT_FUNCTION_TYPE
 )

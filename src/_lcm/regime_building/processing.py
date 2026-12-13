@@ -4608,6 +4608,7 @@ def _prepare_numerical_solution_phase(
     )
 
     routing = _route_constraints(
+        constraint_order=user_regimes[regime_name].constraint_order,
         constraints=routing_constraints,
         solver=solver,
         regime_name=regime_name,
@@ -5942,6 +5943,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     )
 
     routing = _route_constraints(
+        constraint_order=user_regime.constraint_order,
         constraints=spec.simulation.constraints,
         solver=solver,
         regime_name=regime_name,
@@ -8772,7 +8774,9 @@ def _get_conditioned_weights_func(
     )
     nodes = grid.get_gridpoints()
     by_code = {
-        param: sigma_array_by_code(cond_grid=conditioning_grid, by=declaration.by)
+        param: sigma_array_by_code(
+            cond_grid=conditioning_grid, by=frozendict(declaration.by)
+        )
         for param, declaration in grid.conditioned_params
     }
     fixed = {param: value for param, value in grid.params.items() if param != "n_std"}
@@ -10681,18 +10685,20 @@ def _canonical_constraint_routing_inputs(
         {
             **constraints,
             **normalize_constraints(
-                constraints={
-                    name: cast("UserFunction", pool[name])
-                    for name, constraint in constraints.items()
-                    if (
-                        constraint.is_opaque
-                        or (
-                            isinstance(query_model, NBEGMQueryModel)
-                            and name in query_model.evaluated_predicate_names
+                constraints=frozendict(
+                    {
+                        name: cast("UserFunction", pool[name])
+                        for name, constraint in constraints.items()
+                        if (
+                            constraint.is_opaque
+                            or (
+                                isinstance(query_model, NBEGMQueryModel)
+                                and name in query_model.evaluated_predicate_names
+                            )
                         )
-                    )
-                    and name not in query_model.authority.bound.declaration_names
-                }
+                        and name not in query_model.authority.bound.declaration_names
+                    }
+                )
             ),
         }
     )
@@ -10700,6 +10706,7 @@ def _canonical_constraint_routing_inputs(
 
 def _route_constraints(
     *,
+    constraint_order: tuple[FunctionName, ...],
     constraints: ProcessedConstraintsMapping,
     solver: Solver,
     regime_name: RegimeName,
@@ -10723,6 +10730,7 @@ def _route_constraints(
     unrestricted, so no constraint is discharged on its behalf.
 
     Args:
+        constraint_order: Constraint names in declaration order.
         constraints: The phase's normalized constraints, before any narrowing.
         solver: The regime's bound solver.
         regime_name: Name of the regime being built.
@@ -10758,6 +10766,9 @@ def _route_constraints(
             plan=None, evaluated_names=frozenset(constraints)
         )
     plan = plan_constraints(
+        constraint_order=tuple(
+            name for name in constraint_order if name in constraints
+        ),
         constraints=constraints,
         routes=routes,
         context=ConstraintContext(
@@ -10892,8 +10903,9 @@ def _fail_if_a_synthesized_constraint_is_unmet(
     if routes is None:
         return
     plan = plan_constraints(
+        constraint_order=(constraint_name,),
         constraints=normalize_constraints(
-            constraints={constraint_name: constraint_func}
+            constraints=frozendict({constraint_name: constraint_func})
         ),
         routes=routes,
         context=ConstraintContext(

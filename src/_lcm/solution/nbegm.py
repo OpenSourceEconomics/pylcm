@@ -243,7 +243,6 @@ from _lcm.utils.dispatchers import map_over_leading_axis
 from _lcm.utils.functools import array_result, is_user_function
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.case_piece import CaseBoundary, EqualityOwner, PiecewiseAffineMeta
-from lcm.collective import CollectiveUtility
 from lcm.condition import Ref
 from lcm.exceptions import (
     ExecutionPlanningError,
@@ -252,7 +251,6 @@ from lcm.exceptions import (
 )
 from lcm.fixed_forms import cash_on_hand_with_subsidy
 from lcm.grids import DiscreteGrid
-from lcm.phased import Phased
 from lcm.solver_api import (
     EGM_CONTINUATION,
     EGM_ENDOGENOUS_COORDINATE,
@@ -339,7 +337,7 @@ else:
 
 # A regime's function slot as the probe classifiers read it. Solver runtime
 # modules never import `lcm.regime`, so the slot's union is spelled out here.
-type _FunctionEntry = UserFunction | Phased | CollectiveUtility | None
+
 
 # Key under which ride-along periods share one compiled core: the continuation
 # targets either side of a `"|"` separator, followed by those targets'
@@ -2005,7 +2003,7 @@ def _resolve_nbegm_feasibility(
             for constraint in constraints
             for surface in _required_bound_surfaces(constraint=constraint)
         ),
-        params=params,
+        params=frozendict(params),
     )
     partition = resolve_axis_partition(
         start=liquid[0],
@@ -5172,7 +5170,19 @@ def _probe_annotation_sources(
     return _annotation_source_functions(
         functions=context.functions,
         transitions=context.transitions,
-        user_regimes=context.user_regimes,
+        functions_by_target=frozendict(
+            {
+                target: frozendict(
+                    {
+                        name: func
+                        for name, func in context.user_regimes[target].functions.items()
+                        if is_user_function(func)
+                    }
+                )
+                for target in context.transitions
+                if target in context.user_regimes
+            }
+        ),
         compute_regime_transition_probs=context.compute_regime_transition_probs,
     )
 
@@ -5258,23 +5268,15 @@ def _probe_arg_spellings(
     return (arg_name, f"{func_name}__{arg_name}")
 
 
-@runtime_checkable
-class _DeclaresFunctions(Protocol):
-    """A regime as the probe classifiers read it: through its declared functions."""
-
-    @property
-    def functions(self) -> Mapping[FunctionName, _FunctionEntry]:  # noqa: EMA001 - the field of the public Regime
-        """The regime's functions, keyed by name."""
-        ...
-
-
 def _annotation_source_functions(
     *,
     functions: frozendict[str, UserFunction],
     transitions: frozendict[
         RegimeName, frozendict[TransitionFunctionName, UserFunction]
     ],
-    user_regimes: frozendict[RegimeName, _DeclaresFunctions] = frozendict({}),
+    functions_by_target: frozendict[
+        RegimeName, frozendict[FunctionName, UserFunction]
+    ] = frozendict(),
     compute_regime_transition_probs: UserFunction | None = None,
 ) -> frozendict[str, UserFunction]:
     """Every function whose signature classifies a probe fill.
@@ -5302,10 +5304,8 @@ def _annotation_source_functions(
             func = getattr(candidate, "func", candidate)
             if callable(func):
                 sources[f"{target}__{law_name}"] = func
-        target_functions = getattr(user_regimes.get(target), "functions", {})
-        for func_name, func in target_functions.items():
-            if callable(func) and func_name not in sources:
-                sources[func_name] = func
+        for func_name, func in functions_by_target.get(target, frozendict()).items():
+            sources[f"{target}__{func_name}"] = func
     if compute_regime_transition_probs is not None:
         sources["compute_regime_transition_probs"] = compute_regime_transition_probs
     return frozendict(sources)
@@ -10076,7 +10076,7 @@ def _collect_nbegm_schedule_discrete_spec(
     user_functions = {
         name: func for name, func in context.functions.items() if callable(func)
     }
-    registry = collect_nbegm_metadata(functions=user_functions)
+    registry = collect_nbegm_metadata(functions=frozendict(user_functions))
     schedules = registry.piecewise_affine_schedules
     if any(schedule.variable != liquid_state_name for schedule in schedules):
         msg = (

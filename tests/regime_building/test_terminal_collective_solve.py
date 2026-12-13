@@ -63,7 +63,7 @@ def test_terminal_collective_regime_solves_with_member_axis() -> None:
         prepared_structure=build_prepared_structure(
             user_regimes=finalize_regimes(
                 user_regimes=frozendict({"couple": regime}),
-                derived_categoricals={},
+                derived_categoricals=frozendict(),
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
                 laws=laws,
@@ -73,7 +73,7 @@ def test_terminal_collective_regime_solves_with_member_axis() -> None:
         ),
         user_regimes=finalize_regimes(
             user_regimes=frozendict({"couple": regime}),
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
             laws=laws,
@@ -85,7 +85,7 @@ def test_terminal_collective_regime_solves_with_member_axis() -> None:
 
     _bi_result = solve(
         program_fingerprint="test_terminal_collective_solve",
-        flat_params=frozendict({"couple": frozendict({})}),
+        flat_params=frozendict({"couple": frozendict()}),
         ages=ages,
         regimes=regimes,
         logger=get_logger(log_level="off"),

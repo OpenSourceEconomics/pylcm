@@ -186,7 +186,7 @@ def test_process_regimes() -> None:
     finalized_user_regimes = finalize_regimes(
         user_regimes=frozendict(user_regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
@@ -308,7 +308,7 @@ def _two_non_terminal_regimes() -> frozendict[str, Regime]:
     finalized_user_regimes = finalize_regimes(
         user_regimes=frozendict({"early": early, "late": late, "done": done}),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
@@ -531,7 +531,7 @@ def test_mock_regime_get_all_functions_matches_real_regime() -> None:
     real = finalize_regimes(
         user_regimes=frozendict({"regime": UserRegime(**kwargs)}),
         laws=frozendict({"regime": law}),
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["regime"]

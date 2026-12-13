@@ -17,7 +17,7 @@ Codes off the generated set read as `MISSING_CAT_CODE`, whose value read is NaN.
 
 import dataclasses
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, make_dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -120,8 +120,8 @@ class CompositeLowering:
 
 def lower_composite_states(
     *,
-    composite_states: Mapping[StateName, CompositeState],  # noqa: EMA001 - the `Model` argument as the user declares it
-    regimes: Mapping[RegimeName, Regime],  # noqa: EMA001 - the `Model` argument as the user declares it
+    composite_states: frozendict[StateName, CompositeState],
+    regimes: frozendict[RegimeName, Regime],
     fixed_params: UserParams,
     derived_categoricals: DeclaredDerivedCategoricals,
     build_dense_model: Callable[[], Model],
@@ -166,7 +166,7 @@ def lower_composite_states(
         initial_nodes=dense.graph.initial_nodes,
         ages=dense._time,  # noqa: SLF001
         state_names=declaration.members,
-        start_codes=declaration.start_codes,
+        start_codes=frozendict(declaration.start_codes),
     )
     codes = reachable.union
     members = declaration.members

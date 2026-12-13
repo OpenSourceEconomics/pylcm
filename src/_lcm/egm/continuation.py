@@ -14,7 +14,7 @@ behind that boundary.
 """
 
 import functools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, cast
 
@@ -1090,7 +1090,7 @@ class _ChildCarryReader:
             else _ActualChildQuery(
                 read=read,
                 combo_pool=combo_pool,
-                next_states=next_states,
+                next_states=frozendict(next_states),
                 child_euler_state=cast(
                     "_ChildEulerState", queries_and_gradients.child_euler_state
                 ),
@@ -1209,7 +1209,7 @@ class _ActualChildQuery:
     """Canonical target reader and its coordinate/action declarations."""
     combo_pool: EconFunctionKwargs
     """Source values and namespaced target parameter leaves."""
-    next_states: Mapping[ReferenceName, EconFunctionArg]
+    next_states: frozendict[ReferenceName, EconFunctionArg]
     """Actual deterministic target states at this source candidate."""
     child_euler_state: _ChildEulerState
     """Target Euler-state law, with source inputs bound."""

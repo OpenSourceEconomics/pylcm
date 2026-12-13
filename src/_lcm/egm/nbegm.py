@@ -8,7 +8,6 @@ when/otherwise piece sets, piecewise-affine schedules — and validates coverage
 the solver resolves the collected registry into its per-case specification.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 from _lcm.typing import FunctionName
@@ -46,7 +45,7 @@ class NBEGMRegistry:
 
 def collect_nbegm_metadata(
     *,
-    functions: Mapping[FunctionName, UserFunction | Phased | None],
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
 ) -> NBEGMRegistry:
     """Collect and validate the case-piece metadata of a function pool.
 
@@ -80,7 +79,7 @@ def collect_nbegm_metadata(
 
 def resolve_declaration_pool(
     *,
-    functions: Mapping[FunctionName, UserFunction | Phased | None],
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
 ) -> frozendict[FunctionName, UserFunction]:
     """Return the callable solve-phase pool the NB-EGM declarations live on.
 

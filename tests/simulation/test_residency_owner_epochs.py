@@ -14,6 +14,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 
+from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.simulation import residency
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.memory import SimulationMemory
@@ -233,12 +234,20 @@ def test_every_memory_mutation_advances_the_residency_epoch() -> None:
     """Each mutation class named by the ownership design invalidates the union."""
     memory = _scope()
     array = jnp.arange(16, dtype=jnp.int32)
+    output = PeriodRegimeSimulationData(
+        V_arr=jnp.ones((16, 1)),
+        actions=frozendict(),
+        states=frozendict({"age": array}),
+        in_regime=array >= 0,
+        own_member=array,
+        nested_policy_fallback=array < 0,
+    )
     mutations = (
         lambda: memory.hold(tree=(array,)),
         lambda: memory.set_derived((array,)),
         lambda: memory.set_chunk_inputs(tree=(array,)),
         lambda: memory.publish(tree=(array,)),
-        lambda: memory.replace_outputs(tree=({"alive": {0: array}},)),
+        lambda: memory.replace_outputs(tree=({"alive": {0: output}},)),
         lambda: setattr(memory, "unit_inputs", (array,)),
         lambda: setattr(memory, "inputs", measure_buffer_footprint(tree=(array,))),
         lambda: setattr(

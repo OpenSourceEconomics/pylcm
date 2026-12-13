@@ -116,7 +116,7 @@ def _solve_and_process(
         prepared_structure=build_prepared_structure(
             user_regimes=finalize_regimes(
                 user_regimes=frozendict(regimes_dict),
-                derived_categoricals={},
+                derived_categoricals=frozendict(),
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
                 laws=bound_laws,
@@ -126,7 +126,7 @@ def _solve_and_process(
         ),
         user_regimes=finalize_regimes(
             user_regimes=frozendict(regimes_dict),
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
             laws=bound_laws,
@@ -233,7 +233,7 @@ def test_couple_simulates_recomputed_joint_argmax_two_periods() -> None:
             "couple": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "couple_terminal": frozendict({}),
+            "couple_terminal": frozendict(),
         }
     )
     _bi_result = solve(
@@ -309,7 +309,7 @@ def test_couple_simulate_with_runtime_validation_enabled() -> None:
             "couple": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "couple_terminal": frozendict({}),
+            "couple_terminal": frozendict(),
         }
     )
     _bi_result = solve(
@@ -476,9 +476,9 @@ def _solve_consent() -> _Solved:
             "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": frozendict({}),
-            "single_m_terminal": frozendict({}),
-            "married_terminal": frozendict({}),
+            "single_f_terminal": frozendict(),
+            "single_m_terminal": frozendict(),
+            "married_terminal": frozendict(),
         }
     )
     _bi_result = solve(
@@ -785,15 +785,15 @@ def _solve_dissolution() -> _Solved:
                     _COST_M: jnp.asarray(0.2),
                 }
             ),
-            "married_terminal": frozendict({}),
+            "married_terminal": frozendict(),
             "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": frozendict({}),
+            "single_f_terminal": frozendict(),
             "single_m": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_m_terminal": frozendict({}),
+            "single_m_terminal": frozendict(),
         }
     )
     _bi_result = solve(
@@ -1088,9 +1088,9 @@ def _solve_consent_discrete_axis() -> _Solved:
             "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": frozendict({}),
-            "single_m_terminal": frozendict({}),
-            "married_terminal": frozendict({}),
+            "single_f_terminal": frozendict(),
+            "single_m_terminal": frozendict(),
+            "married_terminal": frozendict(),
         }
     )
     _bi_result = solve(
@@ -1464,7 +1464,7 @@ def test_to_dataframe_singleton_only_value_column_is_unchanged() -> None:
             "solo": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "solo_terminal": frozendict({}),
+            "solo_terminal": frozendict(),
         }
     )
     _bi_result = solve(

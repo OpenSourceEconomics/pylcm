@@ -265,7 +265,7 @@ def test_conditioned_law_is_float_and_code_ordered_in_both_builders(
     assert process.state_conditioned is declaration
 
     expected = code_ordered_scales(categories=("low", "high"), codes=(0, 1), by=mapping)
-    actual = sigma_array_by_code(cond_grid=risk, by=declaration.by)
+    actual = sigma_array_by_code(cond_grid=risk, by=frozendict(declaration.by))
     np.testing.assert_array_equal(np.asarray(actual), np.asarray(expected))
     assert actual.dtype.kind == "f"
 

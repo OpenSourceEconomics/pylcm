@@ -1,6 +1,5 @@
 """The concrete value-reading adapters executed by one forward regime unit."""
 
-from collections.abc import Mapping
 from typing import cast
 
 import jax
@@ -235,12 +234,12 @@ def acquire_decision_inputs(
             else stored_values[target.period][target.regime]
         )
         array = owner.read(unit=name, read=read, value=stored)
-        entries = dict(cast("Mapping[str, jax.Array]", channels[channel]))
+        entries = dict(cast("frozendict[str, jax.Array]", channels[channel]))
         entries[cast("str", read.source.path[0])] = array
         channels[channel] = frozendict(entries)
     return (
         frozendict(
-            cast("Mapping[str, jax.Array]", channels.pop("next_regime_to_V_arr"))
+            cast("frozendict[str, jax.Array]", channels.pop("next_regime_to_V_arr"))
         ),
         frozendict(channels),
     )

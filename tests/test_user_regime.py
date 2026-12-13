@@ -621,7 +621,7 @@ def _finalize(regime: UserRegime, *, law: RegimeLawDeclaration) -> UserRegime:
     return finalize_regimes(
         user_regimes=frozendict({"regime": regime}),
         laws=frozendict({"regime": bind_regime_law(law)}),
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["regime"]
@@ -813,7 +813,7 @@ def test_collect_state_transitions_missing_state_raises() -> None:
     with pytest.raises(
         RegimeInitializationError, match="has no entry in state_transitions"
     ):
-        collect_state_transitions(states=states, state_transitions=frozendict({}))
+        collect_state_transitions(states=states, state_transitions=frozendict())
 
 
 def test_regime_with_fixed_states_only() -> None:

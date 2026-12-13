@@ -97,7 +97,10 @@ def _route(
 def _plan(*routes: ConstraintRoute, phase: str = "solve") -> ConstraintPlan:
     """Plan the borrowing constraint over `routes`, in one line at each call site."""
     return plan_constraints(
-        constraints=_borrowing(), routes=routes, context=_context(phase=phase)
+        constraint_order=("borrowing",),
+        constraints=_borrowing(),
+        routes=routes,
+        context=_context(phase=phase),
     )
 
 
@@ -105,7 +108,7 @@ def _context(*, phase: str = "solve") -> ConstraintContext:
     return ConstraintContext(
         regime_name="working",
         phase=phase,  # ty: ignore[invalid-argument-type]
-        grids=frozendict({}),
+        grids=frozendict(),
         function_names=frozenset({"spendable"}),
         param_names=frozenset(),
     )
@@ -113,7 +116,9 @@ def _context(*, phase: str = "solve") -> ConstraintContext:
 
 def _borrowing() -> frozendict[str, ProcessedConstraint]:
     """`spendable >= 0`, which names a helper rather than the helper's leaves."""
-    return normalize_constraints(constraints={"borrowing": ref("spendable") >= 0.0})
+    return normalize_constraints(
+        constraints=frozendict({"borrowing": ref("spendable") >= 0.0})
+    )
 
 
 @dataclass
@@ -144,7 +149,12 @@ def test_plan_gives_every_constraint_an_entry_on_every_route() -> None:
         _route(_site(), path="other"),
     )
 
-    plan = plan_constraints(constraints=_borrowing(), routes=routes, context=_context())
+    plan = plan_constraints(
+        constraint_order=("borrowing",),
+        constraints=_borrowing(),
+        routes=routes,
+        context=_context(),
+    )
 
     assert {(entry.constraint_name, entry.route) for entry in plan.entries} == {
         ("borrowing", routes[0].key),
@@ -215,9 +225,13 @@ def test_one_constraint_can_carry_different_dispositions_on_two_routes() -> None
     evaluating = _route(_site(stage="simulation"), phase="simulate", path="dcegm")
 
     plan = plan_constraints(
-        constraints=_borrowing(), routes=(proving,), context=_context()
+        constraint_order=("borrowing",),
+        constraints=_borrowing(),
+        routes=(proving,),
+        context=_context(),
     ).merge(
         plan_constraints(
+            constraint_order=("borrowing",),
             constraints=_borrowing(),
             routes=(evaluating,),
             context=_context(phase="simulate"),
@@ -313,7 +327,12 @@ def test_a_route_from_another_phase_is_refused() -> None:
     route = _route(_site(), phase="simulate")
 
     with pytest.raises(ValueError, match="phase"):
-        plan_constraints(constraints=_borrowing(), routes=(route,), context=_context())
+        plan_constraints(
+            constraint_order=("borrowing",),
+            constraints=_borrowing(),
+            routes=(route,),
+            context=_context(),
+        )
 
 
 def test_a_route_with_no_sites_refuses_every_constraint() -> None:
@@ -433,17 +452,27 @@ def test_every_declared_constraint_is_disposed_of_whatever_its_shape() -> None:
     says none of them fell out on the way.
     """
     constraints = normalize_constraints(
-        constraints={
-            "borrowing": ref("spendable") >= 0.0,
-            "affordable": _affordable,
-            "solvent": ref("wealth") >= 0.0,
-        }
+        constraints=frozendict(
+            {
+                "borrowing": ref("spendable") >= 0.0,
+                "affordable": _affordable,
+                "solvent": ref("wealth") >= 0.0,
+            }
+        )
     )
 
     plan = plan_constraints(
-        constraints=constraints, routes=(_route(_site()),), context=_context()
+        constraint_order=("solvent", "borrowing", "affordable"),
+        constraints=constraints,
+        routes=(_route(_site()),),
+        context=_context(),
     )
 
+    assert tuple(entry.constraint_name for entry in plan.entries) == (
+        "solvent",
+        "borrowing",
+        "affordable",
+    )
     assert {entry.constraint_name for entry in plan.entries} == {
         "borrowing",
         "affordable",
@@ -454,7 +483,10 @@ def test_every_declared_constraint_is_disposed_of_whatever_its_shape() -> None:
 def test_declaring_no_constraints_plans_to_nothing() -> None:
     """An empty pool is nothing to decide, not an error."""
     plan = plan_constraints(
-        constraints=frozendict({}), routes=(_route(_site()),), context=_context()
+        constraint_order=(),
+        constraints=frozendict(),
+        routes=(_route(_site()),),
+        context=_context(),
     )
 
     assert plan.entries == ()
@@ -466,7 +498,10 @@ def test_two_routes_claiming_to_be_the_same_pipeline_are_refused() -> None:
 
     with pytest.raises(ValueError, match="share the key"):
         plan_constraints(
-            constraints=_borrowing(), routes=(route, route), context=_context()
+            constraint_order=("borrowing",),
+            constraints=_borrowing(),
+            routes=(route, route),
+            context=_context(),
         )
 
 
@@ -498,14 +533,17 @@ def test_a_dependency_free_constraint_is_not_evaluated_where_nothing_is() -> Non
     predicate, which is the silent outcome the plan exists to prevent.
     """
     constraints = normalize_constraints(
-        constraints={
-            "always": Condition(
-                expression=Compare(left=Const(1.0), op=">=", right=Const(0.0))
-            )
-        }
+        constraints=frozendict(
+            {
+                "always": Condition(
+                    expression=Compare(left=Const(1.0), op=">=", right=Const(0.0))
+                )
+            }
+        )
     )
 
     plan = plan_constraints(
+        constraint_order=("always",),
         constraints=constraints,
         routes=(_route(_site(available_names=frozenset())),),
         context=_context(),
@@ -522,11 +560,13 @@ def test_the_dependency_free_witness_really_reads_nothing() -> None:
     without touching the case it is named for.
     """
     constraints = normalize_constraints(
-        constraints={
-            "always": Condition(
-                expression=Compare(left=Const(1.0), op=">=", right=Const(0.0))
-            )
-        }
+        constraints=frozendict(
+            {
+                "always": Condition(
+                    expression=Compare(left=Const(1.0), op=">=", right=Const(0.0))
+                )
+            }
+        )
     )
 
     site = _site()

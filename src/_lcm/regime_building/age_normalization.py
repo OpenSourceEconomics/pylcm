@@ -28,7 +28,7 @@ periods with genuinely different grids.
 
 import dataclasses
 import inspect
-from collections.abc import Callable, Hashable, KeysView, Mapping
+from collections.abc import Callable, Hashable, KeysView
 from dataclasses import dataclass
 from typing import NoReturn, TypeVar, cast, overload
 
@@ -996,7 +996,7 @@ def _periodize_constraints(
         function_cache=function_cache,
     )
     return normalize_constraints(
-        constraints=cast("Mapping[FunctionName, ConstraintLike]", periodized)
+        constraints=cast("frozendict[FunctionName, ConstraintLike]", periodized)
     )
 
 

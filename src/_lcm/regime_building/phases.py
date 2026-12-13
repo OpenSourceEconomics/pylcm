@@ -314,7 +314,7 @@ def _build_phase_spec(
         # containers are rejected by the resolver), so both slices normalize the
         # same declarations. A `None` entry is a model-level broadcast mask: it
         # has no local constraint to normalize and is removed during merge.
-        constraints=normalize_constraints(constraints=constraints),
+        constraints=normalize_constraints(constraints=frozendict(constraints)),
         grid_states=frozendict(grid_states),
         state_transitions=frozendict(state_transitions),
         joint_transitions=joint_transitions,

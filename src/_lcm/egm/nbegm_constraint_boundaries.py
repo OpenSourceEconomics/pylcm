@@ -1,6 +1,6 @@
 """Compile declarative liquid-state constraints into NBEGM boundary surfaces."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -232,7 +232,7 @@ def bind_feasibility_surfaces(
 def feasibility_axis_boundaries(
     *,
     surfaces: tuple[BoundFeasibilitySurface, ...],
-    params: Mapping[str, FloatND | IntND | BoolND],
+    params: frozendict[str, FloatND | IntND | BoolND],
 ) -> tuple[AxisBoundary, ...]:
     """Resolve bound literal and flat-parameter thresholds into axis sources."""
     return tuple(

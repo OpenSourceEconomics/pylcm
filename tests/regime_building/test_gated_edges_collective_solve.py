@@ -245,7 +245,7 @@ def _solve_consent(
         prepared_structure=build_prepared_structure(
             user_regimes=finalize_regimes(
                 user_regimes=frozendict(_make_consent_regimes()),
-                derived_categoricals={},
+                derived_categoricals=frozendict(),
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
                 laws=laws,
@@ -255,7 +255,7 @@ def _solve_consent(
         ),
         user_regimes=finalize_regimes(
             user_regimes=frozendict(_make_consent_regimes()),
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
             laws=laws,
@@ -276,9 +276,9 @@ def _solve_consent(
             "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": frozendict({}),
-            "single_m_terminal": frozendict({}),
-            "married_terminal": frozendict({}),
+            "single_f_terminal": frozendict(),
+            "single_m_terminal": frozendict(),
+            "married_terminal": frozendict(),
         }
     )
     _bi_result = solve(
@@ -364,7 +364,7 @@ def test_raw_ungated_mixed_transition_still_rejected() -> None:
             prepared_structure=build_prepared_structure(
                 user_regimes=finalize_regimes(
                     user_regimes=frozendict(regimes),
-                    derived_categoricals={},
+                    derived_categoricals=frozendict(),
                     koopmans_aggregator=LinearAggregator(),
                     certainty_equivalent=LinearExpectation(),
                     laws=laws,
@@ -374,7 +374,7 @@ def test_raw_ungated_mixed_transition_still_rejected() -> None:
             ),
             user_regimes=finalize_regimes(
                 user_regimes=frozendict(regimes),
-                derived_categoricals={},
+                derived_categoricals=frozendict(),
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
                 laws=laws,

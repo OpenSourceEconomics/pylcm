@@ -1397,12 +1397,13 @@ class Model:
         composite_states: Mapping[StateName, CompositeState] = frozendict({}),
     ) -> _ModelDeclarationPreparation:
         """Normalize real declarations; this boundary publishes no Model programs."""
+        derived_categoricals = frozendict(derived_categoricals)
         # A composite state replaces its members by one generated state before
         # anything reads the regimes; a dense build supplies the member laws.
         regimes, self._composite_states, composite_consumed_params = (
             lower_composite_states(
-                composite_states=composite_states,
-                regimes=regimes,
+                composite_states=frozendict(composite_states),
+                regimes=frozendict(regimes),
                 fixed_params=fixed_params,
                 derived_categoricals=derived_categoricals,
                 build_dense_model=lambda: Model(
@@ -6381,18 +6382,23 @@ class Model:
         """Resolve named physical shocks before canonical entry allocation."""
         return lower_joint_normal_initial_conditions(
             initial_conditions=initial_conditions,
-            grids_by_regime={
-                name: regime.simulation.grids for name, regime in self._regimes.items()
-            },
-            params_by_regime={
-                name: frozendict(
-                    {
-                        **regime.resolved_fixed_params,
-                        **regime_kernel_params(flat_params, regime_name=name),
-                    }
-                )
-                for name, regime in self._regimes.items()
-            },
+            grids_by_regime=frozendict(
+                {
+                    name: regime.simulation.grids
+                    for name, regime in self._regimes.items()
+                }
+            ),
+            params_by_regime=frozendict(
+                {
+                    name: frozendict(
+                        {
+                            **regime.resolved_fixed_params,
+                            **regime_kernel_params(flat_params, regime_name=name),
+                        }
+                    )
+                    for name, regime in self._regimes.items()
+                }
+            ),
             regime_names_to_ids=self.regime_names_to_ids,
             accept_coordinates=accept_coordinates,
         )

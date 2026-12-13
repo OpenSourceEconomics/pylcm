@@ -17,7 +17,7 @@ a separate runtime scalar: it multiplies a continuation, not an action, and the
 steps read it where they read the continuation.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
@@ -254,7 +254,7 @@ def concatenate_regime_function(
 
 def concatenate_felicity(
     *,
-    functions: Mapping[FunctionName, Callable[..., PytreeValue]],
+    functions: frozendict[FunctionName, Callable[..., PytreeValue]],
     utility_name: FunctionName,
 ) -> Callable[..., FloatND]:
     """Concatenate the regime's one member's utility at the canonical float dtype.

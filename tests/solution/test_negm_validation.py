@@ -375,7 +375,7 @@ def test_negm_regime_rejects_nonlinear_certainty_equivalent() -> None:
         finalize_regimes(
             user_regimes=frozendict({"alive": regime}),
             laws=_LAWS,
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )
@@ -399,7 +399,7 @@ def test_user_defined_resources_with_a_declared_outer_cost_is_rejected() -> None
         finalize_regimes(
             user_regimes=frozendict({"alive": regime}),
             laws=_LAWS,
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )
@@ -418,7 +418,7 @@ def test_missing_resources_base_with_a_declared_outer_cost_is_rejected() -> None
         finalize_regimes(
             user_regimes=frozendict({"alive": regime}),
             laws=_LAWS,
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )
@@ -445,7 +445,7 @@ def test_finalize_composes_resources_as_base_minus_outer_cost() -> None:
     finalized = finalize_regimes(
         user_regimes=frozendict({"alive": regime}),
         laws=_LAWS,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["alive"]
@@ -478,7 +478,7 @@ def test_finalize_composes_resources_with_a_phased_base() -> None:
     finalized = finalize_regimes(
         user_regimes=frozendict({"alive": regime}),
         laws=_LAWS,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["alive"]

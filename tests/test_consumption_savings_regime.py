@@ -308,7 +308,7 @@ def test_finalized_specialization_rejects_a_missing_broadcastable_function() -> 
         finalize_regimes(
             user_regimes=frozendict({"working": regime}),
             laws=frozendict({"working": _NON_TERMINAL_LAW}),
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )
@@ -348,7 +348,7 @@ def test_composed_resources_are_injected_only_at_model_finalization() -> None:
     finalized = finalize_regimes(
         user_regimes=frozendict({"working": regime}),
         laws=frozendict({"working": _NON_TERMINAL_LAW}),
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["working"]
@@ -383,7 +383,7 @@ def test_composition_exclusion_reports_the_complete_rule() -> None:
         finalize_regimes(
             user_regimes=frozendict({"working": regime}),
             laws=frozendict({"working": _NON_TERMINAL_LAW}),
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )

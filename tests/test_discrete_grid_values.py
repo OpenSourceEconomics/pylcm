@@ -341,7 +341,7 @@ def test_adapted_function_publishes_code_annotations() -> None:
 def test_function_reading_no_value_grid_is_left_alone() -> None:
     """A function that reads no value grid is returned unchanged."""
     adapted = adapt_user_function(
-        func=_reads_next_wealth, value_grids=frozendict({}), encode=None
+        func=_reads_next_wealth, value_grids=frozendict(), encode=None
     )
     assert adapted is _reads_next_wealth
 
@@ -376,7 +376,7 @@ def test_model_refuses_one_name_with_different_values() -> None:
                     ),
                 }
             ),
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
         )
 
 
@@ -1165,7 +1165,9 @@ def test_a_model_level_derived_value_grid_counts_for_the_refusals() -> None:
     with pytest.raises(RegimeInitializationError, match=r"condition.*enough"):
         collect_value_grids(
             regimes=frozendict({"working": working}),
-            derived_categoricals={"bonus": DiscreteGrid(values=np.array([10, 20]))},
+            derived_categoricals=frozendict(
+                {"bonus": DiscreteGrid(values=np.array([10, 20]))}
+            ),
         )
 
 

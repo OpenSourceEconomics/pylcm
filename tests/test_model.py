@@ -83,7 +83,7 @@ def test_regime_overlapping_states_actions(
         finalize_regimes(
             user_regimes=frozendict({"regime": regime}),
             laws=bind_laws({"regime": lambda: 0}),
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )

@@ -200,9 +200,9 @@ def _enumerate(
         initial_nodes=model.graph.initial_nodes,
         ages=model._time,
         state_names=state_names,
-        start_codes=dict.fromkeys(state_names, (0,))
-        if start_codes is None
-        else start_codes,
+        start_codes=frozendict(
+            dict.fromkeys(state_names, (0,)) if start_codes is None else start_codes
+        ),
     )
 
 

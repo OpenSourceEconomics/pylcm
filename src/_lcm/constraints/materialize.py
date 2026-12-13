@@ -9,7 +9,6 @@ condition over a discrete state can compose at all.
 """
 
 import inspect
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import cast, no_type_check
 
@@ -30,7 +29,7 @@ FALLBACK_ANNOTATION = "FloatND"
 def as_constraint_function(
     *,
     constraint: ProcessedConstraint,
-    pool: Mapping[FunctionName, UserFunction],
+    pool: frozendict[FunctionName, UserFunction],
 ) -> ConstraintFunction:
     """Build the DAG-composable function a constraint is evaluated through.
 
@@ -127,7 +126,7 @@ class _ConstraintEvaluator:
         return self.constraint.evaluate(**values)
 
 
-def annotation_of(*, pool: Mapping[FunctionName, UserFunction], name: str) -> str:
+def annotation_of(*, pool: frozendict[FunctionName, UserFunction], name: str) -> str:
     """Return the annotation the regime's functions use for one name.
 
     A name produced by a function in the pool takes that function's return
@@ -160,7 +159,7 @@ def annotation_of(*, pool: Mapping[FunctionName, UserFunction], name: str) -> st
 def transitive_arg_names(
     *,
     constraint: ProcessedConstraint,
-    pool: Mapping[FunctionName, UserFunction],
+    pool: frozendict[FunctionName, UserFunction],
 ) -> frozenset[str]:
     """Return the names a constraint needs once resolved through a pool.
 

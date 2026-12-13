@@ -259,7 +259,7 @@ def _solve_offer_regimes(
     finalized = finalize_regimes(
         user_regimes=frozendict(user_regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
@@ -279,8 +279,8 @@ def _solve_offer_regimes(
             "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": frozendict({}),
-            "married_terminal": frozendict({}),
+            "single_f_terminal": frozendict(),
+            "married_terminal": frozendict(),
         }
     )
     with recorded_dissolution_flags() as dissolution_flags:
@@ -468,7 +468,7 @@ def test_endogenous_offer_distribution_is_rejected() -> None:
     finalized = finalize_regimes(
         user_regimes=frozendict(regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
@@ -488,8 +488,8 @@ def test_endogenous_offer_distribution_is_rejected() -> None:
             "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": frozendict({}),
-            "married_terminal": frozendict({}),
+            "single_f_terminal": frozendict(),
+            "married_terminal": frozendict(),
         }
     )
     with pytest.raises(KeyError) as error:

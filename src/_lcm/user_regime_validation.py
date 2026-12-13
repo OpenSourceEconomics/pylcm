@@ -84,7 +84,7 @@ type _TransitionLeaf = ConstraintLike | StochasticTransition | ByAge | None
 def _grid_mapping_errors(
     *,
     attr_name: str,
-    mapping: Mapping[StateOrActionName, StateEntry],
+    mapping: frozendict[StateOrActionName, StateEntry],
     allow_phase_variants: bool,
     allow_age_specialized_grid: bool = False,
 ) -> tuple[str, ...]:
@@ -119,7 +119,7 @@ def _grid_mapping_errors(
 def _callable_mapping_errors(
     *,
     attr_name: str,
-    mapping: Mapping[FunctionName, ConstraintLike | Phased | None],
+    mapping: frozendict[FunctionName, ConstraintLike | Phased | None],
     allow_phase_variants: bool,
 ) -> tuple[str, ...]:
     """Collect key/value type errors for a callable-valued mapping."""
@@ -145,14 +145,16 @@ def _callable_mapping_errors(
     return tuple(error_messages)
 
 
-def validate_regimes(*, regimes: Mapping[RegimeName, Regime], laws: RegimeLaws) -> None:
+def validate_regimes(
+    *, regimes: frozendict[RegimeName, Regime], laws: RegimeLaws
+) -> None:
     """Validate every regime against the law its model binds for it."""
     for name, regime in regimes.items():
         validate_regime_law(regime, law=laws[name])
 
 
 def validate_composition_action_targets(
-    *, regimes: Mapping[RegimeName, Regime], laws: RegimeLaws
+    *, regimes: frozendict[RegimeName, Regime], laws: RegimeLaws
 ) -> None:
     """Bind declared destinations to real policy roles and complete phase states."""
     for source, regime in regimes.items():
@@ -188,7 +190,9 @@ def validate_composition_action_targets(
                     )
                 _validate_composition_action_projection(
                     context=context,
-                    projection=target.projection,
+                    projection=target.projection
+                    if isinstance(target.projection, Phased)
+                    else frozendict(target.projection),
                     destination=destination,
                     law=laws[target.regime],
                     phase=phase,
@@ -425,7 +429,7 @@ def _validate_transfer(
         function
         for target in declaration.destinations.values()
         for function in (
-            *cast("Mapping[str, UserFunction]", target.projection).values(),
+            *cast("frozendict[str, UserFunction]", target.projection).values(),
             *(
                 ()
                 if target.utility_adjustment is None
@@ -455,7 +459,7 @@ def _validate_counterparty(
     *,
     declaration: CompositionAction,
     context: str,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     laws: RegimeLaws,
     phase: Phase,
 ) -> None:
@@ -479,7 +483,9 @@ def _validate_counterparty(
             )
     _validate_composition_action_projection(
         context=context,
-        projection=counterparty.projection,
+        projection=counterparty.projection
+        if isinstance(counterparty.projection, Phased)
+        else frozendict(counterparty.projection),
         destination=regimes[counterparty.regime],
         law=laws[counterparty.regime],
         phase=phase,
@@ -489,7 +495,7 @@ def _validate_counterparty(
 def _validate_composition_action_projection(
     *,
     context: str,
-    projection: Mapping[StateName, UserFunction] | Phased,
+    projection: frozendict[StateName, UserFunction] | Phased,
     destination: Regime,
     law: RegimeLaw,
     phase: Phase,
@@ -637,8 +643,8 @@ def validate_regime_law(regime: Regime, *, law: RegimeLaw) -> None:
 
 def fail_if_a_joint_target_is_unreachable(
     *,
-    user_regimes: Mapping[RegimeName, Regime],
-    targets_by_regime: Mapping[RegimeName, frozenset[RegimeName]],
+    user_regimes: frozendict[RegimeName, Regime],
+    targets_by_regime: frozendict[RegimeName, frozenset[RegimeName]],
 ) -> None:
     """Reject a joint kernel toward a target its source has no edge into.
 
@@ -727,10 +733,10 @@ def _fail_if_taste_shocks_lack_one_decider(
     if regime.taste_shocks is None:
         return
     objective = regime.pareto_objective
-    weights: Mapping[str, UserFunction | float] = (
-        dict.fromkeys(members, 1.0 / len(members))
+    weights: frozendict[str, UserFunction | float] = (
+        frozendict(dict.fromkeys(members, 1.0 / len(members)))
         if objective is None
-        else objective.weights
+        else frozendict(objective.weights)
     )
     constants = [weight for weight in weights.values() if not callable(weight)]
     n_positive = sum(weight > 0 for weight in constants)
@@ -915,12 +921,14 @@ def _validate_mapping_contents(regime: Regime) -> None:
     error_messages = [
         *_grid_mapping_errors(
             attr_name="states",
-            mapping=regime.states,
+            mapping=frozendict(regime.states),
             allow_phase_variants=True,
             allow_age_specialized_grid=True,
         ),
         *_grid_mapping_errors(
-            attr_name="actions", mapping=regime.actions, allow_phase_variants=False
+            attr_name="actions",
+            mapping=frozendict(regime.actions),
+            allow_phase_variants=False,
         ),
         *_callable_mapping_errors(
             attr_name="functions",
@@ -976,7 +984,9 @@ def _validate_logical_consistency(regime: Regime) -> None:
 
     error_messages.extend(_state_transition_grammar_errors(regime))
     error_messages.extend(_joint_transition_grammar_errors(regime))
-    error_messages.extend(_state_transition_marker_errors(regime.state_transitions))
+    error_messages.extend(
+        _state_transition_marker_errors(frozendict(regime.state_transitions))
+    )
 
     if error_messages:
         msg = format_messages(error_messages)
@@ -1039,7 +1049,7 @@ def _iter_transition_nodes(value: _TransitionValue) -> Iterator[_TransitionLeaf]
 
 @beartype(conf=REGIME_CONF)
 def _state_transition_marker_errors(
-    state_transitions: Mapping[StateName, StateTransitionEntry],
+    state_transitions: frozendict[StateName, StateTransitionEntry],
 ) -> tuple[str, ...]:
     """Collect errors for `AgeSpecializedFunction` markers inside state transitions."""
     error_messages: list[str] = []
@@ -1067,8 +1077,8 @@ def _state_transition_marker_errors(
 def _first_age_specialized_ancestor_of_transition(
     *,
     transition: DecomposedTransition,
-    functions: Mapping[FunctionName, UserFunction | Phased | None],
-    constraints: Mapping[FunctionName, ConstraintLike | Phased | None],
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
+    constraints: frozendict[FunctionName, ConstraintLike | Phased | None],
 ) -> str | None:
     """Return the name of an `AgeSpecializedFunction` the transition reads, if any.
 
@@ -1079,7 +1089,7 @@ def _first_age_specialized_ancestor_of_transition(
     specialized function name reached, or `None` when the transition's dependency
     graph is policy-free.
     """
-    pool: dict[FunctionName, ConstraintLike | Phased | None] = {
+    pool: dict[str, _TransitionValue] = {
         **functions,
         **constraints,
     }
@@ -1104,7 +1114,7 @@ def _first_age_specialized_ancestor_of_transition(
 def _first_reached(
     *,
     start: tuple[str, ...],
-    pool: Mapping[str, _TransitionValue],
+    pool: dict[str, _TransitionValue],
     wanted: set[str],
 ) -> str | None:
     """Return a name in `wanted` that `start` reads, directly or through `pool`."""
@@ -1138,8 +1148,8 @@ def _transition_node_arg_names(value: _TransitionValue) -> tuple[str, ...]:
 def _age_specialized_scope_errors(
     *,
     transition: DecomposedTransition,
-    functions: Mapping[FunctionName, UserFunction | Phased | None],
-    constraints: Mapping[FunctionName, ConstraintLike | Phased | None],
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
+    constraints: frozendict[FunctionName, ConstraintLike | Phased | None],
     terminal: bool,
 ) -> tuple[str, ...]:
     """Reject the `AgeSpecializedFunction` compositions that are out of scope.
@@ -1515,7 +1525,7 @@ def _certainty_equivalent_errors(regime: Regime, *, law: RegimeLaw) -> tuple[str
         # are narrowed.
         solver_name = type(regime.solver).__name__
         if not inherits_shipped_form(
-            obj=regime.certainty_equivalent,
+            obj=regime._certainty_equivalent,  # noqa: SLF001 - frozen member declaration
             form=PowerMean,
             methods=("aggregate", "aggregate_scaled"),
         ):
@@ -1529,7 +1539,11 @@ def _certainty_equivalent_errors(regime: Regime, *, law: RegimeLaw) -> tuple[str
             )
         aggregator = regime.koopmans_aggregator
         if not inherits_shipped_form(
-            obj=aggregator, form=CESAggregator, methods=("__call__",)
+            obj=frozendict(aggregator)
+            if isinstance(aggregator, Mapping)
+            else aggregator,
+            form=CESAggregator,
+            methods=("__call__",),
         ):
             error_messages.append(
                 f"{solver_name} with a `certainty_equivalent` requires the "
@@ -1589,11 +1603,13 @@ def _validate_function_output_grid_indexing(
     # whatever it computed (typically an array indexable by `grid`) and
     # the consumer pattern is correct.
     function_inputs = _function_input_names(
-        {
-            name: func
-            for name, func in regime.decomposed_functions.items()
-            if func is not None
-        }
+        frozendict(
+            {
+                name: func
+                for name, func in regime.decomposed_functions.items()
+                if func is not None
+            }
+        )
     )
     consumers = _collect_indexing_consumers(regime, law=law)
 
@@ -1621,7 +1637,7 @@ def _validate_function_output_grid_indexing(
 
 
 def _function_input_names(
-    functions: Mapping[FunctionName, UserFunction | Phased],
+    functions: frozendict[FunctionName, UserFunction | Phased],
 ) -> frozendict[FunctionName, frozenset[str]]:
     """Return each regime function's input-parameter names.
 
@@ -1988,7 +2004,7 @@ def _state_transition_value_errors(
             continue
         if isinstance(variant, Mapping):
             error_messages.extend(
-                _validate_per_target_dict(state_name=name, targets=variant)
+                _validate_per_target_dict(state_name=name, targets=frozendict(variant))
             )
         else:
             error_messages.append(
@@ -2031,7 +2047,7 @@ def _state_transition_variants(
 
 @beartype(conf=REGIME_CONF)
 def _validate_per_target_dict(
-    *, state_name: StateName, targets: Mapping[RegimeName, StateTransitionEntry]
+    *, state_name: StateName, targets: frozendict[RegimeName, StateTransitionEntry]
 ) -> tuple[str, ...]:
     """Validate a per-target transition dict for stochastic consistency and types."""
     error_messages: list[str] = []
@@ -2154,7 +2170,7 @@ def inherits_shipped_form(
     | Phased
     | Decoupled
     | CertaintyEquivalent
-    | Mapping[str, UserFunction | Phased | CertaintyEquivalent]
+    | frozendict[str, UserFunction | Phased | CertaintyEquivalent]
     | None,
     form: type[KoopmansAggregator | CertaintyEquivalent],
     methods: tuple[str, ...],

@@ -178,7 +178,7 @@ def test_sigma_array_ordered_by_code_not_insertion() -> None:
     """
     grid = DiscreteGrid(category_class=Uncertainty)  # codes: low=0, high=1
     by = {"high": 1.0, "low": 0.2}  # deliberately reverse insertion order
-    arr = np.asarray(sigma_array_by_code(cond_grid=grid, by=by))
+    arr = np.asarray(sigma_array_by_code(cond_grid=grid, by=frozendict(by)))
     np.testing.assert_allclose(arr, [0.2, 1.0])  # [code0=low, code1=high]
     assert float(gather_sigma(sigma_by_code=jnp.asarray(arr), code=0)) == pytest.approx(
         0.2
@@ -191,7 +191,7 @@ def test_sigma_array_ordered_by_code_not_insertion() -> None:
 def test_sigma_array_missing_category_raises() -> None:
     grid = DiscreteGrid(category_class=Uncertainty)
     with pytest.raises(ValueError, match="missing categories"):
-        sigma_array_by_code(cond_grid=grid, by={"low": 0.2})
+        sigma_array_by_code(cond_grid=grid, by=frozendict({"low": 0.2}))
 
 
 def test_state_conditioned_dataclass_is_frozen() -> None:

@@ -7,7 +7,6 @@ Extracted from `model.py` to keep the `Model` class focused on its public API.
 import dataclasses
 import functools
 import inspect
-from collections.abc import Mapping
 from typing import cast
 
 import jax.numpy as jnp
@@ -632,10 +631,10 @@ def _validate_function_usage(
         for phase in ("solve", "simulate"):
             functions = dict(complete.get_all_functions(phase=phase, law=laws[name]))
             functions |= {
-                key: constraint.as_function(pool=functions)
+                key: constraint.as_function(pool=frozendict(functions))
                 for key, constraint in normalize_constraints(
                     constraints=cast(
-                        "Mapping[FunctionName, ConstraintLike]",
+                        "frozendict[FunctionName, ConstraintLike]",
                         complete.decomposed_constraints,
                     )
                 ).items()
@@ -1130,7 +1129,7 @@ def _is_solve_proved_post_decision_lower_bound(
     if post_decision is None or declaration is None:
         return False
     processed = normalize_constraints(
-        constraints={constraint_name: cast("ConstraintLike", declaration)}
+        constraints=frozendict({constraint_name: cast("ConstraintLike", declaration)})
     )[constraint_name]
     solver = user_regime.solver
     while (inner := getattr(solver, "inner", None)) is not None:

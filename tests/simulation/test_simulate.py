@@ -92,7 +92,7 @@ def simulate_inputs() -> _SimulateInputs:
     finalized_user_regimes = finalize_regimes(
         user_regimes=frozendict(user_regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
@@ -111,11 +111,11 @@ def simulate_inputs() -> _SimulateInputs:
         "regime_names_to_ids": regime_names_to_ids,
         "ages": ages,
         "simulation_output_dtypes": _get_output_dtypes(
-            shocks=frozendict({}),
+            shocks=frozendict(),
             user_regimes=finalize_regimes(
                 user_regimes=frozendict(user_regimes),
                 laws=laws,
-                derived_categoricals={},
+                derived_categoricals=frozendict(),
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
             ),
@@ -134,7 +134,7 @@ def test_simulate_using_raw_inputs(simulate_inputs: _SimulateInputs) -> None:
                     "working_life__next_wealth__interest_rate": jnp.asarray(0.05),
                 }
             ),
-            "dead": frozendict({}),
+            "dead": frozendict(),
             "edges": frozendict(
                 {
                     "working_life": frozendict(

@@ -360,6 +360,15 @@ class Regime:
     description: str = ""
     """Description of the regime."""
 
+    state_order: tuple[StateName, ...] = field(init=False)
+    """State declaration order, before grouping by topology and sharding."""
+
+    action_order: tuple[ActionName, ...] = field(init=False)
+    """Action declaration order, including the tie-breaking layout."""
+
+    constraint_order: tuple[FunctionName, ...] = field(init=False)
+    """Constraint declaration order, before removing broadcast masks."""
+
     members: tuple[str, ...] = field(init=False, default=("self",))
     """Names of the members whose individual values this regime carries.
 
@@ -425,6 +434,10 @@ class Regime:
             raise RegimeInitializationError(
                 "shocks must contain unique ordinary group names."
             )
+        # Read declaration order only at the public constructor boundary.
+        object.__setattr__(self, "state_order", tuple(self.states))  # noqa: MOR002 - public declaration boundary
+        object.__setattr__(self, "action_order", tuple(self.actions))  # noqa: MOR002 - public declaration boundary
+        object.__setattr__(self, "constraint_order", tuple(self.constraints))  # noqa: MOR002 - public declaration boundary
         self._lower_collective_utility()
         self._fail_if_egm_solver_has_no_margin_declaration()
         # What depends on the law is validated once the model binds it from
@@ -476,8 +489,8 @@ class Regime:
         ):
             return self
         states, functions = lower_joint_normal_processes(
-            states=self.states,
-            functions=self.functions,
+            states=frozendict(self.states),
+            functions=frozendict(self.functions),
             other_names=frozenset(self.actions)
             | frozenset(self.constraints)
             | frozenset(self.state_transitions),
@@ -533,7 +546,8 @@ class Regime:
         if margin is not None:
             normalized = normalize_constraints(
                 constraints=cast(
-                    "Mapping[FunctionName, ConstraintLike]", self.decomposed_constraints
+                    "frozendict[FunctionName, ConstraintLike]",
+                    self.decomposed_constraints,
                 )
             )
             for name, constraint in normalized.items():
@@ -724,8 +738,13 @@ class Regime:
                 for state_name in cast("JointTransition", joint).outputs
             }
             collected = collect_state_transitions(
-                states=self.states,
-                state_transitions=self.state_transitions,
+                states=frozendict(self.states),
+                state_transitions=frozendict(
+                    {
+                        state: frozendict(law) if isinstance(law, Mapping) else law
+                        for state, law in self.state_transitions.items()
+                    }
+                ),
                 joint_output_names=joint_output_names,
                 phase=phase,
             )
@@ -749,14 +768,15 @@ class Regime:
                 result["next_regime"] = cast("UserFunction", transition)
         normalized = normalize_constraints(
             constraints=cast(
-                "Mapping[FunctionName, ConstraintLike]", self.decomposed_constraints
+                "frozendict[FunctionName, ConstraintLike]",
+                self.decomposed_constraints,
             )
         )
         for name, constraint in normalized.items():
             if isinstance(constraint.declaration, _PostDecisionLowerBound) and callable(
                 constraint.declaration.lower_bound
             ):
-                result[name] = constraint.as_function(pool=result)
+                result[name] = constraint.as_function(pool=frozendict(result))
         return frozendict(result)
 
     def _augment_phase_functions(

@@ -110,11 +110,11 @@ type AdaptableEntry = (
     | ConstraintEntry
     | Decoupled
     | JointTransition
-    | Mapping[str, JointTransition | Phased]  # noqa: EMA001 - one target's kernels in the public `Regime.joint_transitions`
+    | frozendict[str, JointTransition | Phased]
 )
 
 # The model-level derived categoricals, as the user passes them to `Model`.
-type DeclaredDerivedCategoricals = Mapping[FunctionName, DiscreteGrid]  # noqa: EMA001 - the `Model` argument as the user declares it
+type DeclaredDerivedCategoricals = frozendict[FunctionName, DiscreteGrid]
 
 # The adapters built for one model, keyed by every input of the adapter's
 # constructor: the authored function, the encoding grid, and each argument's

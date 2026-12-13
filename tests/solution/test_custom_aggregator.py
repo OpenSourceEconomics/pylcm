@@ -261,7 +261,7 @@ def test_default_H_injected_for_non_terminal() -> None:
     finalized = finalize_regimes(
         user_regimes=frozendict({"regime": regime}),
         laws=bind_laws({"regime": _always_to_a}),
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["regime"]
@@ -274,7 +274,7 @@ def test_default_W_not_injected_for_terminal() -> None:
     finalized = finalize_regimes(
         user_regimes=frozendict({"regime": r}),
         laws=bind_laws({"regime": None}),
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["regime"]
@@ -294,7 +294,7 @@ def test_custom_W_not_overwritten() -> None:
     finalized = finalize_regimes(
         user_regimes=frozendict({"regime": r}),
         laws=bind_laws({"regime": _always_to_a}),
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["regime"]

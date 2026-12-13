@@ -280,7 +280,7 @@ def test_law_accepts_a_top_level_phased_of_plain_laws(*, law_form: str) -> None:
     transition = Phased(solve=_LAWS[law_form](), simulate=_LAWS[law_form]())
     law = bind_regime_law(transition)
     validate_regimes(
-        regimes={"regime": Regime(functions={"utility": lambda: 0.0})},
+        regimes=frozendict({"regime": Regime(functions={"utility": lambda: 0.0})}),
         laws=frozendict({"regime": law}),
     )
     assert law.transition is transition

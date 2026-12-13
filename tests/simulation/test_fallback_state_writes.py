@@ -299,7 +299,7 @@ def _solve_kernel_level(
     user_regimes = finalize_regimes(
         user_regimes=frozendict(regimes_dict),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )

@@ -73,7 +73,7 @@ def _normalized(
     finalized = finalize_regimes(
         user_regimes=frozendict(regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )

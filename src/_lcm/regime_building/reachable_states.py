@@ -19,7 +19,7 @@ reachable at the periods whose nodes list it.
 
 import inspect
 import itertools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import cast
 
@@ -79,7 +79,7 @@ def enumerate_reachable_states(
     initial_nodes: frozenset[tuple[UserAge, RegimeName]],
     ages: TimeAxis,
     state_names: Sequence[StateName],
-    start_codes: Mapping[StateName, Sequence[int]],  # noqa: EMA001 - the public `CompositeState.start_codes` as declared
+    start_codes: frozendict[StateName, Sequence[int]],
 ) -> ReachableStates:
     """Enumerate the tuples of `state_names` reachable from the declared starts.
 
@@ -176,7 +176,7 @@ def _fail_if_start_codes_are_invalid(
     regimes: frozendict[RegimeName, Regime],
     carriers: frozenset[RegimeName],
     members: tuple[StateName, ...],
-    start_codes: Mapping[StateName, Sequence[int]],  # noqa: EMA001 - the public `CompositeState.start_codes` as declared
+    start_codes: frozendict[StateName, Sequence[int]],
 ) -> None:
     """Require nonempty start codes on every member's grid."""
     if not carriers:

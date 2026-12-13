@@ -39,7 +39,7 @@ def test_get_next_state_function_with_solve_target() -> None:
     finalized_user_regimes = finalize_regimes(
         user_regimes=frozendict(user_regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )

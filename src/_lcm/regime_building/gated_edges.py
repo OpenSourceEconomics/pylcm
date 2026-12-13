@@ -35,7 +35,7 @@ the other number.
 """
 
 import inspect
-from collections.abc import Callable, Container, Iterable, Mapping
+from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass, replace
 from typing import Literal, NoReturn, cast, no_type_check
 
@@ -1492,7 +1492,9 @@ class _EdgeSurfaces:
     # document the contract and are not enforced at call time.
     @no_type_check
     def __call__(self, **kwargs: ParamsLeaf) -> FloatND:
-        same_period_V = cast("Mapping[RegimeName, FloatND]", kwargs[SAME_PERIOD_V_ARG])
+        same_period_V = cast(
+            "frozendict[RegimeName, FloatND]", kwargs[SAME_PERIOD_V_ARG]
+        )
         # Direct (un-interpolated) reads of the target's own value, so a `-inf`
         # cell never poisons a neighbour through interpolation.
         target_V = same_period_V[self.edge_target]
@@ -1634,7 +1636,7 @@ class _FallbackStateProjector:
         _publish_signature(
             target=self,
             arg_names=self.arg_names,
-            return_annotation="Mapping[StateName, FloatND]",
+            return_annotation="frozendict[StateName, FloatND]",
             name="project",
         )
 
@@ -1829,7 +1831,7 @@ def build_reference_params_mapping_for_fold(
 def build_same_period_mapping_for_fold(
     *,
     edge: ResolvedGatedEdge,
-    period_solution: Mapping[RegimeName, FloatND],
+    period_solution: frozendict[RegimeName, FloatND],
 ) -> frozendict[RegimeName, FloatND]:
     """Assemble the same-period value mapping the fold reads for one edge.
 

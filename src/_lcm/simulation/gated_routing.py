@@ -69,7 +69,7 @@ particular study's child-age bookkeeping belongs in that study's
 replication code either way, not in this generic engine layer.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import partial
 from inspect import signature
 from typing import cast
@@ -331,7 +331,7 @@ def commit_gated_route_delta(
     for edge_delta in delta.values():
         closed = cast("Bool1D", edge_delta["closed"])
         projected_rows = cast(
-            "Mapping[RegimeName, Mapping[StateName, Float1D | Int1D]]",
+            "frozendict[RegimeName, frozendict[StateName, Float1D | Int1D]]",
             edge_delta["projected"],
         )
         for fallback, projected in projected_rows.items():
@@ -449,7 +449,7 @@ def substitute_gated_edge_continuations(
             continue
         same_period_mapping = build_same_period_mapping_for_fold(
             edge=edge,
-            period_solution=next_period_V,
+            period_solution=frozendict(next_period_V),
         )
         # Publish the float mapping before the fold can consume it.
         same_period_mappings[target_name] = same_period_mapping
@@ -715,7 +715,7 @@ def route_gated_edges(
             # (`transfer[health]`) or any other rank-changing read returns one
             # number for the whole cohort.
             fallback_states = cast(
-                "Mapping[str, FloatND]",
+                "frozendict[str, FloatND]",
                 _call_vmapped_with_accepted_kwargs(
                     func=projector,
                     batched_kwargs=candidate_target_states,

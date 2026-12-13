@@ -96,12 +96,14 @@ def test_callable_floor_resolves_helper_and_parameter_leaves() -> None:
         solver=GridSearch(),
     )
     constraints = normalize_constraints(
-        constraints=cast("Mapping[str, ConstraintLike]", regime.decomposed_constraints)
+        constraints=frozendict(
+            cast("Mapping[str, ConstraintLike]", regime.decomposed_constraints)
+        )
     )
     constraint = constraints["borrowing"]
     pool = dict(cast("Mapping[str, UserFunction]", regime.decomposed_functions))
     assert "borrowing_lower" in pool
-    pool["borrowing"] = constraint.as_function(pool=pool)
+    pool["borrowing"] = constraint.as_function(pool=frozendict(pool))
     evaluate = concatenate_functions(functions=pool, targets="borrowing")
     assert evaluate(
         wealth=jnp.array(2.0),
@@ -525,22 +527,24 @@ def test_literal_grid_proof_requires_exact_installed_spec() -> None:
     )
     site = ConstraintSite(
         stage="savings_stage",
-        function_pool=frozendict({}),
+        function_pool=frozendict(),
         available_names=frozenset(),
     )
     context = ConstraintContext(
         regime_name="saving",
         phase="solve",
-        grids=frozendict({}),
+        grids=frozendict(),
         function_names=frozenset(),
         param_names=frozenset(),
     )
     normalized = normalize_constraints(
-        constraints={
-            "same": ref("savings") >= 0.0,
-            "different": ref("savings") >= 0.25,
-            "dag": ref("savings") >= ref("floor"),
-        }
+        constraints=frozendict(
+            {
+                "same": ref("savings") >= 0.0,
+                "different": ref("savings") >= 0.25,
+                "dag": ref("savings") >= ref("floor"),
+            }
+        )
     )
 
     def bound(name: str) -> BoundConstraint:

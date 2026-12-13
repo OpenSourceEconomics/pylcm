@@ -2234,7 +2234,7 @@ def _roll_gated_edges(
         fold = edge.fold_at(period=period)
         same_period_mapping = build_same_period_mapping_for_fold(
             edge=edge,
-            period_solution=period_solution,
+            period_solution=frozendict(period_solution),
         )
         wbar = _evaluate_edge_fold(
             fold=fold,

@@ -94,12 +94,8 @@ type ResolvedEdges = frozendict[RegimeName, frozendict[RegimeName, frozenset[Use
 # One phase's destinations per source as `Model(edges=...)` declares them, each
 # `Transition` replaced by its targets, before `_resolve_edges` validates them: a
 # direct caller passes plain `dict`s.
-type _DeclaredPhaseDestinations = (
-    Mapping[RegimeName, _DeclaredDestinations | Phased]  # noqa: EMA001 - raw `Model(edges=...)` phase, validated by `_resolve_edges`
-)
-type _DeclaredDestinations = (
-    Mapping[RegimeName, AgeSelector | PeriodSelector]  # noqa: EMA001 - raw `Model(edges=...)` destinations, validated by `_resolve_edges`
-)
+type _DeclaredPhaseDestinations = frozendict[RegimeName, _DeclaredDestinations | Phased]
+type _DeclaredDestinations = frozendict[RegimeName, AgeSelector | PeriodSelector]
 type Edge = tuple[UserAge, RegimeName, RegimeName]
 
 _PHASE_SIDES: tuple[Side, ...] = ("solve", "simulate")
@@ -608,6 +604,8 @@ def bind_edge_laws(
                             ),
                         )
                         if isinstance(decl, Transition)
+                        else frozendict(decl)
+                        if isinstance(decl, Mapping)
                         else decl
                     )
                     for source, decl in phase.items()
@@ -660,11 +658,13 @@ def bind_edge_laws(
     validate_regimes(regimes=regimes, laws=laws)
     fail_if_a_joint_target_is_unreachable(
         user_regimes=regimes,
-        targets_by_regime={
-            name: frozenset(resolved["solve"].get(name, {}))
-            | frozenset(resolved["simulate"].get(name, {}))
-            for name in regimes
-        },
+        targets_by_regime=frozendict(
+            {
+                name: frozenset(resolved["solve"].get(name, {}))
+                | frozenset(resolved["simulate"].get(name, {}))
+                for name in regimes
+            }
+        ),
     )
     return laws, GraphEdges(solve=resolved["solve"], simulate=resolved["simulate"])
 

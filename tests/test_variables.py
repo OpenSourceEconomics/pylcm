@@ -200,6 +200,14 @@ def test_from_regime_preserves_declaration_order_within_state_groups(
         actions={"a": DiscreteGrid(category_class=binary_category_class)},
         functions={"utility": lambda a: 0},  # noqa: ARG005
     )
+    # Storage order is independent of the declaration consumed at the boundary.
+    object.__setattr__(
+        regime,
+        "states",
+        frozendict(
+            {name: regime.states[name] for name in ("first", "second", "third")}
+        ),
+    )
     variables = from_regime(user_regime=regime)
     assert variables.discrete_state_names == ("third", "first", "second")
 

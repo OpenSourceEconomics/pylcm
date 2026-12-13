@@ -117,7 +117,7 @@ def test_target_absent_at_next_period_is_still_a_legitimate_no_op() -> None:
         period=0,
         next_regime_to_V_arr=frozendict(solution[1]),
         base_state_action_spaces=frozendict(base_state_action_spaces),
-        period_to_regime_to_V_arr=frozendict({}),  # period+1 wholly absent
+        period_to_regime_to_V_arr=frozendict(),  # period+1 wholly absent
         flat_params=flat_params,
     )
     assert dict(gate_arrays) == {}
@@ -427,7 +427,7 @@ def _solve_all_collective() -> tuple[
             "couple": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "couple_terminal": frozendict({}),
+            "couple_terminal": frozendict(),
         }
     )
     _bi_result = solve(
@@ -531,7 +531,7 @@ def test_stateless_collective_regime_simulate_carries_agent_axis() -> None:
         ages=ages,
         regime_names=list(regimes_dict),
     )
-    flat_params = frozendict({"stateless_couple": frozendict({})})
+    flat_params = frozendict({"stateless_couple": frozendict()})
     _bi_result = solve(
         program_fingerprint="test_simulate_guards",
         flat_params=flat_params,
@@ -604,7 +604,7 @@ def test_stateless_collective_without_any_action_finalizes() -> None:
                 )
             }
         ),
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
         laws=bind_laws({"couple": None}),

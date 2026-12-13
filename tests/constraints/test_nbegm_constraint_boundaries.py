@@ -31,10 +31,12 @@ def _compile(
     declaration: ConstraintLike,
     param_names: frozenset[ParameterName] = frozenset({"limit"}),
 ) -> CompileBoundary | Reject:
-    constraints = normalize_constraints(constraints={"eligible": declaration})
+    constraints = normalize_constraints(
+        constraints=frozendict({"eligible": declaration})
+    )
     site = ConstraintSite(
         stage="savings_stage",
-        function_pool=frozendict({}),
+        function_pool=frozendict(),
         available_names=frozenset(),
     )
     compiler = build_nbegm_feasibility_boundary_compiler(liquid_state="liquid")
@@ -47,7 +49,7 @@ def _compile(
         context=ConstraintContext(
             regime_name="working",
             phase="solve",
-            grids=frozendict({}),
+            grids=frozendict(),
             function_names=frozenset({"computed_limit"}),
             param_names=param_names,
         ),
@@ -140,7 +142,7 @@ def test_compiled_surfaces_resolve_runtime_thresholds_inside_jit() -> None:
     def resolve_values(limit: FloatND) -> tuple[FloatND, BoolND]:
         boundaries = feasibility_axis_boundaries(
             surfaces=surfaces,
-            params={"eligible__limit": limit},
+            params=frozendict({"eligible__limit": limit}),
         )
         partition = resolve_axis_partition(
             start=jnp.float32(0.0),

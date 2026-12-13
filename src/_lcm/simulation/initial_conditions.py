@@ -1896,7 +1896,7 @@ def _regime_feasibility_function(
     if memory is None:
         return _get_feasibility(**inputs)
     return memory.producers.built(
-        builder=_get_feasibility, **cast("Mapping[str, _BuilderInput]", inputs)
+        builder=_get_feasibility, **cast("frozendict[str, _BuilderInput]", inputs)
     )
 
 

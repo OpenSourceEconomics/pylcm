@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, cast
 from _lcm.engine import VariableInfo, Variables
 from _lcm.grids import ContinuousGrid, Grid
 from _lcm.processes import _ContinuousStochasticProcess
-from _lcm.typing import StateName, StateOrActionName
+from _lcm.typing import ActionName, StateName, StateOrActionName
 from lcm.phased import Phased
 lazy from lcm.regime import Regime as UserRegime
 
@@ -50,7 +50,10 @@ def from_regime(
     """
     raw_info = _raw_variable_info(user_regime)
     ordered_names = _ordered_state_action_names(
-        info=raw_info, sharded_state_names=sharded_state_names
+        info=raw_info,
+        state_order=user_regime.state_order,
+        action_order=user_regime.action_order,
+        sharded_state_names=sharded_state_names,
     )
     return Variables(info=frozendict(raw_info), order=tuple(ordered_names))
 
@@ -105,7 +108,7 @@ def simulate_variables_from_regime(
         info=frozendict({**solve_variables.info, **carried_info}),
         order=(
             *solve_variables.order,
-            *(name for name in user_regime.states if name in carried_info),
+            *(name for name in user_regime.state_order if name in carried_info),
         ),
     )
 
@@ -177,6 +180,8 @@ def _raw_variable_info(
 def _ordered_state_action_names(
     *,
     info: dict[StateOrActionName, VariableInfo],
+    state_order: tuple[StateName, ...],
+    action_order: tuple[ActionName, ...],
     sharded_state_names: frozenset[StateName],
 ) -> list[StateOrActionName]:
     """Order variables: discrete states, continuous states, actions.
@@ -191,23 +196,22 @@ def _ordered_state_action_names(
     discrete_states = sorted(
         (
             name
-            for name, var_info in info.items()
-            if var_info.kind == "state" and var_info.topology == "discrete"
+            for name in state_order
+            if name in info and info[name].topology == "discrete"
         ),
         key=state_sort_key,
     )
     continuous_states = sorted(
         (
             name
-            for name, var_info in info.items()
-            if var_info.kind == "state" and var_info.topology == "continuous"
+            for name in state_order
+            if name in info and info[name].topology == "continuous"
         ),
         key=state_sort_key,
     )
-    actions = [name for name, var_info in info.items() if var_info.kind == "action"]
 
-    ordered = [*discrete_states, *continuous_states, *actions]
-    if set(ordered) != set(info):
+    ordered = [*discrete_states, *continuous_states, *action_order]
+    if len(ordered) != len(info) or set(ordered) != set(info):
         raise ValueError("Order and index do not match.")
     return ordered
 

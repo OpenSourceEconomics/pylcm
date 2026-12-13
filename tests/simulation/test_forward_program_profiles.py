@@ -90,7 +90,7 @@ def _profile_forward_programs(
                 ages=ages,
                 n_agents=n_agents,
                 widths=widths,
-                columns=columns,
+                columns=frozendict(columns),
                 ordinary_key=ordinary_key,
                 taste_key=taste_key,
                 policy=(policies or {}).get(period, {}).get(name),

@@ -246,7 +246,7 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
                 user_regimes=frozendict(
                     {"couple": couple, "couple_terminal": couple_terminal}
                 ),
-                derived_categoricals={},
+                derived_categoricals=frozendict(),
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
                 laws=laws,
@@ -258,7 +258,7 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
             user_regimes=frozendict(
                 {"couple": couple, "couple_terminal": couple_terminal}
             ),
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
             laws=laws,
@@ -277,7 +277,7 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
                 "couple": frozendict(
                     {"koopmans_aggregator__discount_factor": jnp.asarray(0.95)}
                 ),
-                "couple_terminal": frozendict({}),
+                "couple_terminal": frozendict(),
             }
         ),
         ages=ages,
@@ -353,7 +353,7 @@ def test_nonterminal_collective_regime_with_singleton_target_is_rejected() -> No
                     user_regimes=frozendict(
                         {"couple": couple, "single_terminal": single_terminal}
                     ),
-                    derived_categoricals={},
+                    derived_categoricals=frozendict(),
                     koopmans_aggregator=LinearAggregator(),
                     certainty_equivalent=LinearExpectation(),
                     laws=laws,
@@ -365,7 +365,7 @@ def test_nonterminal_collective_regime_with_singleton_target_is_rejected() -> No
                 user_regimes=frozendict(
                     {"couple": couple, "single_terminal": single_terminal}
                 ),
-                derived_categoricals={},
+                derived_categoricals=frozendict(),
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
                 laws=laws,

@@ -1,26 +1,11 @@
-"""Ratchet the `Mapping` annotations in the engine down to concrete `frozendict`.
+"""Require concrete mapping annotations throughout the engine.
 
-Inside the engine (`src/_lcm`) an annotation names the concrete `frozendict[K,
-V]`; `collections.abc.Mapping` and `MutableMapping` stay for the public package
-`src/lcm`. The engine still carries many, so the check is a ratchet against the
-per-file counts in `engine-mapping-baseline.json`:
-
-- a file with more uses than its baseline fails, listing the lines of all its
-  uses; a file absent from the baseline has baseline 0;
-- a file with fewer uses than its baseline fails until the baseline is lowered
-  with `--update`, which refuses to raise any count.
-
-A use is a `Mapping` or `MutableMapping` (bare, or through `typing`,
-`collections.abc` or an alias of either) in a parameter, return, variable or
-attribute annotation or in the value of a `type` alias, string annotations
-included. A deliberate use takes `# noqa: EMA001 - <reason>` on its line and is
-not counted; a code without a reason suppresses nothing, and a `# noqa: EMA001`
-on a line without a use is itself a finding (`EMA002`).
+The public API may accept Mapping. Engine code can use the ABC for runtime
+checks or as a base class, but cannot annotate a value with it or suppress
+this check. Include casts, aliases and generated signature annotations.
 """
 
-import argparse
 import ast
-import json
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -36,13 +21,10 @@ from tests.ci.precise_annotations import (
 )
 
 ENGINE = Path("src/_lcm")
-BASELINE = Path("tests/ci/engine-mapping-baseline.json")
+
 
 _MAPPINGS = frozenset({"Mapping", "MutableMapping"})
 _MODULES = frozenset({"typing", "typing_extensions", "collections.abc"})
-_UPDATE = (
-    "pixi run -e type-checking python -m tests.ci.engine_mapping_annotations --update"
-)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -57,96 +39,76 @@ class FileCount:
 
 
 def count_source(*, source: SourceText) -> FileCount:
-    """Count the `Mapping` annotation uses in `source` that no noqa exempts."""
+    """Count the `Mapping` annotation uses in `source`."""
     comments = _comments(source=source)
     tree = ast.parse(source)
     names = _imported_names(tree=tree)
     uses = sorted(
         line
-        for annotation in _annotations(tree=tree)
+        for annotation in _annotations(tree=tree, names=names)
         for line in _mapping_lines(node=annotation, names=names, line=None)
     )
-    lines: list[int] = []
-    findings: list[str] = []
-    for line in uses:
-        reason = _noqa_reason(comment=comments.get(line, ("", False))[0]).get("EMA001")
-        if reason:
-            continue
-        lines.append(line)
-        if reason is not None:
-            findings.append(
-                f"{line}: EMA001 `# noqa: EMA001` needs a reason: "
-                "`# noqa: EMA001 - <why>`"
-            )
-    findings.extend(
-        f"{line}: EMA002 `# noqa: EMA001` matches no `Mapping` annotation on this "
-        "line; remove it"
+    findings = tuple(
+        f"{line}: EMA002 engine mapping annotations cannot be exempted"
         for line, (comment, _) in sorted(comments.items())
-        if "EMA001" in _noqa_reason(comment=comment) and line not in uses
+        if "EMA001" in _noqa_reason(comment=comment)
     )
-    return FileCount(lines=tuple(lines), findings=tuple(findings))
+    return FileCount(lines=tuple(uses), findings=findings)
 
 
-def check(*, root: Path, update: bool) -> int:
-    """Compare the engine under `root` with its baseline; return the exit status.
-
-    With `update`, write the current counts as the new baseline unless one of
-    them exceeds its baseline.
-    """
-    baseline_path = root / BASELINE
-    baseline: dict[str, int] = json.loads(baseline_path.read_text())
-    counts = {
-        path.relative_to(root).as_posix(): count_source(source=path.read_text())
-        for path in sorted((root / ENGINE).rglob("*.py"))
-    }
-    messages = [
-        f"{path}:{finding}"
-        for path, count in counts.items()
-        for finding in count.findings
-    ]
-    over = [
-        f"{path}: EMA001 {len(count.lines)} `Mapping` annotations, baseline "
-        f"{baseline.get(path, 0)}; annotate `frozendict[K, V]` or exempt with "
-        f"`# noqa: EMA001 - <reason>`; uses on lines "
-        f"{', '.join(map(str, count.lines))}"
-        for path, count in counts.items()
-        if len(count.lines) > baseline.get(path, 0)
-    ]
-    messages.extend(over)
-    current = {path: len(count.lines) for path, count in counts.items() if count.lines}
-    if update and not over:
-        baseline_path.write_text(json.dumps(current, indent=1, sort_keys=True) + "\n")
-    elif not update:
+def check(*, root: Path) -> int:
+    """Fail on any abstract mapping annotation or suppression in the engine."""
+    messages = []
+    for path in sorted((root / ENGINE).rglob("*.py")):
+        result = count_source(source=path.read_text(encoding="utf-8"))
+        relative = path.relative_to(root)
         messages.extend(
-            f"{path}: {current.get(path, 0)} `Mapping` annotations, baseline "
-            f"{count}; lower the baseline with `{_UPDATE}`"
-            for path, count in sorted(baseline.items())
-            if current.get(path, 0) < count
+            f"{relative}:{line}: EMA001 use the concrete mapping type"
+            for line in result.lines
         )
+        messages.extend(f"{relative}:{finding}" for finding in result.findings)
     for message in messages:
         sys.stdout.write(f"{message}\n")
-    return 1 if messages else 0
+    return int(bool(messages))
 
 
-def _annotations(*, tree: ast.Module) -> Iterator[ast.expr]:
+def _annotations(*, tree: ast.Module, names: _Names) -> Iterator[ast.expr]:
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            arguments = node.args
-            for argument in (
-                *arguments.posonlyargs,
-                *arguments.args,
-                *arguments.kwonlyargs,
-                arguments.vararg,
-                arguments.kwarg,
-            ):
-                if argument is not None and argument.annotation is not None:
-                    yield argument.annotation
-            if node.returns is not None:
-                yield node.returns
+        if isinstance(node, ast.arg) and node.annotation is not None:
+            yield node.annotation
+        elif (
+            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+            and node.returns is not None
+        ):
+            yield node.returns
         elif isinstance(node, ast.AnnAssign):
             yield node.annotation
         elif isinstance(node, ast.TypeAlias):
             yield node.value
+        elif isinstance(node, ast.TypeVar) and node.bound is not None:
+            yield node.bound
+        elif isinstance(node, ast.Assign) and isinstance(
+            node.value, ast.Name | ast.Attribute | ast.Subscript | ast.BinOp
+        ):
+            yield node.value
+        elif isinstance(node, ast.Call):
+            yield from _call_annotations(node=node, names=names)
+
+
+def _call_annotations(*, node: ast.Call, names: _Names) -> Iterator[ast.expr]:
+    func = node.func
+    if node.args and (
+        (isinstance(func, ast.Name) and names.resolve(func.id) == "cast")
+        or (
+            isinstance(func, ast.Attribute)
+            and func.attr == "cast"
+            and _module(node=func.value, names=names) in _MODULES
+        )
+    ):
+        yield node.args[0]
+    for keyword in node.keywords:
+        if keyword.arg in {"annotation", "return_annotation"}:
+            yield keyword.value
 
 
 def _mapping_lines(*, node: ast.AST, names: _Names, line: int | None) -> Iterator[int]:
@@ -186,12 +148,4 @@ def _module(*, node: ast.expr, names: _Names) -> str | None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(
-        description="Ratchet the `Mapping` annotations in `src/_lcm` down."
-    )
-    parser.add_argument(
-        "--update",
-        action="store_true",
-        help="lower the baseline to the current counts; refuses to raise one",
-    )
-    raise SystemExit(check(root=Path.cwd(), update=parser.parse_args().update))
+    raise SystemExit(check(root=Path.cwd()))

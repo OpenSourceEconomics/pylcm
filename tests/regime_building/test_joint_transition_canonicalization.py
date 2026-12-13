@@ -60,7 +60,7 @@ def _specs(
     finalized = finalize_regimes(
         user_regimes=frozendict({"source": source, "target": target}),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )

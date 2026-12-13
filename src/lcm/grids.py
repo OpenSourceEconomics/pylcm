@@ -510,7 +510,7 @@ class ConditionalAction(ContinuousGrid):
         inactive_value: float,
     ) -> None:
         _fail_if_grid_is_not_plain(grid=grid)
-        conditions = normalize_conditions(active_when=active_when)
+        conditions = normalize_conditions(active_when=frozendict(active_when))
         inactive_index = find_inactive_index(
             grid=grid, inactive_value=float(inactive_value)
         )

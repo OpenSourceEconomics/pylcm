@@ -531,7 +531,9 @@ def _resolve_conditioned_sigma(
         raise ModelInitializationError(msg)
     return sc, frozendict(
         {
-            param: sigma_array_by_code(cond_grid=conditioning_grid, by=declaration.by)
+            param: sigma_array_by_code(
+                cond_grid=conditioning_grid, by=frozendict(declaration.by)
+            )
             for param, declaration in grid.conditioned_params
         }
     )

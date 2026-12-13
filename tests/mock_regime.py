@@ -51,6 +51,9 @@ class MockRegime(UserRegime):
         solver: Solver | None = None,
     ) -> None:
         object.__setattr__(self, "n_periods", n_periods)
+        object.__setattr__(self, "state_order", tuple(states or ()))
+        object.__setattr__(self, "action_order", tuple(actions or ()))
+        object.__setattr__(self, "constraint_order", tuple(constraints or ()))
         object.__setattr__(self, "actions", actions if actions is not None else {})
         object.__setattr__(self, "states", states if states is not None else {})
         object.__setattr__(

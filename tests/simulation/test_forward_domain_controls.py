@@ -191,7 +191,7 @@ class _ForwardProfileInputs(TypedDict):
     ages: forward_profiles.TimeAxis
     n_agents: int
     widths: frozendict[str, int]
-    columns: forward_profiles.Mapping[str, forward_profiles.jax.ShapeDtypeStruct]
+    columns: frozendict[str, forward_profiles.jax.ShapeDtypeStruct]
     ordinary_key: forward_profiles.jax.ShapeDtypeStruct
     taste_key: forward_profiles.jax.ShapeDtypeStruct | None
     policy: NotRequired[forward_profiles.SimulationPolicy | None]
@@ -330,7 +330,7 @@ def test_budgeted_forward_units_are_exactly_the_visited_pairs(
 
     def _record_profile(
         **kwargs: Unpack[_ForwardProfileInputs],
-    ) -> forward_profiles.Mapping[str, forward_profiles.ForwardProgramProfile]:
+    ) -> frozendict[str, forward_profiles.ForwardProgramProfile]:
         profiled.append((kwargs["period"], kwargs["name"]))
         return profile_unit(**kwargs)
 

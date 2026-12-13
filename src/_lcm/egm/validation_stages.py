@@ -7,7 +7,7 @@ owners; closed numerical constants stay in the call-owned recipe environment.
 
 import inspect
 import types
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import cast
@@ -621,7 +621,7 @@ def _literal_bindings(
 def prepare_validation_recipe(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, PytreeValue],
+    arguments: frozendict[ReferenceName, PytreeValue],
 ) -> ValidationRecipe:
     """Validate the entire source graph before any stage can dispatch."""
     values, tree = jax.tree.flatten(dict(arguments))

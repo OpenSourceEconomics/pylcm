@@ -1,6 +1,5 @@
 """Metadata and discrete-output dtypes for `SimulationResult`."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -111,7 +110,7 @@ def _get_output_dtypes(
     *,
     user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
-    shocks: Mapping[ShockGroupName, ShockGroup],
+    shocks: frozendict[ShockGroupName, ShockGroup],
 ) -> frozendict[str, pd.CategoricalDtype]:
     """Compute pandas CategoricalDtype for all discrete output columns.
 

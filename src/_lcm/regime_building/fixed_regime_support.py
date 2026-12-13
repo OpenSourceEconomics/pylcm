@@ -75,7 +75,7 @@ type _JointDeclaration = JointTransition | Phased
 # A regime's joint kernels by target and kernel name, as `Regime` holds them: a
 # public `Mapping` that the regime freezes on construction.
 type _JointDeclarations = Annotated[
-    Mapping[RegimeName, Mapping[str, _JointDeclaration]],  # noqa: EMA001 - the public `Regime.joint_transitions` field
+    frozendict[RegimeName, frozendict[str, _JointDeclaration]],
     IsInstance[frozendict],
 ]
 
@@ -252,7 +252,14 @@ def _states_covered_only_by_removed_joints(
     return tuple(
         sorted(
             state
-            for state in _joint_outputs(regime.joint_transitions)
+            for state in _joint_outputs(
+                frozendict(
+                    {
+                        target: frozendict(kernels)
+                        for target, kernels in regime.joint_transitions.items()
+                    }
+                )
+            )
             - _joint_outputs(joint_transitions)
             if state in regime.states
             and state not in regime.state_transitions
@@ -314,7 +321,7 @@ def _trim_joint_transitions(
                     )
     return frozendict(
         {
-            target: kernels
+            target: frozendict(kernels)
             for target, kernels in regime.joint_transitions.items()
             if target not in removed
         }

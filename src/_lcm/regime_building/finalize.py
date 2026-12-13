@@ -13,7 +13,6 @@ reads the user's coarseness off it.
 """
 
 import inspect
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Annotated, Literal, cast, no_type_check
 
@@ -87,7 +86,7 @@ type FinalizedUserRegime = UserRegime
 # One slot of a `Regime` (`functions`, `states`, ...), as the regime holds it: a
 # public `Mapping` field that the regime freezes on construction.
 type _RegimeSlot = Annotated[
-    Mapping[str, AdaptableEntry],  # noqa: EMA001 - a public `Regime` field
+    frozendict[str, AdaptableEntry],
     IsInstance[frozendict],
 ]
 
@@ -288,36 +287,41 @@ def finalize_regimes(
             engine_functions=engine_functions,
             # A carried state's imputation returns the state's value.
             states=cast(
-                "Mapping[StateName, StateEntry]",
+                "frozendict[StateName, StateEntry]",
                 _adapt_slot(
-                    slot=declaring.states,
+                    slot=frozendict(declaring.states),
                     value_grids=value_grids,
                     encoded=frozenset(declaring.states),
                     adapters=adapters,
                 ),
             ),
             state_transitions=cast(
-                "Mapping[StateName, StateTransitionEntry]",
+                "frozendict[StateName, StateTransitionEntry]",
                 _adapt_slot(
-                    slot=user_regime.state_transitions,
+                    slot=frozendict(user_regime.state_transitions),
                     value_grids=value_grids,
                     encoded=frozenset(user_regime.state_transitions),
                     adapters=adapters,
                 ),
             ),
             joint_transitions=cast(
-                "Mapping[RegimeName, Mapping[str, JointTransition | Phased]]",
+                "frozendict[RegimeName, frozendict[str, JointTransition | Phased]]",
                 _adapt_slot(
-                    slot=declaring.joint_transitions,
+                    slot=frozendict(
+                        {
+                            target: frozendict(kernels)
+                            for target, kernels in declaring.joint_transitions.items()
+                        }
+                    ),
                     value_grids=value_grids,
                     encoded=frozenset(),
                     adapters=adapters,
                 ),
             ),
             constraints=cast(
-                "Mapping[FunctionName, ConstraintEntry]",
+                "frozendict[FunctionName, ConstraintEntry]",
                 _adapt_slot(
-                    slot=user_regime.constraints,
+                    slot=frozendict(user_regime.constraints),
                     value_grids=value_grids,
                     encoded=frozenset(),
                     adapters=adapters,
@@ -378,7 +382,7 @@ def _adapt_composition_action(
 
     def projection(
         *,
-        value: Mapping[str, UserFunction] | Phased,  # noqa: EMA001 - the public `Destination.projection`
+        value: frozendict[str, UserFunction] | Phased,
         destination: RegimeName,
     ) -> frozendict[str, UserFunction] | Phased:
         if isinstance(value, Phased):
@@ -411,7 +415,10 @@ def _adapt_composition_action(
             counterparty=replace(
                 counterparty,
                 projection=projection(
-                    value=counterparty.projection, destination=counterparty.regime
+                    value=counterparty.projection
+                    if isinstance(counterparty.projection, Phased)
+                    else frozendict(counterparty.projection),
+                    destination=counterparty.regime,
                 ),
             ),
         )
@@ -438,7 +445,10 @@ def _adapt_composition_action(
             role: replace(
                 target,
                 projection=projection(
-                    value=target.projection, destination=target.regime
+                    value=target.projection
+                    if isinstance(target.projection, Phased)
+                    else frozendict(target.projection),
+                    destination=target.regime,
                 ),
                 utility_adjustment=adapted(target.utility_adjustment),
             )
@@ -530,11 +540,13 @@ def _fail_if_a_joint_coordinate_is_a_discrete_state(
         name: (regime_name, group)
         for regime_name, regime in user_regimes.items()
         for group, process in joint_normal_declarations(
-            {
-                name: grid
-                for name, grid in regime.states.items()
-                if isinstance(grid, Grid)
-            }
+            frozendict(
+                {
+                    name: grid
+                    for name, grid in regime.states.items()
+                    if isinstance(grid, Grid)
+                }
+            )
         ).items()
         for name in coordinate_names(group=group, process=process)
     }
@@ -558,7 +570,7 @@ def _compose_case_piece_outputs(
     *, functions: dict[FunctionName, UserFunction | Phased | None]
 ) -> None:
     """Build each split output declared by a complete pair of case pieces."""
-    registry = collect_nbegm_metadata(functions=functions)
+    registry = collect_nbegm_metadata(functions=frozendict(functions))
     producer_names = dict.fromkeys(
         name
         for piece_set in registry.piece_sets

@@ -1,6 +1,5 @@
 """Lower the actual forward families from retained metadata, without populations."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import cast
@@ -124,7 +123,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
     ages: TimeAxis,
     n_agents: int,
     widths: frozendict[str, int],
-    columns: Mapping[str, jax.ShapeDtypeStruct],
+    columns: frozendict[str, jax.ShapeDtypeStruct],
     ordinary_key: jax.ShapeDtypeStruct,
     taste_key: jax.ShapeDtypeStruct | None,
     policy: SimulationPolicy | None = None,
@@ -253,7 +252,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             feeds_forward=True,
         )
         next_values = frozendict(
-            {**next_values, **cast("Mapping[RegimeName, ShapeDtypePytree]", folded)}
+            {**next_values, **cast("frozendict[RegimeName, ShapeDtypePytree]", folded)}
         )
     references = frozendict()
     edge_references = regime.simulation.edge_reference_regimes_by_period.get(period)
@@ -460,7 +459,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             )
         if regime.simulation.current_iid_draw_plan is not None:
             current_shocks = cast(
-                "tuple[Mapping[str, jax.ShapeDtypeStruct], ...]", prepared_outputs
+                "tuple[frozendict[str, jax.ShapeDtypeStruct], ...]", prepared_outputs
             )[2]
         if not states and indices.ndim == 0:
             indices = jax.ShapeDtypeStruct((n_agents,), indices.dtype, sharding=agent)
@@ -753,7 +752,7 @@ def _profile_program(
         executable=cast("jax.stages.Compiled", compiled.executable),
         # Preparation refused any argument leaf that is not a shape descriptor.
         arguments=frozendict(
-            dict(cast("Mapping[ReferenceName, ShapeDtypePytree]", arguments))
+            dict(cast("frozendict[ReferenceName, ShapeDtypePytree]", arguments))
         ),
         memory=compiled.memory,
     )

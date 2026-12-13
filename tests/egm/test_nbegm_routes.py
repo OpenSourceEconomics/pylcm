@@ -90,7 +90,7 @@ def _route_context(*, phase: str = "solve") -> ConstraintRouteContext:
     return ConstraintRouteContext(
         regime_name="alive",
         phase=phase,  # ty: ignore[invalid-argument-type]
-        functions=frozendict({}),
+        functions=frozendict(),
         variables=_VARIABLES,
         flat_param_names=frozenset({"crra"}),
         active_periods=(0, 1, 2),
@@ -146,7 +146,8 @@ def _dispositions(
 ) -> dict[FunctionName, ConstraintDisposition]:
     """Plan a constraint pool against the case-piece route, keyed by name."""
     plan = plan_constraints(
-        constraints=normalize_constraints(constraints=constraints),
+        constraint_order=tuple(constraints),
+        constraints=normalize_constraints(constraints=frozendict(constraints)),
         routes=_bound_nbegm().build_constraint_routes(context=_route_context()),
         context=_constraint_context(),
     )
@@ -158,7 +159,8 @@ def _simulate_dispositions(
 ) -> dict[FunctionName, ConstraintDisposition]:
     """Plan a constraint pool against the simulate-phase route, keyed by name."""
     plan = plan_constraints(
-        constraints=normalize_constraints(constraints=constraints),
+        constraint_order=tuple(constraints),
+        constraints=normalize_constraints(constraints=frozendict(constraints)),
         routes=_bound_nbegm().build_constraint_routes(
             context=_route_context(phase="simulate")
         ),
@@ -268,7 +270,7 @@ def test_the_dependency_free_witness_really_reads_nothing() -> None:
         post_decision_function="savings",
         solver_path=("nbegm",),
     )[0].sites[0]
-    normalized = normalize_constraints(constraints={"always": always})
+    normalized = normalize_constraints(constraints=frozendict({"always": always}))
 
     assert (
         transitive_arg_names(constraint=normalized["always"], pool=site.function_pool)

@@ -343,10 +343,10 @@ def _fail_if_state_action_classification_invalid(
     the regime's solve functions are resolved.
     """
     continuous_states = _continuous_non_process_names(
-        grids=_solve_grids(slot=user_regime.states)
+        grids=_solve_grids(slot=frozendict(user_regime.states))
     )
     continuous_actions = _continuous_non_process_names(
-        grids=_solve_grids(slot=user_regime.actions)
+        grids=_solve_grids(slot=frozendict(user_regime.actions))
     )
 
     if solver.continuous_state not in continuous_states:
@@ -469,8 +469,8 @@ def fail_if_declared_lower_bound_disagrees_with_the_grid(
     # declaration normalization accepts.
     normalized = normalize_constraints(
         constraints=cast(
-            "Mapping[FunctionName, ConstraintLike]",
-            dict(user_regime.decomposed_constraints),
+            "frozendict[FunctionName, ConstraintLike]",
+            user_regime.decomposed_constraints,
         )
     )
     for constraint_name, constraint in normalized.items():
@@ -654,7 +654,7 @@ def fail_if_off_node_process_enters_utility(
     """
     off_node_states = {
         name
-        for name, grid in _solve_grids(slot=user_regime.states).items()
+        for name, grid in _solve_grids(slot=frozendict(user_regime.states)).items()
         if isinstance(grid, _ContinuousStochasticProcess)
         and grid.simulated_draws != "nodes"
     }
@@ -756,7 +756,7 @@ def _fail_if_passive_state_invalid(
     passive_names = [
         name
         for name in _continuous_non_process_names(
-            grids=_solve_grids(slot=user_regime.states)
+            grids=_solve_grids(slot=frozendict(user_regime.states))
         )
         if name != solver.continuous_state
     ]
@@ -1155,8 +1155,8 @@ def _fail_if_numeric_spot_checks_fail(
     rtol = 1e-6 if x64_enabled else 1e-3
 
     grids: dict[StateOrActionName, Grid] = {
-        **_solve_grids(slot=user_regime.states),
-        **_solve_grids(slot=user_regime.actions),
+        **_solve_grids(slot=frozendict(user_regime.states)),
+        **_solve_grids(slot=frozendict(user_regime.actions)),
     }
     euler_sample = _grid_sample(grid=grids[solver.continuous_state])
     action_sample = _grid_sample(grid=grids[solver.continuous_action])
@@ -1305,7 +1305,9 @@ def _fail_if_inverse_marginal_utility_inconsistent(
         )
         raise ModelInitializationError(msg)
 
-    utility_func = concatenate_felicity(functions=functions, utility_name=utility_name)
+    utility_func = concatenate_felicity(
+        functions=frozendict(functions), utility_name=utility_name
+    )
     if solver.continuous_action not in inspect.signature(utility_func).parameters:
         return
     # Run the concavity and round-trip checks at a few discrete-combo contexts,
@@ -1416,8 +1418,8 @@ def _fail_if_savings_stage_function_jumps_in_euler_state(
     base_atol = 1e-8 if x64_enabled else 1e-4
 
     grids: dict[StateOrActionName, Grid] = {
-        **_solve_grids(slot=user_regime.states),
-        **_solve_grids(slot=user_regime.actions),
+        **_solve_grids(slot=frozendict(user_regime.states)),
+        **_solve_grids(slot=frozendict(user_regime.actions)),
     }
     euler_points = jnp.sort(a=grids[solver.continuous_state].to_jax())
     euler_sample = _node_resolution_sample(grid_points=euler_points)
@@ -1657,7 +1659,7 @@ def _combo_contexts(
 
 def _solve_grids(
     *,
-    slot: Mapping[StateName, StateEntry] | Mapping[ActionName, ActionEntry],
+    slot: frozendict[StateName, StateEntry] | frozendict[ActionName, ActionEntry],
 ) -> frozendict[StateOrActionName, Grid]:
     """Solve-phase grids of a `states` or `actions` slot.
 
@@ -1755,7 +1757,7 @@ def _without(
 
 def _dag_ancestors(
     *,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     target_func: UserFunction,
 ) -> frozenset[str]:
     """Ancestors (function names and leaf inputs) of a standalone callable.

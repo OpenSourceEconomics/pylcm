@@ -2024,8 +2024,13 @@ def _collect_all_functions_for_template(
             for output_name in joint.outputs
         }
         result |= collect_state_transitions(
-            states=user_regime.states,
-            state_transitions=user_regime.state_transitions,
+            states=frozendict(user_regime.states),
+            state_transitions=frozendict(
+                {
+                    state: frozendict(law) if isinstance(law, Mapping) else law
+                    for state, law in user_regime.state_transitions.items()
+                }
+            ),
             joint_output_names=joint_output_names,
         )
         result |= _regime_transition_entries(law.decomposed_transition)

@@ -21,19 +21,15 @@
 - Inside the engine (`src/_lcm`) an annotation names the concrete
   `frozendict[K, V]`; `Mapping` and `MutableMapping` stay in the public package
   `src/lcm`. The `engine-mapping-annotations` hook
-  (`tests/ci/engine_mapping_annotations.py`) ratchets the remaining engine uses
-  down: a file may not hold more `Mapping` annotations than its count in
-  `tests/ci/engine-mapping-baseline.json` (0 when absent), and a file that holds
-  fewer fails until
-  `pixi run -e type-checking python -m tests.ci.engine_mapping_annotations --update`
-  lowers its count, which never raises one. A deliberate use carries
-  `# noqa: EMA001 - <reason>` and is not counted
+  (`tests/ci/engine_mapping_annotations.py`) rejects abstract mapping annotations
+  including casts and type aliases. Use the ABC for runtime checks and base
+  classes only. The check has no exemptions.
 
 ### Immutability
 
 - Internal data structures use `frozendict` instead of `dict` for immutability
 - Public annotations (`src/lcm`) use `Mapping` for read-only dict-like interfaces;
-  engine annotations name `frozendict` (see the ratchet above)
+  engine annotations name `frozendict` (see the check above)
 - User-provided dicts in `Regime` are automatically wrapped in `frozendict`
 
 ### Type System

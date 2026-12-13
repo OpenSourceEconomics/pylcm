@@ -53,7 +53,7 @@ def _covered_pool() -> dict[FunctionName, UserFunction]:
 
 def test_collect_records_the_piece_set_and_its_boundary() -> None:
     """A fully-covered split yields one `PieceSet` and registers its boundary."""
-    registry = collect_nbegm_metadata(functions=_covered_pool())
+    registry = collect_nbegm_metadata(functions=frozendict(_covered_pool()))
     assert registry.piece_sets == (
         PieceSet(
             output="oop",
@@ -73,7 +73,7 @@ def test_collect_rejects_a_split_missing_its_otherwise_side() -> None:
         "utility": utility,
     }
     with pytest.raises(NBEGMCaseError, match="otherwise"):
-        collect_nbegm_metadata(functions=pool)
+        collect_nbegm_metadata(functions=frozendict(pool))
 
 
 def test_collect_rejects_a_piece_referencing_an_undeclared_boundary() -> None:
@@ -91,7 +91,7 @@ def test_collect_rejects_a_piece_referencing_an_undeclared_boundary() -> None:
 
     pool = {"oop_a": oop_a, "oop_b": oop_b}
     with pytest.raises(NBEGMCaseError, match="not present"):
-        collect_nbegm_metadata(functions=pool)
+        collect_nbegm_metadata(functions=frozendict(pool))
 
 
 def test_a_literal_case_threshold_is_bound_once_when_the_recipe_is_built() -> None:

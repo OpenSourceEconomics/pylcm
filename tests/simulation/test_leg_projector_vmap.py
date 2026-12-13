@@ -213,8 +213,8 @@ def _flat_params() -> frozendict[RegimeName, frozendict[QualifiedName, FloatND]]
             "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": frozendict({}),
-            "fallback": frozendict({}),
+            "target": frozendict(),
+            "fallback": frozendict(),
         }
     )
 
@@ -233,7 +233,7 @@ def _solve_fixture() -> tuple[
     )
     finalized = finalize_regimes(
         user_regimes=frozendict(regimes_dict),
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
         laws=laws,

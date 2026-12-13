@@ -6,7 +6,6 @@ transition probabilities and functions as the factors will call them.
 """
 
 import inspect
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
@@ -84,7 +83,7 @@ class Pick:
 
     def __call__(self, **kwargs: ArgumentTree) -> ArgumentTree:
         probabilities = cast(
-            "Mapping[RegimeName, ArgumentTree]", self.probabilities(**kwargs)
+            "frozendict[RegimeName, ArgumentTree]", self.probabilities(**kwargs)
         )
         return probabilities[self.target]
 
@@ -186,7 +185,7 @@ def regime_probabilities(ctx: ModelContext) -> dict[RegimeName, Pick]:
         free=free,
     )
     probe = cast(
-        "Mapping[RegimeName, FloatND]",
+        "frozendict[RegimeName, FloatND]",
         bound(
             **{
                 a: jnp.asarray(ctx.grids[a][0])

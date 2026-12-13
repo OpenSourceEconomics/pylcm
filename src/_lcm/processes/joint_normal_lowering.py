@@ -1,6 +1,5 @@
 """Lower a joint Gaussian into Cartesian coordinates and named DAG outputs."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import ClassVar, cast, no_type_check
 
@@ -52,14 +51,14 @@ type JointFunctionEntry = UserFunction | Phased | CollectiveUtility | None
 
 def lower_joint_normal_processes(
     *,
-    states: Mapping[StateName, JointStateEntry],
-    functions: Mapping[FunctionName, JointFunctionEntry],
+    states: frozendict[StateName, JointStateEntry],
+    functions: frozendict[FunctionName, JointFunctionEntry],
     other_names: frozenset[str],
 ) -> tuple[
-    Mapping[
+    frozendict[
         StateName, Grid | Phased | AgeSpecializedGrid | PeriodSpecializedGrid | None
     ],
-    Mapping[FunctionName, JointFunctionEntry],
+    frozendict[FunctionName, JointFunctionEntry],
 ]:
     """Expand joint declarations without changing scalar-process regimes."""
     expanded_states = {}
@@ -109,7 +108,7 @@ def coordinate_names(
 
 
 def joint_normal_declarations(
-    grids: Mapping[StateName, Grid],
+    grids: frozendict[StateName, Grid],
 ) -> frozendict[ProcessName, JointNormalIIDProcess]:
     """Collect the joint laws carried by scalar internal coordinate grids."""
     return frozendict(
@@ -123,7 +122,7 @@ def joint_normal_declarations(
 
 def validate_joint_normal_params(
     *,
-    grids: Mapping[StateName, Grid],
+    grids: frozendict[StateName, Grid],
     params: FlatRegimeParams,
     regime_name: RegimeName,
 ) -> None:
@@ -165,8 +164,8 @@ def validate_joint_normal_params(
 def lower_joint_normal_initial_conditions(
     *,
     initial_conditions: UserInitialConditions | pd.DataFrame,
-    grids_by_regime: Mapping[RegimeName, Mapping[StateName, Grid]],
-    params_by_regime: Mapping[RegimeName, FlatRegimeParams],
+    grids_by_regime: frozendict[RegimeName, frozendict[StateName, Grid]],
+    params_by_regime: frozendict[RegimeName, FlatRegimeParams],
     regime_names_to_ids: RegimeNamesToIds,
     accept_coordinates: bool = False,
 ) -> UserInitialConditions | pd.DataFrame:

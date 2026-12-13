@@ -195,7 +195,9 @@ def _resolve_value[T](*, value: T, period: int) -> T:
             return value
         return cast(
             "T",
-            normalize_constraints(constraints={value.name: declaration})[value.name],
+            normalize_constraints(constraints=frozendict({value.name: declaration}))[
+                value.name
+            ],
         )
     if isinstance(value, Mapping):
         return cast(

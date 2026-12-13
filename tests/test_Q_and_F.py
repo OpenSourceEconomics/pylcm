@@ -92,7 +92,7 @@ def test_get_Q_and_F_function() -> None:
     finalized_user_regimes = finalize_regimes(
         user_regimes=frozendict(user_regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
@@ -134,7 +134,7 @@ def test_get_Q_and_F_function() -> None:
         labor_supply=labor_supply,
         wealth=wealth,
         **cast("FlatRegimeParams", flat_params["working_life"]),
-        next_regime_to_V_arr=frozendict({}),
+        next_regime_to_V_arr=frozendict(),
         period=3,
         age=ages.period_to_age(3),
     )
@@ -549,8 +549,8 @@ def _raw_low_and_high_probs(
 # interpolator is the identity and each target contributes a single lottery node.
 _STATELESS_V_INFO = VInterpolationInfo(
     state_names=(),
-    discrete_states=frozendict({}),
-    continuous_states=frozendict({}),
+    discrete_states=frozendict(),
+    continuous_states=frozendict(),
 )
 
 
@@ -564,8 +564,8 @@ def _plans_without_state_laws(
                 source="source",
                 target=target,
                 phase="solution",
-                lotteries=frozendict({}),
-                outputs=frozendict({}),
+                lotteries=frozendict(),
+                outputs=frozendict(),
                 output_order=(),
                 lottery_order=(),
             )
@@ -598,10 +598,10 @@ def _build_two_target_closure(
         flat_param_names=flat_param_names,
         functions=frozendict({"utility": cast("EconFunction", _sum_utility)}),
         koopmans_aggregator=cast("EconFunction", _epstein_zin_W),
-        constraints=frozendict({}),
+        constraints=frozendict(),
         period_targets=period_targets,
         scalar_targets=scalar_targets,
-        transitions=frozendict({}),
+        transitions=frozendict(),
         transition_plans=_plans_without_state_laws(period_targets),
         compute_regime_transition_probs=concatenate_functions(
             functions={"regime_transition_probs": probs_function},
@@ -660,9 +660,9 @@ def test_one_aggregator_for_every_member_is_traced_as_one_call(
             ),
             koopmans_aggregator=cast("EconFunction", LinearAggregator()),
             objective_aggregator=cast("EconFunction", LinearAggregator()),
-            constraints=frozendict({}),
+            constraints=frozendict(),
             period_targets=("low", "high"),
-            transitions=frozendict({}),
+            transitions=frozendict(),
             transition_plans=_plans_without_state_laws(("low", "high")),
             compute_regime_transition_probs=concatenate_functions(
                 functions={"regime_transition_probs": _low_and_high_probs},
@@ -1317,7 +1317,7 @@ def test_a_joint_lottery_reads_its_arms_against_their_own_scales() -> None:
             jnp.asarray([1.0], dtype=dtype),
         ],
         lottery_shifts=[jnp.zeros((), jnp.int32), jnp.asarray(40, jnp.int32)],
-        ce_flat_param_names=frozendict({}),
+        ce_flat_param_names=frozendict(),
         states_actions_params={},
     )
 

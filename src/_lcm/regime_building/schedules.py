@@ -342,7 +342,7 @@ def resolve_regime_schedules(
         if isinstance(transition, ByAge):
             # A schedule's cases are case laws; `ByAge` itself refuses any other.
             resolved = cast(
-                "Mapping[int, CaseLaw]", transition.resolve(ages=ages).law_by_period
+                "frozendict[int, CaseLaw]", transition.resolve(ages=ages).law_by_period
             )
             law_by_period = {
                 step: law

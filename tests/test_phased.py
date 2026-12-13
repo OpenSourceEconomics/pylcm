@@ -310,7 +310,7 @@ def test_carried_state_without_law_of_motion_is_rejected() -> None:
         finalize_regimes(
             user_regimes=frozendict({"regime": regime}),
             laws=frozendict({"regime": law}),
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )

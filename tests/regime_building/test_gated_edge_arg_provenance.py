@@ -182,7 +182,7 @@ def _process(
     finalized = finalize_regimes(
         user_regimes=frozendict(regimes_dict),
         laws=bound,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
@@ -356,7 +356,7 @@ def _projector_flat_params() -> FlatParams:
                 {"src": frozendict({_PROJ_SHIFT_QNAME: jnp.asarray(_PROJ_SRC_SHIFT)})}
             ),
             "target": frozendict({_PROJ_SHIFT_QNAME: jnp.asarray(_PROJ_TARGET_SHIFT)}),
-            "fallback": frozendict({}),
+            "fallback": frozendict(),
         }
     )
 
@@ -663,7 +663,7 @@ def test_leg_fallback_reader_reads_the_fallback_regimes_own_runtime_grid() -> No
             "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": frozendict({}),
+            "target": frozendict(),
             "fallback": frozendict({"z__points": jnp.asarray(_FALLBACK_POINTS)}),
         }
     )
@@ -773,7 +773,7 @@ def test_leg_fallback_projection_naming_a_target_helper_is_rejected() -> None:
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
             "target": frozendict({"target_scale": jnp.asarray(_HELPER_TARGET_SCALE)}),
-            "fallback": frozendict({}),
+            "fallback": frozendict(),
         }
     )
     with pytest.raises(
@@ -1045,8 +1045,8 @@ def test_gate_arg_shadowed_by_state_only_target_node_is_rejected() -> None:
                     "threshold": jnp.asarray(0.1),
                 }
             ),
-            "target": frozendict({}),
-            "fallback": frozendict({}),
+            "target": frozendict(),
+            "fallback": frozendict(),
         }
     )
     with pytest.raises(
@@ -1162,8 +1162,8 @@ def test_gate_reading_a_target_state_solves() -> None:
             "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": frozendict({}),
-            "fallback": frozendict({}),
+            "target": frozendict(),
+            "fallback": frozendict(),
         }
     )
     _solve_fixture(
@@ -1353,8 +1353,8 @@ def test_target_state_aliasing_the_engine_v_arg_is_rejected() -> None:
             "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": frozendict({}),
-            "fallback": frozendict({}),
+            "target": frozendict(),
+            "fallback": frozendict(),
         }
     )
     with pytest.raises(
@@ -1397,8 +1397,8 @@ def test_gate_param_named_like_an_engine_argument_solves_from_its_slot(
             "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": frozendict({}),
-            "fallback": frozendict({}),
+            "target": frozendict(),
+            "fallback": frozendict(),
             "edges": frozendict(
                 {"src": frozendict({f"target__predicate__{name}": jnp.asarray(0.1)})}
             ),

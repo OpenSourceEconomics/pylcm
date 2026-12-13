@@ -191,7 +191,9 @@ def _fail_if_required_grid_withholds_its_points(
     through params because the nested build does not lift their nodes into one
     of those three constructions.
     """
-    outer_state_grid = _solve_grids(slot=user_regime.states)[solver.outer_state]
+    outer_state_grid = _solve_grids(slot=frozendict(user_regime.states))[
+        solver.outer_state
+    ]
     required = (
         (f"outer state grid '{solver.outer_state}'", outer_state_grid),
         ("inner savings grid", solver.inner.savings_grid),
@@ -221,7 +223,7 @@ def _fail_if_outer_margin_absent(
     as plain DC-EGM, so it is rejected with the `DCEGM` pointer.
     """
     continuous_actions = _continuous_non_process_names(
-        grids=_solve_grids(slot=user_regime.actions)
+        grids=_solve_grids(slot=frozendict(user_regime.actions))
     )
     if solver.outer_action not in continuous_actions:
         msg = (
@@ -506,8 +508,8 @@ def _fail_if_utility_couples_action_and_outer_margin(
         return
 
     grids = {
-        **_solve_grids(slot=user_regime.states),
-        **_solve_grids(slot=user_regime.actions),
+        **_solve_grids(slot=frozendict(user_regime.states)),
+        **_solve_grids(slot=frozendict(user_regime.actions)),
     }
     fixed = _fixed_kwargs(func=utility_func, grids=grids, varied=varied)
     if fixed is None:
@@ -646,7 +648,7 @@ def _fail_if_outer_cost_contract_violated(
         if resources_func is None:
             return
         resources_ancestors = _dag_ancestors(
-            functions=functions, target_func=resources_func
+            functions=frozendict(functions), target_func=resources_func
         )
         if solver.outer_post_decision in resources_ancestors:
             msg = (
@@ -696,7 +698,9 @@ def _fail_if_outer_cost_contract_violated(
     base_name = solver.outer_cost_base
     base_func = functions.get(base_name) if base_name is not None else None
     if base_func is not None:
-        base_ancestors = _dag_ancestors(functions=functions, target_func=base_func)
+        base_ancestors = _dag_ancestors(
+            functions=frozendict(functions), target_func=base_func
+        )
         if solver.outer_post_decision in base_ancestors:
             msg = (
                 f"In regime '{regime_name}', the cost-free resources base "
@@ -762,7 +766,7 @@ def _fail_if_carry_layout_unsupported(
     """
     discrete_action_names = [
         name
-        for name, grid in _solve_grids(slot=user_regime.actions).items()
+        for name, grid in _solve_grids(slot=frozendict(user_regime.actions)).items()
         if not isinstance(grid, ContinuousGrid)
     ]
     if discrete_action_names:

@@ -5,7 +5,6 @@ qualified keys and `unflatten_regime_namespace` inverts it, so one flat mapping
 can address every regime's parameters.
 """
 
-from collections.abc import Mapping
 from typing import overload
 
 from dags.tree import flatten_to_qnames, unflatten_from_qnames
@@ -38,10 +37,14 @@ def flatten_regime_namespace(
 ) -> frozendict[QualifiedName, UserParamsLeaf]: ...
 @overload
 def flatten_regime_namespace[Leaf](
-    d: Mapping[RegimeName, Mapping[str, Leaf]],
+    d: dict[RegimeName, dict[str, Leaf]]
+    | frozendict[RegimeName, frozendict[str, Leaf]],
 ) -> frozendict[QualifiedName, Leaf]: ...
 def flatten_regime_namespace[Leaf](
-    d: ParamsTemplate | UserParams | Mapping[RegimeName, Mapping[str, Leaf]],
+    d: ParamsTemplate
+    | UserParams
+    | dict[RegimeName, dict[str, Leaf]]
+    | frozendict[RegimeName, frozendict[str, Leaf]],
 ) -> (
     frozendict[QualifiedName, str]
     | frozendict[QualifiedName, UserParamsLeaf]
