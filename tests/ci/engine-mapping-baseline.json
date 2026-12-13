@@ -1,10 +1,8 @@
 {
- "src/_lcm/certainty_equivalent.py": 11,
- "src/_lcm/constraints/ir.py": 3,
+ "src/_lcm/certainty_equivalent.py": 1,
  "src/_lcm/constraints/materialize.py": 3,
  "src/_lcm/constraints/processed.py": 2,
  "src/_lcm/constraints/routes.py": 2,
- "src/_lcm/docs/render_solver_tables.py": 2,
  "src/_lcm/egm/continuation.py": 1,
  "src/_lcm/egm/nbegm.py": 2,
  "src/_lcm/egm/nbegm_constraint_boundaries.py": 1,
@@ -12,15 +10,9 @@
  "src/_lcm/egm/validation.py": 3,
  "src/_lcm/egm/validation_stages.py": 1,
  "src/_lcm/engine.py": 5,
- "src/_lcm/grids/characteristics.py": 8,
  "src/_lcm/grids/conditional_action.py": 1,
- "src/_lcm/input_validation.py": 2,
- "src/_lcm/off_grid.py": 7,
- "src/_lcm/persistence/period.py": 2,
- "src/_lcm/persistence/solution.py": 11,
  "src/_lcm/processes/joint_normal_lowering.py": 9,
  "src/_lcm/processes/state_conditioned.py": 1,
- "src/_lcm/reachability.py": 9,
  "src/_lcm/regime_building/collective.py": 3,
  "src/_lcm/regime_building/gated_edges.py": 1,
  "src/_lcm/regime_building/processing.py": 5,
@@ -29,6 +21,5 @@
  "src/_lcm/simulation/result_metadata.py": 1,
  "src/_lcm/simulation/simulate.py": 2,
  "src/_lcm/user_regime_validation.py": 18,
- "src/_lcm/utils/namespace.py": 4,
- "src/_lcm/value_grid_inputs.py": 2
+ "src/_lcm/utils/namespace.py": 4
 }

@@ -60,12 +60,14 @@ class _DiscreteGrid(Grid):
         """Validate and store a category class's names, codes and ordering."""
         _validate_discrete_grid(category_class)
         category_codes = get_category_codes(category_class)
-        self.__categories = tuple(category_codes)
+        self.__categories = tuple(
+            sorted(category_codes, key=lambda name: int(category_codes[name]))
+        )
         # Coerce `ScalarInt` codes to Python `int` for the `codes` property.
         # `codes` is the Python-side API (the tuple flows into dict/set
         # operations that need hashable members); the JAX-side representation
         # comes from `to_jax()`.
-        self.__codes = tuple(int(code) for code in category_codes.values())
+        self.__codes = tuple(int(category_codes[name]) for name in self.__categories)
         self.__ordered: bool = getattr(category_class, "_ordered", False)
         self.__values: _DeclaredValues | None = None
         self.__nodes_by_dtype: dict[np.dtype, _Nodes] = {}

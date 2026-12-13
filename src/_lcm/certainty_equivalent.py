@@ -65,7 +65,7 @@ class CertaintyEquivalent(ABC):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],
+        params: dict[str, FloatND],
     ) -> FloatND:
         """Reduce the continuation lottery over its last axis.
 
@@ -91,7 +91,7 @@ class CertaintyEquivalent(ABC):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: dict[str, FloatND],
     ) -> FloatND:
         """Reduce a continuation lottery whose weights carry per-entry scales.
 
@@ -173,7 +173,7 @@ class LinearExpectation(CertaintyEquivalent):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],  # noqa: ARG002
+        params: dict[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         """Return the probability-weighted mean of the lottery.
 
@@ -209,7 +209,7 @@ class LinearExpectation(CertaintyEquivalent):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],  # noqa: ARG002
+        params: dict[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         """Return the expectation of a lottery whose weights carry their scales.
 
@@ -286,7 +286,7 @@ class QuasiArithmeticMean(CertaintyEquivalent):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],
+        params: dict[str, FloatND],
     ) -> FloatND:
         """Return the certainty equivalent `g⁻¹(Σ w · g(v))` over the last axis.
 
@@ -360,7 +360,7 @@ class QuasiArithmeticMean(CertaintyEquivalent):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: dict[str, FloatND],
     ) -> FloatND:
         """Reduce the scaled lottery, transforming before the scales are spent.
 
@@ -487,7 +487,7 @@ class PowerMean(QuasiArithmeticMean):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],
+        params: dict[str, FloatND],
     ) -> FloatND:
         """Return the weighted power mean `(Σ w̃ · v^(1-ra))^(1/(1-ra))`, stably.
 
@@ -541,7 +541,7 @@ class PowerMean(QuasiArithmeticMean):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: dict[str, FloatND],
     ) -> FloatND:
         """Return the power mean of a lottery carrying per-entry scales, exactly.
 
@@ -562,7 +562,7 @@ class PowerMean(QuasiArithmeticMean):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: dict[str, FloatND],
     ) -> _PowerMeanContext:
         """Expose original anchored operands to the explicit economic reader.
 
@@ -598,7 +598,7 @@ _states_no_derivative = without_derivative(_identity)
 
 
 def _args_for(
-    *, func: Callable[..., FloatND], params: Mapping[str, FloatND]
+    *, func: Callable[..., FloatND], params: dict[str, FloatND]
 ) -> dict[str, FloatND]:
     """Pick the entries of `params` that `func`'s signature declares."""
     return {name: params[name] for name in get_union_of_args([func]) - {CE_VALUE_ARG}}

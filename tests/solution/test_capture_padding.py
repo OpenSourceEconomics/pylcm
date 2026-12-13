@@ -11,7 +11,7 @@ grid-search model of `test_period_target_value_reads`; at its last period the
 solve holds no value, so every regime is padded.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import Unpack
 
@@ -102,8 +102,8 @@ def test_a_capture_puts_no_padding_on_the_device(
     def _write(
         *,
         path: Path,
-        metadata: Mapping[str, JSONValue],
-        arrays: Mapping[str, np.ndarray],
+        metadata: dict[str, JSONValue],
+        arrays: dict[str, np.ndarray],
     ) -> str:
         # The completed reference is written after the period ran, while its
         # own output is live but not yet returned; only the entry is sampled.

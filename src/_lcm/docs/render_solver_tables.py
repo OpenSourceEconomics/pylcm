@@ -1,7 +1,7 @@
 """Render solver capability tables without constructing or solving a model."""
 
 import argparse
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 from lcm import LinSpacedGrid
@@ -21,7 +21,7 @@ _BEGIN = "<!-- capability tables: rendered, do not edit by hand -->"
 _END = "<!-- end capability tables -->"
 
 
-def render_solver_tables(*, solvers: Mapping[str, Solver]) -> str:
+def render_solver_tables(*, solvers: tuple[tuple[str, Solver], ...]) -> str:
     """Return marked capability and execution-axis tables for these configurations."""
     descriptions = [
         [
@@ -45,7 +45,7 @@ def render_solver_tables(*, solvers: Mapping[str, Solver]) -> str:
             "Several members",
         ]
     ]
-    for name, solver in solvers.items():
+    for name, solver in solvers:
         cap = solver.capabilities
         descriptions.append(
             [
@@ -85,20 +85,23 @@ def table_region(*, text: str) -> str:
     return text[start : stop + len(_END)]
 
 
-def default_solvers() -> Mapping[str, Solver]:
+def default_solvers() -> tuple[tuple[str, Solver], ...]:
     """Construct representative public configurations without numerical kernels."""
     grid = LinSpacedGrid(start=0.0, stop=2.0, n_points=3)
-    return {
-        "GridSearch": GridSearch(),
-        "FactoredGridSearch": FactoredGridSearch(),
-        "EGM": EGM(savings_grid=grid),
-        "DCEGM": DCEGM(savings_grid=grid),
-        "NBEGM": NBEGM(savings_grid=grid),
-        "NEGM": NEGM(inner=DCEGM(savings_grid=grid), outer_grid=grid),
-        "NNBEGM": NNBEGM(
-            inner=NBEGM(savings_grid=grid), outer_search=FiniteOuterGrid(grid=grid)
+    return (
+        ("GridSearch", GridSearch()),
+        ("FactoredGridSearch", FactoredGridSearch()),
+        ("EGM", EGM(savings_grid=grid)),
+        ("DCEGM", DCEGM(savings_grid=grid)),
+        ("NBEGM", NBEGM(savings_grid=grid)),
+        ("NEGM", NEGM(inner=DCEGM(savings_grid=grid), outer_grid=grid)),
+        (
+            "NNBEGM",
+            NNBEGM(
+                inner=NBEGM(savings_grid=grid), outer_search=FiniteOuterGrid(grid=grid)
+            ),
         ),
-    }
+    )
 
 
 def _names(names: tuple[str, ...]) -> str:

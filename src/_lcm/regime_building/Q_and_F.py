@@ -5408,7 +5408,7 @@ def _aggregate_joint_lottery(
         # The params template types every certainty-equivalent parameter as a
         # float, so its runtime values are float arrays.
         params=cast(
-            "Mapping[str, FloatND]",
+            "dict[str, FloatND]",
             {
                 arg: states_actions_params[flat_name]
                 for arg, flat_name in ce_flat_param_names.items()

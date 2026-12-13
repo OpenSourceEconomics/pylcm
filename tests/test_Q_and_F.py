@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import NotRequired, cast
 
 import jax
@@ -1282,7 +1282,7 @@ def test_a_joint_lottery_reads_its_arms_against_their_own_scales() -> None:
             return frozenset()
 
         def aggregate(
-            self, *, values: FloatND, weights: FloatND, params: Mapping[str, FloatND]
+            self, *, values: FloatND, weights: FloatND, params: dict[str, FloatND]
         ) -> FloatND:
             del params
             return jnp.sum(weights * values) / jnp.sum(weights)
@@ -1293,7 +1293,7 @@ def test_a_joint_lottery_reads_its_arms_against_their_own_scales() -> None:
             values: FloatND,
             coefficients: FloatND,
             shifts: IntND,
-            params: Mapping[str, FloatND],
+            params: dict[str, FloatND],
         ) -> FloatND:
             # A plain expectation, so the shipped one states the same quantity;
             # declaring it is what says this mean can read per-node scales.

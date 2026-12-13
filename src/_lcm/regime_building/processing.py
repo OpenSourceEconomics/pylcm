@@ -494,6 +494,7 @@ class PreparedModelStructure:
 
 def prepare_model_structure(
     *,
+    regime_names_by_id: tuple[RegimeName, ...],
     user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
     ages: TimeAxis,
@@ -556,6 +557,7 @@ def prepare_model_structure(
     phased_specs = age_normalization.phased_specs
     try:
         reachability = build_model_reachability(
+            regime_names_by_id=regime_names_by_id,
             n_steps=step_count(ages),
             active_periods_by_regime=active_periods_by_regime,
             support_by_phase=support_by_phase,
@@ -8513,7 +8515,11 @@ def _fail_if_a_markov_law_names_a_continuous_state(
     raw = state_transitions.get(state_name)
     if isinstance(raw, StochasticTransition):
         written_for = "every target it reaches"
-    elif isinstance(raw, Mapping) and isinstance(raw.get(target), StochasticTransition):
+    elif (
+        target is not None
+        and isinstance(raw, frozendict)
+        and isinstance(raw.get(target), StochasticTransition)
+    ):
         written_for = f"target '{target}'"
     else:
         return

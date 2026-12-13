@@ -95,14 +95,12 @@ class _CategoricalDecorator:
                 f"`from lcm.typing import ScalarInt`."
             )
 
-        # Mark fields as `init=False` with sequential int defaults so the
-        # generated `__init__` doesn't write per-instance values. The class
-        # attributes are then swapped to `jnp.int32` scalars post-decoration
-        # (frozen dataclasses reject `jax.Array` defaults directly under
-        # Python 3.14's mutable-default check, but class-level overrides via
-        # `type.__setattr__` are allowed).
-        for i, name in enumerate(annotations):
-            setattr(cls, name, field(default=i, init=False))
+        # Keep codes on the class. The dataclass field sequence below supplies
+        # their positions, including any inherited fields.
+        for name in annotations:
+            setattr(cls, name, field(init=False))
+        new_cls = dataclass(frozen=True)(cls)
+        names = tuple(item.name for item in fields(new_cls))
 
         cls._ordered = self.ordered  # ty: ignore[missing-attribute]
 
@@ -111,16 +109,14 @@ class _CategoricalDecorator:
         # the decorated class at call time.
         cls.to_categorical_dtype = functools.partial(  # ty: ignore[missing-attribute]
             _categorical_dtype,
-            category_names=tuple(annotations),
+            category_names=names,
             ordered=self.ordered,
         )
-
-        new_cls = dataclass(frozen=True)(cls)
 
         # Class-level access (`X.foo`) and instance-level fall-through
         # (`X().foo`, with `init=False` leaving instance __dict__ empty)
         # both resolve to these `ScalarInt` scalars.
-        for i, name in enumerate(annotations):
+        for i, name in enumerate(names):
             type.__setattr__(new_cls, name, jnp.int32(i))
 
         return new_cls
@@ -160,16 +156,16 @@ def validate_category_class(category_class: type[DataclassInstance]) -> tuple[st
         )
         return tuple(error_messages)
 
-    raw_values: dict[str, _RawCategoryValue] = {
-        category_field.name: getattr(category_class, category_field.name, None)
-        for category_field in fields(category_class)
-    }
+    raw_values: tuple[tuple[str, _RawCategoryValue], ...] = tuple(
+        (item.name, getattr(category_class, item.name, None))
+        for item in fields(category_class)
+    )
 
     if not raw_values:
         error_messages.append("category_class must have at least one field.")
 
     names_with_bad_values = [
-        name for name, value in raw_values.items() if not _is_scalar_int(value)
+        name for name, value in raw_values if not _is_scalar_int(value)
     ]
     if names_with_bad_values:
         error_messages.append(
@@ -181,9 +177,7 @@ def validate_category_class(category_class: type[DataclassInstance]) -> tuple[st
         # cannot be coerced cleanly.
         return tuple(error_messages)
 
-    values_as_py = [
-        int(value) for value in raw_values.values() if _is_scalar_int(value)
-    ]
+    values_as_py = [int(value) for _, value in raw_values if _is_scalar_int(value)]
 
     duplicated_values = find_duplicates(values_as_py)
     if duplicated_values:

@@ -543,7 +543,7 @@ def inspect_native_first_array_return(
         return None
     try:
         source = Path(filename).read_bytes().replace(b'\r\n', b'\n')
-        if hashlib.sha256(source).hexdigest() != 'bde7efc18a1531e8fa5fd4b95dc99980088c0db95379d78c49d68d1b498f0ac9':
+        if hashlib.sha256(source).hexdigest() != 'bd28e1cbdaea3ee5d31bd4a4df742d1f0c69716b61d0bb20ae62f8f2ead72b85':
             return None
         evaluator = _native_array_alias_evaluator(alias, native_typing, source, filename, name='ValueND', dtype_name='Shaped')
         if evaluator is None:
@@ -842,7 +842,7 @@ def inspect_native_floatnd_alias(value: object) -> dict[str, JSONValue] | None:
     try:
         source, file_hash = _source_file(filename)
         _, array_hash = _source_file(array_filename)
-        if (file_hash not in {'bde7efc18a1531e8fa5fd4b95dc99980088c0db95379d78c49d68d1b498f0ac9',
+        if (file_hash not in {'bd28e1cbdaea3ee5d31bd4a4df742d1f0c69716b61d0bb20ae62f8f2ead72b85',
                              '5335c3c4cdfdcc48c231bd7ba3e44285d93be331242d77404d7778f977fe6c99'}
                 or array_hash != 'e63908f56c995f24cbed97d9ba820c8b5fd98bc0301dfb4095cde3ab7d5dd1e4'):
             return None

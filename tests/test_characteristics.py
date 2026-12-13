@@ -70,9 +70,8 @@ def test_characteristics_use_bool_and_int32_dtypes(
     assert STATUS[name].dtype == dtype
 
 
-def test_characteristics_list_characteristics_in_row_order() -> None:
-    """The columns appear in the order the first row lists them."""
-    assert tuple(STATUS) == ("has_job", "on_di", "di_years")
+def test_characteristics_exposes_each_named_column() -> None:
+    assert set(STATUS) == {"has_job", "on_di", "di_years"}
 
 
 @pytest.mark.parametrize(("name", "value"), [("di_years", 5), ("has_job", False)])
@@ -104,8 +103,12 @@ def _columns_extra_category() -> None:
     )
 
 
-def _columns_in_wrong_order() -> None:
-    characteristics(category_class=_Two, by_category={"b": {"x": 1}, "a": {"x": 2}})
+def test_row_positions_follow_category_codes() -> None:
+    columns = characteristics(
+        category_class=_Two, by_category={"b": {"x": 1}, "a": {"x": 2}}
+    )
+    np.testing.assert_array_equal(columns["x"], [2, 1])
+    assert int(category_with(columns, x=1)) == int(_Two.b)
 
 
 def _columns_with_differing_characteristics() -> None:
@@ -163,7 +166,6 @@ def _columns_holding_the_missing_code() -> None:
     [
         (_columns_missing_category, r"exactly the categories.*lists \['a'\]"),
         (_columns_extra_category, r"lists \['a', 'b', 'c'\]"),
-        (_columns_in_wrong_order, r"declaration order, but lists \['b', 'a'\]"),
         (_columns_with_differing_characteristics, r"`b`.*\['y'\].*\['x'\]"),
         (_columns_without_characteristics, "at least one characteristic"),
         (_columns_with_a_float_in_a_later_row, r"`x`.*int.*float"),

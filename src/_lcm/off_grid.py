@@ -2,7 +2,7 @@
 
 import inspect
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -42,9 +42,9 @@ from lcm.typing import (
 
 def fail_if_endogenous_grid_reads_a_clipped_grid(
     *,
-    solvers: Mapping[RegimeName, Solver],
-    grids: Mapping[RegimeName, tuple[tuple[StateName, Grid], ...]],
-    targets_by_regime: Mapping[RegimeName, frozenset[RegimeName]],
+    solvers: frozendict[RegimeName, Solver],
+    grids: frozendict[RegimeName, tuple[tuple[StateName, Grid], ...]],
+    targets_by_regime: frozendict[RegimeName, frozenset[RegimeName]],
 ) -> None:
     """Refuse a clipped grid that an endogenous-grid solver reads.
 
@@ -168,8 +168,8 @@ def projected_grid_rules(
     source: RegimeName,
     target: RegimeName,
     states: tuple[StateName, ...],
-    grids: Mapping[StateName, Grid],
-    nodes: Mapping[StateName, Float1D | IntND],
+    grids: frozendict[StateName, Grid],
+    nodes: dict[StateName, Float1D | IntND],
 ) -> tuple[ProjectedGridRule, ...]:
     """Return the rule of each projected state whose grid clips or raises.
 
@@ -221,7 +221,7 @@ def projected_grid_rules(
 
 def clip_projection(
     *,
-    projection: Mapping[StateName, Callable[..., PytreeValue]],
+    projection: dict[StateName, Callable[..., PytreeValue]],
     rules: tuple[ProjectedGridRule, ...],
 ) -> dict[StateName, Callable[..., PytreeValue]]:
     """Cap each projected state whose destination grid declares `clip_state`.
@@ -244,7 +244,7 @@ def clip_projection(
 def count_projected_off_grid(
     *,
     rules: tuple[ProjectedGridRule, ...],
-    mapped: Mapping[StateName, FloatND | IntND],
+    mapped: dict[StateName, FloatND | IntND],
     active: BoolND,
 ) -> IntND:
     """Count, per `raise` rule, whether an active read lands outside its grid.

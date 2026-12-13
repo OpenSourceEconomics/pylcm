@@ -44,13 +44,13 @@ lazy from lcm.regime import Regime
 type _PhaseStateTransition = (
     UserFunction
     | StochasticTransition
-    | Mapping[RegimeName, UserFunction | StochasticTransition]  # noqa: EMA001 - a per-target law as declared, possibly inside a `Phased`
+    | frozendict[RegimeName, UserFunction | StochasticTransition]
     | None
 )
 type _PhaseRegimeTransition = (
     UserFunction
     | StochasticTransition
-    | Mapping[RegimeName, StochasticTransition | _CoarseTransitionCell]  # noqa: EMA001 - a per-target law as declared, possibly inside a `Phased`
+    | frozendict[RegimeName, StochasticTransition | _CoarseTransitionCell]
     | None
 )
 type _PhaseJointTransitions = frozendict[RegimeName, frozendict[str, JointTransition]]
@@ -840,16 +840,19 @@ def _split_state_transitions(
     solve_state_transitions: dict[StateName, _PhaseStateTransition] = {}
     simulate_state_transitions: dict[StateName, _PhaseStateTransition] = {}
     for name, value in user_regime.state_transitions.items():
-        if isinstance(value, Phased):
-            solve_state_transitions[name] = cast("_PhaseStateTransition", value.solve)
-            simulate_state_transitions[name] = cast(
-                "_PhaseStateTransition", value.simulate
-            )
-        else:
-            # `Phased` inside a per-target dict is rejected by validation, so
-            # the bare value is phase-invariant.
-            solve_state_transitions[name] = cast("_PhaseStateTransition", value)
-            simulate_state_transitions[name] = cast("_PhaseStateTransition", value)
+        solve, simulate = (
+            (value.solve, value.simulate)
+            if isinstance(value, Phased)
+            else (value, value)
+        )
+        solve_state_transitions[name] = cast(
+            "_PhaseStateTransition",
+            frozendict(solve) if isinstance(solve, Mapping) else solve,
+        )
+        simulate_state_transitions[name] = cast(
+            "_PhaseStateTransition",
+            frozendict(simulate) if isinstance(simulate, Mapping) else simulate,
+        )
     return solve_state_transitions, simulate_state_transitions
 
 
@@ -977,8 +980,14 @@ def _split_regime_transition(
     raw = law.decomposed_transition
     if not isinstance(raw, Phased):
         return (
-            cast("_PhaseRegimeTransition", raw),
-            cast("_PhaseRegimeTransition", raw),
+            cast(
+                "_PhaseRegimeTransition",
+                frozendict(raw) if isinstance(raw, Mapping) else raw,
+            ),
+            cast(
+                "_PhaseRegimeTransition",
+                frozendict(raw) if isinstance(raw, Mapping) else raw,
+            ),
             [],
         )
     errors: list[str] = []
@@ -1007,7 +1016,15 @@ def _split_regime_transition(
                 "coarse with matching stochasticity, or both per-target dicts."
             )
     return (
-        cast("_PhaseRegimeTransition", raw.solve),
-        cast("_PhaseRegimeTransition", raw.simulate),
+        cast(
+            "_PhaseRegimeTransition",
+            frozendict(raw.solve) if isinstance(raw.solve, Mapping) else raw.solve,
+        ),
+        cast(
+            "_PhaseRegimeTransition",
+            frozendict(raw.simulate)
+            if isinstance(raw.simulate, Mapping)
+            else raw.simulate,
+        ),
         errors,
     )

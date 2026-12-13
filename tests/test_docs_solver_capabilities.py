@@ -196,5 +196,5 @@ def test_reference_tables_are_generated_from_public_metadata() -> None:
         encoding="utf-8"
     )
     assert renderer.table_region(text=text) == renderer.render_solver_tables(
-        solvers=_SOLVERS
+        solvers=tuple((name, _SOLVERS[name]) for name, _ in renderer.default_solvers())
     )

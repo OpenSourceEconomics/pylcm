@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import threading
 import weakref
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
@@ -923,8 +923,9 @@ def _with_standard_template(
 def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
     *,
     solution: _SolutionResultBoundary,
-    written_values: Mapping[tuple[int, RegimeName], jax.ShapeDtypeStruct] | None = None,
-    written_artifacts: Mapping[ArtifactRef, Mapping[str, JSONValue]] = (frozendict({})),
+    written_values: frozendict[tuple[int, RegimeName], jax.ShapeDtypeStruct]
+    | None = None,
+    written_artifacts: frozendict[ArtifactRef, dict[str, JSONValue]] = (frozendict({})),
 ) -> _SaveSnapshot:
     """Validate and copy one complete result before the archive writer runs.
 
@@ -1503,7 +1504,7 @@ def _check_prepared_artifact(
 
 
 def _check_written_artifact(
-    *, entry: Mapping[str, JSONValue], ref: ArtifactRef, descriptor: ArtifactDescriptor
+    *, entry: dict[str, JSONValue], ref: ArtifactRef, descriptor: ArtifactDescriptor
 ) -> None:
     """Ensure an artifact written during the solve is the one its descriptor fixes.
 
@@ -2786,14 +2787,14 @@ def _validate_persisted_omission_semantics(
 
 def _check_archive_versions(*, manifest: dict[str, JSONValue]) -> None:
     """Reject unsupported archive, solver, and solution schema versions exactly."""
-    expected_ints = {
-        "format_version": SOLUTION_FORMAT_VERSION,
-        "solver_api_version": SOLVER_API_VERSION,
-        "solution_schema_version": SOLUTION_SCHEMA_VERSION,
-    }
+    expected_ints = (
+        ("format_version", SOLUTION_FORMAT_VERSION),
+        ("solver_api_version", SOLVER_API_VERSION),
+        ("solution_schema_version", SOLUTION_SCHEMA_VERSION),
+    )
     mismatches = [
         f"{name}={manifest.get(name)!r} (expected {version})"
-        for name, version in expected_ints.items()
+        for name, version in expected_ints
         if type(manifest.get(name)) is not int or manifest.get(name) != version
     ]
     if (
@@ -3113,7 +3114,7 @@ class _SolutionArchiveFile:
         *,
         directory: Path,
         name: str,
-        record: Mapping[str, JSONValue],
+        record: dict[str, JSONValue],
         budget_bytes: int | None = None,
     ) -> None:
         """Create the file with `record`, the facts known before the solve runs.
@@ -3177,8 +3178,10 @@ class _SolutionArchiveFile:
         *,
         solution: _SolutionResultBoundary,
         value_entries: list[JSONValue],
-        written: Mapping[tuple[int, RegimeName], jax.ShapeDtypeStruct],
-        artifact_entries: Mapping[ArtifactRef, dict[str, JSONValue]] = (frozendict({})),
+        written: frozendict[tuple[int, RegimeName], jax.ShapeDtypeStruct],
+        artifact_entries: frozendict[ArtifactRef, dict[str, JSONValue]] = (
+            frozendict({})
+        ),
     ) -> Path:
         """Add the result's artifacts and manifest beside written payloads; publish.
 
@@ -3186,8 +3189,8 @@ class _SolutionArchiveFile:
         """
         snapshot = _prepare_solution_for_save(
             solution=solution,
-            written_values=frozendict(written),
-            written_artifacts=frozendict(artifact_entries),
+            written_values=written,
+            written_artifacts=artifact_entries,
         )
         with self._file.lock:
             # A written artifact the result does not persist leaves the file, so
@@ -3227,7 +3230,7 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
         *,
         directory: Path,
         name: str,
-        record: Mapping[str, JSONValue],
+        record: dict[str, JSONValue],
         budget_bytes: int | None = None,
     ) -> None:
         super().__init__(
@@ -3339,8 +3342,8 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
         return self._complete(
             solution=solution,
             value_entries=self._value_entries,
-            written=self._written,
-            artifact_entries=self._artifact_entries,
+            written=frozendict(self._written),
+            artifact_entries=frozendict(self._artifact_entries),
         )
 
 
@@ -3357,7 +3360,7 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         *,
         directory: Path,
         name: str,
-        record: Mapping[str, JSONValue],
+        record: dict[str, JSONValue],
         budget_bytes: int | None = None,
     ) -> None:
         super().__init__(
@@ -3473,7 +3476,7 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
                     array.shape, array.dtype
                 )
         return self._complete(
-            solution=solution, value_entries=value_entries, written=written
+            solution=solution, value_entries=value_entries, written=frozendict(written)
         )
 
     def _slice(self, *, code: int, axis: int, ndim: int) -> tuple[slice, ...]:
@@ -3598,8 +3601,8 @@ class PeriodValueWriter:
         self,
         *,
         period: int,
-        values: Mapping[RegimeName, jax.Array],
-        policies: Mapping[RegimeName, SimulationPolicy] = frozendict({}),
+        values: frozendict[RegimeName, jax.Array],
+        policies: frozendict[RegimeName, SimulationPolicy] = frozendict({}),
     ) -> tuple[WrittenPeriod, ...]:
         """Queue one period's host copies; return the periods now written."""
         self._pending.append(
@@ -3738,15 +3741,14 @@ def _streamed_archive_of(*, solution: _SolutionResultBoundary) -> Path | None:
     values = solution.values if type(solution) is SolutionResult else None
     if type(values) is not ValueStore:
         return None
-    files = [
-        _archive_file_of(entry=entry)
-        for entry in values._entries.values()  # noqa: SLF001
-    ]
-    if not files or any(file is None for file in files):
+    file = None
+    for entry in values._entries.values():  # noqa: SLF001
+        candidate = _archive_file_of(entry=entry)
+        if candidate is None or (file is not None and file is not candidate):
+            return None
+        file = candidate
+    if file is None:
         return None
-    if len({id(file) for file in files}) != 1:
-        return None
-    file = cast("_ArchiveFile", files[0])
     if (
         file.handle is not None
         or file.completed_for is None

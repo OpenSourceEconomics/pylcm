@@ -1824,6 +1824,7 @@ class Model:
             execution=self._execution, user_regimes=self._user_regimes, laws=laws
         )
         prepared_structure = prepare_model_structure(
+            regime_names_by_id=self._regime_names_by_id,
             original_periods_by_regime=schedules.visited_periods_by_regime,
             composition_action_function_demand=demanded_composition_action_function_paths(
                 regimes=self._user_regimes,
@@ -1925,14 +1926,17 @@ class Model:
             schedule=self._execution.invariant_block_schedule,
         )
         fail_if_endogenous_grid_reads_a_clipped_grid(
-            solvers={
-                name: regime.solver for name, regime in self._user_regimes.items()
-            },
-            grids={
-                name: (*regime.solution.grids.items(), *regime.simulation.grids.items())
+            solvers=frozendict(
+                (name, regime.solver) for name, regime in self._user_regimes.items()
+            ),
+            grids=frozendict(
+                (
+                    name,
+                    (*regime.solution.grids.items(), *regime.simulation.grids.items()),
+                )
                 for name, regime in self._regimes.items()
-            },
-            targets_by_regime=prepared.targets_by_regime,
+            ),
+            targets_by_regime=frozendict(prepared.targets_by_regime),
         )
         # The axis names a width may fix are what the core programs declare, so
         # this is the first point at which the declaration can be checked at all.

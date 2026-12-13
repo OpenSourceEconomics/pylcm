@@ -848,6 +848,7 @@ def build_prepared_structure(
         }
     )
     return prepare_model_structure(
+        regime_names_by_id=tuple(laws),
         user_regimes=user_regimes,
         laws=bound,
         ages=ages,

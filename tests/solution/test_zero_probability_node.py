@@ -9,8 +9,6 @@ The loud failure is unaffected. A value outside the support at a node that *can*
 occur is a misspecified model and still shows up as `NaN`.
 """
 
-from collections.abc import Mapping
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -305,7 +303,7 @@ class _PlainWeightedMean(CertaintyEquivalent):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],  # noqa: ARG002
+        params: dict[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         return jnp.sum(weights * values, axis=-1) / jnp.sum(weights, axis=-1)
 
@@ -315,7 +313,7 @@ class _PlainWeightedMean(CertaintyEquivalent):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: dict[str, FloatND],
     ) -> FloatND:
         return LinearExpectation().aggregate_scaled(
             values=values, coefficients=coefficients, shifts=shifts, params=params

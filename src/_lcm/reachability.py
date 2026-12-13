@@ -65,20 +65,6 @@ class PhaseReachability:
     candidate_targets_by_source: frozendict[RegimeName, tuple[RegimeName, ...]]
     targets_by_period: tuple[frozendict[RegimeName, tuple[RegimeName, ...]], ...]
 
-    def __hash__(self) -> int:
-        """Return a structural hash independent of mapping insertion order."""
-        return hash(
-            (
-                self.n_steps,
-                self.active_regimes_by_period,
-                tuple(sorted(self.candidate_targets_by_source.items())),
-                tuple(
-                    tuple(sorted(targets_by_source.items()))
-                    for targets_by_source in self.targets_by_period
-                ),
-            )
-        )
-
     def targets(self, *, step: int, source: RegimeName) -> tuple[RegimeName, ...]:
         """Return retained targets of the edges leaving `source` at `step`."""
         if not 0 <= step < self.n_steps - 1:
@@ -117,14 +103,13 @@ class PhaseReachability:
 
     def union_targets(self, *, source: RegimeName) -> tuple[RegimeName, ...]:
         """Return retained targets over all periods for build-time consumers."""
+        retained = {
+            target
+            for step in range(self.n_steps - 1)
+            for target in self.targets(step=step, source=source)
+        }
         return tuple(
-            sorted(
-                {
-                    target
-                    for step in range(self.n_steps - 1)
-                    for target in self.targets(step=step, source=source)
-                }
-            )
+            t for t in self.candidate_targets_by_source.get(source, ()) if t in retained
         )
 
 
@@ -149,9 +134,12 @@ class ModelReachability:
 
 def candidate_targets_from_transition[Cell](
     *,
-    transition: UserFunction | StochasticTransition | Mapping[RegimeName, Cell] | None,
+    transition: UserFunction
+    | StochasticTransition
+    | frozendict[RegimeName, Cell]
+    | None,
     all_regime_names: Collection[RegimeName],
-) -> tuple[RegimeName, ...]:
+) -> frozenset[RegimeName]:
     """Return the static candidate universe declared by one transition.
 
     * `None`: terminal, no targets.
@@ -165,22 +153,23 @@ def candidate_targets_from_transition[Cell](
     selected states or parameter values.
     """
     if transition is None:
-        return ()
+        return frozenset()
     if isinstance(transition, Mapping):
         # A mapping is the per-target form, whose keys are regime names by
         # construction.
-        return tuple(sorted(transition))
+        return frozenset(transition)
     targets = getattr(transition, "targets", None)
     if isinstance(transition, StochasticTransition) and targets is not None:
-        return tuple(sorted(targets))
-    return tuple(sorted(all_regime_names))
+        return frozenset(targets)
+    return frozenset(all_regime_names)
 
 
 def build_phase_reachability(
     *,
     n_steps: int,
-    active_periods_by_regime: Mapping[RegimeName, Collection[int]],
-    support_by_period: Mapping[RegimeName, Mapping[int, Collection[RegimeName]]],
+    regime_names_by_id: tuple[RegimeName, ...],
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
+    support_by_period: frozendict[RegimeName, frozendict[int, tuple[RegimeName, ...]]],
     terminal_regimes: Collection[RegimeName] = (),
     ages: TimeAxis | None = None,
 ) -> PhaseReachability:
@@ -195,6 +184,8 @@ def build_phase_reachability(
         raise ValueError("n_steps must be positive")
 
     regimes = frozenset(active_periods_by_regime)
+    if len(regime_names_by_id) != len(regimes) or set(regime_names_by_id) != regimes:
+        raise ValueError("Regime IDs must cover each regime exactly once.")
     active = {
         regime: frozenset(steps) for regime, steps in active_periods_by_regime.items()
     }
@@ -233,7 +224,9 @@ def build_phase_reachability(
     candidates = frozendict(
         {
             source: tuple(
-                sorted({target for targets in by_period.values() for target in targets})
+                target
+                for target in regime_names_by_id
+                if any(target in group for group in by_period.values())
             )
             for source, by_period in support_by_period.items()
         }
@@ -246,7 +239,7 @@ def build_phase_reachability(
     target_maps: list[frozendict[RegimeName, tuple[RegimeName, ...]]] = []
     for step in range(n_steps - 1):
         period_targets: dict[RegimeName, tuple[RegimeName, ...]] = {}
-        for source in sorted(regimes):
+        for source in regime_names_by_id:
             declared = (
                 ()
                 if source in terminal or step not in active[source]
@@ -270,12 +263,13 @@ def build_phase_reachability(
 def build_model_reachability(
     *,
     n_steps: int,
-    active_periods_by_regime: Mapping[RegimeName, Collection[int]],
-    support_by_phase: Mapping[
-        str, Mapping[RegimeName, Mapping[int, Collection[RegimeName]]]
+    regime_names_by_id: tuple[RegimeName, ...],
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
+    support_by_phase: frozendict[
+        str, frozendict[RegimeName, frozendict[int, tuple[RegimeName, ...]]]
     ],
     terminal_regimes: Collection[RegimeName] = (),
-    visited_periods_by_regime: Mapping[RegimeName, Collection[int]] | None = None,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     ages: TimeAxis | None = None,
 ) -> ModelReachability:
     """Build solve and simulate graphs from the declared per-period support.
@@ -288,6 +282,7 @@ def build_model_reachability(
     return ModelReachability(
         solution=build_phase_reachability(
             n_steps=n_steps,
+            regime_names_by_id=regime_names_by_id,
             active_periods_by_regime=active_periods_by_regime,
             support_by_period=support_by_phase["solution"],
             terminal_regimes=terminal_regimes,
@@ -295,6 +290,7 @@ def build_model_reachability(
         ),
         simulation=build_phase_reachability(
             n_steps=n_steps,
+            regime_names_by_id=regime_names_by_id,
             active_periods_by_regime=(
                 active_periods_by_regime
                 if visited_periods_by_regime is None

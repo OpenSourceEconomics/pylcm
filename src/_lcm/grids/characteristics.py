@@ -8,8 +8,6 @@ characteristics against its categorical class and returns one array per
 characteristic, indexed by code. `category_with` maps characteristics back to a code.
 """
 
-from collections.abc import Mapping
-
 import jax.numpy as jnp
 import numpy as np
 from beartype import beartype
@@ -17,7 +15,8 @@ from beartype import beartype
 from _lcm.beartype_conf import CATEGORICAL_CONF
 from _lcm.grids.categorical import get_category_codes, validate_category_class
 from _lcm.grids.discrete import MISSING_CAT_CODE
-from _lcm.typing import DataclassInstance
+from _lcm.typing import DataclassInstance, JaxDict
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import CategoricalDefinitionError
 from lcm.typing import IntND, ValueND
@@ -34,7 +33,7 @@ _FLOAT32_MAX = float(np.finfo(np.float32).max)
 def characteristics(
     *,
     category_class: type[DataclassInstance],
-    by_category: Mapping[str, Mapping[str, CharacteristicValue]],
+    by_category: JaxDict[str, JaxDict[str, CharacteristicValue]],
 ) -> frozendict[str, np.ndarray]:
     """Check a table of category characteristics and return it by code.
 
@@ -58,7 +57,7 @@ def characteristics(
     Args:
         category_class: The categorical class whose categories the table
             describes.
-        by_category: Mapping of every category name, in declaration order, to its
+        by_category: Mapping of every category name, in any order, to its
             characteristics. Every category sets the same characteristics,
             in any order, each to a Python `int`, `bool` or `float`; a float
             is finite and within the float32 range.
@@ -66,14 +65,14 @@ def characteristics(
             categories set all characteristics to the same values.
 
     Returns:
-        A read-only mapping from each characteristic, in the first row's order,
+        A read-only mapping from each characteristic, by name,
         to a read-only 1-d array indexed by category code: `bool` for bool
         characteristics, `int32` for integer characteristics, and `float64`
         for float characteristics.
 
     Raises:
         CategoricalDefinitionError: If the table does not describe exactly the
-            categories of `category_class` in order, the categories set
+            categories of `category_class`, the categories set
             different characteristics, a value is not a Python `int`, `bool` or
             `float`, a float is not finite or leaves the float32 range, an
             integer leaves the allowed int32 range, a
@@ -84,19 +83,22 @@ def characteristics(
     if class_errors:
         raise CategoricalDefinitionError(format_messages(class_errors))
 
-    error_messages = _check_case_names(
-        category_names=tuple(get_category_codes(category_class)),
-        case_names=tuple(by_category),
-    )
-    if not error_messages:
-        error_messages = _check_rows(by_category=by_category)
-    if error_messages:
-        raise CategoricalDefinitionError(format_messages(error_messages))
+    codes = get_category_codes(category_class)
+    cases = tuple(sorted(codes, key=lambda name: int(codes[name])))
+    if set(cases) != set(by_category):
+        raise CategoricalDefinitionError(
+            f"The table must list exactly the categories {list(cases)}, "
+            f"but lists {sorted(by_category)}."
+        )
+    # At the table boundary, canonicalize labels independently of row order.
+    names = tuple(sorted(by_category[cases[0]]))
+    errors = _check_rows(by_category=by_category, cases=cases, names=names)
+    if errors:
+        raise CategoricalDefinitionError(format_messages(errors))
 
-    names = tuple(next(iter(by_category.values())))
     columns = {}
     for name in names:
-        values = [row[name] for row in by_category.values()]
+        values = [by_category[case][name] for case in cases]
         dtype = bool if isinstance(values[0], bool) else np.int32
         if isinstance(values[0], float):
             dtype = np.float64
@@ -108,7 +110,7 @@ def characteristics(
 
 @beartype(conf=CATEGORICAL_CONF)
 def category_with(
-    columns: Mapping[str, np.ndarray], /, **query: ValueND | int
+    columns: frozendict[str, np.ndarray], /, **query: ValueND | int
 ) -> IntND:
     """Return the code of the category with the given characteristics.
 
@@ -138,15 +140,17 @@ def category_with(
             neither a Python int/bool nor a bool/signed-integer array.
 
     """
-    names = _get_identifying_names(columns=columns, given=tuple(query))
-    values = {name: _prepare_value(name=name, value=query[name]) for name in names}
+    names = _get_identifying_names(columns=columns, given=tuple(sorted(query)))
+    values = tuple(
+        (name, _prepare_value(name=name, value=query[name])) for name in names
+    )
     shape = jnp.broadcast_shapes(
-        *(value.shape for value in values.values() if value is not None)
+        *(value.shape for _, value in values if value is not None)
     )
     n_categories = len(columns[names[0]])
     category_axis = (n_categories,) + (1,) * len(shape)
     matches = jnp.ones((n_categories, *shape), dtype=bool)
-    for name, value in values.items():
+    for name, value in values:
         if value is None:
             matches = jnp.zeros_like(matches)
             continue
@@ -187,77 +191,64 @@ def _prepare_value(*, name: str, value: ValueND | int) -> ValueND | None:
     return jnp.asarray(value, dtype=value.dtype)
 
 
-def _check_case_names(
-    *, category_names: tuple[str, ...], case_names: tuple[str, ...]
-) -> list[str]:
-    """Return a message unless the table lists the categories in order."""
-    if case_names == category_names:
-        return []
-    return [
-        (
-            f"The table must list exactly the categories {list(category_names)}, "
-            f"in declaration order, but lists {list(case_names)}."
-        )
-    ]
-
-
 def _check_rows(
-    *, by_category: Mapping[str, Mapping[str, CharacteristicValue]]
+    *,
+    by_category: JaxDict[str, JaxDict[str, CharacteristicValue]],
+    cases: tuple[str, ...],
+    names: tuple[str, ...],
 ) -> list[str]:
     """Return every inconsistency among the rows of the table."""
-    first_name, first_row = next(iter(by_category.items()))
-    names = list(first_row)
+    first_name = cases[0]
     if not names:
         return ["Every category needs at least one characteristic."]
 
     error_messages = [
-        f"Category `{case}` sets the characteristics {list(row)}, but `{first_name}` "
-        f"sets {names}; every category sets the same characteristics."
-        for case, row in by_category.items()
-        if set(row) != set(names)
+        f"Category `{case}` sets the characteristics {sorted(row)}, but `{first_name}` "
+        f"sets {list(names)}; every category sets the same characteristics."
+        for case in cases
+        if set(row := by_category[case]) != set(names)
     ]
     if error_messages:
         return error_messages
 
     for name in names:
-        values = {case: row[name] for case, row in by_category.items()}
-        error_messages.extend(_check_column(name=name, values=values))
+        values = tuple((case, by_category[case][name]) for case in cases)
+        invalid = [
+            f"`{case}.{name}` is {value!r}; characteristics take a Python int, bool "
+            "or finite float."
+            for case, value in values
+            if type(value) not in {int, bool, float}
+        ]
+        error_messages.extend(invalid or _check_column(name=name, values=values))
     if error_messages:
         return error_messages
 
     groups: dict[tuple[CharacteristicValue, ...], list[str]] = {}
-    for case, row in by_category.items():
+    for case in cases:
+        row = by_category[case]
         groups.setdefault(tuple(row[name] for name in names), []).append(case)
     error_messages.extend(
         f"Categories {', '.join(f'`{case}`' for case in group)} have the same "
         f"characteristics; every category needs a combination of its own."
-        for group in groups.values()
+        for group in sorted(groups.values(), key=lambda group: cases.index(group[0]))
         if len(group) > 1
     )
     return error_messages
 
 
-def _check_column(*, name: str, values: Mapping[str, CharacteristicValue]) -> list[str]:
+def _check_column(
+    *, name: str, values: tuple[tuple[str, CharacteristicValue], ...]
+) -> list[str]:
     """Return the problems of one characteristic's values."""
-    error_messages = [
-        f"`{case}.{name}` is {value!r}; characteristics take a Python int, bool "
-        "or finite float."
-        for case, value in values.items()
-        if type(value) not in {int, bool, float}
-    ]
-    if error_messages:
-        return error_messages
-    if len({type(value) for value in values.values()}) > 1:
-        types = ", ".join(
-            dict.fromkeys(type(value).__name__ for value in values.values())
-        )
+    if len({type(value) for _, value in values}) > 1:
+        types = ", ".join(unique_in_order(type(value).__name__ for _, value in values))
         return [f"Characteristic `{name}` mixes {types} values."]
-    if type(next(iter(values.values()))) is float:
+    if type(values[0][1]) is float:
         return [
             f"`{case}.{name}` is {value!r}; float characteristics must be finite "
             f"and within the float32 range, magnitude at most {_FLOAT32_MAX:g}, so "
             f"they stay finite at either precision."
-            for case, value in values.items()
+            for case, value in values
             if not abs(value) <= _FLOAT32_MAX
         ]
     return [
@@ -268,27 +259,27 @@ def _check_column(*, name: str, values: Mapping[str, CharacteristicValue]) -> li
             else f"`{case}.{name}` is {value}, outside the int32 range of category "
             f"codes."
         )
-        for case, value in values.items()
+        for case, value in values
         if not _INT32_MIN < value <= _INT32_MAX
     ]
 
 
 def _get_identifying_names(
-    *, columns: Mapping[str, np.ndarray], given: tuple[str, ...]
+    *, columns: frozendict[str, np.ndarray], given: tuple[str, ...]
 ) -> tuple[str, ...]:
     """Return the given characteristics if they tell all categories apart."""
     if not given:
         raise CategoricalDefinitionError(
             f"category_with needs at least one characteristic; the columns are "
-            f"{list(columns)}."
+            f"{sorted(columns)}."
         )
     unknown = [name for name in given if name not in columns]
     if unknown:
         raise CategoricalDefinitionError(
             f"category_with got characteristics {unknown} that are not columns; the "
-            f"columns are {list(columns)}."
+            f"columns are {sorted(columns)}."
         )
-    names = tuple(name for name in columns if name in given)
+    names = given
     unsupported = [name for name in names if columns[name].dtype.kind not in {"b", "i"}]
     if unsupported:
         raise CategoricalDefinitionError(
@@ -299,10 +290,10 @@ def _get_identifying_names(
     if ties:
         details = "; ".join(f"codes {codes}" for codes in ties)
         queryable = tuple(
-            name for name in columns if columns[name].dtype.kind in {"b", "i"}
+            name for name in sorted(columns) if columns[name].dtype.kind in {"b", "i"}
         )
         if _get_ties(columns=columns, names=queryable):
-            floats = [name for name in columns if name not in queryable]
+            floats = [name for name in sorted(columns) if name not in queryable]
             advice = (
                 f"The remaining columns {floats} are float properties and cannot "
                 f"identify a category; add an integer or bool characteristic, or use "
@@ -318,11 +309,11 @@ def _get_identifying_names(
 
 
 def _get_ties(
-    *, columns: Mapping[str, np.ndarray], names: tuple[str, ...]
+    *, columns: frozendict[str, np.ndarray], names: tuple[str, ...]
 ) -> list[list[int]]:
     """Return the groups of codes that share their values in all `names` columns."""
     groups: dict[tuple[CharacteristicValue, ...], list[int]] = {}
     rows = zip(*(np.asarray(columns[name]).tolist() for name in names), strict=True)
     for code, row in enumerate(rows):
         groups.setdefault(row, []).append(code)
-    return [codes for codes in groups.values() if len(codes) > 1]
+    return sorted(codes for codes in groups.values() if len(codes) > 1)

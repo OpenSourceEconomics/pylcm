@@ -2,7 +2,7 @@
 
 `canonicalize_phased_regimes` rewrites every regime's phase slices into the canonical
 target-granular form: each `state_transitions` value becomes a
-`Mapping[RegimeName, law]` over exactly the retained temporal targets that
+`frozendict[RegimeName, law]` over exactly the retained temporal targets that
 carry the state in that phase:
 
 - a bare law broadcasts over the retained carriers
@@ -325,7 +325,7 @@ def _canonicalize_regime_transition(
         return None
     if isinstance(regime_transition, Mapping):
         cells = cast(
-            "Mapping[RegimeName, StochasticTransition | _CoarseTransitionCell]",
+            "frozendict[RegimeName, StochasticTransition | _CoarseTransitionCell]",
             regime_transition,
         )
         return frozendict(
@@ -354,7 +354,7 @@ def _split_laws(
         ):
             continue
         if isinstance(raw, Mapping):
-            named = cast("Mapping[RegimeName, _CanonicalLaw]", raw)
+            named = cast("frozendict[RegimeName, _CanonicalLaw]", raw)
             per_target_laws[state_name] = {
                 target_regime_name: _desugar_identity(
                     law=law,

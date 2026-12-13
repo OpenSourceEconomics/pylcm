@@ -52,7 +52,7 @@ LABOUR_STATUS = characteristics(
 
 The check raises when the table and the class disagree:
 
-- the table lists the categories of the class, in declaration order;
+- the table lists every category of the class exactly once, in any order;
 - every category sets the same characteristics, in any order;
 - each column contains only Python `bool`, only Python `int`, or only finite Python
   `float` values; write `0.0` rather than `0` in a float column;

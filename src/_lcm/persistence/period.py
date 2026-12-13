@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Mapping
 from pathlib import Path
 
 import h5py
@@ -26,8 +25,8 @@ from _lcm.typing import JSONValue
 PERIOD_ARCHIVE_SCHEMA = 2
 
 
-def write_period_archive(
-    *, path: Path, metadata: Mapping[str, JSONValue], arrays: Mapping[str, np.ndarray]
+def write_period_archive[Meta: JSONValue, Payload: np.ndarray](
+    *, path: Path, metadata: dict[str, Meta], arrays: dict[str, Payload]
 ) -> str:
     """Publish one complete archive atomically and return its manifest identity."""
     descriptor, filename = tempfile.mkstemp(dir=path.parent, suffix=".tmp")

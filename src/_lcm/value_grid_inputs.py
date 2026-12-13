@@ -11,7 +11,6 @@ caller names its nodes by their values. The rules are strict:
 - anything else, strings and booleans included, raises naming the value.
 """
 
-from collections.abc import Mapping
 from typing import cast
 
 import numpy as np
@@ -119,7 +118,7 @@ def encode_grid_codes(
 
 
 def value_grids_by_regime(
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
 ) -> frozendict[RegimeName, frozendict[StateOrActionName, DiscreteGrid]]:
     """Return each regime's states and actions declared with `values`.
 
@@ -144,7 +143,7 @@ def value_grids_by_regime(
 def encode_initial_values(
     *,
     initial_conditions: UserInitialConditionsInput,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     use_categorical_codes: bool,
     error_type: type[Exception] = ValueError,
