@@ -530,11 +530,11 @@ def _closure_arguments() -> _ClosureArguments:
     regimes = frozendict(_chain_regimes())
     laws, _ = bind_edge_laws(edges=_CHAIN_EDGES, regimes=regimes, ages=_CHAIN_AGES)
     model_slots: ModelSlots = {
-        "functions": {},
-        "constraints": {},
-        "states": _CHAIN_MODEL_STATES,
-        "state_transitions": {},
-        "actions": {},
+        "functions": frozendict({}),
+        "constraints": frozendict({}),
+        "states": frozendict(_CHAIN_MODEL_STATES),
+        "state_transitions": frozendict({}),
+        "actions": frozendict({}),
     }
     merged_regimes, broadcast_variables = merge_model_slots(
         user_regimes=regimes, laws=laws, model_slots=model_slots

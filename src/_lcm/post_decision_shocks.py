@@ -54,9 +54,9 @@ type PostDecisionShocks = frozendict[
 
 def lower_post_decision_shocks(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     laws: RegimeLaws,
-    groups: Mapping[ShockGroupName, ShockGroup],
+    groups: frozendict[ShockGroupName, ShockGroup],
 ) -> tuple[frozendict[RegimeName, Regime], PostDecisionShocks]:
     """Take every group a regime reads only as its draw out of `Regime.shocks`.
 
@@ -130,7 +130,7 @@ def _post_decision_groups(
     regime_name: RegimeName,
     regime: Regime,
     laws: RegimeLaws,
-    groups: Mapping[ShockGroupName, ShockGroup],
+    groups: frozendict[ShockGroupName, ShockGroup],
 ) -> tuple[ShockGroupName, ...]:
     """Name the listed groups the regime reads as `next_<shock>` and never as a value.
 
@@ -243,9 +243,9 @@ class PostDecisionShock(_IIDProcess):
 
 def _fail_if_groups_are_unusable(
     *,
-    regimes: Mapping[RegimeName, Regime],
-    groups: Mapping[ShockGroupName, ShockGroup],
-    post_decision_groups: Mapping[RegimeName, tuple[ShockGroupName, ...]],
+    regimes: frozendict[RegimeName, Regime],
+    groups: frozendict[ShockGroupName, ShockGroup],
+    post_decision_groups: dict[RegimeName, tuple[ShockGroupName, ...]],
 ) -> None:
     """Refuse a post-decision group read as a value in another regime, or without a
     fixed node set."""
@@ -362,7 +362,7 @@ def _reads(
     *,
     root_name: str,
     root: UserFunction,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: dict[FunctionName, UserFunction],
 ) -> set[str]:
     """Collect every argument name `root`'s closure through regime functions reads."""
     found: set[str] = set()

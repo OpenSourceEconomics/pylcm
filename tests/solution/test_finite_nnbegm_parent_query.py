@@ -34,7 +34,7 @@ from _lcm.solution.nbegm import (
 )
 from _lcm.solution.negm import _with_outer_post_decision
 from _lcm.solution.nnbegm import _NNBEGMPeriodKernel
-from _lcm.typing import EconFunctionKwargs
+from _lcm.typing import EconFunctionArg
 from lcm import (
     AgeGrid,
     ConsumptionSavingsRegime,
@@ -283,7 +283,7 @@ def test_parent_reads_off_grid_finite_nb_value_and_associated_marginal() -> None
     child = carries["alive"]
     assert isinstance(child, EGMCarry)
     assert child.query_data_for_transport() is not None
-    pool: EconFunctionKwargs = {}
+    pool: dict[str, EconFunctionArg] = {}
     for name, value in arguments.items():
         if name in {"next_regime_to_continuation", "liquid", "illiquid"}:
             continue

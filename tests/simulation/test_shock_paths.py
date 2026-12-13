@@ -225,7 +225,7 @@ def test_post_decision_shock_uses_given_destination_period_draw(
     """A post-decision cost enters terminal wealth without becoming a stored state."""
     model = Model(
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
-        stages={"early": ("alive", "dead"), "late": ("idle",)} if staged else None,
+        stages=(("early", ("alive", "dead")), ("late", ("idle",))) if staged else None,
         regime_id_class=StagedRegimeId if staged else RegimeId,
         initial_nodes={20: "alive"},
         regimes={
@@ -1447,7 +1447,7 @@ def staged_health_model() -> Model:
                 functions={"utility": _health_utility},
             ),
         },
-        stages={"early": ("idle",), "late": ("alive", "dead")},
+        stages=(("early", ("idle",)), ("late", ("alive", "dead"))),
         regime_id_class=StagedRegimeId,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={
@@ -1514,7 +1514,7 @@ def test_staged_shock_path_supplies_each_target_its_own_column(
                 functions={"utility": _health_utility},
             ),
         },
-        stages={"early": ("alive",), "middle": ("dead",), "late": ("idle",)},
+        stages=(("early", ("alive",)), ("middle", ("dead",)), ("late", ("idle",))),
         regime_id_class=StagedRegimeId,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={

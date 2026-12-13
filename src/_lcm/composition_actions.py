@@ -1,6 +1,5 @@
 """Composition actions resolved per phase, and their callables in the source domain."""
 
-from collections.abc import Mapping
 from dataclasses import replace
 from typing import cast
 
@@ -23,8 +22,8 @@ from lcm.typing import (
 )
 
 type CompositionActionFunctionPath = tuple[str, ...]
-type CompositionActionFunctionDemand = Mapping[
-    RegimeName, Mapping[Phase, frozenset[CompositionActionFunctionPath]]
+type CompositionActionFunctionDemand = frozendict[
+    RegimeName, frozendict[Phase, frozenset[CompositionActionFunctionPath]]
 ]
 
 
@@ -62,7 +61,13 @@ def composition_action_for_phase(
             rule,
             counterparty=replace(
                 counterparty,
-                projection=_for_phase(value=counterparty.projection, phase=phase),
+                projection=_for_phase(
+                    value=cast(
+                        "frozendict[StateName,UserFunction]|Phased",
+                        counterparty.projection,
+                    ),
+                    phase=phase,
+                ),
             ),
         )
     return replace(declaration, destinations=targets, rule=rule)
@@ -70,7 +75,7 @@ def composition_action_for_phase(
 
 def composition_action_functions(
     *, declaration: CompositionAction | None, phase: Phase
-) -> Mapping[CompositionActionFunctionPath, UserFunction]:
+) -> frozendict[CompositionActionFunctionPath, UserFunction]:
     """Name every callable by its public declaration path for binding and demand."""
     declaration = composition_action_for_phase(declaration=declaration, phase=phase)
     if declaration is None:
@@ -94,7 +99,7 @@ def composition_action_functions(
             {
                 (*target_path, "projection", state): function
                 for state, function in cast(
-                    "Mapping[str, UserFunction]", target.projection
+                    "frozendict[str, UserFunction]", target.projection
                 ).items()
             }
         )
@@ -103,7 +108,7 @@ def composition_action_functions(
             {
                 ("composition_action", "counterparty", "projection", state): function
                 for state, function in cast(
-                    "Mapping[str, UserFunction]",
+                    "frozendict[str, UserFunction]",
                     declaration.rule.counterparty.projection,
                 ).items()
             }
@@ -120,7 +125,7 @@ def composition_action_functions(
 def composition_action_without_pruned_states(
     *,
     declaration: CompositionAction | None,
-    pruned: Mapping[RegimeName, frozenset[StateOrActionName]],
+    pruned: frozendict[RegimeName, frozenset[StateOrActionName]],
 ) -> CompositionAction | None:
     """Drop each projection onto a state that its destination prunes.
 
@@ -155,15 +160,17 @@ def composition_action_without_pruned_states(
         return declaration
 
     def kept(
-        *, value: Mapping[StateName, UserFunction] | Phased, destination: RegimeName
-    ) -> Mapping[StateName, UserFunction] | Phased:
+        *, value: frozendict[StateName, UserFunction] | Phased, destination: RegimeName
+    ) -> frozendict[StateName, UserFunction] | Phased:
         if isinstance(value, Phased):
             return Phased(
                 solve=kept(value=value.solve, destination=destination),
                 simulate=kept(value=value.simulate, destination=destination),
             )
         dropped = pruned.get(destination, frozenset())
-        return {state: f for state, f in value.items() if state not in dropped}
+        return frozendict(
+            {state: f for state, f in value.items() if state not in dropped}
+        )
 
     if isinstance(rule, Consent):
         counterparty = rule.counterparty
@@ -172,7 +179,11 @@ def composition_action_without_pruned_states(
             counterparty=replace(
                 counterparty,
                 projection=kept(
-                    value=counterparty.projection, destination=counterparty.regime
+                    value=cast(
+                        "frozendict[StateName,UserFunction]|Phased",
+                        counterparty.projection,
+                    ),
+                    destination=counterparty.regime,
                 ),
             ),
         )
@@ -182,7 +193,12 @@ def composition_action_without_pruned_states(
         destinations={
             role: replace(
                 target,
-                projection=kept(value=target.projection, destination=target.regime),
+                projection=kept(
+                    value=cast(
+                        "frozendict[StateName,UserFunction]|Phased", target.projection
+                    ),
+                    destination=target.regime,
+                ),
             )
             for role, target in declaration.destinations.items()
         },

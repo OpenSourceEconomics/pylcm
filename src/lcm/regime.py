@@ -479,7 +479,7 @@ class Regime:
     @cached_property
     def decomposed_functions(
         self,
-    ) -> Mapping[FunctionName, UserFunction | Phased | None]:
+    ) -> frozendict[FunctionName, UserFunction | Phased | None]:
         """`functions` with any `CollectiveUtility` taken apart.
 
         A `CollectiveUtility` under `"utility"` is replaced by one

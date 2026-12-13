@@ -7,7 +7,7 @@ they are re-exported here so engine-internal code can import everything from
 `_lcm.typing`.
 """
 
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Hashable, Sequence
 from dataclasses import Field
 from typing import (
     TYPE_CHECKING,
@@ -131,7 +131,12 @@ type EconFunctionArg = (
 )
 
 # The arguments of a user economic function, keyed by the names they reference.
-type EconFunctionKwargs = Mapping[ReferenceName, EconFunctionArg]
+type EconFunctionKwargs = (
+    JaxDict[ReferenceName, EconFunctionArg]
+    | dict[ReferenceName, ValueND]
+    | dict[ReferenceName, ParamsLeaf]
+    | dict[ReferenceName, IntND]
+)
 
 # A value array, or its abstract description: shape, dtype and sharding without data.
 # Programs are lowered against the abstract form and called with the concrete one.
@@ -161,12 +166,29 @@ type AvailableOperands = frozendict[str, PytreeValue]
 
 type QAndFArg = (
     EconFunctionArg
-    | Mapping[RegimeName, FloatND]
-    | Mapping[RegimeName, Mapping[QualifiedName, ParamsLeaf]]
+    | JaxDict[RegimeName, FloatND]
+    | JaxDict[RegimeName, frozendict[QualifiedName, ParamsLeaf]]
     | frozendict[QueryKey, QueryArguments]
     | StaticWidth
 )
 type QAndFKwargs = JaxDict[ReferenceName, QAndFArg] | EconFunctionKwargs
+
+# Recursive read-only traversal is covariant in the child type. A mutable
+# dict[str, Array] cannot be passed as dict[str, PytreeValue] because that
+# would allow insertion of other leaves. At runtime only these two concrete
+# JAX containers are accepted. Ordinary engine fields use their exact type.
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+    class _TreeDict[K, V](Protocol):
+        """Read a named subtree without modifying a narrower child type."""
+
+        def items(self) -> Iterable[tuple[K, V]]: ...
+        def __getitem__(self, key: K, /) -> V: ...
+        def __iter__(self) -> Iterator[K]: ...
+        def __len__(self) -> int: ...
+else:
+    type _TreeDict[K, V] = JaxDict[K, V]
 
 # A value tree as the engine hands it to JAX: arrays and Python scalars at the
 # leaves, nested in tuples, lists and string-keyed mappings. The beartype claw
@@ -178,7 +200,7 @@ type ArrayTree = (
     | float
     | tuple[ArrayTree, ...]
     | list[ArrayTree]
-    | Mapping[str, ArrayTree]
+    | _TreeDict[str, ArrayTree]
     | None
 )
 
@@ -187,7 +209,7 @@ type ShapeDtypeTree = (
     jax.ShapeDtypeStruct
     | tuple[ShapeDtypeTree, ...]
     | list[ShapeDtypeTree]
-    | Mapping[str, ShapeDtypeTree]
+    | _TreeDict[str, ShapeDtypeTree]
     | None
 )
 
@@ -211,7 +233,7 @@ type PytreeValue = (
     | _PluginPytree
     | tuple[PytreeValue, ...]
     | list[PytreeValue]
-    | Mapping[str, PytreeValue]
+    | _TreeDict[str, PytreeValue]
     | None
 )
 
@@ -248,8 +270,8 @@ type PytreeByPeriod = (
     | _PluginPytree
     | tuple[PytreeByPeriod, ...]
     | list[PytreeByPeriod]
-    | Mapping[str, PytreeByPeriod]
-    | Mapping[int, PytreeByPeriod]
+    | _TreeDict[str, PytreeByPeriod]
+    | _TreeDict[int, PytreeByPeriod]
     | None
 )
 
@@ -262,7 +284,7 @@ type ShapeDtypePytree = (
     | DataclassInstance
     | tuple[ShapeDtypePytree, ...]
     | list[ShapeDtypePytree]
-    | Mapping[str, ShapeDtypePytree]
+    | _TreeDict[str, ShapeDtypePytree]
     | None
 )
 
@@ -297,24 +319,24 @@ type ArgumentTree = (
     | _PluginPytree
     | tuple[ArgumentTree, ...]
     | list[ArgumentTree]
-    | Mapping[str, ArgumentTree]
+    | _TreeDict[str, ArgumentTree]
     | None
 )
 
 
 if TYPE_CHECKING:
-    # ty keeps mapping keys invariant, so `Mapping[Hashable, ...]` admits no mapping
+    # ty keeps mapping keys invariant, so `_TreeDict[Hashable, ...]` admits no mapping
     # with narrower keys; the key types that reach a footprint are named for ty.
     type _FootprintValueForTy = (
         PytreeByPeriod
         | ArgumentTree
-        | Mapping[tuple[str, str], FootprintTree]
-        | Mapping[tuple[str, ArtifactKey], FootprintTree]
-        | Mapping[int, FootprintTree]
-        | Mapping[str, FootprintTree]
+        | _TreeDict[tuple[str, str], FootprintTree]
+        | _TreeDict[tuple[str, ArtifactKey], FootprintTree]
+        | _TreeDict[int, FootprintTree]
+        | _TreeDict[str, FootprintTree]
     )
 else:
-    # beartype checks `Mapping[Hashable, ...]` below against any key type; naming the
+    # beartype checks `_TreeDict[Hashable, ...]` below against any key type; naming the
     # other recursive aliases here would stop it from building the check.
     type _FootprintValueForTy = None
 
@@ -341,7 +363,7 @@ type FootprintTree = (
     | _PluginPytree
     | tuple[FootprintTree, ...]
     | list[FootprintTree]
-    | Mapping[Hashable, FootprintTree]
+    | _TreeDict[Hashable, FootprintTree]
     | None
 )
 
@@ -399,7 +421,7 @@ type ShardingTree = (
     jax.sharding.Sharding
     | tuple[ShardingTree, ...]
     | list[ShardingTree]
-    | Mapping[str, ShardingTree]
+    | _TreeDict[str, ShardingTree]
     | None
 )
 
@@ -418,7 +440,7 @@ type LoweringDescriptor = (
 )
 
 # A value that `json.dumps` writes and `json.loads` reads back.
-type JSONValue = JSONScalar | Sequence[JSONValue] | Mapping[str, JSONValue] | None
+type JSONValue = JSONScalar | Sequence[JSONValue] | _TreeDict[str, JSONValue] | None
 
 # A host NumPy operand, as opposed to a device `jax.Array`.
 type HostArray = npt.NDArray[np.generic]
@@ -431,9 +453,9 @@ class DataclassInstance(Protocol):
     __dataclass_fields__: ClassVar[dict[str, Field[object]]]  # noqa: PAN001 - a dataclass field may hold any value
 
 
-type Params = Mapping[
+type Params = JaxDict[
     str,
-    ParamsLeaf | Mapping[str, ParamsLeaf | Mapping[str, ParamsLeaf]],
+    ParamsLeaf | JaxDict[str, ParamsLeaf | JaxDict[str, ParamsLeaf]],
 ]
 
 # Internal regime parameters: A flat mapping with function-qualified names.

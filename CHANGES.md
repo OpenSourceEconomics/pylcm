@@ -271,7 +271,7 @@ fragments keep format version 3.
 
 ### Several decisions in one period
 
-- `Model(stages={stage_name: (regime_name, ...), ...})` declares the decisions taken one
+- `Model(stages=((stage_name, (regime_name, ...)), ...))` declares the decisions taken one
   after another within every period. Every regime is in exactly one stage; agents
   start in their regime's stage, an edge lands at its target's next occurrence, and the
   destination of a composition action lies in its own stage or a later stage of its

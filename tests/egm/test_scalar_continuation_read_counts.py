@@ -14,7 +14,7 @@ from _lcm.egm.scalar_query import PreparedScalarEGMQuery, ScalarEGMQuery
 from _lcm.execution.core_program import CoreBuildContext, materialize_core_program
 from _lcm.solution.egm import _EGMCore, _EGMPeriodKernel, _RegimeMassGuardedCore
 from _lcm.solution.feasibility import ContinuationReadCounts
-from _lcm.typing import EconFunctionKwargs
+from _lcm.typing import EconFunctionArg
 from lcm import IrregSpacedGrid, Model
 from lcm.solvers import EGM
 from lcm.typing import Float1D
@@ -92,7 +92,7 @@ def test_scalar_owned_read_counts_actual_first_node_and_rescore_activity() -> No
     assert data is not None
     raw_pool = args["next_query_pool"]
     assert isinstance(raw_pool, Mapping)
-    pool: EconFunctionKwargs = {}
+    pool: dict[str, EconFunctionArg] = {}
     for name, item in raw_pool.items():
         assert isinstance(item, jax.Array | float | int)
         pool[name] = item

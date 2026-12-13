@@ -1,7 +1,7 @@
 """Named, scalar borrowing floors and their model-owned dependency contract."""
 
 import inspect
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from dataclasses import dataclass, replace
 from typing import Literal, cast, no_type_check, overload
 
@@ -188,7 +188,7 @@ def validate_declared_bounds(
     """Validate both floor spellings at every active temporal/phase resolution."""
     normalized = normalize_constraints(
         constraints=cast(
-            "Mapping[str, ConstraintLike]", user_regime.decomposed_constraints
+            "frozendict[str, ConstraintLike]", user_regime.decomposed_constraints
         )
     )
     # A stochastic process has discrete topology but is read at its float node
@@ -281,7 +281,7 @@ def _resolved_rhs_contract(
     name: str,
     target: FunctionName,
     forbidden: frozenset[str],
-    known_dtypes: Mapping[str, DTypeLike],
+    known_dtypes: dict[str, DTypeLike],
 ) -> tuple[list[tuple[tuple[str, ...], tuple[BoundDependencyEntry, ...]]], set[str]]:
     """Resolve every active RHS and compare canonical phase identities."""
     current_identity = []
@@ -306,7 +306,7 @@ def _resolved_rhs_contract(
             paths, identity = _walk_rhs(
                 pool=pool,
                 target=target,
-                canonical_producers=canonical_producers,
+                canonical_producers=frozendict(canonical_producers),
                 fixed_inputs=frozenset(
                     {
                         *user_regime.states,
@@ -346,9 +346,9 @@ def _resolved_rhs_contract(
 
 def _walk_rhs(
     *,
-    pool: Mapping[str, UserFunction],
+    pool: dict[str, UserFunction],
     target: FunctionName,
-    canonical_producers: Mapping[FunctionName, tuple[UserFunction, Hashable]],
+    canonical_producers: frozendict[FunctionName, tuple[UserFunction, Hashable]],
     fixed_inputs: frozenset[str],
     forbidden: frozenset[str],
     constraint_name: str,
@@ -389,10 +389,10 @@ def _walk_rhs(
 
 def _validate_scalar_trace(
     *,
-    pool: Mapping[str, UserFunction],
+    pool: dict[str, UserFunction],
     target: FunctionName,
     name: str,
-    known_dtypes: Mapping[str, DTypeLike],
+    known_dtypes: dict[str, DTypeLike],
 ) -> None:
     """Check output shape/dtype using abstract leaves rather than numerical probes."""
     function = concatenate_functions(

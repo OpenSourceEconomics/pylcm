@@ -6,8 +6,8 @@ from pathlib import Path
 from networkx import DiGraph
 
 from _lcm.time import landing_step, period_of_step
-from _lcm.typing import JSONValue
 from _lcm_regime_finder.layout_search import analyze_layouts as _analyze_layouts
+from _lcm_regime_finder.records import JSONValue
 from lcm.model import Model
 from lcm.regime_analysis import (
     FactsBackend,

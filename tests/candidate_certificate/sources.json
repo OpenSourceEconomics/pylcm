@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "d80b5b3d36831763fada1d654bd3a598088cac5c9facb00aaabf6be6d8a2fb72",
+  "source_inventory_sha256": "19c64b42b1e0eb65753d63c7be8457f84537dcd78a6cd85abb5ab5351f25a408",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -22,7 +22,7 @@
     },
     {
       "path": "src/_lcm/constraints/dynamic_bound.py",
-      "sha256": "aa89f4fa3d543a1fb53b2fa28d69f954b0922f41171b7a336cad84f49fd0174c"
+      "sha256": "1a078558c294f84b9579e8780a20af8f57eaef7e3392dadd945ebb37d3d2435c"
     },
     {
       "path": "src/_lcm/constraints/processed.py",
@@ -274,11 +274,11 @@
     },
     {
       "path": "src/_lcm/params/processing.py",
-      "sha256": "82f7e6fc5fd5a76580863bd0ae9a0557334e08d6b01664adbe7f3a41d0b0baa8"
+      "sha256": "9ca8ee29b8a796faf6f389408da4185273f61ed5ad92479740a651a7677b4713"
     },
     {
       "path": "src/_lcm/params/regime_template.py",
-      "sha256": "0696450dc2341d324839bc0ea79ed68f44a79715e096a2365bb752ed640be08e"
+      "sha256": "937a6484f36936df521c823634b4fc08a06354c51cb93cb97d26c4b0b4627281"
     },
     {
       "path": "src/_lcm/persistence/solution.py",
@@ -714,7 +714,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "c0e851db7da2d09c9a79c12c1618645b7153f457f7066272aec70094d5fd8e4f"
+      "sha256": "564f2332f51d2f3be0b8b42b8f9594f8476cb0a8f373cd0a30af5aa15f3c955e"
     },
     {
       "path": "src/lcm/processes.py",
@@ -722,7 +722,7 @@
     },
     {
       "path": "src/lcm/regime.py",
-      "sha256": "6e13fe3ea872eeefa7419d5eedd4ae1f88f810735154cf8b462a68fd6ccc1fce"
+      "sha256": "613880c1d58c5f8ff06e3ebef17c9786f0a0221ebc3b8a420c2179ac7de98aae"
     },
     {
       "path": "src/lcm/result.py",

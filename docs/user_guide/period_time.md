@@ -166,7 +166,7 @@ each decision.
 ```python
 model = Model(
     n_periods=3,
-    stages={"work": ("working",), "spend": ("spending", "final")},
+    stages=(("work", ("working",)), ("spend", ("spending", "final"))),
     regimes=regimes,
     regime_id_class=RegimeId,
     initial_nodes=InitialNodes(by_period={0: "working"}),

@@ -106,11 +106,11 @@ type SlotEntry = (
 class ModelSlots(TypedDict, total=False):
     """The model-level slots, each with the type its `Model` argument declares."""
 
-    functions: Mapping[FunctionName, FunctionEntry]  # noqa: EMA001 - the `Model` argument as the user declares it
-    constraints: Mapping[FunctionName, ConstraintEntry]  # noqa: EMA001 - the `Model` argument as the user declares it
-    states: Mapping[StateName, StateEntry]  # noqa: EMA001 - the `Model` argument as the user declares it
-    state_transitions: Mapping[StateName, StateTransitionEntry]  # noqa: EMA001 - the `Model` argument as the user declares it
-    actions: Mapping[ActionName, ActionEntry]  # noqa: EMA001 - the `Model` argument as the user declares it
+    functions: frozendict[FunctionName, FunctionEntry]
+    constraints: frozendict[FunctionName, ConstraintEntry]
+    states: frozendict[StateName, StateEntry]
+    state_transitions: frozendict[StateName, StateTransitionEntry]
+    actions: frozendict[ActionName, ActionEntry]
 
 
 def merge_model_slots(
@@ -153,52 +153,56 @@ def merge_model_slots(
         masked_states = frozenset(
             name
             for name, value in user_regime.states.items()
-            if value is None and name in model_slots.get("states", {})
+            if value is None and name in model_slots.get("states", frozendict())
         )
         functions, function_errors = _merged_slot(
             slot_name="functions",
             regime_name=regime_name,
-            regime_slot=user_regime.functions,
+            regime_slot=frozendict(user_regime.functions),
             # A collective utility names its own member utilities. A
             # model-level entry under one of those names is there for the
             # regimes without a collective utility, so it does not reach this
             # one.
-            model_slot={
-                name: value
-                for name, value in model_slots.get("functions", {}).items()
-                if name not in household
-            },
+            model_slot=frozendict(
+                {
+                    name: value
+                    for name, value in model_slots.get(
+                        "functions", frozendict()
+                    ).items()
+                    if name not in household
+                }
+            ),
         )
         constraints, constraint_errors = _merged_slot(
             slot_name="constraints",
             regime_name=regime_name,
-            regime_slot=user_regime.constraints,
-            model_slot=model_slots.get("constraints", {}),
+            regime_slot=frozendict(user_regime.constraints),
+            model_slot=model_slots.get("constraints", frozendict()),
         )
         states, state_errors = _merged_slot(
             slot_name="states",
             regime_name=regime_name,
-            regime_slot=user_regime.states,
-            model_slot=model_slots.get("states", {}),
+            regime_slot=frozendict(user_regime.states),
+            model_slot=model_slots.get("states", frozendict()),
         )
         state_transitions, state_transition_errors = _merged_slot(
             slot_name="state_transitions",
             regime_name=regime_name,
-            regime_slot=user_regime.state_transitions,
+            regime_slot=frozendict(user_regime.state_transitions),
             # Terminal regimes consume no laws of motion; broadcast laws are
             # inert there and must not violate the empty-transitions rule.
             model_slot=(
-                {}
+                frozendict()
                 if laws[regime_name].terminal
-                else model_slots.get("state_transitions", {})
+                else model_slots.get("state_transitions", frozendict())
             ),
             dropped=masked_states,
         )
         actions, action_errors = _merged_slot(
             slot_name="actions",
             regime_name=regime_name,
-            regime_slot=user_regime.actions,
-            model_slot=model_slots.get("actions", {}),
+            regime_slot=frozendict(user_regime.actions),
+            model_slot=model_slots.get("actions", frozendict()),
         )
         constraints, pin_errors = add_conditional_action_pins(
             regime_name=regime_name,
@@ -257,8 +261,8 @@ def merge_model_slots(
             merged_regimes[regime_name] = merged
             broadcast_variables[regime_name] = frozenset(
                 (
-                    set(model_slots.get("states", {}))
-                    | set(model_slots.get("actions", {}))
+                    set(model_slots.get("states", frozendict()))
+                    | set(model_slots.get("actions", frozendict()))
                 )
                 & (set(merged.states) | set(merged.actions))
             )
@@ -353,10 +357,12 @@ def prune_broadcast_variables(
     reachable_targets = _reachable_targets(user_regimes=user_regimes, laws=laws)
 
     pruned_regimes: dict[RegimeName, UserRegime] = {}
-    pruned_variables = {
-        regime_name: frozenset(broadcast_variables[regime_name] - kept[regime_name])
-        for regime_name in user_regimes
-    }
+    pruned_variables = frozendict(
+        {
+            regime_name: frozenset(broadcast_variables[regime_name] - kept[regime_name])
+            for regime_name in user_regimes
+        }
+    )
     for regime_name, declared_regime in user_regimes.items():
         pruned = pruned_variables[regime_name]
         composition_action_declaration = composition_action_without_pruned_states(
@@ -400,7 +406,7 @@ def prune_broadcast_variables(
             state_transitions=state_transitions,
         )
 
-    return frozendict(pruned_regimes), frozendict(pruned_variables)
+    return frozendict(pruned_regimes), pruned_variables
 
 
 def compute_kept_variables(
@@ -1430,8 +1436,8 @@ def _merged_slot[V: SlotEntry](
     *,
     slot_name: str,
     regime_name: RegimeName,
-    regime_slot: Mapping[str, V],  # noqa: EMA001 - a `Regime` field or a `Model` slot as declared
-    model_slot: Mapping[str, V],  # noqa: EMA001 - a `Regime` field or a `Model` slot as declared
+    regime_slot: frozendict[str, V],
+    model_slot: frozendict[str, V],
     dropped: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, V], tuple[str, ...]]:
     """Merge one slot of one regime under the exactly-one-level rule.
@@ -1467,8 +1473,8 @@ def _merge_one_slot(
     *,
     slot_name: str,
     regime_name: RegimeName,
-    regime_slot: Mapping[str, SlotEntry],  # noqa: EMA001 - a `Regime` field or a `Model` slot as declared
-    model_slot: Mapping[str, SlotEntry],  # noqa: EMA001 - a `Regime` field or a `Model` slot as declared
+    regime_slot: frozendict[str, SlotEntry],
+    model_slot: frozendict[str, SlotEntry],
 ) -> tuple[str, ...]:
     """Apply the exactly-one-level rule to one slot of one regime.
 
@@ -1531,12 +1537,12 @@ def _model_slot_value_errors(*, model_slots: ModelSlots) -> tuple[str, ...]:
     is validated when the merged regimes are constructed; only the
     merge-specific vocabulary is checked here.
     """
-    slots: tuple[tuple[str, Mapping[str, SlotEntry]], ...] = (  # noqa: EMA001 - `Model` slots as declared
-        ("functions", model_slots.get("functions", {})),
-        ("constraints", model_slots.get("constraints", {})),
-        ("states", model_slots.get("states", {})),
-        ("state_transitions", model_slots.get("state_transitions", {})),
-        ("actions", model_slots.get("actions", {})),
+    slots: tuple[tuple[str, frozendict[str, SlotEntry]], ...] = (
+        ("functions", model_slots.get("functions", frozendict())),
+        ("constraints", model_slots.get("constraints", frozendict())),
+        ("states", model_slots.get("states", frozendict())),
+        ("state_transitions", model_slots.get("state_transitions", frozendict())),
+        ("actions", model_slots.get("actions", frozendict())),
     )
     return tuple(
         f"Model-level {slot_name}['{name}'] cannot be `None` — masks are regime-level."

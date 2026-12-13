@@ -91,7 +91,7 @@ lazy from _lcm.regime_building.broadcast import engine_function_names
 # branch of further nodes keyed by name. Not `NodeTree[str]`: beartype checks the
 # recursive reference of a subscripted generic alias as its leaf type, so it
 # would refuse a branch nested three levels deep.
-type _TemplateNode = str | Mapping[str, _TemplateNode]
+type _TemplateNode = str | dict[str, _TemplateNode] | frozendict[str, str]
 # A mutable branch of a parameter template under construction.
 type _TemplateBranch = dict[str, _TemplateNode]
 # A regime slot value whose callables the template and the read checks walk: a
@@ -114,11 +114,11 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
     ),
     declared_variables: frozenset[ReferenceName] = frozenset(),
     current_iid_helpers: frozenset[FunctionName] = frozenset(),
-    composition_action_function_paths: Mapping[
+    composition_action_function_paths: frozendict[
         Phase, frozenset[CompositionActionFunctionPath]
     ]
     | None = None,
-    composition_action_helper_roots: Mapping[Phase, tuple[UserFunction, ...]]
+    composition_action_helper_roots: frozendict[Phase, tuple[UserFunction, ...]]
     | None = None,
 ) -> RegimeParamsTemplate:
     """Create parameter template from a regime specification.
@@ -354,37 +354,40 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
             demanded_paths=composition_action_function_paths,
         )
     )
-    # The pseudo-function entries added since `argument_params` was taken are
-    # library-owned slots, not arguments a user callable reads.
+    frozen_targets = frozendict(
+        {
+            target: frozendict(
+                {
+                    name: _freeze_template_node(value)
+                    for name, value in target_params.items()
+                }
+            )
+            for target, target_params in per_target_params.items()
+        }
+    )
+    # Library-owned slots added after argument_params are not callable arguments.
     _fail_if_an_argument_names_another_regimes_variable(
         regime_name=regime_name,
-        branches={**argument_params, **per_target_params},
+        branches=frozendict(
+            {**{k: frozendict(v) for k, v in argument_params.items()}, **frozen_targets}
+        ),
         variable_owners=variable_owners,
     )
-
     return frozendict(
-        {
-            **{k: frozendict(v) for k, v in function_params.items()},
-            **{
-                target_regime_name: frozendict(
-                    {k: _freeze_template_node(v) for k, v in target_params.items()}
-                )
-                for target_regime_name, target_params in per_target_params.items()
-            },
-        }
+        {**{k: frozendict(v) for k, v in function_params.items()}, **frozen_targets}
     )
 
 
 def _undemanded_composition_action_helpers(
     *,
     user_regime: UserRegime,
-    template_functions: Mapping[FunctionName, UserFunction | Phased],
-    composition_action_function_paths: Mapping[
+    template_functions: frozendict[FunctionName, UserFunction | Phased],
+    composition_action_function_paths: frozendict[
         Phase, frozenset[CompositionActionFunctionPath]
     ]
     | None,
     current_iid_helpers: frozenset[FunctionName],
-    ordinary_roots: Mapping[Phase, tuple[UserFunction, ...]] | None,
+    ordinary_roots: frozendict[Phase, tuple[UserFunction, ...]] | None,
 ) -> frozenset[FunctionName]:
     """Drop slots exclusive to ignored callbacks, preserving independent readers."""
     if (
@@ -413,7 +416,7 @@ def _undemanded_composition_action_helpers(
         def reads(
             *,
             functions: Sequence[UserFunction],
-            pool: Mapping[FunctionName, UserFunction] = pool,
+            pool: dict[FunctionName, UserFunction] = pool,
         ) -> set[FunctionName]:
             pending = list(functions)
             found = set()
@@ -453,7 +456,7 @@ def _composition_action_params_template(
     user_regime: UserRegime,
     variables: frozenset[ReferenceName],
     reserved: frozenset[str],
-    demanded_paths: Mapping[Phase, frozenset[CompositionActionFunctionPath]] | None,
+    demanded_paths: frozendict[Phase, frozenset[CompositionActionFunctionPath]] | None,
 ) -> dict[str, dict[str, _TemplateBranch]]:
     """Union both transfer phases under the composition action's exact public path."""
     if user_regime.composition_action is None:
@@ -717,8 +720,10 @@ def create_edge_params_template(
                 demanded_roles.setdefault((*path, param_name), set()).add(
                     role_of_leaf(annotation)
                 )
-    params_by_path: list[tuple[tuple[str, ...], Mapping[ParameterName, str]]] = []
-    law_params_by_path: list[tuple[tuple[str, ...], Mapping[ParameterName, str]]] = []
+    params_by_path: list[tuple[tuple[str, ...], frozendict[ParameterName, str]]] = []
+    law_params_by_path: list[
+        tuple[tuple[str, ...], frozendict[ParameterName, str]]
+    ] = []
     for transition in declared_transitions:
         for path, func, gate in iter_transition_callables(transition):
             non_params = (
@@ -766,7 +771,7 @@ def _edge_callable_params(
     path: tuple[str, ...],
     func: UserFunction,
     non_params: AbstractSet[str],
-) -> Mapping[ParameterName, str]:
+) -> frozendict[ParameterName, str]:
     """The parameters one edge callable reads, with their annotations."""
     return _discovered_params(
         name="edge",
@@ -778,7 +783,7 @@ def _edge_callable_params(
 
 def _edge_template(
     *,
-    params_by_path: list[tuple[tuple[str, ...], Mapping[ParameterName, str]]],
+    params_by_path: list[tuple[tuple[str, ...], frozendict[ParameterName, str]]],
     demanded_roles: dict[tuple[str, ...], set[NumericRole]],
 ) -> EdgeParamsTemplate:
     """File every declared slot under the role its demanded readers give it.
@@ -816,7 +821,7 @@ def _edge_template(
 def _fail_if_coarse_law_params_meet_per_target_cells(
     *,
     source: RegimeName,
-    params_by_path: list[tuple[tuple[str, ...], Mapping[ParameterName, str]]],
+    params_by_path: list[tuple[tuple[str, ...], frozendict[ParameterName, str]]],
 ) -> None:
     """Reject a source whose laws read parameters both over all targets and per target.
 
@@ -956,7 +961,7 @@ def _insert_edge_slot(
     previous = branch.get(path[-1])
     branch[path[-1]] = merge_template_params(
         left={path[-1]: previous} if isinstance(previous, str) else {},
-        right={path[-1]: annotation},
+        right=frozendict({path[-1]: annotation}),
     )[path[-1]]
 
 
@@ -1103,7 +1108,7 @@ def _add_joint_transition_params(
                 functions=probability_functions, non_params=probability_non_params
             )
 
-            for output_name in variants[0].outputs:
+            for output_name in variants[0].output_order:
                 params = _union_callable_params(
                     functions=[kernel.outputs[output_name] for kernel in variants],
                     non_params=output_non_params,
@@ -1167,14 +1172,14 @@ def _float_slot(text: str = "float") -> TemplateAnnotation:
 
 def _annotated_input_types(
     *, name: str, func: UserFunction
-) -> dict[str, TemplateAnnotation]:
+) -> frozendict[str, TemplateAnnotation]:
     """Return a callable's arguments with their display text and numeric roles."""
     return annotated_params(
         params=_input_types({name: func}), roles=callable_param_roles(func)
     )
 
 
-def _input_types(functions: Mapping[str, UserFunction]) -> frozendict[str, str]:
+def _input_types(functions: dict[str, UserFunction]) -> frozendict[str, str]:
     """Return argument name to type annotation for the arguments of `functions`.
 
     Every key of `functions` is a flat, unqualified name, so dags returns a flat
@@ -1291,7 +1296,7 @@ def _annotate_temporal_params(
 def _fail_if_a_joint_node_is_read_outside_its_transition(
     user_regime: UserRegime,
     *,
-    template_functions: Mapping[
+    template_functions: frozendict[
         FunctionName | TransitionFunctionName, UserFunction | Phased
     ],
 ) -> None:
@@ -1374,7 +1379,7 @@ def _fail_if_a_joint_node_is_read_outside_its_transition(
 def _fail_if_joint_role_reads_a_next_output(
     *,
     consumer_name: str,
-    reserved: Mapping[str, tuple[FunctionName, ...]],
+    reserved: frozendict[str, tuple[FunctionName, ...]],
 ) -> None:
     """Reject support or probabilities conditioned on a realized output."""
     if not reserved:
@@ -1427,7 +1432,7 @@ def _fail_if_joint_support_reads_runtime_names(
 def _joint_nodes_reachable_from(
     *,
     func: UserFunction | Phased,
-    functions: Mapping[FunctionName, UserFunction | Phased | None],
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
     phase: Literal["solve", "simulate"],
     joint_node_names: frozenset[str],
 ) -> frozendict[str, tuple[FunctionName, ...]]:
@@ -1455,7 +1460,7 @@ def _joint_nodes_reachable_from(
 def _fail_if_a_joint_node_is_read(
     *,
     consumer_name: str,
-    reserved: Mapping[str, tuple[FunctionName, ...]],
+    reserved: frozendict[str, tuple[FunctionName, ...]],
     allowed_context: str,
 ) -> None:
     """Reject a consumer that would reclassify a joint node as a parameter."""
@@ -1478,7 +1483,7 @@ def _fail_if_a_joint_node_is_read(
 def _fail_if_a_next_name_is_read_outside_a_transition(
     user_regime: UserRegime,
     *,
-    template_functions: Mapping[
+    template_functions: frozendict[
         FunctionName | TransitionFunctionName, UserFunction | Phased
     ],
 ) -> None:
@@ -1535,18 +1540,20 @@ def _fail_if_a_next_name_is_read_outside_a_transition(
     ).items():
         _fail_if_a_next_name_is_read(
             consumer_name=entry,
-            reserved={
-                param_name: ()
-                for param_name in certainty_equivalent.param_names
-                if param_name.startswith("next_")
-            },
+            reserved=frozendict(
+                {
+                    param_name: ()
+                    for param_name in certainty_equivalent.param_names
+                    if param_name.startswith("next_")
+                }
+            ),
         )
 
 
 def _next_names_reachable_from(
     *,
     func: UserFunction | Phased,
-    functions: Mapping[FunctionName, UserFunction | Phased | None],
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
     phase: Literal["solve", "simulate"],
 ) -> frozendict[str, tuple[FunctionName, ...]]:
     """Return every `next_`-prefixed argument reachable from `func`, with its route.
@@ -1583,7 +1590,7 @@ def _next_names_reachable_from(
 
 
 def _fail_if_a_next_name_is_read(
-    *, consumer_name: FunctionName, reserved: Mapping[str, tuple[FunctionName, ...]]
+    *, consumer_name: FunctionName, reserved: frozendict[str, tuple[FunctionName, ...]]
 ) -> None:
     """Reject a consumer that names a next-period value where none exists.
 
@@ -1737,13 +1744,15 @@ def _add_pareto_objective_params(
         roles = callable_param_roles(weight)
         params = merge_template_params(
             left=params,
-            right={
-                arg: TemplateAnnotation(
-                    "float", role=roles.get(arg, NumericRole.AS_GIVEN)
-                )
-                for arg in get_union_of_args([weight])
-                if arg not in wired
-            },
+            right=frozendict(
+                {
+                    arg: TemplateAnnotation(
+                        "float", role=roles.get(arg, NumericRole.AS_GIVEN)
+                    )
+                    for arg in get_union_of_args([weight])
+                    if arg not in wired
+                }
+            ),
         )
     if params:
         function_params[PARETO_OBJECTIVE_ENTRY] = dict(sorted(params.items()))
@@ -2036,7 +2045,9 @@ def _fail_if_a_gated_edge_reads_a_next_name(law: RegimeLaw) -> None:
     for name, func in _gated_edge_entries(law).items():
         _fail_if_a_next_name_is_read(
             consumer_name=name,
-            reserved=_next_names_reachable_from(func=func, functions={}, phase="solve"),
+            reserved=_next_names_reachable_from(
+                func=func, functions=frozendict(), phase="solve"
+            ),
         )
 
 
@@ -2179,8 +2190,10 @@ def _regime_transition_entries(
 
     """
     if isinstance(transition, Phased) and isinstance(transition.solve, Mapping):
-        solve_cells = cast("Mapping[RegimeName, UserFunction]", transition.solve)
-        simulate_cells = cast("Mapping[RegimeName, UserFunction]", transition.simulate)
+        solve_cells = cast("frozendict[RegimeName, UserFunction]", transition.solve)
+        simulate_cells = cast(
+            "frozendict[RegimeName, UserFunction]", transition.simulate
+        )
         return frozendict(
             {
                 f"next_regime__{target_regime_name}": Phased(
@@ -2191,7 +2204,7 @@ def _regime_transition_entries(
             }
         )
     if isinstance(transition, Mapping):
-        cells = cast("Mapping[RegimeName, UserFunction]", transition)
+        cells = cast("frozendict[RegimeName, UserFunction]", transition)
         return frozendict(
             {
                 f"next_regime__{target_regime_name}": cell
@@ -2204,7 +2217,7 @@ def _regime_transition_entries(
 def _fail_if_an_argument_names_another_regimes_variable(
     *,
     regime_name: RegimeName | None,
-    branches: Mapping[str, _TemplateNode | Mapping[str, str]],
+    branches: frozendict[str, RegimeParamsTemplateNode],
     variable_owners: frozendict[ReferenceName, tuple[RegimeName, ...]],
     reader: str | None = None,
     path: tuple[str, ...] = (),
@@ -2227,7 +2240,7 @@ def _fail_if_an_argument_names_another_regimes_variable(
 
     """
     for key, node in branches.items():
-        if isinstance(node, Mapping):
+        if isinstance(node, frozendict):
             _fail_if_an_argument_names_another_regimes_variable(
                 regime_name=regime_name,
                 branches=node,

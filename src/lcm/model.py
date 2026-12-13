@@ -8,7 +8,7 @@ import os
 import threading
 import uuid
 import weakref
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import (
@@ -306,6 +306,7 @@ from _lcm.solution.solve_phase_records import CallId, new_call_id, solve_phase
 from _lcm.solution.structural_blueprints import StructuralBlueprintCache
 from _lcm.time import (
     ModelTime,
+    Stages,
     describe_step,
     period_of_step,
     stage_of_step,
@@ -832,7 +833,7 @@ class _ModelConstructorInputs:
     description: str = ""
     ages: AgeGrid | None = None
     n_periods: int | None = None
-    stages: Mapping[StageName, Sequence[RegimeName]] | None = None
+    stages: Stages | None = None
     regimes: Mapping[RegimeName, UserRegime]
     regime_id_class: type[DataclassInstance]
     shocks: Mapping[ShockGroupName, ShockGroup] = frozendict({})
@@ -1214,7 +1215,7 @@ class Model:
         description: str = "",
         ages: AgeGrid | None = None,
         n_periods: int | None = None,
-        stages: Mapping[StageName, Sequence[RegimeName]] | None = None,
+        stages: Stages | None = None,
         regimes: Mapping[RegimeName, UserRegime],
         regime_id_class: type[DataclassInstance],
         shocks: Mapping[ShockGroupName, ShockGroup] = frozendict({}),
@@ -1247,8 +1248,9 @@ class Model:
             n_periods: Positive number of periods, indexed from zero. This mode
                 has no age grid.
             stages: The decisions taken one after another within every period,
-                as an ordered mapping from stage names to the regimes of that
-                stage. Every regime is in exactly one stage; agents start in
+                as a tuple of (stage name, regime names) pairs in decision
+                order. Each stage name must be unique.
+                Every regime is in exactly one stage; agents start in
                 their regime's stage, and an edge lands at its target's next
                 occurrence, the first step of the target's stage after it.
                 Stages of one period are linked without discounting. `period`
@@ -1376,7 +1378,7 @@ class Model:
         description: str = "",
         ages: AgeGrid | None = None,
         n_periods: int | None = None,
-        stages: Mapping[StageName, Sequence[RegimeName]] | None = None,
+        stages: Stages | None = None,
         regimes: Mapping[RegimeName, UserRegime],
         regime_id_class: type[DataclassInstance],
         shocks: Mapping[ShockGroupName, ShockGroup] = frozendict({}),
@@ -1478,11 +1480,11 @@ class Model:
                 for name, value in self.fixed_params.items()
                 if name not in shocks
             },
-            states=states,
-            state_transitions=state_transitions,
-            functions=functions,
-            constraints=constraints,
-            actions=actions,
+            states=frozendict(states),
+            state_transitions=frozendict(state_transitions),
+            functions=frozendict(functions),
+            constraints=frozendict(constraints),
+            actions=frozendict(actions),
             derived_categoricals=derived_categoricals,
         )
         self.fixed_params = ensure_containers_are_immutable(
@@ -1549,11 +1551,11 @@ class Model:
             }
         )
         model_slots: ModelSlots = {
-            "functions": factored_functions,
-            "constraints": constraints,
-            "states": factored_states,
-            "state_transitions": state_transitions,
-            "actions": actions,
+            "functions": frozendict(factored_functions),
+            "constraints": frozendict(constraints),
+            "states": frozendict(factored_states),
+            "state_transitions": frozendict(state_transitions),
+            "actions": frozendict(actions),
         }
         validate_model_slots(model_slots=model_slots)
         merged_regimes, broadcast_variables = merge_model_slots(
@@ -1563,7 +1565,7 @@ class Model:
             output_only_functions=output_only_functions,
         )
         merged_regimes, post_decision_shocks = lower_post_decision_shocks(
-            regimes=merged_regimes, laws=laws, groups=shocks
+            regimes=merged_regimes, laws=laws, groups=frozendict(shocks)
         )
         # A user function reads the period of the step the engine runs.
         clock_grids = (
@@ -1593,7 +1595,7 @@ class Model:
             laws=laws,
             edges=graph_edges,
             time=self._time,
-            shocks=shocks,
+            shocks=frozendict(shocks),
             koopmans_aggregator=koopmans_aggregator,
         )
         # What each regime declares before demand prunes any: a declared law

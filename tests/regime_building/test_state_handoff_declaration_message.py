@@ -10,7 +10,7 @@ Only the model's state slot establishes the model-level origin: a model action
 of the same name, masked on the target, leaves a regime-local state local.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 import jax.numpy as jnp
 import pytest
@@ -233,7 +233,7 @@ def _build_provenance_model(
     carried: bool,
     action_name: ActionName,
     duplicate_state: bool = False,
-    stages: Mapping[str, Sequence[str]] | None = None,
+    stages: tuple[tuple[str, tuple[str, ...]], ...] | None = None,
 ) -> Model:
     """Reach a target-local state 'x' from a source that has no state 'x'.
 
@@ -331,7 +331,7 @@ def test_handoff_error_in_a_staged_model_names_the_period_of_each_end() -> None:
         _build_provenance_model(
             carried=False,
             action_name="choice",
-            stages={"move": ("source",), "transfer": ("target", "terminal")},
+            stages=(("move", ("source",)), ("transfer", ("target", "terminal"))),
         )
     assert "period 0 (age 0.0), source 'source' -> period 0 (age 0.0)" in str(
         captured.value

@@ -47,7 +47,7 @@ type _Declaration = (
     | ActionEntry
     | StateTransitionEntry
     | RegimeTransitionLaw
-    | Mapping[str, _Declaration]
+    | frozendict[str, _Declaration]
 )
 
 
@@ -67,7 +67,7 @@ def _declarations(value: _Declaration) -> Iterator[_Declaration]:
 
 
 def validate_time_declarations(
-    *, regimes: Mapping[str, Regime], laws: RegimeLaws, ages: TimeAxis
+    *, regimes: frozendict[str, Regime], laws: RegimeLaws, ages: TimeAxis
 ) -> None:
     """Keep period and age markers distinct, and temporal slots as parameters."""
     for name, regime in regimes.items():
@@ -81,45 +81,44 @@ def validate_time_declarations(
         )
         # Broadcast states without a law can still be pruned; inspect declarations
         # without collecting a complete transition DAG at this early boundary.
-        for declaration in _declarations(
-            {
-                "functions": functions,
-                "states": regime.states,
-                "actions": regime.actions,
-                "transitions": regime.state_transitions,
-                "law": laws[name].transition,
-            }
+        for entry in (
+            *functions.values(),
+            *regime.states.values(),
+            *regime.actions.values(),
+            *regime.state_transitions.values(),
+            laws[name].transition,
         ):
-            if isinstance(
-                declaration, (AgeSpecializedFunction, AgeSpecializedGrid, ByAge)
-            ):
-                is_period = isinstance(
-                    declaration,
-                    (PeriodSpecializedFunction, PeriodSpecializedGrid, ByPeriod),
-                )
-                if is_period != (coordinate_kind(ages) == "period"):
-                    raise ModelInitializationError(
-                        f"Regime {name!r}: {type(declaration).__name__} has the "
-                        "wrong coordinate kind for a "
-                        f"{coordinate_kind(ages)} model."
+            for declaration in _declarations(entry):
+                if isinstance(
+                    declaration, (AgeSpecializedFunction, AgeSpecializedGrid, ByAge)
+                ):
+                    is_period = isinstance(
+                        declaration,
+                        (PeriodSpecializedFunction, PeriodSpecializedGrid, ByPeriod),
                     )
-            if is_user_function(declaration):
-                conflicts = temporal_parameter_names(declaration) & wired
-                if conflicts:
-                    raise ModelInitializationError(
-                        f"Regime {name!r}: temporal parameter(s) "
-                        f"{sorted(conflicts)} name a state or DAG node; "
-                        "only parameter arguments may be declared."
-                    )
+                    if is_period != (coordinate_kind(ages) == "period"):
+                        raise ModelInitializationError(
+                            f"Regime {name!r}: {type(declaration).__name__} has the "
+                            "wrong coordinate kind for a "
+                            f"{coordinate_kind(ages)} model."
+                        )
+                if is_user_function(declaration):
+                    conflicts = temporal_parameter_names(declaration) & wired
+                    if conflicts:
+                        raise ModelInitializationError(
+                            f"Regime {name!r}: temporal parameter(s) "
+                            f"{sorted(conflicts)} name a state or DAG node; "
+                            "only parameter arguments may be declared."
+                        )
 
 
 def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes' edges and composition actions
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     laws: RegimeLaws,
     edges: GraphEdges,
     time: ModelTime,
-    shocks: Mapping[ShockGroupName, ShockGroup],
+    shocks: frozendict[ShockGroupName, ShockGroup],
     koopmans_aggregator: UserFunction,
 ) -> tuple[frozendict[RegimeName, frozenset[int]], frozenset[RegimeName]]:
     """Refuse declarations that break the order of the stages within a period.
@@ -456,7 +455,9 @@ _OWN_ADDITIVE = (
 )
 
 
-def _drawn(*, regime: Regime, shocks: Mapping[ShockGroupName, ShockGroup]) -> set[str]:
+def _drawn(
+    *, regime: Regime, shocks: frozendict[ShockGroupName, ShockGroup]
+) -> set[str]:
     """Return the shocks of the groups `regime` draws."""
     return {
         shock

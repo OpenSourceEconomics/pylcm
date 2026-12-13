@@ -62,14 +62,11 @@ from lcm.typing import (
 # A declaration `_lower_next_output_reads` walks: a law or helper, a `Phased`
 # pair, or a mapping of declarations by name.
 type _DeclarationNode = (
-    UserFunction
-    | StochasticTransition
+    StateTransitionEntry
     | JointTransition
     | AgeSpecializedFunction
     | CollectiveUtility
-    | Phased
-    | Mapping[str, _DeclarationNode]  # noqa: EMA001 - a nested slot of a public `Regime` field
-    | None
+    | frozendict[str, _DeclarationNode]
 )
 
 
@@ -175,11 +172,11 @@ def factor_fixed_components(
     regimes: frozendict[str, Regime],
     laws: RegimeLaws,
     fixed_params: UserParams,
-    states: Mapping[StateName, StateEntry],  # noqa: EMA001 - the `Model` argument as the user declares it
-    state_transitions: Mapping[StateName, StateTransitionEntry],  # noqa: EMA001 - the `Model` argument as the user declares it
-    functions: Mapping[FunctionName, FunctionEntry],  # noqa: EMA001 - the `Model` argument as the user declares it
-    constraints: Mapping[FunctionName, ConstraintEntry],  # noqa: EMA001 - the `Model` argument as the user declares it
-    actions: Mapping[ActionName, ActionEntry],  # noqa: EMA001 - the `Model` argument as the user declares it
+    states: frozendict[StateName, StateEntry],
+    state_transitions: frozendict[StateName, StateTransitionEntry],
+    functions: frozendict[FunctionName, FunctionEntry],
+    constraints: frozendict[FunctionName, ConstraintEntry],
+    actions: frozendict[ActionName, ActionEntry],
     derived_categoricals: DeclaredDerivedCategoricals,
 ) -> tuple[
     frozendict[str, Regime],
@@ -257,7 +254,7 @@ def factor_fixed_components(
     for regime_name, regime in regimes.items():
         regime_states = dict(regime.states)
         state_laws = _lower_state_laws(
-            laws=regime.state_transitions,
+            laws=frozendict(regime.state_transitions),
             splits=splits,
             parts=parts,
             next_outputs=next_outputs,
@@ -282,7 +279,13 @@ def factor_fixed_components(
             state_transitions=state_laws,
             functions=regime_functions,
             joint_transitions=_lower_next_output_reads(
-                node=regime.joint_transitions, next_outputs=next_outputs
+                node=frozendict(
+                    {
+                        target: frozendict(kernels)
+                        for target, kernels in regime.joint_transitions.items()
+                    }
+                ),
+                next_outputs=next_outputs,
             ),
         )
     return (
@@ -306,7 +309,7 @@ def factor_fixed_components(
 
 def _lower_state_laws(
     *,
-    laws: Mapping[StateName, StateTransitionEntry],  # noqa: EMA001 - a `Regime` field or the `Model` argument as declared
+    laws: frozendict[StateName, StateTransitionEntry],
     splits: frozendict[str, FixedComponentSplit],
     parts: frozendict[str, np.ndarray],
     next_outputs: frozendict[str, Callable[..., DiscreteState]],
@@ -439,7 +442,7 @@ def rename_split_params(
 
 def _rename_law_params(
     *,
-    params: Mapping[str, UserParamsNode],  # noqa: EMA001 - a block of the user's params
+    params: UserParams,
     splits: frozendict[str, FixedComponentSplit],
 ) -> dict[str, UserParamsNode]:
     """Rename function slots without inspecting their parameter payloads."""
@@ -458,7 +461,7 @@ def _fail_if_value_grid_is_factored(
     *,
     groups: frozendict[StateName, tuple[int, ...]],
     regimes: frozendict[str, Regime],
-    states: Mapping[StateName, StateEntry],  # noqa: EMA001 - the `Model` argument as the user declares it
+    states: frozendict[StateName, StateEntry],
 ) -> None:
     """Raise if a state with a fixed component is declared as a value grid.
 
@@ -493,7 +496,7 @@ def _fail_if_value_grid_is_factored(
 def _collect_groups(
     *,
     regimes: frozendict[str, Regime],
-    state_transitions: Mapping[StateName, StateTransitionEntry],  # noqa: EMA001 - the `Model` argument as the user declares it
+    state_transitions: frozendict[StateName, StateTransitionEntry],
 ) -> frozendict[StateName, tuple[int, ...]]:
     """Require one declared grouping across all law leaves."""
     groups: dict[str, tuple[int, ...]] = {}

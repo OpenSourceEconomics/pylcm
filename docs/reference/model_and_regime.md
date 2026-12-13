@@ -35,7 +35,7 @@ slot, including an explicitly represented terminal slot. In this mode `model.age
 The model does not assign an age or elapsed duration to a period. See
 [Periods and temporal parameters](../user_guide/period_time.md).
 
-`stages={stage_name: (regime_name, ...), ...}` declares several decisions within every
+`stages=((stage_name, (regime_name, ...)), ...)` declares several decisions within every
 period, in order; every regime is in exactly one stage. Agents start in their regime's
 stage, an edge lands at its target's next occurrence, the first later step of the
 target's stage, and a composition action's destination is in its own stage or a later

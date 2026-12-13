@@ -588,11 +588,13 @@ def test_without_pruned_states_drops_by_each_destination_s_own_pruning() -> None
     )
     result = composition_action_without_pruned_states(
         declaration=declaration,
-        pruned={
-            "single_f": frozenset({"kind"}),
-            "single_m": frozenset({"kind"}),
-            "couple": frozenset(),
-        },
+        pruned=frozendict(
+            {
+                "single_f": frozenset({"kind"}),
+                "single_m": frozenset({"kind"}),
+                "couple": frozenset(),
+            }
+        ),
     )
     assert result is not None
     assert isinstance(result.rule, Consent)
@@ -628,7 +630,7 @@ def test_without_pruned_states_drops_a_phased_projection_by_phase() -> None:
         rule=_UNILATERAL,
     )
     result = composition_action_without_pruned_states(
-        declaration=declaration, pruned={"single": frozenset({"kind"})}
+        declaration=declaration, pruned=frozendict({"single": frozenset({"kind"})})
     )
     assert result is not None
     projection = result.destinations["self"].projection
