@@ -40,7 +40,7 @@ _SCHEDULES_FILES = (
     'dae75a4b903e91ad8a464146c5bef71d4b9320a8cf408c4f9a9c63e30b737774',
     'e9ccb9f3112256835793d6fee7f64652741b9ba703bb06de2a38274ff044e008',
     '4c54020709d30dd2844645294cb0241a0136e41b1916f7f6b6406615fca7f0d7',
-    '9f309d2ca2ae5f452ba763fd8aafc2bdbad297a03a81e897536b6d25834ca6df',
+    '2f9ceed7902c05a99619734a7e14a0ac94bcd7d8d309f345ba239ef9dab22405',
 )
 _AUTHORITIES = {
     '_lcm.regime_building.schedules._PeriodDispatch': (
@@ -66,27 +66,27 @@ _AUTHORITIES = {
         (_TRANSITION_FILE,),
     ),
     'lcm.temporal._TemporalDecorator': (
-        '72fb50d9b78c9df75f8b0c3f27e8d85511a8904872c915cf955ef6a91bfc0e2d',
-        ('a2bd816d02958513d9349679ee7c72b4954e9b99fc2b0732a524051a4db9b419',),
+        'ae9c6cbeb2d0d37169d22fc388ce6f246c5cd67c5010fc07cfdc7bd27f403ba2',
+        ('f77240585c442ef52a3966de97a5fd2d4ba1d03a47c6fb1a286044ee61729eee',),
     ),
     '_lcm.regime_building.value_adapter.ValueAdapter': (
         ('23a580f312bb25e5eab9352cfb7b3d8a273d5abc0d03f228c7fcf9cfb316f057',
          ('1c6b01ae4b8b785ede75b72778292fe43c1f8b7a15da05d4053957f7988b52e8',
-          '86d816e4a23cbbfe9abf74b7d74b206e232fba83ad6b65e317f120a7f2994dd9')),
+          'c54e27169f55d0b3fdb6b397da474108ed4a092ab4c5d9ca8619e87db354e2ba')),
         ('46d796380a1afe65bf0c94fe9264db510394599c4a34f2adcfd949e94849c5b5',
          ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',)),
     ),
     '_lcm.output_roles.InRole': (
         'debd4c4c4de6800dcdb328f4909cdecf033df81ff76e8433f048c439aeae794b',
-        ('e96af24d2583b8cb734f26a3503c6d592d6cc1f35cc461732833ace7d97ecfd4',),
+        ('f45412aaf78d6a1e1ab9c7561e491f5f8e192e3748574dee02da6034f4a79bb3',),
     ),
     '_lcm.utils.functools._WrappedCallable': (
         'd873f3c4cd5c0ac4254ea31e5bffba5181e4b520d0bef9be200c5667021529d9',
-        ('c8c456651025f134eab49eb8a82e481220e2a162f39706cc3e8a51ee2c593921',),
+        ('4affcb5ae3005f5f1d55726c5fca1c990c172513dddf4920d6cd0729fb725a8b',),
     ),
     '_lcm.output_roles.OutputRole': (
         '8a528a29ed7f27c87d1bebd2de6fe42276af2cedc8d986758ef2cc8988f57e4f',
-        ('e96af24d2583b8cb734f26a3503c6d592d6cc1f35cc461732833ace7d97ecfd4',),
+        ('f45412aaf78d6a1e1ab9c7561e491f5f8e192e3748574dee02da6034f4a79bb3',),
     ),
     # The finder reads `targets`, `law`, `gates` and `arrivals` of this class;
     # `validate_original_types` refuses a non-empty `roles`.
@@ -100,13 +100,13 @@ _NATIVE_CALL_SOURCES = frozendict({
     '_lcm.regime_building.value_adapter.ValueAdapter': frozenset({
         ('1c6b01ae4b8b785ede75b72778292fe43c1f8b7a15da05d4053957f7988b52e8',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
-        ('86d816e4a23cbbfe9abf74b7d74b206e232fba83ad6b65e317f120a7f2994dd9',
+        ('c54e27169f55d0b3fdb6b397da474108ed4a092ab4c5d9ca8619e87db354e2ba',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',
          '991053e32d97e7ea21bf0cb93648389d63d2cb6133e858de90074786457ed618'),
     }),
     '_lcm.output_roles.InRole': frozenset({
-        ('e96af24d2583b8cb734f26a3503c6d592d6cc1f35cc461732833ace7d97ecfd4',
+        ('f45412aaf78d6a1e1ab9c7561e491f5f8e192e3748574dee02da6034f4a79bb3',
          '7a5565d7bde4bd3bdf2053a6de0ded841594fb997e7e409690becb26a50c1b4a'),
     }),
 })
@@ -117,8 +117,8 @@ _CONVERTER_SOURCES = frozendict({
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
 })
 _CONVERTER_FILE = 'ad663c3461f511b64bdbad3fc9741d1ee54e18c2c3df52555cbb6c1a2cace29e'
-_TEMPORAL_FILE = 'a2bd816d02958513d9349679ee7c72b4954e9b99fc2b0732a524051a4db9b419'
-_TEMPORAL_FACTORY = '065d40e2f74288155ea220b19c7a451ff8ef4896f1b709eec7ab83bf266e95cf'
+_TEMPORAL_FILE = 'f77240585c442ef52a3966de97a5fd2d4ba1d03a47c6fb1a286044ee61729eee'
+_TEMPORAL_FACTORY = 'd02518d4dc773dfd14f399d4dba039cc188240313946a1d8e3b47b0d9b426100'
 _TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
 _TEMPORAL_CODE_CONTRACT = 'source-bound-native-temporal-template/v1'
 

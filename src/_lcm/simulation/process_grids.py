@@ -243,7 +243,7 @@ class SimulationProcessGrids:
         """Expose every support and identity-binding owner to memory accounting."""
         return (
             tuple(self.grids.values()),  # noqa: MOR002 - buffer roots for memory accounting
-            tuple(binding.parameters for binding in self.bindings.values()),
+            tuple(binding.parameters for binding in self.bindings.values()),  # noqa: MOR002 - residency counts buffers by identity
             tuple(self.temporary_roots),
         )
 
@@ -781,7 +781,7 @@ def _validate_process_equation(  # noqa: C901
 ) -> None:
     """Check every semantic parameter consumed by the stage interpreter."""
     operation = equation.primitive.name
-    nested = [value for value in equation.params.values() if isinstance(value, Jaxpr)]
+    nested_count = sum(isinstance(value, Jaxpr) for value in equation.params.values())
     if operation == "integer_pow":
         exponent = equation.params.get("y")
         if set(equation.params) != {"y"} or type(exponent) is not int:
@@ -810,7 +810,7 @@ def _validate_process_equation(  # noqa: C901
                 "Process scalar conversion has unsupported semantics."
             )
     elif operation == "jit":
-        if equation.params.get("name") != "_linspace" or len(nested) != 1:
+        if equation.params.get("name") != "_linspace" or nested_count != 1:
             raise ExecutionPlanningError(
                 "Process support uses an unsupported nested JIT stage."
             )
@@ -818,7 +818,7 @@ def _validate_process_equation(  # noqa: C901
             equation=equation,
             n_points=n_points,
         )
-    elif nested:
+    elif nested_count:
         raise ExecutionPlanningError("Process arithmetic contains a nested graph.")
     elif operation == "mul":
         if (

@@ -1593,8 +1593,8 @@ class Regime:
         """
         return tuple(
             code
-            for transition in self.stochastic_state_transitions.values()
-            for code in transition.derived_categorical_codes.values()
+            for transition in self.stochastic_state_transitions.values()  # noqa: MOR002 - collect all retained owners for byte accounting
+            for code in transition.derived_categorical_codes.values()  # noqa: MOR002 - count every buffer
         )
 
 

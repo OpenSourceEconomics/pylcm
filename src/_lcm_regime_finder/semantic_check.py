@@ -2425,7 +2425,7 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
         for value in structural_roles.values(): expected_roots.append(("structural_margin", "solve", value))
         supported_slots = {"states", "actions", "functions", "constraints", "state_transitions", "joint_transitions", "derived_categoricals",
                            "output_only_functions", "koopmans_aggregator", "certainty_equivalent", "pareto_objective",
-                           "composition_action", "description", "solver", "taste_shocks", "shocks", "members", "liquid", "outer_continuous", "semantic_role", "stage"}
+                           "composition_action", "description", "solver", "taste_shocks", "shocks", "members", "liquid", "outer_continuous", "semantic_role", "stage", "state_order", "action_order", "constraint_order"}
         for slot, value in declaration.items():
             if slot not in supported_slots and value is not None and value != {} and value != []:
                 expected_roots.append(("unresolved_declaration_slot", "both", value))

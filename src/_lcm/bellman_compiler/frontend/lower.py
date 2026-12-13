@@ -372,7 +372,11 @@ class _Lowering:
             ir.action_semiring = dict.fromkeys(discrete, lse)
             ir.eliminate_first = tuple(a for a in ctx.action_names if a not in discrete)
         self._utility(ir=ir, name=util)
-        constraints = [n for n in self.funcs if n.startswith("constraint:")]
+        constraints = [
+            f"constraint:{name}"
+            for name in self.ctx.user.constraint_order
+            if name in self.ctx.constraints
+        ]
         for i, name in enumerate(constraints):
             self._add(
                 ir=ir,

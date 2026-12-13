@@ -63,6 +63,18 @@ _STREAMED = ("multi_regime", "work")
 _COLLECTIVE = ("dissolution", "married")
 
 
+def test_forward_order_is_independent_of_regime_storage() -> None:
+    """Without gates, the next regime to run is the one with the lowest ID."""
+    model, _, _ = WITNESSES["multi_regime"]()
+    names = model._regime_names_by_id
+    assert len(names) > 1
+    regimes = frozendict({name: model._regimes[name] for name in reversed(names)})
+    ordered = simulation_programs.order_targets_before_fallbacks(
+        active=regimes, regimes=regimes
+    )
+    assert tuple(name for name, _ in ordered) == names
+
+
 def _programs(*, witness: str, regime: RegimeName) -> SimulationPrograms:
     """Return one regime's declared program families."""
     model, _, _ = WITNESSES[witness]()

@@ -250,7 +250,7 @@ class CompositionAction:
                 "A composition action needs at least one destination."
             )
         _validate_names(
-            kind="Composition action member", names=tuple(self.destinations)
+            kind="Composition action member", names=tuple(sorted(self.destinations))
         )
         _validate_names(kind="Observed shock", names=self.observes)
         if len(set(self.observes)) != len(self.observes):

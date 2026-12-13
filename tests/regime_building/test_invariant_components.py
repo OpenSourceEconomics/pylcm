@@ -324,10 +324,10 @@ def test_identity_law_with_typed_terminal_is_eligible(phase: str) -> None:
 def test_identity_chain_records_every_preserving_edge() -> None:
     """Each solved `work` period hands the type on to both of its targets."""
     assert _pref_type(_model()).solve.preserving_edges == (
-        RegimeEdge(period=0, source="work", target="dead"),
         RegimeEdge(period=0, source="work", target="work"),
-        RegimeEdge(period=1, source="work", target="dead"),
+        RegimeEdge(period=0, source="work", target="dead"),
         RegimeEdge(period=1, source="work", target="work"),
+        RegimeEdge(period=1, source="work", target="dead"),
         RegimeEdge(period=2, source="work", target="dead"),
     )
 

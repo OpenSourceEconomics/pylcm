@@ -3320,7 +3320,12 @@ def _child_draw_reads(
     )
     return _ChildDrawReads(
         laws=laws,
-        draw_free_law_names=tuple(name for name in laws if name not in dependencies),
+        draw_free_law_names=tuple(
+            plan.outputs[state].next_state_name
+            for state in plan.output_order
+            if plan.outputs[state].next_state_name in laws
+            and plan.outputs[state].next_state_name not in dependencies
+        ),
         euler_draw_names=dependencies.get(euler_law, frozenset()),
         local_draw_names=tuple(lottery.name for lottery in local),
         local_support_keys=support_keys,

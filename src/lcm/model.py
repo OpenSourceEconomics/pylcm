@@ -341,6 +341,7 @@ from _lcm.user_regime_validation import (
 from _lcm.utils.containers import (
     ensure_containers_are_immutable,
     key_by_names,
+    unique_in_order,
 )
 from _lcm.utils.error_messages import format_messages
 from _lcm.utils.logging import (
@@ -1699,11 +1700,24 @@ class Model:
             }
         )
         self._post_decision_shocks = post_decision_shock_processes
+        post_decision_order = frozendict(
+            {
+                name: (
+                    *(
+                        state
+                        for state in state_orders[name]
+                        if state in post_decision_states.get(name, {})
+                    ),
+                    *shock_order.get(name, ()),
+                )
+                for name in post_decision_shock_processes
+            }
+        )
         self._shock_timing = _shock_timing(
+            post_decision_order=post_decision_order,
             regimes=pruned_regimes,
             groups=shocks,
             post_decision_shocks=post_decision_shocks,
-            post_decision_states=post_decision_states,
         )
         # A regime law reads the values of value grids as every user function
         # does; it still returns regime codes or probabilities.
@@ -1850,19 +1864,7 @@ class Model:
                 declared_transitions=prepared_graph.declarations,
             ),
             declared_edge_vocabulary=declared_edge_vocabulary,
-            post_decision_order=frozendict(
-                {
-                    name: (
-                        *(
-                            state
-                            for state in state_orders[name]
-                            if state in post_decision_states.get(name, {})
-                        ),
-                        *shock_order.get(name, ()),
-                    )
-                    for name in post_decision_shock_processes
-                }
-            ),
+            post_decision_order=post_decision_order,
             post_decision_shocks=post_decision_shock_processes,
             # The pruning candidates combine state and action names. Only the
             # model state slot establishes a state's diagnostic provenance.
@@ -4715,7 +4717,7 @@ class Model:
             ),
             data_roots=tuple(
                 value
-                for path in (shock_paths or {}).values()
+                for path in (shock_paths or {}).values()  # noqa: MOR002 - memory accounting retains all arrays without positional reads
                 if isinstance(
                     value := path.values  # noqa: PD011 - tagged numeric record
                     if isinstance(path, BaseInnovations | PhysicalValues)
@@ -4750,7 +4752,7 @@ class Model:
             if entry_allocations is not None:
                 generated_paths = tuple(
                     value
-                    for name, value in (shock_paths or {}).items()
+                    for name, value in (shock_paths or {}).items()  # noqa: MOR002 - memory accounting retains all arrays without positional reads
                     if name in self._node_state_names and isinstance(value, jax.Array)
                 )
                 if generated_paths:
@@ -4765,7 +4767,7 @@ class Model:
                     stage="initial",
                     tree=tuple(
                         value
-                        for value in initial_conditions.values()
+                        for value in initial_conditions.values()  # noqa: MOR002 - memory accounting retains all arrays without positional reads
                         if isinstance(value, jax.Array)
                     )
                     if isinstance(initial_conditions, Mapping)
@@ -7046,7 +7048,7 @@ def _shock_timing(
     regimes: Mapping[RegimeName, UserRegime],
     groups: Mapping[ShockGroupName, ShockGroup],
     post_decision_shocks: Mapping[RegimeName, Mapping[ShockName, _IIDProcess]],
-    post_decision_states: Mapping[RegimeName, Mapping[StateName, _IIDProcess]],
+    post_decision_order: frozendict[RegimeName, tuple[StateName, ...]],
 ) -> frozendict[RegimeName, ShockTiming]:
     """Name, per regime, the shocks carrying an axis and those integrated out."""
     group_of = {shock: name for name, group in groups.items() for shock in group.shocks}
@@ -7057,16 +7059,16 @@ def _shock_timing(
             if isinstance(regime.shocks, Phased)
             else regime.shocks
         )
-        axis = tuple(dict.fromkeys(listed)) + tuple(
+        axis = unique_in_order(listed) + tuple(
             state
-            for state, grid in regime.states.items()
-            if isinstance(grid, _IIDProcess)
+            for state in regime.state_order
+            if isinstance(regime.states[state], _IIDProcess)
         )
-        integrated = tuple(
-            dict.fromkeys(
-                group_of[shock] for shock in post_decision_shocks.get(name, {})
-            )
-        ) + tuple(post_decision_states.get(name, {}))
+        local = post_decision_order.get(name, ())
+        shocks = post_decision_shocks.get(name, {})
+        integrated = unique_in_order(
+            group_of[shock] for shock in local if shock in shocks
+        ) + tuple(state for state in local if state not in shocks)
         timing[name] = (axis, integrated)
     return frozendict(timing)
 

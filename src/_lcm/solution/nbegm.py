@@ -1457,7 +1457,7 @@ class NBEGM(OneMarginSolver):
         programs_by_key: dict[_RideAlongGroupKey, frozendict[str, CoreProgram]] = {}
         statics_by_key: dict[_RideAlongGroupKey, _NBEGMRideAlongStatics] = {}
         cliff_candidates_by_key: dict[_RideAlongGroupKey, bool] = {}
-        period_kernels: dict[int, PeriodKernel] = {}
+        period_kernels: dict[int, _RideAlongNBEGMPeriodKernel] = {}
         contexts = {
             period: resolve_solver_build_context(context=context, period=period)
             for period in active_periods
@@ -1726,8 +1726,8 @@ class NBEGM(OneMarginSolver):
                 and query_model.retain_nested_feasibility,
             )
         n_carry_breakpoints = (
-            next(iter(statics_by_key.values())).n_published_jumps
-            if statics_by_key
+            period_kernels[min(period_kernels)].statics.n_published_jumps
+            if period_kernels
             else 0
         ) + sum(
             len(constraint.program.surfaces) for constraint in feasibility_constraints

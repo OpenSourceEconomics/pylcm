@@ -112,7 +112,7 @@ def in_role[F: Callable[..., RawOutput]](*, func: F, role: OutputRole, kind: str
     return InRole(  # ty: ignore[invalid-explicit-return]
         func=func,
         signature=signature.replace(
-            parameters=[p for p in signature.parameters.values() if p.name in free]
+            parameters=[p for p in signature.parameters.values() if p.name in free]  # noqa: MOR002 - explicit signature order
         ),
         role=role,
         source=f"{kind} '{name_of(func)}'",

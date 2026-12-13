@@ -238,6 +238,7 @@ def fail_if_a_held_process_code_is_off_node(
     *,
     states: frozendict[StateName, FloatND],
     processes: frozendict[StateName, _ContinuousStochasticProcess],
+    state_order: tuple[StateName, ...],
     holders: Bool1D,
     where: str,
     memory: SimulationMemory | None,
@@ -254,6 +255,7 @@ def fail_if_a_held_process_code_is_off_node(
     Args:
         states: The receiving regime's state columns.
         processes: The process states that regime reads the position of.
+        state_order: State layout of the receiving regime.
         holders: Rows that hold these states in that regime.
         where: Where the values arise, named in the error.
         memory: The simulation's workspace budget, if any.
@@ -262,7 +264,7 @@ def fail_if_a_held_process_code_is_off_node(
         InvalidStateTransitionError: If a holder's value is none of the nodes.
 
     """
-    read = tuple(name for name in processes if name in states)
+    read = tuple(name for name in state_order if name in processes and name in states)
     if not read:
         return
     counts = jax.device_get(

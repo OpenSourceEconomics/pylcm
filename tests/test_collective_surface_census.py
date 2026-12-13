@@ -237,6 +237,9 @@ def _writes_a_decomposed_name(source: PythonSource) -> list[str]:
 #: unit test drives directly.
 _ENGINE_CONSTRUCTORS = frozenset(
     {
+        "_weighted_sum",
+        "collective_readout",
+        "collective_argmax_and_readout",
         "MockRegime",
         "_MockRegime",
         "_StreamedArgmaxQOverA",

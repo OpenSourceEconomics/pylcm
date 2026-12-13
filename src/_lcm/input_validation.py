@@ -222,7 +222,7 @@ def _plain_signature(signature: inspect.Signature) -> inspect.Signature:
     return signature.replace(
         parameters=[
             parameter.replace(annotation=_plain(parameter.annotation))
-            for parameter in signature.parameters.values()
+            for parameter in signature.parameters.values()  # noqa: MOR002 - explicit signature order
         ]
     )
 

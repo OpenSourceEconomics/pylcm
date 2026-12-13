@@ -314,8 +314,12 @@ class EGM(OneMarginSolver):
 
         state_grids = _solve_grids(slot=frozendict(user_regime.states))
         action_grids = _solve_grids(slot=frozendict(user_regime.actions))
-        continuous_states = _continuous_non_process_names(grids=state_grids)
-        continuous_actions = _continuous_non_process_names(grids=action_grids)
+        continuous_states = _continuous_non_process_names(
+            order=user_regime.state_order, grids=state_grids
+        )
+        continuous_actions = _continuous_non_process_names(
+            order=user_regime.action_order, grids=action_grids
+        )
         if len(continuous_states) != 1:
             msg = (
                 f"EGM regime '{regime_name}' must have exactly one continuous "
@@ -620,7 +624,7 @@ class EGM(OneMarginSolver):
         # The regime's single continuous action fills the consumption role, the
         # same positional reading as the liquid state above. It is the argument
         # the regime's felicity, its marginal, and its inverse are functions of.
-        consumption_action = next(iter(context.state_action_space.continuous_actions))
+        consumption_action = context.state_action_space.continuous_action_names[0]
 
         variable_names = (
             frozenset(context.state_action_space.states)

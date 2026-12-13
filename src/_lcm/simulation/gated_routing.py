@@ -908,7 +908,9 @@ def _call_vmapped_with_accepted_kwargs(
                     },
                 }
             ),
-            agent_arg_names=tuple(batched),
+            agent_arg_names=tuple(
+                name for name in signature(func).parameters if name in batched
+            ),
             value_reads=(),
             devices=agent_devices,
         )

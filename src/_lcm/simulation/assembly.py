@@ -78,7 +78,7 @@ def _run_assembly(
     """
     if function is None:
         function = _slice_array if "array" in arguments else _concatenate_arrays
-    agent_arg_names = tuple(name for name in arguments if name != "rows")
+    agent_arg_names = tuple(name for name in ("array", "arrays") if name in arguments)
     leaves = jax.tree.leaves({name: arguments[name] for name in agent_arg_names})
     devices = set().union(*(leaf.devices() for leaf in leaves))
     host_assembly = len(devices) == 1 and next(iter(devices)).platform == "cpu"

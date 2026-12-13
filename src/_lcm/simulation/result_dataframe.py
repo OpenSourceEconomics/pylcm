@@ -182,14 +182,14 @@ def _process_regime(
     """
     period_dicts = [
         _extract_period_data(
-            result=result,
+            result=regime_results[period],
             period=period,
             regime_states=regime_states,
             regime_actions=regime_actions,
             publishes_nested_policy=publishes_nested_policy,
             publishes_role=publishes_role,
         )
-        for period, result in regime_results.items()
+        for period in sorted(regime_results)
     ]
 
     data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]] = dict(

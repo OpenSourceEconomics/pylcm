@@ -469,8 +469,10 @@ def attach_gated_simulation_programs(
                 continue
             folded_targets = tuple(
                 target
-                for target, edge in regime.gated_edges.items()
-                if step + 1 in edge.folds_by_period
+                for target in sorted(
+                    regime.gated_edges, key=regime_names_to_ids.__getitem__
+                )
+                if step + 1 in regime.gated_edges[target].folds_by_period
             )
             if not folded_targets:
                 continue
@@ -581,7 +583,7 @@ def budgeted_simulation_programs_ready(
         for step, active in enumerate(
             forward_regimes_by_period(regimes=regimes, n_steps=n_steps)
         )
-        for regime in active.values()
+        for _, regime in active
     )
 
 
@@ -607,16 +609,15 @@ def gated_simulation_programs_ready(
 
 def forward_regimes_by_period(
     *, regimes: frozendict[RegimeName, Regime], n_steps: int
-) -> tuple[frozendict[RegimeName, Regime], ...]:
+) -> tuple[tuple[tuple[RegimeName, Regime], ...], ...]:
     """Return, per period, the regimes whose forward programs simulation runs.
 
     A `(period, regime)` pair is forward work only when an agent can occupy it:
     the regime is active at the period and the simulation graph reaches it. A
     pair solved only for its value (a perceived target no agent physically
     enters) has no decision program and is absent here, while its solved value
-    stays available to the decisions that read it. Each period keeps the
-    insertion order of `regimes`, so traversal order and random-site identity
-    follow the regime mapping, except that a gated edge's target runs before
+    stays available to the decisions that read it. Each period follows regime IDs,
+    except that a gated edge's target runs before
     its fallbacks (`order_targets_before_fallbacks`). Chunk
     profiling (the compilation wave and the
     sequential carrier walk) and dispatch all read this one inventory.
@@ -638,19 +639,19 @@ def forward_regimes_by_period(
 
 def order_targets_before_fallbacks(
     *, active: frozendict[RegimeName, Regime], regimes: frozendict[RegimeName, Regime]
-) -> frozendict[RegimeName, Regime]:
+) -> tuple[tuple[RegimeName, Regime], ...]:
     """Order a period's regimes so each gated target runs before its fallbacks.
 
     An agent rerouted out of a gated target acts in a fallback regime in the
     same period, so that fallback must not have run yet. The order is the
-    declaration order wherever that already satisfies this, and otherwise the
-    earliest-declared regime whose targets have all run comes next. Rows are
+    regime ID order wherever that already satisfies this, and otherwise the
+    regime with the lowest ID whose targets have all run comes next. Rows are
     disjoint across regimes and random keys are addressed by regime id, so the
     order does not change any other result. A gate whose fallback is its own
     target imposes no order: that regime decides again for its rerouted rows.
 
     Where the targets and fallbacks active in the period form a cycle, no order
-    lets every fallback run after its targets, and the earliest-declared regime
+    lets every fallback run after its targets, and the regime with the lowest ID
     still waiting comes next. Simulation then refuses only an agent actually
     rerouted into a regime that already ran (`NoFeasibleActionError`).
     """
@@ -661,15 +662,18 @@ def order_targets_before_fallbacks(
                 fallback = leg.realized_fallback.regime
                 if target in active and fallback in active and fallback != target:
                     must_follow[fallback].add(target)
-    ordered: dict[RegimeName, Regime] = {}
-    while len(ordered) < len(active):
-        waiting = [name for name in active if name not in ordered]
+    waiting = sorted(active, key=lambda name: active[name].regime_id)
+    ordered: list[tuple[RegimeName, Regime]] = []
+    completed: set[RegimeName] = set()
+    while waiting:
         ready = next(
-            (name for name in waiting if must_follow[name] <= ordered.keys()),
+            (name for name in waiting if must_follow[name] <= completed),
             waiting[0],
         )
-        ordered[ready] = active[ready]
-    return frozendict(ordered)
+        waiting.remove(ready)
+        completed.add(ready)
+        ordered.append((ready, active[ready]))
+    return tuple(ordered)
 
 
 class _GateFoldArguments(TypedDict):

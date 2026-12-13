@@ -8,6 +8,7 @@ are those of device storage.
 """
 
 import weakref
+from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -244,6 +245,7 @@ class _RecentDeviceCopies:
     ) -> None:
         # A value read from disk early is a future until it is first read.
         self._copies: dict[int, dict[RegimeName, _OnDevice | Future]] = {}
+        self._recency: deque[int] = deque()
         self.stand_in = stand_in
         """The view's values as shapes on their device placement, for planners."""
         self.stored = stored
@@ -260,7 +262,7 @@ class _RecentDeviceCopies:
                 for regime, copy in copies.items()
                 if not isinstance(copy, Future)
             }
-            for copies in self._copies.values()  # noqa: MOR002 - recency order of the copy cache; callers only count the copies
+            for copies in self._copies.values()  # noqa: MOR002 - retained buffers are counted without positional reads
         )
 
     def read(self, *, period: int, regime: RegimeName, stored: _Stored) -> _OnDevice:
@@ -301,11 +303,12 @@ class _RecentDeviceCopies:
     def _period(self, *, period: int) -> dict[RegimeName, _OnDevice | Future]:
         """Return one period's copies, dropping the least recent period for it."""
         if period in self._copies:
-            self._copies[period] = self._copies.pop(period)
+            self._recency.remove(period)
         else:
             while len(self._copies) >= _CACHED_PERIODS:
-                del self._copies[next(iter(self._copies))]
+                del self._copies[self._recency.popleft()]
             self._copies[period] = {}
+        self._recency.append(period)
         return self._copies[period]
 
 

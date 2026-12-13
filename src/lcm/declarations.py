@@ -40,7 +40,7 @@ class FunctionDeclaration:
             for parameter in self.signature.parameters.values()
         ):
             return None
-        return tuple(self.signature.parameters)
+        return tuple(self.signature.parameters)  # noqa: MOR002 - explicit signature order
 
 
 @dataclass(frozen=True, kw_only=True)

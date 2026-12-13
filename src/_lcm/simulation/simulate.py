@@ -420,7 +420,9 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
             n_agents if agent_batch_size == 0 else min(agent_batch_size, n_agents)
         )
 
-        grouping = next(iter(regimes.values())).simulation.programs.grouping
+        grouping = min(
+            regimes.values(), key=lambda item: item.regime_id
+        ).simulation.programs.grouping
         agent_codes = None if component_values is None else component_values.agent_codes
         group_plan = (
             None
@@ -444,7 +446,9 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
                 "agents grouped by that code."
             )
 
-        runtime = next(iter(regimes.values())).simulation.programs.executor
+        runtime = min(
+            regimes.values(), key=lambda item: item.regime_id
+        ).simulation.programs.executor
         memory = None
         if (
             isinstance(runtime, SimulationRuntime)
@@ -984,7 +988,7 @@ def _simulate_windows_period_by_period(
 def _prefetch_period_reads(
     *,
     period: int,
-    active_by_period: tuple[frozendict[RegimeName, Regime], ...],
+    active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
     values: StoredValues,
     policies: StoredPolicies,
 ) -> tuple[jax.Array, ...]:
@@ -1005,7 +1009,7 @@ def _prefetch_period_reads(
         active=active, period=period, values=values
     ):
         prefetch_from_view(view=values, period=target_period, regime=regime)
-    for name in active:
+    for name, _ in active:
         prefetch_from_view(view=policies, period=period, regime=name)
     return tuple(
         copy
@@ -1296,7 +1300,9 @@ def _agent_chunk_periods(  # noqa: PLR0915
 
         period_policies = (period_to_regime_to_sim_policy or {}).get(step, {})
         period_readers = period_to_regime_to_replay_reader.get(step, {})
-        executor = next(iter(regimes.values())).simulation.programs.executor
+        executor = min(
+            regimes.values(), key=lambda item: item.regime_id
+        ).simulation.programs.executor
         owner = PeriodSimulationReads(
             period=step,
             devices=devices,
@@ -1310,7 +1316,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
                         policy=period_policies.get(name),
                         reader=period_readers.get(name),
                     )
-                    for name, active in active_regimes.items()
+                    for name, active in active_regimes
                 }
             ),
             release_enabled=isinstance(executor, SimulationRuntime)
@@ -1318,7 +1324,9 @@ def _agent_chunk_periods(  # noqa: PLR0915
             before_transfer=None if memory is None else memory.before_transfer,
             grouping=None
             if code is None
-            else next(iter(regimes.values())).simulation.programs.grouping,
+            else min(
+                regimes.values(), key=lambda item: item.regime_id
+            ).simulation.programs.grouping,
             code=code,
             stored_codes=stored_codes,
         )
@@ -1355,7 +1363,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
         new_own_member = own_member
 
         ran_this_period: list[RegimeName] = []
-        for regime_name, regime in active_regimes.items():
+        for regime_name, regime in active_regimes:
             dispatched_regime = _bind_unit_executor(
                 regime=regime,
                 memory=memory,
@@ -1510,7 +1518,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
             memory=memory,
             period_results=tuple(
                 (regime_name, simulation_results[regime_name][step])
-                for regime_name in active_regimes
+                for regime_name, _ in active_regimes
             ),
         )
 
@@ -2181,6 +2189,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         fail_if_a_held_process_code_is_off_node(
             states=states[regime_name],
             processes=coded,
+            state_order=regime.simulation.state_names,
             holders=agent_ids_in_regime & genuine,
             where=f"in regime '{regime_name}' at period {period}",
             memory=memory,
@@ -2659,6 +2668,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     fail_if_a_held_process_code_is_off_node(
                         states=states[regime_name],
                         processes=coded,
+                        state_order=regime.simulation.state_names,
                         holders=agent_ids_in_regime & genuine,
                         where=f"projected by a dissolution route back into regime "
                         f"'{regime_name}' at period {period}",
@@ -2889,6 +2899,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 fail_if_a_held_process_code_is_off_node(
                     states=next_states.get(target, frozendict()),
                     processes=process_code_reads[target],
+                    state_order=regimes[target].simulation.state_names,
                     holders=agent_ids_in_regime
                     & genuine
                     & (new_agent_regime_ids == regime_names_to_ids[target]),
@@ -3260,12 +3271,12 @@ def _fail_if_a_finite_bank_state_is_off_grid(
     states are exempt; their draws are read along the node coordinate. One host
     sync per regime-period decides whether any agent is off its grid.
     """
-    checked = {
-        name: jnp.asarray(grid.to_jax())
+    checked = tuple(
+        (name, jnp.asarray(grid.to_jax()))
         for name in sim_policy.state_names
         if isinstance(grid := regime.simulation.grids[name], ContinuousGrid)
         and not isinstance(grid, _ContinuousStochasticProcess)
-    }
+    )
     counts = [
         run_simulation_operation(
             memory=memory,
@@ -3275,13 +3286,13 @@ def _fail_if_a_finite_bank_state_is_off_grid(
             ),
             agent_arg_names=("values", "feasible"),
         )
-        for name, points in checked.items()
+        for name, points in checked
     ]
     if not counts or not int(functools.reduce(jnp.add, counts)):
         return
     agent_mask = np.asarray(agents)
     found, off_names = [], []
-    for name, points in checked.items():
+    for name, points in checked:
         values = np.asarray(states[name])[agent_mask]
         low, high = float(points[0]), float(points[-1])
         off = values[(values < low) | (values > high)]
@@ -3769,7 +3780,7 @@ def _read_egm_policy_rows(
     stays unsupported and the caller falls back.
     """
     read = cast("EGMPolicyRead", regime.simulation.egm_policy_read)
-    n_agents = next(iter(states.values())).shape[0]
+    n_agents = states[regime.simulation.state_names[0]].shape[0]
     selections = _row_selections(
         regime=regime, names=sim_policy.row_discrete_state_names, states=states
     )
@@ -4001,7 +4012,7 @@ def _read_nbegm_grid_policy(
     emitted action is clipped).
     """
     read = cast("NBEGMPolicyRead", regime.simulation.egm_policy_read)
-    n_agents = next(iter(states.values())).shape[0]
+    n_agents = states[regime.simulation.state_names[0]].shape[0]
     liquid = jnp.asarray(states[read.liquid_state_name])
     nodes = jnp.asarray(regime.simulation.grids[read.liquid_state_name].to_jax())
     lo, weight = _node_bracket(nodes=nodes, values=liquid)
@@ -4162,7 +4173,7 @@ def _read_nested_policy(
     _fail_if_the_published_capability_is_not_replayable(payload=payload)
     keeper_pol = payload.keeper
     bank = payload.adjuster
-    n_agents = next(iter(states.values())).shape[0]
+    n_agents = states[regime.simulation.state_names[0]].shape[0]
     liquid = jnp.asarray(states[payload.liquid_state_name])
 
     discrete_idx = tuple(
@@ -5183,7 +5194,7 @@ def _prepare_nnbegm_candidate_bank(
     state's domain. Support is the grid's extent for an ordinary continuous
     state; a process state's draw is in support wherever it is finite.
     """
-    n_agents = next(iter(states.values())).shape[0]
+    n_agents = states[regime.simulation.state_names[0]].shape[0]
     coordinates = []
     in_support = jnp.ones((n_agents,), dtype=bool)
     for name in sim_policy.state_names:

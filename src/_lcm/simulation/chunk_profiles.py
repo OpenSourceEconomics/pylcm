@@ -267,7 +267,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
         compile_phase="simulation_compilation",
     ) as wave:
         for step in range(step_count(ages)):
-            for name, regime in forward_regimes[step].items():
+            for name, regime in forward_regimes[step]:
                 if step in regime.simulation.composition_queries:
                     continue
                 profile_forward_unit(
@@ -383,7 +383,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
         )
         inventory.close_unit()
         new_ids = regime_ids
-        for name, regime in forward_regimes[step].items():
+        for name, regime in forward_regimes[step]:
             cores = profile_forward_unit(
                 runtime=runtime,
                 regimes=regimes,
@@ -625,7 +625,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
         add_bytes(
             target=pending,
             source=_period_copy_reservation(
-                regimes=forward_regimes[step],
+                regimes=frozendict(forward_regimes[step]),
                 values=values,
                 policies=policies,
                 period=step,
@@ -1071,7 +1071,9 @@ def _profile_population_roles(
                 agent_outputs=True,
             ),
         )
-    role_ids = next(iter(regimes.values())).member_names_to_ids
+    role_ids = min(
+        regimes.values(), key=lambda item: item.regime_id
+    ).member_names_to_ids
     roles, _ = cast(
         "tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct]",
         inventory.operation(
@@ -1291,7 +1293,7 @@ def _profile_initial_carrier(
     regimes: frozendict[str, Regime],
 ) -> frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]:
     """Profile the same cast/fill branches as the canonical carrier writer."""
-    template = next(iter(initial.values()))
+    template = initial["age"]
     result = {}
     for name, regime in regimes.items():
         columns = {}

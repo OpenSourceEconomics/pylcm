@@ -1208,7 +1208,7 @@ def _ordinary_query_helper_roots(
         {
             phase: tuple(
                 function
-                for name, function in root_functions(
+                for name, function in root_functions(  # noqa: MOR002 - seed a transitive set of reads
                     regime_name=regime_name, regime=user_regime, laws=laws, phase=phase
                 ).items()
                 if not name.startswith("composition_action__")
@@ -5810,8 +5810,9 @@ def _share_finite_nbegm_policy_floor(
             if not callable(actual_node):
                 raise TypeError("Finite policy floor nodes must be callable.")
             right = inspect.signature(actual_node).parameters
-            if tuple((key, value.kind) for key, value in left.items()) != tuple(
-                (key, value.kind) for key, value in right.items()
+            if tuple((key, value.kind) for key, value in left.items()) != tuple(  # noqa: MOR002 - inspect signature order
+                (key, value.kind)
+                for key, value in right.items()  # noqa: MOR002 - inspect signature order
             ):
                 raise TypeError("Finite policy floor qualified argument roles differ.")
         shared_names.update(names)
@@ -8145,14 +8146,21 @@ def _process_next_regime_cells(
     """
     if not next_regime_cells_by_target:
         return None, None
-    first_cell = next(iter(next_regime_cells_by_target.values()))
-    if isinstance(first_cell, _CoarseTransitionCell):
-        assert all(  # noqa: S101
+    coarse = {
+        id(cell.underlying): cell.underlying
+        for cell in next_regime_cells_by_target.values()
+        if isinstance(cell, _CoarseTransitionCell)
+    }
+    if coarse:
+        if len(coarse) != 1 or not all(
             isinstance(cell, _CoarseTransitionCell)
-            and cell.underlying is first_cell.underlying
             for cell in next_regime_cells_by_target.values()
-        ), "Coarse regime-transition cells must share one underlying object."
-        return cast("TransitionFunction", first_cell.underlying), None
+        ):
+            raise ModelInitializationError(
+                "Coarse regime-transition cells must share one underlying object."
+            )
+        (underlying,) = coarse.values()
+        return cast("TransitionFunction", underlying), None
     next_regime_cells = frozendict(
         {
             target_regime_name: _with_cell_param_keys(
@@ -8389,12 +8397,16 @@ def _rename_params_to_qnames(
     own_args = inspect.signature(func).parameters
     # A generated function may bind a public field to a private argument.
     arguments = getattr(func, "_lcm_law_arguments", {})
-    param_names = [p for arg in own_args for p in branch if arguments.get(p, p) == arg]
-    if not param_names:
-        return cast("EconFunction", func)
+    fields_by_arg = {arguments.get(p, p): p for p in branch}
+    if len(fields_by_arg) != len(branch):
+        raise ModelInitializationError(f"Duplicate argument binding for {param_key!r}.")
     mapper = {
-        arguments.get(p, p): qname_from_tree_path((param_key, p)) for p in param_names
+        arg: qname_from_tree_path((param_key, fields_by_arg[arg]))
+        for arg in own_args
+        if arg in fields_by_arg
     }
+    if not mapper:
+        return cast("EconFunction", func)
     return cast("EconFunction", rename_arguments(func, mapper=mapper))
 
 

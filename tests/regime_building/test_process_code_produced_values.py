@@ -568,6 +568,7 @@ def test_held_process_code_check_refuses_only_an_off_node_holder(
         fail_if_a_held_process_code_is_off_node(
             states=states,
             processes=frozendict({"z": _process()}),
+            state_order=("z",),
             holders=holders,
             where="in regime 'target' at period 0",
             memory=None,

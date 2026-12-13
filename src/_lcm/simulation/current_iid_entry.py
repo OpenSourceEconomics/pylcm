@@ -131,7 +131,7 @@ class SuppliedEntryFrames:
     @property
     def operand_roots(self) -> PytreeValue:
         """Retain supplied arrays explicitly in preflight's residency inventory."""
-        return tuple(item.values for item in self.entries.values())
+        return tuple(item.values for item in self.entries.values())  # noqa: MOR002 - residency counts buffers by identity
 
     def physical_inputs(
         self,
@@ -430,7 +430,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
             super().operand_roots,
             ()
             if self.overrides is None
-            else tuple(item.values for item in self.overrides.paths.values()),
+            else tuple(item.values for item in self.overrides.paths.values()),  # noqa: MOR002 - residency counts buffers by identity
         )
 
     def _local_physical_inputs(

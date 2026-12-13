@@ -223,7 +223,8 @@ def _fail_if_outer_margin_absent(
     as plain DC-EGM, so it is rejected with the `DCEGM` pointer.
     """
     continuous_actions = _continuous_non_process_names(
-        grids=_solve_grids(slot=frozendict(user_regime.actions))
+        order=user_regime.action_order,
+        grids=_solve_grids(slot=frozendict(user_regime.actions)),
     )
     if solver.outer_action not in continuous_actions:
         msg = (
@@ -764,10 +765,11 @@ def _fail_if_carry_layout_unsupported(
     retains action-specific rows after the passive-state axes while NEGM's outer
     candidate stack has no aggregation rule for that axis.
     """
+    action_grids = _solve_grids(slot=frozendict(user_regime.actions))
     discrete_action_names = [
         name
-        for name, grid in _solve_grids(slot=frozendict(user_regime.actions)).items()
-        if not isinstance(grid, ContinuousGrid)
+        for name in user_regime.action_order
+        if name in action_grids and not isinstance(action_grids[name], ContinuousGrid)
     ]
     if discrete_action_names:
         msg = (

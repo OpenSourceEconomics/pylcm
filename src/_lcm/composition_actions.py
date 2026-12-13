@@ -145,7 +145,7 @@ def composition_action_without_pruned_states(
     if declaration is None:
         return None
     rule = declaration.rule
-    projections = [(t.regime, t.projection) for t in declaration.destinations.values()]
+    projections = [(t.regime, t.projection) for t in declaration.destinations.values()]  # noqa: MOR002 - check whether any projection is pruned
     if isinstance(rule, Consent):
         projections.append((rule.counterparty.regime, rule.counterparty.projection))
     if not any(

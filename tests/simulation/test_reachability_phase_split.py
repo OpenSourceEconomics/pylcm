@@ -90,8 +90,8 @@ def test_missing_solution_graph_value_raises_descriptive_simulation_input_error(
     solution = model.solve(params=params, log_level="debug")
 
     assert model.reachability.solution.targets(step=0, source="source") == (
-        "high",
         "low",
+        "high",
     )
 
     # Drop "high"'s period-1 value array, which the period-0 decision at

@@ -367,8 +367,8 @@ def test_fixed_zero_probability_does_not_hide_an_invalid_empty_distribution() ->
         },
     )
     assert model.reachability.solution.targets(step=0, source="work") == (
-        "dead",
         "retired",
+        "dead",
     )
     with pytest.raises(InvalidRegimeTransitionProbabilitiesError):
         model.solve(params={"discount_factor": 1.0}, log_level="off")

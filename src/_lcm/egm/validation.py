@@ -343,10 +343,12 @@ def _fail_if_state_action_classification_invalid(
     the regime's solve functions are resolved.
     """
     continuous_states = _continuous_non_process_names(
-        grids=_solve_grids(slot=frozendict(user_regime.states))
+        order=user_regime.state_order,
+        grids=_solve_grids(slot=frozendict(user_regime.states)),
     )
     continuous_actions = _continuous_non_process_names(
-        grids=_solve_grids(slot=frozendict(user_regime.actions))
+        order=user_regime.action_order,
+        grids=_solve_grids(slot=frozendict(user_regime.actions)),
     )
 
     if solver.continuous_state not in continuous_states:
@@ -388,16 +390,15 @@ def _fail_if_required_functions_missing(
     a numerical inverse from `utility` (the iEGM path), so it is not required here.
     When supplied, it is validated against `jax.grad(utility)` separately.
     """
-    required: dict[FunctionName, str] = {
-        solver.post_decision_function: (
-            "the post-decision function (`liquid.post_decision_state`)"
+    required = (
+        (
+            solver.post_decision_function,
+            "the post-decision function (`liquid.post_decision_state`)",
         ),
-        solver.resources: "the resources function (`liquid.resources`)",
-    }
+        (solver.resources, "the resources function (`liquid.resources`)"),
+    )
     functions = _resolve_solve_functions(user_regime=user_regime)
-    missing = [
-        f"'{name}' — {role}" for name, role in required.items() if name not in functions
-    ]
+    missing = [f"'{name}' — {role}" for name, role in required if name not in functions]
     if missing:
         msg = (
             f"Regime '{regime_name}' uses the DCEGM solver but is missing "
@@ -756,7 +757,8 @@ def _fail_if_passive_state_invalid(
     passive_names = [
         name
         for name in _continuous_non_process_names(
-            grids=_solve_grids(slot=frozendict(user_regime.states))
+            order=user_regime.state_order,
+            grids=_solve_grids(slot=frozendict(user_regime.states)),
         )
         if name != solver.continuous_state
     ]
@@ -1676,14 +1678,15 @@ def _solve_grids(
 
 def _continuous_non_process_names(
     *,
+    order: tuple[StateOrActionName, ...],
     grids: frozendict[StateOrActionName, Grid],
 ) -> tuple[StateOrActionName, ...]:
     """Names of continuous grids that are not stochastic processes."""
     return tuple(
         name
-        for name, grid in grids.items()
-        if isinstance(grid, ContinuousGrid)
-        and not isinstance(grid, _ContinuousStochasticProcess)
+        for name in order
+        if isinstance(grids.get(name), ContinuousGrid)
+        and not isinstance(grids[name], _ContinuousStochasticProcess)
     )
 
 

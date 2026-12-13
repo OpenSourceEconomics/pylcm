@@ -104,7 +104,7 @@ def _fail_if_removed_outer_action_is_reachable(
         ]
     ] = [
         (f"function {name!r}", func, sibling_laws)
-        for name, func in opaque_functions.items()
+        for name, func in sorted(opaque_functions.items(), key=lambda item: item[0])
     ]
     for state_name, law in user_regime.state_transitions.items():
         siblings = frozendict(
@@ -118,7 +118,7 @@ def _fail_if_removed_outer_action_is_reachable(
             (f"transition of state {state_name!r}{label}", variant, siblings)
             for label, variant in _transition_variants(value=law)
         )
-    for label, target, siblings in targets:
+    for label, target, siblings in sorted(targets, key=lambda item: item[0]):
         ancestors = _ancestors_through_sibling_laws(
             functions=opaque_functions,
             target_func=target,

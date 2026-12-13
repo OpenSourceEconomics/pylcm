@@ -206,7 +206,8 @@ class CollectiveUtility:
             self, "utilities", ensure_containers_are_immutable(self.utilities)
         )
         if not self.tie_order and len(self.utilities) == 1:
-            object.__setattr__(self, "tie_order", tuple(self.utilities))
+            (only_member,) = self.utilities
+            object.__setattr__(self, "tie_order", (only_member,))
         _fail_if_tie_order_is_no_permutation(
             tie_order=self.tie_order, members=frozenset(self.utilities)
         )

@@ -313,7 +313,7 @@ class OwnerLedger:
 
     def release_prefix(self, *, prefix: str) -> None:
         """Drop every binding of one owner family, such as a unit's temporaries."""
-        for owner in [name for name in self._bindings if name.startswith(prefix)]:
+        for owner in {name for name in self._bindings if name.startswith(prefix)}:
             del self._bindings[owner]
         self._invalidate()
 

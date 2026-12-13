@@ -220,7 +220,7 @@ def _enumerate_categories(
         for name, law in _ordered_laws(group=group)
         if isinstance(law, Discrete)
     }
-    discrete_names = tuple(discrete)
+    discrete_names = tuple(name for name in group.order if name in discrete)
     category_rows = tuple(
         itertools.product(*values_in_order(mapping=discrete, names=discrete_names))
     )

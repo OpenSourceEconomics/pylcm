@@ -51,6 +51,9 @@ _DEFAULT_FIELDS = {
 
 # Regime fields the IR reads. A field pylcm adds or renames is refused, not ignored.
 _LOWERED_FIELDS = {
+    "state_order",
+    "action_order",
+    "constraint_order",
     "states",
     "joint_transitions",
     "state_transitions",

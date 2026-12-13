@@ -114,7 +114,8 @@ def allow_only_kwargs(
 
     # Create new signature without positional-only arguments
     new_parameters = [
-        p.replace(kind=inspect.Parameter.KEYWORD_ONLY) for p in parameters.values()
+        p.replace(kind=inspect.Parameter.KEYWORD_ONLY)
+        for p in parameters.values()  # noqa: MOR002 - explicit signature order
     ]
     new_signature = signature.replace(parameters=new_parameters)
 
@@ -128,10 +129,10 @@ def allow_only_kwargs(
         "Callable[..., ReturnType]",
         _KeywordOnlyAdapter(
             func=func,
-            signature_parameter_names=tuple(parameters),
+            signature_parameter_names=tuple(parameters),  # noqa: MOR002 - explicit signature order
             keyword_only_names=tuple(
                 p.name
-                for p in parameters.values()
+                for p in parameters.values()  # noqa: MOR002 - explicit signature order
                 if p.kind == inspect.Parameter.KEYWORD_ONLY
             ),
             enforce=enforce,
@@ -209,7 +210,7 @@ def allow_args(func: Callable[..., ReturnType]) -> Callable[..., ReturnType]:
             if p.kind == inspect.Parameter.KEYWORD_ONLY
             else p
         )
-        for p in parameters.values()
+        for p in parameters.values()  # noqa: MOR002 - explicit signature order
     ]
     new_signature = signature.replace(parameters=new_parameters)
 

@@ -463,7 +463,7 @@ def _count_materialised(
     """
     if classifier is None:
         return None
-    verdicts = [v for text in programs for v in classifier(text).values()]
+    verdicts = [v for text in programs for v in classifier(text).values()]  # noqa: MOR002 - membership and count only
     if ReduceFusionVerdict.UNKNOWN in verdicts:
         return None
     return sum(v is ReduceFusionVerdict.MATERIALISED_GATHER for v in verdicts)
@@ -673,7 +673,7 @@ def _ulp_gap(
     """
     if expected.keys() != got.keys():
         return None
-    gaps = [_array_ulp_gap(expected=expected[key], got=got[key]) for key in expected]
+    gaps = {_array_ulp_gap(expected=expected[key], got=got[key]) for key in expected}
     if any(gap is None for gap in gaps):
         return None
     return max((gap for gap in gaps if gap is not None), default=0)

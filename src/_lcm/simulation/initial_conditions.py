@@ -407,7 +407,7 @@ def _preflight_memory(
             regime.solution._base_state_action_space.actions,  # noqa: SLF001
             regime.derived_categorical_code_arrays,
         )
-        for regime in regimes.values()
+        for regime in regimes.values()  # noqa: MOR002 - residency counts buffers by identity
     )
     memory = SimulationMemory(
         budget_bytes=execution.device_memory_bytes,
@@ -443,16 +443,20 @@ def _discrete_initial_specs(
 ) -> tuple[_DiscreteInitialSpec, ...]:
     """Describe the legacy code unions without converting scalar regime IDs."""
     info: dict[str, tuple[set[int], set[int]]] = {}
-    for regime_name, regime in regimes.items():
+    state_order: list[str] = []
+    for regime_name in names:
+        regime = regimes[regime_name]
         for state_name in regime.simulation.discrete_state_names:
             grid = regime.simulation.grids[state_name]
             if isinstance(grid, DiscreteGrid):
+                if state_name not in info:
+                    state_order.append(state_name)
                 codes, owners = info.setdefault(state_name, (set(), set()))
                 codes.update(grid.codes)
                 owners.add(names.index(regime_name))
     return tuple(
-        (name, tuple(sorted(codes)), tuple(sorted(owners)))
-        for name, (codes, owners) in info.items()
+        (name, tuple(sorted(info[name][0])), tuple(sorted(info[name][1])))
+        for name in state_order
     )
 
 
@@ -716,7 +720,7 @@ def build_initial_states(
         return _build_admitted_initial_states(
             initial_states=initial_states, regimes=regimes, memory=memory
         )
-    n_agents = len(next(iter(initial_states.values())))
+    (n_agents,) = {len(array) for array in initial_states.values()}
     states_per_regime: dict[RegimeName, frozendict[StateName, Float1D | Int1D]] = {}
 
     sharding = agent_array_sharding(
@@ -788,7 +792,7 @@ def _build_admitted_initial_states(
     """Build only after known owners fit; each fill/cast has its actual profile."""
     memory.hold(tree=initial_states)
     memory.check_resident()
-    template = next(iter(initial_states.values()))
+    template = initial_states["age"]
     writer = _CarrierWriter(memory=memory)
     states_per_regime = {}
     for regime_name, regime in regimes.items():
@@ -879,7 +883,7 @@ def pad_initial_conditions_to_multiple(
         divides the count.
 
     """
-    original_n_agents = len(next(iter(initial_conditions.values())))
+    (original_n_agents,) = {len(array) for array in initial_conditions.values()}
     if multiple <= 1 or original_n_agents % multiple == 0:
         return initial_conditions, original_n_agents
     pad = multiple - (original_n_agents % multiple)
@@ -1325,7 +1329,7 @@ def _initial_own_member(
     member_codes = {
         name: codes for name, codes in all_member_codes.items() if NO_ROLE not in codes
     }
-    collective_names = list(member_codes)
+    collective_names = sorted(member_codes, key=regime_names_to_ids.__getitem__)
     role_routing = frozenset(
         {
             name
@@ -1343,7 +1347,9 @@ def _initial_own_member(
             )
         }
     )
-    reachability = next(iter(regimes.values())).simulation.reachability
+    reachability = min(
+        regimes.values(), key=lambda item: item.regime_id
+    ).simulation.reachability
     starts_needing_a_role = {
         name: sorted(
             _regimes_reachable_from(start=name, reachability=reachability)
@@ -1842,7 +1848,7 @@ def _batched_feasibility_check(
         )
 
     vmapped_check = jax.vmap(pointwise_check)
-    n_agents = len(next(iter(agent_states.values())))
+    (n_agents,) = {len(array) for array in agent_states.values()}
     n_action_combos = max((len(v) for v in flat_actions.values()), default=1)
     batch_size = max(
         1,
@@ -1944,10 +1950,11 @@ def _regime_views_by_start_pool(
     # Start periods in order of first appearance, so groups follow their first
     # agent and each mask keeps the agents' order.
     start_periods, first_positions = np.unique(agent_periods, return_index=True)
+    ordered_periods = tuple(
+        int(period) for period in start_periods[np.argsort(first_positions)]
+    )
     groups = group_periods_by_key(
-        active_periods=tuple(
-            int(period) for period in start_periods[np.argsort(first_positions)]
-        ),
+        active_periods=ordered_periods,
         key=lambda period: id(pools[period]),
     )
     indices_array = np.asarray(agent_indices)
@@ -1963,7 +1970,8 @@ def _regime_views_by_start_pool(
             ),
             indices_array[np.isin(agent_periods, periods)].tolist(),
         )
-        for periods in groups.values()
+        for period in ordered_periods
+        if (periods := groups[id(pools[period])])[0] == period
     )
 
 
@@ -2362,8 +2370,8 @@ def _admit_composition_decided_starts(
     """
     steps = [
         step
-        for step, plan in regime.simulation.composition_queries.items()
-        if plan.full is not None
+        for step in sorted(regime.simulation.composition_queries)
+        if (plan := regime.simulation.composition_queries[step]).full is not None
         and plan.full.definitions[plan.full.root].composition_action_targets
     ]
     if not steps:

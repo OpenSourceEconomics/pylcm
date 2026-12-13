@@ -92,7 +92,6 @@ from _lcm.solution.component_fragments import (
 )
 from _lcm.transition_checks import validate_transitions
 from _lcm.typing import FlatParams, InitialConditions, JSONValue
-from _lcm.utils.containers import values_in_order
 from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError, SolutionIntegrityError
 from lcm.model import _VALUES_RETAINED_ON_THE_HOST, Model
@@ -1018,34 +1017,38 @@ def _simulate_job(
         msg = "A selected simulation did not report the rows it simulated."
         raise ExecutionPlanningError(msg)
     raw_results = result.raw_results
-    leaves = {
-        address: leaf
-        for regime, periods in raw_results.items()
-        for period, data in periods.items()
-        for address, leaf in _data_leaves(regime=regime, period=period, data=data)
-    }
+    regimes = tuple(
+        (regime, tuple(sorted(int(period) for period in raw_results[regime])))
+        for regime in model._regime_names_by_id  # noqa: SLF001 - component publication uses the model layout
+        if regime in raw_results
+    )
+    if len(regimes) != len(raw_results):
+        raise SolutionIntegrityError("A component job returned an unknown regime.")
+    entries = tuple(
+        pair
+        for regime, periods in regimes
+        for period in periods
+        for pair in _data_leaves(
+            regime=regime, period=period, data=raw_results[regime][period]
+        )
+    )
     devices = _selected_devices(model=model)
-    # One transfer for every leaf; a tuple keeps the addresses in their order.
-    addresses = tuple(leaves)
-    host_leaves = jax.device_get(values_in_order(mapping=leaves, names=addresses))
+    host_leaves = jax.device_get(tuple(leaf for _, leaf in entries))
     return selection.retained, FragmentPanel(
         n_agents=cast("int", plan.n_agents),
         agent_batch_size=int(cast("int", result._agent_batch_size)),  # noqa: SLF001
         rows=np.asarray(rows, dtype=np.int64),
-        regimes=tuple(
-            (regime, tuple(int(period) for period in periods))
-            for regime, periods in raw_results.items()
-        ),
+        regimes=regimes,
         leaves=frozendict(
             {
                 address: np.asarray(leaf)
-                for address, leaf in zip(addresses, host_leaves, strict=True)
+                for (address, _), leaf in zip(entries, host_leaves, strict=True)
             }
         ),
         layouts=frozendict(
             {
                 address: frozendict(_leaf_layout(leaf=leaf, devices=devices))
-                for address, leaf in leaves.items()
+                for address, leaf in entries
             }
         ),
     )
@@ -1061,8 +1064,8 @@ def _data_leaves(
         name = PERSISTED_FIELD_NAMES.get(field.name, field.name)
         if isinstance(value, Mapping):
             leaves.extend(
-                ((regime, int(period), name, str(key)), leaf)
-                for key, leaf in value.items()
+                ((regime, int(period), name, str(key)), value[key])
+                for key in sorted(value)
             )
         else:
             leaves.append(((regime, int(period), name, None), value))
@@ -1146,9 +1149,9 @@ def _complete_fragments(
         if job not in by_job and job not in failed
     )
     reported = [
-        f"{kind}: " + "; ".join(entries)
-        for kind, entries in problems.items()
-        if entries
+        f"{kind}: " + "; ".join(problems[kind])
+        for kind in ("failed", "duplicated", "stale", "missing")
+        if problems[kind]
     ]
     if reported:
         msg = (
@@ -1214,8 +1217,8 @@ def _retain_fragments(
         coordinates, blocks = blocks_by_code[code]
         mismatched = [
             coordinate
-            for coordinate, block in blocks.items()
-            if str(block.dtype) != value_dtypes[coordinate]
+            for coordinate in coordinates
+            if str(blocks[coordinate].dtype) != value_dtypes[coordinate]
         ]
         if mismatched:
             msg = (
@@ -1286,7 +1289,7 @@ def _collected_simulation(
     structures = {
         (
             panel.regimes,
-            tuple(
+            frozenset(
                 (address, leaf.dtype.str, leaf.shape[1:])
                 for address, leaf in panel.leaves.items()
             ),
@@ -1539,12 +1542,19 @@ def _validate_raw_fields(
     regimes = model._regimes  # noqa: SLF001
     forward = forward_regimes_by_period(regimes=regimes, n_steps=model.n_steps)
     expected_regimes = tuple(
-        (name, tuple(step for step, active in enumerate(forward) if name in active))
-        for name in regimes
+        (
+            name,
+            tuple(
+                step
+                for step, active in enumerate(forward)
+                if any(key == name for key, _ in active)
+            ),
+        )
+        for name in model._regime_names_by_id  # noqa: SLF001 - component publication uses the model layout
     )
     expected: set[LeafAddress] = set()
     for step, active in enumerate(forward):
-        for name, regime in active.items():
+        for name, regime in active:
             expected.update(
                 (name, step, field_name, None)
                 for field_name in (

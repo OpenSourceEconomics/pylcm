@@ -280,8 +280,12 @@ def _get_n_agents(
     raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
 ) -> int:
     """Extract number of agents from raw results."""
-    for regime_results in raw_results.values():
-        if regime_results:
-            first_result = next(iter(regime_results.values()))
-            return len(first_result.in_regime)
-    return 0
+    counts = {
+        len(result.in_regime)
+        for regime_results in raw_results.values()
+        for result in regime_results.values()
+    }
+    if not counts:
+        return 0
+    (n_agents,) = counts
+    return n_agents

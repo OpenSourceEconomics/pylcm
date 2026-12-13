@@ -2331,7 +2331,7 @@ def test_disk_values_loaded_early_are_read_off_the_simulation_thread(
     def _flagged_prefetch(
         *,
         period: int,
-        active_by_period: tuple[frozendict[RegimeName, Regime], ...],
+        active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
         values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> tuple[jax.Array, ...]:
@@ -2381,7 +2381,7 @@ def test_the_planner_reserves_what_one_period_copies_early(
     def _measuring_prefetch(
         *,
         period: int,
-        active_by_period: tuple[frozendict[RegimeName, Regime], ...],
+        active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
         values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> None:
@@ -2442,7 +2442,7 @@ def test_the_runtime_ledger_charges_the_early_copies(
     def _recording_prefetch(
         *,
         period: int,
-        active_by_period: tuple[frozendict[RegimeName, Regime], ...],
+        active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
         values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> tuple[jax.Array, ...]:

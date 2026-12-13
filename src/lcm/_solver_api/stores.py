@@ -271,12 +271,12 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
         if step not in self._regimes_by_step:
             raise KeyError(
                 f"No values stored for step {step}; stored steps: "
-                f"{tuple(self._regimes_by_step)!r}."
+                f"{tuple(sorted(self._regimes_by_step))!r}."
             )
         return _ValueStepView(store=self, step=step)
 
     def __iter__(self) -> Iterator[int]:
-        return iter(self._regimes_by_step)
+        return iter(sorted(self._regimes_by_step))
 
     def __len__(self) -> int:
         return len(self._regimes_by_step)
@@ -346,7 +346,7 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
         jax.block_until_ready(
             [
                 entry.value
-                for entry in self._entries.values()
+                for entry in self._entries.values()  # noqa: MOR002 - readiness barrier waits on every buffer
                 if type(entry) is _CanonicalValueEntry
             ]
         )

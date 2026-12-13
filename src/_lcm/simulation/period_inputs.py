@@ -113,7 +113,7 @@ def unit_value_reads(
 
 def period_read_targets(
     *,
-    active: frozendict[RegimeName, Regime],
+    active: tuple[tuple[RegimeName, Regime], ...],
     period: int,
     values: DeclaredValues,
 ) -> frozenset[tuple[int, RegimeName]]:
@@ -125,7 +125,7 @@ def period_read_targets(
     """
     return frozenset(
         (read.target.period, read.target.regime)
-        for name, regime in active.items()
+        for name, regime in active
         for read in unit_value_reads(
             regime=regime,
             name=name,

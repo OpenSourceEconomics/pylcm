@@ -184,14 +184,15 @@ def invariant_components(
         )
         for name, regime in regimes.items()
     }
-    codes = next(iter(grids.values()))
-    if any(other != codes for other in grids.values()):
+    layouts = frozenset(grids.values())
+    if len(layouts) != 1:
         msg = (
             f"The block-major schedule takes one component per code of "
             f"{state_name!r}, but the regimes hold different codes: {grids!r}. "
             f"{_REMEDY}"
         )
         raise ExecutionPlanningError(msg)
+    (codes,) = layouts
     return tuple(
         InvariantComponent(state_name=state_name, start=start, code=code)
         for start, code in enumerate(codes)

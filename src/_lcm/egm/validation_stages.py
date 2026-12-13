@@ -179,7 +179,7 @@ _CAPTURED_ELEMENTARY_ISNAN = jnp.isnan
 # `max` and single-primitive `reduce_max` jits.
 _CAPTURED_ELEMENTARY_MAXIMUM = tuple(
     value
-    for value in vars(jnp.maximum)["_ufunc__static_props"].values()
+    for value in vars(jnp.maximum)["_ufunc__static_props"].values()  # noqa: MOR002 - identity membership only
     if callable(value)
 )
 

@@ -262,7 +262,9 @@ def result_from_report(
                     regime=str(lane["regime"]),
                     statuses=tuple(
                         (str(n), _integer(c))
-                        for n, c in _mapping(lane["statuses"]).items()
+                        for n, c in sorted(
+                            _mapping(lane["statuses"]).items(), key=lambda item: item[0]
+                        )
                     ),
                 )
                 for lane in _rows(group["lanes"])
@@ -298,8 +300,12 @@ def result_from_report(
 
     original_cost = report.get("original_cost")
     groups: dict[str, list[str]] = {}
-    for identifier, cell in cells.items():
-        groups.setdefault(str(cell["regime"]), []).append(identifier)
+    regime_order: list[str] = []
+    for cell in _rows(declarations.get("cells", [])):
+        regime_name = str(cell["regime"])
+        if regime_name not in groups:
+            regime_order.append(regime_name)
+        groups.setdefault(regime_name, []).append(str(cell["id"]))
     original = RegimeCandidate(
         "retain-original",
         None,
@@ -331,7 +337,8 @@ def result_from_report(
                 lanes=(),
                 cost=RegimeCost(work=0, storage=0, complexity=1),
             )
-            for regime, identifiers in groups.items()
+            for regime in regime_order
+            for identifiers in (groups[regime],)
         ),
         (RegimeCheck("preservation", "IDENTITY"),),
         ("Retain the supplied model unchanged.",),
@@ -376,7 +383,9 @@ def result_from_report(
         recommendation=recommendation,
         checks=tuple(
             RegimeCheck(key, str(value))
-            for key, value in _mapping(report.get("layers", {})).items()
+            for key, value in sorted(
+                _mapping(report.get("layers", {})).items(), key=lambda item: item[0]
+            )
         ),
         cost_model=cost_model,
         facts_backend=cast("FactsBackend", report["facts_backend"]),

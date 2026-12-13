@@ -40,7 +40,8 @@ def simulation_agent_devices(
             return devices
     else:
         executors = tuple(
-            regime.simulation.programs.executor for regime in regimes.values()
+            regime.simulation.programs.executor
+            for regime in sorted(regimes.values(), key=lambda item: item.regime_id)
         )
         bound = tuple(
             item for item in executors if isinstance(item, _AgentDeviceExecutor)

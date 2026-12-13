@@ -178,7 +178,7 @@ class SimulationEntryAllocations:
                         self._resolved_inputs,
                         tuple(self._foreign_copies),
                         tuple(self._grid_roots),
-                        tuple(value for _, value in self._grid_bindings.values()),
+                        tuple(value for _, value in self._grid_bindings.values()),  # noqa: MOR002 - residency counts buffers by identity
                         tuple(self._validation_capture_roots),
                         self._validation_stage_roots,
                         self.process_grid_resolver.array_roots,
@@ -213,7 +213,7 @@ class SimulationEntryAllocations:
             self._resolved_inputs,
             tuple(self._foreign_copies),
             tuple(self._grid_roots),
-            tuple(value for _, value in self._grid_bindings.values()),
+            tuple(value for _, value in self._grid_bindings.values()),  # noqa: MOR002 - residency counts buffers by identity
             tuple(self._validation_capture_roots),
             tuple(
                 value
@@ -243,7 +243,9 @@ class SimulationEntryAllocations:
                 if path[-1] in regimes
                 else tuple(
                     regime.solution
-                    for regime in regimes.values()
+                    for regime in sorted(
+                        regimes.values(), key=lambda item: item.regime_id
+                    )
                     if any(
                         name == path[-1]
                         for plan in regime.solution.current_iid_plans.values()
@@ -608,7 +610,7 @@ class SimulationEntryAllocations:
         The canonical input mapping and earlier padded leaves remain owned for
         the whole loop. The caller publishes the returned mapping at handoff.
         """
-        original_n_agents = len(next(iter(initial_conditions.values())))
+        (original_n_agents,) = {len(array) for array in initial_conditions.values()}
         if multiple <= 1 or original_n_agents % multiple == 0:
             return initial_conditions, original_n_agents
         pad = multiple - original_n_agents % multiple

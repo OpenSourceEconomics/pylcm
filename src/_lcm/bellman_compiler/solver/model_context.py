@@ -361,5 +361,8 @@ def _one_member(
 ) -> CertaintyEquivalent | None:
     """Return the certainty equivalent of the regime's one member."""
     if isinstance(ce, Mapping):
-        return next(iter(ce.values()), None)
+        if not ce:
+            return None
+        (only,) = ce.values()
+        return only
     return ce

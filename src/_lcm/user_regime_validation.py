@@ -252,7 +252,9 @@ def _validate_composition_action_is_common_to_both_phases(
             "A payment",
             target.utility_adjustment,
         )
-        for target in declaration.destinations.values()
+        for target in sorted(
+            declaration.destinations.values(), key=lambda value: value.regime
+        )
     ]
     callbacks.append(
         (
@@ -427,7 +429,9 @@ def _validate_transfer(
         )
     callbacks = [
         function
-        for target in declaration.destinations.values()
+        for target in sorted(
+            declaration.destinations.values(), key=lambda value: value.regime
+        )
         for function in (
             *cast("frozendict[str, UserFunction]", target.projection).values(),
             *(
@@ -660,10 +664,10 @@ def fail_if_a_joint_target_is_unreachable(
     error_messages = [
         f"Regime '{name}': joint-transition targets must be reachable under the "
         f"declared edges {sorted(targets)}; got '{target_name}'."
-        for name, regime in user_regimes.items()
+        for name, regime in sorted(user_regimes.items(), key=lambda item: item[0])
         if regime.joint_transitions
         for targets in (targets_by_regime.get(name, frozenset()),)
-        for target_name in regime.joint_transitions
+        for target_name in sorted(regime.joint_transitions)
         if target_name not in targets
     ]
     if error_messages:
@@ -738,7 +742,7 @@ def _fail_if_taste_shocks_lack_one_decider(
         if objective is None
         else frozendict(objective.weights)
     )
-    constants = [weight for weight in weights.values() if not callable(weight)]
+    constants = [weight for name in members if not callable(weight := weights[name])]
     n_positive = sum(weight > 0 for weight in constants)
     if n_positive > 1 or (len(constants) == len(weights) and n_positive != 1):
         raise NotImplementedError(

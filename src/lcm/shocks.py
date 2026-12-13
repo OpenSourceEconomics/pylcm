@@ -985,7 +985,7 @@ def _arguments(function: LawCallable) -> tuple[ReferenceName, ...]:
         raise ShockDeclarationError(
             "Shock law dependency signatures must name keyword arguments."
         )
-    return tuple(parameters)
+    return tuple(parameters)  # noqa: MOR002 - explicit signature order
 
 
 def _resolve_parameter(

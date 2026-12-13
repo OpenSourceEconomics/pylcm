@@ -208,7 +208,9 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
     for phase in ("solve", "simulate"):
         functions = user_regime.get_all_functions(phase=phase, law=law)
         pending = [
-            func for name, func in functions.items() if name not in current_iid_helpers
+            func
+            for name, func in functions.items()  # noqa: MOR002 - dependency traversal accumulates a set of names
+            if name not in current_iid_helpers
         ]
         while pending:
             function = pending.pop()
@@ -433,12 +435,14 @@ def _undemanded_composition_action_helpers(
         demanded = composition_action_function_paths.get(phase, frozenset())
         local_ignored = reads(
             functions=[
-                function for path, function in callbacks.items() if path not in demanded
+                function
+                for path, function in callbacks.items()  # noqa: MOR002 - dependency traversal accumulates a set of names
+                if path not in demanded
             ]
         )
         roots = [
             function
-            for name, function in pool.items()
+            for name, function in pool.items()  # noqa: MOR002 - dependency traversal accumulates a set of names
             if name not in local_ignored or name in protected
         ]
         roots.extend(
@@ -1915,7 +1919,7 @@ def _callables_in(
     if isinstance(value, Mapping) and not isinstance(value, StochasticTransition):
         return tuple(
             callable_
-            for member in value.values()
+            for member in value.values()  # noqa: MOR002 - all variants contribute to the same validation and dependency sets
             for callable_ in _callables_in(value=member, phase=phase)
         )
     return (cast("UserFunction", value),)
@@ -1949,7 +1953,7 @@ def _function_names_in_transition_role(
     feeders: set[str] = set()
     frontier = [
         variant
-        for law in user_regime.state_transitions.values()
+        for law in user_regime.state_transitions.values()  # noqa: MOR002 - dependency traversal accumulates a set of names
         for variant in _callables_in(value=law, phase=phase)
     ]
     frontier.extend(

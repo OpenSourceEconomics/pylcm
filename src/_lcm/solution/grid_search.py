@@ -1064,7 +1064,7 @@ class _GridSearchPeriodKernel:
         regime's own fixed params restores the values removed from the live
         `flat_params`; the captured functions read only the keys they need.
         """
-        program = next(iter(self._core_programs.values()))
+        program = self._core_programs[self.core_program_order()[0]]
         argument_builder = cast("_GridSearchArgumentBuilder", program.argument_builder)
         regime_fixed = dict(
             regime_kernel_params(

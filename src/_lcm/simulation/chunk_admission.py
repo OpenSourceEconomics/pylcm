@@ -177,7 +177,9 @@ def prepare_simulation_chunks(
     regimes group agents by an invariant state: no candidate then exceeds the
     largest group, and each candidate is profiled for every group's chunks.
     """
-    runtime = next(iter(regimes.values())).simulation.programs.executor
+    runtime = min(
+        regimes.values(), key=lambda item: item.regime_id
+    ).simulation.programs.executor
     if (
         not isinstance(runtime, SimulationRuntime)
         or runtime.execution.device_memory_bytes is None
@@ -371,7 +373,7 @@ def _prefetch_bytes(
         ]
         arrays.extend(
             leaf
-            for name in active
+            for name, _ in active
             for leaf in jax.tree.leaves((policies or {}).get(step, {}).get(name))
             if isinstance(leaf, jax.Array | jax.ShapeDtypeStruct)
         )
@@ -653,13 +655,15 @@ def _independent_outer_candidates(
     candidate is rounded up to the device alignment. The frontier is finite and
     ordered geometrically; admission chooses the order in which to profile it.
     """
-    candidates: dict[int, None] = {}
+    candidates: list[int] = []
     scale = 1
     while True:
         extent = min(scale * agent_width, population)
-        candidates[-(-extent // alignment) * alignment] = None
+        aligned = -(-extent // alignment) * alignment
+        if not candidates or candidates[-1] != aligned:
+            candidates.append(aligned)
         if extent >= population:
-            return tuple(candidates)  # noqa: MOR002 - a dict used as an ordered set; its order is the doubling frontier this loop computes
+            return tuple(candidates)
         scale *= 2
 
 

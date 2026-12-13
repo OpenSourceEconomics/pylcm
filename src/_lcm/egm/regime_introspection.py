@@ -95,8 +95,10 @@ def _get_process_state_names(
     """Names of a regime's process states (node-valued discrete dimensions)."""
     return tuple(
         name
-        for name, grid in v_interpolation_info.discrete_states.items()
-        if isinstance(grid, _ContinuousStochasticProcess)
+        for name in v_interpolation_info.state_names
+        if isinstance(
+            v_interpolation_info.discrete_states.get(name), _ContinuousStochasticProcess
+        )
     )
 
 

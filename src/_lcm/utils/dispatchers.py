@@ -561,7 +561,7 @@ def productmap(
     signature = inspect.signature(func_callable_with_args)
     new_parameters = [
         p.replace(kind=inspect.Parameter.KEYWORD_ONLY)
-        for p in signature.parameters.values()
+        for p in signature.parameters.values()  # noqa: MOR002 - explicit signature order
     ]
     new_signature = signature.replace(parameters=new_parameters)
     publish_signature(target=mapped, signature=new_signature)
@@ -623,7 +623,7 @@ def tiled_productmap(
         raise FunctionDispatchError(msg)
     parameters = [
         parameter.replace(kind=inspect.Parameter.KEYWORD_ONLY)
-        for parameter in signature.parameters.values()
+        for parameter in signature.parameters.values()  # noqa: MOR002 - explicit signature order
     ]
     parameters.append(
         inspect.Parameter(width_keyword, inspect.Parameter.KEYWORD_ONLY, default=1)

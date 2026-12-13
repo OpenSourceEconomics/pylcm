@@ -49,7 +49,7 @@ class SimulationCallInputs:
             self.flat_params,
             tuple(
                 (space.states, space.actions)
-                for space in self.base_state_action_spaces.values()
+                for space in self.base_state_action_spaces.values()  # noqa: MOR002 - residency counts buffers by identity
             ),
         )
 
@@ -174,7 +174,7 @@ def prepare_simulation_chunk_inputs(
                 flat_params,
                 tuple(
                     (space.states, space.actions)
-                    for space in base_state_action_spaces.values()
+                    for space in base_state_action_spaces.values()  # noqa: MOR002 - residency counts buffers by identity
                 ),
                 initial_states,
                 initial_regime_ids,

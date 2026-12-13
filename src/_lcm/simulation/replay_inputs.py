@@ -156,9 +156,9 @@ class PreparedReplayReader:
         """Return the external reader's exact current-period payload reads."""
         return tuple(
             read
-            for key, payload in self.snapshot.artifacts.items()
+            for key in sorted(self.snapshot.artifacts)
             for read in replay_payload_reads(
-                payload=payload,
+                payload=self.snapshot.artifacts[key],
                 key=key,
                 period=self.context.step,
                 regime=self.context.regime_name,
@@ -172,14 +172,14 @@ class PreparedReplayReader:
         """Build the reader against this period's owned device copies."""
         payloads = {
             key: place_replay_payload(
-                payload=payload,
+                payload=self.snapshot.artifacts[key],
                 key=key,
                 period=self.context.step,
                 regime=self.context.regime_name,
                 core="simulation_external_replay",
                 owner=owner,
             )
-            for key, payload in self.snapshot.artifacts.items()
+            for key in sorted(self.snapshot.artifacts)
         }
         nodes = place_simulation_arguments(
             arguments=frozendict(

@@ -189,14 +189,15 @@ def encode_initial_values(
             )
             continue
         # A name declared with values carries the same grid in every regime.
-        grid = next(iter(holders.values()))
+        owners = sorted(holders, key=regime_names_to_ids.__getitem__)
+        grid = holders[owners[0]]
         if regime_ids is None:
             encoded[name] = encode_grid_values(
                 grid=grid, values=values, name=label, error_type=error_type
             )
             continue
         read = np.isin(
-            regime_ids, [int(regime_names_to_ids[holder]) for holder in holders]
+            regime_ids, [int(regime_names_to_ids[holder]) for holder in owners]
         )
         codes = np.full(read.shape, MISSING_CAT_CODE, dtype=np.int32)
         codes[read] = encode_grid_values(

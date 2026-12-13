@@ -450,7 +450,7 @@ def _cast_leaves_to_canonical_dtype(  # noqa: C901, PLR0911
                     array_writer=array_writer,
                     to_float=to_float,
                 )
-                for i, v in enumerate(value.data)
+                for i, v in enumerate(value.data)  # noqa: MOR004 - UserSequenceLeaf.data is a sequence
             ]
         )
     if isinstance(value, pd.Series):
@@ -723,9 +723,9 @@ def _edges_branch(
 
 def _leaf_paths(
     branch: frozendict[str, RegimeParamsTemplateNode],
-) -> tuple[tuple[str, ...], ...]:
-    """Return the key path of every leaf below a nested template branch."""
-    return tuple(
+) -> frozenset[tuple[str, ...]]:
+    """Return the key paths of all leaves below a nested template branch."""
+    return frozenset(
         (name, *path)
         for name, value in branch.items()
         for path in (_leaf_paths(value) if isinstance(value, frozendict) else ((),))

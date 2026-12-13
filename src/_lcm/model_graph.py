@@ -1192,7 +1192,7 @@ def _combined_law(
                 simulate=_lottery_if_paired(law=simulate_law, other=solve_law),
             )
         combined[period] = pairs[key]
-    first = next(iter(combined.values()))
+    first = combined[min(combined)]
     if all(
         law is first or (isinstance(first, str) and law == first)
         for law in combined.values()

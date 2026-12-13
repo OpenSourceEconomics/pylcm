@@ -76,7 +76,7 @@ def test_runtime_zero_probability_keeps_static_continuation_targets() -> None:
         log_level="debug",
     ).values
 
-    assert graph_targets == ("high", "low")
+    assert graph_targets == ("low", "high")
     assert model.reachability.solution.targets(step=0, source="source") == graph_targets
     np.testing.assert_allclose(np.asarray(low_solution[0]["source"]), 0.0)
     np.testing.assert_allclose(np.asarray(high_solution[0]["source"]), 10.0)
