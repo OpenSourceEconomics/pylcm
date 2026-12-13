@@ -49,6 +49,7 @@ from _lcm.persistence.solution import (
 from _lcm.simulation import chunk_admission
 from _lcm.simulation import simulate as simulate_module
 from _lcm.simulation.memory import SimulationMemory
+from _lcm.simulation.residency import measure_buffer_footprint
 from _lcm.solution import backward_induction, block_major, diagnostics, host_values
 from _lcm.solution.host_values import HostValueEntry, copy_values_to_host
 from _lcm.solution.result_snapshot import own_value_store
@@ -619,6 +620,16 @@ def test_the_stored_form_of_disk_policies_reads_one_policy_per_lookup(
     assert reads[0] == 0
     stored[period][regime]
     assert reads[0] == 1
+
+
+def test_measuring_a_view_does_not_read_its_periods() -> None:
+    view = host_values.device_read_view(
+        values=frozendict(
+            {0: copy_values_to_host(period=0, values={"a": _STORED_VALUE})}
+        )
+    )
+    assert not measure_buffer_footprint(tree=view).spans
+    assert host_values.device_copies_of_view(view_id=id(view)) == ()
 
 
 def test_a_read_through_view_leaves_the_registry_with_the_view() -> None:

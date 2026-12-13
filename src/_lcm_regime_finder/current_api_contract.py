@@ -82,7 +82,7 @@ _AUTHORITIES = {
     ),
     '_lcm.utils.functools._WrappedCallable': (
         'd873f3c4cd5c0ac4254ea31e5bffba5181e4b520d0bef9be200c5667021529d9',
-        ('79ac074a0ec5c92b05260e76a6be30d50f1860548ff7f8fee2b09390d65294ea',),
+        ('c8c456651025f134eab49eb8a82e481220e2a162f39706cc3e8a51ee2c593921',),
     ),
     '_lcm.output_roles.OutputRole': (
         '8a528a29ed7f27c87d1bebd2de6fe42276af2cedc8d986758ef2cc8988f57e4f',

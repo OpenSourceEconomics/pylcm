@@ -16,6 +16,15 @@ from lcm.params import (
 )
 
 
+def test_frozen_outer_containers_snapshot_mutable_children() -> None:
+    child = {"value": [1]}
+    source = frozendict({"row": (child,)})
+    snapshot = ensure_containers_are_immutable(source)
+    child["value"].append(2)
+    assert snapshot == {"row": (frozendict({"value": (1,)}),)}
+    assert isinstance(snapshot["row"][0], frozendict)
+
+
 def test_construction_from_dict() -> None:
     leaf = MappingLeaf({"a": 1, "b": 2})
     assert isinstance(leaf.data, frozendict)

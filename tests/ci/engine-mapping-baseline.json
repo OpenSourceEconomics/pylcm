@@ -42,7 +42,6 @@
  "src/_lcm/simulation/result_metadata.py": 1,
  "src/_lcm/simulation/simulate.py": 2,
  "src/_lcm/user_regime_validation.py": 18,
- "src/_lcm/utils/containers.py": 2,
  "src/_lcm/utils/namespace.py": 4,
  "src/_lcm/value_grid_inputs.py": 2
 }

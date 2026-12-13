@@ -7,6 +7,7 @@ import pytest
 from _lcm.engine import Regime
 from _lcm.params.processing import create_params_template
 from _lcm.typing import ParamsTemplate, RegimeName
+from _lcm.utils.containers import ensure_containers_are_immutable
 from lcm.exceptions import InvalidNameError, InvalidParamsError
 from tests.params._process_params import as_template, process_params
 
@@ -185,7 +186,7 @@ class MockRegime(Regime):
         object.__setattr__(
             self,
             "regime_params_template",
-            frozendict(regime_params_template),
+            ensure_containers_are_immutable(regime_params_template),
         )
         object.__setattr__(self, "active_periods", (0,))
 

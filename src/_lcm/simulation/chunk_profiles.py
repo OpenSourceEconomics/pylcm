@@ -1337,7 +1337,7 @@ def _profile_keys(
     scalar_int: jax.ShapeDtypeStruct,
     rows: jax.ShapeDtypeStruct | None = None,
     addresses: frozendict[str, RandomAddress] = frozendict({}),
-) -> tuple[jax.ShapeDtypeStruct, frozendict[str, jax.ShapeDtypeStruct]]:
+) -> tuple[jax.ShapeDtypeStruct, dict[str, jax.ShapeDtypeStruct]]:
     """Profile the addressed innovations at a contiguous or grouped row window."""
     static_arguments: dict[str, StaticArgument] = {
         "names": names,
@@ -1376,7 +1376,7 @@ def _profile_keys(
             }
         )
     return key, cast(
-        "frozendict[str, jax.ShapeDtypeStruct]",
+        "dict[str, jax.ShapeDtypeStruct]",
         inventory.operation(
             function=function,
             arguments=arguments,

@@ -21,7 +21,7 @@ from typing import (
 import jax
 import numpy as np
 import numpy.typing as npt
-from beartype.vale import IsInstance
+from beartype.vale import Is, IsInstance
 from jax import Array
 from jaxtyping import Int, Key
 
@@ -167,7 +167,7 @@ type AvailableOperands = frozendict[str, PytreeValue]
 type QAndFArg = (
     EconFunctionArg
     | JaxDict[RegimeName, FloatND]
-    | JaxDict[RegimeName, frozendict[QualifiedName, ParamsLeaf]]
+    | JaxDict[RegimeName, JaxDict[QualifiedName, ParamsLeaf]]
     | frozendict[QueryKey, QueryArguments]
     | StaticWidth
 )
@@ -327,8 +327,10 @@ type ArgumentTree = (
 if TYPE_CHECKING:
     # ty keeps mapping keys invariant, so `_TreeDict[Hashable, ...]` admits no mapping
     # with narrower keys; the key types that reach a footprint are named for ty.
-    type _FootprintValueForTy = (
+    type _FootprintViewOrTree = (
         PytreeByPeriod
+        | _ViewPeriods[FloatND]
+        | _ViewPeriods[SimulationPolicy]
         | ArgumentTree
         | _TreeDict[tuple[str, str], FootprintTree]
         | _TreeDict[tuple[str, ArtifactKey], FootprintTree]
@@ -338,7 +340,11 @@ if TYPE_CHECKING:
 else:
     # beartype checks `_TreeDict[Hashable, ...]` below against any key type; naming the
     # other recursive aliases here would stop it from building the check.
-    type _FootprintValueForTy = None
+    # Resolve the view only when checking a value. Its module imports the
+    # footprint routines and sampling a view would copy a value to the device.
+    type _FootprintViewOrTree = Annotated[
+        object, Is[lambda value: isinstance(value, _ViewPeriods)]
+    ]
 
 # A tree whose device buffers are measured or registered: any JAX pytree of arrays,
 # host values (complex process-grid scalars among them) and `jax.ShapeDtypeStruct`
@@ -346,7 +352,7 @@ else:
 # periods, edges or other hashable keys. The beartype claw checks only the outer
 # levels of a recursive alias.
 type FootprintTree = (
-    _FootprintValueForTy
+    _FootprintViewOrTree
     | ArrayTree
     | ShapeDtypeTree
     | ValueND

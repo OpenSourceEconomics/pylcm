@@ -10,9 +10,10 @@ are the small lookups several build stages share.
 
 from collections import Counter
 from collections.abc import Hashable, Iterable, Mapping
-from typing import TypeVar, cast, overload
+from typing import Protocol, TypeVar, cast, overload, runtime_checkable
 
 from _lcm.params.mapping_leaf import LeafEntry
+from _lcm.typing import JaxDict
 from lcm.params import UserMappingLeaf, UserSequenceLeaf
 from lcm.typing import ScalarInt
 
@@ -23,8 +24,15 @@ T = TypeVar("T")
 type _ContainerValue = object  # noqa: PAN001 - callers nest any leaf, and the conversion changes the container type at every level
 
 
+@runtime_checkable
+class _Items[K, V](Protocol):
+    """The input boundary needs only the supplied key-value pairs."""
+
+    def items(self) -> Iterable[tuple[K, V]]: ...
+
+
 def ensure_containers_are_immutable[K, V](
-    value: Mapping[K, V],
+    value: _Items[K, V],
 ) -> frozendict[K, V]:
     """Recursively convert mutable containers to immutable equivalents.
 
@@ -34,7 +42,7 @@ def ensure_containers_are_immutable[K, V](
         - set -> frozenset
 
     This utility ensures deep immutability of nested data structures. Values that
-    are already immutable (frozendict, tuple, frozenset) are returned as-is.
+    are already immutable throughout are returned as-is.
 
     Args:
         value: Any Mapping to convert.
@@ -44,7 +52,9 @@ def ensure_containers_are_immutable[K, V](
         converted to their immutable equivalents.
 
     """
-    return cast("frozendict[K, V]", _make_immutable(value))
+    if isinstance(value, frozendict):
+        return cast("frozendict[K, V]", _make_immutable(value))
+    return frozendict((k, cast("V", _make_immutable(v))) for k, v in value.items())
 
 
 def unique_in_order[Item: Hashable](items: Iterable[Item]) -> tuple[Item, ...]:
@@ -59,7 +69,7 @@ def unique_in_order[Item: Hashable](items: Iterable[Item]) -> tuple[Item, ...]:
 
 
 def values_in_order[K, V](
-    *, mapping: Mapping[K, V], names: tuple[K, ...]
+    *, mapping: JaxDict[K, V], names: tuple[K, ...]
 ) -> tuple[V, ...]:
     """Return the values of `mapping` in the order of `names`.
 
@@ -149,12 +159,21 @@ def _make_immutable(value: _ContainerValue) -> _ContainerValue:
     """
     if isinstance(value, (UserMappingLeaf, UserSequenceLeaf)):
         return value  # already immutable by construction
-    if isinstance(value, (frozendict, tuple, frozenset)):
-        return value
     if isinstance(value, Mapping):
-        return frozendict({k: _make_immutable(v) for k, v in value.items()})
+        children = {key: _make_immutable(child) for key, child in value.items()}
+        if isinstance(value, frozendict) and all(
+            child is value[key] for key, child in children.items()
+        ):
+            return value
+        return frozendict(children)
+    if type(value) is tuple or isinstance(value, list):
+        items = tuple(_make_immutable(child) for child in value)
+        return (
+            value
+            if type(value) is tuple
+            and all(child is value[i] for i, child in enumerate(items))
+            else items
+        )
     if isinstance(value, set):
         return frozenset(_make_immutable(v) for v in value)
-    if isinstance(value, list):
-        return tuple(_make_immutable(v) for v in value)
     return value
