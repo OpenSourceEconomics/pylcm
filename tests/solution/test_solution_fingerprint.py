@@ -3150,3 +3150,86 @@ def test_nested_receiver_escape_is_refused(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setitem(globals(), "iter", _shadow_iter)
     with pytest.raises(TypeError, match="Unsupported durable receiver use"):
         fingerprints._semantic_fingerprint(receiver.value)
+
+
+def _metadata_utility() -> int:
+    return 0
+
+
+def _global_metadata_keys() -> tuple[str, ...]:
+    return tuple(vars(_metadata_utility))
+
+
+def _named_metadata_field() -> int:
+    # The fixture attaches scale directly to a Python function.
+    return _metadata_utility.scale  # ty: ignore[missing-attribute]
+
+
+def test_function_namespace_keys_bind_unfiltered_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Raw global and closure reads observe metadata placement, named reads do not."""
+
+    def observer(*, first: bool) -> Callable[[], tuple[str, ...]]:
+        def target() -> int:
+            return 0
+
+        fields = vars(target)
+        fields["scale"] = 1
+        fields["__signature__"] = inspect.signature(target)
+        if first:
+            fields["scale"] = fields.pop("scale")
+        monkeypatch.setitem(globals(), "_metadata_utility", target)
+
+        def read() -> tuple[str, ...]:
+            return tuple(target.__dict__)
+
+        return read
+
+    def identities(*, first: bool) -> tuple[str, str, str]:
+        callback = observer(first=first)
+        digest = fingerprints._semantic_fingerprint
+        assert callback() == _global_metadata_keys()
+        return (
+            digest(callback),
+            digest(_global_metadata_keys),
+            digest(_named_metadata_field),
+        )
+
+    left = identities(first=False)
+    assert left == identities(first=False)
+    right = identities(first=True)
+    assert left[0] != right[0]
+    assert left[1] != right[1]
+    assert left[2] == right[2]
+
+
+def test_callback_namespace_alias_does_not_expose_an_opaque_cache() -> None:
+    """A stored reference may inspect cache payloads rather than just keys."""
+
+    def read() -> int:
+        alias = read
+        return len(vars(alias)["__beartype_args_lens"])
+
+    vars(read)["__beartype_args_lens"] = (1, 2)
+    assert read() == 2
+    with pytest.raises(TypeError, match="Unsupported durable callback"):
+        fingerprints._semantic_fingerprint(read)
+
+
+def test_callback_namespace_observation_requires_builtin_consumer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A shadowed len can inspect payloads instead of counting keys."""
+
+    def read() -> int:
+        return len(vars(read))
+
+    def payload(fields: dict[str, tuple[int, ...]]) -> int:
+        return fields["__beartype_args_lens"][0]
+
+    vars(read)["__beartype_args_lens"] = (23,)
+    monkeypatch.setitem(globals(), "len", payload)
+    assert read() == 23
+    with pytest.raises(TypeError, match="Unsupported durable callback"):
+        fingerprints._semantic_fingerprint(read)

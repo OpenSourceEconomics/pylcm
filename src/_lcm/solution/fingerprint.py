@@ -118,6 +118,17 @@ _BEARTYPE_CLAW_STATE = vars(certainty_equivalent_declarations).get(
 )
 _INSPECT_SIGNATURE_FUNCTION = inspect.signature
 _INSPECT_SIGNATURE_CODE = inspect.signature.__code__
+_FUNCTION_METADATA = frozenset(
+    {
+        "__annotate__",
+        "__annotations__",
+        "__beartype_annotations",
+        "__beartype_args_lens",
+        "__signature__",
+        "__type_params__",
+    }
+)
+_KEY_OBSERVERS = (iter, tuple, list, len)
 _BUILTIN_TYPE = type
 _BUILTIN_VARS = vars
 _BUILTIN_NEXT = next
@@ -2098,7 +2109,7 @@ class _SemanticHasher:
             self._visit_annotation(annotations[name])
         self.frame(label="function-annotations-end")
 
-    def _visit_function(  # noqa: C901, PLR0912, PLR0915
+    def _visit_function(
         self, *, function: types.FunctionType, ignore_beartype_guards: bool = False
     ) -> None:
         wrapped = _unwrap_exact_beartype_wrapper(function)
@@ -2144,13 +2155,9 @@ class _SemanticHasher:
                     continue
                 self._record_binding(owner=function, name=name, value=value, cell=cell)
                 paths = closure_references.get(name, frozenset({()}))
-                if any(paths):
-                    self._visit_object_reference(
-                        value=value,
-                        attribute_paths=paths,
-                    )
-                else:
-                    self._visit_direct_global_reference(value)
+                self._visit_function_binding(
+                    function=function, name=name, value=value, paths=paths
+                )
             self.frame(label="closure-end")
         self.frame(label="globals-start")
         references = _referenced_global_attribute_paths(
@@ -2175,32 +2182,56 @@ class _SemanticHasher:
                         module=value,
                         attribute_paths=references[name],
                     )
-                elif any(references[name]):
-                    self._visit_object_reference(
-                        value=value,
-                        attribute_paths=references[name],
-                    )
                 else:
-                    self._visit_direct_global_reference(value)
+                    self._visit_function_binding(
+                        function=function,
+                        name=name,
+                        value=value,
+                        paths=references[name],
+                    )
         self.frame(label="globals-end")
         # The import-time beartype claw annotates the original function with
         # cached signature metadata. The signature and annotations above already
-        # carry that information; the caches are not executable user state.
-        redundant_metadata = {
-            "__annotate__",
-            "__annotations__",
-            "__beartype_annotations",
-            "__beartype_args_lens",
-            "__signature__",
-            "__type_params__",
-        }
+        # carry their content. Raw key observations are bound at the reference,
+        # before a self-reference can terminate in a cycle anchor.
         function_state = {
             name: member
             for name, member in function.__dict__.items()
-            if name not in redundant_metadata
+            if name not in _FUNCTION_METADATA
         }
         self._visit_callback_attributes(function_state)
         self.frame(label="function-end")
+
+    def _visit_function_binding(
+        self,
+        *,
+        function: types.FunctionType,
+        name: str,
+        value: _Reachable,
+        paths: frozenset[tuple[str, ...]],
+    ) -> None:
+        """Bind metadata positions only where a callback consumes namespace keys."""
+        raw = frozenset(path for path in paths if path[:1] == ("__dict__",))
+        if (
+            type(value) is types.FunctionType
+            and (
+                raw or (() in paths and not _FUNCTION_METADATA.isdisjoint(vars(value)))
+            )
+            and _reads_function_keys(
+                function=function, code=function.__code__, name=name
+            )
+        ):
+            self.frame(label="callback-namespace-keys")
+            if type(vars(value)) is not dict or any(
+                type(key) is not str for key in vars(value)
+            ):
+                raise TypeError("Unsupported durable callback namespace keys.")
+            self.visit(value=tuple(vars(value)))
+            paths = (paths - raw) | frozenset({()})
+        if any(paths):
+            self._visit_object_reference(value=value, attribute_paths=paths)
+        else:
+            self._visit_direct_global_reference(value)
 
     @staticmethod
     def _validate_function_defaults(function: types.FunctionType) -> None:
@@ -2387,6 +2418,12 @@ class _SemanticHasher:
             is not object.__dict__["__class__"]
         ):
             raise TypeError("Unsupported durable receiver use: dynamic receiver class.")
+        # On an ordinary class the built-in type descriptor has priority over
+        # any same-named entry in the class dictionary. Static inspection alone
+        # would return the descriptor instead of the class name.
+        if "__name__" in names:
+            self.frame(label="receiver-class-name", payload=owner.__name__.encode())
+            names = names - {"__name__"}
         self.frame(label="receiver-class-fields")
         self._visit_object_reference(
             value=owner,
@@ -3755,6 +3792,101 @@ def _first_namespace_view(
     ):
         return str(view.argval)
     return None
+
+
+def _reads_function_keys(
+    *, function: types.FunctionType, code: types.CodeType, name: str
+) -> bool:
+    """Classify every load of a function carrying normalized cache metadata."""
+    instructions = tuple(dis.get_instructions(code))
+    observed = False
+    for index, load in enumerate(instructions):
+        if load.argval != name or load.opname not in {
+            "LOAD_GLOBAL",
+            "LOAD_NAME",
+            "LOAD_DEREF",
+            "LOAD_CLASSDEREF",
+            "LOAD_FROM_DICT_OR_DEREF",
+        }:
+            continue
+        following = instructions[index + 1]
+        if (load.opname == "LOAD_GLOBAL" and (load.arg or 0) & 1) or (
+            following.opname == "PUSH_NULL" and not following.is_jump_target
+        ):
+            continue
+        if (
+            following.opname == "LOAD_ATTR"
+            and following.argval != "__dict__"
+            and not following.is_jump_target
+        ):
+            continue
+        if not _is_key_observation(
+            function=function, instructions=instructions, index=index
+        ):
+            raise TypeError(
+                f"Unsupported durable callback use in {function.__qualname__}: "
+                f"cannot seal a possible metadata payload read through {name!r}."
+            )
+        observed = True
+    for constant in code.co_consts:
+        if isinstance(constant, types.CodeType) and not _is_annotationlib_thunk(
+            constant
+        ):
+            observed |= _reads_function_keys(
+                function=function, code=constant, name=name
+            )
+    return observed
+
+
+def _is_key_observation(
+    *,
+    function: types.FunctionType,
+    instructions: tuple[dis.Instruction, ...],
+    index: int,
+) -> bool:
+    """Prove that a direct consumer can observe keys but no cache payload."""
+    op = instructions[index + 1]
+    if op.opname == "LOAD_ATTR" and op.argval == "__dict__":
+        start = index - 1
+    elif (
+        op.opname == "CALL"
+        and op.arg == 1
+        and _is_global_call(
+            function=function,
+            target=instructions[index - 1],
+            consumers=(_BUILTIN_VARS,),
+        )
+    ):
+        start = index - 2
+    else:
+        return False
+    if start < 0 or index + 2 >= len(instructions):
+        return False
+    call = instructions[index + 2]
+    return (
+        call.opname == "CALL"
+        and call.arg == 1
+        and not any(op.is_jump_target for op in instructions[start + 1 : index + 3])
+        and _is_global_call(
+            function=function, target=instructions[start], consumers=_KEY_OBSERVERS
+        )
+    )
+
+
+def _is_global_call(
+    *,
+    function: types.FunctionType,
+    target: dis.Instruction,
+    consumers: tuple[_Reachable, ...],
+) -> bool:
+    return (
+        target.opname == "LOAD_GLOBAL"
+        and bool((target.arg or 0) & 1)
+        and _contains_identity(
+            value=_resolved_global(function=function, instruction=target),
+            candidates=consumers,
+        )
+    )
 
 
 def _referenced_closure_attribute_paths(  # noqa: C901

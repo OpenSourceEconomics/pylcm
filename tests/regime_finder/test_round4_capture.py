@@ -202,3 +202,43 @@ def test_mapping_order_does_not_change_incomplete_capture() -> None:
         return session.records["owner"]
 
     assert captured("a", "b") == captured("b", "a")
+
+
+def _zero_with_input(*, x: float) -> float:
+    return 0.0
+
+
+class _ReadInput(functools.partial[float]):
+    def __call__(self, *, x: float) -> float:
+        return x
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_partial_subclass_cannot_prove_constant_source(*, nested: bool) -> None:
+    from _lcm_regime_finder.semantic_check import SourceProof
+
+    callback = _ReadInput(_zero_with_input)
+
+    def helper(*, x: float) -> float:
+        return callback(x=x)
+
+    target = helper if nested else callback
+    assert (target(x=-2.0), target(x=3.0)) == (-2.0, 3.0)
+    record = source_function(target)
+    proof = SourceProof(
+        {"utility": {"original": record}}, callable_records=record["callable_records"]
+    ).callback("utility")
+    assert not proof.proved
+    assert record["capture_status"] == "INCOMPLETE"
+    assert record["obligations"]
+
+
+def test_exact_partial_keeps_its_constant_source_proof() -> None:
+    from _lcm_regime_finder.semantic_check import SourceProof
+
+    record = source_function(functools.partial(_zero_with_input))
+    proof = SourceProof(
+        {"utility": {"original": record}}, callable_records=record["callable_records"]
+    ).callback("utility")
+    assert record["capture_status"] == "COMPLETE"
+    assert proof.proved and not proof.reads and proof.value == 0.0

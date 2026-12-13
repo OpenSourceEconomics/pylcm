@@ -15,6 +15,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.regime_building.collective import build_pareto_weights
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -76,6 +77,25 @@ def _utility_m(choice: DiscreteAction) -> FloatND:
 
 def _terminal_zero() -> FloatND:
     return jnp.asarray(0.0)
+
+
+def test_pareto_parameter_order_follows_members_and_signatures() -> None:
+    def first(*, z: float, shared: float) -> FloatND:
+        return jnp.asarray(z + shared)
+
+    def second(*, a: float, shared: float) -> FloatND:
+        return jnp.asarray(a + shared)
+
+    evaluator = build_pareto_weights(
+        members=("m", "f"),
+        objective=ParetoObjective(weights={"f": second, "m": first}),
+        state_names=frozenset(),
+    )
+    assert evaluator.param_names == (
+        "pareto_objective__z",
+        "pareto_objective__shared",
+        "pareto_objective__a",
+    )
 
 
 def _weight_f(pareto_weight_f: float) -> FloatND:

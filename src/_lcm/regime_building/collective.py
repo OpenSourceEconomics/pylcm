@@ -626,12 +626,12 @@ def build_pareto_weights(
         else objective.weights
     )
     context = frozenset({"period", "age"})
-    per_member: dict[str, tuple[UserFunction, tuple[str, ...]]] = {}
+    bindings: list[tuple[str, UserFunction, tuple[str, ...]]] = []
     param_names: set[QualifiedName] = set()
     for name in members:
         weight = declared[name]
         if not is_user_function(weight):
-            per_member[name] = (_constant_weight(float(weight)), ())
+            bindings.append((name, _constant_weight(float(weight)), ()))
             continue
         imputation_params: frozenset[str] = frozenset()
         if carried_imputations and _reads_a_carried_state(
@@ -655,19 +655,23 @@ def build_pareto_weights(
         param_names.update(
             qualified for arg, qualified in renamed.items() if qualified != arg
         )
-        per_member[name] = (
-            rename_arguments(func=weight, mapper=renamed),
-            values_in_order(mapping=renamed, names=own_args),
+        bindings.append(
+            (
+                name,
+                rename_arguments(func=weight, mapper=renamed),
+                values_in_order(mapping=renamed, names=own_args),
+            )
         )
 
-    arg_names = unique_in_order(arg for name in members for arg in per_member[name][1])
+    per_member = tuple(bindings)
+    arg_names = unique_in_order(arg for _, _, args in per_member for arg in args)
     normalization = "pointwise" if objective is None else objective.normalization
 
     @with_signature(args=list(arg_names), return_annotation="dict[str, FloatND]")
     def declared_weights(**kwargs: ParamsLeaf) -> dict[str, FloatND]:
         return {
             name: jnp.asarray(func(**{arg: kwargs[arg] for arg in args}))
-            for name, (func, args) in per_member.items()
+            for name, func, args in per_member
         }
 
     @with_signature(args=list(arg_names), return_annotation="dict[str, FloatND]")
@@ -708,7 +712,7 @@ def build_pareto_weights(
         compute=compute,
         declared=declared_weights,
         arg_names=arg_names,
-        param_names=tuple(sorted(param_names)),
+        param_names=tuple(name for name in arg_names if name in param_names),
         normalization=normalization,
     )
 

@@ -7859,7 +7859,7 @@ def _ride_along_output_roles(
 class _NBEGMIntervalContinuation:
     """Bind a discrete branch to a fixed-width continuation block reader."""
 
-    bind: Callable[..., Callable[[IntND], _NBEGMIntervalRows]]
+    bind: functools.partial[_NBEGMIntervalBlockReader]
     """Return ``read(interval_indices)`` for one cell and action binding."""
     query_targets: tuple[RegimeName, ...] = ()
     collect_continuation_read_counts: bool = field(
@@ -8555,7 +8555,7 @@ class _NBEGMCellContinuation:
         statics = self.statics
         inner_ride_names = statics.ride_names[len(statics.co_map_state_names) :]
         cell = dict(zip(inner_ride_names, ride_values, strict=True))
-        base_pool = {**self.param_pool, **self.comap_bindings, **cell}
+        base_pool = frozendict({**self.param_pool, **self.comap_bindings, **cell})
         if self.current_floor is not None:
             _floor, nodes, status = self.current_floor.evaluate_floor(
                 pool=base_pool,
@@ -8627,24 +8627,24 @@ class _NBEGMCellContinuation:
 
     # keyword-only-exempt: library-callback=_lcm.utils.dispatchers.map_over_leading_axis
     def _rows_for_codes(
-        self, codes_row: IntND, *, base_pool: EconFunctionKwargs
+        self, codes_row: IntND, *, base_pool: FrozenEconFunctionKwargs
     ) -> _NBEGMContinuationRows:
         """Read the rows of the branch class one representative's codes name."""
         binding = {
             name: codes_row[position] for position, name in enumerate(self.action_names)
         }
-        return self._cell_rows_for_pool(combo_pool={**base_pool, **binding})
+        return self._cell_rows_for_pool(combo_pool=frozendict({**base_pool, **binding}))
 
     def _bind_interval_reader_for_branch(
-        self, *, action_binding: dict[str, IntND], base_pool: EconFunctionKwargs
+        self, *, action_binding: dict[str, IntND], base_pool: FrozenEconFunctionKwargs
     ) -> _NBEGMIntervalBlockReader:
         """Bind one branch's action codes into the cell's interval reader."""
         return self._bind_cell_interval_reader_for_pool(
-            combo_pool={**base_pool, **action_binding}
+            combo_pool=frozendict({**base_pool, **action_binding})
         )
 
     def _bind_cell_interval_reader_for_pool(
-        self, *, combo_pool: EconFunctionKwargs
+        self, *, combo_pool: FrozenEconFunctionKwargs
     ) -> _NBEGMIntervalBlockReader:
         """Bind one branch and return read access to the intervals a scan asks for."""
         statics = self.statics
@@ -8673,7 +8673,7 @@ class _NBEGMCellContinuation:
         )
 
     def _cell_rows_for_pool(
-        self, *, combo_pool: EconFunctionKwargs
+        self, *, combo_pool: FrozenEconFunctionKwargs
     ) -> _NBEGMContinuationRows:
         """Read one cell's rows under one combo pool, interval by interval if needed."""
         statics = self.statics
@@ -8786,7 +8786,7 @@ class _NBEGMCellContinuation:
     def _cliff_targets_for(
         self,
         *,
-        combo_pool: EconFunctionKwargs,
+        combo_pool: FrozenEconFunctionKwargs,
         midpoints: Float1D | None,
     ) -> FloatND:
         """The cell's save-to-cliff savings targets under one combo pool.
@@ -8808,7 +8808,7 @@ class _NBEGMCellContinuation:
         )
 
     def _interval_rows_for(
-        self, *, combo_pool: EconFunctionKwargs
+        self, *, combo_pool: FrozenEconFunctionKwargs
     ) -> Callable[[tuple[FloatND, ...]], _NBEGMReadResult]:
         """The per-interval row read with this cell's combo pool bound."""
         return functools.partial(
@@ -8869,7 +8869,7 @@ def _bind_nbegm_cell_continuation(
 def _interval_rows(
     interval_inputs: tuple[FloatND, ...],
     *,
-    combo_pool: EconFunctionKwargs,
+    combo_pool: FrozenEconFunctionKwargs,
     liquid_name: str,
     continuation_plan: ContinuationPlan,
     carry: frozendict[RegimeName, EGMCarry],

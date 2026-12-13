@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "32246b8fa4b895e3b9c68de0e6ab6354a14a6785882a47718c366485fbff4eac",
+  "source_inventory_sha256": "8b96b64f6f2a2c36cd3352120c94c6b96b09e3e046df5c78e37c1644c0be384c",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -334,7 +334,7 @@
     },
     {
       "path": "src/_lcm/regime_building/collective.py",
-      "sha256": "bd9b0f5dfca47334e00f1c7002819bc0c41bc549fc6e92a46cc6b0d0b71e48c5"
+      "sha256": "11309abc2726689f242814fbe18a38dbc585589b988f6d1bbd762c6c949bf3b8"
     },
     {
       "path": "src/_lcm/regime_building/decoupled.py",
@@ -586,7 +586,7 @@
     },
     {
       "path": "src/_lcm/solution/fingerprint.py",
-      "sha256": "39e2c185e04e0f979ebb3e27fa2b221716b722063856f5085e0fd7c0b5662e39"
+      "sha256": "8dd33eefa7772b2ca151e97e3798324ff1d51143c39c9009db063ed49ac7d7e5"
     },
     {
       "path": "src/_lcm/solution/grid_search.py",
@@ -610,7 +610,7 @@
     },
     {
       "path": "src/_lcm/solution/nbegm.py",
-      "sha256": "5c1cccd947cb2480adb54abe967238a200267a8bc815725b4cedfe4326805dcc"
+      "sha256": "828eeda5712a4c40bcfdd6b91e6c8007084af253a0dbc1156f55a652df5b2e95"
     },
     {
       "path": "src/_lcm/solution/negm.py",

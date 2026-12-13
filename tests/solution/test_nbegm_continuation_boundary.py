@@ -1,5 +1,7 @@
 """NB-EGM plain continuation boundaries preserve their supported return contract."""
 
+from dataclasses import replace
+from functools import partial
 from typing import Literal
 
 import jax.numpy as jnp
@@ -75,6 +77,23 @@ def _continuation(*, bounded: bool) -> _BoundContinuation:
         next_regime_to_continuation=frozendict({}),
         dtype=jnp.asarray(1.0).dtype,
     )
+
+
+def test_interval_readers_keep_immutable_pools() -> None:
+    cell = _cell(continuation=_continuation(bounded=False))
+    cell = replace(
+        cell,
+        statics=replace(cell.statics, continuation_reads_liquid=True, interval_width=1),
+    )
+    reader = cell(())
+    assert isinstance(reader, nbegm_consumer._NBEGMIntervalContinuation)
+    assert isinstance(reader.bind, partial)
+    assert isinstance(reader.bind.keywords["base_pool"], frozendict)
+    block = reader.bind(action_binding={"action": jnp.asarray(1, dtype=jnp.int32)})
+    rows = block.interval_rows
+    assert isinstance(rows, partial)
+    assert isinstance(rows.keywords["combo_pool"], frozendict)
+    assert rows.keywords["combo_pool"]["action"] == 1
 
 
 def _cell(*, continuation: _BoundContinuation) -> _NBEGMCellContinuation:
@@ -186,10 +205,10 @@ def test_nbegm_boundary_folds_installed_query_status_over_savings_rows(
 
     def read_rows() -> _NBEGMContinuationRows:
         if boundary == "cell":
-            return cell._cell_rows_for_pool(combo_pool={})
+            return cell._cell_rows_for_pool(combo_pool=frozendict())
         return _interval_rows(
             (jnp.asarray(0.0),),
-            combo_pool={},
+            combo_pool=frozendict(),
             liquid_name="liquid",
             continuation_plan=continuation.plan,
             carry=frozendict({}),

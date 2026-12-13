@@ -268,7 +268,7 @@ def _advertised_signature_stamp(value):
 
 
 def _callable_stamp(value):
-    partial = value if isinstance(value, functools.partial) else None
+    partial = value if type(value) is functools.partial else None
     raw = partial.func if partial is not None else value
     receiver = raw.__self__ if inspect.ismethod(raw) else None
     raw = raw.__func__ if inspect.ismethod(raw) else raw
@@ -480,7 +480,8 @@ class CaptureSession:
                         self.watchers[index] = (getter, observed, record, description)
                 ref = record['capture_ref']
                 record.clear()
-                record.update(captured, capture_ref=ref, capture_status='COMPLETE')
+                record.update(captured, capture_ref=ref)
+                record.setdefault('capture_status', 'COMPLETE')
                 self.record_bytes += len(json.dumps(callable_record_payload(record), sort_keys=True, separators=(',', ':'), default=str).encode())
         finally:
             self.processing = False
@@ -1066,10 +1067,17 @@ def _capture_record(value, normalize, session):
     except (TypeError, ValueError):
         signature = None
         result.update(arguments=[], variadic=True)
+    if isinstance(value, functools.partial) and type(value) is not functools.partial:
+        # A subclass can replace __call__. Its wrapped target cannot attest
+        # to the dependency set of the actual dispatch.
+        reason = "Partial subclass dispatch has no supported source proof"
+        session.obligations.append(reason)
+        result.update(capture_status='INCOMPLETE', source_unavailable=True, obligations=[reason])
+        return result
     norm = lambda item: session.binding_value(item, normalize)
     result['defaults'] = ({name: norm(parameter.default) for name, parameter in signature.parameters.items()
                            if parameter.default is not parameter.empty} if signature is not None else {})
-    partial = value if isinstance(value, functools.partial) else None
+    partial = value if type(value) is functools.partial else None
     raw = partial.func if partial else value
     receiver = raw.__self__ if inspect.ismethod(raw) else None
     raw = raw.__func__ if inspect.ismethod(raw) else raw
