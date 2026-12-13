@@ -165,6 +165,10 @@ type UserInitialConditionsInput = Mapping[
     StateName | Literal["regime_id"], Array | np.ndarray | pd.Series | pd.Categorical
 ]
 
+# Model policy lookup takes caller-owned states and optional action grids.
+type PolicyStates = Mapping[StateName, Array]
+type PolicyActionGrids = Mapping[ActionName, Array]
+
 
 # Boundary leaf type — accepted by `Model.__init__` / `Model.solve` /
 # `Model.simulate` and canonicalized by `cast_params_to_canonical_dtypes`.

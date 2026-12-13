@@ -36,6 +36,7 @@ from numpy.typing import DTypeLike
 from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.params import ParamAddress, ParamValue
 from _lcm.typing import ArgumentTree, ReferenceName
+from _lcm.utils.containers import unique_in_order
 from lcm.typing import ValueND
 
 # Cases of a two-way `select_n`.
@@ -425,7 +426,7 @@ def trace(
     with params.recording() as seen:
         jax.make_jaxpr(call)(*avals)
     keys, specs = [], []
-    for k in dict.fromkeys(seen):
+    for k in unique_in_order(seen):
         value = params.get(regime=k[0], key=k[1])
         leaves = jax.tree.leaves(value)
         if leaves and all(_array_like(leaf) for leaf in leaves):

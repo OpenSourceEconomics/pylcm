@@ -16,11 +16,11 @@ from pandas.testing import assert_frame_equal
 
 from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
 from _lcm.egm.published_policy import NNBEGMSimPolicy
-from _lcm.simulation.current_iid_overrides import SimulationInitialConditionsInput
 from _lcm.solution.solver_diagnostics import SolverDiagnostics
 from lcm import ExecutionConfig, Model
 from lcm.exceptions import ExecutionPlanningError, InvalidSimulationInputError
 from lcm.persistence import load_solution, save_solution
+from lcm.shocks import SimulationInitialConditionsInput
 from lcm.solver_api import (
     EGM_CONTINUATION,
     SIMULATION_POLICY,

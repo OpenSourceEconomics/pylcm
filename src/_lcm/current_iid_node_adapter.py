@@ -35,8 +35,6 @@ from _lcm.processes.iid import _IIDProcess
 from _lcm.shock_registry import ShockBinding
 from _lcm.simulation.agent_groups import AgentRows
 from _lcm.simulation.current_iid_overrides import (
-    ShockPathsInput,
-    SimulationInitialConditionsInput,
     split_current_iid_inputs,
 )
 from _lcm.simulation.initial_conditions import resolve_initial_periods
@@ -71,6 +69,8 @@ from lcm.shocks import (
     ShockGroupName,
     ShockName,
     ShockOverride,
+    ShockPathsInput,
+    SimulationInitialConditionsInput,
     Uniform,
     _ConditionedLookup,
     _Independence,

@@ -1,6 +1,5 @@
 """Normalize tagged current innovations and gather their original dated rows."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -16,7 +15,14 @@ from _lcm.simulation.composition_actions import query_producing_bindings
 from _lcm.time import TimeAxis
 from _lcm.typing import RegimeNamesToIds
 from lcm.exceptions import InvalidInitialConditionsError, InvalidSimulationInputError
-from lcm.shocks import BaseInnovations, PhysicalValues, ShockName, ShockOverride
+from lcm.shocks import (
+    BaseInnovations,
+    PhysicalValues,
+    ShockName,
+    ShockOverride,
+    ShockPathsInput,
+    SimulationInitialConditionsInput,
+)
 from lcm.typing import (
     RegimeName,
     StateName,
@@ -26,11 +32,6 @@ from lcm.typing import (
 lazy from _lcm.simulation.initial_conditions import resolve_initial_periods
 lazy from _lcm.simulation.shock_paths import _agent_occupancy
 
-type SimulationInitialConditionsInput = Mapping[
-    StateName,
-    jax.Array | np.ndarray | pd.Series | pd.Categorical | ShockOverride,
-]
-type ShockPathsInput = Mapping[StateName, jax.Array | np.ndarray | ShockOverride]
 type CurrentIIDOverrideSchema = tuple[
     tuple[ShockName, Literal["base", "physical"], str], ...
 ]

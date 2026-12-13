@@ -20,6 +20,7 @@ from _lcm.bellman_compiler.ir import algebra
 from _lcm.bellman_compiler.ir.algebra import Semiring
 from _lcm.bellman_compiler.ir.graph import BellmanIR, VarName
 from _lcm.bellman_compiler.rules.base import Decision, IllegalOverrideError, RuleName
+from _lcm.utils.containers import unique_in_order
 
 NAME: RuleName = "elimination_order"
 
@@ -145,7 +146,7 @@ def _greedy_orders(
     orders = [tuple(ir.actions)] + [complete(a) for a in ir.actions]
     return [
         o
-        for o in dict.fromkeys(o for o in orders if o is not None)
+        for o in unique_in_order(o for o in orders if o is not None)
         if algebra.order_conflict(nesting=nesting, order=o) is None
     ]
 

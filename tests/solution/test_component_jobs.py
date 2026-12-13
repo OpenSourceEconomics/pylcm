@@ -24,12 +24,11 @@ from _lcm.egm.upper_envelope._exact_affine import ffi
 from _lcm.engine import PERSISTED_FIELD_NAMES
 from _lcm.persistence.solution import _array_checksum
 from _lcm.simulation.current_iid_entry import SuppliedEntryFrames
-from _lcm.simulation.current_iid_overrides import SimulationInitialConditionsInput
 from _lcm.typing import FlatParams, InitialConditions, PytreeValue
 from lcm import InvariantBlockSchedule, Model
 from lcm.exceptions import ExecutionPlanningError, SolutionIntegrityError
 from lcm.result import SimulationResult
-from lcm.shocks import PhysicalValues
+from lcm.shocks import PhysicalValues, SimulationInitialConditionsInput
 from lcm.solver_api import SolutionResult
 from lcm.typing import RegimeName, UserParams
 from tests.simulation import test_type_grouped_simulation as life_cycle

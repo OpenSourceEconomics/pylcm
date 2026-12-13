@@ -62,7 +62,7 @@ class Program:
     def __init__(self, *, plan: BellmanPlan) -> None:
         self.plan = plan
         self.ir = plan.ir
-        self.order = tuple(self.ir.vars)
+        self.order = self.ir.axis_order
         self.schedule = plan.schedule
         self.depth = plan.placement()
         self.consumers: dict[StepId, list[StepId]] = {}

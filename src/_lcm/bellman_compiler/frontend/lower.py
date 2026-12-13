@@ -144,7 +144,7 @@ class _Lowering:
         self.lotteries = {
             tg: [
                 law
-                for law in ctx.transitions.get(tg, {})
+                for law in ctx.lottery_order.get(tg, ())
                 if f"weight_{tg}__{law}" in ctx.functions
             ]
             for tg in targets
@@ -192,24 +192,29 @@ class _Lowering:
         # a lottery with a support function (a joint transition) feeds its laws one
         # node of the support: they wait for the support's trace, which gives its shape
         supports: dict[FunctionName, VarName] = {}
-        for tg, laws in self.lotteries.items():
-            for law in laws:
-                g = ctx.targets[tg].grids.get(law.removeprefix("next_"))
-                if law.startswith("next_") and g is not None and is_discrete(g):
-                    out_dtypes[law] = jnp.int32  # a discrete target state: its code
-                if f"support_{law}@{tg}" in funcs:
-                    supports[f"support_{law}@{tg}"] = law
+        lotteries = ((tg, law) for tg in self.targets for law in self.lotteries[tg])
+        for tg, law in lotteries:
+            g = ctx.targets[tg].grids.get(law.removeprefix("next_"))
+            if law.startswith("next_") and g is not None and is_discrete(g):
+                out_dtypes[law] = jnp.int32  # a discrete target state: its code
+            if f"support_{law}@{tg}" in funcs:
+                supports[f"support_{law}@{tg}"] = law
         waits = {law: s for s, law in supports.items()}
         pending = dict(funcs)
         while pending:
-            ready = [
+            # A wave reads only facts computed in earlier waves.
+            ready = {
                 n
                 for n, f in pending.items()
                 if all(
                     (a not in pending or a == n) and waits.get(a) not in pending
                     for a in inspect.signature(f).parameters
                 )
-            ] or list(pending)  # a cycle cannot happen in a valid DAG; trace the rest
+            }
+            if not ready:
+                raise NotRepresentable(
+                    f"Cyclic function dependencies: {sorted(pending)}"
+                )
             for name in ready:
                 f = pending.pop(name)
                 signature = inspect.signature(f).parameters
@@ -336,6 +341,8 @@ class _Lowering:
             regime=ctx.regime,
             periods=self.periods,
             vars=self.vars,
+            axis_order=full,
+            target_order=(),
             factors=[],
             states=ctx.state_names,
             actions=ctx.action_names,
@@ -379,7 +386,7 @@ class _Lowering:
             )
         if plan is not None and self.realise is not None:
             # the current shocks' weights: pylcm's factors, multiplied across groups
-            ws = tuple(sorted(set(plan.state_inputs) & self.variables))
+            ws = ir.order(set(plan.state_inputs) & self.variables)
             ir.factors.append(
                 Factor(
                     id="o0",
@@ -451,6 +458,7 @@ class _Lowering:
         computed = weights.compute()
         ir.members = members
         ir.pareto = tuple(float(computed[m]) for m in members)
+        ir.axis_order += (MEMBER,)
         self.vars[MEMBER] = Var(
             MEMBER,
             "member",
@@ -561,7 +569,11 @@ class _Lowering:
         """
         regime = self.ctx.regime
         args: dict[ParameterName, AggregatorArgument] = {}
-        names = sorted(set(inspect.signature(agg).parameters) - {"utility", "CE"})
+        names = tuple(
+            name
+            for name in inspect.signature(agg).parameters
+            if name not in {"utility", "CE"}
+        )
         for i, name in enumerate(names):
             if name in self.funcs:
                 self._add(ir=ir, fid=f"k{i}", kind="agg_arg", name=name)
@@ -699,6 +711,7 @@ class _Lowering:
                 out_var=d,
             )
             draws.append(d)
+            ir.axis_order += (d,)
         return draws
 
     def _next_weight(self) -> int:
@@ -764,6 +777,7 @@ class _Lowering:
                     extend=extend,
                 )
                 draws.append(d)
+                ir.axis_order += (d,)
                 read_axes.append(d)
                 continue
             if name not in self.funcs:
@@ -823,6 +837,7 @@ class _Lowering:
                 ir.exact_scopes[fid] = self.scope(name=name, block=target)
                 ir.declared_scopes[fid] = self.declared(name=name, block=target)
                 draws.append(d)
+                ir.axis_order += (d,)
                 read_axes.append(d)
             else:
                 coords.append(
@@ -836,6 +851,7 @@ class _Lowering:
                 )
                 coords_declared.append(set(self.declared(name=name, block=target)))
                 read_axes.append(f"{ts}'=@next_{ts}")
+        ir.target_order += (target,)
         ir.blocks[target] = tuple(draws)
         index = len(ir.blocks) - 1
         p = f"P[{target}]"

@@ -295,6 +295,12 @@ class BellmanIR:
     actions: tuple[VarName, ...]
     """The actions."""
 
+    axis_order: tuple[VarName, ...]
+    """State, action, current draw, member and continuation axes in lowering order."""
+
+    target_order: tuple[RegimeName, ...]
+    """Blocks in the order of the reachable targets."""
+
     blocks: dict[RegimeName, tuple[VarName, ...]]
     """Each target regime's draws."""
 
@@ -379,9 +385,9 @@ class BellmanIR:
     @property
     def draws(self) -> tuple[VarName, ...]:
         """Return every target's draws."""
-        return tuple(d for ds in self.blocks.values() for d in ds)
+        return tuple(d for target in self.target_order for d in self.blocks[target])
 
     def order(self, scope: Iterable[VarName]) -> tuple[VarName, ...]:
         """Return a scope in canonical axis order: states, actions, draws."""
-        rank = {v: i for i, v in enumerate(self.vars)}
+        rank = {v: i for i, v in enumerate(self.axis_order)}
         return tuple(sorted(set(scope), key=rank.__getitem__))

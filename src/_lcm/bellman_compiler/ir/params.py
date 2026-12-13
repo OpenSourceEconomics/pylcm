@@ -9,7 +9,7 @@ Fixed params are constants, as `GridSearch` binds them with `with_fixed_params`.
 
 import contextlib
 import contextvars
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from typing import cast
 
 from _lcm.typing import ParamsLeaf, QualifiedName
@@ -23,19 +23,13 @@ type FlatParamsLevel = frozendict[
 # Every regime's flat params under its name, and the edges' under `"edges"`.
 type FlatParamsView = frozendict[RegimeName, FlatParamsLevel]
 
-# What `runtime` makes current: the flat parameters, or `shared_draws`' read-only
-# view of them that records every leaf it hands out, a `Mapping` at every level.
-type ParamsReader = Mapping[
-    RegimeName, Mapping[QualifiedName, ParamsLeaf | Mapping[QualifiedName, ParamsLeaf]]
-]
-
 # A regime (or `"edges/<regime>"` for its edges) and a flat parameter key.
 type ParamAddress = tuple[RegimeName, QualifiedName]
 
-# A parameter's value; a level of `shared_draws`' recording view when it reads one.
-type ParamValue = ParamsLeaf | Mapping[QualifiedName, ParamsLeaf]
+# A parameter's value; the value under a regime key in an edge branch.
+type ParamValue = ParamsLeaf | frozendict[QualifiedName, ParamsLeaf]
 
-_CURRENT: contextvars.ContextVar[ParamsReader] = contextvars.ContextVar(
+_CURRENT: contextvars.ContextVar[FlatParamsView] = contextvars.ContextVar(
     "bellman_compiler_params"
 )
 _OVERRIDE: contextvars.ContextVar[frozendict[ParamAddress, ParamValue] | None] = (
@@ -47,7 +41,7 @@ _RECORD: contextvars.ContextVar[list[ParamAddress] | None] = contextvars.Context
 
 
 @contextlib.contextmanager
-def runtime(flat_params: ParamsReader) -> Generator[None]:
+def runtime(flat_params: FlatParamsView) -> Generator[None]:
     """Make `flat_params` the parameters the user's functions read in the block."""
     token = _CURRENT.set(flat_params)
     try:
@@ -56,7 +50,7 @@ def runtime(flat_params: ParamsReader) -> Generator[None]:
         _CURRENT.reset(token)
 
 
-def current() -> ParamsReader | None:
+def current() -> FlatParamsView | None:
     """Return the current flat parameters, or None outside `runtime`."""
     return _CURRENT.get(None)
 
@@ -92,6 +86,6 @@ def get(*, regime: RegimeName, key: QualifiedName) -> ParamValue:
         return override[(regime, key)]
     flat = _CURRENT.get()
     if regime.startswith("edges/"):
-        edges = cast("ParamsReader", flat["edges"])
+        edges = cast("FlatParamsView", flat["edges"])
         return edges[regime.split("/", 1)[1]][key]
     return flat[regime][key]

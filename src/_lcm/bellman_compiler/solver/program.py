@@ -266,17 +266,13 @@ class LazyGroupProgram:
         their own targets' next-period values.
         """
         self.contexts = contexts
-        reads = dict.fromkeys(self.targets)
+        reads = set(self.targets)
         for regime in reached_regimes(
             regime=self.build.regime_name, user_regimes=self.build.user_regimes
         ):
             for period in self.periods:
-                reads.update(
-                    dict.fromkeys(
-                        targets_of_period(build=contexts[regime], period=period)
-                    )
-                )
-        return tuple(reads)
+                reads.update(targets_of_period(build=contexts[regime], period=period))
+        return tuple(name for name in self.build.regime_names_by_id if name in reads)
 
     def _context(self, flat_params: FlatParamsShapes) -> ModelContext:
         """Return the front end's view of the group, from the parameters' shapes."""

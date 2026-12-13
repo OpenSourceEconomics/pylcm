@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import jax
-import numpy as np
 import pandas as pd
 
 from _lcm.engine import placed_devices_for_ids
@@ -23,11 +22,16 @@ from _lcm.simulation.residency import (
     require_transfer_headroom,
 )
 from _lcm.solution.retained_buffers import retained_solution_buffers
-from lcm.shocks import BaseInnovations, PhysicalValues, ShockOverride
+from lcm.shocks import (
+    BaseInnovations,
+    PhysicalValues,
+    ShockOverride,
+    SimulationInitialConditionsInput,
+)
 from lcm.typing import (
-    ActionName,
+    PolicyActionGrids,
+    PolicyStates,
     PRNGKey,
-    StateName,
     UserParams,
     UserParamsNode,
 )
@@ -43,11 +47,9 @@ else:
 # The caller inputs a budgeted public call owns: a simulation's initial
 # conditions, or a policy lookup's states and action grids.
 type EntryCallerInputs = (
-    Mapping[
-        StateName, jax.Array | np.ndarray | pd.Series | pd.Categorical | ShockOverride
-    ]
+    SimulationInitialConditionsInput
     | pd.DataFrame
-    | tuple[Mapping[StateName, jax.Array], Mapping[ActionName, jax.Array] | None]
+    | tuple[PolicyStates, PolicyActionGrids | None]
 )
 
 # A value the caller-array walk reaches: a parameter node, an entry input, the

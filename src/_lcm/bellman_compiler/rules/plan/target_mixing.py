@@ -96,9 +96,14 @@ CONDITIONS: tuple[Condition[MixCandidate], ...] = (
 def _candidates(ir: BellmanIR) -> list[MixCandidate]:
     """Match the pattern: the targets summing each set of draws."""
     by_draws: dict[frozenset[VarName], list[RegimeName]] = {}
-    for r, draws in ir.blocks.items():
+    groups: list[list[RegimeName]] = []
+    for r in ir.target_order:
+        draws = frozenset(ir.blocks[r])
         if draws:
-            by_draws.setdefault(frozenset(draws), []).append(r)
+            if draws not in by_draws:
+                by_draws[draws] = []
+                groups.append(by_draws[draws])
+            by_draws[draws].append(r)
     return [
         MixCandidate(
             ir=ir,
@@ -114,7 +119,7 @@ def _candidates(ir: BellmanIR) -> list[MixCandidate]:
                 }
             ),
         )
-        for blocks in by_draws.values()
+        for blocks in groups
     ]
 
 

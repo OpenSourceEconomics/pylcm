@@ -162,13 +162,14 @@ from _lcm.simulation.chunk_admission import prepare_simulation_chunks
 from _lcm.simulation.compile import bind_simulation_runtime
 from _lcm.simulation.current_iid_entry import SeededEntryFrames, SuppliedEntryFrames
 from _lcm.simulation.current_iid_overrides import (
-    ShockPathsInput,
-    SimulationInitialConditionsInput,
     resolve_current_iid_overrides,
     split_current_iid_inputs,
 )
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
-from _lcm.simulation.entry_inputs import capture_simulation_entry_inputs
+from _lcm.simulation.entry_inputs import (
+    EntryCallerInputs,
+    capture_simulation_entry_inputs,
+)
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.initial_conditions import (
     canonicalize_initial_conditions,
@@ -404,6 +405,8 @@ from lcm.shocks import (
     ShockGroup,
     ShockGroupName,
     ShockName,
+    ShockPathsInput,
+    SimulationInitialConditionsInput,
 )
 from lcm.solver_api import (
     EGM_CONTINUATION,
@@ -458,6 +461,8 @@ from lcm.typing import (
     IntND,
     ParameterName,
     Phase,
+    PolicyActionGrids,
+    PolicyStates,
     PRNGKey,
     ReferenceName,
     StageName,
@@ -509,14 +514,6 @@ def _same_exactly_typed(
         expected=expected,
     )
 
-
-# The caller inputs a budgeted public call owns: a simulation's initial
-# conditions, or a policy lookup's states and action grids.
-type _EntryInputs = (
-    SimulationInitialConditionsInput
-    | pd.DataFrame
-    | tuple[Mapping[StateName, jax.Array], Mapping[ActionName, jax.Array] | None]
-)
 
 # The caller's array owners a solve keeps charged while it runs, in groups; a group
 # resolved from a consumed solution holds per-period trees.
@@ -3359,7 +3356,7 @@ class Model:
         self,
         *,
         params: UserParams,
-        inputs: _EntryInputs,
+        inputs: EntryCallerInputs,
         solution: _SolutionResultBoundary | None,
         random_roots: tuple[PRNGKey, ...] = (),
         data_roots: tuple[jax.Array, ...] = (),
@@ -5382,8 +5379,8 @@ class Model:
         solution: _SolutionResultBoundary,
         period: int,
         regime_name: RegimeName,
-        states: Mapping[StateName, jax.Array],
-        action_grids: Mapping[ActionName, jax.Array] | None = None,
+        states: PolicyStates,
+        action_grids: PolicyActionGrids | None = None,
         keep_intermediates: tuple[Intermediate, ...] = (),
         use_categorical_codes: bool = False,
     ) -> PolicyLookup:
@@ -5610,8 +5607,8 @@ class Model:
         solution: _SolutionResultBoundary,
         period: int,
         regime_name: RegimeName,
-        states: Mapping[StateName, jax.Array],
-        action_grids: Mapping[ActionName, jax.Array] | None,
+        states: PolicyStates,
+        action_grids: PolicyActionGrids | None,
         allocations: SimulationEntryAllocations | None,
         keep_intermediates: frozenset[Intermediate],
         n_query_rows: int | None,
@@ -7533,7 +7530,7 @@ def _map_lookup_arrays(
     """Apply `func` to every array a lookup holds."""
 
     def apply(
-        each: jax.Array | Mapping[ActionName, jax.Array] | None,
+        each: jax.Array | PolicyActionGrids | None,
     ) -> jax.Array | frozendict[ActionName, jax.Array] | None:
         if each is None:
             return None

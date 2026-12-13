@@ -71,6 +71,9 @@ class ModelContext:
 
     constraints: frozendict[FunctionName, Function]
 
+    lottery_order: frozendict[RegimeName, tuple[str, ...]]
+    """Lottery axes of each transition plan."""
+
     transitions: frozendict[RegimeName, frozendict[FunctionName, Function]]
     """Per target: the laws of motion, or a weight function per lottery."""
 

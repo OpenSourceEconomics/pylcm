@@ -18,6 +18,7 @@ import jax
 import jax.core
 import jax.numpy as jnp
 import numpy as np
+import pandas as pd
 from beartype import beartype
 from jaxtyping import Float, Num
 
@@ -128,6 +129,13 @@ jax.tree_util.register_dataclass(
 
 
 type ShockOverride = BaseInnovations | PhysicalValues
+
+# Model.simulate also accepts explicitly tagged shock values.
+type SimulationInitialConditionsInput = Mapping[
+    StateName,
+    jax.Array | np.ndarray | pd.Series | pd.Categorical | ShockOverride,
+]
+type ShockPathsInput = Mapping[StateName, jax.Array | np.ndarray | ShockOverride]
 
 
 @dataclass(frozen=True)

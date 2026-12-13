@@ -8,9 +8,8 @@ and sums them once. Keys come from the traced jaxprs, with the runtime parameter
 recorded: equal keys are equal tables for any params.
 """
 
-from collections.abc import Hashable, Iterator, Mapping
+from collections.abc import Hashable
 from dataclasses import dataclass
-from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -25,9 +24,10 @@ from _lcm.bellman_compiler.ir.graph import (
     VarName,
     VarValues,
 )
-from _lcm.bellman_compiler.ir.params import FlatParamsLevel, FlatParamsView
+from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.rules.base import Decision, GraphRule, GraphTarget
 from _lcm.typing import ArgumentTree
+from _lcm.utils.containers import unique_in_order
 from lcm.typing import ScalarInt, ValueND
 
 # Renamed draws a decision lists before eliding the rest.
@@ -41,7 +41,7 @@ def _off(*, target: GraphTarget) -> list[Decision]:
 
 def _rewrite(*, target: GraphTarget) -> list[Decision]:
     ir = target.ir
-    blocks = list(ir.blocks)
+    blocks = ir.target_order
     rename: dict[VarName, VarName] = {}
     for i, b in enumerate(blocks[1:], 1):
         taken: set[VarName] = set()
@@ -102,46 +102,9 @@ class _Injecting:
         return self.fn(values=frozendict({**values, **fed}), period=period)
 
 
-# A parameter leaf, or a recording view of the level below.
-type _Recorded = ValueND | _Recording
-
-
-class _Recording(Mapping[str, _Recorded]):
-    """A read-only view of the flat parameters that records every leaf read.
-
-    A `Mapping`, as `params.runtime` requires: its parameter check refuses anything
-    else, and the refusal would leave every factor unkeyed and no table shared.
-    """
-
-    def __init__(
-        self,
-        *,
-        flat: FlatParamsView | FlatParamsLevel,
-        seen: set[tuple[str, ...]],
-        prefix: tuple[str, ...] = (),
-    ) -> None:
-        self.flat = flat
-        self.seen = seen
-        self.prefix = prefix
-
-    def __getitem__(self, key: str) -> _Recorded:
-        value = self.flat[key]
-        if hasattr(value, "keys") and not hasattr(value, "shape"):
-            level = cast("FlatParamsLevel", value)
-            return type(self)(flat=level, seen=self.seen, prefix=(*self.prefix, key))
-        self.seen.add((*self.prefix, key))
-        return cast("ValueND", value)
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self.flat)
-
-    def __len__(self) -> int:
-        return len(self.flat)
-
-
 def _rename_draws(*, ir: BellmanIR, rename: frozendict[VarName, VarName]) -> None:
     def renamed(names: tuple[VarName, ...]) -> tuple[VarName, ...]:
-        return tuple(dict.fromkeys(rename.get(n, n) for n in names))
+        return unique_in_order(rename.get(n, n) for n in names)
 
     for f in ir.factors:
         if f.block is None:
@@ -162,6 +125,7 @@ def _rename_draws(*, ir: BellmanIR, rename: frozendict[VarName, VarName]) -> Non
             ir.exact_scopes[f.id] = renamed(ir.exact_scopes[f.id])
         if f.id in ir.declared_scopes:
             ir.declared_scopes[f.id] = renamed(ir.declared_scopes[f.id])
+    ir.axis_order = renamed(ir.axis_order)
     ir.blocks = {b: renamed(ds) for b, ds in ir.blocks.items()}
     for d2 in rename:
         del ir.vars[d2]
@@ -195,15 +159,9 @@ def _factor_key(
     f = factor
     if f.fn is None or f.coords or f.kind == "read":
         return None
-    # sorted, so the jaxpr's inputs come in the same order for both targets
-    scope = tuple(
-        sorted(
-            a
-            for a in set(f.scope) | set(ir.exact_scopes.get(f.id, ()))
-            if a != f.out_var
-        )
+    scope = ir.order(
+        a for a in set(f.scope) | set(ir.exact_scopes.get(f.id, ())) if a != f.out_var
     )
-    seen: set[tuple[str, ...]] = set()
     xs = [jnp.asarray(np.asarray(ir.vars[v].values)[0]) for v in scope]
     fn: FactorFunction = f.fn
 
@@ -211,7 +169,7 @@ def _factor_key(
         return fn(values=frozendict(zip(scope, values, strict=True)), period=period)
 
     try:
-        with params.runtime(_Recording(flat=flat, seen=seen)):  # ty: ignore[invalid-argument-type] - each level reads through to `flat`'s own
+        with params.runtime(flat), params.recording() as seen:
             closed = jax.make_jaxpr(traced)(jnp.asarray(0, jnp.int32), *xs)
     except Exception:  # noqa: BLE001 - an untraceable factor is simply not shared
         return None
@@ -224,7 +182,7 @@ def _factor_key(
         f.interp,
         f.pinned,
         f.out_var,
-        tuple(sorted(scope)),
+        scope,
         str(closed.jaxpr),
         consts,
         frozenset(seen),

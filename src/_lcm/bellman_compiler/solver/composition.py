@@ -57,6 +57,7 @@ from _lcm.bellman_compiler.solver.admission import (
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import TimeAxis, stage_position
 from _lcm.typing import ArgumentTree, HostArray, ParamsLeaf, QualifiedName
+from _lcm.utils.containers import unique_in_order
 from lcm.composition_actions import (
     CompositionAction,
     CompositionRule,
@@ -106,19 +107,22 @@ def unsupported_composition(  # noqa: C901, PLR0911, PLR0912 - one refusal per c
         return "a composition action under PCOnWeight with a Pareto-weight state"
     if declaration.nodes is not None:
         return "a composition action with `nodes` (sampled outside options)"
-    projections = [d.projection for d in declaration.destinations.values()]
+    destinations = tuple(
+        declaration.destinations[m] for m in user_regimes[regime].members
+    )
+    projections = [d.projection for d in destinations]
     if isinstance(rule, Consent):
         projections.append(rule.counterparty.projection)
     if any(isinstance(p, Phased) for p in projections):
         return "a composition action with a Phased projection"
-    reached = [d.regime for d in declaration.destinations.values()]
+    reached = [d.regime for d in destinations]
     if isinstance(rule, Consent):
         reached.append(rule.counterparty.regime)
-        couple = user_regimes[next(iter(declaration.destinations.values())).regime]
+        couple = user_regimes[destinations[0].regime]
         if couple.composition_action is not None:
             # the formed couple's rule for staying reads its own destinations
             inner = unsupported_composition(
-                regime=next(iter(declaration.destinations.values())).regime,
+                regime=destinations[0].regime,
                 user_regimes=user_regimes,
                 ages=ages,
             )
@@ -127,7 +131,7 @@ def unsupported_composition(  # noqa: C901, PLR0911, PLR0912 - one refusal per c
             if isinstance(couple.composition_action.rule, Consent):
                 return "formation into a regime that itself forms by Consent"
             reached += [
-                d.regime for d in couple.composition_action.destinations.values()
+                couple.composition_action.destinations[m].regime for m in couple.members
             ]
     for destination in reached:
         if stage_position(ages=ages, regime=destination) != stage_position(
@@ -151,13 +155,13 @@ def reached_regimes(
 ) -> tuple[RegimeName, ...]:
     """Return every regime whose problem the composition kernel of `regime` solves."""
     declaration = cast("CompositionAction", user_regimes[regime].composition_action)
-    out = [d.regime for d in declaration.destinations.values()]
+    out = [declaration.destinations[m].regime for m in user_regimes[regime].members]
     if isinstance(declaration.rule, Consent):
         out.append(declaration.rule.counterparty.regime)
         inner = user_regimes[out[0]].composition_action
         if inner is not None:
-            out += [d.regime for d in inner.destinations.values()]
-    return tuple(dict.fromkeys(out))
+            out += [inner.destinations[m].regime for m in user_regimes[out[0]].members]
+    return unique_in_order(out)
 
 
 # ------------------------------------------------------------------ substitution
@@ -194,19 +198,20 @@ class _Through:
     through: frozendict[StateName, Function]
 
     def __post_init__(self) -> None:
-        names: dict[str, None] = {}
+        names: list[str] = []
         for a in inspect.signature(self.fn).parameters:
             if a in self.through:
-                names.update(
-                    dict.fromkeys(inspect.signature(self.through[a]).parameters)
-                )
+                names.extend(inspect.signature(self.through[a]).parameters)
             else:
-                names[a] = None
+                names.append(a)
         object.__setattr__(
             self,
             "__signature__",
             inspect.Signature(
-                [inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY) for a in names]
+                [
+                    inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY)
+                    for a in unique_in_order(names)
+                ]
             ),
         )
 
@@ -237,6 +242,7 @@ def _substituted(
     ctx: ModelContext,
     projection: frozendict[StateName, Function],
     source_grids: frozendict[VarName, HostArray],
+    source_names: tuple[VarName, ...],
 ) -> ModelContext:
     """Return a destination's context with its states functions of the source's."""
     missing = set(ctx.state_names) - set(projection)
@@ -254,7 +260,7 @@ def _substituted(
         ctx,
         user=dataclasses.replace(ctx.user, composition_action=None),
         functions=frozendict({**ctx.functions, **projection}),
-        state_names=tuple(source_grids),
+        state_names=source_names,
         grids=frozendict({**ctx.grids, **source_grids}),
     )
 
@@ -608,7 +614,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
     )
 
     period = periods[0]
-    reads: dict[RegimeName, None] = dict.fromkeys(targets)
+    reads = set(targets)
 
     def context(regime: RegimeName) -> ModelContext:
         build_ = contexts[regime]
@@ -626,7 +632,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             if targets_of_period(build=contexts[regime], period=p) != out:
                 msg = f"{regime}: its targets differ across the period group"
                 raise NotRepresentable(msg)
-        reads.update(dict.fromkeys(out))
+        reads.update(out)
         return out
 
     source_grids = frozendict(
@@ -657,7 +663,10 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         )
         return (
             _substituted(
-                ctx=context(regime), projection=functions, source_grids=source_grids
+                ctx=context(regime),
+                projection=functions,
+                source_grids=source_grids,
+                source_names=tuple(SOURCE + s for s in root_ctx.state_names),
             ),
             functions,
         )
@@ -716,7 +725,8 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         )
         destinations = {}
         adjustments = {}
-        for member, d in declaration.destinations.items():
+        for member in ctx.user.members:
+            d = declaration.destinations[member]
             prefix = f"composition_action__destinations__{member}"
             answer = raw(
                 regime=d.regime,
@@ -761,8 +771,8 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             draws=draws,
         )
     else:
-        ((role, d),) = declaration.destinations.items()
-        if role != "self" or d.role is None:
+        d = declaration.destinations.get("self")
+        if len(declaration.destinations) != 1 or d is None or d.role is None:
             msg = f"{root_ctx.regime}: a formation by a regime of several members"
             raise NotRepresentable(msg)
         couple_ctx = context(d.regime)
@@ -831,7 +841,11 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
     return Built(
         answer=answer,
         root=answer.sub,
-        targets=tuple(reads),
+        targets=tuple(
+            name
+            for name in contexts[root_ctx.regime].regime_names_by_id
+            if name in reads
+        ),
     )
 
 

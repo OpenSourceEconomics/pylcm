@@ -147,7 +147,8 @@ def targets_of_period(
     reach = build.solution_reachability
     if period == reach.n_steps - 1:
         return ()
-    return tuple(reach.targets(step=period, source=build.regime_name))
+    targets = reach.targets(step=period, source=build.regime_name)
+    return tuple(name for name in build.regime_names_by_id if name in targets)
 
 
 def period_signature(*, build: SolverBuildContext, period: int) -> Hashable:
@@ -304,7 +305,7 @@ def solver_model_context(
     terminal = build.koopmans_aggregator is None
     infos = target_infos(build=build, period=period + 1)
     targets = {}
-    for target in build.regimes_to_active_periods:
+    for target in build.regime_names_by_id:
         info = infos.get(target)
         if info is None:  # a stateless target (e.g. `dead`)
             targets[target] = TargetContext(
@@ -329,6 +330,9 @@ def solver_model_context(
         functions=_resolved(functions=build.functions, period=period),
         constraints=_resolved(functions=build.constraints, period=period),
         transitions=build.transitions,
+        lottery_order=frozendict(
+            (name, plan.lottery_order) for name, plan in build.transition_plans.items()
+        ),
         regime_transition_probs=None
         if terminal
         else build.compute_regime_transition_probs,
