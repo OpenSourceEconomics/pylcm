@@ -1190,10 +1190,7 @@ def _input_types(functions: dict[str, UserFunction]) -> frozendict[str, str]:
     Every key of `functions` is a flat, unqualified name, so dags returns a flat
     mapping whose values are annotation strings.
     """
-    return cast(
-        "frozendict[str, str]",
-        dt.create_tree_with_input_types(functions, return_immutables=True),
-    )
+    return dt.create_tree_with_input_types(functions, return_immutables=True)
 
 
 def _discovered_params(
