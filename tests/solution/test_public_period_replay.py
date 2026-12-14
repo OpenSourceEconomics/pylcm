@@ -1,4 +1,4 @@
-"""A public capture's archive records are admitted only at their declared types."""
+"""A public capture's archive records are read only at their declared types."""
 
 import re
 
@@ -65,14 +65,14 @@ _METADATA = {
 }
 
 _RECORDS = {
-    "_is_sharding_record": _SHARDING,
-    "_is_leaf_record": _LEAF,
-    "_is_transfer_record": _TRANSFER,
-    "_is_core_record": _CORE,
-    "_is_layouts_record": _LAYOUTS,
-    "_is_admission_record": _ADMISSION,
-    "_is_run_policy": _CALL_POLICY,
-    "_is_capture_metadata": _METADATA,
+    "_parse_sharding": _SHARDING,
+    "_parse_leaf": _LEAF,
+    "_parse_transfer": _TRANSFER,
+    "_parse_core": _CORE,
+    "_parse_layouts": _LAYOUTS,
+    "_parse_admission": _ADMISSION,
+    "_parse_call_policy": _CALL_POLICY,
+    "_parse_capture_metadata": _METADATA,
 }
 
 _KEY_CASES = [
@@ -84,8 +84,9 @@ _KEY_CASES = [
 
 @pytest.mark.parametrize("validator", _RECORDS)
 def test_record_validator_accepts_a_well_formed_record(validator: str) -> None:
-    """A record carrying every entry at its declared type is admitted."""
-    assert getattr(public_period_replay, validator)(_RECORDS[validator])
+    """A record carrying every entry at its declared type is read."""
+    parsed = getattr(public_period_replay, validator)(_RECORDS[validator])
+    assert not isinstance(parsed, public_period_replay._Malformed)
 
 
 @pytest.mark.parametrize(("validator", "key"), _KEY_CASES)
@@ -102,10 +103,10 @@ def test_layouts_validator_names_a_key_missing_from_a_nested_leaf() -> None:
     leaf = {name: value for name, value in _LEAF.items() if name != "dtype"}
 
     with pytest.raises(ValueError, match="'dtype'"):
-        public_period_replay._is_layouts_record({**_LAYOUTS, "leaves": [leaf]})
+        public_period_replay._parse_layouts({**_LAYOUTS, "leaves": [leaf]})
 
 
 def test_call_policy_validator_names_an_unknown_key() -> None:
     """A call policy carrying an entry beyond its schema is refused, naming it."""
     with pytest.raises(ValueError, match="'unknown'"):
-        public_period_replay._is_run_policy({**_CALL_POLICY, "unknown": 1})
+        public_period_replay._parse_call_policy({**_CALL_POLICY, "unknown": 1})

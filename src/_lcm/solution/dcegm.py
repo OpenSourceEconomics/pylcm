@@ -1339,11 +1339,10 @@ class _DCEGMArgumentBuilder:
         """Return the exact kwargs shared by lowering and the runtime call."""
         ages = cast("TimeAxis", context.ages)
 
-        def clock() -> dict[ReferenceName, PytreeValue | ShapeDtypePytree]:
-            return {
-                "period": jnp.int32(context.period),
-                "age": ages.values[context.period],
-            }
+        def clock() -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+            return frozendict(
+                period=jnp.int32(context.period), age=ages.values[context.period]
+            )
 
         return self.with_clock(context=context, clock=clock)
 
@@ -1351,14 +1350,14 @@ class _DCEGMArgumentBuilder:
         self,
         *,
         context: CoreBuildContext,
-        clock: Callable[[], dict[ReferenceName, PytreeValue | ShapeDtypePytree]],
+        clock: Callable[[], frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]],
     ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Read original nonclock inputs before the supplied original clock stage."""
         state_action_space = cast("StateActionSpace", context.state_action_space)
         flat_params = context.flat_params
         return frozendict(
             {
-                **dict(state_action_space.states),
+                **state_action_space.states,
                 "next_regime_to_continuation": _carry_subset(
                     next_regime_to_continuation=context.next_regime_to_continuation,
                     stateful_targets=self.stateful_targets,

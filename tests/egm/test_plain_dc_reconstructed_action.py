@@ -181,7 +181,7 @@ def _capture_period(
         scoped.setenv("LCM_CAPTURE_DIR", str(directory))
         model.solve(params=params, runtime_checks=False, log_level="off")
     payload = _load_capture_payload(directory=directory / f"parent@{period}")
-    inputs = payload["kernel_kwargs"]
+    inputs = payload.kernel_kwargs
     kernel = model._regimes["parent"].solution.period_kernels[period]
     assert isinstance(kernel, _EGMPeriodKernel)
     assert kernel.source_period == period

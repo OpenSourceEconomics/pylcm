@@ -155,7 +155,7 @@ def _bootstrap_case(case: _WidthCase) -> Mapping[str, int]:
                 alignment=case["alignment"],
             ),
         ),
-        covered_axes=("branch",) if case["covered"] else (),
+        covered_axes=frozenset({"branch"}) if case["covered"] else frozenset(),
         fixed_widths=frozendict({})
         if case["pin"] is None
         else frozendict({"branch": case["pin"]}),
@@ -195,7 +195,7 @@ def test_bootstrap_widths_covers_a_small_tiled_axis_like_a_reduced_one(
         name="cell", state_names=("s",), extent=extent, width_keyword="_lcm_cell_width"
     )
 
-    assert dict(bootstrap_widths(axes=(axis,), covered_axes=("cell",))) == {
+    assert dict(bootstrap_widths(axes=(axis,), covered_axes=frozenset({"cell"}))) == {
         "cell": _expected_seed(extent=extent, cap=_TILED_CAP)
     }
 
@@ -210,7 +210,9 @@ def test_workspace_width_candidates_budgeted_frontier_ignores_covering(
 
     assert workspace_width_candidates(
         axes=axes, budget_bytes=1
-    ) == workspace_width_candidates(axes=axes, budget_bytes=1, covered_axes=("branch",))
+    ) == workspace_width_candidates(
+        axes=axes, budget_bytes=1, covered_axes=frozenset({"branch"})
+    )
 
 
 def _refused_walk(*, extent: int) -> tuple[list[int], WidthDecision | None]:
@@ -218,7 +220,7 @@ def _refused_walk(*, extent: int) -> tuple[list[int], WidthDecision | None]:
     selector = BoundedWidthSelector(
         axes=(_axis(extent=extent),),
         fixed_widths=frozendict({}),
-        covered_axes=("branch",),
+        covered_axes=frozenset({"branch"}),
         policy=WidthSearchPolicy(
             kind=WidthSearch.BOUNDED, max_evaluations=16, refinement_share=0
         ),
@@ -262,9 +264,9 @@ def test_bounded_width_selector_selects_nothing_when_every_width_is_refused(
 @pytest.mark.parametrize(
     ("fixed_widths", "hint", "covered_axes", "seed", "expected"),
     [
-        (frozendict({"branch": 3}), None, ("branch",), "conservative", 3),
-        (frozendict(), {"branch": 7}, ("branch",), "conservative", 7),
-        (frozendict(), None, (), "widest", 20),
+        (frozendict({"branch": 3}), None, frozenset({"branch"}), "conservative", 3),
+        (frozendict(), {"branch": 7}, frozenset({"branch"}), "conservative", 7),
+        (frozendict(), None, frozenset(), "widest", 20),
     ],
     ids=["pin", "hint", "widest"],
 )
@@ -272,7 +274,7 @@ def test_bounded_width_selector_lets_pins_hints_and_widest_seed_take_precedence(
     *,
     fixed_widths: frozendict[str, int],
     hint: dict[str, int] | None,
-    covered_axes: tuple[str, ...],
+    covered_axes: frozenset[str],
     seed: Literal["conservative", "widest"],
     expected: int,
 ) -> None:

@@ -1677,17 +1677,15 @@ class _NEGMSweepArgumentBuilder:
     ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Return the exact kwargs shared by lowering and the runtime call."""
         flat_params = context.flat_params
-        arguments = dict(
-            self.adjuster_builder(
-                replace(
-                    context,
-                    flat_params=_with_outer_post_decision(
-                        flat_params=flat_params,
-                        regime_name=self.regime_name,
-                        outer_post_decision=self.outer_post_decision,
-                        value=self.outer_grid_values[0],
-                    ),
-                )
+        arguments = self.adjuster_builder(
+            replace(
+                context,
+                flat_params=_with_outer_post_decision(
+                    flat_params=flat_params,
+                    regime_name=self.regime_name,
+                    outer_post_decision=self.outer_post_decision,
+                    value=self.outer_grid_values[0],
+                ),
             )
         )
         if self.defer_costs:
@@ -1799,7 +1797,7 @@ class _NodeSolver[Output]:
 
 def _fail_if_sweep_inputs_collide_with_the_adjusters(
     *,
-    arguments: dict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
     own: frozendict[ReferenceName, PytreeValue],
     regime_name: RegimeName,
 ) -> None:

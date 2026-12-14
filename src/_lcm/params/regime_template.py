@@ -12,8 +12,7 @@ returns that source's branch of `params["edges"]`.
 """
 
 import inspect
-from collections.abc import Iterator, Mapping, Sequence
-from collections.abc import Set as AbstractSet
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -410,17 +409,18 @@ def _undemanded_composition_action_helpers(
         *engine_function_names(user_regime),
     }
     for phase in ("solve", "simulate"):
-        pool = {}
+        callables: dict[FunctionName, UserFunction] = {}
         for name, value in template_functions.items():
             function = getattr(value, phase) if isinstance(value, Phased) else value
             if callable(function):
-                pool[name] = cast("UserFunction", function)
+                callables[name] = cast("UserFunction", function)
+        pool = frozendict(callables)
 
         def reads(
             *,
-            functions: Sequence[UserFunction],
-            pool: dict[FunctionName, UserFunction] = pool,
-        ) -> set[FunctionName]:
+            functions: tuple[UserFunction, ...],
+            pool: frozendict[FunctionName, UserFunction] = pool,
+        ) -> frozenset[FunctionName]:
             pending = list(functions)
             found = set()
             while pending:
@@ -428,18 +428,18 @@ def _undemanded_composition_action_helpers(
                     if name in pool and name not in found:
                         found.add(name)
                         pending.append(pool[name])
-            return found
+            return frozenset(found)
 
         callbacks = composition_action_functions(
             declaration=user_regime.composition_action, phase=phase
         )
         demanded = composition_action_function_paths.get(phase, frozenset())
         local_ignored = reads(
-            functions=[
+            functions=tuple(
                 function
                 for path, function in callbacks.items()  # noqa: MOR002 - dependency traversal accumulates a set of names
                 if path not in demanded
-            ]
+            )
         )
         roots = [
             function
@@ -451,7 +451,7 @@ def _undemanded_composition_action_helpers(
         )
         roots.extend(ordinary_roots.get(phase, ()))
         ignored.update(local_ignored)
-        required.update(reads(functions=roots))
+        required.update(reads(functions=tuple(roots)))
         required.update(protected)
     return frozenset(ignored - required)
 
@@ -715,7 +715,7 @@ def create_edge_params_template(
             all targets and per target.
 
     """
-    variables = set(vocabulary_by_regime[source].variables)
+    variables = vocabulary_by_regime[source].variables
     demanded_roles: dict[tuple[str, ...], set[NumericRole]] = {}
     for law in demanded_laws:
         for path, func, _ in iter_edge_callables(law=law, path=()):
@@ -765,9 +765,14 @@ def create_edge_params_template(
                     )
     # Only the law's own cases decide its form; a gate is no case of it.
     _fail_if_coarse_law_params_meet_per_target_cells(
-        source=source, params_by_path=law_params_by_path
+        source=source, params_by_path=tuple(law_params_by_path)
     )
-    return _edge_template(params_by_path=params_by_path, demanded_roles=demanded_roles)
+    return _edge_template(
+        params_by_path=tuple(params_by_path),
+        demanded_roles=frozendict(
+            {slot: frozenset(roles) for slot, roles in demanded_roles.items()}
+        ),
+    )
 
 
 def _edge_callable_params(
@@ -775,7 +780,7 @@ def _edge_callable_params(
     source: RegimeName,
     path: tuple[str, ...],
     func: UserFunction,
-    non_params: AbstractSet[str],
+    non_params: frozenset[str],
 ) -> frozendict[ParameterName, str]:
     """The parameters one edge callable reads, with their annotations."""
     return _discovered_params(
@@ -788,8 +793,8 @@ def _edge_callable_params(
 
 def _edge_template(
     *,
-    params_by_path: list[tuple[tuple[str, ...], frozendict[ParameterName, str]]],
-    demanded_roles: dict[tuple[str, ...], set[NumericRole]],
+    params_by_path: tuple[tuple[tuple[str, ...], frozendict[ParameterName, str]], ...],
+    demanded_roles: frozendict[tuple[str, ...], frozenset[NumericRole]],
 ) -> EdgeParamsTemplate:
     """File every declared slot under the role its demanded readers give it.
 
@@ -826,7 +831,7 @@ def _edge_template(
 def _fail_if_coarse_law_params_meet_per_target_cells(
     *,
     source: RegimeName,
-    params_by_path: list[tuple[tuple[str, ...], frozendict[ParameterName, str]]],
+    params_by_path: tuple[tuple[tuple[str, ...], frozendict[ParameterName, str]], ...],
 ) -> None:
     """Reject a source whose laws read parameters both over all targets and per target.
 
@@ -1070,41 +1075,43 @@ def _add_joint_transition_params(
     *,
     per_target_params: dict[RegimeName, dict[str, _TemplateBranch]],
     user_regime: UserRegime,
-    variables: AbstractSet[str],
+    variables: frozenset[str],
     other_regime_state_names: frozenset[StateName],
 ) -> None:
     """File joint support, probability, and output params under their owners."""
     joint_transitions = getattr(user_regime, "joint_transitions", {})
-    joint_node_names = set(_joint_transition_node_names(user_regime))
-    next_state_names = {
-        f"next_{name}"
-        for name in (
-            *user_regime.states,
-            *user_regime.state_transitions,
-            *other_regime_state_names,
-            *(
-                output
-                for kernels in joint_transitions.values()
-                for raw in kernels.values()
-                for kernel in _joint_variants(raw)
-                for output in kernel.outputs
-            ),
-        )
-    }
+    joint_node_names = _joint_transition_node_names(user_regime)
+    next_state_names = frozenset(
+        {
+            f"next_{name}"
+            for name in (
+                *user_regime.states,
+                *user_regime.state_transitions,
+                *other_regime_state_names,
+                *(
+                    output
+                    for kernels in joint_transitions.values()
+                    for raw in kernels.values()
+                    for kernel in _joint_variants(raw)
+                    for output in kernel.outputs
+                ),
+            )
+        }
+    )
     output_non_params = variables | joint_node_names | next_state_names
     probability_non_params = variables | joint_node_names | next_state_names
-    support_non_params = {"period", "age", *joint_node_names}
+    support_non_params = frozenset({"period", "age", *joint_node_names})
 
     for target_name, kernels in joint_transitions.items():
         target_branch = per_target_params.setdefault(target_name, {})
         for kernel_name, raw in kernels.items():
             variants = _joint_variants(raw)
-            support_functions = [
+            support_functions = tuple(
                 kernel.support
                 for kernel in variants
                 if is_user_function(kernel.support)
-            ]
-            probability_functions = [kernel.probabilities for kernel in variants]
+            )
+            probability_functions = tuple(kernel.probabilities for kernel in variants)
             kernel_branch = target_branch.setdefault(kernel_name, {})
             kernel_branch["support"] = _union_callable_params(
                 functions=support_functions, non_params=support_non_params
@@ -1115,7 +1122,7 @@ def _add_joint_transition_params(
 
             for output_name in variants[0].output_order:
                 params = _union_callable_params(
-                    functions=[kernel.outputs[output_name] for kernel in variants],
+                    functions=tuple(kernel.outputs[output_name] for kernel in variants),
                     non_params=output_non_params,
                 )
                 transition_name = f"next_{output_name}"
@@ -1152,7 +1159,7 @@ def _joint_transition_node_names(user_regime: UserRegime) -> frozenset[str]:
 
 
 def _union_callable_params(
-    *, functions: Sequence[UserFunction], non_params: AbstractSet[str]
+    *, functions: tuple[UserFunction, ...], non_params: frozenset[str]
 ) -> frozendict[str, str]:
     """Union signature-derived parameters over one role's phase variants."""
     tree: dict[str, str] = {}
@@ -1160,11 +1167,13 @@ def _union_callable_params(
         tree = merge_template_params(
             left=tree, right=_annotated_input_types(name=f"role_{index}", func=func)
         )
-    params = {
-        arg_name: annotation
-        for arg_name, annotation in sorted(tree.items())
-        if arg_name not in non_params
-    }
+    params = frozendict(
+        {
+            arg_name: annotation
+            for arg_name, annotation in sorted(tree.items())
+            if arg_name not in non_params
+        }
+    )
     return _annotate_temporal_params(
         params=params, functions=functions, name="joint transition"
     )
@@ -1197,7 +1206,7 @@ def _discovered_params(
     *,
     name: FunctionName | TransitionFunctionName,
     func: UserFunction | Phased,
-    non_params: AbstractSet[str],
+    non_params: frozenset[str],
     kind: str | None = None,
 ) -> frozendict[str, str]:
     """Return the parameters one collected template entry contributes.
@@ -1252,29 +1261,32 @@ def _discovered_params(
         raise InvalidNameError(errors[0])
     # The check above admits no delimiter in a parameter's name, so every
     # parameter is a top-level leaf of `tree` holding its annotation string.
-    params: dict[str, str] = {
-        arg_name: TemplateAnnotation(
-            cast("str", annotation),
-            role=roles.get(arg_name, NumericRole.AS_GIVEN),
-        )
-        for arg_name, annotation in sorted(tree.items())
-        if arg_name not in non_params
-    } | {
-        field: TemplateAnnotation(
-            cast("str", annotation),
-            role=roles.get(
-                getattr(func, "_lcm_law_arguments", {})[field], NumericRole.AS_GIVEN
-            ),
-        )
-        for field, annotation in bound.items()
-    }
+    params: frozendict[str, str] = frozendict(
+        {
+            arg_name: TemplateAnnotation(
+                cast("str", annotation),
+                role=roles.get(arg_name, NumericRole.AS_GIVEN),
+            )
+            for arg_name, annotation in sorted(tree.items())
+            if arg_name not in non_params
+        }
+        | {
+            field: TemplateAnnotation(
+                cast("str", annotation),
+                role=roles.get(
+                    getattr(func, "_lcm_law_arguments", {})[field], NumericRole.AS_GIVEN
+                ),
+            )
+            for field, annotation in bound.items()
+        }
+    )
     return _annotate_temporal_params(
-        params=params, functions=list(_callables_in(value=func)), name=name
+        params=params, functions=_callables_in(value=func), name=name
     )
 
 
 def _annotate_temporal_params(
-    *, params: dict[str, str], functions: Sequence[UserFunction], name: str
+    *, params: frozendict[str, str], functions: tuple[UserFunction, ...], name: str
 ) -> frozendict[str, str]:
     """Expose managed time slots consistently across ordinary and joint roles."""
     temporal = validate_temporal_variants(functions=functions, name=name)
@@ -1652,7 +1664,7 @@ def _fail_if_a_next_name_is_read(
 
 def _koopmans_consumers(
     *, user_regime: UserRegime, phase: Literal["solve", "simulate"]
-) -> dict[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Name the aggregators the Koopmans slot runs in `phase`, for read checks."""
     value, objective = resolve_koopmans_aggregator(
         declaration=user_regime.koopmans_aggregator, phase=phase
@@ -1666,7 +1678,7 @@ def _koopmans_consumers(
     )
     if objective is not None:
         consumers["koopmans_aggregator (objective)"] = objective
-    return consumers
+    return frozendict(consumers)
 
 
 def _add_koopmans_aggregator_params(
@@ -1789,12 +1801,12 @@ def _add_certainty_equivalent_params(
 
 def _certainty_equivalent_entries(
     *, user_regime: UserRegime
-) -> dict[str, CertaintyEquivalent]:
+) -> frozendict[str, CertaintyEquivalent]:
     """Key the declared certainty equivalents by the params entry they read."""
     declared = user_regime.certainty_equivalent
     if declared is None:
-        return {}
-    return dict(
+        return frozendict({})
+    return frozendict(
         member_slots(
             base="certainty_equivalent",
             declaration=frozendict(declared)

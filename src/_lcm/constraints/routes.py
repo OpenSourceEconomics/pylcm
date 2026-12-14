@@ -452,7 +452,10 @@ def _disposition_along(
     return Reject(
         constraint=constraint,
         reason=_unmet_message(
-            constraint=constraint, route=route, context=context, shortfalls=shortfalls
+            constraint=constraint,
+            route=route,
+            context=context,
+            shortfalls=tuple(shortfalls),
         ),
     )
 
@@ -501,7 +504,7 @@ def _unmet_message(
     constraint: ProcessedConstraint,
     route: ConstraintRoute,
     context: ConstraintContext,
-    shortfalls: list[str],
+    shortfalls: tuple[str, ...],
 ) -> str:
     """Say why a route could meet the constraint at none of its sites."""
     label = _route_label(key=route.key)

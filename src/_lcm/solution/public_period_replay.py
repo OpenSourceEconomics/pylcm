@@ -1,11 +1,12 @@
 """Validate a numerical capture against a fresh model and replay one adapter."""
 
+import dataclasses
 import logging
 import time
 from collections.abc import Callable
+from enum import Enum, auto
 from pathlib import Path
-from types import NoneType
-from typing import TypedDict, TypeGuard, cast, get_args
+from typing import Final, cast, get_args
 
 import jax
 import numpy as np
@@ -28,13 +29,12 @@ from _lcm.solution.period_capture import (
     PeriodKernelContext,
     PeriodKernelKwargs,
     PeriodLayouts,
-    RenderedAddress,
     ShardingDescriptor,
     ValueTransferDescriptor,
     describe_array_leaves,
     rebuild_sharding,
 )
-from _lcm.solution.period_replay import prepare_recorded_period
+from _lcm.solution.period_replay import PeriodCapturePayload, prepare_recorded_period
 from _lcm.solution.public_period_capture import (
     SourceIdentity,
     load_period_capture,
@@ -71,89 +71,6 @@ class _HostKernelKwargs(PeriodKernelContext):
     """
 
 
-class _ShardingRecord(TypedDict):
-    """A `ShardingDescriptor` as the capture archive's JSON holds it."""
-
-    kind: str
-    device_ids: list[int]
-    partition_spec: list[str | list[str] | None] | None
-    mesh_axis_names: list[str] | None
-    mesh_axis_sizes: list[int] | None
-    memory_kind: str | None
-
-
-class _LeafRecord(TypedDict):
-    """A `LeafLayoutDescriptor` as the capture archive's JSON holds it."""
-
-    tree_path: str
-    shape: list[int]
-    dtype: str
-    weak_type: bool
-    committed: bool
-    sharding: _ShardingRecord
-
-
-class _TransferRecord(TypedDict):
-    """A `ValueTransferDescriptor` as the capture archive's JSON holds it."""
-
-    kind: str
-    target: RenderedAddress
-    source: RenderedAddress
-    stored_sharding: _ShardingRecord
-    source_sharding: _ShardingRecord
-    expected_shape: list[int]
-    expected_dtype: str
-
-
-class _CoreRecord(TypedDict):
-    """A `CoreLayoutDescriptor` as the capture archive's JSON holds it.
-
-    Each compiled placement is a `[path, sharding]` pair.
-    """
-
-    name: str
-    lowered_out_shardings: list[_ShardingRecord]
-    compiled_input_shardings: list[list[str | _ShardingRecord]]
-    compiled_output_shardings: list[list[str | _ShardingRecord]]
-    input_transfer_plan: list[_TransferRecord]
-    donated_arguments: list[str]
-    variant: str
-
-
-class _LayoutsRecord(TypedDict):
-    """`PeriodLayouts` as the capture archive's JSON holds it."""
-
-    route: str
-    device_ids: list[int]
-    leaves: list[_LeafRecord]
-    cores: dict[str, _CoreRecord | None]
-
-
-class _AdmissionRecord(TypedDict):
-    """One captured core's admission, as the capture archive's JSON holds it."""
-
-    budget_bytes: int | None
-    resident_bytes: int | None
-    reservation_bytes: int
-    peak_bytes: int
-
-
-class _CaptureMetadata(TypedDict):
-    """The capture-archive metadata entries replay reads, at their JSON types."""
-
-    regime: RegimeName
-    period: int
-    layouts: _LayoutsRecord
-    widths: dict[str, dict[str, int]]
-    admission: dict[str, _AdmissionRecord]
-    optimized_hlo: dict[str, dict[str, str]]
-    retain_replay: bool
-    call_policy: RunPolicy
-
-
-type _EntryCheck = Callable[[JSONValue], bool]
-
-
 def replay_public_period(
     *,
     directory: Path,
@@ -187,9 +104,12 @@ def replay_public_period(
             "Period capture has no completed reference; "
             "use require_reference=False for inputs only."
         )
-    if not _is_capture_metadata(metadata):
-        raise ValueError("Period capture metadata must be a JSON object.")
-    name, period = metadata["regime"], metadata["period"]
+    capture = _parse_capture_metadata(metadata)
+    if isinstance(capture, _Malformed):
+        raise ValueError(  # noqa: TRY004 - the established refusal of a non-object
+            "Period capture metadata must be a JSON object."
+        )
+    name, period = capture.regime, capture.period
     validate_capture_route(
         periods=((name, period),),
         regimes=regimes,
@@ -201,9 +121,9 @@ def replay_public_period(
         raise ValueError("Period capture changed while being read.")
     # Parameter structure was checked by Model. Defer only optional numerical
     # selection checks until the checksummed capture identity and policy bind.
-    if metadata["call_policy"]["runtime_checks"]:
+    if capture.call_policy.runtime_checks:
         validate_selection()
-    layouts = _decode_layouts(metadata["layouts"])
+    layouts = capture.layouts
     devices = placed_devices_for_ids(
         submesh_device_ids=layouts.device_ids, visible_device_ids=execution.device_ids
     )
@@ -215,8 +135,8 @@ def replay_public_period(
         name=name,
         period=period,
         ages=ages,
-        retain_replay=metadata["retain_replay"],
-        call_policy=metadata["call_policy"],
+        retain_replay=capture.retain_replay,
+        call_policy=capture.call_policy,
     )
     kernel_kwargs = _restore_array_leaves(
         kernel_kwargs=kernel_kwargs,
@@ -237,23 +157,23 @@ def replay_public_period(
             "Captured input layout identity is incompatible with reconstructed inputs."
         )
     kernel_kwargs, cores = prepare_recorded_period(
-        payload={
-            "regime": regimes[name],
-            "period": period,
-            "kernel_kwargs": kernel_kwargs,
-            "layouts": layouts,
-            "core_tile_widths": metadata["widths"],
-        },
+        payload=PeriodCapturePayload(
+            regime=regimes[name],
+            period=period,
+            kernel_kwargs=kernel_kwargs,
+            layouts=layouts,
+            core_tile_widths=capture.widths,
+        ),
         directory=directory,
         devices=devices,
     )
     hlo = optimized_hlo_records(compiled_cores=cores)
     _validate_recorded_admission(
         cores=cores,
-        records=metadata["admission"],
+        records=capture.admission,
         budget=execution.device_memory_bytes,
     )
-    if hlo != metadata["optimized_hlo"]:
+    if hlo != capture.optimized_hlo:
         raise ValueError(
             "Replayed optimized HLO identity is incompatible "
             "with the captured executable."
@@ -348,8 +268,8 @@ def _restore_public_inputs(
         "next_edge_to_V_arr": frozendict({}),
         "period_solution": values["period_solution"],
         "logger": get_logger(
-            log_level=call_policy["log_level"],
-            runtime_checks=call_policy["runtime_checks"],
+            log_level=call_policy.log_level,
+            runtime_checks=call_policy.runtime_checks,
         ),
         "retain_replay": retain_replay,
         "selected_artifact_keys": frozenset(),
@@ -434,7 +354,7 @@ def _restore_array_leaves(
 def _validate_recorded_admission(
     *,
     cores: frozendict[str, PlannedCore],
-    records: dict[str, _AdmissionRecord],
+    records: frozendict[str, _AdmissionRecord],
     budget: int | None,
 ) -> None:
     """Recheck the selected executable under its recorded production residency."""
@@ -445,17 +365,17 @@ def _validate_recorded_admission(
         memory = compiler_memory_reservation(
             compiled=core.compiled, widths=core.tile_widths
         )
-        resident = record["resident_bytes"]
+        resident = record.resident_bytes
         if (
-            record["budget_bytes"] != budget
-            or record["reservation_bytes"] != memory.reservation_bytes
-            or record["peak_bytes"] != memory.peak_bytes
+            record.budget_bytes != budget
+            or record.reservation_bytes != memory.reservation_bytes
+            or record.peak_bytes != memory.peak_bytes
             or (budget is None) != (resident is None)
             or (resident is not None and resident < 0)
         ):
             raise ValueError(
                 "Captured admission is incompatible with the replay executable: "
-                f"core={name!r}, captured={record!r}, "
+                f"core={name!r}, captured={record.archive_text()}, "
                 f"replay_budget={budget!r}, "
                 f"replay_reservation={memory.reservation_bytes!r}, "
                 f"replay_peak={memory.peak_bytes!r}."
@@ -468,26 +388,112 @@ def _validate_recorded_admission(
             raise ValueError("Replay exceeds the recorded admission budget.")
 
 
-def _is_capture_metadata(raw: JSONValue, /) -> TypeGuard[_CaptureMetadata]:
-    """Whether `raw` is capture metadata; a malformed entry is refused by name."""
-    return _has_entries(
-        raw=raw,
-        record="metadata",
-        checks={
-            "regime": _exact(str),
-            "period": _exact(int),
-            "layouts": _is_layouts_record,
-            "widths": _dict_of(value=_dict_of(value=_exact(int))),
-            "admission": _dict_of(value=_is_admission_record),
-            "optimized_hlo": _dict_of(value=_dict_of(value=_exact(str))),
-            "retain_replay": _exact(bool),
-            "call_policy": _is_run_policy,
-        },
+class _Malformed(Enum):
+    """Marks a JSON value that is not at the type its record declares."""
+
+    WRONG = auto()
+
+
+_WRONG: Final = _Malformed.WRONG
+
+# Read one JSON value at its declared type, or mark it as at the wrong type.
+type _Parse[Parsed] = Callable[[JSONValue], Parsed | _Malformed]
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _AdmissionRecord:
+    """One captured core's admission."""
+
+    budget_bytes: int | None
+    """The device-memory budget the core was admitted under, if any."""
+
+    resident_bytes: int | None
+    """Bytes already resident when the core was admitted, under a budget."""
+
+    reservation_bytes: int
+    """The compiler's memory reservation for the core."""
+
+    peak_bytes: int
+    """The compiler's peak memory for the core."""
+
+    def archive_text(self) -> str:
+        """Render the record as the archive's JSON object prints, keys sorted."""
+        entries = (
+            ("budget_bytes", self.budget_bytes),
+            ("peak_bytes", self.peak_bytes),
+            ("reservation_bytes", self.reservation_bytes),
+            ("resident_bytes", self.resident_bytes),
+        )
+        return "{" + ", ".join(f"{key!r}: {value!r}" for key, value in entries) + "}"
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _CaptureMetadata:
+    """The capture-archive metadata entries replay reads."""
+
+    regime: RegimeName
+    """Name of the captured regime."""
+
+    period: int
+    """The captured period."""
+
+    layouts: PeriodLayouts
+    """The device layout the period ran on."""
+
+    widths: frozendict[str, frozendict[str, int]]
+    """Width per execution axis of every core, keyed by core name."""
+
+    admission: frozendict[str, _AdmissionRecord]
+    """Each core's admission, keyed by core name."""
+
+    optimized_hlo: frozendict[str, frozendict[str, str]]
+    """Each core's optimized HLO identity, keyed by core name."""
+
+    retain_replay: bool
+    """Whether the captured call retained replay artifacts."""
+
+    call_policy: RunPolicy
+    """The call policy of the captured call."""
+
+
+def _parse_capture_metadata(raw: JSONValue, /) -> _CaptureMetadata | _Malformed:
+    """Read capture metadata; a malformed entry is refused by name."""
+    if not isinstance(raw, dict):
+        return _WRONG
+    record = "metadata"
+    return _CaptureMetadata(
+        regime=_entry(raw=raw, record=record, key="regime", parse=_string),
+        period=_entry(raw=raw, record=record, key="period", parse=_integer),
+        layouts=_entry(raw=raw, record=record, key="layouts", parse=_parse_layouts),
+        widths=_entry(
+            raw=raw,
+            record=record,
+            key="widths",
+            parse=_frozendict_of(value=_frozendict_of(value=_integer)),
+        ),
+        admission=_entry(
+            raw=raw,
+            record=record,
+            key="admission",
+            parse=_frozendict_of(value=_parse_admission),
+        ),
+        optimized_hlo=_entry(
+            raw=raw,
+            record=record,
+            key="optimized_hlo",
+            parse=_frozendict_of(value=_frozendict_of(value=_string)),
+        ),
+        retain_replay=_entry(
+            raw=raw, record=record, key="retain_replay", parse=_boolean
+        ),
+        call_policy=_entry(
+            raw=raw, record=record, key="call_policy", parse=_parse_call_policy
+        ),
     )
 
 
-def _is_run_policy(raw: JSONValue, /) -> TypeGuard[RunPolicy]:
-    """Whether `raw` is a call policy; a missing, extra or malformed entry is refused.
+def _parse_call_policy(raw: JSONValue, /) -> RunPolicy | _Malformed:
+    """Read a call policy; a missing, extra or malformed entry is refused.
 
     A capture without an explicit policy is refused rather than given a default.
     """
@@ -495,254 +501,307 @@ def _is_run_policy(raw: JSONValue, /) -> TypeGuard[RunPolicy]:
         unknown = sorted(str(key) for key in extra)
         msg = f"The period capture's call_policy record holds unknown {unknown}."
         raise ValueError(msg)
-    return _has_entries(
-        raw=raw,
-        record="call_policy",
-        checks={
-            "log_level": lambda value: (
-                type(value) is str and value in get_args(LogLevel.__value__)
-            ),
-            "runtime_checks": _exact(bool),
-        },
+    if not isinstance(raw, dict):
+        return _WRONG
+    record = "call_policy"
+    return RunPolicy(
+        log_level=_entry(raw=raw, record=record, key="log_level", parse=_log_level),
+        runtime_checks=_entry(
+            raw=raw, record=record, key="runtime_checks", parse=_boolean
+        ),
     )
 
 
-def _is_admission_record(raw: JSONValue, /) -> TypeGuard[_AdmissionRecord]:
-    """Whether `raw` is an admission record; a malformed entry is refused by name."""
-    return _has_entries(
-        raw=raw,
-        record="admission",
-        checks={
-            "budget_bytes": _exact(int, NoneType),
-            "resident_bytes": _exact(int, NoneType),
-            "reservation_bytes": _exact(int),
-            "peak_bytes": _exact(int),
-        },
+def _parse_admission(raw: JSONValue, /) -> _AdmissionRecord | _Malformed:
+    """Read an admission record; a malformed entry is refused by name."""
+    if not isinstance(raw, dict):
+        return _WRONG
+    record = "admission"
+    return _AdmissionRecord(
+        budget_bytes=_entry(
+            raw=raw, record=record, key="budget_bytes", parse=_optional_integer
+        ),
+        resident_bytes=_entry(
+            raw=raw, record=record, key="resident_bytes", parse=_optional_integer
+        ),
+        reservation_bytes=_entry(
+            raw=raw, record=record, key="reservation_bytes", parse=_integer
+        ),
+        peak_bytes=_entry(raw=raw, record=record, key="peak_bytes", parse=_integer),
     )
 
 
-def _is_layouts_record(raw: JSONValue, /) -> TypeGuard[_LayoutsRecord]:
-    """Whether `raw` is a layout block; a malformed entry is refused by name."""
-    return _has_entries(
-        raw=raw,
-        record="layouts",
-        checks={
-            "route": _exact(str),
-            "device_ids": _list_of(item=_exact(int)),
-            "leaves": _list_of(item=_is_leaf_record),
-            "cores": _dict_of(value=_either(_exact(NoneType), _is_core_record)),
-        },
+def _parse_layouts(raw: JSONValue, /) -> PeriodLayouts | _Malformed:
+    """Read a layout block; a malformed entry is refused by name."""
+    if not isinstance(raw, dict):
+        return _WRONG
+    record = "layouts"
+    return PeriodLayouts(
+        route=_entry(raw=raw, record=record, key="route", parse=_string),
+        device_ids=_entry(
+            raw=raw, record=record, key="device_ids", parse=_tuple_of(item=_integer)
+        ),
+        leaves=_entry(
+            raw=raw, record=record, key="leaves", parse=_tuple_of(item=_parse_leaf)
+        ),
+        cores=_entry(
+            raw=raw,
+            record=record,
+            key="cores",
+            parse=_frozendict_of(value=_optional_core),
+        ),
     )
 
 
-def _is_core_record(raw: JSONValue, /) -> TypeGuard[_CoreRecord]:
-    """Whether `raw` is a core layout record; a malformed entry is refused by name."""
-    named_sharding = _list_of(item=_either(_exact(str), _is_sharding_record))
-    return _has_entries(
-        raw=raw,
-        record="core",
-        checks={
-            "name": _exact(str),
-            "lowered_out_shardings": _list_of(item=_is_sharding_record),
-            "compiled_input_shardings": _list_of(item=named_sharding),
-            "compiled_output_shardings": _list_of(item=named_sharding),
-            "input_transfer_plan": _list_of(item=_is_transfer_record),
-            "donated_arguments": _list_of(item=_exact(str)),
-            "variant": _exact(str),
-        },
-    )
+def _optional_core(raw: JSONValue, /) -> CoreLayoutDescriptor | _Malformed | None:
+    """Read a core layout record, or `None` for a core recorded as absent."""
+    return None if raw is None else _parse_core(raw)
 
 
-def _is_transfer_record(raw: JSONValue, /) -> TypeGuard[_TransferRecord]:
-    """Whether `raw` is a transfer record; a malformed entry is refused by name."""
-    return _has_entries(
-        raw=raw,
-        record="transfer",
-        checks={
-            "kind": _exact(str),
-            "target": _exact(str),
-            "source": _exact(str),
-            "stored_sharding": _is_sharding_record,
-            "source_sharding": _is_sharding_record,
-            "expected_shape": _list_of(item=_exact(int)),
-            "expected_dtype": _exact(str),
-        },
-    )
+def _parse_core(raw: JSONValue, /) -> CoreLayoutDescriptor | _Malformed:
+    """Read a core layout record; a malformed entry is refused by name.
 
-
-def _is_leaf_record(raw: JSONValue, /) -> TypeGuard[_LeafRecord]:
-    """Whether `raw` is an array-leaf record; a malformed entry is refused by name."""
-    return _has_entries(
-        raw=raw,
-        record="leaf",
-        checks={
-            "tree_path": _exact(str),
-            "shape": _list_of(item=_exact(int)),
-            "dtype": _exact(str),
-            "weak_type": _exact(bool),
-            "committed": _exact(bool),
-            "sharding": _is_sharding_record,
-        },
-    )
-
-
-def _is_sharding_record(raw: JSONValue, /) -> TypeGuard[_ShardingRecord]:
-    """Whether `raw` is a sharding record; a malformed entry is refused by name."""
-    names = _list_of(item=_exact(str))
-    return _has_entries(
-        raw=raw,
-        record="sharding",
-        checks={
-            "kind": _exact(str),
-            "device_ids": _list_of(item=_exact(int)),
-            "partition_spec": _either(
-                _exact(NoneType), _list_of(item=_either(_exact(str, NoneType), names))
-            ),
-            "mesh_axis_names": _either(_exact(NoneType), names),
-            "mesh_axis_sizes": _either(_exact(NoneType), _list_of(item=_exact(int))),
-            "memory_kind": _exact(str, NoneType),
-        },
-    )
-
-
-def _has_entries(
-    *, raw: JSONValue, record: str, checks: dict[str, _EntryCheck]
-) -> bool:
-    """Whether `raw` is a JSON object whose named entries pass their checks.
-
-    Returns `False` for anything but a JSON object. An object that lacks a named
-    entry, or holds one that fails its check, is refused naming that entry.
+    Each compiled placement is a `[path, sharding]` pair.
     """
     if not isinstance(raw, dict):
-        return False
-    for key, check in checks.items():
-        if key not in raw:
-            msg = f"The period capture's {record} record is missing {key!r}."
-            raise ValueError(msg)
-        if not check(raw[key]):
-            msg = (
-                f"The period capture's {record} record holds {key!r} at the wrong "
-                f"type ({type(raw[key]).__name__})."
-            )
-            raise TypeError(msg)
-    return True
-
-
-def _exact(*types: type[bool | int | float | str | None]) -> _EntryCheck:
-    """Accept a JSON value whose type is exactly one of `types`.
-
-    Exact, so a JSON `true` is never taken for an integer.
-    """
-    return lambda value: type(value) in types
-
-
-def _either(*checks: _EntryCheck) -> _EntryCheck:
-    """Accept a JSON value that passes any of `checks`."""
-    return lambda value: any(check(value) for check in checks)
-
-
-def _list_of(*, item: _EntryCheck) -> _EntryCheck:
-    """Accept a JSON array whose every item passes `item`."""
-    return lambda value: (
-        isinstance(value, list) and all(item(element) for element in value)
+        return _WRONG
+    record = "core"
+    named_shardings = _tuple_of(item=_tuple_of(item=_path_or_sharding))
+    name = _entry(raw=raw, record=record, key="name", parse=_string)
+    lowered_out_shardings = _entry(
+        raw=raw,
+        record=record,
+        key="lowered_out_shardings",
+        parse=_tuple_of(item=_parse_sharding),
     )
-
-
-def _dict_of(*, value: _EntryCheck) -> _EntryCheck:
-    """Accept a JSON object with string keys whose every value passes `value`."""
-    return lambda raw: (
-        isinstance(raw, dict)
-        and all(type(key) is str and value(entry) for key, entry in raw.items())
+    compiled_input_shardings = _entry(
+        raw=raw, record=record, key="compiled_input_shardings", parse=named_shardings
     )
-
-
-def _decode_sharding(raw: _ShardingRecord) -> ShardingDescriptor:
-    """Reconstruct only the fixed non-executable sharding descriptor schema."""
-    partition_spec = raw["partition_spec"]
-    mesh_axis_names = raw["mesh_axis_names"]
-    mesh_axis_sizes = raw["mesh_axis_sizes"]
-    return ShardingDescriptor(
-        kind=raw["kind"],
-        device_ids=tuple(raw["device_ids"]),
-        partition_spec=None
-        if partition_spec is None
-        else tuple(
-            tuple(item) if isinstance(item, list) else item for item in partition_spec
+    compiled_output_shardings = _entry(
+        raw=raw, record=record, key="compiled_output_shardings", parse=named_shardings
+    )
+    input_transfer_plan = _entry(
+        raw=raw,
+        record=record,
+        key="input_transfer_plan",
+        parse=_tuple_of(item=_parse_transfer),
+    )
+    donated_arguments = _entry(
+        raw=raw,
+        record=record,
+        key="donated_arguments",
+        parse=_tuple_of(item=_string),
+    )
+    variant = _entry(raw=raw, record=record, key="variant", parse=_string)
+    if donated_arguments:
+        raise ValueError("Public capture replay does not support donated inputs.")
+    return CoreLayoutDescriptor(
+        name=name,
+        lowered_out_shardings=lowered_out_shardings,
+        compiled_input_shardings=tuple(
+            _named_sharding(pair) for pair in compiled_input_shardings
         ),
-        mesh_axis_names=None if mesh_axis_names is None else tuple(mesh_axis_names),
-        mesh_axis_sizes=None if mesh_axis_sizes is None else tuple(mesh_axis_sizes),
-        memory_kind=raw["memory_kind"],
+        compiled_output_shardings=tuple(
+            _named_sharding(pair) for pair in compiled_output_shardings
+        ),
+        input_transfer_plan=input_transfer_plan,
+        donated_arguments=(),
+        variant=variant,
     )
 
 
-def _decode_named_sharding(
-    pair: list[str | _ShardingRecord],
+def _named_sharding(
+    pair: tuple[str | ShardingDescriptor, ...],
 ) -> tuple[str, ShardingDescriptor]:
-    """Decode one `[path, sharding]` pair of a compiled placement."""
+    """Read one `[path, sharding]` pair of a compiled placement."""
     path, sharding = pair
     if not isinstance(path, str) or isinstance(sharding, str):
         raise TypeError("Invalid compiled placement in the period capture.")
-    return path, _decode_sharding(sharding)
+    return path, sharding
 
 
-def _decode_transfer(raw: _TransferRecord) -> ValueTransferDescriptor:
-    """Decode one stored-value transfer descriptor."""
+def _path_or_sharding(raw: JSONValue, /) -> str | ShardingDescriptor | _Malformed:
+    """Read one item of a compiled placement pair: a path or a sharding record."""
+    if isinstance(raw, str) and type(raw) is str:
+        return raw
+    return _parse_sharding(raw)
+
+
+def _parse_transfer(raw: JSONValue, /) -> ValueTransferDescriptor | _Malformed:
+    """Read a transfer record; a malformed entry is refused by name."""
+    if not isinstance(raw, dict):
+        return _WRONG
+    record = "transfer"
     return ValueTransferDescriptor(
-        kind=raw["kind"],
-        target=raw["target"],
-        source=raw["source"],
-        stored_sharding=_decode_sharding(raw["stored_sharding"]),
-        source_sharding=_decode_sharding(raw["source_sharding"]),
-        expected_shape=tuple(raw["expected_shape"]),
-        expected_dtype=raw["expected_dtype"],
+        kind=_entry(raw=raw, record=record, key="kind", parse=_string),
+        target=_entry(raw=raw, record=record, key="target", parse=_string),
+        source=_entry(raw=raw, record=record, key="source", parse=_string),
+        stored_sharding=_entry(
+            raw=raw, record=record, key="stored_sharding", parse=_parse_sharding
+        ),
+        source_sharding=_entry(
+            raw=raw, record=record, key="source_sharding", parse=_parse_sharding
+        ),
+        expected_shape=_entry(
+            raw=raw,
+            record=record,
+            key="expected_shape",
+            parse=_tuple_of(item=_integer),
+        ),
+        expected_dtype=_entry(
+            raw=raw, record=record, key="expected_dtype", parse=_string
+        ),
     )
 
 
-def _decode_core(raw: _CoreRecord) -> CoreLayoutDescriptor:
-    """Decode the existing strict core layout and transfer descriptors."""
-    if raw["donated_arguments"]:
-        raise ValueError("Public capture replay does not support donated inputs.")
-    return CoreLayoutDescriptor(
-        name=raw["name"],
-        lowered_out_shardings=tuple(
-            _decode_sharding(item) for item in raw["lowered_out_shardings"]
-        ),
-        compiled_input_shardings=tuple(
-            _decode_named_sharding(pair) for pair in raw["compiled_input_shardings"]
-        ),
-        compiled_output_shardings=tuple(
-            _decode_named_sharding(pair) for pair in raw["compiled_output_shardings"]
-        ),
-        input_transfer_plan=tuple(
-            _decode_transfer(item) for item in raw["input_transfer_plan"]
-        ),
-        donated_arguments=(),
-        variant=raw["variant"],
-    )
-
-
-def _decode_leaf(raw: _LeafRecord) -> LeafLayoutDescriptor:
-    """Decode one captured array leaf's layout descriptor."""
+def _parse_leaf(raw: JSONValue, /) -> LeafLayoutDescriptor | _Malformed:
+    """Read an array-leaf record; a malformed entry is refused by name."""
+    if not isinstance(raw, dict):
+        return _WRONG
+    record = "leaf"
     return LeafLayoutDescriptor(
-        tree_path=raw["tree_path"],
-        shape=tuple(raw["shape"]),
-        dtype=raw["dtype"],
-        weak_type=raw["weak_type"],
-        committed=raw["committed"],
-        sharding=_decode_sharding(raw["sharding"]),
+        tree_path=_entry(raw=raw, record=record, key="tree_path", parse=_string),
+        shape=_entry(
+            raw=raw, record=record, key="shape", parse=_tuple_of(item=_integer)
+        ),
+        dtype=_entry(raw=raw, record=record, key="dtype", parse=_string),
+        weak_type=_entry(raw=raw, record=record, key="weak_type", parse=_boolean),
+        committed=_entry(raw=raw, record=record, key="committed", parse=_boolean),
+        sharding=_entry(raw=raw, record=record, key="sharding", parse=_parse_sharding),
     )
 
 
-def _decode_layouts(raw: _LayoutsRecord) -> PeriodLayouts:
-    """Decode fixed descriptors without importing a type named by the archive."""
-    return PeriodLayouts(
-        route=raw["route"],
-        device_ids=tuple(raw["device_ids"]),
-        leaves=tuple(_decode_leaf(leaf) for leaf in raw["leaves"]),
-        cores=frozendict(
-            {
-                name: None if core is None else _decode_core(core)
-                for name, core in raw["cores"].items()
-            }
+def _parse_sharding(raw: JSONValue, /) -> ShardingDescriptor | _Malformed:
+    """Read a sharding record; a malformed entry is refused by name."""
+    if not isinstance(raw, dict):
+        return _WRONG
+    record = "sharding"
+    names = _tuple_of(item=_string)
+    return ShardingDescriptor(
+        kind=_entry(raw=raw, record=record, key="kind", parse=_string),
+        device_ids=_entry(
+            raw=raw, record=record, key="device_ids", parse=_tuple_of(item=_integer)
+        ),
+        partition_spec=_entry(
+            raw=raw,
+            record=record,
+            key="partition_spec",
+            parse=_optional(parse=_tuple_of(item=_partition_entry)),
+        ),
+        mesh_axis_names=_entry(
+            raw=raw, record=record, key="mesh_axis_names", parse=_optional(parse=names)
+        ),
+        mesh_axis_sizes=_entry(
+            raw=raw,
+            record=record,
+            key="mesh_axis_sizes",
+            parse=_optional(parse=_tuple_of(item=_integer)),
+        ),
+        memory_kind=_entry(
+            raw=raw, record=record, key="memory_kind", parse=_optional_string
         ),
     )
+
+
+def _partition_entry(raw: JSONValue, /) -> str | tuple[str, ...] | _Malformed | None:
+    """Read one partition-spec entry: an axis name, a tuple of them, or `None`."""
+    if raw is None or (isinstance(raw, str) and type(raw) is str):
+        return raw
+    return _tuple_of(item=_string)(raw)
+
+
+def _entry[Parsed](
+    *,
+    raw: dict[str, JSONValue],
+    record: str,
+    key: str,
+    parse: _Parse[Parsed],
+) -> Parsed:
+    """Read the entry `key` of a JSON object, refusing a missing or malformed one."""
+    if key not in raw:
+        msg = f"The period capture's {record} record is missing {key!r}."
+        raise ValueError(msg)
+    parsed = parse(raw[key])
+    if isinstance(parsed, _Malformed):
+        msg = (
+            f"The period capture's {record} record holds {key!r} at the wrong "
+            f"type ({type(raw[key]).__name__})."
+        )
+        raise TypeError(msg)
+    return parsed
+
+
+# Exact types, so a JSON `true` is never taken for an integer.
+def _string(raw: JSONValue, /) -> str | _Malformed:
+    return raw if isinstance(raw, str) and type(raw) is str else _WRONG
+
+
+def _optional_string(raw: JSONValue, /) -> str | _Malformed | None:
+    return None if raw is None else _string(raw)
+
+
+def _integer(raw: JSONValue, /) -> int | _Malformed:
+    return raw if isinstance(raw, int) and type(raw) is int else _WRONG
+
+
+def _optional_integer(raw: JSONValue, /) -> int | _Malformed | None:
+    return None if raw is None else _integer(raw)
+
+
+def _boolean(raw: JSONValue, /) -> bool | _Malformed:
+    return raw if isinstance(raw, bool) else _WRONG
+
+
+def _log_level(raw: JSONValue, /) -> LogLevel | _Malformed:
+    if (
+        isinstance(raw, str)
+        and type(raw) is str
+        and raw in get_args(LogLevel.__value__)
+    ):
+        return cast("LogLevel", raw)
+    return _WRONG
+
+
+def _optional[Parsed](*, parse: _Parse[Parsed]) -> _Parse[Parsed | None]:
+    """Read `null` as `None` and anything else with `parse`."""
+
+    def read(raw: JSONValue, /) -> Parsed | _Malformed | None:
+        return None if raw is None else parse(raw)
+
+    return read
+
+
+def _tuple_of[Item](*, item: _Parse[Item]) -> _Parse[tuple[Item, ...]]:
+    """Read a JSON array whose every element `item` reads."""
+
+    def read(raw: JSONValue, /) -> tuple[Item, ...] | _Malformed:
+        if not isinstance(raw, list):
+            return _WRONG
+        items = []
+        for element in raw:
+            parsed = item(element)
+            if isinstance(parsed, _Malformed):
+                return _WRONG
+            items.append(parsed)
+        return tuple(items)
+
+    return read
+
+
+def _frozendict_of[Value](*, value: _Parse[Value]) -> _Parse[frozendict[str, Value]]:
+    """Read a JSON object with string keys whose every value `value` reads."""
+
+    def read(raw: JSONValue, /) -> frozendict[str, Value] | _Malformed:
+        if not isinstance(raw, dict):
+            return _WRONG
+        entries = {}
+        for key, entry in raw.items():
+            if type(key) is not str:
+                return _WRONG
+            parsed = value(entry)
+            if isinstance(parsed, _Malformed):
+                return _WRONG
+            entries[key] = parsed
+        return frozendict(entries)
+
+    return read

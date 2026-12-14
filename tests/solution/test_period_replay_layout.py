@@ -104,12 +104,12 @@ def test_every_captured_array_leaf_round_trips_to_its_recorded_descriptor(
     body = """
     # The loader fills in the next-period values the capture holds as templates.
     payload = period_replay._load_capture_payload(directory=directory)
-    layouts = payload[period_capture.LAYOUTS_KEY]
+    layouts = payload.layouts
     restored = period_replay._restore_recorded_layout(
-        kernel_kwargs=payload["kernel_kwargs"],
+        kernel_kwargs=payload.kernel_kwargs,
         leaves=layouts.leaves,
         device_by_recorded_id=period_replay._device_substitution(
-            recorded_ids=layouts.device_ids, devices=replay_devices()
+            recorded_ids=layouts.device_ids, devices=tuple(replay_devices())
         ),
     )
     observed = period_capture.describe_array_leaves(tree=restored)

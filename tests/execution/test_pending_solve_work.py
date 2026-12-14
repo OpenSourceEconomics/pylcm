@@ -55,11 +55,12 @@ def test_conflict_completes_auxiliary_beside_ready_pass_through_value(
     completed_array_ids.clear()
     try:
         owner.record(
-            outputs=(ready_value, {"auxiliary": auxiliary}), devices=auxiliary.devices()
+            outputs=(ready_value, {"auxiliary": auxiliary}),
+            devices=frozenset(auxiliary.devices()),
         )
         assert _is_ready(array=ready_value)
         assert completed_array_ids == []
-        owner.before(devices=auxiliary.devices())
+        owner.before(devices=frozenset(auxiliary.devices()))
         assert completed_array_ids == [id(ready_value), id(auxiliary)]
         assert _is_ready(array=auxiliary)
     finally:
@@ -71,7 +72,7 @@ def test_before_delete_discharges_record_before_invalidating_wrapper(
 ) -> None:
     owner = pending_work.PendingSolveWork()
     result = jnp.arange(8.0).block_until_ready()
-    devices = result.devices()
+    devices = frozenset(result.devices())
     completed_array_ids.clear()
     try:
         owner.record(outputs=result, devices=devices)
@@ -94,9 +95,9 @@ def test_drained_owner_keeps_no_output_reference(
     result = jnp.arange(8.0).block_until_ready()
     reference = weakref.ref(result)
     completed_array_ids.clear()
-    owner.record(outputs=result, devices=result.devices())
+    owner.record(outputs=result, devices=frozenset(result.devices()))
     if drain == "before":
-        owner.before(devices=result.devices())
+        owner.before(devices=frozenset(result.devices()))
     else:
         owner.close()
     assert completed_array_ids == [id(result)]
@@ -110,7 +111,7 @@ def test_drained_owner_keeps_no_output_reference(
 def test_close_preserves_active_exception_and_discards_its_owner_roots() -> None:
     owner = pending_work.PendingSolveWork()
     result = jnp.arange(8.0).block_until_ready()
-    owner.record(outputs=result, devices=result.devices())
+    owner.record(outputs=result, devices=frozenset(result.devices()))
     # A missing release hook is not evidence of readiness: the cleanup must
     # report that invalid witness without replacing the original solver error.
     result.block_until_ready()

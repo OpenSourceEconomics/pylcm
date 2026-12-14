@@ -25,7 +25,7 @@ from lcm.typing import Float1D, StateName
 
 def period_to_continuation_target(
     *, context: SolverBuildContext
-) -> dict[int, RegimeName]:
+) -> frozendict[int, RegimeName]:
     """Resolve each active period's single deterministic continuation target.
 
     The canonical solution graph must retain exactly one target from every
@@ -49,7 +49,7 @@ def period_to_continuation_target(
             )
             raise RegimeInitializationError(msg)
         result[period] = reached[0]
-    return result
+    return frozendict(result)
 
 
 def union_free_params(
@@ -57,7 +57,7 @@ def union_free_params(
     flat_params: FlatParams,
     regime_name: RegimeName,
     transition_target_names: tuple[RegimeName, ...],
-) -> dict[QualifiedName, ParamsLeaf]:
+) -> frozendict[QualifiedName, ParamsLeaf]:
     """Union the regime's free params with its transition targets' free params.
 
     The boundary step evaluates the target regime's transition params (e.g. the
@@ -74,7 +74,7 @@ def union_free_params(
                 params=regime_kernel_params(flat_params, regime_name=target_name),
             )
         )
-    return params
+    return frozendict(params)
 
 
 def union_fixed_params(
@@ -108,12 +108,12 @@ def _namespace_target_param_names(
 
 def _namespace_target_params(
     *, target_name: RegimeName, params: FlatRegimeParams
-) -> dict[QualifiedName, ParamsLeaf]:
+) -> frozendict[QualifiedName, ParamsLeaf]:
     """Return target parameters under keys that retain the target regime name."""
-    return {
-        qname_from_tree_path((target_name, param_name)): value
+    return frozendict(
+        (qname_from_tree_path((target_name, param_name)), value)
         for param_name, value in params.items()
-    }
+    )
 
 
 def target_period_grid(

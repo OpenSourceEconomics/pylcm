@@ -17,7 +17,7 @@ def format_messages(errors: str | Sequence[str]) -> str:
     return formatted
 
 
-def path_segment_name_errors(*, kind: str, names: Iterable[str]) -> list[str]:
+def path_segment_name_errors(*, kind: str, names: Iterable[str]) -> tuple[str, ...]:
     """Collect the error for user-chosen names that cannot be a parameter-path segment.
 
     Parameter paths are joined with `QNAME_DELIMITER` and split on it again, so a
@@ -30,8 +30,8 @@ def path_segment_name_errors(*, kind: str, names: Iterable[str]) -> list[str]:
         names: The names to check.
 
     Returns:
-        A list holding one message that names every invalid name, or an empty list
-        when every name is valid.
+        A tuple holding one message that names every invalid name, or an empty
+        tuple when every name is valid.
 
     """
     invalid = [
@@ -40,10 +40,10 @@ def path_segment_name_errors(*, kind: str, names: Iterable[str]) -> list[str]:
         if QNAME_DELIMITER in name or name.startswith("_") or name.endswith("_")
     ]
     if not invalid:
-        return []
-    return [
+        return ()
+    return (
         (
             f"{kind} names cannot contain the reserved separator character "
             f"'{QNAME_DELIMITER}' or start or end with '_'. Invalid names: {invalid}."
-        )
-    ]
+        ),
+    )

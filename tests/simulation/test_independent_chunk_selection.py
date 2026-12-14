@@ -43,7 +43,7 @@ class WidthCandidateInputs(TypedDict):
     fixed_widths: NotRequired[frozendict[str, int]]
     budget_bytes: NotRequired[int | None]
     width_ceilings: NotRequired[frozendict[str, int]]
-    covered_axes: NotRequired[workspace_planning.Collection[str]]
+    covered_axes: NotRequired[frozenset[str]]
 
 
 def test_common_axes_follow_program_declarations_across_regimes_and_periods() -> None:

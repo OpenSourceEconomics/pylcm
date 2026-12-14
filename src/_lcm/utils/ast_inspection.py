@@ -37,7 +37,7 @@ def _get_func_indexing_params(
     *,
     func: UserFunction,
     array_param_name: ParameterName,
-) -> list[str]:
+) -> tuple[str, ...]:
     """Return indexing parameter names by inspecting array subscripts.
 
     Inspect `array_param_name`'s subscripts in the function source for
@@ -62,8 +62,8 @@ def _get_func_indexing_params(
         array_param_name: The array parameter whose subscripts to inspect.
 
     Returns:
-        List of indexing parameter names, or empty list if no array
-        subscripts are found (scalar function).
+        Tuple of indexing parameter names, empty if no array subscripts are
+        found (scalar function).
 
     Raises:
         TypeError: If the function source cannot be inspected (e.g., lambda).
@@ -73,12 +73,12 @@ def _get_func_indexing_params(
     source = getattr(func, "__lcm_source__", None)
     if source is not None:
         published = inspect.signature(func).parameters
-        return [
+        return tuple(
             name if name in published else name.removesuffix("_code")
             for name in _get_func_indexing_params(
                 func=source, array_param_name=array_param_name
             )
-        ]
+        )
     sources = getattr(inspect.unwrap(func), "__lcm_sources__", None)
     if sources is not None:
         return _indexing_params_of_sources(
@@ -101,11 +101,11 @@ def _get_func_indexing_params(
 
     tree = ast.parse(source)
     sig = inspect.signature(func)
-    param_names = set(sig.parameters)
+    param_names = frozenset(sig.parameters)
 
     subscripts = _collect_subscripts(tree=tree, param_name=array_param_name)
     if not subscripts:
-        return []
+        return ()
 
     if len(subscripts) > 1:
         msg = (
@@ -140,7 +140,7 @@ def _get_func_indexing_params(
         )
         raise ValueError(msg)
 
-    return []
+    return ()
 
 
 def value_indexed_arrays(
@@ -205,13 +205,13 @@ def _display_name(func: UserFunction) -> str:
 def _slice_references_params(
     *,
     slice_node: ast.expr,
-    param_names: set[ReferenceName],
+    param_names: frozenset[ReferenceName],
 ) -> bool:
     """Check if any `ast.Name` in the slice is a function parameter.
 
     Args:
         slice_node: AST node for the subscript slice.
-        param_names: Set of function parameter names.
+        param_names: Function parameter names.
 
     Returns:
         `True` if any bare name in the slice matches a parameter.
@@ -227,7 +227,7 @@ def _collect_subscripts(
     *,
     tree: ast.Module,
     param_name: ParameterName,
-) -> list[ast.expr]:
+) -> tuple[ast.expr, ...]:
     """Find all `param_name[...]` subscript slice nodes in an AST.
 
     Args:
@@ -235,26 +235,26 @@ def _collect_subscripts(
         param_name: Name of the parameter to search for subscripts.
 
     Returns:
-        List of AST slice nodes from matching subscripts.
+        Tuple of AST slice nodes from matching subscripts.
 
     """
-    return [
+    return tuple(
         node.slice
         for node in ast.walk(tree)
         if isinstance(node, ast.Subscript)
         and isinstance(node.value, ast.Name)
         and node.value.id == param_name
-    ]
+    )
 
 
-def _extract_bare_names(slice_node: ast.expr) -> list[str] | None:
+def _extract_bare_names(slice_node: ast.expr) -> tuple[str, ...] | None:
     """Extract bare variable names from a subscript slice.
 
     Return `None` if any index element is not a bare `ast.Name` (e.g. a
     `BinOp` or `Call`).
     """
     if isinstance(slice_node, ast.Name):
-        return [slice_node.id]
+        return (slice_node.id,)
 
     if isinstance(slice_node, ast.Tuple):
         names: list[str] = []
@@ -262,17 +262,17 @@ def _extract_bare_names(slice_node: ast.expr) -> list[str] | None:
             if not isinstance(elt, ast.Name):
                 return None
             names.append(elt.id)
-        return names
+        return tuple(names)
 
     return None
 
 
 def _indexing_params_of_sources(
     *, sources: tuple[UserFunction, ...], array_param_name: ParameterName
-) -> list[str]:
+) -> tuple[str, ...]:
     """Return the indexing shared by every wrapped law that reads the array."""
     found = {
-        tuple(_get_func_indexing_params(func=source, array_param_name=array_param_name))
+        _get_func_indexing_params(func=source, array_param_name=array_param_name)
         for source in sources
         if array_param_name in inspect.signature(source).parameters
     }
@@ -283,4 +283,4 @@ def _indexing_params_of_sources(
             f"differently: {sorted(found)}."
         )
         raise ValueError(msg)
-    return list(found.pop()) if found else []
+    return found.pop() if found else ()

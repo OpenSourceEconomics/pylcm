@@ -2,8 +2,9 @@
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
-from typing import Literal, TypedDict
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
@@ -96,11 +97,15 @@ _LOG_LEVEL_MAP: frozendict[str, int] = frozendict(
 )
 
 
-class RunPolicy(TypedDict):
+@dataclass(frozen=True, kw_only=True)
+class RunPolicy:
     """Non-executable call policy persisted by a public numerical capture."""
 
     log_level: LogLevel
+    """Output level of the call."""
+
     runtime_checks: bool
+    """Whether the call runs optional numerical validation."""
 
 
 class _RunLogger(logging.Logger):
@@ -134,10 +139,10 @@ def get_run_policy(logger: logging.Logger) -> RunPolicy:
     """Read the exact public-call policy without serializing output handlers."""
     if not isinstance(logger, _RunLogger):
         raise TypeError("Public period capture requires a call-local logger.")
-    return {
-        "log_level": logger._log_level,  # noqa: SLF001 - owned in this module
-        "runtime_checks": logger.runtime_checks,
-    }
+    return RunPolicy(
+        log_level=logger._log_level,  # noqa: SLF001 - owned in this module
+        runtime_checks=logger.runtime_checks,
+    )
 
 
 def validation_enabled(logger: logging.Logger) -> bool:

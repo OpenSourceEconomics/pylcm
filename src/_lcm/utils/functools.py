@@ -330,13 +330,13 @@ def all_as_kwargs[T](
 
 
 def convert_kwargs_to_args[T](
-    *, kwargs: dict[ReferenceName, T], arg_names: list[ReferenceName]
+    *, kwargs: frozendict[ReferenceName, T], arg_names: tuple[ReferenceName, ...]
 ) -> tuple[T, ...]:
     """Convert kwargs to args in the order of arg_names.
 
     Args:
         kwargs: Keyword arguments.
-        arg_names: List of argument names in the order they should be.
+        arg_names: Tuple of argument names in the order they should be.
 
     Returns:
         List of arguments in the order of arg_names.
@@ -344,7 +344,9 @@ def convert_kwargs_to_args[T](
     """
     unknown = set(kwargs).difference(arg_names)
     if unknown:
-        raise ValueError(f"Arguments {sorted(unknown)} are not among {arg_names}.")
+        raise ValueError(
+            f"Arguments {sorted(unknown)} are not among {list(arg_names)}."
+        )
     return tuple(kwargs[name] for name in arg_names if name in kwargs)
 
 
@@ -417,16 +419,18 @@ class _KeywordOnlyAdapter[R](_WrappedCallable[R]):
         kw_only_kwargs = {k: kwargs[k] for k in self.keyword_only_names}
 
         # Get kwargs that must be converted to positional arguments
-        positional_kwargs = {
-            k: v
-            for k, v in kwargs.items()
-            if (k not in self.keyword_only_names)
-            and (k in self.signature_parameter_names)
-        }
+        positional_kwargs = frozendict(
+            {
+                k: v
+                for k, v in kwargs.items()
+                if (k not in self.keyword_only_names)
+                and (k in self.signature_parameter_names)
+            }
+        )
 
         # Collect all positional arguments in correct order
         positional = convert_kwargs_to_args(
-            kwargs=positional_kwargs, arg_names=list(self.signature_parameter_names)
+            kwargs=positional_kwargs, arg_names=self.signature_parameter_names
         )
 
         return self.func(*positional, **kw_only_kwargs)

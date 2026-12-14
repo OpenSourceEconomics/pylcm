@@ -203,11 +203,11 @@ def _check_rows(
     by_category: _CategoryRows,
     cases: tuple[str, ...],
     names: tuple[str, ...],
-) -> list[str]:
+) -> tuple[str, ...]:
     """Return every inconsistency among the rows of the table."""
     first_name = cases[0]
     if not names:
-        return ["Every category needs at least one characteristic."]
+        return ("Every category needs at least one characteristic.",)
 
     error_messages = [
         f"Category `{case}` sets the characteristics {sorted(row)}, but `{first_name}` "
@@ -216,7 +216,7 @@ def _check_rows(
         if set(row := by_category[case]) != set(names)
     ]
     if error_messages:
-        return error_messages
+        return tuple(error_messages)
 
     for name in names:
         values = tuple((case, by_category[case][name]) for case in cases)
@@ -228,7 +228,7 @@ def _check_rows(
         ]
         error_messages.extend(invalid or _check_column(name=name, values=values))
     if error_messages:
-        return error_messages
+        return tuple(error_messages)
 
     groups: dict[tuple[CharacteristicValue, ...], list[str]] = {}
     for case in cases:
@@ -242,25 +242,25 @@ def _check_rows(
         )
         if len(group) > 1
     )
-    return error_messages
+    return tuple(error_messages)
 
 
 def _check_column(
     *, name: str, values: tuple[tuple[str, CharacteristicValue], ...]
-) -> list[str]:
+) -> tuple[str, ...]:
     """Return the problems of one characteristic's values."""
     if len({type(value) for _, value in values}) > 1:
         types = ", ".join(unique_in_order(type(value).__name__ for _, value in values))
-        return [f"Characteristic `{name}` mixes {types} values."]
+        return (f"Characteristic `{name}` mixes {types} values.",)
     if type(values[0][1]) is float:
-        return [
+        return tuple(
             f"`{case}.{name}` is {value!r}; float characteristics must be finite "
             f"and within the float32 range, magnitude at most {_FLOAT32_MAX:g}, so "
             f"they stay finite at either precision."
             for case, value in values
             if not abs(value) <= _FLOAT32_MAX
-        ]
-    return [
+        )
+    return tuple(
         (
             f"`{case}.{name}` is {value}, the missing-category code, which no "
             f"characteristic may take."
@@ -270,7 +270,7 @@ def _check_column(
         )
         for case, value in values
         if not _INT32_MIN < value <= _INT32_MAX
-    ]
+    )
 
 
 def _get_identifying_names(
@@ -297,7 +297,7 @@ def _get_identifying_names(
         )
     ties = _get_ties(columns=columns, names=names)
     if ties:
-        details = "; ".join(f"codes {codes}" for codes in ties)
+        details = "; ".join(f"codes {list(codes)}" for codes in ties)
         queryable = tuple(
             name for name in sorted(columns) if columns[name].dtype.kind in {"b", "i"}
         )
@@ -319,10 +319,10 @@ def _get_identifying_names(
 
 def _get_ties(
     *, columns: frozendict[str, np.ndarray], names: tuple[str, ...]
-) -> list[list[int]]:
+) -> tuple[tuple[int, ...], ...]:
     """Return the groups of codes that share their values in all `names` columns."""
     groups: dict[tuple[CharacteristicValue, ...], list[int]] = {}
     rows = zip(*(np.asarray(columns[name]).tolist() for name in names), strict=True)
     for code, row in enumerate(rows):
         groups.setdefault(row, []).append(code)
-    return sorted(codes for codes in groups.values() if len(codes) > 1)
+    return tuple(sorted(tuple(codes) for codes in groups.values() if len(codes) > 1))

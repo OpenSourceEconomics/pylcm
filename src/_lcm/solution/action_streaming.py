@@ -583,7 +583,9 @@ def _prepare_action_call(
     *,
     action_names: tuple[ActionName, ...],
     kwargs: dict[ReferenceName, QAndFArg],
-) -> tuple[tuple[jax.Array, ...], dict[ReferenceName, QAndFArg], tuple[int, ...], int]:
+) -> tuple[
+    tuple[jax.Array, ...], frozendict[ReferenceName, QAndFArg], tuple[int, ...], int
+]:
     """Validate grids and split them from scalar Q arguments."""
     missing = tuple(name for name in action_names if name not in kwargs)
     if missing:
@@ -596,9 +598,9 @@ def _prepare_action_call(
         if grid.shape[0] == 0:
             raise ValueError(f"Action grid '{name}' must not be empty")
 
-    fixed_kwargs = {
-        name: value for name, value in kwargs.items() if name not in action_names
-    }
+    fixed_kwargs = frozendict(
+        (name, value) for name, value in kwargs.items() if name not in action_names
+    )
     action_sizes = tuple(grid.shape[0] for grid in action_grids)
     n_actions = math.prod(action_sizes)
     if n_actions > _INT32_MAX:
@@ -615,7 +617,7 @@ def _evaluate_block(
     action_names: tuple[ActionName, ...],
     action_grids: tuple[jax.Array, ...],
     action_sizes: tuple[int, ...],
-    fixed_kwargs: dict[ReferenceName, QAndFArg],
+    fixed_kwargs: frozendict[ReferenceName, QAndFArg],
     n_actions: int,
     block_width: int,
     block_offsets: jax.Array,
@@ -755,7 +757,7 @@ def _evaluate_one_action[Output: PytreeValue](
     action_names: tuple[ActionName, ...],
     action_grids: tuple[jax.Array, ...],
     action_sizes: tuple[int, ...],
-    fixed_kwargs: dict[ReferenceName, QAndFArg],
+    fixed_kwargs: frozendict[ReferenceName, QAndFArg],
 ) -> Output:
     """Evaluate ``Q_and_F`` at one global C-order action identity."""
     action_kwargs = _decode_action(
@@ -771,7 +773,7 @@ class _BlockTrace(NamedTuple):
     """One block's output types and the outer arrays its outputs read."""
 
     shapes: tuple[jax.ShapeDtypeStruct, ...]
-    read_arrays: list[jax.Array]
+    read_arrays: tuple[jax.Array, ...]
 
 
 def _trace_block(
@@ -793,13 +795,13 @@ def _trace_block(
         shapes=tuple(
             jax.ShapeDtypeStruct(aval.shape, aval.dtype) for aval in closed.out_avals
         ),
-        read_arrays=[
+        read_arrays=tuple(
             const
             for const, is_used in zip(
                 closed.consts, used[: len(closed.consts)], strict=True
             )
             if is_used and isinstance(const, jax.Array)
-        ],
+        ),
     )
 
 
@@ -857,7 +859,7 @@ def _empty_query_status(
 
 
 def _typed_like[Accumulator](
-    *, accumulator: Accumulator, arrays: list[jax.Array]
+    *, accumulator: Accumulator, arrays: tuple[jax.Array, ...]
 ) -> Accumulator:
     """Give every leaf of `accumulator` the batching and varying type of `arrays`.
 
@@ -1021,7 +1023,7 @@ def _decode_action(
     action_names: tuple[ActionName, ...],
     action_grids: tuple[jax.Array, ...],
     action_sizes: tuple[int, ...],
-) -> dict[str, jax.Array]:
+) -> frozendict[str, jax.Array]:
     """Decode a C-order global identity without materializing the product."""
     stride = math.prod(action_sizes)
     out: dict[str, jax.Array] = {}
@@ -1029,7 +1031,7 @@ def _decode_action(
         stride //= size
         coordinate = (global_id // stride) % size
         out[name] = grid[coordinate]
-    return out
+    return frozendict(out)
 
 
 def _validate_collective_scalar_Q_and_F(

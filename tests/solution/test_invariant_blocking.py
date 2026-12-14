@@ -9,7 +9,7 @@ unsupported request is refused before anything is dispatched.
 
 import collections
 import logging
-from collections.abc import Collection, Hashable, Mapping
+from collections.abc import Hashable, Mapping
 from typing import NotRequired, TypedDict, Unpack
 
 import jax
@@ -66,7 +66,7 @@ class _WidthKwargs(TypedDict):
     fixed_widths: NotRequired[frozendict[str, int]]
     budget_bytes: NotRequired[int | None]
     width_ceilings: NotRequired[frozendict[str, int]]
-    covered_axes: NotRequired[Collection[str]]
+    covered_axes: NotRequired[frozenset[str]]
 
 
 def _blocked() -> ExecutionConfig:

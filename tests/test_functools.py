@@ -101,8 +101,8 @@ def test_all_as_kwargs_returns_a_read_only_mapping() -> None:
 
 
 def test_convert_kwargs_to_args() -> None:
-    kwargs = {"a": 1, "b": 2, "c": 3}
-    parameters = ["c", "a", "b"]
+    kwargs = frozendict({"a": 1, "b": 2, "c": 3})
+    parameters = ("c", "a", "b")
     exp = (3, 1, 2)
     got = convert_kwargs_to_args(kwargs=kwargs, arg_names=parameters)
     assert got == exp

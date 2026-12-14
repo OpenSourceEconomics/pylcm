@@ -175,7 +175,7 @@ class _EvaluateBlockArguments(TypedDict, closed=True):
     action_names: tuple[ActionName, ...]
     action_grids: tuple[jax.Array, ...]
     action_sizes: tuple[int, ...]
-    fixed_kwargs: dict[ReferenceName, QAndFArg]
+    fixed_kwargs: frozendict[ReferenceName, QAndFArg]
     n_actions: int
     block_width: int
     block_offsets: jax.Array

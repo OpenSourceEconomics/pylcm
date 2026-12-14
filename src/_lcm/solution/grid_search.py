@@ -900,10 +900,10 @@ class _GridSearchArgumentBuilder:
             edge_regime_to_V_arr=context.edge_regime_to_V_arr,
         )
         arguments: dict[ReferenceName, PytreeValue | ShapeDtypePytree] = {
-            **dict(state_action_space.states),
-            **dict(state_action_space.actions),
+            **state_action_space.states,
+            **state_action_space.actions,
             "next_regime_to_V_arr": _value_argument(next_regime_to_V_arr),
-            **dict(regime_kernel_params(flat_params, regime_name=self.regime_name)),
+            **regime_kernel_params(flat_params, regime_name=self.regime_name),
             "period": jnp.int32(context.period),
             "age": ages.values[context.period],
         }
@@ -956,26 +956,28 @@ class _GridSearchArgumentBuilder:
         *,
         next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
         flat_params: FlatParams,
-    ) -> dict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Build the edge-reference value and parameter channels."""
         if not self.edge_reference_regimes:
-            return {}
-        return {
-            "edge_reference_regime_to_V_arr": _value_argument(
-                frozendict(
+            return frozendict()
+        return frozendict(
+            {
+                "edge_reference_regime_to_V_arr": _value_argument(
+                    frozendict(
+                        {
+                            name: next_regime_to_V_arr[name]
+                            for name in self.edge_reference_regimes
+                        }
+                    )
+                ),
+                "edge_reference_regime_to_params": frozendict(
                     {
-                        name: next_regime_to_V_arr[name]
+                        name: regime_kernel_params(flat_params, regime_name=name)
                         for name in self.edge_reference_regimes
                     }
-                )
-            ),
-            "edge_reference_regime_to_params": frozendict(
-                {
-                    name: regime_kernel_params(flat_params, regime_name=name)
-                    for name in self.edge_reference_regimes
-                }
-            ),
-        }
+                ),
+            }
+        )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)

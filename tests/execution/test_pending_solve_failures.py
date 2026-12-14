@@ -142,7 +142,7 @@ def test_full_output_tree_is_owned_before_layout_failure(
         assert reference() is not None, (
             "The solve owner must retain the auxiliary witness."
         )
-        owner.before(devices=matrix.devices())
+        owner.before(devices=frozenset(matrix.devices()))
         gc.collect()
         assert reference() is None
         assert not value.is_deleted()

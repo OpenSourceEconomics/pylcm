@@ -50,7 +50,7 @@ def _save_solve_snapshot(
         path=snap_dir / "arrays.h5", period_to_regime_to_V_arr=period_to_regime_to_V_arr
     )
     _write_metadata(
-        snap_dir=snap_dir, snapshot_type="solve", fields=["model", "params"]
+        snap_dir=snap_dir, snapshot_type="solve", fields=("model", "params")
     )
     _write_environment_files(snap_dir)
 
@@ -104,7 +104,7 @@ def _save_simulate_snapshot(
     _write_metadata(
         snap_dir=snap_dir,
         snapshot_type="simulate",
-        fields=["model", "params", "initial_conditions", "result"],
+        fields=("model", "params", "initial_conditions", "result"),
     )
     _write_environment_files(snap_dir)
 

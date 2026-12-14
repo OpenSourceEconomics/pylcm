@@ -41,7 +41,7 @@ type _SchemaTree = (
 )
 
 # An execution-policy value `frozen_policy` renders: a number, string, Boolean,
-# enum member or `None`, a dataclass, or a frozendict, sequence or set of these.
+# enum member or `None`, a dataclass, or a frozendict, tuple or frozenset of these.
 type _PolicyValue = (
     str
     | int
@@ -50,9 +50,7 @@ type _PolicyValue = (
     | Enum
     | DataclassInstance
     | frozendict[str, _PolicyValue]
-    | list[_PolicyValue]
     | tuple[_PolicyValue, ...]
-    | set[_PolicyValue]
     | frozenset[_PolicyValue]
     | None
 )
@@ -181,9 +179,9 @@ def frozen_policy(value: _PolicyValue) -> Hashable:
                 for field in dataclasses.fields(value)
             ),
         )
-    if isinstance(value, list | tuple):
+    if isinstance(value, tuple):
         return tuple(frozen_policy(item) for item in value)
-    if isinstance(value, set | frozenset):
+    if isinstance(value, frozenset):
         return frozenset(frozen_policy(item) for item in value)
     try:
         hash(value)

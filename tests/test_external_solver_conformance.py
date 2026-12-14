@@ -1122,7 +1122,7 @@ def test_period_replay_preserves_exact_artifact_selection(
     payload = period_replay_module._load_capture_payload(
         directory=tmp_path / "active@0"
     )
-    restored_logger = payload["kernel_kwargs"]["logger"]
+    restored_logger = payload.kernel_kwargs["logger"]
     assert validation_enabled(restored_logger) is runtime_checks
     assert (
         restored_logger.getEffectiveLevel()

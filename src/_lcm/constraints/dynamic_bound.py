@@ -193,15 +193,16 @@ def validate_declared_bounds(
     )
     # A stochastic process has discrete topology but is read at its float node
     # values, like a continuous state; only genuinely discrete variables are codes.
-    known_dtypes: dict[str, DTypeLike] = {
+    dtypes: dict[str, DTypeLike] = {
         name: canonical_float_dtype()
         if info.topology == "continuous" or info.is_process
         else jnp.int32
         for name, info in from_regime(user_regime=user_regime).info.items()
     }
-    known_dtypes["period"] = jnp.int32
+    dtypes["period"] = jnp.int32
     if coordinate_kind(ages) == "age":
-        known_dtypes["age"] = ages.values.dtype
+        dtypes["age"] = ages.values.dtype
+    known_dtypes = frozendict(dtypes)
     specs = []
     for name in user_regime.constraint_order:
         constraint = normalized[name]
@@ -265,7 +266,7 @@ def validate_declared_bounds(
                 literal_value=None,
                 lower_target=target,
                 lower_inputs=tuple(sorted(lower_inputs)),
-                dependency_identity=tuple(current_identity),
+                dependency_identity=current_identity,
                 declaration_names=(name,),
             )
         )
@@ -282,8 +283,10 @@ def _resolved_rhs_contract(
     name: str,
     target: FunctionName,
     forbidden: frozenset[str],
-    known_dtypes: dict[str, DTypeLike],
-) -> tuple[list[tuple[tuple[str, ...], tuple[BoundDependencyEntry, ...]]], set[str]]:
+    known_dtypes: frozendict[str, DTypeLike],
+) -> tuple[
+    tuple[tuple[tuple[str, ...], tuple[BoundDependencyEntry, ...]], ...], frozenset[str]
+]:
     """Resolve every active RHS and compare canonical phase identities."""
     current_identity = []
     lower_inputs = set()
@@ -292,10 +295,12 @@ def _resolved_rhs_contract(
         phase_paths = []
         for phase in ("solve", "simulate"):
             declared_pool = user_regime.get_all_functions(phase=phase, law=law)
-            pool = {
-                key: resolve_node(node=node, age=age)
-                for key, node in declared_pool.items()
-            }
+            pool = frozendict(
+                {
+                    key: resolve_node(node=node, age=age)
+                    for key, node in declared_pool.items()
+                }
+            )
             canonical_producers = {
                 key: (source, source.signature(age))
                 for key, node in declared_pool.items()
@@ -342,19 +347,19 @@ def _resolved_rhs_contract(
                 f"{sorted({p[0][-1] for p in phase_paths[0] if p[0]})}."
             )
         current_identity.append(((str(period),), tuple(phase_paths[0])))
-    return current_identity, lower_inputs
+    return tuple(current_identity), frozenset(lower_inputs)
 
 
 def _walk_rhs(
     *,
-    pool: dict[str, UserFunction],
+    pool: frozendict[str, UserFunction],
     target: FunctionName,
     canonical_producers: frozendict[FunctionName, tuple[UserFunction, Hashable]],
     fixed_inputs: frozenset[str],
     forbidden: frozenset[str],
     constraint_name: str,
     regime_name: RegimeName,
-) -> tuple[list[tuple[ReferenceName, ...]], list[BoundDependencyEntry]]:
+) -> tuple[tuple[tuple[ReferenceName, ...], ...], tuple[BoundDependencyEntry, ...]]:
     """Retain leaf paths and producer identities without walking the comparison LHS."""
     paths = []
     identity: list[BoundDependencyEntry] = []
@@ -385,15 +390,15 @@ def _walk_rhs(
             visit(name=argument, path=new_path)
 
     visit(name=target, path=())
-    return paths, identity
+    return tuple(paths), tuple(identity)
 
 
 def _validate_scalar_trace(
     *,
-    pool: dict[str, UserFunction],
+    pool: frozendict[str, UserFunction],
     target: FunctionName,
     name: str,
-    known_dtypes: dict[str, DTypeLike],
+    known_dtypes: frozendict[str, DTypeLike],
 ) -> None:
     """Check output shape/dtype using abstract leaves rather than numerical probes."""
     function = concatenate_functions(

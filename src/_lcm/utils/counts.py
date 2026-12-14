@@ -14,7 +14,6 @@ over sharded axes like any other sum.
 """
 
 import math
-from collections.abc import Sequence
 
 import jax.numpy as jnp
 import numpy as np
@@ -39,7 +38,7 @@ def add_counts(*, left: IntND, right: IntND) -> IntND:
 def sum_counts(
     *,
     counts: IntND | BoolND,
-    axis: int | Sequence[int] | None = None,
+    axis: int | tuple[int, ...] | None = None,
     largest: int | None = None,
 ) -> IntND:
     """Sum non-negative counts (or booleans) over `axis`, saturating at the capacity.

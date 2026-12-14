@@ -220,7 +220,7 @@ def ride_along_kernel(
         payload = _load_capture_payload(
             directory=Path(directory) / f"{regime_name}@{period}"
         )
-    kernel_kwargs = payload["kernel_kwargs"]
+    kernel_kwargs = payload.kernel_kwargs
     kernel = regime.solution.period_kernels[period]
     return kernel, {
         "state_action_space": kernel_kwargs["state_action_space"],

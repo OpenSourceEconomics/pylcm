@@ -82,7 +82,7 @@ _AUTHORITIES = frozendict({
     ),
     '_lcm.utils.functools._WrappedCallable': (
         'd873f3c4cd5c0ac4254ea31e5bffba5181e4b520d0bef9be200c5667021529d9',
-        ('d914807233379f9818b056acada0f275e5e685a209be853b32adef408a2c06e1',),
+        ('b063167ea40fd44eb76c02a3b97ebc9ab69e5eac9faabc0666006039f88f9739',),
     ),
     '_lcm.output_roles.OutputRole': (
         '8a528a29ed7f27c87d1bebd2de6fe42276af2cedc8d986758ef2cc8988f57e4f',

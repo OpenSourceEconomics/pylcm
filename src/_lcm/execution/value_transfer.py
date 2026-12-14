@@ -9,10 +9,10 @@ operator, and fails closed on the single pair no single collective can serve.
 """
 
 import math
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import StrEnum
-from typing import Protocol, TypedDict, cast, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
 
 import jax
 import jax.numpy as jnp
@@ -368,14 +368,24 @@ _select_value_view = jax.jit(
 )
 
 
-class _SelectionOperands(TypedDict):
+@dataclass(frozen=True, kw_only=True)
+class _SelectionOperands:
     """Every argument of the selection executable except the stored value."""
 
     starts: HostArray
+    """Start of the selected block on each selected axis, read-only."""
+
     axes: tuple[int, ...]
+    """Positions of the selected axes in the stored value."""
+
     widths: tuple[int, ...]
+    """Width of the selected block on each selected axis."""
+
     kept: tuple[bool, ...]
+    """Whether each selected axis stays in the result."""
+
     out_sharding: jax.sharding.Sharding
+    """Layout of the selected block."""
 
 
 def _selection_operands(*, transfer: ResolvedValueTransfer) -> _SelectionOperands:
@@ -384,15 +394,15 @@ def _selection_operands(*, transfer: ResolvedValueTransfer) -> _SelectionOperand
     if view is None or view.leaf is not ValueViewLeaf.SELECTED:
         msg = "Only a selected value view has a selection stage."
         raise ValueError(msg)
-    return {
-        "starts": np.asarray(
-            tuple(item.start for item in view.selections), dtype=np.int32
-        ),
-        "axes": view.selected_axes,
-        "widths": tuple(item.width for item in view.selections),
-        "kept": tuple(item.keep_axis for item in view.selections),
-        "out_sharding": _selection_sharding(view=view, layout=transfer.stored_sharding),
-    }
+    starts = np.asarray(tuple(item.start for item in view.selections), dtype=np.int32)
+    starts.flags.writeable = False
+    return _SelectionOperands(
+        starts=starts,
+        axes=view.selected_axes,
+        widths=tuple(item.width for item in view.selections),
+        kept=tuple(item.keep_axis for item in view.selections),
+        out_sharding=_selection_sharding(view=view, layout=transfer.stored_sharding),
+    )
 
 
 @runtime_checkable
@@ -822,7 +832,7 @@ def apply_value_transfer(
 def apply_value_transfer_plan[T: ArgumentTree](
     *,
     arguments: dict[str, T] | frozendict[str, T],
-    plan: Iterable[ResolvedValueTransfer],
+    plan: tuple[ResolvedValueTransfer, ...],
     cache: TransferCache | None = None,
     on_materialized: MaterializedTransferObserver | None = None,
 ) -> frozendict[str, ArgumentTree]:
@@ -848,7 +858,7 @@ def apply_value_transfer_plan[T: ArgumentTree](
     if not isinstance(arguments, Mapping):
         msg = "Core arguments for a value-transfer plan must be a mapping."
         raise TypeError(msg)
-    transfers = tuple(plan)
+    transfers = plan
     seen: set[tuple[str, tuple[str | int, ...]]] = set()
     result: frozendict[str, ArgumentTree] = frozendict(arguments)
     for transfer in transfers:
@@ -1324,14 +1334,21 @@ def _select_stored_block(
     reads it, or the consumer it is passed to, has finished.
     """
     operands = _selection_operands(transfer=transfer)
-    selected = _select_value_view(value=stored, **operands)
+    selected = _select_value_view(
+        value=stored,
+        starts=operands.starts,
+        axes=operands.axes,
+        widths=operands.widths,
+        kept=operands.kept,
+        out_sharding=operands.out_sharding,
+    )
     if on_materialized is not None:
         on_materialized(transfer=transfer, array=selected)
     _assert_value_metadata(
         value=selected,
         expected_shape=transfer.consumer_shape,
         expected_dtype=transfer.expected_dtype,
-        expected_sharding=operands["out_sharding"],
+        expected_sharding=operands.out_sharding,
         label="selected",
     )
     view = transfer.view

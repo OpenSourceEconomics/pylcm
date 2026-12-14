@@ -175,16 +175,13 @@ def _validate_piecewise_grid(
         stop=stop,
         breakpoint_values=breakpoint_values,
         requires_positive_bounds=requires_positive_bounds,
-    )
-    errors.extend(
-        _segment_validation_errors(
-            breakpoint_values=breakpoint_values,
-            owners=owners,
-            segment_n_points=segment_n_points,
-            n_declared_point_counts=n_declared_point_counts,
-            segment_starts=segment_starts,
-            segment_stops=segment_stops,
-        )
+    ) + _segment_validation_errors(
+        breakpoint_values=breakpoint_values,
+        owners=owners,
+        segment_n_points=segment_n_points,
+        n_declared_point_counts=n_declared_point_counts,
+        segment_starts=segment_starts,
+        segment_stops=segment_stops,
     )
     if errors:
         raise GridInitializationError(format_messages(errors))
@@ -196,7 +193,7 @@ def _boundary_validation_errors(
     stop: ScalarFloat,
     breakpoint_values: Float1D,
     requires_positive_bounds: bool,
-) -> list[str]:
+) -> tuple[str, ...]:
     """Return endpoint and nominal-breakpoint validation messages."""
     errors: list[str] = []
     finite_outer = bool(jnp.isfinite(start) & jnp.isfinite(stop))
@@ -222,7 +219,7 @@ def _boundary_validation_errors(
         if not bool(jnp.all(all_bounds > 0)):
             errors.append("all log-grid boundaries must be strictly positive")
 
-    return errors
+    return tuple(errors)
 
 
 def _segment_validation_errors(
@@ -233,7 +230,7 @@ def _segment_validation_errors(
     n_declared_point_counts: int,
     segment_starts: Float1D,
     segment_stops: Float1D,
-) -> list[str]:
+) -> tuple[str, ...]:
     """Return point-count, ownership, and effective-bound validation messages."""
     errors: list[str] = []
     expected_counts = int(breakpoint_values.size) + 1
@@ -258,4 +255,4 @@ def _segment_validation_errors(
             "every segment must retain distinct representable bounds after "
             "applying breakpoint ownership"
         )
-    return errors
+    return tuple(errors)

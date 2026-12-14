@@ -227,7 +227,7 @@ def lower_joint_normal_initial_conditions(
         )
         for group, process in groups.items():
             names = coordinate_names(group=group, process=process)
-            present = set(process.states) & set(initial_conditions)
+            present = frozenset(process.states) & set(initial_conditions)
             consumed |= present
             if not rows.any():
                 continue
@@ -235,11 +235,11 @@ def lower_joint_normal_initial_conditions(
                 group=group,
                 process=process,
                 present=present,
-                given_coordinates={
+                given_coordinates=frozenset(
                     name
                     for name in names
                     if name in initial_conditions and name not in ordinary_state_names
-                },
+                ),
                 accept_coordinates=accept_coordinates,
             ):
                 continue
@@ -291,8 +291,8 @@ def _is_given_as_coordinates(
     *,
     group: ProcessName,
     process: JointNormalIIDProcess,
-    present: set[str],
-    given_coordinates: set[str],
+    present: frozenset[str],
+    given_coordinates: frozenset[str],
     accept_coordinates: bool,
 ) -> bool:
     """Classify which complete input form a joint process arrives in."""

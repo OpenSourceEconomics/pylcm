@@ -45,7 +45,7 @@ def _capture_empty_child(
             log_level="off",
             runtime_checks=False,
         )
-    inputs = _load_capture_payload(directory=directory / "child@1")["kernel_kwargs"]
+    inputs = _load_capture_payload(directory=directory / "child@1").kernel_kwargs
     kernel = model._regimes["child"].solution.period_kernels[1]
     assert isinstance(kernel, _NEGMPeriodKernel)
     return (

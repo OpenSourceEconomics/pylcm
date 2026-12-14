@@ -1,6 +1,6 @@
 """Declared keyword maps forwarded by simulation observers."""
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from typing import Literal, NotRequired, TypedDict
 
 import jax
@@ -62,7 +62,7 @@ class WorkspacePlanning[Compiled](TypedDict):
     memory_for: NotRequired[Callable[[Compiled], CompilerMemoryReservation] | None]
     resident_bytes: NotRequired[int]
     resident_bytes_for: NotRequired[Callable[[Compiled], int] | None]
-    covered_axes: NotRequired[Collection[str]]
+    covered_axes: NotRequired[frozenset[str]]
 
 
 class OperandPlacement[Operand: _OperandValue](TypedDict):

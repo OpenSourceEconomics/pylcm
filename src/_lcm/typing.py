@@ -462,6 +462,15 @@ type FrozenJSONValue = (
 type HostArray = npt.NDArray[np.generic]
 
 
+def _is_read_only(array: npt.NDArray[np.generic]) -> bool:
+    """Return whether NumPy refuses writes to `array`."""
+    return not array.flags.writeable
+
+
+# A host NumPy array that refuses writes, for an array stored in an object or a cache.
+type ReadOnlyHostArray = Annotated[npt.NDArray[np.generic], Is[_is_read_only]]
+
+
 type Params = frozendict[
     str,
     ParamsLeaf | frozendict[str, ParamsLeaf | frozendict[str, ParamsLeaf]],
