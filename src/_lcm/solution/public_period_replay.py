@@ -473,16 +473,18 @@ def _is_capture_metadata(raw: JSONValue, /) -> TypeGuard[_CaptureMetadata]:
     return _has_entries(
         raw=raw,
         record="metadata",
-        checks={
-            "regime": _exact(str),
-            "period": _exact(int),
-            "layouts": _is_layouts_record,
-            "widths": _dict_of(value=_dict_of(value=_exact(int))),
-            "admission": _dict_of(value=_is_admission_record),
-            "optimized_hlo": _dict_of(value=_dict_of(value=_exact(str))),
-            "retain_replay": _exact(bool),
-            "call_policy": _is_run_policy,
-        },
+        checks=frozendict(
+            {
+                "regime": _exact(str),
+                "period": _exact(int),
+                "layouts": _is_layouts_record,
+                "widths": _dict_of(value=_dict_of(value=_exact(int))),
+                "admission": _dict_of(value=_is_admission_record),
+                "optimized_hlo": _dict_of(value=_dict_of(value=_exact(str))),
+                "retain_replay": _exact(bool),
+                "call_policy": _is_run_policy,
+            }
+        ),
     )
 
 
@@ -498,12 +500,14 @@ def _is_run_policy(raw: JSONValue, /) -> TypeGuard[RunPolicy]:
     return _has_entries(
         raw=raw,
         record="call_policy",
-        checks={
-            "log_level": lambda value: (
-                type(value) is str and value in get_args(LogLevel.__value__)
-            ),
-            "runtime_checks": _exact(bool),
-        },
+        checks=frozendict(
+            {
+                "log_level": lambda value: (
+                    type(value) is str and value in get_args(LogLevel.__value__)
+                ),
+                "runtime_checks": _exact(bool),
+            }
+        ),
     )
 
 
@@ -512,12 +516,14 @@ def _is_admission_record(raw: JSONValue, /) -> TypeGuard[_AdmissionRecord]:
     return _has_entries(
         raw=raw,
         record="admission",
-        checks={
-            "budget_bytes": _exact(int, NoneType),
-            "resident_bytes": _exact(int, NoneType),
-            "reservation_bytes": _exact(int),
-            "peak_bytes": _exact(int),
-        },
+        checks=frozendict(
+            {
+                "budget_bytes": _exact(int, NoneType),
+                "resident_bytes": _exact(int, NoneType),
+                "reservation_bytes": _exact(int),
+                "peak_bytes": _exact(int),
+            }
+        ),
     )
 
 
@@ -526,12 +532,14 @@ def _is_layouts_record(raw: JSONValue, /) -> TypeGuard[_LayoutsRecord]:
     return _has_entries(
         raw=raw,
         record="layouts",
-        checks={
-            "route": _exact(str),
-            "device_ids": _list_of(item=_exact(int)),
-            "leaves": _list_of(item=_is_leaf_record),
-            "cores": _dict_of(value=_either(_exact(NoneType), _is_core_record)),
-        },
+        checks=frozendict(
+            {
+                "route": _exact(str),
+                "device_ids": _list_of(item=_exact(int)),
+                "leaves": _list_of(item=_is_leaf_record),
+                "cores": _dict_of(value=_either(_exact(NoneType), _is_core_record)),
+            }
+        ),
     )
 
 
@@ -541,15 +549,17 @@ def _is_core_record(raw: JSONValue, /) -> TypeGuard[_CoreRecord]:
     return _has_entries(
         raw=raw,
         record="core",
-        checks={
-            "name": _exact(str),
-            "lowered_out_shardings": _list_of(item=_is_sharding_record),
-            "compiled_input_shardings": _list_of(item=named_sharding),
-            "compiled_output_shardings": _list_of(item=named_sharding),
-            "input_transfer_plan": _list_of(item=_is_transfer_record),
-            "donated_arguments": _list_of(item=_exact(str)),
-            "variant": _exact(str),
-        },
+        checks=frozendict(
+            {
+                "name": _exact(str),
+                "lowered_out_shardings": _list_of(item=_is_sharding_record),
+                "compiled_input_shardings": _list_of(item=named_sharding),
+                "compiled_output_shardings": _list_of(item=named_sharding),
+                "input_transfer_plan": _list_of(item=_is_transfer_record),
+                "donated_arguments": _list_of(item=_exact(str)),
+                "variant": _exact(str),
+            }
+        ),
     )
 
 
@@ -558,15 +568,17 @@ def _is_transfer_record(raw: JSONValue, /) -> TypeGuard[_TransferRecord]:
     return _has_entries(
         raw=raw,
         record="transfer",
-        checks={
-            "kind": _exact(str),
-            "target": _exact(str),
-            "source": _exact(str),
-            "stored_sharding": _is_sharding_record,
-            "source_sharding": _is_sharding_record,
-            "expected_shape": _list_of(item=_exact(int)),
-            "expected_dtype": _exact(str),
-        },
+        checks=frozendict(
+            {
+                "kind": _exact(str),
+                "target": _exact(str),
+                "source": _exact(str),
+                "stored_sharding": _is_sharding_record,
+                "source_sharding": _is_sharding_record,
+                "expected_shape": _list_of(item=_exact(int)),
+                "expected_dtype": _exact(str),
+            }
+        ),
     )
 
 
@@ -575,14 +587,16 @@ def _is_leaf_record(raw: JSONValue, /) -> TypeGuard[_LeafRecord]:
     return _has_entries(
         raw=raw,
         record="leaf",
-        checks={
-            "tree_path": _exact(str),
-            "shape": _list_of(item=_exact(int)),
-            "dtype": _exact(str),
-            "weak_type": _exact(bool),
-            "committed": _exact(bool),
-            "sharding": _is_sharding_record,
-        },
+        checks=frozendict(
+            {
+                "tree_path": _exact(str),
+                "shape": _list_of(item=_exact(int)),
+                "dtype": _exact(str),
+                "weak_type": _exact(bool),
+                "committed": _exact(bool),
+                "sharding": _is_sharding_record,
+            }
+        ),
     )
 
 
@@ -592,21 +606,26 @@ def _is_sharding_record(raw: JSONValue, /) -> TypeGuard[_ShardingRecord]:
     return _has_entries(
         raw=raw,
         record="sharding",
-        checks={
-            "kind": _exact(str),
-            "device_ids": _list_of(item=_exact(int)),
-            "partition_spec": _either(
-                _exact(NoneType), _list_of(item=_either(_exact(str, NoneType), names))
-            ),
-            "mesh_axis_names": _either(_exact(NoneType), names),
-            "mesh_axis_sizes": _either(_exact(NoneType), _list_of(item=_exact(int))),
-            "memory_kind": _exact(str, NoneType),
-        },
+        checks=frozendict(
+            {
+                "kind": _exact(str),
+                "device_ids": _list_of(item=_exact(int)),
+                "partition_spec": _either(
+                    _exact(NoneType),
+                    _list_of(item=_either(_exact(str, NoneType), names)),
+                ),
+                "mesh_axis_names": _either(_exact(NoneType), names),
+                "mesh_axis_sizes": _either(
+                    _exact(NoneType), _list_of(item=_exact(int))
+                ),
+                "memory_kind": _exact(str, NoneType),
+            }
+        ),
     )
 
 
 def _has_entries(
-    *, raw: JSONValue, record: str, checks: dict[str, _EntryCheck]
+    *, raw: JSONValue, record: str, checks: frozendict[str, _EntryCheck]
 ) -> bool:
     """Whether `raw` is a JSON object whose named entries pass their checks.
 

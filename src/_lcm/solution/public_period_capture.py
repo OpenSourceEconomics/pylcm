@@ -29,7 +29,13 @@ from _lcm.solution.period_capture import (
     padded_next_values,
 )
 from _lcm.time import age_at
-from _lcm.typing import DataclassInstance, JSONValue, RegimeName, ValueTemplate
+from _lcm.typing import (
+    DataclassInstance,
+    FrozenJSONValue,
+    JSONValue,
+    RegimeName,
+    ValueTemplate,
+)
 from _lcm.utils.containers import freeze_json
 from _lcm.utils.logging import get_run_policy
 from lcm.period_capture import PeriodCapture, PeriodCaptureRecord
@@ -37,7 +43,7 @@ from lcm.period_capture import PeriodCapture, PeriodCaptureRecord
 _GRID_SEARCH_ROUTE = "_lcm.solution.grid_search._GridSearchPeriodKernel"
 
 # What `plain_metadata` converts: an enum, a dataclass instance, a mapping keyed
-# by name or number, a sequence, a set of names or numbers, or a JSON scalar.
+# by name or number, a tuple, a frozenset of names or numbers, or a JSON scalar.
 # The source identity of a public `PeriodCapture`, which freezes the
 # `Mapping` it is given to a `frozendict`.
 type SourceIdentity = frozendict[str, str]
@@ -46,11 +52,8 @@ type _Metadata = (
     enum.Enum
     | DataclassInstance
     | frozendict[str, _Metadata]
-    | dict[str, _Metadata]
     | frozendict[int, _Metadata]
     | tuple[_Metadata, ...]
-    | list[_Metadata]
-    | set[str | int]
     | frozenset[str | int]
     | str
     | bool
@@ -73,7 +76,7 @@ class CaptureContext:
     """Carry validated selection and identities through the ordinary solve chain."""
 
     request: PeriodCapture
-    identity: dict[str, JSONValue]
+    identity: frozendict[str, FrozenJSONValue]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -106,11 +109,13 @@ def prepare_period_capture(
             raise FileExistsError(f"Period capture target already exists: {target}")
     return CaptureContext(
         request=request,
-        identity=period_identity(
-            model_fingerprint=model_fingerprint,
-            params_fingerprint=params_fingerprint,
-            source_identity=frozendict(request.source_identity),
-            execution=execution,
+        identity=freeze_json(
+            period_identity(
+                model_fingerprint=model_fingerprint,
+                params_fingerprint=params_fingerprint,
+                source_identity=frozendict(request.source_identity),
+                execution=execution,
+            )
         ),
     )
 
@@ -234,7 +239,7 @@ def capture_public_entry(
     )
     call_policy = get_run_policy(kernel_kwargs["logger"])
     metadata = {
-        "identity": context.identity,
+        "identity": plain_metadata(context.identity),
         "regime": kernel_kwargs["regime_name"],
         "period": period,
         "age": age_at(ages=kernel_kwargs["ages"], step=period),
@@ -481,10 +486,10 @@ def plain_metadata(value: _Metadata) -> JSONValue:
             field.name: plain_metadata(getattr(value, field.name))
             for field in dataclasses.fields(value)
         }
-    if isinstance(value, dict | frozendict):
+    if isinstance(value, frozendict):
         return {str(key): plain_metadata(item) for key, item in value.items()}
-    if isinstance(value, (tuple, list, set, frozenset)):
-        items = sorted(value) if isinstance(value, (set, frozenset)) else value
+    if isinstance(value, (tuple, frozenset)):
+        items = sorted(value) if isinstance(value, frozenset) else value
         return [plain_metadata(item) for item in items]
     if not isinstance(value, type) and (
         value is None or type(value) in (str, bool, int, float)

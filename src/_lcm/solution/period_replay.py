@@ -558,7 +558,7 @@ def replay_period_on_recorded_layout(
     """
     payload = _load_capture_payload(directory=directory)
     kernel_kwargs, compiled_cores = prepare_recorded_period(
-        payload=payload, directory=directory, devices=devices
+        payload=payload, directory=directory, devices=tuple(devices)
     )
     output = _run_period_kernel(
         regime=payload["regime"],
@@ -576,7 +576,10 @@ def replay_period_on_recorded_layout(
 
 
 def prepare_recorded_period(
-    *, payload: PeriodCapturePayload, directory: Path, devices: Sequence[jax.Device]
+    *,
+    payload: PeriodCapturePayload,
+    directory: Path,
+    devices: tuple[jax.Device, ...],
 ) -> tuple[PeriodKernelKwargs, frozendict[str, PlannedCore]]:
     """Restore and check the recorded layout without executing the period."""
     layouts = _require_period_layouts(payload=payload, directory=directory)
@@ -678,18 +681,17 @@ def _require_recorded_cores(
 
 
 def _device_substitution(
-    *, recorded_ids: tuple[int, ...], devices: Sequence[jax.Device]
+    *, recorded_ids: tuple[int, ...], devices: tuple[jax.Device, ...]
 ) -> frozendict[int, jax.Device]:
     """Pair each recorded device id with the device standing in for it."""
-    given = tuple(devices)
-    if len(given) != len(recorded_ids):
+    if len(devices) != len(recorded_ids):
         msg = (
             "A layout-faithful replay needs one device per recorded device: "
-            f"recorded {len(recorded_ids)} ({recorded_ids!r}), given {len(given)} "
-            f"({tuple(device.id for device in given)!r})."
+            f"recorded {len(recorded_ids)} ({recorded_ids!r}), given {len(devices)} "
+            f"({tuple(device.id for device in devices)!r})."
         )
         raise ValueError(msg)
-    return frozendict(zip(recorded_ids, given, strict=True))
+    return frozendict(zip(recorded_ids, devices, strict=True))
 
 
 def _substitute_sharding(

@@ -1,6 +1,5 @@
 """Model-authoritative preflight for built-in simulation-policy artifacts."""
 
-from collections.abc import Sequence
 from fractions import Fraction
 
 import numpy as np
@@ -633,7 +632,7 @@ def _validate_replay_capability(  # noqa: PLR0911
     return None
 
 
-def _same_shape_and_dtype(*, arrays: Sequence[Array], label: str) -> str | None:
+def _same_shape_and_dtype(*, arrays: tuple[Array, ...], label: str) -> str | None:
     """Return a reason when array leaves do not share shape and dtype."""
     if any(not isinstance(array, Array) for array in arrays):
         return f"{label} contain a non-JAX array leaf"
@@ -646,7 +645,7 @@ def _same_shape_and_dtype(*, arrays: Sequence[Array], label: str) -> str | None:
 
 
 def _validate_float_array_dtypes(
-    *, arrays: Sequence[Array], expected: str, label: str
+    *, arrays: tuple[Array, ...], expected: str, label: str
 ) -> str | None:
     """Require every floating payload leaf to use the canonical model dtype."""
     if any(not isinstance(array, Array) for array in arrays):
@@ -702,7 +701,7 @@ def _validate_nested_row_agreement(
     *,
     keeper: EGMSimPolicy,
     adjuster: EGMSimPolicy,
-    adjuster_arrays: Sequence[Array],
+    adjuster_arrays: tuple[Array, ...],
 ) -> str | None:
     """Check keeper and adjuster rows describe the same conditional grid."""
     if _egm_row_names(policy=keeper) != _egm_row_names(policy=adjuster):

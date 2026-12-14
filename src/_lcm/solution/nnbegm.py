@@ -538,15 +538,15 @@ class NNBEGM(TwoMarginSolver):
             int, Callable[..., frozendict[str, FloatND]]
         ] = {}
         grouped_param_checks = []
-        reader_capabilities: dict[int, TargetReaderCapabilities] = {}
-        query_input_authorities: dict[
+        reader_capabilities: frozendict[int, TargetReaderCapabilities] = frozendict()
+        query_input_authorities: frozendict[
             int,
             tuple[
                 tuple[RegimeName, int, PostDecisionBoundSpec],
                 ...,
             ],
-        ] = {}
-        reader_periods: set[int] = set()
+        ] = frozendict()
+        reader_periods: frozenset[int] = frozenset()
         keeper_continuation_spec = None
         for group_key, periods in grouped_periods.items():
             # The complete key above has already established that every period in
@@ -555,7 +555,7 @@ class NNBEGM(TwoMarginSolver):
             # it to NBEGM. Otherwise the inner builder pairs this representative pool
             # with foreign periods and retains checks for combinations the model never
             # evaluates. The target regimes' lifecycle metadata remains intact.
-            group_periods = tuple(periods)
+            group_periods = periods
             representative_period = group_periods[0]
             keeper_role_model = _bind_nnbegm_keeper_query_model(
                 inner_models=inner_models, representative_period=representative_period
@@ -623,14 +623,15 @@ class NNBEGM(TwoMarginSolver):
             keeper_group = bound.inner.build_inner_period_kernels(
                 context=keeper_context, materializer=materializer
             )
-            _merge_nnbegm_reader_contracts(
+            group_capabilities, group_authorities = _nnbegm_reader_contracts(
                 keeper=keeper_group,
                 adjuster=adjuster_group,
                 periods=group_periods,
                 seen_periods=reader_periods,
-                capabilities=reader_capabilities,
-                authorities=query_input_authorities,
             )
+            reader_periods |= frozenset(group_periods)
+            reader_capabilities |= group_capabilities
+            query_input_authorities |= group_authorities
             outer_target_function = _nnbegm_outer_replay_function(
                 functions=group_context.functions,
                 outer_post_decision=bound.outer_post_decision,
@@ -859,12 +860,8 @@ class NNBEGM(TwoMarginSolver):
         return SolutionKernels(
             period_kernels=period_kernels,
             period_group_keys=frozendict(period_group_keys),
-            continuation_reader_capabilities=(
-                frozendict(reader_capabilities) if reader_capabilities else None
-            ),
-            query_input_authorities=(
-                frozendict(query_input_authorities) if query_input_authorities else None
-            ),
+            continuation_reader_capabilities=(reader_capabilities or None),
+            query_input_authorities=(query_input_authorities or None),
             continuation_spec=(
                 None
                 if keeper_egm_spec is None
@@ -1760,7 +1757,7 @@ class _OuterTargetArguments:
     accepted: frozenset[str]
     """The argument names the outer target map declares."""
 
-    def __call__(self, outer_action: FloatND) -> dict[str, EconFunctionArg]:
+    def __call__(self, outer_action: FloatND) -> frozendict[str, EconFunctionArg]:
         """Return the arguments the outer target map takes at one outer action."""
         pool = {
             **self.params,
@@ -1771,7 +1768,9 @@ class _OuterTargetArguments:
             "period": jnp.int32(self.period),
             "age": self.age,
         }
-        return {name: value for name, value in pool.items() if name in self.accepted}
+        return frozendict(
+            (name, value) for name, value in pool.items() if name in self.accepted
+        )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -1950,7 +1949,7 @@ class _FiniteNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
                         SIMULATION_POLICY: self._finite_replay_policy(
                             replay_capability=replay_capability,
                             keeper_result=keeper_result,
-                            adjuster_results=adjuster_results,
+                            adjuster_results=tuple(adjuster_results),
                             state_action_space=state_action_space,
                             flat_params=flat_params,
                             period=period,
@@ -1981,7 +1980,7 @@ class _FiniteNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
                         SIMULATION_POLICY: self._finite_replay_policy(
                             replay_capability=replay_capability,
                             keeper_result=keeper_result,
-                            adjuster_results=adjuster_results,
+                            adjuster_results=tuple(adjuster_results),
                             state_action_space=state_action_space,
                             flat_params=flat_params,
                             period=period,
@@ -1998,7 +1997,7 @@ class _FiniteNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
         *,
         replay_capability: OuterReplayCapability,
         keeper_result: KernelOutput,
-        adjuster_results: list[KernelOutput],
+        adjuster_results: tuple[KernelOutput, ...],
         state_action_space: StateActionSpace,
         flat_params: FlatParams,
         period: int,
@@ -2142,7 +2141,7 @@ class _AdaptiveNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
         mesh_nodes_host = np.asarray(mesh.nodes)
         bank = build_outer_candidate_bank(
             outer_nodes=mesh.nodes,
-            results=[cache[float(node)] for node in mesh_nodes_host],
+            results=tuple(cache[float(node)] for node in mesh_nodes_host),
         )
         if self.branch_fixed_cost is None:
             fixed_cost_scale = None
@@ -2371,7 +2370,9 @@ def _nnbegm_query_period_groups(
     context: SolverBuildContext,
     query_model: NBEGMQueryModel | None,
     outer_search: OuterSearch,
-) -> tuple[frozendict[str, NBEGMQueryModel] | None, dict[Hashable, list[int]]]:
+) -> tuple[
+    frozendict[str, NBEGMQueryModel] | None, frozendict[Hashable, tuple[int, ...]]
+]:
     """Validate canonical inner authorities and group periods by their real targets."""
     inner_models = None
     if query_model is not None:
@@ -2414,22 +2415,25 @@ def _nnbegm_query_period_groups(
             key = (key, query_model.authority)
         grouped_periods.setdefault(key, []).append(step)
 
-    return inner_models, grouped_periods
+    return inner_models, frozendict(
+        (key, tuple(periods)) for key, periods in grouped_periods.items()
+    )
 
 
-def _merge_nnbegm_reader_contracts(
+def _nnbegm_reader_contracts(
     *,
     keeper: SolutionKernels,
     adjuster: SolutionKernels,
     periods: tuple[int, ...],
-    seen_periods: set[int],
-    capabilities: dict[int, TargetReaderCapabilities],
-    authorities: dict[
-        int,
-        tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...],
-    ],
-) -> None:
-    """Forward matching actual inner readers across disjoint source-period groups."""
+    seen_periods: frozenset[int],
+) -> tuple[
+    frozendict[int, TargetReaderCapabilities],
+    frozendict[int, tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...]],
+]:
+    """Return one source-period group's matching inner readers to forward.
+
+    Groups must be disjoint: `seen_periods` holds the earlier groups' periods.
+    """
     if (
         keeper.continuation_reader_capabilities
         != adjuster.continuation_reader_capabilities
@@ -2442,16 +2446,14 @@ def _merge_nnbegm_reader_contracts(
     group_periods = set(periods)
     if group_periods & seen_periods:
         raise TypeError("Nested child reader source-period groups overlap.")
-    group_capabilities = adjuster.continuation_reader_capabilities or {}
-    group_authorities = adjuster.query_input_authorities or {}
+    group_capabilities = adjuster.continuation_reader_capabilities or frozendict()
+    group_authorities = adjuster.query_input_authorities or frozendict()
     if (
         set(group_capabilities) - group_periods
         or set(group_authorities) - group_periods
     ):
         raise TypeError("Nested child readers exceed their source-period group.")
-    seen_periods.update(group_periods)
-    capabilities.update(group_capabilities)
-    authorities.update(group_authorities)
+    return group_capabilities, group_authorities
 
 
 def _bind_nnbegm_keeper_query_model(

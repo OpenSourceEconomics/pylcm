@@ -2207,7 +2207,7 @@ def _authority_from_template(
     axes: tuple[AxisAuthority, ...] | None = None,
     state_roles: tuple[str, ...] = (),
     action_roles: tuple[str, ...] = (),
-    categorical_domains: dict[str, CategoryDomain] | None = None,
+    categorical_domains: frozendict[str, CategoryDomain] | None = None,
     applicable: bool,
     required: bool,
     array_copier: _ArrayCopier | None = None,
@@ -2252,14 +2252,14 @@ def _authority_from_observed_template(
     axes: tuple[AxisAuthority, ...] | None = None,
     state_roles: tuple[str, ...] = (),
     action_roles: tuple[str, ...] = (),
-    categorical_domains: dict[str, CategoryDomain] | None = None,
+    categorical_domains: frozendict[str, CategoryDomain] | None = None,
     consumer_route: ReplayRouteIdentity | None = None,
     applicable: bool,
     required: bool,
     array_copier: _ArrayCopier | None = None,
 ) -> ArtifactAuthority:
     """Build an exact authority from one already observed engine template."""
-    categories = frozendict(categorical_domains or {})
+    categories = frozendict() if categorical_domains is None else categorical_domains
     if template_snapshot is None:
         if container_runtime_types:
             raise TypeError("A missing template snapshot cannot declare containers.")

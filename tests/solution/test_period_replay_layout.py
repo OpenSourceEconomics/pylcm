@@ -109,7 +109,7 @@ def test_every_captured_array_leaf_round_trips_to_its_recorded_descriptor(
         kernel_kwargs=payload["kernel_kwargs"],
         leaves=layouts.leaves,
         device_by_recorded_id=period_replay._device_substitution(
-            recorded_ids=layouts.device_ids, devices=replay_devices()
+            recorded_ids=layouts.device_ids, devices=tuple(replay_devices())
         ),
     )
     observed = period_capture.describe_array_leaves(tree=restored)
