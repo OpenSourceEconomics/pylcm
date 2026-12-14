@@ -1,28 +1,8 @@
 # Stage-specific prompts
 
-Use one prompt at a time. These proposed prompts do not supersede adopted audit contracts, approval requirements, commit ownership, test delegation, or cluster rules. Replace angle-bracket fields with verified information.
+Use one prompt at a time. These proposed prompts do not supersede adopted audit contracts, approval requirements, commit ownership, or cluster rules. Replace angle-bracket fields with verified information.
 
-## 1. One-time checkpoint from the existing Codex session
-
-```text
-Create a compact handoff for a fresh implementation session. Do not begin new
-implementation, rerun passing tests, rebuild published bundles, or start/restart
-cluster jobs for this handoff.
-
-Use the current checkout and existing verified receipts to write CURRENT-TASK.md:
-exact source head and dirty files; adopted decisions and authoritative references;
-what is implemented; exact-head acceptance evidence and remaining gates; pending
-review IDs and job IDs with owner and observation time; next bounded task and
-its dependencies. Mark stale or unverified status explicitly. Preserve all full
-numbered planning documents in their current authoritative location.
-
-Resolve discrepancies from existing evidence where possible; otherwise record
-the precise missing fact. Do not turn the handoff into a new broad audit.
-Keep the checkpoint roughly 1,000 words, using paths/hashes instead of copied logs.
-Return the checkpoint path and only material contradictions or blockers.
-```
-
-## 2. Pro: turn the next decision into an execution contract
+## 1. Pro: turn the next decision into an execution contract
 
 ```text
 Use the supplied exact-head source, current checkpoint and authoritative decisions
@@ -38,12 +18,12 @@ Do not invent native results.
 
 Prefer an executable reference, reproducer or candidate patch over prose when
 it removes an otherwise difficult ambiguity. Mark its applicability and what was
-actually run. Leave ordinary implementation details to Codex. Order the next
+actually run. Leave ordinary implementation details to the implementer. Order the next
 few contracts, but make only the first unblocked one ready to execute. Preserve
 all adopted quality gates and do not reopen closed findings without new evidence.
 ```
 
-## 3. Codex: bounded execution
+## 2. Bounded execution
 
 ```text
 Implement <TASK-CONTRACT> against its pinned baseline, reconciling CURRENT-TASK.md
@@ -55,7 +35,7 @@ reading when a concrete dependency requires it; record a material scope expansio
 Keep raw logs on disk. Return paths, exact commands, exit codes and a short failure
 summary rather than repeatedly pasting complete logs.
 
-Use one implementation owner by default; retain mandated test/cluster delegation.
+Use one implementation owner by default; retain existing cluster ownership.
 Use another implementation worker only for an independent, bounded scope. Parent
 remains sole committer and existing ACA/cluster ownership remains unchanged.
 
@@ -73,7 +53,7 @@ updated checkpoint. Stop when complete or blocked on external evidence. Do not
 continue into an open-ended next phase or conversational job monitoring.
 ```
 
-## 4. Delegated worker contract
+## 3. Delegated worker contract
 
 ```text
 Own only <FILES/SYMBOLS> for <TASK-ID> at <BASE-SHA>. Other agents may be working;
@@ -87,7 +67,7 @@ commands/exit codes, evidence paths, counterexamples and remaining limitations.
 Avoid repeated status messages that add no new evidence.
 ```
 
-## 5. Focused independent review
+## 4. Focused independent review
 
 ```text
 Review <BASE..HEAD> against <AUTHORITATIVE-CONTRACT> for <SPECIFIED RISK CLASS>.
@@ -106,7 +86,7 @@ provide an exact counterexample or evidence gap, its owner, and one bounded next
 action with an acceptance criterion. Do not append a general improvement backlog.
 ```
 
-## 6. Escalation packet, instead of repeated redirection
+## 5. Escalation packet, instead of repeated redirection
 
 ```text
 Prepare one diagnosis packet for <BLOCKER>. Include the exact base/diff, smallest
