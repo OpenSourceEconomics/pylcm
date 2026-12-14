@@ -63,7 +63,6 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionName,
 )
-from _lcm.utils.dags import concatenate_frozen_functions
 from _lcm.utils.functools import get_union_of_args
 from _lcm.zero_safe import scaled_joint_weight
 from lcm.exceptions import ModelInitializationError
@@ -894,9 +893,11 @@ def _reads(
     """Return every input the targets read, through helpers."""
     if not targets:
         return frozenset()
-    func = concatenate_frozen_functions(
+    func = concatenate_functions(
         functions=dict(bundle) | dict(functions),
         targets=list(targets),
+        return_type="dict",
+        return_immutables=True,
         enforce_signature=False,
     )
     return frozenset(inspect.signature(func).parameters)

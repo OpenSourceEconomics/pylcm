@@ -6,8 +6,8 @@ from typing import Literal
 
 import jax.numpy as jnp
 import numpy as np
+from dags import concatenate_functions, get_ancestors
 from dags import dag as dags_dag
-from dags import get_ancestors
 
 from _lcm.egm.budget import DCEGM_BUDGET_CONSTRAINT_NAME
 from _lcm.engine import Regime
@@ -18,7 +18,6 @@ from _lcm.typing import (
     TransitionFunctionName,
     TransitionFunctionsMapping,
 )
-from _lcm.utils.dags import concatenate_frozen_functions
 from _lcm.utils.dispatchers import vmap_1d
 from lcm.exceptions import InvalidAdditionalTargetsError
 from lcm.typing import BoolND, FloatND, FunctionName, IntND, UserFunction
@@ -351,7 +350,7 @@ def _fail_if_targets_depend_on_age_specialized(
     if not specialized:
         return
     consumed = (
-        set(get_ancestors(functions_pool, targets=targets, include_targets=True))
+        get_ancestors(functions_pool, targets=targets, include_targets=True)
         & specialized
     )
     if consumed:
@@ -380,9 +379,11 @@ def _create_target_function(
     targets: Sequence[FunctionName],
 ) -> Callable[..., frozendict[FunctionName, FloatND | IntND | BoolND]]:
     """Create combined function for computing targets, keyed by target name."""
-    return concatenate_frozen_functions(
+    return concatenate_functions(
         functions=functions_pool,
         targets=targets,
+        return_type="dict",
+        return_immutables=True,
         set_annotations=True,
     )
 

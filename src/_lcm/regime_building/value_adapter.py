@@ -1200,7 +1200,7 @@ def _fail_if_a_position_has_no_node(
 
 def _read_names(func: UserFunction) -> tuple[str, ...]:
     """Return the names a user function reads, without a `partial`'s fixed ones."""
-    return tuple(get_free_arguments(func))
+    return get_free_arguments(func, return_immutables=True)
 
 
 def _value_grid_name(

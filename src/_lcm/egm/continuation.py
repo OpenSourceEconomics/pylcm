@@ -20,6 +20,7 @@ from typing import Literal, cast
 
 import jax
 import jax.numpy as jnp
+from dags import concatenate_functions
 from jax.typing import DTypeLike
 
 from _lcm.certainty_equivalent import CertaintyEquivalent, LinearExpectation
@@ -118,7 +119,6 @@ from _lcm.typing import (
     TransitionFunctionsMapping,
 )
 from _lcm.utils.counts import sum_counts
-from _lcm.utils.dags import concatenate_frozen_functions
 from _lcm.zero_safe import scaled_joint_weight, zero_safe_weighted_term
 from lcm.exceptions import (
     ExecutionPlanningError,
@@ -3067,9 +3067,11 @@ def _build_child_reads(
         )
         weights_func = None
         if weight_keys:
-            weights_func = concatenate_frozen_functions(
+            weights_func = concatenate_functions(
                 functions=dict(functions_without_post),
                 targets=list(weight_keys),
+                return_type="dict",
+                return_immutables=True,
                 enforce_signature=False,
                 set_annotations=True,
             )
@@ -3336,9 +3338,11 @@ def _child_draw_reads(
         local_weight_keys=tuple(lottery.weight_name for lottery in local),
         local_draw_sizes=tuple(lottery.support_signature.size for lottery in local),
         local_support_func=(
-            concatenate_frozen_functions(
+            concatenate_functions(
                 functions=dict(functions) | dict(bundle),
                 targets=list(support_keys),
+                return_type="dict",
+                return_immutables=True,
                 enforce_signature=False,
                 set_annotations=True,
             )

@@ -140,7 +140,7 @@ from typing import cast
 
 import jax
 import jax.numpy as jnp
-from dags import with_signature
+from dags import concatenate_functions, with_signature
 
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.constraints.processed import ProcessedConstraintsMapping
@@ -223,7 +223,6 @@ from _lcm.typing import (
     StateOrActionName,
     TransitionFunctionsMapping,
 )
-from _lcm.utils.dags import concatenate_frozen_functions
 from _lcm.utils.dispatchers import map_over_leading_axis, productmap
 from lcm.exceptions import ModelInitializationError
 from lcm.regime import Regime as UserRegime
@@ -1431,12 +1430,14 @@ def _build_feasibility_function(
     ):
         raise ValueError("The kernel must schedule each constraint once.")
     return _ComboFeasibility(
-        constraints_func=concatenate_frozen_functions(
+        constraints_func=concatenate_functions(
             functions={
                 **dict(functions),
                 **dict(constraints),
             },
             targets=list(constraint_order),
+            return_type="dict",
+            return_immutables=True,
             enforce_signature=False,
             set_annotations=True,
         )

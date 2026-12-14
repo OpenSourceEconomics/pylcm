@@ -5,7 +5,7 @@ qualified keys and `unflatten_regime_namespace` inverts it, so one flat mapping
 can address every regime's parameters.
 """
 
-from typing import cast, overload
+from typing import overload
 
 from dags.tree import flatten_to_qnames, unflatten_from_qnames
 
@@ -69,15 +69,15 @@ def flatten_regime_namespace[Leaf](
 def unflatten_regime_namespace[Leaf](
     d: dict[QualifiedName, Leaf],
 ) -> frozendict[RegimeName, frozendict[str, Leaf]]:
-    """Unflatten two-part qualified names back to a regime-keyed dict.
+    """Unflatten two-part qualified names back to a regime-keyed mapping.
 
     Args:
         d: Flat mapping with keys like `"regime__variable"`, each a regime name
             and one name below it.
 
     Returns:
-        Dict keyed by regime name, each value keyed by the name below it.
+        Immutable mapping keyed by regime name, each value keyed by the name below
+        it.
 
     """
-    nested = cast("dict[RegimeName, dict[str, Leaf]]", unflatten_from_qnames(d))
-    return frozendict({name: frozendict(inner) for name, inner in nested.items()})
+    return unflatten_from_qnames(frozendict(d))

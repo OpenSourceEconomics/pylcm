@@ -18,6 +18,7 @@ from dataclasses import replace
 from typing import cast
 
 import pytest
+from dags import concatenate_functions
 
 from _lcm.solution.nbegm import (
     _fail_if_liquid_reading_next_state_varies_within_interval,
@@ -26,7 +27,6 @@ from _lcm.solution.nbegm import (
 )
 from _lcm.solution.preconditions import check_solver_params
 from _lcm.typing import NextStateSolutionFunction
-from _lcm.utils.dags import concatenate_frozen_functions
 from lcm.exceptions import RegimeInitializationError
 from lcm.model import Model
 from lcm.transition import ByAge, StochasticTransition, Transition
@@ -192,9 +192,11 @@ def test_constancy_probe_sweeps_each_discrete_arguments_actual_grid_codes() -> N
     assert isinstance(kernel, _RideAlongNBEGMPeriodKernel)
     plan = kernel.continuation_plan
     # Change only the carried-state law. Keep the toy's actual Euler and regime laws.
-    law: NextStateSolutionFunction = concatenate_frozen_functions(
+    law: NextStateSolutionFunction = concatenate_functions(
         functions={"next_tracker": next_tracker},
         targets=("next_tracker",),
+        return_type="dict",
+        return_immutables=True,
     )
     child = replace(plan.child_reads["alive"], next_state_func=law)
     with pytest.raises(RegimeInitializationError, match="varies smoothly"):

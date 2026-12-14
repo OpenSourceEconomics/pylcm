@@ -970,7 +970,7 @@ def _validate_all_variables_used(
         # *source* regime's Q when that source can reach it, evaluated at the source's
         # own `on` state — so a conditioner is credited to every regime that carries it,
         # not only the process's own regime.
-        reachable = set(reachable) | (conditioning_names & variable_names)
+        reachable |= conditioning_names & variable_names
         reachable |= (
             current_iid_state_inputs.get(regime_name, frozenset()) & variable_names
         )

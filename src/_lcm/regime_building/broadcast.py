@@ -1270,14 +1270,17 @@ def _needed_names(
         resolved_pool = _resolved_at_representative_age(
             mapping=pool, ages=ages, active_periods=active_periods
         )
-        needed = set(
-            get_ancestors(resolved_pool, targets=list(roots), include_targets=True)  # noqa: MOR002 - the ancestors form a set, whatever the order of the targets
+        needed = get_ancestors(
+            resolved_pool,
+            targets=list(roots),  # noqa: MOR002 - the ancestors form a set, whatever the order of the targets
+            include_targets=True,
+            return_immutables=True,
         )
         draw_roots = _draw_law_roots(
             phase_slice=phase_slice, regime=user_regime, reads=needed
         )
         if draw_roots.keys() <= roots.keys():
-            return frozenset(needed)
+            return needed
         roots |= draw_roots
         pool |= draw_roots
 

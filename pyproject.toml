@@ -120,6 +120,8 @@ pybaum = "*"
 scipy = ">=1.16"
 snakeviz = "*"
 [tool.pixi.pypi-dependencies]
+# Head of dags #95 (immutable return types as opt-in); back to a release once it is out.
+dags = { git = "https://github.com/OpenSourceEconomics/dags.git", rev = "2623d45c6d5a8a8a7b1ba9f310aebdedbdc82920" }
 jax = ">=0.12.1"
 pdbp = "*"
 pylcm = { path = ".", editable = true }

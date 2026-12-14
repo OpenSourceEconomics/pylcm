@@ -40,7 +40,6 @@ from _lcm.typing import (
     StateName,
 )
 from _lcm.utils.containers import by_position
-from _lcm.utils.dags import concatenate_frozen_functions
 from lcm.exceptions import ModelInitializationError
 from lcm.grids import DiscreteGrid
 from lcm.transition import _period_by_age
@@ -390,9 +389,11 @@ def _build_program(
             )
             raise ModelInitializationError(msg)
         laws[law_name] = phase.transitions[target][law_name]
-    law_func: Callable[..., frozendict[str, jax.Array]] = concatenate_frozen_functions(
+    law_func: Callable[..., frozendict[str, jax.Array]] = concatenate_functions(
         functions=dict(functions) | laws,
         targets=[f"next_{member}" for member in members],
+        return_type="dict",
+        return_immutables=True,
         enforce_signature=False,
     )
     if bad := offending(law_func):

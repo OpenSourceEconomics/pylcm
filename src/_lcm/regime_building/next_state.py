@@ -8,6 +8,7 @@ from typing import cast, no_type_check
 
 import jax
 import jax.numpy as jnp
+from dags import concatenate_functions
 from dags.tree import qname_from_tree_path
 
 from _lcm.grids import Grid
@@ -37,7 +38,6 @@ from _lcm.typing import (
     TransitionFunctionsMapping,
 )
 from _lcm.utils.containers import values_in_order
-from _lcm.utils.dags import concatenate_frozen_functions
 from lcm.exceptions import ModelInitializationError
 from lcm.grids import DiscreteGrid
 from lcm.state_conditioned import StateConditioned
@@ -76,9 +76,11 @@ def get_next_state_function_for_solution(
     """
     functions_to_concatenate = dict(transitions) | dict(functions)
 
-    return concatenate_frozen_functions(
+    return concatenate_functions(
         functions=functions_to_concatenate,
         targets=list(transitions.keys() if targets is None else targets),
+        return_type="dict",
+        return_immutables=True,
         enforce_signature=False,
         set_annotations=True,
     )
@@ -158,16 +160,20 @@ def get_next_state_function_for_simulation(
                 ),
                 annotation=annotation,
             )
-        per_target_funcs[target_regime_name] = concatenate_frozen_functions(
+        per_target_funcs[target_regime_name] = concatenate_functions(
             functions=dict(extended) | dict(functions) | original_weights,
             targets=[plan.outputs[name].next_state_name for name in plan.output_order],
+            return_type="dict",
+            return_immutables=True,
             enforce_signature=False,
             set_annotations=True,
         )
 
-    return concatenate_frozen_functions(
+    return concatenate_functions(
         functions=per_target_funcs,
         targets=list(per_target_funcs.keys()),  # noqa: MOR002 - dags returns the outputs keyed by target
+        return_type="dict",
+        return_immutables=True,
         enforce_signature=False,
         set_annotations=True,
     )
@@ -243,9 +249,11 @@ def get_next_stochastic_weights_function(
     available_transitions = {
         name: func for name, func in transitions.items() if not plan.is_lottery(name)
     }
-    return concatenate_frozen_functions(
+    return concatenate_functions(
         functions=dict(available_transitions) | dict(functions),
         targets=targets,
+        return_type="dict",
+        return_immutables=True,
         enforce_signature=False,
         set_annotations=True,
     )

@@ -667,12 +667,10 @@ def fail_if_off_node_process_enters_utility(
     )
     readers = sorted(
         off_node_states
-        & set(
-            get_ancestors(
-                functions,
-                targets=[one_member_utility_name(members=user_regime.members)],
-                include_targets=False,
-            )
+        & get_ancestors(
+            functions,
+            targets=[one_member_utility_name(members=user_regime.members)],
+            include_targets=False,
         )
     )
     if not readers:
@@ -1770,8 +1768,8 @@ def _dag_ancestors(
     """
     target_name = "__dcegm_validation_target__"
     mapping = {**functions, target_name: target_func}
-    return frozenset(
-        set(get_ancestors(mapping, targets=[target_name], include_targets=False))
+    return get_ancestors(
+        mapping, targets=[target_name], include_targets=False, return_immutables=True
     )
 
 

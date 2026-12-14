@@ -20,13 +20,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import no_type_check
 
+from dags import concatenate_functions
+
 from _lcm.typing import (
     EconFunctionsMapping,
     FrozenEconFunctionKwargs,
     FunctionName,
     QAndFKwargs,
 )
-from _lcm.utils.dags import concatenate_frozen_functions
 from _lcm.utils.functools import get_union_of_args
 from lcm.typing import FloatND, IntND, ReferenceName, UserFunction
 
@@ -94,9 +95,11 @@ def _get_build_W_kwargs(
     if not dag_targets:
         return _BuildWKwargs(passthrough=passthrough, dag_func=None)
 
-    dag_func = concatenate_frozen_functions(
+    dag_func = concatenate_functions(
         functions=dict(functions),
         targets=sorted(dag_targets),
+        return_type="dict",
+        return_immutables=True,
         enforce_signature=False,
     )
     return _BuildWKwargs(passthrough=passthrough, dag_func=dag_func)

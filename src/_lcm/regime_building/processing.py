@@ -310,7 +310,6 @@ from _lcm.utils.containers import (
     unique_in_order,
     values_in_order,
 )
-from _lcm.utils.dags import concatenate_frozen_functions
 from _lcm.utils.dispatchers import simulation_spacemap, vmap_1d
 from _lcm.utils.error_messages import format_messages
 from _lcm.utils.functools import (
@@ -10601,7 +10600,7 @@ def _build_nnbegm_outer_target_functions(
     built: dict[Hashable, Callable[..., frozendict[str, FloatND]]] = {}
     for key, periods in configs.items():
         representative_period = periods[0]
-        built[key] = concatenate_frozen_functions(
+        built[key] = concatenate_functions(
             functions=cast(
                 "EconFunctionsMapping",
                 resolve_periodized_nodes(
@@ -10609,6 +10608,8 @@ def _build_nnbegm_outer_target_functions(
                 ),
             ),
             targets=targets,
+            return_type="dict",
+            return_immutables=True,
             set_annotations=True,
         )
 

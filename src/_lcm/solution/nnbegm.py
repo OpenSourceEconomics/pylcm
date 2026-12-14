@@ -22,6 +22,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from beartype import beartype
+from dags import concatenate_functions
 
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.constraints.routes import ConstraintRoute
@@ -154,7 +155,6 @@ from _lcm.typing import (
     SimulationPolicy,
 )
 from _lcm.utils.containers import values_in_order
-from _lcm.utils.dags import concatenate_frozen_functions
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.exceptions import (
     ModelInitializationError,
@@ -901,9 +901,11 @@ def _nnbegm_outer_replay_function(
     replay_targets = [outer_post_decision]
     if outer_no_adjustment_candidate is not None:
         replay_targets.append(outer_no_adjustment_candidate)
-    return concatenate_frozen_functions(
+    return concatenate_functions(
         functions=functions,
         targets=replay_targets,
+        return_type="dict",
+        return_immutables=True,
         set_annotations=True,
     )
 

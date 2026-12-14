@@ -103,7 +103,6 @@ from _lcm.typing import (
 )
 from _lcm.utils.containers import unique_in_order
 from _lcm.utils.counts import sum_counts
-from _lcm.utils.dags import concatenate_frozen_functions
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.functools import get_union_of_args
 from _lcm.zero_safe import (
@@ -3889,13 +3888,15 @@ def _get_interpolator_resolving_draws(
         the node resolution those laws come from.
 
     """
-    resolve = concatenate_frozen_functions(
+    resolve = concatenate_functions(
         functions={
             name: func
             for name, func in (dict(bundle) | dict(functions)).items()
             if name not in stochastic_names
         },
         targets=list(draw_dependent_names),
+        return_type="dict",
+        return_immutables=True,
         enforce_signature=False,
         set_annotations=True,
     )
