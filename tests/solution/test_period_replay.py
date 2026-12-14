@@ -360,7 +360,7 @@ def test_replay_lowers_the_scope_the_solve_dispatched(
 _REQUIRED_PAYLOAD_KEYS = ("regime", "period", "kernel_kwargs", "core_tile_widths")
 
 
-def _well_formed_payload() -> dict[str, CaptureFixtureValue]:
+def _well_formed_payload() -> dict[str, object]:  # noqa: PAN001 - an unpickled payload holds any object
     """A capture payload with every required entry at its declared type."""
     return {
         "regime": _StandInRegime(),
@@ -370,19 +370,19 @@ def _well_formed_payload() -> dict[str, CaptureFixtureValue]:
     }
 
 
-def test_is_period_capture_payload_accepts_a_well_formed_payload() -> None:
+def test_capture_entry_check_accepts_a_well_formed_payload() -> None:
     """A payload carrying every required entry at its declared type is admitted."""
-    assert period_replay._is_period_capture_payload(_well_formed_payload())
+    period_replay._fail_if_capture_entries_are_malformed(_well_formed_payload())
 
 
 @pytest.mark.parametrize("key", _REQUIRED_PAYLOAD_KEYS)
-def test_is_period_capture_payload_names_a_missing_key(key: str) -> None:
+def test_capture_entry_check_names_a_missing_key(key: str) -> None:
     """A payload lacking a required entry is refused, naming that entry."""
     payload = _well_formed_payload()
     del payload[key]
 
     with pytest.raises(ValueError, match=re.escape(repr(key))):
-        period_replay._is_period_capture_payload(payload)
+        period_replay._fail_if_capture_entries_are_malformed(payload)
 
 
 def _rewrite_capture(

@@ -19,7 +19,7 @@ import dataclasses
 import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Literal, NotRequired, TypedDict, TypeGuard, cast
+from typing import Literal, cast
 
 import cloudpickle
 import jax
@@ -110,7 +110,8 @@ type _KernelKwargsLeaf = (
 type CoreTileWidths = frozendict[str, frozendict[str, int]] | dict[str, dict[str, int]]
 
 
-class PeriodCapturePayload(TypedDict):
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class PeriodCapturePayload:
     """What a period capture records, as replay reads it back."""
 
     regime: Regime
@@ -120,16 +121,17 @@ class PeriodCapturePayload(TypedDict):
     """Index of the captured period in the model horizon."""
 
     kernel_kwargs: PeriodKernelKwargs
-    """The arguments the period adapter was called with."""
+    """The arguments the period adapter was called with.
 
-    core_tile_widths: CoreTileWidths
+    Every regime's next-period value is present: one the capture did not hold
+    is its template.
+    """
+
+    core_tile_widths: frozendict[str, frozendict[str, int]]
     """Width per execution axis of every core, keyed by core name."""
 
-    layouts: NotRequired[PeriodLayouts]
+    layouts: PeriodLayouts | None = None
     """The device layout the period ran on, when the capture recorded one."""
-
-    next_value_templates: NotRequired[dict[RegimeName, jax.ShapeDtypeStruct]]
-    """Each regime's value shape and dtype, when the inputs hold only computed ones."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -171,10 +173,10 @@ def replay_period(*, directory: Path) -> PeriodReplay:
     """
     payload = _load_capture_payload(directory=directory)
 
-    regime = payload["regime"]
-    period = payload["period"]
-    kernel_kwargs = payload["kernel_kwargs"]
-    core_tile_widths = payload["core_tile_widths"]
+    regime = payload.regime
+    period = payload.period
+    kernel_kwargs = payload.kernel_kwargs
+    core_tile_widths = payload.core_tile_widths
 
     output = _run_period_kernel(
         regime=regime,
@@ -215,19 +217,18 @@ def _load_capture_payload(*, directory: Path) -> PeriodCapturePayload:
         raise ValueError(msg)
     with (directory / _PAYLOAD_NAME).open("rb") as stream:
         payload = cloudpickle.load(stream)
-    if not _is_period_capture_payload(payload):
+    if not isinstance(payload, dict):
         msg = "A period capture payload must be a dictionary."
         raise TypeError(msg)
-    loaded = payload.copy()
-    loaded["core_tile_widths"] = _normalize_core_tile_widths(
-        raw=payload["core_tile_widths"]
-    )
+    _fail_if_capture_entries_are_malformed(payload)
+    kernel_kwargs: PeriodKernelKwargs = payload["kernel_kwargs"]
+    core_tile_widths = _normalize_core_tile_widths(raw=payload["core_tile_widths"])
     if "next_value_templates" in payload:
         # The capture held only the values the solve had computed. Every other
         # regime keeps its place as a template on the default device, where
         # every unpickled array lands; no program reads it, and nothing is
         # allocated for it.
-        kernel_kwargs = payload["kernel_kwargs"].copy()
+        kernel_kwargs = kernel_kwargs.copy()
         held = kernel_kwargs["next_regime_to_V_arr"]
         default = jax.sharding.make_single_device_sharding(jax.devices()[0])
         kernel_kwargs["next_regime_to_V_arr"] = frozendict(
@@ -240,23 +241,27 @@ def _load_capture_payload(*, directory: Path) -> PeriodCapturePayload:
                 for name, template in payload["next_value_templates"].items()
             }
         )
-        loaded["kernel_kwargs"] = kernel_kwargs
-    return loaded
+    layouts = payload.get(LAYOUTS_KEY)
+    if layouts is not None and not isinstance(layouts, PeriodLayouts):
+        msg = f"A capture's {LAYOUTS_KEY!r} block must be a PeriodLayouts."
+        raise TypeError(msg)
+    return PeriodCapturePayload(
+        regime=payload["regime"],
+        period=payload["period"],
+        kernel_kwargs=kernel_kwargs,
+        core_tile_widths=core_tile_widths,
+        layouts=layouts,
+    )
 
 
-def _is_period_capture_payload(
-    obj: object,  # noqa: PAN001 - an unpickled payload is any object until narrowed
+def _fail_if_capture_entries_are_malformed(
+    obj: dict[str, object],  # noqa: PAN001 - an unpickled payload holds any object until narrowed
     /,
-) -> TypeGuard[PeriodCapturePayload]:
-    """Whether `obj` is a dictionary holding every required capture entry.
+) -> None:
+    """Refuse a capture lacking a required entry or holding one at the wrong type.
 
-    Returns `False` for anything but a dictionary. A dictionary that lacks a
-    required entry, or holds one at the wrong top-level type, is refused naming
-    that entry. The optional `layouts` block is checked where it is read, by
-    `_require_period_layouts`.
+    The error names that entry.
     """
-    if not isinstance(obj, dict):
-        return False
     for key in ("regime", "period", "kernel_kwargs", "core_tile_widths"):
         if key not in obj:
             msg = f"Period capture is missing required {key!r}."
@@ -273,7 +278,6 @@ def _is_period_capture_payload(
                 f"({type(obj[key]).__name__})."
             )
             raise TypeError(msg)
-    return True
 
 
 def _normalize_core_tile_widths(
@@ -561,15 +565,15 @@ def replay_period_on_recorded_layout(
         payload=payload, directory=directory, devices=tuple(devices)
     )
     output = _run_period_kernel(
-        regime=payload["regime"],
+        regime=payload.regime,
         capture_target=None,
         compiled_cores=compiled_cores,
         **kernel_kwargs,
     )
     return PeriodReplay(
         regime_name=kernel_kwargs["regime_name"],
-        period=payload["period"],
-        age=age_at(ages=kernel_kwargs["ages"], step=payload["period"]),
+        period=payload.period,
+        age=age_at(ages=kernel_kwargs["ages"], step=payload.period),
         output=output,
         scope="layout",
     )
@@ -596,10 +600,10 @@ def prepare_recorded_period(
             for name, core in recorded_cores.items()
         }
     )
-    regime = payload["regime"]
-    period = payload["period"]
+    regime = payload.regime
+    period = payload.period
     kernel_kwargs = _restore_recorded_layout(
-        kernel_kwargs=payload["kernel_kwargs"],
+        kernel_kwargs=payload.kernel_kwargs,
         leaves=layouts.leaves,
         device_by_recorded_id=device_by_recorded_id,
     )
@@ -609,7 +613,7 @@ def prepare_recorded_period(
         regime=regime,
         period=period,
         kernel_kwargs=kernel_kwargs,
-        core_tile_widths=payload["core_tile_widths"],
+        core_tile_widths=payload.core_tile_widths,
         recorded_core_layouts=recorded_cores,
         replay_devices_by_id=frozendict({int(device.id): device for device in devices}),
         core_donations=frozendict(
@@ -630,7 +634,7 @@ def _require_period_layouts(
     *, payload: PeriodCapturePayload, directory: Path
 ) -> PeriodLayouts:
     """Return the capture's layout block, refusing a capture that has none."""
-    layouts = payload.get(LAYOUTS_KEY)
+    layouts = payload.layouts
     if layouts is None:
         msg = (
             f"The capture in {directory} records no {LAYOUTS_KEY!r} block, so its "
@@ -638,9 +642,6 @@ def _require_period_layouts(
             "which reports scope 'logical'."
         )
         raise ValueError(msg)
-    if not isinstance(layouts, PeriodLayouts):
-        msg = f"A capture's {LAYOUTS_KEY!r} block must be a PeriodLayouts."
-        raise TypeError(msg)
     if layouts.route not in _SUPPORTED_LAYOUT_ROUTES:
         msg = (
             f"replay_period_on_recorded_layout supports route(s) "
