@@ -230,6 +230,17 @@ repos:
         files: ^(src/_lcm/.*|tests/ci/engine_mapping_annotations)\.py$
         pass_filenames: false
         require_serial: true
+      # Manual until the engine has no finding left: then drop `stages` so it
+      # runs at commit. Run it with `prek run immutable-boundaries --all-files
+      # --hook-stage manual`.
+      - id: immutable-boundaries
+        name: engine boundaries carry immutable containers
+        entry: pixi run -e type-checking python -m tests.ci.immutable_boundaries
+        language: system
+        files: ^src/_lcm/.*\.py$
+        require_serial: true
+        stages:
+          - manual
       # Whole-repository analysis: a change in one file can orphan code in another.
       - id: dead-code
         name: no internal or test code without a caller
@@ -319,6 +330,7 @@ ci:
     - precise-annotations
     - mapping-order
     - engine-mapping-annotations
+    - immutable-boundaries
     - dead-code
     - ty
     - pixi-lock-check
