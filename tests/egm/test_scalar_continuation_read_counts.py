@@ -92,11 +92,11 @@ def test_scalar_owned_read_counts_actual_first_node_and_rescore_activity() -> No
     assert data is not None
     raw_pool = args["next_query_pool"]
     assert isinstance(raw_pool, Mapping)
-    pool: dict[str, EconFunctionArg] = {}
+    entries: dict[str, EconFunctionArg] = {}
     for name, item in raw_pool.items():
         assert isinstance(item, jax.Array | float | int)
-        pool[name] = item
-    prepared = query.prepare(pool=pool)
+        entries[name] = item
+    prepared = query.prepare(pool=frozendict(entries))
     operands: _ScalarReadInputs = {
         "query": jnp.asarray(points[:3]),
         "grid": grid,

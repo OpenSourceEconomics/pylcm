@@ -61,7 +61,7 @@ def test_compact_witness_matches_literal_complete_ij_reference(
             "z": jnp.asarray(z, dtype=jnp.int32),
         }
     )
-    kwargs = {"age": jnp.int32(1), "period": jnp.int32(1)}
+    kwargs = frozendict({"age": jnp.int32(1), "period": jnp.int32(1)})
     law = checks._NamedArgumentsCall(
         func=_literal_law, names=frozenset({"x", "y", "age", "period"})
     )
@@ -93,7 +93,7 @@ def test_compact_witness_matches_literal_complete_ij_reference(
     assert all(value.shape == () for value in point.values())
     if expected is not None:
         assert tuple(int(point[name]) for name in ("x", "y", "z")) == expected
-    changed, _ = run(grids, {"age": jnp.int32(0), "period": jnp.int32(0)})
+    changed, _ = run(grids, frozendict({"age": jnp.int32(0), "period": jnp.int32(0)}))
     assert not bool(changed)
 
 

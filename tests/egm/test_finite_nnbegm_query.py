@@ -24,7 +24,7 @@ from _lcm.solution.negm import (
     _with_no_adjustment_outer_function,
     _without_outer_post_decision,
 )
-from _lcm.typing import EconFunction, EconFunctionKwargs, EconFunctionsMapping
+from _lcm.typing import EconFunction, EconFunctionsMapping
 from lcm.typing import BoolND, ContinuousAction, ContinuousState, FloatND
 from tests.conftest import DECIMAL_PRECISION, EXACT_KERNEL_SKIP_REASON
 from tests.egm.test_nbegm_conditional_query_producer import _OwnedQueryStep
@@ -304,15 +304,14 @@ def _read(
             passive_grids=(jnp.asarray((0.0, 1.0)),),
             action_names=actions,
             action_values=(jnp.asarray((0, 1), dtype=jnp.int32),) if actions else (),
-            pool=cast(
-                "EconFunctionKwargs",
+            pool=frozendict(
                 {
                     "liquid": jnp.asarray(1.0),
                     "stock": jnp.asarray(passive),
                     "floor_scale": jnp.asarray(floor_scale),
                     "bonus": jnp.asarray(bonus),
                     "discount_factor": jnp.asarray(0.0),
-                },
+                }
             ),
             euler_gradient=jnp.asarray(gradient),
             collect_continuation_read_counts=False,

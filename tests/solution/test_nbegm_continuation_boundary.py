@@ -89,7 +89,9 @@ def test_interval_readers_keep_immutable_pools() -> None:
     assert isinstance(reader, nbegm_consumer._NBEGMIntervalContinuation)
     assert isinstance(reader.bind, partial)
     assert isinstance(reader.bind.keywords["base_pool"], frozendict)
-    block = reader.bind(action_binding={"action": jnp.asarray(1, dtype=jnp.int32)})
+    block = reader.bind(
+        action_binding=frozendict({"action": jnp.asarray(1, dtype=jnp.int32)})
+    )
     rows = block.interval_rows
     assert isinstance(rows, partial)
     assert isinstance(rows.keywords["combo_pool"], frozendict)

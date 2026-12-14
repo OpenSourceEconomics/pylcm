@@ -526,7 +526,7 @@ def test_original_liquid_probe_transform_bytes_under_admission(
 
     function = _curved_probe_budget if scalar else _vector_probe_law
     points = jnp.asarray([0.375, 0.625, 1.125], dtype=canonical_float_dtype())
-    arguments = {"coefficient": jnp.asarray(0.75, dtype=points.dtype)}
+    arguments = frozendict({"coefficient": jnp.asarray(0.75, dtype=points.dtype)})
     derivative = _DynamicLiquidProbe(func=function, liquid_name="wealth", scalar=scalar)
     for _ in range(order):
         derivative = jax.grad(derivative) if scalar else jax.jacfwd(derivative)

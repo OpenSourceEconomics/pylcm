@@ -4360,14 +4360,16 @@ class _LiquidAffinityProbe:
             )
             if name is not None
         )
-        cell = {
-            name: rung.argument(
-                name=name,
-                probe_arguments=self.probe_arguments,
-                materializer=self.materializer,
-            )
-            for name in cell_names
-        }
+        cell = frozendict(
+            {
+                name: rung.argument(
+                    name=name,
+                    probe_arguments=self.probe_arguments,
+                    materializer=self.materializer,
+                )
+                for name in cell_names
+            }
+        )
         table = rung.argument(
             name=source.threshold_param_name,
             probe_arguments=self.probe_arguments,
@@ -4577,15 +4579,17 @@ class _LiquidAffinityProbe:
         one traced call per point.
         """
         if self.derivative_programs is not None:
-            arguments = {
-                name: rung.argument(
-                    name=name,
-                    probe_arguments=self.probe_arguments,
-                    materializer=self.materializer,
-                )
-                for name in self.arg_names
-                if name != self.liquid_name
-            }
+            arguments = frozendict(
+                {
+                    name: rung.argument(
+                        name=name,
+                        probe_arguments=self.probe_arguments,
+                        materializer=self.materializer,
+                    )
+                    for name in self.arg_names
+                    if name != self.liquid_name
+                }
+            )
             return evaluate_probe_stage(
                 function=functools.partial(
                     _evaluate_liquid_probe_program,
@@ -5688,13 +5692,15 @@ def _worst_liquid_jacobian(
                     arguments=frozendict(
                         {
                             "points": samples,
-                            "arguments": {
-                                name: arg
-                                for position, (name, arg) in enumerate(
-                                    zip(arg_names, args, strict=True)
-                                )
-                                if position != liquid_pos
-                            },
+                            "arguments": frozendict(
+                                {
+                                    name: arg
+                                    for position, (name, arg) in enumerate(
+                                        zip(arg_names, args, strict=True)
+                                    )
+                                    if position != liquid_pos
+                                }
+                            ),
                         }
                     ),
                     materializer=materializer,
@@ -7277,7 +7283,7 @@ def _cliff_targets_at_midpoint(
     liquid_name: str,
 ) -> FloatND:
     """The cliff targets with the liquid state bound to one interval's node."""
-    return targets_for_pool(pool={**combo_pool, liquid_name: midpoint})
+    return targets_for_pool(pool=frozendict({**combo_pool, liquid_name: midpoint}))
 
 
 def _jump_breakpoint_states(*, statics: _NBEGMRideAlongStatics) -> frozenset[str]:
