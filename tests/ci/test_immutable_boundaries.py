@@ -3,9 +3,11 @@ from pathlib import Path
 import pytest
 
 from tests.ci.immutable_boundaries import (
+    WRITABLE_ARRAY_NAMES,
     BoundaryViolation,
     find_boundary_violations,
     main,
+    writable_array_names,
 )
 
 REFUSED = (
@@ -367,6 +369,264 @@ def test_unused_cast_noqa_is_reported(tmp_path: Path) -> None:
     text = CAST + "x = cast(int, g())  # noqa: IMM008 - stale\n"
 
     assert _summarize(_violations(tmp_path=tmp_path, text=text)) == [(2, "IMM006")]
+
+
+METHOD = "class C:\n    def __init__(self) -> None:\n"
+
+INSTANCE_ATTRIBUTES = (
+    pytest.param(METHOD + "        self.x = {}\n", [(3, "IMM009")], id="dict"),
+    pytest.param(
+        METHOD + "        self.x = [i for i in range(3)]\n",
+        [(3, "IMM009")],
+        id="list-comprehension",
+    ),
+    pytest.param(
+        "from collections import defaultdict\n"
+        + METHOD
+        + "        self.x = defaultdict(list)\n",
+        [(4, "IMM009")],
+        id="constructor",
+    ),
+    pytest.param(
+        METHOD + "        self.x = self.y = set()\n",
+        [(3, "IMM009"), (3, "IMM009")],
+        id="chained",
+    ),
+    pytest.param(
+        "class C:\n    @classmethod\n    def make(cls) -> None:\n        cls.x = []\n",
+        [(4, "IMM009")],
+        id="classmethod",
+    ),
+)
+
+INSTANCE_ATTRIBUTES_ALLOWED = (
+    pytest.param(METHOD + "        self.x = ()\n", id="tuple"),
+    pytest.param(METHOD + "        x = {}\n        del x\n", id="local"),
+    pytest.param("def f(obj: C) -> None:\n    obj.x = {}\n", id="function"),
+    pytest.param(
+        "class C:\n    @staticmethod\n    def f(obj: C) -> None:\n        obj.x = {}\n",
+        id="staticmethod",
+    ),
+    pytest.param(
+        METHOD + "        def g() -> None:\n            self.x = {}\n",
+        id="nested-function",
+    ),
+)
+
+CONTEXT_VARIABLES = (
+    pytest.param(
+        "from contextvars import ContextVar\n_V = ContextVar('v', default=None)\n",
+        [(2, "IMM010")],
+        id="unannotated",
+    ),
+    pytest.param(
+        "import contextvars\n_V = contextvars.ContextVar('v')\n",
+        [(2, "IMM010")],
+        id="module-attribute",
+    ),
+    pytest.param(
+        "from contextvars import ContextVar\n_V = ContextVar[dict[str, int]]('v')\n",
+        [(2, "IMM001")],
+        id="subscripted-mutable",
+    ),
+    pytest.param(
+        "from contextvars import ContextVar\n"
+        "_V: ContextVar[list[int]] = ContextVar('v')\n",
+        [(2, "IMM001")],
+        id="annotated-mutable",
+    ),
+)
+
+CONTEXT_VARIABLES_ALLOWED = (
+    pytest.param(
+        "from contextvars import ContextVar\n"
+        "_V = ContextVar[tuple[int, ...] | None]('v', default=None)\n",
+        id="subscripted",
+    ),
+    pytest.param(
+        "from contextvars import ContextVar\n"
+        "_V: ContextVar[frozendict[str, int]] = ContextVar('v')\n",
+        id="annotated",
+    ),
+    pytest.param(
+        "from contextvars import ContextVar\n"
+        "def f() -> None:\n    v = ContextVar('v')\n    del v\n",
+        id="local",
+    ),
+)
+
+NUMPY = "import numpy as np\nimport numpy.typing as npt\n"
+
+STORED_ARRAYS = (
+    pytest.param(NUMPY + "class C:\n    a: np.ndarray\n", [(4, "IMM011")], id="np"),
+    pytest.param(
+        "import numpy\nclass C:\n    def __init__(self, a: numpy.ndarray) -> None:\n"
+        "        self.a: numpy.ndarray = a\n",
+        [(4, "IMM011")],
+        id="self-attribute",
+    ),
+    pytest.param(
+        NUMPY + "from dataclasses import dataclass\n@dataclass(frozen=True)\n"
+        "class C:\n    a: npt.NDArray[np.float64] | None\n",
+        [(6, "IMM011")],
+        id="frozen-dataclass-ndarray",
+    ),
+    pytest.param(
+        "from _lcm.typing import HostArray\nclass C:\n    a: 'HostArray'\n",
+        [(3, "IMM011")],
+        id="host-array-string",
+    ),
+    pytest.param(
+        NUMPY + "from jaxtyping import Float\nclass C:\n"
+        "    a: Float[np.ndarray, 'n']\n",
+        [(5, "IMM011")],
+        id="jaxtyping",
+    ),
+    pytest.param(
+        NUMPY + "type Grid = npt.NDArray[np.float64]\ntype Grids = tuple[Grid, ...]\n"
+        "class C:\n    g: Grids\n",
+        [(6, "IMM011")],
+        id="local-alias-of-alias",
+    ),
+    pytest.param(
+        "from _lcm.typing import PytreeValue\nclass C:\n    v: PytreeValue\n",
+        [(3, "IMM011")],
+        id="engine-tree-alias",
+    ),
+    pytest.param(
+        NUMPY + "class C:\n    a: dict[str, np.ndarray]\n",
+        [(4, "IMM001"), (4, "IMM011")],
+        id="also-a-container",
+    ),
+)
+
+STORED_ARRAYS_ALLOWED = (
+    pytest.param(
+        "from _lcm.typing import ReadOnlyHostArray\nclass C:\n"
+        "    a: ReadOnlyHostArray\n",
+        id="read-only",
+    ),
+    pytest.param(
+        "from _lcm.typing import ReadOnlyHostArray\n"
+        "type Grid = ReadOnlyHostArray | None\nclass C:\n    a: Grid\n",
+        id="alias-on-read-only",
+    ),
+    pytest.param(
+        "import jax\nfrom jaxtyping import Array, Float\nclass C:\n"
+        "    a: jax.Array\n    b: Float[Array, 'n']\n",
+        id="jax",
+    ),
+    pytest.param(
+        NUMPY + "def f(*, a: np.ndarray) -> npt.NDArray[np.float64]: ...\n",
+        id="parameter-and-return",
+    ),
+    pytest.param(
+        NUMPY + "from collections.abc import Callable\n"
+        "type Builder = Callable[..., np.ndarray]\nclass C:\n    f: Builder\n"
+        "    g: Callable[[np.ndarray], np.ndarray]\n",
+        id="stored-function",
+    ),
+)
+
+CACHED_ARRAYS = (
+    pytest.param(
+        NUMPY + "import functools\n@functools.cache\ndef f() -> np.ndarray: ...\n",
+        [(5, "IMM012")],
+        id="cache",
+    ),
+    pytest.param(
+        NUMPY + "from functools import lru_cache\n@lru_cache(maxsize=4)\n"
+        "def f() -> npt.NDArray[np.float64]: ...\n",
+        [(5, "IMM012")],
+        id="lru-cache-call",
+    ),
+    pytest.param(
+        NUMPY + "from functools import lru_cache\n@lru_cache\n"
+        "def f() -> np.ndarray | None: ...\n",
+        [(5, "IMM012")],
+        id="lru-cache-bare",
+    ),
+    pytest.param(
+        "import functools\nfrom _lcm.typing import HostArray\nclass C:\n"
+        "    @functools.cached_property\n    def a(self) -> HostArray: ...\n",
+        [(5, "IMM012")],
+        id="cached-property",
+    ),
+)
+
+CACHED_ARRAYS_ALLOWED = (
+    pytest.param(
+        "import functools\nfrom _lcm.typing import ReadOnlyHostArray\n"
+        "@functools.cache\ndef f() -> ReadOnlyHostArray: ...\n",
+        id="read-only",
+    ),
+    pytest.param(NUMPY + "def f() -> np.ndarray: ...\n", id="uncached"),
+)
+
+
+@pytest.mark.parametrize(("text", "expected"), INSTANCE_ATTRIBUTES)
+def test_unannotated_mutable_instance_attribute_is_reported(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str]]
+) -> None:
+    """`self.x = <mutable container>` in a method is reported."""
+    assert _summarize(_violations(tmp_path=tmp_path, text=text)) == expected
+
+
+@pytest.mark.parametrize("text", INSTANCE_ATTRIBUTES_ALLOWED)
+def test_other_attribute_assignment_passes(*, tmp_path: Path, text: str) -> None:
+    """Immutable values, locals and non-method assignments report nothing."""
+    assert _violations(tmp_path=tmp_path, text=text) == ()
+
+
+@pytest.mark.parametrize(("text", "expected"), CONTEXT_VARIABLES)
+def test_module_context_variable_needs_its_type(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str]]
+) -> None:
+    """A module `ContextVar` without its type is reported; a typed one is checked."""
+    assert _summarize(_violations(tmp_path=tmp_path, text=text)) == expected
+
+
+@pytest.mark.parametrize("text", CONTEXT_VARIABLES_ALLOWED)
+def test_typed_context_variable_passes(*, tmp_path: Path, text: str) -> None:
+    """A `ContextVar` typed with an immutable value, or a local one, passes."""
+    assert _violations(tmp_path=tmp_path, text=text) == ()
+
+
+@pytest.mark.parametrize(("text", "expected"), STORED_ARRAYS)
+def test_stored_writable_array_is_reported(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str]]
+) -> None:
+    """An attribute typed as a writable NumPy array is reported."""
+    assert _summarize(_violations(tmp_path=tmp_path, text=text)) == expected
+
+
+@pytest.mark.parametrize("text", STORED_ARRAYS_ALLOWED)
+def test_read_only_jax_or_passed_array_passes(*, tmp_path: Path, text: str) -> None:
+    """Read-only and JAX arrays, parameters and plain returns report nothing."""
+    assert _violations(tmp_path=tmp_path, text=text) == ()
+
+
+@pytest.mark.parametrize(("text", "expected"), CACHED_ARRAYS)
+def test_cached_writable_array_is_reported(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str]]
+) -> None:
+    """A cached function that returns a writable NumPy array is reported."""
+    assert _summarize(_violations(tmp_path=tmp_path, text=text)) == expected
+
+
+@pytest.mark.parametrize("text", CACHED_ARRAYS_ALLOWED)
+def test_cached_read_only_or_uncached_array_passes(
+    *, tmp_path: Path, text: str
+) -> None:
+    """A cached read-only array and an uncached writable one report nothing."""
+    assert _violations(tmp_path=tmp_path, text=text) == ()
+
+
+def test_engine_array_aliases_match_the_engine_typing_module() -> None:
+    """The fixed engine alias list is what `_lcm/typing.py` defines today."""
+    source = (Path(__file__).parents[2] / "src/_lcm/typing.py").read_text()
+
+    assert writable_array_names(source=source) == WRITABLE_ARRAY_NAMES
 
 
 def test_noqa_with_reason_silences_the_finding(tmp_path: Path) -> None:

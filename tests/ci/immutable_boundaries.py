@@ -24,7 +24,24 @@ one function body. The rules:
   `frozenset` anywhere in it, applied to a dict, list or set display or
   comprehension or a mutable constructor call: always wrong;
 - `IMM008`: any other `typing.cast` whose target names one of those three; it
-  needs `# noqa: IMM008 - <why the value is immutable>`.
+  needs `# noqa: IMM008 - <why the value is immutable>`;
+- `IMM009`: `self.x = <mutable container>` without an annotation in a method,
+  where `self` is the method's first parameter (not in a `staticmethod`, not in
+  a function nested in the method);
+- `IMM010`: a module-level `ContextVar(...)` bound without an annotation and
+  without a subscript; `X: ContextVar[T] = ContextVar(...)` and
+  `ContextVar[T](...)` are checked by `IMM001` instead;
+- `IMM011`: a class or dataclass attribute (class body or `self.x: T`) whose
+  annotation names a writable NumPy array type;
+- `IMM012`: a function decorated with `functools.cache`, `lru_cache` or
+  `cached_property` whose return annotation names a writable NumPy array type.
+
+A writable NumPy array type is `ndarray`, `NDArray`, `HostArray`, one of the
+`_lcm.typing` aliases that admit a host array (`WRITABLE_ARRAY_NAMES`, a fixed
+list that a test compares with that module), or a `type` alias of the checked
+file built on any of these. `ReadOnlyHostArray` is never writable; jaxtyping
+wrappers count through their first argument; JAX arrays never count. Parameters
+and ordinary returns typed as arrays are not reported.
 
 The cast codes apply anywhere in a file, function bodies included, and are
 reported on the line where the `cast(` call starts. A cast is `typing.cast`
@@ -44,7 +61,8 @@ are never refused. Their arguments are checked like any other.
 An annotation is read the way `precise_annotations` reads it: a string is
 parsed as the type it spells, `Annotated` and jaxtyping dtypes contribute only
 their first argument, `Literal` and `type[...]` contribute nothing. `*args`,
-`**kwargs` and local variables are not boundaries. `np.ndarray` is out of scope.
+`**kwargs` and local variables are not boundaries. `IMM001` does not look at
+NumPy arrays; `IMM011` and `IMM012` do.
 
 An annotation is reported once, at its start, naming every refused container
 in it. A deliberate finding takes `# noqa: IMMxxx - <reason>` on the reported
@@ -104,6 +122,64 @@ _TYPING_MODULES = frozenset({"typing", "typing_extensions"})
 _SUMMARY_OPTION = "--summary"
 
 type _Scope = Literal["module", "class", "function"]
+
+_ARRAY_TYPES = frozenset({"HostArray", "NDArray", "ndarray"})
+_READ_ONLY_ARRAY = "ReadOnlyHostArray"
+# The aliases in `_lcm.typing` that admit a writable host array, a fixed list that
+# a test compares with that module.
+WRITABLE_ARRAY_NAMES = _ARRAY_TYPES | frozenset(
+    {
+        "ArgumentTree",
+        "ArtifactPayload",
+        "AvailableOperands",
+        "FootprintTree",
+        "ProjectionOperands",
+        "PytreeByPeriod",
+        "PytreeChild",
+        "PytreeValue",
+        "QAndFArg",
+        "QAndFKwargs",
+        "QueryArguments",
+        "UncheckedArtifact",
+        "_ArgumentValueForTy",
+        "_FootprintViewOrTree",
+        "_PytreeValueForTy",
+    }
+)
+_CACHES = frozenset({"cache", "cached_property", "lru_cache"})
+# A stored function is not a stored array, whatever it returns.
+_ARRAY_OPAQUE = _NO_ARGUMENTS_READ | {"Callable"}
+
+
+def writable_array_names(
+    *, source: SourceText, known: frozenset[str] = _ARRAY_TYPES
+) -> frozenset[str]:
+    """Return `known` and every `type` alias in `source` built on one of them.
+
+    `ReadOnlyHostArray` is never writable, whatever it is built on.
+    """
+    tree = ast.parse(source)
+    return _array_names(tree=tree, names=_imported_names(tree=tree), known=known)
+
+
+def _array_names(
+    *, tree: ast.Module, names: _Names, known: frozenset[str]
+) -> frozenset[str]:
+    aliases = tuple(
+        (
+            node.name.id,
+            frozenset(_heads(node=node.value, names=names, opaque=_ARRAY_OPAQUE)),
+        )
+        for node in ast.walk(tree)
+        if isinstance(node, ast.TypeAlias) and node.name.id != _READ_ONLY_ARRAY
+    )
+    found = known
+    # ponytail: one pass per alias depth, quadratic in the alias count of a file.
+    while grown := frozenset(
+        name for name, heads in aliases if heads & found and name not in found
+    ):
+        found |= grown
+    return found
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -210,7 +286,13 @@ def _findings_for_source(*, source: SourceText) -> list[_Finding]:
 
 def _raw_findings(*, tree: ast.Module, names: _Names) -> Iterator[_Finding]:
     yield from _module_state(statements=tree.body, names=names)
-    yield from _scope(statements=tree.body, names=names, kind="module")
+    yield from _scope(
+        statements=tree.body,
+        names=names,
+        kind="module",
+        arrays=_array_names(tree=tree, names=names, known=WRITABLE_ARRAY_NAMES),
+        receiver=None,
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and _is_typing_cast(node=node.func, names=names):
             yield from _cast(node=node, names=names)
@@ -259,39 +341,86 @@ def _cast(*, node: ast.Call, names: _Names) -> Iterator[_Finding]:
     )
 
 
-def _heads(*, node: ast.expr, names: _Names) -> Iterator[str]:
-    """Yield the name of every type head in a type expression, strings parsed."""
+def _heads(
+    *, node: ast.expr, names: _Names, opaque: frozenset[str] = _NO_ARGUMENTS_READ
+) -> Iterator[str]:
+    """Yield the name of every type head in a type expression, strings parsed.
+
+    The arguments of a head in `opaque` are not read.
+    """
     if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
         head = _head_name(
             node=node.value if isinstance(node, ast.Subscript) else node, names=names
         )
         if head is not None:
             yield head
-        if head in _NO_ARGUMENTS_READ:
+        if head in opaque:
             return
     for child, _ in _type_children(node=node, line_offset=0, names=names):
-        yield from _heads(node=child, names=names)
+        yield from _heads(node=child, names=names, opaque=opaque)
 
 
 def _scope(
-    *, statements: list[ast.stmt], names: _Names, kind: _Scope
+    *,
+    statements: list[ast.stmt],
+    names: _Names,
+    kind: _Scope,
+    arrays: frozenset[str],
+    receiver: str | None,
 ) -> Iterator[_Finding]:
-    """Walk one module, class or function body; `kind` names the scope."""
+    """Walk one module, class or function body.
+
+    `kind` names the scope, `arrays` the names of writable array types, and
+    `receiver` the first parameter of the method whose body this is.
+    """
     for statement in statements:
         if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
-            yield from _function(node=statement, names=names)
+            yield from _function(
+                node=statement, names=names, arrays=arrays, method=kind == "class"
+            )
         elif isinstance(statement, ast.ClassDef):
-            yield from _class(node=statement, names=names)
+            yield from _class(node=statement, names=names, arrays=arrays)
         elif isinstance(statement, ast.TypeAlias):
             yield from _type_params(params=statement.type_params, names=names)
             yield from _alias(node=statement, value=statement.value, names=names)
         elif isinstance(statement, ast.AnnAssign):
-            yield from _annotated_assignment(node=statement, names=names, kind=kind)
+            yield from _annotated_assignment(
+                node=statement, names=names, kind=kind, arrays=arrays
+            )
         elif isinstance(statement, ast.Assign):
             yield from _assignment(node=statement, names=names, kind=kind)
+            yield from _instance_attributes(
+                node=statement, names=names, receiver=receiver
+            )
         else:
             for block in _blocks(statement):
-                yield from _scope(statements=block, names=names, kind=kind)
+                yield from _scope(
+                    statements=block,
+                    names=names,
+                    kind=kind,
+                    arrays=arrays,
+                    receiver=receiver,
+                )
+
+
+def _instance_attributes(
+    *, node: ast.Assign, names: _Names, receiver: str | None
+) -> Iterator[_Finding]:
+    if receiver is None or not _is_mutable_value(node=node.value, names=names):
+        return
+    for target in node.targets:
+        if (
+            isinstance(target, ast.Attribute)
+            and isinstance(target.value, ast.Name)
+            and target.value.id == receiver
+        ):
+            yield _Finding(
+                line=target.lineno,
+                column=target.col_offset + 1,
+                code="IMM009",
+                message=f"instance attribute `{target.attr}` bound to a mutable "
+                "container",
+            )
 
 
 def _blocks(statement: ast.stmt) -> Iterator[list[ast.stmt]]:
@@ -307,10 +436,38 @@ def _blocks(statement: ast.stmt) -> Iterator[list[ast.stmt]]:
 
 
 def _function(
-    *, node: ast.FunctionDef | ast.AsyncFunctionDef, names: _Names
+    *,
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    names: _Names,
+    arrays: frozenset[str],
+    method: bool,
 ) -> Iterator[_Finding]:
+    """Check a function; `method` says whether a class body defines it."""
     yield from _type_params(params=node.type_params, names=names)
     arguments = node.args
+    decorators = frozenset(
+        _head_name(
+            node=decorator.func if isinstance(decorator, ast.Call) else decorator,
+            names=names,
+        )
+        for decorator in node.decorator_list
+    )
+    if decorators & _CACHES and node.returns is not None:
+        writable = _writable_arrays(node=node.returns, names=names, arrays=arrays)
+        if writable:
+            yield _Finding(
+                line=node.lineno,
+                column=node.col_offset + 1,
+                code="IMM012",
+                message=f"cached function returns a writable array: {writable}; "
+                "return a `ReadOnlyHostArray`",
+            )
+    positional = (*arguments.posonlyargs, *arguments.args)
+    receiver = (
+        positional[0].arg
+        if method and positional and "staticmethod" not in decorators
+        else None
+    )
     for argument in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs):
         yield from _annotation(
             node=argument.annotation,
@@ -321,15 +478,35 @@ def _function(
     yield from _annotation(
         node=node.returns, names=names, what="return", outer_iterable=True
     )
-    yield from _scope(statements=node.body, names=names, kind="function")
+    yield from _scope(
+        statements=node.body,
+        names=names,
+        kind="function",
+        arrays=arrays,
+        receiver=receiver,
+    )
 
 
-def _class(*, node: ast.ClassDef, names: _Names) -> Iterator[_Finding]:
+def _writable_arrays(*, node: ast.expr, names: _Names, arrays: frozenset[str]) -> str:
+    """Return the writable array types in a type expression as "`a`, `b`", or ""."""
+    found = dict.fromkeys(
+        head
+        for head in _heads(node=node, names=names, opaque=_ARRAY_OPAQUE)
+        if head in arrays
+    )
+    return ", ".join(f"`{name}`" for name in found)
+
+
+def _class(
+    *, node: ast.ClassDef, names: _Names, arrays: frozenset[str]
+) -> Iterator[_Finding]:
     if any(_head_name(node=base, names=names) == "TypedDict" for base in node.bases):
         yield _typed_dict(node=node)
         return
     yield from _type_params(params=node.type_params, names=names)
-    yield from _scope(statements=node.body, names=names, kind="class")
+    yield from _scope(
+        statements=node.body, names=names, kind="class", arrays=arrays, receiver=None
+    )
 
 
 def _typed_dict(*, node: ast.ClassDef | ast.Assign) -> _Finding:
@@ -356,7 +533,7 @@ def _type_params(*, params: list[ast.type_param], names: _Names) -> Iterator[_Fi
 
 
 def _annotated_assignment(
-    *, node: ast.AnnAssign, names: _Names, kind: _Scope
+    *, node: ast.AnnAssign, names: _Names, kind: _Scope, arrays: frozenset[str]
 ) -> Iterator[_Finding]:
     if _head_name(node=node.annotation, names=names) == "TypeAlias":
         if node.value is not None:
@@ -372,13 +549,36 @@ def _annotated_assignment(
         what=f"{what} `{_target_name(node.target)}`",
         outer_iterable=False,
     )
+    if attribute or kind == "class":
+        writable = _writable_arrays(node=node.annotation, names=names, arrays=arrays)
+        if writable:
+            yield _Finding(
+                line=node.annotation.lineno,
+                column=node.annotation.col_offset + 1,
+                code="IMM011",
+                message=f"attribute `{_target_name(node.target)}` stores a writable "
+                f"array: {writable}; use `ReadOnlyHostArray`",
+            )
     if kind == "class" and node.value is not None:
         yield from _class_default(value=node.value, names=names)
 
 
 def _assignment(*, node: ast.Assign, names: _Names, kind: _Scope) -> Iterator[_Finding]:
     (target, *others) = node.targets
-    if _call_head(node=node.value, names=names) == "TypedDict":
+    value = node.value
+    if (
+        kind == "module"
+        and isinstance(value, ast.Call)
+        and _head_name(
+            node=value.func.value
+            if isinstance(value.func, ast.Subscript)
+            else value.func,
+            names=names,
+        )
+        == "ContextVar"
+    ):
+        yield from _context_variable(call=value, target=target, names=names)
+    elif _call_head(node=node.value, names=names) == "TypedDict":
         yield _typed_dict(node=node)
     elif _call_head(node=node.value, names=names) in {"TypeAliasType", "NewType"}:
         call = node.value
@@ -394,6 +594,28 @@ def _assignment(*, node: ast.Assign, names: _Names, kind: _Scope) -> Iterator[_F
         yield from _alias(node=node, value=node.value, names=names)
     elif kind == "class":
         yield from _class_default(value=node.value, names=names)
+
+
+def _context_variable(
+    *, call: ast.Call, target: ast.expr, names: _Names
+) -> Iterator[_Finding]:
+    """Check the value type of a module `ContextVar` that has no annotation."""
+    name = _target_name(target)
+    if isinstance(call.func, ast.Subscript):
+        yield from _annotation(
+            node=call.func,
+            names=names,
+            what=f"context variable `{name}`",
+            outer_iterable=False,
+        )
+    else:
+        yield _Finding(
+            line=call.lineno,
+            column=call.col_offset + 1,
+            code="IMM010",
+            message=f"context variable `{name}` has no value type; annotate it as "
+            "`ContextVar[T]`",
+        )
 
 
 def _alias(*, node: ast.stmt, value: ast.expr, names: _Names) -> Iterator[_Finding]:
