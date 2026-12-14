@@ -420,7 +420,7 @@ per-file-ignores."tests/test_temporal_aggregation.py" = [
   "ARG001", # Unused function argument (x64_enabled fixture)
 ]
 # Preserve suppression codes for precise annotations and mapping order.
-external = [ "MOR", "PAN" ]  # codespell:ignore
+external = [ "IMM", "MOR", "PAN" ]  # codespell:ignore
 pydocstyle.convention = "google"
 
 # codespell passes most econ/numerics jargon, but not all of it: `statics`
