@@ -106,6 +106,15 @@ absent from a non-terminal regime as readily as from a terminal one, and the pla
 moves the values that cross between the two placements. Only a state every regime prunes
 is an error, because then no axis is left to spread.
 
+## Dictionaries in model functions
+
+You can pass a dictionary to `Model`, `Regime`, `solve`, or `simulate`. PyLCM freezes it
+when it takes ownership.
+
+If a function you supply returns a mapping, use `frozendict` at each level. For example,
+a joint transition can return `frozendict({"wealth": wealth_nodes})`. The next function
+reads `match["wealth"]`. It cannot replace the array that another function needs.
+
 ## Output-only functions
 
 Every registered function must be read by another model computation, read by the engine

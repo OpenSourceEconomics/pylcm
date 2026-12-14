@@ -122,12 +122,12 @@ def match_probabilities() -> FloatND:
 
 
 def pooled_wealth(
-    *, wealth: ContinuousState, match: Mapping[str, FloatND]
+    *, wealth: ContinuousState, match: frozendict[str, FloatND]
 ) -> ContinuousState:
     return jnp.minimum(wealth + 0.5 * match["partner_wealth"], 3.0)
 
 
-def partner_wealth_at_match(match: Mapping[str, FloatND]) -> ContinuousState:
+def partner_wealth_at_match(match: frozendict[str, FloatND]) -> ContinuousState:
     return match["partner_wealth"]
 
 

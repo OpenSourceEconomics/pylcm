@@ -100,6 +100,7 @@ from _lcm.simulation.transitions import (
     _count_drawn_off_grid_codes,
     _count_realized_grid_state,
     _draw_random_regime_ids_from_scalars,
+    _strip_next_prefix,
     _update_regime_ids,
     drawn_code_checks,
     transition_lottery_names,
@@ -719,14 +720,11 @@ def _profile_next_agents(
             family="transition",
         )
         if "transition" in cores
-        else {}
+        else frozendict()
     )
-    next_states = {
-        target: {label.removeprefix("next_"): leaf for label, leaf in outputs.items()}
-        for target, outputs in cast(
-            "frozendict[str, frozendict[str, ShapeDtypePytree]]", raw
-        ).items()
-    }
+    next_states = _strip_next_prefix(
+        outputs=cast("frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]", raw)
+    )
     advanced = inventory.operation(
         function=_advance_states_for_agents,
         arguments=frozendict(

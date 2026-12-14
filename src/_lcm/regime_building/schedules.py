@@ -69,17 +69,13 @@ from lcm.transition import (
     _select_periods,
 )
 from lcm.typing import FloatND, IntND, Period, UserAge, UserFunction
+lazy from _lcm.regime_law import RegimeLaw
 
 if TYPE_CHECKING:
-    from _lcm.regime_law import RegimeLaw
-
     # One `initial_nodes` entry's coordinate selector, and one legacy exact pair.
     type _InitialSelector = AgeSelector | PeriodSelector
     type _InitialPair = tuple[UserAge | float, RegimeName]
 else:
-    # `_lcm.regime_law` imports this module, so `RegimeLaw` is not importable here
-    # at runtime; the law's own constructor checks its fields.
-    type RegimeLaw = object
     # A malformed `initial_nodes` entry reaches the normalizers, whose checks
     # refuse it with a model error naming it rather than a type violation.
     type _InitialSelector = object
@@ -313,7 +309,7 @@ def declaration_view(transition: RegimeTransitionLaw) -> EngineLaw | None:
 
 def resolve_regime_schedules(
     *,
-    laws: frozendict[RegimeName, RegimeLaw],
+    laws: frozendict[RegimeName, "RegimeLaw"],  # noqa: UP037 - defer the circular import during claw decoration
     ages: TimeAxis,
     regime_order: tuple[RegimeName, ...],
     source_ages_by_phase: frozendict[

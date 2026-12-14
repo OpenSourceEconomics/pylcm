@@ -29,7 +29,6 @@ from _lcm.typing import (
     ArgumentTree,
     DataclassInstance,
     HostArray,
-    JaxDict,
     RegimeName,
     StateName,
 )
@@ -822,7 +821,7 @@ def apply_value_transfer(
 
 def apply_value_transfer_plan[T: ArgumentTree](
     *,
-    arguments: JaxDict[str, T],
+    arguments: dict[str, T] | frozendict[str, T],
     plan: Iterable[ResolvedValueTransfer],
     cache: TransferCache | None = None,
     on_materialized: MaterializedTransferObserver | None = None,

@@ -424,7 +424,9 @@ class _AliasingKernel:
             **self.programs["main"].argument_builder(context)
         )
         assert isinstance(value, jax.Array)
-        return KernelOutput(value=value, continuations={_COUNTER: _Carry(count=value)})
+        return KernelOutput(
+            value=value, continuations=frozendict({_COUNTER: _Carry(count=value)})
+        )
 
 
 class _AliasingTerminalSolver(Solver):
@@ -502,7 +504,7 @@ class _SharedLeafKernel:
         assert isinstance(leaf, jax.Array)
         return KernelOutput(
             value=value,
-            continuations={_COUNTER: _TwoLeafCarry(count=leaf, echo=leaf)},
+            continuations=frozendict({_COUNTER: _TwoLeafCarry(count=leaf, echo=leaf)}),
         )
 
 

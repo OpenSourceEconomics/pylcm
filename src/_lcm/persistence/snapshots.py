@@ -1,15 +1,7 @@
-"""Snapshot writers for solve and simulate runs.
-
-Both `Model` and `SimulationResult` cannot be imported here at module level
-without creating a circular import. They are brought in via TYPE_CHECKING for
-type checkers and rebound via `_bind_forward_refs` at runtime so the beartype
-claw can resolve the rewritten string annotations on the snapshot writers.
-
-"""
+"""Snapshot writers for solve and simulate runs."""
 
 import copy
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from _lcm.persistence.io import (
     _enforce_retention,
@@ -21,35 +13,9 @@ from _lcm.persistence.io import (
 )
 from _lcm.solution.contract import SolvedValues
 from _lcm.typing import InitialConditions, PeriodToRegimeToVArr
+from lcm.model import Model
+from lcm.result import SimulationResult
 from lcm.typing import UserParams
-lazy from lcm.model import Model
-lazy from lcm.result import SimulationResult
-
-if TYPE_CHECKING:
-    type _ModelClass = type[Model]
-    type _SimulationResultClass = type[SimulationResult]
-else:
-    # Runtime view used by the beartype claw's annotation evaluator until
-    # `_bind_forward_refs` rebinds these names to the real classes.
-    type _ModelClass = type[object]
-    type _SimulationResultClass = type[object]
-
-
-def _bind_forward_refs(
-    *,
-    model_cls: _ModelClass,
-    simulation_result_cls: _SimulationResultClass,
-) -> None:
-    """Bind `Model` and `SimulationResult` into this module's globals.
-
-    The package claw rewrites string annotations in `_save_*_snapshot` into
-    runtime forward references resolved against this module's globals.
-    `lcm.__init__` calls this helper once both classes are loaded so the
-    refs resolve at call time without depending on an ad-hoc assignment
-    from outside the module.
-    """
-    globals()["Model"] = model_cls
-    globals()["SimulationResult"] = simulation_result_cls
 
 
 def _save_solve_snapshot(

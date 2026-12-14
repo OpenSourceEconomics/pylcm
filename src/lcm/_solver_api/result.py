@@ -1,11 +1,11 @@
 """Solution metadata, artifact-contract comparison, and the labelled solution result."""
 
 import ast
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
+    cast,
 )
 
 import numpy as np
@@ -24,8 +24,8 @@ from lcm._solver_api.contract import (
 )
 from lcm._solver_api.stores import (
     ArtifactStore,
+    ArtifactStoreBoundary,
     ValueStore,
-    _FloatValueBoundary,
     _require_exact_artifact_ref,
     _traverse_public_mapping_items,
 )
@@ -36,26 +36,21 @@ if TYPE_CHECKING:
     from _lcm.solution.artifacts import OwnedSolutionView
     from lcm.model import _ResolvedSolution
 
-    type _SolutionValuesInput = Mapping[int, Mapping[RegimeName, FloatND]] | ValueStore
-    type _SolutionOmissionsInput = Mapping[ArtifactRef, OmissionReason]
     type _EngineView = OwnedSolutionView
-    # Engine replay inputs a consuming model resolved from this result, keyed by
-    # that model's instance and the parameter fingerprint it consumed under. The
-    # model fills this memo as it consumes the result, so it is a mutable dict.
     type _ConsumedViews = dict[tuple[str, str], _ResolvedSolution]
+    type _SolutionValuesInput = (
+        frozendict[int, frozendict[RegimeName, FloatND]] | ValueStore
+    )
+    type _SolutionOmissionsInput = frozendict[ArtifactRef, OmissionReason]
 else:
-    # The public static contract stays precise above. At runtime the package-wide
-    # beartype claw must not traverse these mappings: a ValueStore can contain lazy
-    # archive entries whose checksum and payload validation belong to explicit
-    # materialization, while omission validation belongs to result/save preflight.
+    # Beartype evaluates dataclass fields even with init=False. Importing the
+    # engine or model here would re-enter the partially initialized solver API.
+    type _EngineView = object
+    type _ConsumedViews = object
+    # Inspect the exact container before a type checker can read a lazy value or
+    # hash an unvalidated omission key.
     type _SolutionValuesInput = object
     type _SolutionOmissionsInput = object
-    # The engine's view class lives in the engine, which the solver API does not
-    # import at runtime.
-    type _EngineView = object
-    # The resolved replay inputs are defined by the model, which imports the solver
-    # API.
-    type _ConsumedViews = object
 
 
 @beartype(conf=SOLVER_API_CONF)
@@ -73,15 +68,15 @@ class SolutionResult:
     """
     metadata: SolutionMetadata
     """Identity, retention, and schema facts of the solve."""
-    retained_continuations: ArtifactStore = field(default_factory=ArtifactStore)
+    retained_continuations: ArtifactStoreBoundary = field(default_factory=ArtifactStore)
     """Continuation payloads kept for persistence, addressed by cell and key."""
-    replay_artifacts: ArtifactStore = field(default_factory=ArtifactStore)
+    replay_artifacts: ArtifactStoreBoundary = field(default_factory=ArtifactStore)
     """Payloads simulation replays decisions from, addressed by cell and key."""
-    auxiliary_artifacts: ArtifactStore = field(default_factory=ArtifactStore)
+    auxiliary_artifacts: ArtifactStoreBoundary = field(default_factory=ArtifactStore)
     """Additional solver-published payloads, addressed by cell and key."""
     omissions: _SolutionOmissionsInput = frozendict({})
     """Why each accounted-for artifact that is absent was left out."""
-    diagnostics: ArtifactStore = field(default_factory=ArtifactStore)
+    diagnostics: ArtifactStoreBoundary = field(default_factory=ArtifactStore)
     """Solver diagnostics kept according to the solve's log level."""
     _artifact_authority: frozendict[ArtifactRef, ArtifactAuthority] = field(
         default=frozendict({}),
@@ -118,10 +113,13 @@ class SolutionResult:
                 raise TypeError(
                     f"SolutionResult.{field_name} must be an exact ArtifactStore."
                 )
-        values = (
-            self.values if type(self.values) is ValueStore else ValueStore(self.values)
-        )
-        object.__setattr__(self, "values", values)
+        if type(self.values) is frozendict:
+            values = cast(
+                "frozendict[int, frozendict[RegimeName, FloatND]]", self.values
+            )
+            object.__setattr__(self, "values", ValueStore(values))
+        elif type(self.values) is not ValueStore:
+            raise TypeError("SolutionResult.values must be a ValueStore or frozendict.")
         omissions: dict[ArtifactRef, OmissionReason] = {}
         for raw_ref, reason in _traverse_public_mapping_items(
             mapping=self.omissions, label="SolutionResult omissions"
@@ -144,7 +142,7 @@ class SolutionResult:
         *,
         step: int,
         regime: RegimeName,
-    ) -> _FloatValueBoundary:
+    ) -> FloatND:
         """Return one value-function array by its step and regime.
 
         `Model.step_of(period=..., regime_name=...)` gives the step of a period.

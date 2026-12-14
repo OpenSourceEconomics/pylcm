@@ -22,7 +22,7 @@ import pytest
 from jax import numpy as jnp
 
 from _lcm.params.edges import regime_kernel_params
-from _lcm.simulation.additional_targets import _compute_targets
+from _lcm.simulation.additional_targets import _compute_targets, _create_target_function
 from lcm import ExecutionConfig, Model
 from lcm.typing import BoolND, ContinuousState, FloatND, FunctionName, IntND
 from tests.conftest import DECIMAL_PRECISION
@@ -183,6 +183,20 @@ def _integer_report(*, wealth: ContinuousState) -> IntND:
     return (wealth > 1.25).astype(jnp.int32)
 
 
+def test_additional_target_dag_returns_immutable_columns() -> None:
+    """The target mapping stays immutable when JAX batches the compiled DAG."""
+    evaluate = _create_target_function(
+        functions_pool=frozendict(
+            {"positive": _positive_report, "code": _integer_report}
+        ),
+        targets=("positive", "code"),
+    )
+    columns = jax.jit(jax.vmap(evaluate))(wealth=jnp.asarray([1.0, 2.0]))
+    assert isinstance(columns, frozendict)
+    np.testing.assert_array_equal(columns["positive"], [False, True])
+    np.testing.assert_array_equal(columns["code"], [0, 1])
+
+
 def _deferred_target_model() -> Model:
     return _output_model(
         functions={
@@ -226,6 +240,7 @@ def test_deferred_targets_preserve_real_rows_and_dtypes(
             regime_params=regime_kernel_params(params, regime_name="alive"),
             agent_batch_size=capacity,
         )
+    assert isinstance(result, frozendict)
     expected = {
         "offset_report": wealth + float_dtype(0.25),
         "constant_report": np.full(n_rows, 0.5, dtype=float_dtype),

@@ -7,7 +7,6 @@ snapshots or an automatic solve; those operations need their own allocation prof
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import jax
 import pandas as pd
@@ -22,6 +21,7 @@ from _lcm.simulation.residency import (
     require_transfer_headroom,
 )
 from _lcm.solution.retained_buffers import retained_solution_buffers
+from _lcm.typing import SolutionResultBoundary
 from lcm.shocks import (
     BaseInnovations,
     PhysicalValues,
@@ -35,14 +35,6 @@ from lcm.typing import (
     UserParams,
     UserParamsNode,
 )
-lazy from lcm._solver_api.result import SolutionResult
-
-if TYPE_CHECKING:
-    type SolutionResultBoundary = SolutionResult
-else:
-    # The caller's result reaches this module unvalidated; `retained_solution_buffers`
-    # refuses any other class with its own error, before any field is read.
-    type SolutionResultBoundary = object
 
 # The caller inputs a budgeted public call owns: a simulation's initial
 # conditions, or a policy lookup's states and action grids.

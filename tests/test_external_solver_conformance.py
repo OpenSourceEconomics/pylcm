@@ -3,7 +3,7 @@
 import ast
 import dataclasses
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import NotRequired, Unpack, cast
 from unittest.mock import Mock
@@ -845,7 +845,7 @@ class _ContradictoryContinuationAuthoritySolver(ReferenceSolver):
                 template=_WrongCounter(
                     count=cast("SolverCounter", authority.template).count
                 ),
-                container_runtime_types={(): _WrongCounter},
+                container_runtime_types=frozendict({(): _WrongCounter}),
             )
         elif self.defect == "template_dtype":
             path, leaf = next(iter(authority.leaves.items()))
@@ -857,7 +857,7 @@ class _ContradictoryContinuationAuthoritySolver(ReferenceSolver):
                     leaf_descriptors=(incompatible_leaf.descriptor,),
                 ),
                 template=SolverCounter(count=jnp.asarray(0, dtype=jnp.int32)),
-                leaves={path: incompatible_leaf},
+                leaves=frozendict({path: incompatible_leaf}),
             )
         else:
             raise AssertionError(
@@ -880,8 +880,8 @@ class _ScalarActionReader:
     def __call__(
         self,
         *,
-        states: Mapping[StateName, jax.Array],  # noqa: ARG002
-        fallback_actions: Mapping[ActionName, jax.Array],  # noqa: ARG002
+        states: frozendict[StateName, jax.Array],  # noqa: ARG002
+        fallback_actions: frozendict[ActionName, jax.Array],  # noqa: ARG002
     ) -> ActionOutput:
         """Return the selected scalar without Python data dependence."""
         values = {
@@ -890,7 +890,7 @@ class _ScalarActionReader:
             "positive_inf": jnp.asarray(jnp.inf),
             "negative_inf": jnp.asarray(-jnp.inf),
         }
-        return ActionOutput(actions={"consumption": values[self.kind]})
+        return ActionOutput(actions=frozendict({"consumption": values[self.kind]}))
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -936,11 +936,13 @@ class _OutOfDomainActionReader:
     def __call__(
         self,
         *,
-        states: Mapping[StateName, jax.Array],  # noqa: ARG002
-        fallback_actions: Mapping[ActionName, jax.Array],  # noqa: ARG002
+        states: frozendict[StateName, jax.Array],  # noqa: ARG002
+        fallback_actions: frozendict[ActionName, jax.Array],  # noqa: ARG002
     ) -> ActionOutput:
         """Return a broadcastable but invalid int32 categorical code."""
-        return ActionOutput(actions={"consumption": jnp.asarray(17, dtype=jnp.int32)})
+        return ActionOutput(
+            actions=frozendict({"consumption": jnp.asarray(17, dtype=jnp.int32)})
+        )
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -1322,11 +1324,13 @@ def test_custom_reader_is_jax_transformable() -> None:
     @jax.jit
     def read(wealth: jax.Array) -> jax.Array:
         output = reader(
-            states={
-                "wealth": wealth,
-                "productivity": jnp.ones_like(wealth),
-            },
-            fallback_actions={"consumption": jnp.zeros_like(wealth)},
+            states=frozendict(
+                {
+                    "wealth": wealth,
+                    "productivity": jnp.ones_like(wealth),
+                }
+            ),
+            fallback_actions=frozendict({"consumption": jnp.zeros_like(wealth)}),
         )
         assert isinstance(output, ActionOutput)
         return jnp.asarray(output.actions["consumption"])
@@ -1468,8 +1472,8 @@ def test_simulation_materializes_each_value_and_replay_artifact_once() -> None:
 
     stateful_solution = dataclasses.replace(
         solution,
-        values=ValueStore(value_entries),
-        replay_artifacts=ArtifactStore(replay_entries),
+        values=ValueStore(frozendict(value_entries)),
+        replay_artifacts=ArtifactStore(frozendict(replay_entries)),
     )
 
     panel = model.simulate(
@@ -1520,7 +1524,7 @@ def test_lazy_value_cannot_mutate_cached_model_authority_used_for_replay() -> No
     value_entries[coordinate] = adversarial
     stateful_solution = dataclasses.replace(
         solution,
-        values=ValueStore(value_entries),
+        values=ValueStore(frozendict(value_entries)),
     )
 
     panel = model.simulate(
@@ -1614,7 +1618,7 @@ def test_hostile_descriptor_key_is_rejected_before_value_materialization() -> No
     malformed = dataclasses.replace(
         solution,
         metadata=metadata,
-        values=ValueStore(value_entries),
+        values=ValueStore(frozendict(value_entries)),
     )
     object.__setattr__(malformed, "_artifact_authority", solution._artifact_authority)
 
@@ -1672,7 +1676,7 @@ def test_hostile_cached_value_shape_is_rejected_before_materialization() -> None
     value_entries[coordinate] = lazy_value
     malformed = dataclasses.replace(
         solution,
-        values=ValueStore(value_entries),
+        values=ValueStore(frozendict(value_entries)),
     )
     object.__setattr__(malformed, "_artifact_authority", solution._artifact_authority)
 
@@ -1758,7 +1762,10 @@ def test_type_different_descriptor_axis_is_rejected_before_forward_simulation(
     metadata = dataclasses.replace(
         solution.metadata,
         artifact_descriptors=(
-            dict(solution.metadata.artifact_descriptors) | {ref: supplied_descriptor}
+            frozendict(
+                dict(solution.metadata.artifact_descriptors)
+                | {ref: supplied_descriptor}
+            )
         ),
     )
     malformed = dataclasses.replace(solution, metadata=metadata)
@@ -1788,7 +1795,7 @@ def test_lazy_artifact_cannot_mutate_authoritative_replay_template() -> None:
     stateful_solution = dataclasses.replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts) | {policy_ref: adversarial}
+            frozendict(dict(solution.replay_artifacts) | {policy_ref: adversarial})
         ),
     )
 
@@ -1818,7 +1825,9 @@ def test_lazy_value_cannot_replace_metadata_seen_by_external_route(
     supplied_metadata = dataclasses.replace(
         solution.metadata,
         solver_identities=(
-            dict(solution.metadata.solver_identities) | {"active": private_identity}
+            frozendict(
+                dict(solution.metadata.solver_identities) | {"active": private_identity}
+            )
         ),
     )
     expected_solver_types = dict(supplied_metadata.solver_types)
@@ -1842,7 +1851,7 @@ def test_lazy_value_cannot_replace_metadata_seen_by_external_route(
     stateful_solution = dataclasses.replace(
         solution,
         metadata=supplied_metadata,
-        values=ValueStore(value_entries),
+        values=ValueStore(frozendict(value_entries)),
     )
     observed_solver_types: list[dict[str, str]] = []
     observed_plugin_versions: list[dict[str, str]] = []
@@ -1886,7 +1895,7 @@ def test_lazy_value_cannot_swap_result_channels_after_envelope_snapshot() -> Non
     policy_ref = next(ref for ref in solution.replay_artifacts if ref.key == POLICY_KEY)
     failing_replacement = _FailingLazyEntry()
     replacement_replay = ArtifactStore(
-        dict(solution.replay_artifacts) | {policy_ref: failing_replacement}
+        frozendict(dict(solution.replay_artifacts) | {policy_ref: failing_replacement})
     )
     replacement_omissions = frozendict(
         dict(solution.omissions) | {policy_ref: OmissionReason.UNSUPPORTED}
@@ -1907,7 +1916,7 @@ def test_lazy_value_cannot_swap_result_channels_after_envelope_snapshot() -> Non
     value_entries[coordinate] = mutating_value
     stateful_solution = dataclasses.replace(
         solution,
-        values=ValueStore(value_entries),
+        values=ValueStore(frozendict(value_entries)),
     )
     mutating_value.target = stateful_solution
 
@@ -1935,7 +1944,7 @@ def test_external_lazy_decoder_error_is_normalized_before_simulation() -> None:
     malformed = dataclasses.replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts) | {ref: _FailingLazyEntry()}
+            frozendict(dict(solution.replay_artifacts) | {ref: _FailingLazyEntry()})
         ),
     )
 
@@ -2051,8 +2060,10 @@ def test_structurally_invalid_custom_artifact_is_rejected_before_simulation() ->
     malformed = dataclasses.replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts)
-            | {ref: Policy(values=jnp.asarray([0.5], dtype=policy.values.dtype))}
+            frozendict(
+                dict(solution.replay_artifacts)
+                | {ref: Policy(values=jnp.asarray([0.5], dtype=policy.values.dtype))}
+            )
         ),
     )
 
@@ -2075,7 +2086,7 @@ def test_mathematically_invalid_custom_artifact_is_rejected_by_the_route() -> No
     malformed = dataclasses.replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts) | {ref: wrong_tie_winner}
+            frozendict(dict(solution.replay_artifacts) | {ref: wrong_tie_winner})
         ),
     )
 
@@ -2099,8 +2110,10 @@ def test_invalid_later_replay_artifact_fails_before_any_period_execution(
     malformed = dataclasses.replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts)
-            | {ref: Policy(values=jnp.zeros_like(policy.values))}
+            frozendict(
+                dict(solution.replay_artifacts)
+                | {ref: Policy(values=jnp.zeros_like(policy.values))}
+            )
         ),
     )
     monkeypatch.setattr(model_module, "simulate", _refuse_unvalidated_simulation)
@@ -2208,8 +2221,8 @@ def test_mutable_plugin_payload_container_is_rejected_by_authority() -> None:
             descriptor=descriptor,
             payload_runtime_type=MutablePolicy,
             template=MutablePolicy(values=template),
-            container_runtime_types={(): MutablePolicy},
-            leaves={leaf.path: leaf},
+            container_runtime_types=frozendict({(): MutablePolicy}),
+            leaves=frozendict({leaf.path: leaf}),
             axes=(axis,),
             state_roles=("wealth",),
         )
@@ -2253,7 +2266,7 @@ def test_artifact_authority_rejects_type_different_axis_coordinates() -> None:
             descriptor=descriptor,
             payload_runtime_type=jax.Array,
             template=values,
-            leaves={leaf.path: leaf},
+            leaves=frozendict({leaf.path: leaf}),
             axes=(axis,),
         )
 
@@ -2301,8 +2314,8 @@ def test_artifact_canonicalization_rejects_type_different_static_metadata() -> N
         descriptor=descriptor,
         payload_runtime_type=TaggedPolicy,
         template=TaggedPolicy(values=values, tag=1),
-        container_runtime_types={(): TaggedPolicy},
-        leaves={leaf.path: leaf},
+        container_runtime_types=frozendict({(): TaggedPolicy}),
+        leaves=frozendict({leaf.path: leaf}),
         axes=(axis,),
     )
     supplied = TaggedPolicy(values=values, tag=True)
@@ -2321,8 +2334,8 @@ def test_artifact_canonicalization_rejects_type_different_static_metadata() -> N
             descriptor=descriptor,
             payload_runtime_type=TaggedPolicy,
             template=TaggedPolicy(values=values, tag=Meta(flag=1)),
-            container_runtime_types={(): TaggedPolicy},
-            leaves={leaf.path: leaf},
+            container_runtime_types=frozendict({(): TaggedPolicy}),
+            leaves=frozendict({leaf.path: leaf}),
             axes=(axis,),
         )
 
@@ -2334,11 +2347,13 @@ def test_artifact_ledger_rejects_unaccounted_and_undeclared_standard_refs() -> N
     counter_ref = _refs(key=COUNTER_KEY)[0]
     missing_accounting = dataclasses.replace(
         solution,
-        omissions={
-            ref: reason
-            for ref, reason in solution.omissions.items()
-            if ref != counter_ref
-        },
+        omissions=frozendict(
+            {
+                ref: reason
+                for ref, reason in solution.omissions.items()
+                if ref != counter_ref
+            }
+        ),
     )
 
     with pytest.raises(InvalidSimulationInputError, match="missing accounting"):
@@ -2357,8 +2372,10 @@ def test_artifact_ledger_rejects_unaccounted_and_undeclared_standard_refs() -> N
     undeclared = dataclasses.replace(
         solution,
         retained_continuations=ArtifactStore(
-            dict(solution.retained_continuations)
-            | {injected_ref: solution.value(step=0, regime="active")}
+            frozendict(
+                dict(solution.retained_continuations)
+                | {injected_ref: solution.value(step=0, regime="active")}
+            )
         ),
     )
 
@@ -2394,7 +2411,7 @@ def test_a_diagnostic_omission_without_a_descriptor_is_refused(
     ref = ArtifactRef(step=0, regime="active", key=key)
     malformed = dataclasses.replace(
         solution,
-        omissions={**solution.omissions, ref: reason},
+        omissions=frozendict({**solution.omissions, ref: reason}),
     )
 
     with pytest.raises(InvalidSimulationInputError, match=r"undeclared|schema"):
@@ -2624,4 +2641,44 @@ def test_declared_value_reads_feed_the_core_the_stored_next_values() -> None:
             np.asarray(solution.values[period]["active"])[..., 0],
             expected,
             decimal=DECIMAL_PRECISION,
+        )
+
+
+def test_solver_output_requires_immutable_actions() -> None:
+    """Reject mutable actions before returning a replay result."""
+    with pytest.raises(TypeError):
+        ActionOutput(actions=cast("frozendict[str, FloatND]", {}))
+
+
+def test_kernel_output_requires_immutable_replay() -> None:
+    """Reject a mutable replay channel even when it contains no artifacts."""
+    with pytest.raises(TypeError):
+        solver_api_module.KernelOutput(
+            value=jnp.asarray(1.0),
+            replay=cast("frozendict[ArtifactKey, ArtifactPayload]", {}),
+        )
+
+
+def test_artifact_store_requires_immutable_entries() -> None:
+    """Require immutable artifact addresses at construction."""
+    with pytest.raises(TypeError):
+        ArtifactStore(cast("frozendict[ArtifactRef, ArtifactPayload]", {}))
+
+
+def test_value_store_requires_immutable_nested_entries() -> None:
+    """Reject a mutable regime table inside an immutable period table."""
+    entries = frozendict({0: {"alive": jnp.ones(2)}})
+    with pytest.raises(TypeError):
+        ValueStore(cast("frozendict[int, frozendict[str, FloatND]]", entries))
+
+
+def test_solver_capabilities_require_immutable_names() -> None:
+    """Require a tuple of reduced axes at construction."""
+    with pytest.raises(TypeError):
+        solver_api_module.SolverExecutionCapabilities(
+            required_declaration="Grid",
+            problem_shape="Discrete",
+            prerequisites="Grid",
+            main_tradeoff="Memory",
+            reduced_axes=cast("tuple[str, ...]", ["asset"]),
         )

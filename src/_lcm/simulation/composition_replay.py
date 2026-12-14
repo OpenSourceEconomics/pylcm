@@ -42,7 +42,6 @@ from _lcm.time import TimeAxis, period_of_step
 from _lcm.typing import (
     ArrayTree,
     FlatParams,
-    JaxDict,
     PRNGKeyND,
     PytreeValue,
     QueryArguments,
@@ -63,7 +62,7 @@ lazy from _lcm.policy_queries import PolicyAnswer, ScalarPolicyQueries
 
 type _OriginalAnswers = frozendict[RegimeName, tuple[PolicyAnswer, CurrentIIDDrawFrame]]
 type _FinalDecisionOutput = tuple[
-    IntND, FloatND, dict[str, FloatND | IntND], dict[str, FloatND | IntND]
+    IntND, FloatND, frozendict[str, FloatND | IntND], frozendict[str, FloatND | IntND]
 ]
 
 
@@ -185,9 +184,12 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     "overrides": overrides,
                     "query_arguments": arguments,
                     "_holders": holders,
-                    "group_params": {
-                        group: dict(flat_params.get(group, {})) for group, _ in bindings
-                    },
+                    "group_params": frozendict(
+                        {
+                            group: flat_params.get(group, frozendict())
+                            for group, _ in bindings
+                        }
+                    ),
                 }
             ),
             n_agents=regime_ids.size,
@@ -246,7 +248,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     projection=address,
                 )
             )
-    decisions = {name: record[0][1] for name, record in originals.items()}
+    decisions = frozendict({name: record[0][1] for name, record in originals.items()})
     final_ids, final_roles, final_states, moved, paid = run_simulation_operation(
         memory=memory,
         function=route_original_agents,
@@ -256,8 +258,8 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 "original_roles": roles,
                 "original_states": states,
                 "decisions": decisions,
-                "projections": projected,
-                "adjustments": adjustments,
+                "projections": frozendict(projected),
+                "adjustments": frozendict(adjustments),
                 "regime_ids": regime_names_to_ids,
             }
         ),
@@ -360,7 +362,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             family="exit_participating",
             regime=regime,
         )
-        query_taste_keys = (
+        query_taste_keys = frozendict(
             {queries.root: taste_banks[name]} if name in taste_banks else {}
         )
         output = _dispatch(
@@ -377,9 +379,12 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     "_holders": holders,
                     "taste_keys": query_taste_keys,
                     "query_arguments": arguments,
-                    "group_params": {
-                        group: dict(flat_params.get(group, {})) for group, _ in bindings
-                    },
+                    "group_params": frozendict(
+                        {
+                            group: flat_params.get(group, frozendict())
+                            for group, _ in bindings
+                        }
+                    ),
                 }
             ),
             n_agents=regime_ids.size,
@@ -509,17 +514,8 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             agent_outputs=True,
         )
         prepared[name] = PreparedCompositionDecision(*selected)
-    # The operations above may hand back their mappings with sorted keys, as a
-    # compiled or mesh-placed call does, so the carrier keeps its incoming order.
     return (
-        frozendict(
-            {
-                name: frozendict(
-                    {state: final_states[name][state] for state in columns}
-                )
-                for name, columns in states.items()
-            }
-        ),
+        frozendict(final_states),
         final_ids,
         final_roles,
         frozendict(prepared),
@@ -745,7 +741,7 @@ def _merge_bases(
     regime_ids: IntND,
     regime_names_to_ids: RegimeNamesToIds,
     memory: SimulationMemory | None,
-) -> dict[str, FloatND]:
+) -> frozendict[str, FloatND]:
     return run_simulation_operation(
         memory=memory,
         function=_original_bases,
@@ -767,10 +763,10 @@ def _merge_bases(
 def _original_bases(
     *,
     regime_ids: IntND,
-    bases: frozendict[RegimeName, JaxDict[str, FloatND]],
+    bases: frozendict[RegimeName, frozendict[str, FloatND]],
     source_order: tuple[RegimeName, ...],
     regime_names_to_ids: RegimeNamesToIds,
-) -> dict[str, FloatND]:
+) -> frozendict[str, FloatND]:
     combined = {
         shock: value for name in source_order for shock, value in bases[name].items()
     }
@@ -780,16 +776,16 @@ def _original_bases(
             combined[shock] = jnp.where(
                 regime_ids == regime_names_to_ids[name], value, combined[shock]
             )
-    return combined
+    return frozendict(combined)
 
 
 def _original_produced(
     *,
     regime_ids: IntND,
-    availability: frozendict[RegimeName, JaxDict[ShockName, BoolND]],
+    availability: frozendict[RegimeName, frozendict[ShockName, BoolND]],
     regime_names_to_ids: RegimeNamesToIds,
     physical_names: tuple[tuple[RegimeName, tuple[ShockName, ...]], ...],
-) -> dict[ShockName, BoolND]:
+) -> frozendict[ShockName, BoolND]:
     """Retain actual producing contexts in immutable original agent order."""
     produced = {
         shock: jnp.zeros_like(regime_ids, dtype=jnp.bool_)
@@ -801,7 +797,7 @@ def _original_produced(
             produced[shock] |= (
                 regime_ids == regime_names_to_ids[owner]
             ) & availability[owner].get(shock, True)
-    return produced
+    return frozendict(produced)
 
 
 def _categorical_names(
@@ -841,8 +837,8 @@ def _final_decision(
     target_physical: frozendict[str, FloatND | IntND],
     original_regime_ids: IntND,
     regime_names_to_ids: RegimeNamesToIds,
-    original_physical: frozendict[RegimeName, JaxDict[ShockName, FloatND | IntND]],
-    original_available: frozendict[RegimeName, JaxDict[ShockName, BoolND]],
+    original_physical: frozendict[RegimeName, frozendict[ShockName, FloatND | IntND]],
+    original_available: frozendict[RegimeName, frozendict[ShockName, BoolND]],
     actor_name: RegimeName,
     categorical_names: tuple[ShockName, ...],
     member_ids: tuple[int, ...],
@@ -877,6 +873,6 @@ def _final_decision(
     return (
         jnp.where(moved, target_indices, source_indices),
         jnp.where(mask, target_value + adjustment, source_value),
-        physical,
-        reported_shocks,
+        frozendict(physical),
+        frozendict(reported_shocks),
     )

@@ -44,7 +44,7 @@ from _lcm.simulation.random_address import AddressWords, RandomAddress, draw_row
 from _lcm.simulation.time_inputs import lower_initial_time
 from _lcm.time import TimeAxis, step_count
 from _lcm.transition_plans import TargetTransitionPlans
-from _lcm.typing import JaxDict, PRNGKeyND, RegimeNamesToIds
+from _lcm.typing import PRNGKeyND, RegimeNamesToIds
 from _lcm.utils.containers import by_position
 from lcm._solver_api.contract import ValueArraySchema
 from lcm._solver_api.identity import AxisDescriptor, AxisRole
@@ -951,7 +951,7 @@ _CELL_PROGRAMS: dict[
         bool,
     ],
     tuple[
-        ShockGroup, Callable[..., tuple[JaxDict[ShockName, FloatND | IntND], BoolND]]
+        ShockGroup, Callable[..., tuple[frozendict[ShockName, FloatND | IntND], BoolND]]
     ],
 ] = {}
 
@@ -962,7 +962,7 @@ def _cell_program(
     group: ShockGroup,
     kinds: frozendict[ShockName, type[BaseInnovations | PhysicalValues]],
     flattened: bool = False,
-) -> Callable[..., tuple[JaxDict[ShockName, FloatND | IntND], BoolND]]:
+) -> Callable[..., tuple[frozendict[ShockName, FloatND | IntND], BoolND]]:
     """Return the compiled per-(agent, period) realisation of one shock group.
 
     Built once per group and override kinds, so a repeated simulate reuses the
@@ -999,16 +999,18 @@ def _cell_program(
         age: ScalarFloat | ScalarInt,
         values: dict[ShockName, ScalarFloat],
         enabled: dict[ShockName, BoolND],
-    ) -> tuple[JaxDict[ShockName, FloatND | IntND], BoolND]:
+    ) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
         frame = plan.realise(
             keys=cell_keys,
-            group_params={group_name: {}},
-            arguments={"period": period, "age": age},
-            overrides={
-                name: override_kinds[name](values=value)
-                for name, value in values.items()
-            },
-            override_active=enabled,
+            group_params=frozendict({group_name: frozendict({})}),
+            arguments=frozendict({"period": period, "age": age}),
+            overrides=frozendict(
+                {
+                    name: override_kinds[name](values=value)
+                    for name, value in values.items()
+                }
+            ),
+            override_active=frozendict(enabled),
         )
         return frame.physical, frame.valid
 
@@ -1023,7 +1025,7 @@ def _cell_program(
         | Int32[jax.Array | np.ndarray, "rows periods"],
         supplied: frozendict[ShockName, Float[jax.Array | np.ndarray, "rows periods"]],
         enabled: frozendict[ShockName, Bool[jax.Array | np.ndarray, "rows periods"]],
-    ) -> tuple[JaxDict[ShockName, FloatND | IntND], BoolND]:
+    ) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
         physical, valid = mapped(
             cell_keys,
             jnp.asarray(periods),
@@ -1032,9 +1034,9 @@ def _cell_program(
             {name: jnp.asarray(value) for name, value in enabled.items()},
         )
         if flattened:
-            return {name: value[:, 0] for name, value in physical.items()}, jnp.all(
-                valid
-            )
+            return frozendict(
+                {name: value[:, 0] for name, value in physical.items()}
+            ), jnp.all(valid)
         return physical, valid
 
     _CELL_PROGRAMS[cache_key] = (group, program)

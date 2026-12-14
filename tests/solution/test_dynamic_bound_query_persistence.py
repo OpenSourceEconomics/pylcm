@@ -309,21 +309,25 @@ def _query_solution(model: Model) -> SolutionResult:
         model._regimes["done"].solution.continuation_spec,
     )
     result = SolutionResult(
-        values={0: {"done": jnp.zeros(value.shape)}},
-        retained_continuations=ArtifactStore({ref: spec.template}),
+        values=frozendict({0: frozendict({"done": jnp.zeros(value.shape)})}),
+        retained_continuations=ArtifactStore(frozendict({ref: spec.template})),
         metadata=SolutionMetadata(
             retention=ResultRetention.ALL_PERSISTABLE_ARTIFACTS,
             n_steps=1,
             regime_names=("done",),
-            solver_types={"done": "GridSearch"},
+            solver_types=frozendict({"done": "GridSearch"}),
             model_instance_id="query-transport-fixture",
             params_fingerprint="0" * 64,
-            value_schemas={
-                (0, "done"): ValueArraySchema(
-                    shape=value.shape, dtype=value.dtype, axis_names=value.axis_names
-                )
-            },
-            artifact_descriptors={ref: authority.artifact_descriptors[ref]},
+            value_schemas=frozendict(
+                {
+                    (0, "done"): ValueArraySchema(
+                        shape=value.shape,
+                        dtype=value.dtype,
+                        axis_names=value.axis_names,
+                    )
+                }
+            ),
+            artifact_descriptors=frozendict({ref: authority.artifact_descriptors[ref]}),
         ),
     )
     object.__setattr__(

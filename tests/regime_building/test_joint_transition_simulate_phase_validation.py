@@ -71,7 +71,7 @@ def _invalid_probabilities_from_carried_state(experience: float) -> FloatND:
     return jnp.asarray([1.2, -0.2]) + 0.0 * experience
 
 
-def _next_wealth_from_match(match: dict[str, FloatND]) -> FloatND:
+def _next_wealth_from_match(match: frozendict[str, FloatND]) -> FloatND:
     return match["value"]
 
 
@@ -194,8 +194,8 @@ def test_an_unresolvable_joint_argument_is_refused_in_debug() -> None:
     was never examined, which reads exactly like a validated one.
     """
 
-    def _weights(unknown_quantity: float) -> dict[str, FloatND]:
-        return {"match": jnp.asarray([0.5, 0.5]) + 0.0 * unknown_quantity}
+    def _weights(unknown_quantity: float) -> frozendict[str, FloatND]:
+        return frozendict({"match": jnp.asarray([0.5, 0.5]) + 0.0 * unknown_quantity})
 
     logger = get_logger(log_level="debug")
     with pytest.raises(InvalidStateTransitionProbabilitiesError) as excinfo:

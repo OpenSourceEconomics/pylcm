@@ -20,7 +20,6 @@ from typing import Literal, cast
 
 import jax
 import jax.numpy as jnp
-from dags import concatenate_functions
 from jax.typing import DTypeLike
 
 from _lcm.certainty_equivalent import CertaintyEquivalent, LinearExpectation
@@ -119,6 +118,7 @@ from _lcm.typing import (
     TransitionFunctionsMapping,
 )
 from _lcm.utils.counts import sum_counts
+from _lcm.utils.dags import concatenate_frozen_functions
 from _lcm.zero_safe import scaled_joint_weight, zero_safe_weighted_term
 from lcm.exceptions import (
     ExecutionPlanningError,
@@ -299,7 +299,7 @@ class _ChildRead:
     weight_keys: tuple[str, ...]
     """`weight_<target>__next_<state>` keys aligned with the stochastic dims."""
 
-    weights_func: Callable[..., dict[str, FloatND]] | None
+    weights_func: Callable[..., frozendict[str, FloatND]] | None
     """Concatenated intrinsic-weights function, or `None` without stochastic dims."""
 
     passive_state_names: tuple[StateName, ...]
@@ -340,7 +340,7 @@ class _ChildRead:
     no carry row, it only feeds the laws reading it.
     """
 
-    local_support_func: Callable[..., dict[str, FloatND | IntND]] | None = None
+    local_support_func: Callable[..., frozendict[str, FloatND | IntND]] | None = None
     """Concatenated support providers of the local draws, or `None` without."""
 
     local_support_keys: tuple[str, ...] = ()
@@ -1095,7 +1095,7 @@ class _ChildCarryReader:
             else _ActualChildQuery(
                 read=read,
                 combo_pool=combo_pool,
-                next_states=frozendict(next_states),
+                next_states=next_states,
                 child_euler_state=cast(
                     "_ChildEulerState", queries_and_gradients.child_euler_state
                 ),
@@ -3067,10 +3067,9 @@ def _build_child_reads(
         )
         weights_func = None
         if weight_keys:
-            weights_func = concatenate_functions(
+            weights_func = concatenate_frozen_functions(
                 functions=dict(functions_without_post),
                 targets=list(weight_keys),
-                return_type="dict",
                 enforce_signature=False,
                 set_annotations=True,
             )
@@ -3269,7 +3268,7 @@ class _ChildDrawReads:
     local_draw_sizes: tuple[int, ...]
     """Node counts of the local draws."""
 
-    local_support_func: Callable[..., dict[str, FloatND | IntND]] | None
+    local_support_func: Callable[..., frozendict[str, FloatND | IntND]] | None
     """Concatenated support providers of the local draws."""
 
 
@@ -3337,10 +3336,9 @@ def _child_draw_reads(
         local_weight_keys=tuple(lottery.weight_name for lottery in local),
         local_draw_sizes=tuple(lottery.support_signature.size for lottery in local),
         local_support_func=(
-            concatenate_functions(
+            concatenate_frozen_functions(
                 functions=dict(functions) | dict(bundle),
                 targets=list(support_keys),
-                return_type="dict",
                 enforce_signature=False,
                 set_annotations=True,
             )

@@ -54,7 +54,6 @@ from _lcm.solution.feasibility import (
 )
 from _lcm.typing import (
     ActionName,
-    EconFunctionArg,
     EconFunctionKwargs,
     FrozenEconFunctionKwargs,
     RegimeName,
@@ -68,7 +67,6 @@ from lcm.typing import (
     FloatND,
     Int1D,
     IntND,
-    ReferenceName,
     ScalarBool,
     ScalarFloat,
     ScalarInt,
@@ -159,7 +157,7 @@ class _EgmKernelPieces:
     feasibility_func: Callable[..., ScalarBool] | None
     """Current predicate evaluated with the state names bound at its route site."""
 
-    build_W_kwargs: Callable[[EconFunctionKwargs], dict[ReferenceName, EconFunctionArg]]
+    build_W_kwargs: Callable[[EconFunctionKwargs], FrozenEconFunctionKwargs]
     """Closure assembling the Bellman aggregator's keyword arguments."""
 
     refine: Callable[

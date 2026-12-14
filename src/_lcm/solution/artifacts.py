@@ -2,10 +2,18 @@
 
 import hashlib
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol, TypeGuard, cast, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Protocol,
+    TypeGuard,
+    cast,
+    runtime_checkable,
+)
 
 import jax
 import numpy as np
+from beartype.vale import Is
 
 from _lcm.engine import Regime
 from _lcm.execution.core_program import ProgramScope, core_program_graph
@@ -19,7 +27,7 @@ from _lcm.solution.contract import (
     SolvedPolicies,
     SolvedValues,
 )
-from _lcm.solution.generation import CanonicalModelGeneration
+from _lcm.solution.generation import CanonicalModelGeneration, SolutionAuthority
 from _lcm.solution.host_values import (
     _LazyReadMapping,
     device_read_view,
@@ -63,16 +71,13 @@ from lcm.solver_api import (
 
 if TYPE_CHECKING:
     from _lcm.solution.block_major import RetainedComponentValues
-    from _lcm.solution.model_authority import SolutionAuthority
 else:
-    # The block-major retention imports the solve engine, which imports this
-    # module; the runtime check of this private bridge accepts any owner.
-    type RetainedComponentValues = object
-    # The beartype import claw resolves annotations at runtime. Importing the
-    # concrete type here would close the artifacts -> authority -> artifacts cycle;
-    # static checking keeps the precise type above while runtime checks the rest of
-    # this private bridge's fully concrete signature.
-    type SolutionAuthority = object
+    lazy from _lcm.solution import block_major
+
+    # Block retention imports this module. Check the class after both modules load.
+    type RetainedComponentValues = Annotated[
+        object, Is[lambda owner: isinstance(owner, block_major.RetainedComponentValues)]
+    ]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -381,20 +386,22 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
                             flat_params=flat_params,
                             process_grid_resolver=process_grid_resolver,
                         ),
-                        categorical_domains={
-                            name: CategoryDomain(
-                                labels=grid.categories,
-                                codes=grid.codes,
-                                ordered=grid.ordered,
-                            )
-                            for name, grid in regimes[
-                                regime_name
-                            ].solution.grids.items()
-                            if isinstance(grid, DiscreteGrid)
-                            and name in regimes[regime_name].solution.state_names
-                            and name
-                            in authority.values[(period, regime_name)].axis_names
-                        },
+                        categorical_domains=frozendict(
+                            {
+                                name: CategoryDomain(
+                                    labels=grid.categories,
+                                    codes=grid.codes,
+                                    ordered=grid.ordered,
+                                )
+                                for name, grid in regimes[
+                                    regime_name
+                                ].solution.grids.items()
+                                if isinstance(grid, DiscreteGrid)
+                                and name in regimes[regime_name].solution.state_names
+                                and name
+                                in authority.values[(period, regime_name)].axis_names
+                            }
+                        ),
                     )
                     for period, regime_name in value_coordinates
                 }

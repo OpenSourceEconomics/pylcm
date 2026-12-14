@@ -4,11 +4,13 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import (
     TYPE_CHECKING,
+    Annotated,
     cast,
 )
 
 import jax
 from beartype import beartype
+from beartype.vale import Is
 
 from lcm._solver_api.authority import _ArrayCopier, _CanonicalArtifactTemplate
 from lcm._solver_api.beartype_conf import SOLVER_API_CONF
@@ -29,6 +31,7 @@ from lcm._solver_api.identity import (
     ArtifactKey,
     ArtifactPayload,
     LoadState,
+    UncheckedArtifact,
 )
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import CanonicalArrayWriter, FloatND, RegimeName
@@ -39,50 +42,43 @@ type _ValueCoordinate = tuple[int, RegimeName]
 type _ValueEntry = _SolutionValue | _LazyEntry
 
 if TYPE_CHECKING:
-    type _FloatValueBoundary = FloatND
-    type _RegimeValuesBoundary = Mapping[RegimeName, FloatND]
-    type _MaterializedValuesBoundary = frozendict[int, frozendict[str, FloatND]]
-    type _ValueStoreBoundary = ValueStore
+    type _StoredValue = FloatND
+    type ValueStoreBoundary = ValueStore
+    type ArtifactStoreBoundary = ArtifactStore
+    type _ValueStepBoundary = _ValueStepView
     type _ValueEntriesInput = (
-        Mapping[_ValueCoordinate, _ValueEntry]
-        | Mapping[int, Mapping[RegimeName, _ValueEntry]]
+        frozendict[_ValueCoordinate, _ValueEntry]
+        | frozendict[int, frozendict[RegimeName, _ValueEntry]]
     )
-    type _ArtifactEntriesInput = Mapping[ArtifactRef, ArtifactPayload | _LazyEntry]
+    type _ArtifactEntriesInput = frozendict[ArtifactRef, ArtifactPayload | _LazyEntry]
 else:
-    # Lazy stores own their validation and materialization boundaries. Runtime
-    # annotation traversal would load them before those explicit checks run.
-    type _FloatValueBoundary = object
-    type _RegimeValuesBoundary = object
-    type _MaterializedValuesBoundary = object
-    type _ValueStoreBoundary = object
-    # Store constructors read a public mapping through exactly one item traversal
-    # and check each raw key before hashing it; beartype's mapping check calls
-    # `len`, iterates the key view and indexes an entry first.
+    # Solved models return JAX arrays. A store can also hold a NumPy value
+    # until archive validation reports an unsupported dtype, such as longdouble.
+    type _StoredValue = _SolutionValue
+    # Beartype samples Mapping subclasses. Sampling a store recursively creates
+    # step views, and sampling a step view reads a potentially lazy value.
+    type ValueStoreBoundary = Annotated[
+        object, Is[lambda value: type(value) is ValueStore]
+    ]
+    type ArtifactStoreBoundary = Annotated[
+        object, Is[lambda value: type(value) is ArtifactStore]
+    ]
+    type _ValueStepBoundary = Annotated[
+        object, Is[lambda value: type(value) is _ValueStepView]
+    ]
+    # Validate the container before sampling could inspect an untrusted key.
     type _ValueEntriesInput = object
     type _ArtifactEntriesInput = object
 
 
+@beartype(conf=SOLVER_API_CONF)
 def _traverse_public_mapping_items[K, V](
-    *, mapping: Mapping[K, V], label: str
+    *, mapping: frozendict[K, V], label: str
 ) -> tuple[tuple[K, V], ...]:
-    """Consume one item traversal of a public mapping into an owned tuple of pairs.
-
-    A public mapping may be any `Mapping` implementation, so its key view, item
-    view, and length can disagree or execute backing code. Store constructors read
-    this one item traversal and nothing else, and check every raw key exactly before
-    it is hashed into a store, so an equality alias (`True` for `1`) or a repeated
-    address cannot contract away unseen.
-    """
-    if not isinstance(mapping, Mapping):
-        raise TypeError(f"{label} must be a mapping.")
-    try:
-        items = tuple(mapping.items())  # noqa: MOR002 - items are hashed into a store
-    except Exception as error:
-        raise TypeError(f"{label} cannot be traversed as mapping items.") from error
-    for item in items:
-        if type(item) is not tuple or len(item) != 2:  # noqa: PLR2004
-            raise TypeError(f"{label} items must be exact key-value pairs.")
-    return items
+    """Require a frozen table and expose each raw coordinate for exact validation."""
+    if type(mapping) is not frozendict:
+        raise TypeError(f"{label} must be a frozendict.")
+    return tuple(mapping.items())  # noqa: MOR002 - items are hashed into a store
 
 
 @beartype(conf=SOLVER_API_CONF)
@@ -129,10 +125,10 @@ def _require_exact_artifact_ref(ref: ArtifactRef) -> ArtifactRef:
 class _ValueStepView(Mapping[RegimeName, FloatND]):
     """Read-through view of one step in a :class:`ValueStore`."""
 
-    store: _ValueStoreBoundary
+    store: ValueStoreBoundary
     step: int
 
-    def __getitem__(self, regime: RegimeName) -> _FloatValueBoundary:
+    def __getitem__(self, regime: RegimeName) -> _StoredValue:
         return self.store._load(step=self.step, regime=regime)  # noqa: SLF001
 
     def __iter__(self) -> Iterator[RegimeName]:
@@ -175,7 +171,7 @@ def _admit_value_entry(
 
 @beartype(conf=SOLVER_API_CONF)
 @dataclass(frozen=True, eq=False, init=False)
-class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
+class ValueStore(Mapping[int, _ValueStepView]):
     """Immutable, independently materializable value-function store.
 
     Eager solves and restored archives expose the same mapping interface.  The
@@ -197,7 +193,7 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
     @staticmethod
     def _from_entries_with_copy(
         *, entries: _ValueEntriesInput, array_copier: _ArrayCopier
-    ) -> _ValueStoreBoundary:
+    ) -> ValueStoreBoundary:
         """Use the public constructor's checks with an ephemeral copy dependency."""
         store = object.__new__(ValueStore)
         object.__setattr__(store, "_entries", entries)
@@ -205,11 +201,7 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
         return store
 
     def _initialize(self, *, array_copier: _ArrayCopier | None = None) -> None:
-        # The mapping is read through exactly one item traversal. Its form — flat
-        # ``(step, regime)`` tuples or ``step -> regime -> value`` — is decided
-        # from those same items, and every raw coordinate is checked exactly and for
-        # uniqueness before it is inserted, so ``True`` cannot overwrite ``1`` and a
-        # repeated address cannot be contracted into one.
+        # Check each coordinate before rehashing it into the canonical flat store.
         # `_entries` holds the supplied mapping until this method replaces it.
         supplied = cast("_ValueEntriesInput", self._entries)
         items = _traverse_public_mapping_items(
@@ -240,13 +232,15 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
         else:
             for step, regime_to_value in items:
                 exact_step = _require_exact_value_step(step)
-                if not isinstance(regime_to_value, Mapping):
+                if type(regime_to_value) is not frozendict:
                     raise TypeError(
-                        f"ValueStore step {exact_step} must map to a mapping of "
+                        f"ValueStore step {exact_step} must map to a frozendict of "
                         "regime names to values."
                     )
                 for regime, value in _traverse_public_mapping_items(
-                    mapping=regime_to_value,
+                    mapping=cast(
+                        "frozendict[RegimeName, _ValueEntry]", regime_to_value
+                    ),
                     label=f"ValueStore step {exact_step} entries",
                 ):
                     _admit_value_entry(
@@ -266,7 +260,7 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
             ),
         )
 
-    def __getitem__(self, step: int) -> _RegimeValuesBoundary:
+    def __getitem__(self, step: int) -> _ValueStepBoundary:
         step = _require_exact_value_step(step)
         if step not in self._regimes_by_step:
             raise KeyError(
@@ -294,7 +288,7 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
         regime: RegimeName,
         array_copier: _ArrayCopier | None = None,
         value_materializer: _ValueMaterializer | None = None,
-    ) -> _FloatValueBoundary:
+    ) -> _StoredValue:
         step = _require_exact_value_step(step)
         regime = _require_exact_regime_name(regime)
         try:
@@ -334,7 +328,7 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
                     value=value, label=label, array_copier=array_copier
                 )
             )
-        return cast("FloatND", value)
+        return cast("_StoredValue", value)
 
     def _block_until_ready(self) -> None:
         """Wait for every owned eager value without handing out a copy.
@@ -364,7 +358,7 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
         entry = self._entries[(step, regime)]
         return entry.load_state if isinstance(entry, _LazyEntry) else LoadState.LOADED
 
-    def materialize(self) -> _MaterializedValuesBoundary:
+    def materialize(self) -> frozendict[int, frozendict[RegimeName, _StoredValue]]:
         """Return an exact immutable built-in snapshot of every value entry."""
         return self._materialize_with_copy()
 
@@ -373,7 +367,7 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
         *,
         array_copier: _ArrayCopier | None = None,
         value_materializer: _ValueMaterializer | None = None,
-    ) -> _MaterializedValuesBoundary:
+    ) -> frozendict[int, frozendict[RegimeName, _StoredValue]]:
         """Materialize through a call-local copy dependency without retaining it.
 
         Every kind of lazy entry is first asked, once, to admit all of its
@@ -414,9 +408,6 @@ class ArtifactStore(Mapping[ArtifactRef, ArtifactPayload]):
     key.
     """
 
-    # Callers pass any mapping. ``__post_init__`` is the one admission boundary and
-    # stores a read-only copy, so the runtime annotation check does not traverse the
-    # key view.
     _entries: _ArtifactEntriesInput = field(default=frozendict({}), repr=False)
 
     def __post_init__(self) -> None:
@@ -469,7 +460,7 @@ class ArtifactStore(Mapping[ArtifactRef, ArtifactPayload]):
             }
         )
 
-    def _raw(self, ref: ArtifactRef) -> ArtifactPayload | _LazyEntry:
+    def _raw(self, ref: ArtifactRef) -> UncheckedArtifact | _LazyEntry:
         """Return one eager payload or lazy handle without materializing it."""
         ref = _require_exact_artifact_ref(ref)
         return self._entries[ref]
@@ -482,7 +473,7 @@ class ArtifactStore(Mapping[ArtifactRef, ArtifactPayload]):
 
     # keyword-only-exempt: primary-argument=ref
     def materialize(
-        self, ref: ArtifactRef, *, template: ArtifactPayload | None = None
+        self, ref: ArtifactRef, *, template: UncheckedArtifact | None = None
     ) -> ArtifactPayload:
         """Load one entry and optionally rebuild its declared PyTree shape."""
         ref = _require_exact_artifact_ref(ref)

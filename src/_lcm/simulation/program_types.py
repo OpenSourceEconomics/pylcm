@@ -191,16 +191,18 @@ class SimulationPrograms:
 
 def transition_output_roles(
     *, target_next_state_names: frozendict[RegimeName, Sequence[str]]
-) -> dict[RegimeName, dict[str, str]]:
+) -> frozendict[RegimeName, frozendict[str, str]]:
     """Declare the role of every leaf a law-of-motion body publishes.
 
     The body returns one inner mapping per target regime, keyed by the next-state
     name that target carries, so the role tree carries the same two levels.
     """
-    return {
-        target: dict.fromkeys(next_state_names, NEXT_STATE)
-        for target, next_state_names in target_next_state_names.items()
-    }
+    return frozendict(
+        {
+            target: frozendict.fromkeys(next_state_names, NEXT_STATE)
+            for target, next_state_names in target_next_state_names.items()
+        }
+    )
 
 
 def route_output_roles(

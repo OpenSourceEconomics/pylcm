@@ -8,9 +8,10 @@ import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 import jax
+from beartype.vale import Is
 
 from _lcm.materialization import DatedGenerationMaterializer
 from _lcm.params.edges import flat_namespaces
@@ -30,10 +31,14 @@ if TYPE_CHECKING:
     from _lcm.solution.model_authority import SolutionAuthority
     from lcm.model import Model
 else:
-    # Model imports this private record. Runtime validation checks the actual
-    # producer through its seal rather than importing the public class in a cycle.
-    type Model = object
-    type SolutionAuthority = object
+    lazy from _lcm.solution import model_authority
+    lazy from lcm import model
+
+    # Model and the authority builder import this record during initialization.
+    type Model = Annotated[object, Is[lambda owner: isinstance(owner, model.Model)]]
+    type SolutionAuthority = Annotated[
+        object, Is[lambda owner: isinstance(owner, model_authority.SolutionAuthority)]
+    ]
 
 
 def canonical_parameter_schema(*, flat_params: FlatParams) -> str:

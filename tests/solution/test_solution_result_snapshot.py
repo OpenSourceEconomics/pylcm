@@ -11,6 +11,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from beartype.door import is_bearable
 
 import lcm.solver_api as solver_api_module
 from _lcm.engine import StateActionSpace
@@ -22,7 +23,12 @@ from _lcm.solution.result_snapshot import (
     snapshot_artifact_template_declaration,
     snapshot_solution_metadata,
 )
-from _lcm.typing import ArtifactPayload, PytreeChild
+from _lcm.typing import (
+    ArtifactPayload,
+    PeriodToRegimeToSimulationPolicy,
+    PeriodToRegimeToVArr,
+    PytreeChild,
+)
 from lcm import ExecutionConfig, LinSpacedGrid, Model
 from lcm._solver_api import authority as authority_module
 from lcm.exceptions import (
@@ -47,6 +53,7 @@ from lcm.solver_api import (
     ValueArraySchema,
     ValueStore,
 )
+from lcm.typing import FloatND
 from tests.test_models.deterministic.regression import (
     RegimeId,
     get_model,
@@ -428,8 +435,8 @@ def _custom_tree_authority(
         descriptor=descriptor,
         payload_runtime_type=runtime_type,
         template=template,
-        container_runtime_types={(): runtime_type},
-        leaves={leaf.path: leaf for leaf in leaf_authorities},
+        container_runtime_types=frozendict({(): runtime_type}),
+        leaves=frozendict({leaf.path: leaf for leaf in leaf_authorities}),
     )
 
 
@@ -454,8 +461,8 @@ def _counting_tree_authority(*, value: float = 0.0) -> ArtifactAuthority:
         descriptor=descriptor,
         payload_runtime_type=_CountingTree,
         template=_CountingTree(jnp.asarray(value, dtype=jnp.float32)),
-        container_runtime_types={(): _CountingTree},
-        leaves={leaf_path: leaf},
+        container_runtime_types=frozendict({(): _CountingTree}),
+        leaves=frozendict({leaf_path: leaf}),
     )
 
 
@@ -482,8 +489,8 @@ def _tuple_tree_authority(
         descriptor=descriptor,
         payload_runtime_type=tuple,
         template=template,
-        container_runtime_types={(): tuple},
-        leaves={leaf_path: leaf},
+        container_runtime_types=frozendict({(): tuple}),
+        leaves=frozendict({leaf_path: leaf}),
     )
 
 
@@ -507,7 +514,7 @@ def _array_authority(*, value: float = 0.0) -> ArtifactAuthority:
         descriptor=descriptor,
         payload_runtime_type=jax.Array,
         template=jnp.asarray(value, dtype=jnp.float32),
-        leaves={(): leaf},
+        leaves=frozendict({(): leaf}),
     )
 
 
@@ -516,23 +523,25 @@ def _minimal_metadata() -> SolutionMetadata:
         retention=ResultRetention.VALUES,
         n_steps=1,
         regime_names=("working",),
-        solver_types={"working": "example.GridSearch"},
+        solver_types=frozendict({"working": "example.GridSearch"}),
         model_instance_id="model-1",
         params_fingerprint="0" * 64,
-        value_schemas={
-            (0, "working"): ValueArraySchema(
-                shape=(1,),
-                dtype="float32",
-                axis_names=("wealth",),
-            )
-        },
+        value_schemas=frozendict(
+            {
+                (0, "working"): ValueArraySchema(
+                    shape=(1,),
+                    dtype="float32",
+                    axis_names=("wealth",),
+                )
+            }
+        ),
     )
 
 
 def _minimal_lazy_result() -> tuple[SolutionResult, _CountingLazyEntry]:
     lazy = _CountingLazyEntry(jnp.asarray([1.0], dtype=jnp.float32))
     result = SolutionResult(
-        values=ValueStore({(0, "working"): lazy}),
+        values=ValueStore(frozendict({(0, "working"): lazy})),
         metadata=_minimal_metadata(),
     )
     return result, lazy
@@ -546,7 +555,7 @@ def _replace_first_value_with_counter(
     coordinate = next(iter(entries))
     lazy = _CountingLazyEntry(values[coordinate[0]][coordinate[1]])
     entries[coordinate] = lazy
-    return replace(solution, values=ValueStore(entries)), lazy
+    return replace(solution, values=ValueStore(frozendict(entries))), lazy
 
 
 def test_metadata_snapshot_refuses_a_mapping_that_is_no_frozendict() -> None:
@@ -559,6 +568,27 @@ def test_metadata_snapshot_refuses_a_mapping_that_is_no_frozendict() -> None:
         snapshot_solution_metadata(metadata)
 
     assert backing.traversals == 0
+
+
+def test_period_table_checks_do_not_load_values() -> None:
+    result, lazy = _minimal_lazy_result()
+    store = cast("ValueStore", result.values)
+    assert is_bearable(store, PeriodToRegimeToVArr)
+    assert not is_bearable(store, PeriodToRegimeToSimulationPolicy)
+    row = store[0]
+    assert lazy.materialization_count == 0
+    np.testing.assert_array_equal(row["working"], lazy.value)
+    assert lazy.materialization_count == 1
+
+
+def test_period_tables_require_immutable_rows() -> None:
+    """The result constructor checks every row, including empty ones."""
+    table = frozendict({0: frozendict({"working": jnp.ones(1)}), 1: {}})
+    with pytest.raises(TypeError, match="step 1 must map to a frozendict"):
+        SolutionResult(
+            values=cast("frozendict[int, frozendict[str, FloatND]]", table),
+            metadata=_minimal_metadata(),
+        )
 
 
 def test_result_envelope_is_snapshotted_without_loading() -> None:
@@ -577,7 +607,9 @@ def test_result_envelope_is_snapshotted_without_loading() -> None:
     assert lazy.materialization_count == 0
 
 
-def test_descriptor_and_authority_mappings_are_each_captured_once() -> None:
+def test_descriptor_and_authority_use_frozen_mappings_without_flattening_again() -> (
+    None
+):
     key = ArtifactKey(type_id="example.payload")
     ref = ArtifactRef(step=0, regime="working", key=key)
     domain = CategoryDomain(labels=("no", "yes"), codes=(0, 1), ordered=False)
@@ -595,7 +627,7 @@ def test_descriptor_and_authority_mappings_are_each_captured_once() -> None:
         dtype="float32",
         axis_names=(),
     )
-    descriptor_categories = _OneShotMapping({"status": domain})
+    descriptor_categories = frozendict({"status": domain})
     descriptor = ArtifactDescriptor(
         key=key,
         channel=ArtifactChannel.AUXILIARY,
@@ -603,47 +635,30 @@ def test_descriptor_and_authority_mappings_are_each_captured_once() -> None:
         payload_type_id="example.CountingTree",
         leaf_descriptors=(leaf_descriptor,),
         state_roles=("status",),
-        categorical_domains=cast(
-            "Mapping[str, CategoryDomain]",
-            frozendict(descriptor_categories),
-        ),
+        categorical_domains=descriptor_categories,
     )
-    containers = _OneShotMapping({(): _CountingTree})
-    leaves = _OneShotMapping({leaf_path: leaf_authority})
-    authority_categories = _OneShotMapping({"status": domain})
+    containers: frozendict[tuple[str, ...], type[ArtifactPayload]] = frozendict(
+        {(): _CountingTree}
+    )
+    leaves: frozendict[tuple[str, ...], LeafAuthority] = frozendict(
+        {leaf_path: leaf_authority}
+    )
+    authority_categories = frozendict({"status": domain})
     authority = ArtifactAuthority(
         descriptor=descriptor,
         payload_runtime_type=_CountingTree,
         template=_CountingTree(jnp.asarray(1.0, dtype=jnp.float32)),
-        container_runtime_types=cast(
-            "Mapping[tuple[str, ...], type[ArtifactPayload]]",
-            frozendict(containers),
-        ),
-        leaves=cast(
-            "Mapping[tuple[str, ...], LeafAuthority]",
-            frozendict(leaves),
-        ),
+        container_runtime_types=containers,
+        leaves=leaves,
         state_roles=("status",),
-        categorical_domains=cast(
-            "Mapping[str, CategoryDomain]",
-            frozendict(authority_categories),
-        ),
+        categorical_domains=authority_categories,
     )
-    outer = _OneShotMapping({ref: authority})
+    outer = frozendict({ref: authority})
     _CountingTree.flatten_count = 0
 
-    supplied = cast(
-        "Mapping[ArtifactRef, ArtifactAuthority]",
-        frozendict(outer),
-    )
-    copied = snapshot_artifact_authorities(supplied)
+    copied = snapshot_artifact_authorities(outer)
 
     assert copied[ref].descriptor.categorical_domains == {"status": domain}
-    assert outer.traversals == 1
-    assert descriptor_categories.traversals == 1
-    assert containers.traversals == 1
-    assert leaves.traversals == 1
-    assert authority_categories.traversals == 1
     assert _CountingTree.flatten_count == 0
 
 
@@ -673,11 +688,17 @@ def test_authority_tree_paths_are_validated_before_hashing(
     else:
         object.__setattr__(leaf_authority, "path", (invalid_component,))
 
-    leaves = cast(
-        "Mapping[tuple[str, ...], LeafAuthority]",
-        _SingleItemMapping(key=mapping_path, value=leaf_authority),
-    )
-    with pytest.raises(TypeError, match="TreePath"):
+    if spoof_location == "mapping_key":
+        # Reject the foreign container before it can hash its invalid key.
+        leaves = cast(
+            "frozendict[tuple[str, ...], LeafAuthority]",
+            _SingleItemMapping(key=mapping_path, value=leaf_authority),
+        )
+        expected = "frozendict"
+    else:
+        leaves = frozendict[tuple[str, ...], LeafAuthority]({leaf_path: leaf_authority})
+        expected = "TreePath"
+    with pytest.raises(TypeError, match=expected):
         ArtifactAuthority(
             descriptor=ArtifactDescriptor(
                 key=ArtifactKey(type_id="example.prehash"),
@@ -994,8 +1015,10 @@ def test_owned_artifact_store_returns_fresh_callback_free_graphs() -> None:
     authority = _counting_tree_authority(value=5.0)
     ref = ArtifactRef(step=0, regime="working", key=authority.descriptor.key)
     store = snapshot_artifact_store(
-        store=ArtifactStore({ref: _CountingTree(jnp.asarray(5.0, dtype=jnp.float32))}),
-        authorities={ref: authority},
+        store=ArtifactStore(
+            frozendict({ref: _CountingTree(jnp.asarray(5.0, dtype=jnp.float32))})
+        ),
+        authorities=frozendict({ref: authority}),
     )
     declaration_counts = (
         _CountingTree.flatten_count,
@@ -1195,12 +1218,14 @@ def test_authority_initialization_reentry_is_atomic() -> None:
         "template",
         _ReentrantTree(jnp.asarray(1.0, dtype=jnp.float32)),
     )
-    object.__setattr__(authority, "container_runtime_types", {(): _ReentrantTree})
-    object.__setattr__(authority, "leaves", {leaf_path: leaf})
+    object.__setattr__(
+        authority, "container_runtime_types", frozendict({(): _ReentrantTree})
+    )
+    object.__setattr__(authority, "leaves", frozendict({leaf_path: leaf}))
     object.__setattr__(authority, "axes", ())
     object.__setattr__(authority, "state_roles", ())
     object.__setattr__(authority, "action_roles", ())
-    object.__setattr__(authority, "categorical_domains", {})
+    object.__setattr__(authority, "categorical_domains", frozendict({}))
     object.__setattr__(authority, "consumer_route", None)
     object.__setattr__(authority, "applicable", True)
     object.__setattr__(authority, "required", False)
@@ -1221,7 +1246,7 @@ def test_authority_initialization_reentry_is_atomic() -> None:
 def test_value_store_returns_fresh_owned_arrays() -> None:
     """Public value reads cannot delete the store's retained numerical buffer."""
     source = jnp.asarray([1.0, 2.0], dtype=jnp.float32)
-    store = ValueStore({(0, "working"): source})
+    store = ValueStore(frozendict({(0, "working"): source}))
     source.delete()
 
     first = store[0]["working"]
@@ -1243,11 +1268,13 @@ def test_value_materialization_isolates_cross_entry_lazy_deletion() -> None:
         value=jnp.asarray([2.0], dtype=jnp.float32),
     )
     store = ValueStore(
-        {
-            (0, "first"): first_lazy,
-            (0, "deleting"): deleting_lazy,
-            (0, "eager"): eager_source,
-        }
+        frozendict(
+            {
+                (0, "first"): first_lazy,
+                (0, "deleting"): deleting_lazy,
+                (0, "eager"): eager_source,
+            }
+        )
     )
 
     materialized = store.materialize()

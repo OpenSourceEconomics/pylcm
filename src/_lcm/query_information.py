@@ -46,7 +46,6 @@ from _lcm.probability import (
 from _lcm.shock_registry import ShockBinding
 from _lcm.simulation.random_address import inverse_cdf_index
 from _lcm.typing import (
-    JaxDict,
     ProjectionOperands,
     PytreeValue,
     QAndFKwargs,
@@ -86,7 +85,7 @@ lazy from _lcm.policy_queries import (
 )
 lazy from _lcm.utils.functools import ComposedProjection
 
-type SourceStates = JaxDict[str, FloatND | IntND]
+type SourceStates = frozendict[str, FloatND | IntND]
 type Frames = dict[str, CurrentIIDDrawFrame]
 type Dependencies = dict[QueryKey, PolicyAnswer]
 # The node of each shock group a frame enumerates, per row of the frame.
@@ -239,19 +238,19 @@ def _composition_action_available(
     *,
     predicate: Callable[..., PytreeValue],
     arguments: QAndFKwargs,
-    physical: JaxDict[ShockName, FloatND | IntND],
+    physical: frozendict[ShockName, FloatND | IntND],
 ) -> BoolND:
     """Whether the composition action is available at each node of one group's
     realisation."""
 
-    def at_node(shocks: JaxDict[ShockName, FloatND | IntND]) -> BoolND:
+    def at_node(shocks: frozendict[ShockName, FloatND | IntND]) -> BoolND:
         return jnp.asarray(
             call_with_declared_arguments(
                 function=predicate, operands={**arguments, **shocks}
             )
         ).astype(bool)
 
-    return jax.vmap(at_node)(dict(physical))
+    return jax.vmap(at_node)(physical)
 
 
 def _has_local_information(*, node: QueryNode, period: int) -> bool:
@@ -276,34 +275,38 @@ def has_information(
 def _row(*, frame: CurrentIIDDrawFrame, row: jax.Array) -> CurrentIIDDrawFrame:
     """Select physical/address leaves without indexing scalar law metadata."""
     return frame._replace(
-        physical={name: value[row] for name, value in frame.physical.items()},
-        addressed_bases={
-            name: value[row] for name, value in frame.addressed_bases.items()
-        },
-        held_bases={name: value[row] for name, value in frame.held_bases.items()},
-        recovery_error={
-            name: value[row] for name, value in frame.recovery_error.items()
-        },
+        physical=frozendict(
+            {name: value[row] for name, value in frame.physical.items()}
+        ),
+        addressed_bases=frozendict(
+            {name: value[row] for name, value in frame.addressed_bases.items()}
+        ),
+        held_bases=frozendict(
+            {name: value[row] for name, value in frame.held_bases.items()}
+        ),
+        recovery_error=frozendict(
+            {name: value[row] for name, value in frame.recovery_error.items()}
+        ),
         source_params=jax.tree.map(lambda value: value[row], frame.source_params),
         source_inputs=jax.tree.map(lambda value: value[row], frame.source_inputs),
         valid=frame.valid[row],
-        information_available={
-            name: value[row] for name, value in frame.information_available.items()
-        },
+        information_available=frozendict(
+            {name: value[row] for name, value in frame.information_available.items()}
+        ),
     )
 
 
 def _physical_row(
     *, frame: CurrentIIDDrawFrame, row: IntND
-) -> JaxDict[ShockName, FloatND | IntND]:
+) -> frozendict[ShockName, FloatND | IntND]:
     """The physical shocks of one row of `frame`."""
-    return {name: value[row] for name, value in frame.physical.items()}
+    return frozendict({name: value[row] for name, value in frame.physical.items()})
 
 
 def _map_product(
     *,
-    point: Callable[[JaxDict[ShockName, FloatND | IntND], IntND], PolicyAnswer],
-    physical: JaxDict[ShockName, FloatND | IntND],
+    point: Callable[[frozendict[ShockName, FloatND | IntND], IntND], PolicyAnswer],
+    physical: frozendict[ShockName, FloatND | IntND],
     groups: tuple[tuple[int, tuple[ShockName, ...]], ...],
     size: int,
 ) -> PolicyAnswer:
@@ -333,7 +336,7 @@ def _map_product(
             (code * stride for code, stride in zip(codes, strides, strict=True)),
             start=jnp.asarray(0, jnp.int32),
         )
-        return point(shocks, row)
+        return point(frozendict(shocks), row)
 
     def level(codes: tuple[IntND, ...]) -> PolicyAnswer:
         if len(codes) == len(counts):
@@ -362,31 +365,49 @@ def _hold(
     producing law's parameters and inputs.
     """
     return lane._replace(
-        physical={**lane.physical, **{name: first.physical[name] for name in shocks}},
-        held_bases={
-            **lane.held_bases,
-            **{name: first.held_bases[name] for name in shocks},
-        },
-        information_available={
-            **lane.information_available,
-            **{
-                name: first.information_available[name]
-                for name in shocks & lane.information_available.keys()
-            },
-        },
-        source_params={
-            **lane.source_params,
-            **{name: first.source_params[name] for name in groups},
-        },
-        source_inputs={
-            **lane.source_inputs,
-            **{name: first.source_inputs[name] for name in groups},
-        },
+        physical=frozendict(
+            {**lane.physical, **{name: first.physical[name] for name in shocks}}
+        ),
+        held_bases=frozendict(
+            {
+                **lane.held_bases,
+                **{name: first.held_bases[name] for name in shocks},
+            }
+        ),
+        information_available=frozendict(
+            {
+                **lane.information_available,
+                **{
+                    name: first.information_available[name]
+                    for name in shocks & lane.information_available.keys()
+                },
+            }
+        ),
+        source_params=frozendict(
+            {
+                **lane.source_params,
+                **{name: first.source_params[name] for name in groups},
+            }
+        ),
+        source_inputs=frozendict(
+            {
+                **lane.source_inputs,
+                **{name: first.source_inputs[name] for name in groups},
+            }
+        ),
     )
 
 
 def _empty_frame() -> CurrentIIDDrawFrame:
-    return CurrentIIDDrawFrame({}, {}, {}, {}, {}, {}, jnp.asarray(a=True))
+    return CurrentIIDDrawFrame(
+        frozendict({}),
+        frozendict({}),
+        frozendict({}),
+        frozendict({}),
+        frozendict({}),
+        frozendict({}),
+        jnp.asarray(a=True),
+    )
 
 
 def _batch_metadata(*, frame: CurrentIIDDrawFrame, size: int) -> CurrentIIDDrawFrame:
@@ -1322,7 +1343,7 @@ class InformationQueryCell:
     def _map_own(
         self,
         *,
-        point: Callable[[JaxDict[ShockName, FloatND | IntND], IntND], PolicyAnswer],
+        point: Callable[[frozendict[ShockName, FloatND | IntND], IntND], PolicyAnswer],
         frame: CurrentIIDDrawFrame,
     ) -> PolicyAnswer:
         """Evaluate each distinct own row once: one answer per representative.
@@ -1570,16 +1591,20 @@ class InformationQueryCell:
             arguments=self._law_arguments(
                 node=node, fixed=self.fixed, source=source, frames=frames, guard=guard
             ),
-            group_params={
-                group: cast("AdmittedGroupParams", self.fixed[CURRENT_IID_ARGUMENT])[
-                    group
-                ]
-            },
-            node_operands={
-                group: cast("NodeOperands", self.fixed[CURRENT_IID_NODES_ARGUMENT])[
-                    group
-                ]
-            },
+            group_params=frozendict(
+                {
+                    group: cast(
+                        "AdmittedGroupParams", self.fixed[CURRENT_IID_ARGUMENT]
+                    )[group]
+                }
+            ),
+            node_operands=frozendict(
+                {
+                    group: cast("NodeOperands", self.fixed[CURRENT_IID_NODES_ARGUMENT])[
+                        group
+                    ]
+                }
+            ),
             indices=site.indices,
         )
         rest = weights[:, ~np.asarray(available)]
@@ -1622,26 +1647,34 @@ class InformationQueryCell:
                     f"Unrevealed required policy information: {sorted(missing)!r}."
                 )
             frame = self.root_frame._replace(
-                physical={
-                    name: value[None]
-                    for name, value in self.root_frame.physical.items()
-                    if name in observed
-                },
-                addressed_bases={
-                    name: value[None]
-                    for name, value in self.root_frame.addressed_bases.items()
-                    if name in observed
-                },
-                held_bases={
-                    name: value[None]
-                    for name, value in self.root_frame.held_bases.items()
-                    if name in observed
-                },
-                recovery_error={
-                    name: value[None]
-                    for name, value in self.root_frame.recovery_error.items()
-                    if name in observed
-                },
+                physical=frozendict(
+                    {
+                        name: value[None]
+                        for name, value in self.root_frame.physical.items()
+                        if name in observed
+                    }
+                ),
+                addressed_bases=frozendict(
+                    {
+                        name: value[None]
+                        for name, value in self.root_frame.addressed_bases.items()
+                        if name in observed
+                    }
+                ),
+                held_bases=frozendict(
+                    {
+                        name: value[None]
+                        for name, value in self.root_frame.held_bases.items()
+                        if name in observed
+                    }
+                ),
+                recovery_error=frozendict(
+                    {
+                        name: value[None]
+                        for name, value in self.root_frame.recovery_error.items()
+                        if name in observed
+                    }
+                ),
             )
             return _batch_metadata(frame=frame, size=1), jnp.ones((1, 1)), {}
         arguments = self._law_arguments(
@@ -1749,8 +1782,8 @@ class InformationQueryCell:
                 # drawn rows; share one realisation if it ever shows in a trace.
                 site_frame, weights = site.realise_information_nodes(
                     arguments=arguments,
-                    group_params={group: params[group]},
-                    node_operands={group: operands[group]},
+                    group_params=frozendict({group: params[group]}),
+                    node_operands=frozendict({group: operands[group]}),
                     indices=site.indices,
                 )
                 row, scale = (
@@ -1836,32 +1869,42 @@ class InformationQueryCell:
                 )
                 observed = node.read.policy_information & chosen.physical.keys()
                 frame = CurrentIIDDrawFrame(
-                    physical={
-                        **frame.physical,
-                        **{name: chosen.physical[name] for name in observed},
-                    },
-                    addressed_bases={
-                        **frame.addressed_bases,
-                        **{name: chosen.addressed_bases[name] for name in observed},
-                    },
-                    held_bases={
-                        **frame.held_bases,
-                        **{name: chosen.held_bases[name] for name in observed},
-                    },
-                    source_params={**frame.source_params, **chosen.source_params},
-                    source_inputs={**frame.source_inputs, **chosen.source_inputs},
-                    recovery_error={
-                        **frame.recovery_error,
-                        **{name: chosen.recovery_error[name] for name in observed},
-                    },
+                    physical=frozendict(
+                        {
+                            **frame.physical,
+                            **{name: chosen.physical[name] for name in observed},
+                        }
+                    ),
+                    addressed_bases=frozendict(
+                        {
+                            **frame.addressed_bases,
+                            **{name: chosen.addressed_bases[name] for name in observed},
+                        }
+                    ),
+                    held_bases=frozendict(
+                        {
+                            **frame.held_bases,
+                            **{name: chosen.held_bases[name] for name in observed},
+                        }
+                    ),
+                    source_params=frame.source_params | chosen.source_params,
+                    source_inputs=frame.source_inputs | chosen.source_inputs,
+                    recovery_error=frozendict(
+                        {
+                            **frame.recovery_error,
+                            **{name: chosen.recovery_error[name] for name in observed},
+                        }
+                    ),
                     valid=frame.valid & chosen.valid,
-                    information_available={
-                        **frame.information_available,
-                        **{
-                            name: chosen.information_available[name]
-                            for name in observed
-                        },
-                    },
+                    information_available=frozendict(
+                        {
+                            **frame.information_available,
+                            **{
+                                name: chosen.information_available[name]
+                                for name in observed
+                            },
+                        }
+                    ),
                 )
                 terms.append(weights)
             return frame, jnp.concatenate(terms), named
@@ -1938,16 +1981,20 @@ class InformationQueryCell:
             )
             produced, weights = site.realise_information_nodes(
                 arguments=cast("QAndFKwargs", {**fixed, **mapped}),
-                group_params={
-                    group: cast("AdmittedGroupParams", fixed[CURRENT_IID_ARGUMENT])[
-                        group
-                    ]
-                },
-                node_operands={
-                    group: cast("NodeOperands", fixed[CURRENT_IID_NODES_ARGUMENT])[
-                        group
-                    ]
-                },
+                group_params=frozendict(
+                    {
+                        group: cast("AdmittedGroupParams", fixed[CURRENT_IID_ARGUMENT])[
+                            group
+                        ]
+                    }
+                ),
+                node_operands=frozendict(
+                    {
+                        group: cast("NodeOperands", fixed[CURRENT_IID_NODES_ARGUMENT])[
+                            group
+                        ]
+                    }
+                ),
                 indices=site.indices,
             )
             params = law_parameters(params=produced.source_params[group])
@@ -1977,9 +2024,9 @@ class InformationQueryCell:
             return (
                 chosen._replace(
                     valid=chosen.valid & (identity | jnp.all(mask) | ~jnp.any(mask)),
-                    information_available={
-                        name: jnp.asarray(a=True) for name in chosen.physical
-                    },
+                    information_available=frozendict(
+                        {name: jnp.asarray(a=True) for name in chosen.physical}
+                    ),
                 ),
                 chosen_weights,
                 jnp.asarray(at, jnp.int32),
@@ -2256,7 +2303,7 @@ class InformationQueryCell:
 
             # keyword-only-exempt: library-callback=_map_own
             def point(
-                shocks: JaxDict[ShockName, FloatND | IntND], at: IntND
+                shocks: frozendict[ShockName, FloatND | IntND], at: IntND
             ) -> PolicyAnswer:
                 local = _has_local_information(
                     node=self.node, period=self.node.read.period

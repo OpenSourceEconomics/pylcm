@@ -14,7 +14,7 @@ from _lcm.execution.value_transfer import (
 )
 from _lcm.simulation.operand_placement import place_simulation_arguments
 from _lcm.simulation.value_reads import PeriodSimulationReads
-from _lcm.typing import ArtifactPayload, PytreeChild
+from _lcm.typing import ArgumentTree, PytreeChild
 from lcm.exceptions import InvalidSimulationInputError
 from lcm.solver_api import (
     ArtifactKey,
@@ -39,7 +39,7 @@ type _PayloadPath = tuple[_PathStep, ...]
 
 def replay_payload_reads(
     *,
-    payload: ArtifactPayload,
+    payload: ArgumentTree,
     key: ArtifactKey,
     period: int,
     regime: RegimeName,

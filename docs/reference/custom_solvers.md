@@ -82,13 +82,16 @@ the following questions.
 The solver below publishes one dense program whose value is the regime's own wealth
 grid, for its one member `"self"`. It is the shape every custom solver starts from:
 declare the program, build its arguments from the build context, return a
-`KernelOutput`. Every mapping a solver hands the engine is a `frozendict`: the fields of
-`SolutionKernels`, what `core_programs()` and an argument builder return, and a
-program's `retained_artifact_payload_types`. Any other mapping is refused.
+`KernelOutput`. Use `frozendict` for every mapping a solver hands to the engine,
+including constructor arguments. This applies to `SolutionKernels`, `core_programs()`,
+argument builders, `retained_artifact_payload_types`, and all four artifact channels of
+`KernelOutput`. For example, publish a continuation with
+`continuations=frozendict({key: carry})` and return a replay decision with
+`ActionOutput(actions=frozendict({"consumption": values}))`. Use tuples for ordered axis
+names and frozensets for unordered artifact requirements.
 
 ```python
 import dataclasses
-from collections.abc import Mapping
 
 from lcm.solvers import (
     CoreBuildContext,
@@ -132,11 +135,11 @@ class WealthKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, object],
+        compiled_cores: frozendict[str, object],
         state_action_space: object,
-        next_regime_to_V_arr: Mapping[str, object],
-        next_regime_to_continuation: Mapping[str, object],
-        flat_params: Mapping[str, object],
+        next_regime_to_V_arr: frozendict[str, object],
+        next_regime_to_continuation: frozendict[str, object],
+        flat_params: frozendict[str, object],
         period: int,
         ages: object,
         **_unused: object,
@@ -461,11 +464,11 @@ conformance fixture's `TargetValueSolver` is the reference shape.
 
 ## Publishing a continuation
 
-A solver whose parents invert an Euler equation publishes a continuation artifact. The
-artifact is any type satisfying the `ContinuationArtifact` protocol, which asks for one
-property: `artifact_key`, the versioned identity under which the payload is published.
-The engine stores and rolls the artifact without reading its fields, so a solver family
-can carry whatever its own parents need.
+A solver whose parents invert an Euler equation publishes a continuation artifact. Use a
+frozen dataclass registered as a JAX PyTree. It satisfies the `ContinuationArtifact`
+protocol by providing the `artifact_key` property, which names its versioned schema. The
+engine passes this record to the parent solver. A solver family chooses the fields its
+parents need.
 
 Before publishing a template, call `context.place_on_regime_devices(template=template)`.
 Array leaves whose leading shape matches the regime's stored-value state axes are
@@ -509,7 +512,7 @@ class ContinuationReader(Protocol):
     def capabilities(self) -> ContinuationCapabilities: ...
     def value_at(self, *, query: FloatND) -> FloatND: ...
     def marginal_at(self, *, query: FloatND, state: StateName) -> FloatND: ...
-    def leaves(self) -> Mapping[tuple[str, ...], FloatND]: ...
+    def leaves(self) -> frozendict[tuple[str, ...], FloatND]: ...
 ```
 
 `capabilities` is the payload's own statement of what it can answer:

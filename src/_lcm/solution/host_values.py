@@ -19,13 +19,16 @@ import numpy as np
 from beartype.vale import Is
 
 from _lcm.execution.footprint import per_device_footprint
-from _lcm.typing import ArtifactPayload, SimulationPolicy
+from _lcm.typing import (
+    ArtifactPayload,
+    PeriodToRegimeToSimulationPolicy,
+    PeriodToRegimeToVArr,
+    SimulationPolicy,
+)
 from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.identity import LoadState
 from lcm.exceptions import ExecutionPlanningError, ValueStorageError
 from lcm.typing import FloatND, RegimeName
-lazy from _lcm.typing import PeriodToRegimeToSimulationPolicy, PeriodToRegimeToVArr
-lazy from lcm._solver_api.stores import ValueStore
 
 # The memory kind a stored value lives in.
 HOST_MEMORY_KIND: Literal["pinned_host"] = "pinned_host"
@@ -43,37 +46,23 @@ type _OnDevice = jax.Array | SimulationPolicy
 type _StandIn = jax.ShapeDtypeStruct | SimulationPolicy
 
 
-# Checking a view must not sample a value and copy it onto the device.
-# The shared runtime aliases check only the outer container or view class.
+# Use the shared shallow checks. Sampling a lazy period can copy a value
+# onto the device before the reader has requested it.
+type StoredValues = PeriodToRegimeToVArr
+type StoredPolicies = PeriodToRegimeToSimulationPolicy
+
 if TYPE_CHECKING:
-    type StoredValues = PeriodToRegimeToVArr
-    """Stored values by period and regime, or a read-through view of them."""
     type DeclaredValues = (
-        PeriodToRegimeToVArr
+        StoredValues
         | frozendict[int, frozendict[RegimeName, jax.Array | jax.ShapeDtypeStruct]]
     )
-    """Stored values, a view of them, or their planning stand-ins."""
-    type StoredPolicies = PeriodToRegimeToSimulationPolicy
-    """Stored simulation policies, or a read-through view of them."""
     type _ViewPeriod[V: _OnDevice] = _DeviceReadPeriod[V]
-    """One period of a read-through view."""
 else:
-    # Resolve the classes at call time without sampling a lazy period or
-    # transferring its first value during annotation checks.
+    type DeclaredValues = StoredValues
+    # Reading a regime to check its type would copy its arrays to the device.
     type _ViewPeriod[V] = Annotated[
         object, Is[lambda view: isinstance(view, _DeviceReadPeriod)]
     ]
-    type StoredValues = (
-        frozendict[int, object]
-        | Annotated[
-            object, Is[lambda view: isinstance(view, (_ViewPeriods, ValueStore))]
-        ]
-    )
-    type DeclaredValues = StoredValues
-    type StoredPolicies = (
-        frozendict[int, object]
-        | Annotated[object, Is[lambda view: isinstance(view, _ViewPeriods)]]
-    )
 
 
 # Where a host copy goes, as a failed copy names it.

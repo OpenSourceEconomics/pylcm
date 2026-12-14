@@ -90,7 +90,7 @@ class OuterInversion:
 
 def certify_declared_outer_inverse(
     *,
-    func: Callable[..., dict[str, FloatND]],
+    func: Callable[..., frozendict[str, FloatND]],
     arg_names: tuple[ReferenceName, ...],
     abstract_args: Iterable[jax.ShapeDtypeStruct],
     outer_action_name: ActionName,
@@ -173,7 +173,7 @@ class _OuterPostDecisionTarget:
     Its `__name__` is the target's, so the certificate's diagnostics name it.
     """
 
-    func: Callable[..., dict[str, FloatND]]
+    func: Callable[..., frozendict[str, FloatND]]
     """The resolved post-decision DAG, returning a mapping of targets."""
 
     arg_names: tuple[ReferenceName, ...]

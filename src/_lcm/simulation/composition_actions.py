@@ -15,8 +15,10 @@ from _lcm.current_iid import (
     AdmittedGroupParams,
     CurrentIIDDrawFrame,
     CurrentIIDDrawPlan,
+    GroupOperands,
     _draw_base_value,
     _law_inputs,
+    law_parameters,
     source_law_params,
 )
 from _lcm.execution.core_program import (
@@ -30,7 +32,6 @@ from _lcm.shock_registry import ShockBinding, law_input_validity
 from _lcm.simulation.program_types import agent_axis
 from _lcm.typing import (
     FlatParams,
-    JaxDict,
     ProjectionOperands,
     PytreeValue,
     QueryArguments,
@@ -58,25 +59,25 @@ lazy from _lcm.time import coordinate_kind
 lazy from lcm.exceptions import UnsupportedOperationError
 
 type CompositionFramePayload = tuple[
-    dict[str, FloatND | IntND],
-    dict[str, FloatND],
-    dict[str, FloatND],
-    dict[str, dict[str, LawInput | BoolND]],
-    dict[str, dict[str, LawInput]],
-    dict[str, FloatND],
+    frozendict[str, FloatND | IntND],
+    frozendict[str, FloatND],
+    frozendict[str, FloatND],
+    AdmittedGroupParams,
+    GroupOperands[LawInput],
+    frozendict[str, FloatND],
     BoolND,
-    dict[str, BoolND],
+    frozendict[str, BoolND],
 ]
 type OriginalCompositionOutput = tuple[
     tuple[FloatND, IntND, BoolND, BoolND, IntND],
     CompositionFramePayload,
-    dict[str, dict[str, FloatND | IntND]],
-    dict[str, FloatND],
+    frozendict[str, frozendict[str, FloatND | IntND]],
+    frozendict[str, FloatND],
 ]
 type ParticipatingCompositionOutput = tuple[
     tuple[FloatND, IntND, BoolND, BoolND, IntND],
     CompositionFramePayload,
-    dict[str, FloatND | IntND],
+    frozendict[str, FloatND | IntND],
 ]
 
 
@@ -347,12 +348,12 @@ def query_producing_bindings(
 def _realise_frame(
     *,
     draw: CurrentIIDDrawPlan,
-    keys: JaxDict[ShockName, jax.Array],
+    keys: frozendict[ShockName, jax.Array],
     group_params: AdmittedGroupParams,
-    arguments: JaxDict[ReferenceName, PytreeValue],
-    overrides: JaxDict[ShockName, CurrentIIDOverride],
-    held_bases: JaxDict[ShockName, FloatND] = frozendict({}),
-    produced: JaxDict[ShockName, BoolND] = frozendict({}),
+    arguments: frozendict[ReferenceName, PytreeValue],
+    overrides: frozendict[ShockName, CurrentIIDOverride],
+    held_bases: frozendict[ShockName, FloatND] = frozendict({}),
+    produced: frozendict[ShockName, BoolND] = frozendict({}),
 ) -> CurrentIIDDrawFrame:
     """Apply gathered tags only until an original producing context owns the base."""
     selected = {
@@ -363,16 +364,21 @@ def _realise_frame(
         group_params=group_params,
         arguments=arguments,
         held_bases=held_bases,
-        overrides={
-            name: BaseInnovations(values=cast("FloatND", item.values))
-            if item.kind == "base"
-            else PhysicalValues(values=cast("FloatND | IntND", item.values))
-            for name, item in selected.items()
-        },
-        override_active={
-            name: cast("BoolND", item.active) & ~jnp.asarray(produced.get(name, False))
-            for name, item in selected.items()
-        },
+        overrides=frozendict(
+            {
+                name: BaseInnovations(values=cast("FloatND", item.values))
+                if item.kind == "base"
+                else PhysicalValues(values=cast("FloatND | IntND", item.values))
+                for name, item in selected.items()
+            }
+        ),
+        override_active=frozendict(
+            {
+                name: cast("BoolND", item.active)
+                & ~jnp.asarray(produced.get(name, False))
+                for name, item in selected.items()
+            }
+        ),
     )
 
 
@@ -381,8 +387,8 @@ class PreparedCompositionDecision(NamedTuple):
 
     indices: IntND
     value: FloatND
-    physical: JaxDict[str, FloatND | IntND]
-    reported_shocks: JaxDict[str, FloatND | IntND]
+    physical: frozendict[str, FloatND | IntND]
+    reported_shocks: frozendict[str, FloatND | IntND]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -400,16 +406,16 @@ class OriginalCompositionDecision:
     def __call__(
         self,
         *,
-        states: JaxDict[str, FloatND | IntND],
-        keys: JaxDict[str, jax.Array],
+        states: frozendict[str, FloatND | IntND],
+        keys: frozendict[str, jax.Array],
         group_params: AdmittedGroupParams,
         query_arguments: frozendict[QueryKey, QueryArguments],
         _holders: BoolND,
-        overrides: JaxDict[ShockName, CurrentIIDOverride] = frozendict({}),
+        overrides: frozendict[ShockName, CurrentIIDOverride] = frozendict({}),
     ) -> OriginalCompositionOutput:
         """Publish the source frame and the destination coordinates replay validates."""
         fixed = query_arguments[self.queries.root]
-        source = {**states, "period": fixed["period"], "age": fixed["age"]}
+        source = frozendict({**states, "period": fixed["period"], "age": fixed["age"]})
         frame = _realise_frame(
             draw=self.draw,
             keys=keys,
@@ -425,8 +431,8 @@ class OriginalCompositionDecision:
             if name not in frame.addressed_bases
         }
         frame = frame._replace(
-            addressed_bases={**extra, **frame.addressed_bases},
-            held_bases={**extra, **frame.held_bases},
+            addressed_bases=frozendict({**extra, **frame.addressed_bases}),
+            held_bases=frozendict({**extra, **frame.held_bases}),
         )
         root = self.queries.definitions[self.queries.root]
         frame = _observe_query_frame(
@@ -441,7 +447,9 @@ class OriginalCompositionDecision:
         answer, updates = self.queries.evaluate(
             states=states, arguments=query_arguments, frame=frame
         )
-        projections = {self.queries.root: updates} if root.state_updates else {}
+        projections = (
+            {self.queries.root: frozendict(updates)} if root.state_updates else {}
+        )
         adjustments = {}
         # A read several composition action IDs share, such as a member's read at the
         # default of a transfer its projection ignores, lands every row taking any of
@@ -489,8 +497,8 @@ class OriginalCompositionDecision:
             # An agent that does not land here takes the neutral payload. Batched
             # over agents the condition becomes a select, so the projection is
             # evaluated for every agent of a block and discarded where unused.
-            def project(*, query: str = query) -> dict[str, FloatND | IntND]:
-                return dict(
+            def project(*, query: str = query) -> frozendict[str, FloatND | IntND]:
+                return frozendict(
                     self.queries.project(
                         query=query,
                         states=states,
@@ -501,17 +509,24 @@ class OriginalCompositionDecision:
 
             neutral = vary_carry_like_body(
                 body=lambda _carry, project=project: project(),
-                carry={
-                    name: jnp.zeros((), dtype=grid.dtype)
-                    for name, grid in node.context.state_action_space.states.items()
-                },
+                carry=frozendict(
+                    {
+                        name: jnp.zeros((), dtype=grid.dtype)
+                        for name, grid in node.context.state_action_space.states.items()
+                    }
+                ),
             )
             projections[query] = jax.lax.cond(
                 project_here,
                 project,
                 lambda neutral=neutral: neutral,
             )
-        return answer, _frame_output(frame=frame), projections, adjustments
+        return (
+            answer,
+            _frame_output(frame=frame),
+            frozendict(projections),
+            frozendict(adjustments),
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -525,15 +540,15 @@ class RevealedCompositionDecision:
     def __call__(
         self,
         *,
-        states: JaxDict[str, FloatND | IntND],
-        keys: JaxDict[str, jax.Array],
-        held_bases: JaxDict[str, FloatND],
+        states: frozendict[str, FloatND | IntND],
+        keys: frozendict[str, jax.Array],
+        held_bases: frozendict[str, FloatND],
         group_params: AdmittedGroupParams,
         query_arguments: frozendict[QueryKey, QueryArguments],
         _holders: BoolND,
-        taste_keys: JaxDict[str, jax.Array],
-        overrides: JaxDict[ShockName, CurrentIIDOverride],
-        produced: JaxDict[ShockName, BoolND],
+        taste_keys: frozendict[str, jax.Array],
+        overrides: frozendict[ShockName, CurrentIIDOverride],
+        produced: frozendict[ShockName, BoolND],
     ) -> ParticipatingCompositionOutput:
         """Reveal target physical values, then run Participating exactly once."""
         query_arguments = frozendict(
@@ -556,22 +571,28 @@ class RevealedCompositionDecision:
             draw=self.draw,
             keys=keys,
             group_params=group_params,
-            arguments={**states, "period": fixed["period"], "age": fixed["age"]},
+            arguments=frozendict(
+                {**states, "period": fixed["period"], "age": fixed["age"]}
+            ),
             overrides=overrides,
             held_bases=held_bases,
             produced=produced,
         )
         frame = frame._replace(
-            addressed_bases={
-                name: _draw_base_value(key=keys[name], uniform=uniform)
-                for name, uniform in self.uniform_bases.items()
-            },
-            held_bases={
-                name: frame.held_bases[name]
-                if name in frame.held_bases
-                else held_bases[name]
-                for name in self.uniform_bases
-            },
+            addressed_bases=frozendict(
+                {
+                    name: _draw_base_value(key=keys[name], uniform=uniform)
+                    for name, uniform in self.uniform_bases.items()
+                }
+            ),
+            held_bases=frozendict(
+                {
+                    name: frame.held_bases[name]
+                    if name in frame.held_bases
+                    else held_bases[name]
+                    for name in self.uniform_bases
+                }
+            ),
         )
         frame = _observe_query_frame(
             queries=self.queries,
@@ -586,19 +607,19 @@ class RevealedCompositionDecision:
         answer, updates = self.queries.evaluate(
             states=states, arguments=query_arguments, frame=frame
         )
-        return answer, _frame_output(frame=frame), updates
+        return answer, _frame_output(frame=frame), frozendict(updates)
 
 
 def _observe_query_frame(
     *,
     queries: ScalarPolicyQueries,
-    states: JaxDict[str, FloatND | IntND],
+    states: frozendict[str, FloatND | IntND],
     query_arguments: frozendict[QueryKey, QueryArguments],
     frame: CurrentIIDDrawFrame,
-    keys: JaxDict[str, jax.Array],
+    keys: frozendict[str, jax.Array],
     group_params: AdmittedGroupParams,
-    overrides: JaxDict[ShockName, CurrentIIDOverride],
-    produced: JaxDict[ShockName, BoolND] = frozendict({}),
+    overrides: frozendict[ShockName, CurrentIIDOverride],
+    produced: frozendict[ShockName, BoolND] = frozendict({}),
     supplied_only: bool = False,
 ) -> CurrentIIDDrawFrame:
     """Transform only explicit observations in their exact producing context."""
@@ -645,21 +666,29 @@ def _observe_query_frame(
             if name in root.read.policy_information
         }
         frame = frame._replace(
-            physical={**frame.physical, **observed},
-            source_params={**frame.source_params, **observed_frame.source_params},
-            source_inputs={**frame.source_inputs, **observed_frame.source_inputs},
-            information_available={
-                **frame.information_available,
-                **dict.fromkeys(observed, active),
-            },
+            physical=frozendict({**frame.physical, **observed}),
+            source_params=frozendict(
+                {**frame.source_params, **observed_frame.source_params}
+            ),
+            source_inputs=frozendict(
+                {**frame.source_inputs, **observed_frame.source_inputs}
+            ),
+            information_available=frozendict(
+                {
+                    **frame.information_available,
+                    **frozendict.fromkeys(observed, active),
+                }
+            ),
             valid=frame.valid & observed_frame.valid,
-            held_bases={
-                **frame.held_bases,
-                **{
-                    name: jnp.where(active, base, frame.held_bases[name])
-                    for name, base in observed_frame.held_bases.items()
-                },
-            },
+            held_bases=frozendict(
+                {
+                    **frame.held_bases,
+                    **{
+                        name: jnp.where(active, base, frame.held_bases[name])
+                        for name, base in observed_frame.held_bases.items()
+                    },
+                }
+            ),
         )
     return frame
 
@@ -667,15 +696,15 @@ def _observe_query_frame(
 def _produce_observed_group(
     *,
     queries: ScalarPolicyQueries,
-    states: JaxDict[str, FloatND | IntND],
+    states: frozendict[str, FloatND | IntND],
     query_arguments: frozendict[QueryKey, QueryArguments],
     frame: CurrentIIDDrawFrame,
-    keys: JaxDict[str, jax.Array],
+    keys: frozendict[str, jax.Array],
     group_params: AdmittedGroupParams,
     group: str,
     producer: str,
-    overrides: JaxDict[ShockName, CurrentIIDOverride],
-    produced: JaxDict[ShockName, BoolND],
+    overrides: frozendict[ShockName, CurrentIIDOverride],
+    produced: frozendict[ShockName, BoolND],
     supplied_only: bool = False,
 ) -> CompositionFramePayload:
     """Return the producer's numerical leaves across JAX's metadata boundary."""
@@ -693,20 +722,18 @@ def _produce_observed_group(
         raise ValueError("An observation producer must own its declared shock law.")
     binding = draw.bindings[group]
     if supplied_only:
-        supplied = group_params.get(group, {})
-        params = {
-            name: value
-            for name, value in supplied.items()
-            if name != CORRELATION_SUPPORT_ARGUMENT
-        }
+        supplied = group_params.get(group, frozendict())
+        params = law_parameters(params=supplied)
         inputs = _law_inputs(
             binding=binding,
-            arguments={
-                **producing_states,
-                # Canonical query metadata binds these scalar clock arrays.
-                "period": cast("IntND", fixed["period"]),
-                "age": cast("FloatND", fixed["age"]),
-            },
+            arguments=frozendict(
+                {
+                    **producing_states,
+                    # Canonical query metadata binds these scalar clock arrays.
+                    "period": cast("IntND", fixed["period"]),
+                    "age": cast("FloatND", fixed["age"]),
+                }
+            ),
             params=params,
         )
         names = binding.group.shocks.keys() & overrides.keys()
@@ -721,13 +748,15 @@ def _produce_observed_group(
                 )
         physical, valid = supplied_group_values(
             group=binding.group,
-            supplied={
-                name: BaseInnovations(values=cast("FloatND", item.values))
-                if item.kind == "base"
-                else PhysicalValues(values=cast("FloatND | IntND", item.values))
-                for name, item in overrides.items()
-                if name in binding.group.shocks
-            },
+            supplied=frozendict(
+                {
+                    name: BaseInnovations(values=cast("FloatND", item.values))
+                    if item.kind == "base"
+                    else PhysicalValues(values=cast("FloatND | IntND", item.values))
+                    for name, item in overrides.items()
+                    if name in binding.group.shocks
+                }
+            ),
             params=params,
             inputs=inputs,
             admitted_correlation_support=cast(
@@ -737,13 +766,13 @@ def _produce_observed_group(
         return _frame_output(
             frame=CurrentIIDDrawFrame(
                 physical=physical,
-                addressed_bases={},
-                held_bases={},
-                source_params={
-                    group: source_law_params(binding=binding, supplied=supplied)
-                },
-                source_inputs={group: inputs},
-                recovery_error={},
+                addressed_bases=frozendict({}),
+                held_bases=frozendict({}),
+                source_params=frozendict(
+                    {group: source_law_params(binding=binding, supplied=supplied)}
+                ),
+                source_inputs=frozendict({group: inputs}),
+                recovery_error=frozendict({}),
                 valid=valid & law_input_validity(binding=binding, inputs=inputs),
             )
         )
@@ -754,22 +783,26 @@ def _produce_observed_group(
             ),
             keys=keys,
             group_params=group_params,
-            arguments={
-                **producing_states,
-                "period": fixed["period"],
-                "age": fixed["age"],
-            },
+            arguments=frozendict(
+                {
+                    **producing_states,
+                    "period": fixed["period"],
+                    "age": fixed["age"],
+                }
+            ),
             overrides=overrides,
             held_bases=frame.held_bases,
-            produced={
-                name: jnp.asarray(produced.get(name, False))
-                | (
-                    frame.information_available.get(name, jnp.asarray(a=True))
-                    if name in frame.physical
-                    else jnp.asarray(a=False)
-                )
-                for name in binding.group.shocks
-            },
+            produced=frozendict(
+                {
+                    name: jnp.asarray(produced.get(name, False))
+                    | (
+                        frame.information_available.get(name, jnp.asarray(a=True))
+                        if name in frame.physical
+                        else jnp.asarray(a=False)
+                    )
+                    for name in binding.group.shocks
+                }
+            ),
         )
     )
 
@@ -777,17 +810,19 @@ def _produce_observed_group(
 def _frame_output(*, frame: CurrentIIDDrawFrame) -> CompositionFramePayload:
     """Keep one declared leaf roster for ordinary, base and physical inputs."""
     return (
-        dict(frame.physical),
-        dict(frame.addressed_bases),
-        dict(frame.held_bases),
-        {name: dict(params) for name, params in frame.source_params.items()},
-        {name: dict(inputs) for name, inputs in frame.source_inputs.items()},
-        {
-            name: frame.recovery_error.get(name, jnp.asarray(0.0))
-            for name in frame.physical
-        },
+        frame.physical,
+        frame.addressed_bases,
+        frame.held_bases,
+        frame.source_params,
+        frame.source_inputs,
+        frozendict(
+            {
+                name: frame.recovery_error.get(name, jnp.asarray(0.0))
+                for name in frame.physical
+            }
+        ),
         frame.valid,
-        dict(frame.information_available),
+        frame.information_available,
     )
 
 
@@ -920,39 +955,50 @@ def composition_policy_program(
     producing_bindings = query_producing_bindings(queries=queries)
     physical_names = frame_physical_names(queries=queries, draw=draw)
     frame_roles = (
-        dict.fromkeys(physical_names, "physical_shock"),
-        dict.fromkeys(uniform_bases, "addressed_base"),
-        dict.fromkeys(uniform_bases, "held_base"),
-        {
-            name: dict.fromkeys(
-                (
-                    *binding.params_template,
-                    *(
-                        (CORRELATION_SUPPORT_ARGUMENT,)
-                        if binding.group.correlation is None
-                        else ()
+        frozendict.fromkeys(physical_names, "physical_shock"),
+        frozendict.fromkeys(uniform_bases, "addressed_base"),
+        frozendict.fromkeys(uniform_bases, "held_base"),
+        frozendict(
+            {
+                name: frozendict.fromkeys(
+                    (
+                        *binding.params_template.keys(),
+                        *(
+                            (CORRELATION_SUPPORT_ARGUMENT,)
+                            if binding.group.correlation is None
+                            else ()
+                        ),
                     ),
-                ),
-                "source_law_parameter",
-            )
-            for name, binding in producing_bindings.items()
-        },
-        {
-            name: dict.fromkeys(
-                (*binding.state_inputs, "period", "age", *binding.functions),
-                "source_law_input",
-            )
-            for name, binding in producing_bindings.items()
-        },
-        dict.fromkeys(physical_names, "physical_recovery_error"),
+                    "source_law_parameter",
+                )
+                for name, binding in producing_bindings.items()
+            }
+        ),
+        frozendict(
+            {
+                name: frozendict.fromkeys(
+                    (
+                        *binding.state_input_order,
+                        "period",
+                        "age",
+                        *binding.helper_order,
+                    ),
+                    "source_law_input",
+                )
+                for name, binding in producing_bindings.items()
+            }
+        ),
+        frozendict.fromkeys(physical_names, "physical_recovery_error"),
         "law_validity",
-        {
-            name: "producing_context_available"
-            for group, producer in root.observation_sources.items()
-            if producer != queries.root
-            for name in producing_bindings[group].group.shocks
-            if name in root.read.policy_information
-        },
+        frozendict(
+            {
+                name: "producing_context_available"
+                for group, producer in root.observation_sources.items()
+                if producer != queries.root
+                for name in producing_bindings[group].group.order
+                if name in root.read.policy_information
+            }
+        ),
     )
     answer_roles = (
         "decision_value",
@@ -970,31 +1016,33 @@ def composition_policy_program(
         (
             answer_roles,
             frame_roles,
-            {
-                **(
-                    {
-                        queries.root: dict.fromkeys(
-                            root.state_updates, "projected_current_state"
+            frozendict(
+                {
+                    **(
+                        {
+                            queries.root: frozendict.fromkeys(
+                                root.state_updates, "projected_current_state"
+                            )
+                        }
+                        if root.state_updates
+                        else {}
+                    ),
+                    **{
+                        query: frozendict.fromkeys(
+                            queries.definitions[query].read.projection,
+                            "projected_current_state",
                         )
-                    }
-                    if root.state_updates
-                    else {}
-                ),
-                **{
-                    query: dict.fromkeys(
-                        queries.definitions[query].read.projection,
-                        "projected_current_state",
-                    )
-                    for query in targets
-                },
-            },
-            dict.fromkeys(targets, "source_utility_adjustment"),
+                        for query in targets
+                    },
+                }
+            ),
+            frozendict.fromkeys(targets, "source_utility_adjustment"),
         )
         if original
         else (
             answer_roles,
             frame_roles,
-            dict.fromkeys(root.state_updates, "projected_current_state"),
+            frozendict.fromkeys(root.state_updates, "projected_current_state"),
         )
     )
     return CoreProgram(
@@ -1038,12 +1086,12 @@ def route_original_agents(
     *,
     original_regime_ids: IntND,
     original_roles: IntND,
-    original_states: JaxDict[RegimeName, JaxDict[str, FloatND | IntND]],
-    decisions: JaxDict[RegimeName, IntND],
-    projections: JaxDict[str, JaxDict[str, FloatND | IntND]],
-    adjustments: JaxDict[str, FloatND],
+    original_states: frozendict[RegimeName, frozendict[str, FloatND | IntND]],
+    decisions: frozendict[RegimeName, IntND],
+    projections: frozendict[str, frozendict[str, FloatND | IntND]],
+    adjustments: frozendict[str, FloatND],
     routes: tuple[CompositionRouteFields, ...],
-    regime_ids: JaxDict[RegimeName, IntND | int],
+    regime_ids: frozendict[RegimeName, IntND | int],
     state_updates: tuple[tuple[RegimeName, str], ...] = (),
 ) -> tuple[
     IntND,
@@ -1058,10 +1106,8 @@ def route_original_agents(
     that regime's composition action. Its destination coordinates came from the original
     source's bound projection, before any row's state or membership was changed.
 
-    The states come back as immutable mappings in the order of `original_states`. A
-    compiled call hands a returned `dict` back with its keys sorted, while an immutable
-    mapping keeps its order, so profiled and dispatched composition actions publish the
-    carrier in the order the planned programs declare.
+    Each route reads the original membership. The result carries one immutable
+    mapping of state arrays per regime.
     """
     final_ids = original_regime_ids
     final_roles = original_roles
@@ -1095,15 +1141,11 @@ def route_original_agents(
 
 def apply_retained_state_updates(
     *,
-    states: JaxDict[StateName, FloatND | IntND],
-    updates: JaxDict[StateName, FloatND | IntND],
+    states: frozendict[StateName, FloatND | IntND],
+    updates: frozendict[StateName, FloatND | IntND],
     holders: BoolND,
 ) -> frozendict[StateName, FloatND | IntND]:
-    """Apply a final actor's selected coordinates only to its moving rows.
-
-    The states keep their incoming order through compilation, as in
-    `route_original_agents`.
-    """
+    """Apply a final actor's selected coordinates only to its moving rows."""
     return frozendict(
         {
             name: jnp.where(holders, updates[name], value) if name in updates else value

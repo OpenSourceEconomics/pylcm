@@ -16,17 +16,8 @@ the value array plus the artifacts the kernel publishes on its keyed channels.
 The solve loop invokes the same adapter for every solver and reads each channel
 by the artifact's declared key, never by solver type.
 
-This module is an engine leaf. Resolving finalized user-regime or
-`VInterpolationInfo` types at runtime would close an import
-cycle through the
-`lcm.solvers` façade, which re-exports `Solver` from here. They are therefore
-referenced through two-form aliases: precise element types for ty under
-`TYPE_CHECKING`, a bare container for the beartype claw at runtime. The
-remaining engine types (`StateActionSpace`, `EGMCarry`, `EGMSimPolicy`) live in
-sibling leaves with no path back to `lcm.solvers`, so they import normally and
-beartype checks them precisely. The widened runtime aliases are required because
-the claw beartypes each dataclass `__init__`, and under PEP 649 that forces the
-field annotations to resolve to real objects when an instance is constructed.
+Some declarations import this module through `lcm.solvers`. Their runtime
+validators resolve the corresponding classes when the solver receives a value.
 """
 
 import logging
@@ -62,10 +53,13 @@ from _lcm.continuation import (
     EGMContinuationLayout,
 )
 from _lcm.egm.branch_aggregation import OuterBranchAggregator
+from _lcm.egm.continuation_grids import RegimeToVInterpolationInfo
 from _lcm.egm.dcegm_query_model import DCEGMQueryModel
 from _lcm.egm.nbegm_query_model import NBEGMQueryModel
 from _lcm.egm.scalar_query import ScalarEGMQueryModel
 from _lcm.engine import (
+    CurrentIIDDrawPlan,
+    CurrentIIDPlan,
     ParamCheck,
     StateActionSpace,
     Variables,
@@ -97,6 +91,7 @@ from _lcm.typing import (
 )
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm._solver_api.entries import _LazyEntry
+from lcm._solver_api.stores import ArtifactStoreBoundary
 from lcm.solver_api import (
     EGM_CONTINUATION,
     SIMULATION_POLICY,
@@ -146,25 +141,22 @@ type SolvedPolicies = frozendict[
 # enumerates the payload classes the shipped routes declare.
 
 if TYPE_CHECKING:
-    from _lcm.current_iid import CurrentIIDDrawPlan, CurrentIIDPlan
     from _lcm.regime_building.finalize import FinalizedUserRegime
-    from _lcm.regime_building.V import VInterpolationInfo
     from _lcm.regime_law import RegimeLaw
 
     type RegimeLawsMapping = frozendict[RegimeName, RegimeLaw]
-
     type UserRegimesMapping = frozendict[RegimeName, FinalizedUserRegime]
-    type RegimeToVInterpolationInfo = frozendict[RegimeName, VInterpolationInfo]
 else:
-    # The innovation plan imports the solver facade through its law registry.
-    type CurrentIIDPlan = object
-    type CurrentIIDDrawPlan = object
-    # Resolving the element types closes a cycle via the `lcm.solvers` façade,
-    # which re-exports `Solver` from this module. ty reads the precise types
-    # above; the beartype claw checks only the outer container at runtime.
-    UserRegimesMapping = frozendict
-    RegimeLawsMapping = frozendict
-    RegimeToVInterpolationInfo = frozendict
+    lazy from _lcm.regime_law import RegimeLaw
+    lazy from lcm.regime import Regime as UserRegime
+
+    # Wait for the public regime module to finish importing this contract.
+    type UserRegimesMapping = frozendict[
+        RegimeName, Annotated[object, Is[lambda regime: isinstance(regime, UserRegime)]]
+    ]
+    type RegimeLawsMapping = frozendict[
+        RegimeName, Annotated[object, Is[lambda law: isinstance(law, RegimeLaw)]]
+    ]
 
 
 def one_member_utility_name(*, members: tuple[str, ...]) -> FunctionName:
@@ -651,13 +643,13 @@ class BackwardInductionResult:
     it at the period boundary.
     """
 
-    retained_continuations: ArtifactStore = field(default_factory=ArtifactStore)
+    retained_continuations: ArtifactStoreBoundary = field(default_factory=ArtifactStore)
     """Addressed continuations retained only under all-persistable mode."""
 
-    replay_artifacts: ArtifactStore = field(default_factory=ArtifactStore)
+    replay_artifacts: ArtifactStoreBoundary = field(default_factory=ArtifactStore)
     """Addressed replay artifacts, including plugin-defined payloads."""
 
-    auxiliary_artifacts: ArtifactStore = field(default_factory=ArtifactStore)
+    auxiliary_artifacts: ArtifactStoreBoundary = field(default_factory=ArtifactStore)
     """Addressed solver-defined inspection/persistence artifacts."""
 
 

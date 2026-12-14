@@ -98,10 +98,10 @@ def test_every_retained_artifact_channel_contributes_its_buffers() -> None:
     arrays = tuple(jnp.arange(size, dtype=jnp.int32) for size in range(1, 5))
     solution = replace(
         base,
-        retained_continuations=ArtifactStore({ref: arrays[0]}),
-        replay_artifacts=ArtifactStore({ref: arrays[1]}),
-        auxiliary_artifacts=ArtifactStore({ref: arrays[2]}),
-        diagnostics=ArtifactStore({ref: arrays[3]}),
+        retained_continuations=ArtifactStore(frozendict({ref: arrays[0]})),
+        replay_artifacts=ArtifactStore(frozendict({ref: arrays[1]})),
+        auxiliary_artifacts=ArtifactStore(frozendict({ref: arrays[2]})),
+        diagnostics=ArtifactStore(frozendict({ref: arrays[3]})),
     )
     expected = (*_backing_values(solution), *arrays)
     assert {id(array) for array in _buffers(solution)} == {
@@ -116,7 +116,7 @@ def test_canonical_artifact_keeps_payload_and_reconstruction_template() -> None:
     entry = _canonical_artifact_entry_from_authority(
         payload=base.replay_artifacts[ref], authority=base._artifact_authority[ref]
     )
-    solution = replace(base, replay_artifacts=ArtifactStore({ref: entry}))
+    solution = replace(base, replay_artifacts=ArtifactStore(frozendict({ref: entry})))
     expected = (*_backing_values(solution), *entry.leaves, *entry.plan_snapshot.leaves)
     assert {id(array) for array in _buffers(solution)} == {
         id(array) for array in expected
@@ -249,7 +249,9 @@ class _OpaqueLazy(_LazyEntry):
 def test_unknown_lazy_storage_is_refused_without_calling_its_decoder() -> None:
     """Opaque lazy entries cannot create a zero-byte budget admission."""
     base = _make_values_only_solution(value=[1.0], dtype="float32")
-    solution = replace(base, values=ValueStore({(0, "working"): _OpaqueLazy()}))
+    solution = replace(
+        base, values=ValueStore(frozendict({(0, "working"): _OpaqueLazy()}))
+    )
     with pytest.raises(ExecutionPlanningError, match="unsupported retained"):
         _buffers(solution)
 
@@ -259,7 +261,10 @@ def test_unknown_raw_artifact_is_refused_without_pytree_callbacks() -> None:
     base = _make_solution()
     ref = next(iter(base.replay_artifacts))
     solution = replace(
-        base, replay_artifacts=ArtifactStore({ref: cast("ArtifactPayload", object())})
+        base,
+        replay_artifacts=ArtifactStore(
+            frozendict({ref: cast("ArtifactPayload", object())})
+        ),
     )
     with pytest.raises(ExecutionPlanningError, match="unsupported retained"):
         _buffers(solution)
@@ -319,7 +324,9 @@ def test_builtin_nested_policy_metadata_has_no_hidden_payload() -> None:
         unaddressable_passive_states=(),
         unaddressable_discrete_actions=(),
     )
-    solution = replace(base, replay_artifacts=ArtifactStore({ref: metadata}))
+    solution = replace(
+        base, replay_artifacts=ArtifactStore(frozendict({ref: metadata}))
+    )
     assert {id(array) for array in _buffers(solution)} == {
         id(array) for array in _backing_values(solution)
     }

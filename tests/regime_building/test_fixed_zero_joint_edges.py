@@ -72,7 +72,7 @@ def _joint_probabilities(*, tilt: ScalarFloat) -> FloatND:
     return jnp.asarray([0.25, 0.75]) * tilt
 
 
-def _joint_wealth(*, match: dict[str, FloatND]) -> ContinuousState:
+def _joint_wealth(*, match: frozendict[str, FloatND]) -> ContinuousState:
     return match["wealth"]
 
 

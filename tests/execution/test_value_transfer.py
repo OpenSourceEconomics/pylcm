@@ -568,7 +568,7 @@ def test_plan_rejects_duplicate_consumer_paths() -> None:
 
     with pytest.raises(ValueError, match="Duplicate value-transfer consumer path"):
         apply_value_transfer_plan(
-            arguments=arguments,
+            arguments=frozendict(arguments),
             plan=(transfer, transfer),
         )
 
@@ -618,7 +618,7 @@ def test_plan_rejects_unsupported_or_invalid_tree_traversal(
     }
 
     with pytest.raises(error, match=message):
-        apply_value_transfer_plan(arguments=arguments, plan=(transfer,))
+        apply_value_transfer_plan(arguments=frozendict(arguments), plan=(transfer,))
 
 
 def test_a_continuation_leaf_read_is_dated_one_period_after_its_source() -> None:

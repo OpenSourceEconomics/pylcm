@@ -264,13 +264,13 @@ def test_inactive_observation_preserves_joint_draw_and_derivative(
 
     def draw(*, scale: FloatND, supplied: bool) -> FloatND:
         frame = plan.realise(
-            keys=keys,
-            group_params={"risk": {"x__sigma": scale}},
-            arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
-            overrides={"x": PhysicalValues(values=jnp.asarray(jnp.nan))}
-            if supplied
-            else {},
-            override_active={"x": jnp.asarray(a=False)} if supplied else {},
+            keys=frozendict(keys),
+            group_params=frozendict({"risk": frozendict({"x__sigma": scale})}),
+            arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
+            overrides=frozendict(
+                {"x": PhysicalValues(values=jnp.asarray(jnp.nan))} if supplied else {}
+            ),
+            override_active=frozendict({"x": jnp.asarray(a=False)} if supplied else {}),
         )
         return jnp.where(
             frame.valid, frame.physical["x"] + frame.physical["y"], jnp.nan
@@ -289,11 +289,11 @@ def test_inactive_observation_preserves_joint_draw_and_derivative(
     )
     np.testing.assert_array_equal(actual, expected)
     invalid = plan.realise(
-        keys=keys,
-        group_params={"risk": {"x__sigma": 2.0}},
-        arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
-        overrides={"x": PhysicalValues(values=jnp.asarray(1.0))},
-        override_active={"x": jnp.asarray(a=True)},
+        keys=frozendict(keys),
+        group_params=frozendict({"risk": frozendict({"x__sigma": 2.0})}),
+        arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
+        overrides=frozendict({"x": PhysicalValues(values=jnp.asarray(1.0))}),
+        override_active=frozendict({"x": jnp.asarray(a=True)}),
     )
     assert not bool(invalid.valid)
 
@@ -324,19 +324,19 @@ def test_agent_vmap_keeps_inactive_inverse_arithmetic_and_gradients_safe(
     # keyword-only-exempt: library-callback=jax.value_and_grad
     def draw(scale: FloatND, enabled: BoolND, value: FloatND) -> FloatND:
         frame = plan.realise(
-            keys=keys,
-            group_params={"risk": {parameter: scale}},
-            arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
-            overrides={"x": PhysicalValues(values=value)},
-            override_active={"x": enabled},
+            keys=frozendict(keys),
+            group_params=frozendict({"risk": frozendict({parameter: scale})}),
+            arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
+            overrides=frozendict({"x": PhysicalValues(values=value)}),
+            override_active=frozendict({"x": enabled}),
         )
         return jnp.where(frame.valid, frame.physical["x"], jnp.nan)
 
     def ordinary(scale: FloatND) -> FloatND:
         frame = plan.realise(
-            keys=keys,
-            group_params={"risk": {parameter: scale}},
-            arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
+            keys=frozendict(keys),
+            group_params=frozendict({"risk": frozendict({parameter: scale})}),
+            arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
         )
         return jnp.where(frame.valid, frame.physical["x"], jnp.nan)
 
@@ -359,17 +359,21 @@ def test_superseded_physical_cell_does_not_undo_an_active_correlated_base() -> N
     keys = _keys(group=group)
     base = BaseInnovations(values=jnp.asarray(2.0))
     expected = plan.realise(
-        keys=keys,
-        group_params={},
-        arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
-        overrides={"x": base},
+        keys=frozendict(keys),
+        group_params=frozendict({}),
+        arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
+        overrides=frozendict({"x": base}),
     )
     actual = plan.realise(
-        keys=keys,
-        group_params={},
-        arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
-        overrides={"x": base, "y": PhysicalValues(values=jnp.asarray(jnp.nan))},
-        override_active={"x": jnp.asarray(a=True), "y": jnp.asarray(a=False)},
+        keys=frozendict(keys),
+        group_params=frozendict({}),
+        arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
+        overrides=frozendict(
+            {"x": base, "y": PhysicalValues(values=jnp.asarray(jnp.nan))}
+        ),
+        override_active=frozendict(
+            {"x": jnp.asarray(a=True), "y": jnp.asarray(a=False)}
+        ),
     )
     assert bool(actual.valid)
     np.testing.assert_array_equal(actual.physical["y"], expected.physical["y"])
@@ -388,11 +392,13 @@ def test_physical_dtype_precedes_inactive_sanitization(*, masked: bool) -> None:
     dtype = np.float32 if jax.config.jax_enable_x64 else np.float16
     with pytest.raises(ShockDeclarationError, match="producing law's dtype"):
         _plan(group=group).realise(
-            keys=_keys(group=group),
-            group_params={},
-            arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
-            overrides={"x": PhysicalValues(values=np.asarray(0.5, dtype=dtype))},
-            override_active={"x": jnp.asarray(a=False)} if masked else {},
+            keys=frozendict(_keys(group=group)),
+            group_params=frozendict({}),
+            arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
+            overrides=frozendict(
+                {"x": PhysicalValues(values=np.asarray(0.5, dtype=dtype))}
+            ),
+            override_active=frozendict({"x": jnp.asarray(a=False)} if masked else {}),
         )
 
 

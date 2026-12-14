@@ -218,7 +218,7 @@ class _GraphKernel:
         value, artifact = cast("_CountingCore", compiled_cores["main"])(
             **cast("_CountingArguments", self.program.argument_builder(context))
         )
-        return KernelOutput(value=value, continuations={_COUNTER: artifact})
+        return KernelOutput(value=value, continuations=frozendict({_COUNTER: artifact}))
 
 
 class _CounterSolver(Solver):

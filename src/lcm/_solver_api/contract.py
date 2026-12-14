@@ -3,7 +3,6 @@ comparison."""
 
 import dataclasses
 import struct
-from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
@@ -56,10 +55,10 @@ if TYPE_CHECKING:
         | ArtifactContractDataclass
         | tuple[ArtifactContractValue, ...]
         | frozenset[ArtifactContractValue]
-        | Mapping[str, ArtifactContractValue]
-        | Mapping[TreePath, ArtifactContractValue]
-        | Mapping[tuple[int, str], ArtifactContractValue]
-        | Mapping[ArtifactRef, ArtifactContractValue]
+        | frozendict[str, ArtifactContractValue]
+        | frozendict[TreePath, ArtifactContractValue]
+        | frozendict[tuple[int, str], ArtifactContractValue]
+        | frozendict[ArtifactRef, ArtifactContractValue]
         | None
     )
 else:
@@ -313,7 +312,7 @@ class ValueArraySchema:
     """Canonical axis name behind each array dimension, in order."""
     named_axes: tuple[AxisDescriptor, ...] = ()
     """Resolved grid coordinates in the same order as the value dimensions."""
-    categorical_domains: Mapping[str, CategoryDomain] = frozendict({})
+    categorical_domains: frozendict[str, CategoryDomain] = frozendict({})
     """Labels and ordering for discrete state axes."""
 
     def __post_init__(self) -> None:
@@ -334,7 +333,15 @@ class ValueArraySchema:
                 )
             if any(len(axis.coordinates) != axis.length for axis in self.named_axes):
                 raise ValueError("ValueArraySchema requires every grid coordinate.")
-        domains = dict(self.categorical_domains)
+        self._validate_domains()
+
+    def _validate_domains(self) -> None:
+        """Match every declared category domain to the corresponding axis."""
+        if type(self.categorical_domains) is not frozendict:
+            raise TypeError(
+                "ValueArraySchema.categorical_domains must be a frozendict."
+            )
+        domains = self.categorical_domains
         if not domains.keys() <= set(self.axis_names):
             raise ValueError("ValueArraySchema categorical domains must name axes.")
         for axis in self.named_axes:
@@ -346,8 +353,6 @@ class ValueArraySchema:
                 raise ValueError(
                     "ValueArraySchema category codes must match coordinates."
                 )
-        object.__setattr__(self, "named_axes", tuple(self.named_axes))
-        object.__setattr__(self, "categorical_domains", frozendict(domains))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -367,23 +372,23 @@ class SolutionMetadata:
     regime_names: tuple[RegimeName, ...]
     """Names of every regime, in model order."""
     # Callers pass any mappings; `__post_init__` stores read-only copies of them.
-    solver_types: Mapping[RegimeName, str]
+    solver_types: frozendict[RegimeName, str]
     """Qualified class name of each regime's solver."""
     model_instance_id: str
     """Token of the producing model instance; guards in-memory consumption."""
     params_fingerprint: str
     """Digest of the canonical parameters the solve depends on."""
-    value_schemas: Mapping[tuple[int, RegimeName], ValueArraySchema]
+    value_schemas: frozendict[tuple[int, RegimeName], ValueArraySchema]
     """Schema of every stored value array, keyed by step and regime."""
     model_fingerprint: str = "0" * _SHA256_HEX_LENGTH
     """Model identity digest; durable results may use it after restoration."""
     durable_identity: bool = True
     """Whether this result has a persistable semantic model identity."""
-    solver_identities: Mapping[RegimeName, SolverIdentity] = frozendict({})
+    solver_identities: frozendict[RegimeName, SolverIdentity] = frozendict({})
     """Package-owned identity of each regime's solver."""
-    replay_routes: Mapping[RegimeName, ReplayRouteIdentity | None] = frozendict({})
+    replay_routes: frozendict[RegimeName, ReplayRouteIdentity | None] = frozendict({})
     """Durable identity of each regime's replay route."""
-    artifact_descriptors: Mapping[ArtifactRef, ArtifactDescriptor] = frozendict({})
+    artifact_descriptors: frozendict[ArtifactRef, ArtifactDescriptor] = frozendict({})
     """Descriptor of every artifact the solve accounted for, present or omitted."""
     source: SolutionSource = SolutionSource.IN_MEMORY
     """Whether the result lives in the producing process or was restored."""
@@ -405,6 +410,15 @@ class SolutionMetadata:
             )
         if self.solver_api_version < 1:
             raise ValueError("SolutionMetadata.solver_api_version must be at least 1.")
+        for name in (
+            "solver_types",
+            "value_schemas",
+            "solver_identities",
+            "replay_routes",
+            "artifact_descriptors",
+        ):
+            if type(getattr(self, name)) is not frozendict:
+                raise TypeError(f"SolutionMetadata.{name} must be a frozendict.")
         if set(self.solver_types) != set(self.regime_names):
             raise ValueError(
                 "SolutionMetadata.solver_types must cover exactly regime_names."
@@ -427,7 +441,6 @@ class SolutionMetadata:
                 "SolutionMetadata.model_fingerprint must be a lowercase SHA-256 "
                 "hex digest."
             )
-        value_schemas = dict(self.value_schemas)
         if any(
             type(coordinate) is not tuple
             or len(coordinate) != 2  # noqa: PLR2004
@@ -436,31 +449,30 @@ class SolutionMetadata:
             or coordinate[0] >= self.n_steps
             or type(coordinate[1]) is not str
             or coordinate[1] not in self.regime_names
-            for coordinate in value_schemas
+            for coordinate in self.value_schemas
         ):
             raise ValueError(
                 "SolutionMetadata.value_schemas contains an invalid coordinate."
             )
-        object.__setattr__(self, "solver_types", frozendict(self.solver_types))
-        object.__setattr__(self, "value_schemas", frozendict(value_schemas))
-        identities = dict(self.solver_identities) or {
-            regime: SolverIdentity(
-                plugin_id=solver_type,
-                plugin_version="unversioned",
-                solver_api_version=self.solver_api_version,
-            )
-            for regime, solver_type in self.solver_types.items()
-        }
+        identities = self.solver_identities or frozendict(
+            {
+                regime: SolverIdentity(
+                    plugin_id=solver_type,
+                    plugin_version="unversioned",
+                    solver_api_version=self.solver_api_version,
+                )
+                for regime, solver_type in self.solver_types.items()
+            }
+        )
         if set(identities) != set(self.regime_names):
             raise ValueError(
                 "SolutionMetadata.solver_identities must cover exactly regime_names."
             )
-        routes = dict(self.replay_routes)
+        routes = self.replay_routes
         if routes and set(routes) != set(self.regime_names):
             raise ValueError(
                 "SolutionMetadata.replay_routes must cover exactly regime_names."
             )
-        descriptors = dict(self.artifact_descriptors)
         if any(
             type(ref) is not ArtifactRef
             or ref.regime not in self.regime_names
@@ -471,15 +483,13 @@ class SolutionMetadata:
                 actual=ref.key,
                 expected=descriptor.key,
             )
-            for ref, descriptor in descriptors.items()
+            for ref, descriptor in self.artifact_descriptors.items()
         ):
             raise ValueError(
                 "SolutionMetadata.artifact_descriptors keys must address each "
                 "descriptor's ArtifactKey."
             )
-        object.__setattr__(self, "solver_identities", frozendict(identities))
-        object.__setattr__(self, "replay_routes", frozendict(routes))
-        object.__setattr__(self, "artifact_descriptors", frozendict(descriptors))
+        object.__setattr__(self, "solver_identities", identities)
 
 
 _ARTIFACT_CONTRACT_ENUM_TYPES = (
@@ -587,11 +597,7 @@ def _same_exact_artifact_contract(  # noqa: C901, PLR0911, PLR0912
     """Compare the closed artifact contract without weak or user-defined equality."""
     actual_type = type(actual)
     expected_type = type(expected)
-    actual_is_mapping = actual_type is dict or actual_type is frozendict
-    expected_is_mapping = expected_type is dict or expected_type is frozendict
-    if actual_is_mapping is not expected_is_mapping:
-        return False
-    if not actual_is_mapping and actual_type is not expected_type:
+    if actual_type is not expected_type:
         return False
     if actual_type is float:
         return struct.pack("!d", cast("float", actual)) == struct.pack(
@@ -629,7 +635,7 @@ def _same_exact_artifact_contract(  # noqa: C901, PLR0911, PLR0912
 
     field_names = _artifact_contract_dataclass_fields(actual_type)
     if (
-        not actual_is_mapping
+        actual_type is not frozendict
         and actual_type is not tuple
         and actual_type is not frozenset
         and field_names is None
@@ -642,15 +648,17 @@ def _same_exact_artifact_contract(  # noqa: C901, PLR0911, PLR0912
         return False
     _active_pairs.add(marker)
     try:
-        if actual_is_mapping:
+        if actual_type is frozendict:
             actual_items = tuple(
                 cast(  # noqa: MOR002 - pairs are matched regardless of order
-                    "Mapping[ArtifactContractValue, ArtifactContractValue]", actual
+                    "frozendict[ArtifactContractValue, ArtifactContractValue]",
+                    actual,
                 ).items()
             )
             unmatched = list(
                 cast(  # noqa: MOR002 - pairs are matched regardless of order
-                    "Mapping[ArtifactContractValue, ArtifactContractValue]", expected
+                    "frozendict[ArtifactContractValue, ArtifactContractValue]",
+                    expected,
                 ).items()
             )
             if len(actual_items) != len(unmatched):

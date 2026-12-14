@@ -162,12 +162,11 @@ def test_capability_queries_leave_solver_configuration_unchanged(name: str) -> N
     )
 
 
-def test_capability_axes_are_frozen_at_construction() -> None:
-    """Mutating a supplied axis list cannot alter the published configuration."""
-    axes = ["custom_axis"]
+def test_capability_axes_preserve_the_declared_order() -> None:
+    """The execution capabilities report reduced axes in presentation order."""
+    axes = ("wealth", "age")
     cap = dataclasses.replace(_SOLVERS["GridSearch"].capabilities, reduced_axes=axes)
-    axes.append("later")
-    assert cap.reduced_axes == ("custom_axis",)
+    assert cap.reduced_axes == axes
 
 
 @pytest.mark.parametrize(

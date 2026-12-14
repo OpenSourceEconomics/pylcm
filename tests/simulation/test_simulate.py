@@ -169,13 +169,15 @@ def test_simulate_using_raw_inputs(simulate_inputs: _SimulateInputs) -> None:
                 ),
             }
         ),
-        initial_conditions={
-            "wealth": jnp.array([1.0, 50.400803]),
-            "age": jnp.array([0.0, 0.0]),
-            "regime_id": jnp.array(
-                [simulate_inputs["regime_names_to_ids"]["working_life"]] * 2
-            ),
-        },
+        initial_conditions=frozendict(
+            {
+                "wealth": jnp.array([1.0, 50.400803]),
+                "age": jnp.array([0.0, 0.0]),
+                "regime_id": jnp.array(
+                    [simulate_inputs["regime_names_to_ids"]["working_life"]] * 2
+                ),
+            }
+        ),
         logger=get_logger(log_level="debug"),
         **simulate_inputs,
     )

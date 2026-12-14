@@ -22,7 +22,7 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -30,31 +30,6 @@ from beartype import beartype
 from dags import with_signature
 
 from _lcm.beartype_conf import REGIME_CONF
-from _lcm.utils.containers import by_position
-lazy from _lcm.current_iid import (
-    CURRENT_IID_ARGUMENT,
-    CURRENT_IID_NODES_ARGUMENT,
-    CURRENT_IID_ROWS_ARGUMENT,
-)
-lazy from _lcm.regime_building.decoupled import get_decoupled_max_Q_over_a
-lazy from _lcm.regime_building.max_Q_over_a import (
-    get_action_partitioned_max_Q_over_a,
-    get_max_Q_over_a,
-    get_streaming_max_Q_over_a,
-)
-lazy from _lcm.regime_building.Q_and_F import has_objective_profile, runtime_bound_specs
-lazy from _lcm.solution.landing_counts import (
-    LandingCountedGridSearch,
-    fail_on_reached_landings,
-    get_landing_counting_max_Q_over_a,
-    landing_checks_of,
-)
-
-if TYPE_CHECKING:
-    from _lcm.current_iid import CurrentIIDPlan
-else:
-    # The innovation registry reaches this solver through the public Regime facade.
-    type CurrentIIDPlan = object
 from _lcm.constraints.routes import (
     ConstraintRoute,
     ConstraintRouteKey,
@@ -62,6 +37,7 @@ from _lcm.constraints.routes import (
 )
 from _lcm.continuation import EGMContinuationLayout
 from _lcm.engine import (
+    CurrentIIDPlan,
     StateActionSpace,
     _build_regime_sharding,
     _RegimeSharding,
@@ -126,6 +102,7 @@ from _lcm.typing import (
     StateName,
     ValueTemplate,
 )
+from _lcm.utils.containers import by_position
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import KernelOutput
@@ -134,6 +111,24 @@ from lcm.typing import (
     FloatND,
     IntND,
     ScalarBool,
+)
+lazy from _lcm.current_iid import (
+    CURRENT_IID_ARGUMENT,
+    CURRENT_IID_NODES_ARGUMENT,
+    CURRENT_IID_ROWS_ARGUMENT,
+)
+lazy from _lcm.regime_building.decoupled import get_decoupled_max_Q_over_a
+lazy from _lcm.regime_building.max_Q_over_a import (
+    get_action_partitioned_max_Q_over_a,
+    get_max_Q_over_a,
+    get_streaming_max_Q_over_a,
+)
+lazy from _lcm.regime_building.Q_and_F import has_objective_profile, runtime_bound_specs
+lazy from _lcm.solution.landing_counts import (
+    LandingCountedGridSearch,
+    fail_on_reached_landings,
+    get_landing_counting_max_Q_over_a,
+    landing_checks_of,
 )
 
 # Planner name of the flattened Cartesian action axis grid search reduces.
@@ -913,10 +908,12 @@ class _GridSearchArgumentBuilder:
             "age": ages.values[context.period],
         }
         if self.current_iid_plan is not None:
-            arguments[CURRENT_IID_ARGUMENT] = {
-                name: dict(flat_params.get(name, {}))
-                for name, _, _ in self.current_iid_plan.bindings
-            }
+            arguments[CURRENT_IID_ARGUMENT] = frozendict(
+                {
+                    name: flat_params.get(name, frozendict())
+                    for name, _, _ in self.current_iid_plan.bindings
+                }
+            )
             arguments[CURRENT_IID_NODES_ARGUMENT] = self.current_iid_plan.node_operands
             arguments[CURRENT_IID_ROWS_ARGUMENT] = self.current_iid_plan.indices
         arguments.update(

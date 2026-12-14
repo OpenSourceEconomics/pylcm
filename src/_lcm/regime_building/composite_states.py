@@ -18,7 +18,7 @@ Codes off the generated set read as `MISSING_CAT_CODE`, whose value read is NaN.
 import inspect
 from collections.abc import Callable
 from dataclasses import dataclass, make_dataclass
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import jax.numpy as jnp
 import numpy as np
@@ -64,12 +64,7 @@ from lcm.typing import (
     UserInitialConditions,
     UserParams,
 )
-
-if TYPE_CHECKING:
-    from lcm.model import Model
-else:
-    # The model imports this module, so the claw sees a wide fallback.
-    type Model = object
+lazy from lcm.model import Model
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -123,7 +118,7 @@ def lower_composite_states(
     regimes: frozendict[RegimeName, Regime],
     fixed_params: UserParams,
     derived_categoricals: DeclaredDerivedCategoricals,
-    build_dense_model: Callable[[], Model],
+    build_dense_model: Callable[[], "Model"],  # noqa: UP037 - defer the circular import during claw decoration
 ) -> tuple[
     frozendict[RegimeName, Regime],
     frozendict[StateName, CompositeLowering],

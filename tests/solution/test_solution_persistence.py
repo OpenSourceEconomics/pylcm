@@ -321,7 +321,9 @@ def _replace_manifest_bytes(*, archive: h5py.File, manifest_bytes: bytes) -> Non
 def _make_solution() -> SolutionResult:
     """Build a small result with independently persistable array entries."""
     values = {
-        period: {regime: jnp.asarray([period + 1.0, period + 2.0], dtype=jnp.float32)}
+        period: frozendict(
+            {regime: jnp.asarray([period + 1.0, period + 2.0], dtype=jnp.float32)}
+        )
         for period, regime in _VALUE_COORDINATES
     }
     replay_entries = {
@@ -379,7 +381,7 @@ def _make_solution() -> SolutionResult:
         ),
         state_roles=("employment",),
         action_roles=("choice",),
-        categorical_domains={"employment": _EMPLOYMENT_DOMAIN},
+        categorical_domains=frozendict({"employment": _EMPLOYMENT_DOMAIN}),
         required_for=frozenset({_REPLAY_ROUTE}),
         required=True,
     )
@@ -387,24 +389,26 @@ def _make_solution() -> SolutionResult:
         retention=ResultRetention.ALL_PERSISTABLE_ARTIFACTS,
         n_steps=3,
         regime_names=(_REGIME,),
-        solver_types={_REGIME: "example.StaticArraySolver"},
+        solver_types=frozendict({_REGIME: "example.StaticArraySolver"}),
         model_instance_id="test-model-instance",
         params_fingerprint="0" * 64,
-        value_schemas={
-            coordinate: ValueArraySchema(
-                shape=(2,),
-                dtype="float32",
-                axis_names=("wealth",),
-            )
-            for coordinate in _VALUE_COORDINATES
-        },
-        artifact_descriptors=dict.fromkeys(_REPLAY_REFS, replay_descriptor),
-        replay_routes={_REGIME: _REPLAY_ROUTE},
+        value_schemas=frozendict(
+            {
+                coordinate: ValueArraySchema(
+                    shape=(2,),
+                    dtype="float32",
+                    axis_names=("wealth",),
+                )
+                for coordinate in _VALUE_COORDINATES
+            }
+        ),
+        artifact_descriptors=frozendict(dict.fromkeys(_REPLAY_REFS, replay_descriptor)),
+        replay_routes=frozendict({_REGIME: _REPLAY_ROUTE}),
     )
     result = SolutionResult(
-        values=values,
+        values=frozendict(values),
         metadata=metadata,
-        replay_artifacts=ArtifactStore(replay_entries),
+        replay_artifacts=ArtifactStore(frozendict(replay_entries)),
     )
     object.__setattr__(
         result,
@@ -415,11 +419,11 @@ def _make_solution() -> SolutionResult:
                     descriptor=result.metadata.artifact_descriptors[ref],
                     payload_runtime_type=jax.Array,
                     template=jnp.zeros((2,), dtype=jnp.float32),
-                    leaves={(): replay_leaf},
+                    leaves=frozendict({(): replay_leaf}),
                     axes=(replay_axis, employment_axis, choice_axis),
                     state_roles=("employment",),
                     action_roles=("choice",),
-                    categorical_domains={"employment": _EMPLOYMENT_DOMAIN},
+                    categorical_domains=frozendict({"employment": _EMPLOYMENT_DOMAIN}),
                     consumer_route=_REPLAY_ROUTE,
                     required=True,
                 )
@@ -451,7 +455,7 @@ def _make_stateful_pytree_solution() -> tuple[SolutionResult, ArtifactRef]:
     descriptors[ref] = descriptor
     metadata = dataclasses.replace(
         source.metadata,
-        artifact_descriptors=descriptors,
+        artifact_descriptors=frozendict(descriptors),
     )
 
     replay_entries = dict(source.replay_artifacts)
@@ -462,7 +466,7 @@ def _make_stateful_pytree_solution() -> tuple[SolutionResult, ArtifactRef]:
     result = dataclasses.replace(
         source,
         metadata=metadata,
-        replay_artifacts=ArtifactStore(replay_entries),
+        replay_artifacts=ArtifactStore(frozendict(replay_entries)),
     )
     source_leaf = next(iter(source_authority.leaves.values()))
     leaf_authority = dataclasses.replace(source_leaf, path=leaf_path)
@@ -473,8 +477,8 @@ def _make_stateful_pytree_solution() -> tuple[SolutionResult, ArtifactRef]:
             value=jnp.zeros((2,), dtype=jnp.float32),
             source="declared-template",
         ),
-        container_runtime_types={(): _StatefulPersistenceTree},
-        leaves={leaf_path: leaf_authority},
+        container_runtime_types=frozendict({(): _StatefulPersistenceTree}),
+        leaves=frozendict({leaf_path: leaf_authority}),
         axes=source_authority.axes,
         state_roles=source_authority.state_roles,
         action_roles=source_authority.action_roles,
@@ -513,15 +517,15 @@ def _make_optional_omission_solution(
     descriptors[optional_ref] = optional_descriptor
     metadata = dataclasses.replace(
         source.metadata,
-        artifact_descriptors=descriptors,
+        artifact_descriptors=frozendict(descriptors),
     )
     replay_entries = dict(source.replay_artifacts)
     del replay_entries[optional_ref]
     result = dataclasses.replace(
         source,
         metadata=metadata,
-        replay_artifacts=ArtifactStore(replay_entries),
-        omissions={optional_ref: reason},
+        replay_artifacts=ArtifactStore(frozendict(replay_entries)),
+        omissions=frozendict({optional_ref: reason}),
     )
     authorities = dict(source._artifact_authority)
     authorities[optional_ref] = dataclasses.replace(
@@ -544,21 +548,25 @@ def _make_values_only_solution(
     """Build one authority-free result for value transport edge cases."""
     array = jnp.asarray(value, dtype=dtype)
     return SolutionResult(
-        values={0: {_REGIME: array}},
+        values=frozendict({0: frozendict({_REGIME: array})}),
         metadata=SolutionMetadata(
             retention=ResultRetention.VALUES,
             n_steps=1,
             regime_names=(_REGIME,),
-            solver_types={_REGIME: "example.ValueOnlySolver"},
+            solver_types=frozendict({_REGIME: "example.ValueOnlySolver"}),
             model_instance_id="value-only-model",
             params_fingerprint="0" * 64,
-            value_schemas={
-                (0, _REGIME): ValueArraySchema(
-                    shape=tuple(array.shape),
-                    dtype=np.dtype(array.dtype).name,
-                    axis_names=tuple(f"axis_{index}" for index in range(array.ndim)),
-                )
-            },
+            value_schemas=frozendict(
+                {
+                    (0, _REGIME): ValueArraySchema(
+                        shape=tuple(array.shape),
+                        dtype=np.dtype(array.dtype).name,
+                        axis_names=tuple(
+                            f"axis_{index}" for index in range(array.ndim)
+                        ),
+                    )
+                }
+            ),
         ),
     )
 
@@ -582,7 +590,7 @@ def test_solution_metadata_rejects_value_schema_at_the_horizon() -> None:
     with pytest.raises(ValueError, match="invalid coordinate"):
         dataclasses.replace(
             source,
-            value_schemas={(source.n_steps, _REGIME): schema},
+            value_schemas=frozendict({(source.n_steps, _REGIME): schema}),
         )
 
 
@@ -853,7 +861,7 @@ def test_safe_zero_leaf_nodes_survive_lazy_persistence_roundtrip(
     descriptors[ref] = descriptor
     metadata = dataclasses.replace(
         source.metadata,
-        artifact_descriptors=descriptors,
+        artifact_descriptors=frozendict(descriptors),
     )
 
     numerical = jnp.asarray([7.0, 8.0], dtype=jnp.float32)
@@ -863,7 +871,7 @@ def test_safe_zero_leaf_nodes_survive_lazy_persistence_roundtrip(
     result = dataclasses.replace(
         source,
         metadata=metadata,
-        replay_artifacts=ArtifactStore(replay_entries),
+        replay_artifacts=ArtifactStore(frozendict(replay_entries)),
     )
     source_leaf = next(iter(source_authority.leaves.values()))
     leaf_authority = dataclasses.replace(source_leaf, path=leaf_path)
@@ -871,8 +879,8 @@ def test_safe_zero_leaf_nodes_survive_lazy_persistence_roundtrip(
         descriptor=descriptor,
         payload_runtime_type=tuple,
         template=(jnp.zeros((2,), dtype=jnp.float32), (), (None, ())),
-        container_runtime_types={(): tuple},
-        leaves={leaf_path: leaf_authority},
+        container_runtime_types=frozendict({(): tuple}),
+        leaves=frozendict({leaf_path: leaf_authority}),
         axes=source_authority.axes,
         state_roles=source_authority.state_roles,
         action_roles=source_authority.action_roles,
@@ -1213,7 +1221,7 @@ def test_failed_save_leaves_existing_archive_unchanged(tmp_path: Path) -> None:
     value_entries[_VALUE_COORDINATES[0]] = _ObjectDtypeLazyEntry()
     invalid_solution = dataclasses.replace(
         source,
-        values=ValueStore(value_entries),
+        values=ValueStore(frozendict(value_entries)),
     )
     object.__setattr__(
         invalid_solution,
@@ -1285,7 +1293,7 @@ def test_save_rejects_weakly_typed_compatibility_versions(
     malformed = dataclasses.replace(
         source,
         metadata=metadata,
-        values=ValueStore(value_entries),
+        values=ValueStore(frozendict(value_entries)),
     )
     object.__setattr__(malformed, "_artifact_authority", source._artifact_authority)
     lazy_value.solution = malformed
@@ -1361,7 +1369,7 @@ def test_save_rejects_armed_metadata_key_before_hashing(tmp_path: Path) -> None:
     malformed = dataclasses.replace(
         source,
         metadata=metadata,
-        values=ValueStore(value_entries),
+        values=ValueStore(frozendict(value_entries)),
     )
     object.__setattr__(malformed, "_artifact_authority", source._artifact_authority)
     lazy_value.solution = malformed
@@ -1424,7 +1432,7 @@ def test_save_preflight_rejects_incomplete_descriptor_coverage_before_writing(
     incomplete = dataclasses.replace(
         source,
         replay_artifacts=ArtifactStore(
-            {_REPLAY_REFS[0]: source.replay_artifacts[_REPLAY_REFS[0]]}
+            frozendict({_REPLAY_REFS[0]: source.replay_artifacts[_REPLAY_REFS[0]]})
         ),
     )
     object.__setattr__(
@@ -1450,7 +1458,10 @@ def test_save_rejects_value_payload_at_the_horizon(tmp_path: Path) -> None:
     values[source.metadata.n_steps] = {
         _REGIME: jnp.asarray([4.0, 5.0], dtype=jnp.float32)
     }
-    malformed = dataclasses.replace(source, values=values)
+    malformed = dataclasses.replace(
+        source,
+        values=frozendict({period: frozendict(row) for period, row in values.items()}),
+    )
     object.__setattr__(malformed, "_artifact_authority", source._artifact_authority)
 
     with pytest.raises(IncompatibleSolutionError, match="invalid step or regime"):
@@ -1494,7 +1505,7 @@ def test_save_rejects_present_inapplicable_custom_artifact(tmp_path: Path) -> No
         source,
         metadata=dataclasses.replace(
             source.metadata,
-            artifact_descriptors=descriptors,
+            artifact_descriptors=frozendict(descriptors),
         ),
     )
     authorities = dict(source._artifact_authority)
@@ -1530,7 +1541,7 @@ def test_save_owns_the_complete_envelope_before_lazy_materialization(
         value=_eager_fixture_value(value_entries[coordinate])
     )
     value_entries[coordinate] = adversarial
-    stateful = dataclasses.replace(source, values=ValueStore(value_entries))
+    stateful = dataclasses.replace(source, values=ValueStore(frozendict(value_entries)))
     object.__setattr__(
         stateful,
         "_artifact_authority",
@@ -1580,7 +1591,7 @@ def test_save_detaches_eager_artifact_before_lazy_value_mutates_it(
         value=_eager_fixture_value(value_entries[coordinate]),
     )
     value_entries[coordinate] = adversarial
-    stateful = dataclasses.replace(source, values=ValueStore(value_entries))
+    stateful = dataclasses.replace(source, values=ValueStore(frozendict(value_entries)))
     object.__setattr__(
         stateful,
         "_artifact_authority",
@@ -1623,9 +1634,9 @@ def test_save_preflight_rejects_noncanonical_omission_reason(tmp_path: Path) -> 
     malformed = dataclasses.replace(
         source,
         replay_artifacts=ArtifactStore(
-            {_REPLAY_REFS[0]: source.replay_artifacts[_REPLAY_REFS[0]]}
+            frozendict({_REPLAY_REFS[0]: source.replay_artifacts[_REPLAY_REFS[0]]})
         ),
-        omissions={_REPLAY_REFS[1]: OmissionReason.NOT_REQUESTED},
+        omissions=frozendict({_REPLAY_REFS[1]: OmissionReason.NOT_REQUESTED}),
     )
     object.__setattr__(
         malformed,
@@ -1666,7 +1677,7 @@ def test_save_rejects_undescribed_continuation_omission(
     ref = ArtifactRef(step=0, regime=_REGIME, key=EGM_CONTINUATION)
     malformed = dataclasses.replace(
         _make_values_only_solution(value=[1.0], dtype="float32"),
-        omissions={ref: reason},
+        omissions=frozendict({ref: reason}),
     )
 
     with pytest.raises(
@@ -1974,21 +1985,23 @@ def test_unsupported_numpy_dtype_is_normalized_and_stays_unloaded(
     """Normalize a JAX conversion failure without caching a partial value."""
     array = np.asarray([1.0, 2.0], dtype=np.longdouble)
     solution = SolutionResult(
-        values=ValueStore({(0, _REGIME): array}),
+        values=ValueStore(frozendict({(0, _REGIME): array})),
         metadata=SolutionMetadata(
             retention=ResultRetention.VALUES,
             n_steps=1,
             regime_names=(_REGIME,),
-            solver_types={_REGIME: "example.ValueOnlySolver"},
+            solver_types=frozendict({_REGIME: "example.ValueOnlySolver"}),
             model_instance_id="value-only-model",
             params_fingerprint="0" * 64,
-            value_schemas={
-                (0, _REGIME): ValueArraySchema(
-                    shape=tuple(array.shape),
-                    dtype=np.dtype(array.dtype).name,
-                    axis_names=("axis_0",),
-                )
-            },
+            value_schemas=frozendict(
+                {
+                    (0, _REGIME): ValueArraySchema(
+                        shape=tuple(array.shape),
+                        dtype=np.dtype(array.dtype).name,
+                        axis_names=("axis_0",),
+                    )
+                }
+            ),
         ),
     )
     path = save_solution(
@@ -2057,7 +2070,9 @@ def test_leaf_authority_mapping_order_does_not_set_leaf_positions(
     )
     metadata = dataclasses.replace(
         source.metadata,
-        artifact_descriptors={**source.metadata.artifact_descriptors, ref: descriptor},
+        artifact_descriptors=frozendict(
+            {**source.metadata.artifact_descriptors, ref: descriptor}
+        ),
     )
     first = jnp.asarray([1.0, 2.0], dtype=jnp.float32)
     second = jnp.asarray([3, 4], dtype=jnp.int32)
@@ -2065,7 +2080,7 @@ def test_leaf_authority_mapping_order_does_not_set_leaf_positions(
         source,
         metadata=metadata,
         replay_artifacts=ArtifactStore(
-            {**source.replay_artifacts, ref: (first, second)}
+            frozendict({**source.replay_artifacts, ref: (first, second)})
         ),
     )
     authority = ArtifactAuthority(
@@ -2075,11 +2090,13 @@ def test_leaf_authority_mapping_order_does_not_set_leaf_positions(
             jnp.zeros((2,), dtype=jnp.float32),
             jnp.zeros((2,), dtype=jnp.int32),
         ),
-        container_runtime_types={(): tuple},
-        leaves={
-            path: dataclasses.replace(source_leaf, path=path, dtype=dtypes[path])
-            for path in paths[::-1]
-        },
+        container_runtime_types=frozendict({(): tuple}),
+        leaves=frozendict(
+            {
+                path: dataclasses.replace(source_leaf, path=path, dtype=dtypes[path])
+                for path in paths[::-1]
+            }
+        ),
         axes=source_authority.axes,
         state_roles=source_authority.state_roles,
         action_roles=source_authority.action_roles,

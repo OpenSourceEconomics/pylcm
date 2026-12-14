@@ -1,6 +1,6 @@
 """Transport-safe artifact descriptors and their exact constructor validation."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from beartype import beartype
@@ -68,32 +68,19 @@ def _capture_leaf_authority(value: LeafAuthority) -> LeafAuthority:
     return value
 
 
+@beartype(conf=SOLVER_API_CONF)
 def _capture_mapping_item_stream_once[K, V](
     *,
-    mapping: Mapping[K, V],
+    mapping: frozendict[K, V],
     label: str,
     snapshot_key: Callable[[K], K],
     snapshot_value: Callable[[V], V],
 ) -> frozendict[K, V]:
-    """Own and canonicalize one mapping through exactly one item iterator."""
-    if not isinstance(mapping, Mapping):
-        raise TypeError(f"{label} must be a mapping.")
-    try:
-        iterator = iter(mapping.items())
-    except Exception as error:
-        raise TypeError(f"{label} cannot be traversed as mapping items.") from error
-
+    """Check each key and value before inserting it in the canonical table."""
+    if type(mapping) is not frozendict:
+        raise TypeError(f"{label} must be a frozendict.")
     copied: dict[K, V] = {}
-    while True:
-        try:
-            item = next(iterator)
-        except StopIteration:
-            break
-        except Exception as error:
-            raise TypeError(f"{label} cannot be traversed as mapping items.") from error
-        if type(item) is not tuple or len(item) != 2:  # noqa: PLR2004
-            raise TypeError(f"{label} items must be exact key-value pairs.")
-        raw_key, raw_value = item
+    for raw_key, raw_value in mapping.items():
         key = snapshot_key(raw_key)
         value = snapshot_value(raw_value)
         if key in copied:

@@ -133,9 +133,9 @@ def test_the_decorator_adds_the_carry_and_forwards_every_channel() -> None:
     auxiliary = cast("ArtifactPayload", object())
     base_output = KernelOutput(
         value=jnp.zeros(4),
-        solve_time_artifacts={solve_time_key: flag},
-        replay={SIMULATION_POLICY: published},
-        auxiliary={auxiliary_key: auxiliary},
+        solve_time_artifacts=frozendict({solve_time_key: flag}),
+        replay=frozendict({SIMULATION_POLICY: published}),
+        auxiliary=frozendict({auxiliary_key: auxiliary}),
     )
 
     output = _call(_wrap(base_output))
@@ -152,7 +152,9 @@ def test_the_decorator_adds_the_carry_and_forwards_every_channel() -> None:
 def test_the_decorator_keeps_a_base_continuation_under_another_key() -> None:
     other = ArtifactKey(type_id="example.continuation")
     payload = cast("ArtifactPayload", object())
-    base_output = KernelOutput(value=jnp.zeros(4), continuations={other: payload})
+    base_output = KernelOutput(
+        value=jnp.zeros(4), continuations=frozendict({other: payload})
+    )
 
     output = _call(_wrap(base_output))
 
@@ -163,7 +165,7 @@ def test_the_decorator_keeps_a_base_continuation_under_another_key() -> None:
 
 def test_the_decorator_refuses_a_base_that_already_publishes_the_carry() -> None:
     base_output = KernelOutput(
-        value=jnp.zeros(4), continuations={EGM_CONTINUATION: _carry()}
+        value=jnp.zeros(4), continuations=frozendict({EGM_CONTINUATION: _carry()})
     )
 
     with pytest.raises(RuntimeError, match=r"'dead'.*pylcm\.egm\.continuation"):

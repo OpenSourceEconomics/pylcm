@@ -1,6 +1,7 @@
 """A joint transition prices one shared support node in backward induction."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
+from typing import cast
 
 import jax.numpy as jnp
 import numpy as np
@@ -40,6 +41,7 @@ from lcm.typing import (
     FloatND,
     IntND,
     ScalarInt,
+    UserFunction,
     UserParams,
 )
 from tests.conftest import DECIMAL_PRECISION
@@ -71,11 +73,13 @@ def _nonfinite_joint_probabilities() -> FloatND:
     return jnp.asarray([jnp.nan, 0.5])
 
 
-def _wrong_sized_support() -> Mapping[str, FloatND]:
-    return {
-        "wealth": jnp.asarray([0.0, 0.5, 1.0]),
-        "income": jnp.asarray([0.0, 0.5, 1.0]),
-    }
+def _wrong_sized_support() -> frozendict[str, FloatND]:
+    return frozendict(
+        {
+            "wealth": jnp.asarray([0.0, 0.5, 1.0]),
+            "income": jnp.asarray([0.0, 0.5, 1.0]),
+        }
+    )
 
 
 _SUPPORT = {
@@ -84,11 +88,11 @@ _SUPPORT = {
 }
 
 
-def _next_wealth(match: Mapping[str, FloatND]) -> FloatND:
+def _next_wealth(match: frozendict[str, FloatND]) -> FloatND:
     return match["wealth"]
 
 
-def _next_income(match: Mapping[str, FloatND]) -> FloatND:
+def _next_income(match: frozendict[str, FloatND]) -> FloatND:
     return match["income"]
 
 
@@ -104,7 +108,7 @@ def _build_model(
     *,
     enable_jit: bool,
     probabilities: Callable[[], FloatND] = _joint_probabilities,
-    support: PytreeValue | Callable[..., PytreeValue] = _SUPPORT,
+    support: PytreeValue | UserFunction = _SUPPORT,
 ) -> Model:
     return Model(
         regimes={
@@ -178,6 +182,17 @@ def test_joint_transition_rejects_probability_vector_with_wrong_length() -> None
         InvalidStateTransitionProbabilitiesError,
         match=r"match.*shape \(3,\).*expected \(2,\).*support_size is 2",
     ):
+        model.solve(params=_params(), log_level="debug")
+
+
+def test_callable_joint_support_rejects_a_mutable_mapping() -> None:
+    """Literal support is frozen on declaration, callable support must arrive frozen."""
+
+    def mutable_support() -> frozendict[str, FloatND]:
+        return cast("frozendict[str, FloatND]", _SUPPORT)
+
+    model = _build_model(enable_jit=False, support=mutable_support)
+    with pytest.raises(TypeError, match=r"support.*frozendict"):
         model.solve(params=_params(), log_level="debug")
 
 
@@ -306,19 +321,19 @@ def _bdy_probabilities_with_size(support_size: int) -> Callable[[], FloatND]:
 
 
 def _bdy_next_wealth(
-    *, wealth: ContinuousState, partner_match: Mapping[str, FloatND | IntND]
+    *, wealth: ContinuousState, partner_match: frozendict[str, FloatND | IntND]
 ) -> FloatND:
     return wealth + partner_match["partner_wealth"]
 
 
 def _bdy_next_ybar_p(
-    partner_match: Mapping[str, FloatND | IntND],
+    partner_match: frozendict[str, FloatND | IntND],
 ) -> FloatND:
     return partner_match["ybar_p"]
 
 
 def _bdy_next_eps_p(
-    partner_match: Mapping[str, FloatND | IntND],
+    partner_match: frozendict[str, FloatND | IntND],
 ) -> IntND:
     return partner_match["eps_p"].astype(jnp.int32)
 

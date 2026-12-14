@@ -365,6 +365,20 @@ def transition_lottery_names(regime: Regime) -> tuple[str, ...]:
     )
 
 
+def _strip_next_prefix[T](
+    *, outputs: frozendict[RegimeName, frozendict[str, T]]
+) -> frozendict[RegimeName, frozendict[StateName, T]]:
+    """Match DAG outputs to the same carrier fields in profiling and simulation."""
+    return frozendict(
+        {
+            target: frozendict(
+                {name.removeprefix("next_"): value for name, value in states.items()}
+            )
+            for target, states in outputs.items()
+        }
+    )
+
+
 def calculate_next_states(
     *,
     current_shocks: frozendict[str, FloatND | IntND] = frozendict({}),
@@ -444,7 +458,7 @@ def calculate_next_states(
 
     states_with_next_prefix = (
         cast(
-            "dict[RegimeName, dict[str, FloatND | IntND]]",
+            "frozendict[RegimeName, frozendict[str, FloatND | IntND]]",
             execute_simulation_program(
                 programs=regime.simulation.programs,
                 family="transition",
@@ -466,27 +480,9 @@ def calculate_next_states(
             ),
         )
         if period in regime.simulation.programs.transition
-        else {}
+        else frozendict()
     )
-
-    # Transition functions are DAG-named `next_<state>` to distinguish them from
-    # the current-period state values they consume. Strip the prefix here so
-    # `_advance_states_for_agents` sees keys that line up with the carrier's
-    # `StateName` keys directly.
-    next_states_per_regime = frozendict(
-        {
-            target_regime_name: frozendict(
-                {
-                    name.removeprefix("next_"): value
-                    for name, value in target_next_states.items()
-                }
-            )
-            for (
-                target_regime_name,
-                target_next_states,
-            ) in states_with_next_prefix.items()
-        }
-    )
+    next_states_per_regime = _strip_next_prefix(outputs=states_with_next_prefix)
 
     return run_simulation_operation(
         memory=memory,

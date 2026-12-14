@@ -84,7 +84,7 @@ lazy from _lcm.query_information import (
     _frame_shocks,
     stay_read_shocks,
 )
-lazy from _lcm.regime_building.processing import _process_one_function
+lazy from _lcm.regime_building.processing import _rename_params_to_qnames
 lazy from _lcm.shock_projection import _law_record, validate_observed_laws
 
 # Whether the solve's composition action graphs mark the outside reads proved aligned.
@@ -628,7 +628,9 @@ class _QueryGraphBuilder:
     ) -> Callable[..., PytreeValue]:
         """Reuse the phase helper DAG and its exact public parameter namespace."""
         context = self.contexts[owner]
-        renamed = _process_one_function(
+        # A projection returns one state value. Preserve the identity of a
+        # leaf function so that it does not capture an unrelated helper DAG.
+        renamed = _rename_params_to_qnames(
             func=cast("UserFunction", function),
             regime_params_template=self.canonical_regimes[owner].regime_params_template,
             param_key=qname_from_tree_path(path),
@@ -1817,7 +1819,7 @@ def _bind_available_nodes(*, nodes: dict[QueryKey, QueryNode], root: str) -> Non
         _composition_action_available(
             predicate=predicate,
             arguments={},
-            physical={name: support.discrete_codes[name] for name in names},
+            physical=frozendict({name: support.discrete_codes[name] for name in names}),
         ),
         dtype=bool,
     )

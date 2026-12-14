@@ -1708,7 +1708,7 @@ class _EGMPeriodKernel:
                 )
             return FeasibilityKernelOutput(
                 value=V_arr,
-                continuations={EGM_CONTINUATION: carry},
+                continuations=frozendict({EGM_CONTINUATION: carry}),
                 feasibility_counts=counts,
                 bound_status=evaluated.bound_status[:own_count],
                 query_status=evaluated.query_status,
@@ -1728,13 +1728,13 @@ class _EGMPeriodKernel:
                 raise TypeError("Count-only scalar output cannot measure feasibility.")
             return ContinuationCountedKernelOutput(
                 value=V_arr,
-                continuations={EGM_CONTINUATION: carry},
+                continuations=frozendict({EGM_CONTINUATION: carry}),
                 continuation_read_counts=evaluated.continuation_read_counts,
             )
         V_arr, carry = cast("tuple[FloatND, EGMCarry]", evaluated)
         return KernelOutput(
             value=V_arr,
-            continuations={EGM_CONTINUATION: carry},
+            continuations=frozendict({EGM_CONTINUATION: carry}),
         )
 
 

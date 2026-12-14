@@ -122,7 +122,7 @@ def test_complete_profile_covers_actual_stages_and_retained_records_without_allo
             base_spaces=spaces,
             values=result.step_to_regime_to_V_arr,
             ages=model.ages,
-            initial_conditions=initial,
+            initial_conditions=frozendict(initial),
             regime_names_to_ids=model.regime_names_to_ids,
             n_agents=width,
             population=3,

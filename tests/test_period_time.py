@@ -4683,7 +4683,7 @@ def _a_off_its_grid_in_period_one(*, a: DiscreteState, period: Period) -> Discre
     return jnp.where(period == 1, 2, a)
 
 
-def _a_from_draw(draw: dict[str, ScalarInt]) -> ScalarInt:
+def _a_from_draw(draw: frozendict[str, ScalarInt]) -> ScalarInt:
     return draw["a"]
 
 

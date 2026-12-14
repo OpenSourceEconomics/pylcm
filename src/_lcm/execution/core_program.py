@@ -13,9 +13,10 @@ import weakref
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast, runtime_checkable
 
 import jax
+from beartype.vale import Is
 
 from _lcm.continuation import ContinuationPayload
 from _lcm.execution.reductions import ReductionDeclaration
@@ -32,7 +33,6 @@ from _lcm.time import TimeAxis
 from _lcm.typing import (
     ActionName,
     ArgumentTree,
-    ArtifactPayload,
     FlatEdgeParams,
     FlatRegimeParams,
     ParamsLeaf,
@@ -40,6 +40,7 @@ from _lcm.typing import (
     QualifiedName,
     ShapeDtypePytree,
     StateName,
+    UncheckedArtifact,
     ValueTemplate,
 )
 from lcm.exceptions import ExecutionPlanningError
@@ -56,8 +57,12 @@ if TYPE_CHECKING:
     from _lcm.solution.contract import PeriodKernel
 
     type _RetainedArtifactKeys = tuple[ArtifactKey, ...]
-    type _RetainedArtifactPayloadTypes = frozendict[ArtifactKey, type[ArtifactPayload]]
+    type _RetainedArtifactPayloadTypes = frozendict[
+        ArtifactKey, type[UncheckedArtifact]
+    ]
 else:
+    lazy from _lcm import engine
+
     # Runtime construction deliberately reaches CoreProgram's exact, deterministic
     # validation instead of a decorator-generated annotation error.
     type _RetainedArtifactKeys = object
@@ -68,9 +73,10 @@ else:
     # The solver contract reaches this module through the engine at import time,
     # so a kernel is checked as the graph publisher the body requires.
     type PeriodKernel = CoreProgramGraphAware
-    # The engine imports this module through the simulation program types, so
-    # the claw checks no state-action space.
-    type StateActionSpace = object
+    # The engine imports the program types, so resolve its class at call time.
+    type StateActionSpace = Annotated[
+        object, Is[lambda space: isinstance(space, engine.StateActionSpace)]
+    ]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -774,7 +780,7 @@ def _resolved_order(
 
 def retained_artifact_payload_type(
     *, graph: frozendict[str, CoreProgram], key: ArtifactKey
-) -> type[ArtifactPayload] | None:
+) -> type[UncheckedArtifact] | None:
     """Return the unique producer-declared payload type for one retained artifact.
 
     ``None`` means no program retains ``key``. A retained key without a type is

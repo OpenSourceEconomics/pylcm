@@ -920,7 +920,7 @@ class JointRegimeId:
     target: ScalarInt
 
 
-def _matched_income(match: Mapping[str, FloatND]) -> FloatND:
+def _matched_income(match: frozendict[str, FloatND]) -> FloatND:
     return match["income"]
 
 

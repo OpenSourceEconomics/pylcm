@@ -50,7 +50,7 @@ def _probabilities_from_table(match_table: FloatND) -> FloatND:
     return match_table
 
 
-def _next_wealth_from_match(match: dict[str, FloatND]) -> FloatND:
+def _next_wealth_from_match(match: frozendict[str, FloatND]) -> FloatND:
     return match["value"]
 
 

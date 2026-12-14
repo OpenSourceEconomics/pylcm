@@ -309,6 +309,8 @@ def test_transition_program_declares_the_tree_its_body_returns() -> None:
     program = model._regimes["stay"].simulation.programs.transition[0]
     body = _cell_body(program=program)
     got = body(**_cell_arguments(model=model, regime="stay", period=0, body=body))
+    assert isinstance(got, frozendict)
+    assert all(isinstance(row, frozendict) for row in got.values())
     assert jax.tree.structure(got) == jax.tree.structure(program.output_roles)
 
 
@@ -316,7 +318,7 @@ def test_a_transition_program_covers_every_target_reachable_that_period() -> Non
     """The declared tree spans every regime the period's law of motion writes."""
     model = _two_target_model()
     program = model._regimes["stay"].simulation.programs.transition[0]
-    roles = cast("Mapping[str, str]", program.output_roles)
+    roles = cast("frozendict[str, frozendict[str, str]]", program.output_roles)
     assert sorted(roles) == ["stay", "switch"]
 
 

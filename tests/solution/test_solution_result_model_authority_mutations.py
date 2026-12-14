@@ -118,7 +118,9 @@ def _with_policy(
     """Replace one replay policy without changing any other result channel."""
     return replace(
         solution,
-        replay_artifacts=ArtifactStore(dict(solution.replay_artifacts) | {ref: policy}),
+        replay_artifacts=ArtifactStore(
+            frozendict(solution.replay_artifacts) | frozendict({ref: policy})
+        ),
     )
 
 
@@ -269,7 +271,7 @@ def test_every_out_of_domain_code_is_rejected(
     malformed = replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts) | {ref: malformed_policy}
+            frozendict(solution.replay_artifacts) | frozendict({ref: malformed_policy})
         ),
     )
     monkeypatch.setattr(model_module, "simulate", _must_not_run)
@@ -323,7 +325,7 @@ def test_axis_and_action_identity_mutations_are_rejected(
     malformed = replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts) | {ref: malformed_policy}
+            frozendict(solution.replay_artifacts) | frozendict({ref: malformed_policy})
         ),
     )
     monkeypatch.setattr(model_module, "simulate", _must_not_run)
@@ -684,15 +686,15 @@ def test_simulation_policy_identity_and_channel_are_model_owned(
         replay_entries[wrong_ref] = policy
         malformed = replace(
             solution,
-            replay_artifacts=ArtifactStore(replay_entries),
+            replay_artifacts=ArtifactStore(frozendict(replay_entries)),
         )
         match = "schema versions"
     else:
         malformed = replace(
             solution,
-            replay_artifacts=ArtifactStore(replay_entries),
+            replay_artifacts=ArtifactStore(frozendict(replay_entries)),
             auxiliary_artifacts=ArtifactStore(
-                dict(solution.auxiliary_artifacts) | {ref: policy}
+                frozendict(solution.auxiliary_artifacts) | frozendict({ref: policy})
             ),
         )
         match = "wrong channels"
@@ -743,8 +745,8 @@ def test_co_mutated_value_shape_and_axis_schema_is_rejected_before_forward(
     schemas[coordinate] = replacement_schema
     malformed = replace(
         solution,
-        values=values,
-        metadata=replace(solution.metadata, value_schemas=schemas),
+        values=frozendict({step: frozendict(row) for step, row in values.items()}),
+        metadata=replace(solution.metadata, value_schemas=frozendict(schemas)),
     )
 
     monkeypatch.setattr(model_module, "simulate", _must_not_run)
@@ -866,7 +868,7 @@ def test_solution_result_requires_exact_artifact_store_types(
     """No result channel may delegate authority checks to a store subclass."""
     model, solution, _ref, _policy = finite_authority_fixture
     original = getattr(solution, field)
-    bad_store = _ArtifactStoreSubclass(dict(original))
+    bad_store = _ArtifactStoreSubclass(frozendict(dict(original)))
     malformed = replace(solution)
     object.__setattr__(malformed, field, bad_store)
 
@@ -887,7 +889,9 @@ def test_alternating_project_store_is_rejected_before_projection(
 ) -> None:
     """A hostile store cannot change its answer between validation and replay."""
     model, solution, _ref, _policy = finite_authority_fixture
-    bad_store = _AlternatingProjectArtifactStore(dict(solution.replay_artifacts))
+    bad_store = _AlternatingProjectArtifactStore(
+        frozendict(dict(solution.replay_artifacts))
+    )
     object.__setattr__(bad_store, "_project_calls", 0)
     malformed = replace(solution)
     object.__setattr__(malformed, "replay_artifacts", bad_store)

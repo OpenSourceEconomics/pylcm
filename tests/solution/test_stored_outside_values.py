@@ -92,12 +92,12 @@ def _group_physical(
     site = CurrentIIDPlan(bindings=((group, binding, nodes),), indices=codes[:, None])
     frame, _ = site.realise_information_nodes(
         arguments=cast("QAndFKwargs", fixed),
-        group_params={
-            group: cast("AdmittedGroupParams", fixed[CURRENT_IID_ARGUMENT])[group]
-        },
-        node_operands={
-            group: cast("NodeOperands", fixed[CURRENT_IID_NODES_ARGUMENT])[group]
-        },
+        group_params=frozendict(
+            {group: cast("AdmittedGroupParams", fixed[CURRENT_IID_ARGUMENT])[group]}
+        ),
+        node_operands=frozendict(
+            {group: cast("NodeOperands", fixed[CURRENT_IID_NODES_ARGUMENT])[group]}
+        ),
         indices=site.indices,
     )
     return frame.physical

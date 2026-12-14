@@ -25,6 +25,7 @@ from collections.abc import Callable, Hashable, Iterator
 from dataclasses import dataclass, field, fields, replace
 from typing import (
     TYPE_CHECKING,
+    Annotated,
     Literal,
     NamedTuple,
     NotRequired,
@@ -39,6 +40,7 @@ from typing import (
 import jax
 import jax.numpy as jnp
 from beartype import beartype
+from beartype.vale import Is
 from dags import concatenate_functions
 from jax.typing import DTypeLike
 
@@ -332,13 +334,12 @@ lazy from lcm.transition import StochasticTransition
 if TYPE_CHECKING:
     from _lcm.egm.continuation import ContinuationPlan, _ChildRead
 else:
-    # `_lcm.egm.continuation` imports the `lcm.solvers` facade, which imports
-    # this module, so it is not importable here at runtime.
-    type ContinuationPlan = object
-    type _ChildRead = object
+    lazy from _lcm.egm.continuation import ContinuationPlan as _Plan
+    lazy from _lcm.egm.continuation import _ChildRead as _Read
 
-# A regime's function slot as the probe classifiers read it. Solver runtime
-# modules never import `lcm.regime`, so the slot's union is spelled out here.
+    # The continuation module imports this solver. Check both classes at call time.
+    type ContinuationPlan = Annotated[object, Is[lambda plan: isinstance(plan, _Plan)]]
+    type _ChildRead = Annotated[object, Is[lambda read: isinstance(read, _Read)]]
 
 
 # Key under which ride-along periods share one compiled core: the continuation
@@ -2734,7 +2735,9 @@ class _RideAlongNBEGMPeriodKernel:
                     current_feasibility=current_feasibility,
                     prepared_source_floor=prepared_source_floor,
                 )
-            return KernelOutput(value=V_arr, continuations={EGM_CONTINUATION: carry})
+            return KernelOutput(
+                value=V_arr, continuations=frozendict({EGM_CONTINUATION: carry})
+            )
         if self.statics.n_action_branches:
             V_arr, carry, inner_action, branch_value, branch_inner_action = cast(
                 "tuple[FloatND, EGMCarry, FloatND, FloatND, FloatND]", outputs
@@ -2773,7 +2776,7 @@ class _RideAlongNBEGMPeriodKernel:
             )
         return KernelOutput(
             value=V_arr,
-            continuations={EGM_CONTINUATION: carry},
+            continuations=frozendict({EGM_CONTINUATION: carry}),
             replay=replay,
         )
 
@@ -11926,7 +11929,7 @@ def _bounded_nbegm_kernel_output(
             else _NBEGMNestedKernelOutput
         )(
             value=value,
-            continuations={EGM_CONTINUATION: carry},
+            continuations=frozendict({EGM_CONTINUATION: carry}),
             feasibility_counts=counts,
             bound_status=summary.bound_status,
             query_status=summary.query_status,
@@ -11940,7 +11943,7 @@ def _bounded_nbegm_kernel_output(
         else FeasibilityKernelOutput
     )(
         value=value,
-        continuations={EGM_CONTINUATION: carry},
+        continuations=frozendict({EGM_CONTINUATION: carry}),
         feasibility_counts=counts,
         bound_status=summary.bound_status,
         query_status=summary.query_status,

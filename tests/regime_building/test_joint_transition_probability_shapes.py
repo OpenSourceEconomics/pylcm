@@ -50,7 +50,7 @@ def _utility(*, wealth: float, effort: DiscreteAction) -> FloatND:
     return jnp.asarray(wealth) - 0.1 * effort
 
 
-def _next_wealth_from_match(match: dict[str, FloatND]) -> FloatND:
+def _next_wealth_from_match(match: frozendict[str, FloatND]) -> FloatND:
     return match["value"]
 
 

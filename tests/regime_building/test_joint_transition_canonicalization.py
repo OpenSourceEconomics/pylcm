@@ -27,7 +27,7 @@ def _joint_probabilities() -> FloatND:
     return jnp.asarray([0.4, 0.6])
 
 
-def _next_wealth(match: dict[str, FloatND]) -> FloatND:
+def _next_wealth(match: frozendict[str, FloatND]) -> FloatND:
     return match["wealth"]
 
 

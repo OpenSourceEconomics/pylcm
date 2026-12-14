@@ -372,7 +372,7 @@ def transition_preflight_memory(
         execution=execution,
         retained_footprint=measure_buffer_footprint(tree=()),
         producers=producers,
-        initial_conditions={},
+        initial_conditions=frozendict({}),
         flat_params=flat_params,
         regimes=regimes,
         regime_names_to_ids=regime_names_to_ids,
@@ -895,7 +895,7 @@ def pad_initial_conditions_to_multiple(
         # Duplicate the last agent's row `pad` times along the leading axis.
         pad_block = jnp.repeat(arr[-1:], pad, axis=0)
         padded[name] = jnp.concatenate([arr, pad_block], axis=0)
-    return cast("InitialConditions", frozendict(padded)), original_n_agents
+    return frozendict(padded), original_n_agents
 
 
 def trim_pad_from_raw_results(
@@ -2282,7 +2282,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
             ages=ages,
             regime=regime,
             regime_name=regime_name,
-            initial_states=initial_states,
+            initial_states=frozendict(initial_states),
             indices=agent_indices,
             periods=(
                 np.asarray(cohorts.periods, dtype=np.int32)

@@ -1444,18 +1444,18 @@ def _birth_probabilities_perceived(
     return jnp.stack([1.0 - p, p], axis=-1)
 
 
-def _birth_support(*, gift: float) -> Mapping[str, FloatND]:
-    return {"born": jnp.asarray([0, 1]), "gift": jnp.asarray([0.0, gift])}
+def _birth_support(*, gift: float) -> frozendict[str, FloatND]:
+    return frozendict({"born": jnp.asarray([0, 1]), "gift": jnp.asarray([0.0, gift])})
 
 
 def _next_n_children(
-    *, n_children: DiscreteState, birth: Mapping[str, FloatND]
+    *, n_children: DiscreteState, birth: frozendict[str, FloatND]
 ) -> DiscreteState:
     return jnp.minimum(n_children + birth["born"], Children.two)
 
 
 def _next_age_youngest(
-    *, age_youngest: ContinuousState, birth: Mapping[str, FloatND]
+    *, age_youngest: ContinuousState, birth: frozendict[str, FloatND]
 ) -> ContinuousState:
     return jnp.where(birth["born"] > 0, 0.0, jnp.minimum(age_youngest + 1.0, 9.0))
 
@@ -1471,7 +1471,7 @@ def _next_wealth_gift(
     wealth: ContinuousState,
     consumption: ContinuousAction,
     n_children: DiscreteState,
-    birth: Mapping[str, FloatND],
+    birth: frozendict[str, FloatND],
 ) -> ContinuousState:
     return 1.03 * (wealth - consumption) + 1.0 - 0.2 * n_children + birth["gift"]
 
@@ -1487,7 +1487,7 @@ def _next_wealth_couple_windfall(
     consumption: ContinuousAction,
     work: DiscreteAction,
     income: ContinuousState,
-    windfall: Mapping[str, FloatND],
+    windfall: frozendict[str, FloatND],
     interest_rate: float,
 ) -> ContinuousState:
     return (

@@ -145,10 +145,12 @@ def _read_fractional_age_cohorts(*, age: float) -> _InitialCohorts:
     """Read cohorts for one agent at `age` on a grid with a fractional age."""
     model, _, initial = _case()
     return _read_initial_cohorts(
-        initial_conditions={
-            **initial,
-            "age": jnp.array([age], dtype=canonical_float_dtype()),
-        },
+        initial_conditions=frozendict(
+            {
+                **initial,
+                "age": jnp.array([age], dtype=canonical_float_dtype()),
+            }
+        ),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         ages=AgeGrid(exact_values=(0, Fraction(1, 3), 1)),

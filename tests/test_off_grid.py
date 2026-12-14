@@ -1387,7 +1387,9 @@ def test_blocked_off_grid_count_equals_the_exhaustive_count(
     x, y, z = np.meshgrid(axes["x"], axes["y"], axes["z"], indexing="ij")
     expected = int(np.count_nonzero(x + y + z > limit))
     counts = transition_checks._off_grid_counts_law(
-        grid_args={name: jnp.asarray(values) for name, values in axes.items()},
+        grid_args=frozendict(
+            {name: jnp.asarray(values) for name, values in axes.items()}
+        ),
         scalar_kwargs=frozendict({"limit": limit}),
         grid_names=("x", "y", "z"),
         func=_exterior_sum_point,
@@ -1411,7 +1413,7 @@ def test_off_grid_count_workspace_is_bounded_by_one_block() -> None:
                 func=_exterior_sum_point,
             )
         )
-        .lower(grid_args=axes, scalar_kwargs={"limit": 1.0})
+        .lower(grid_args=frozendict(axes), scalar_kwargs={"limit": 1.0})
         .compile()
     )
     product_bytes = n_points * n_points * axes["x"].dtype.itemsize
@@ -1558,7 +1560,7 @@ def test_off_grid_count_loop_hides_its_trip_count_from_the_compiler(
                 func=_exterior_sum_point_xy,
             )
         )
-        .lower(grid_args=axes, scalar_kwargs={"limit": 1.0})
+        .lower(grid_args=frozendict(axes), scalar_kwargs={"limit": 1.0})
         .compile()
         .as_text()
     )

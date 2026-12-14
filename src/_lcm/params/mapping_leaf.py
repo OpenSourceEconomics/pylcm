@@ -10,21 +10,17 @@ lazy from _lcm.utils.containers import ensure_containers_are_immutable
 if TYPE_CHECKING:
     from _lcm.typing import PytreeChild
     from lcm.typing import UserParamsNode
-else:
-    # JAX unflattens with opaque object() placeholders. An arbitrary child
-    # subsumes user parameter nodes at runtime, including during lcm.typing import.
-    type PytreeChild = object
-    type UserParamsNode = PytreeChild
 
-# A value a leaf wraps on construction: a user params leaf, a child JAX hands
-# `unflatten`, or a nested mapping or sequence of those, which construction freezes.
-type LeafEntry = (
-    UserParamsNode
-    | PytreeChild
-    | dict[str, LeafEntry]
-    | frozendict[str, LeafEntry]
-    | Sequence[LeafEntry]
-)
+    type LeafEntry = (
+        UserParamsNode
+        | PytreeChild
+        | dict[str, LeafEntry]
+        | frozendict[str, LeafEntry]
+        | Sequence[LeafEntry]
+    )
+else:
+    # JAX can reconstruct a leaf with opaque placeholder children.
+    type LeafEntry = object
 
 
 class _ConstantKeyMapping[V](Mapping[str, V]):

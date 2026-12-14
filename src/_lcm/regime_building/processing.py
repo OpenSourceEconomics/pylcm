@@ -310,9 +310,15 @@ from _lcm.utils.containers import (
     unique_in_order,
     values_in_order,
 )
+from _lcm.utils.dags import concatenate_frozen_functions
 from _lcm.utils.dispatchers import simulation_spacemap, vmap_1d
 from _lcm.utils.error_messages import format_messages
-from _lcm.utils.functools import get_union_of_args, is_user_function, publish_signature
+from _lcm.utils.functools import (
+    _WrappedCallable,
+    get_union_of_args,
+    is_user_function,
+    publish_signature,
+)
 from _lcm.utils.namespace import flatten_regime_namespace, unflatten_regime_namespace
 from _lcm.variables import (
     from_regime,
@@ -5551,7 +5557,7 @@ class _TerminalCarryPeriodKernel:
         )
         return dataclass_replace(
             output,
-            continuations={**output.continuations, EGM_CONTINUATION: carry},
+            continuations=output.continuations | frozendict({EGM_CONTINUATION: carry}),
         )
 
 
@@ -7393,8 +7399,7 @@ def _process_regime_core(
         }
     )
 
-    nested_transitions_by_target = unflatten_regime_namespace(internal_transition)
-    transitions = _wrap_transitions(nested_transitions_by_target)
+    transitions = unflatten_regime_namespace(internal_transition)
 
     transition_plans = _build_transition_plans(
         carried_order=carried_order,
@@ -7507,7 +7512,7 @@ def _process_joint_transitions(
                     support=kernel.support, node_annotation=node_annotation
                 )
             )
-            processed_functions[support_name] = _rename_params_to_qnames(
+            processed_functions[support_name] = _process_one_function(
                 func=support_provider,
                 regime_params_template=regime_params_template,
                 param_key=qname_from_tree_path((target, kernel_name, "support")),
@@ -8310,13 +8315,6 @@ def _extract_phase_transitions(*, phase_slice: RegimePhaseSpec) -> _TransitionBu
     )
 
 
-def _wrap_transitions(
-    transitions: dict[RegimeName, dict[TransitionFunctionName, TransitionFunction]],
-) -> TransitionFunctionsMapping:
-    """Wrap nested transitions dict in frozendict."""
-    return frozendict({name: frozendict(inner) for name, inner in transitions.items()})
-
-
 def _get_stochastic_transition_names(
     *,
     state_transitions: frozendict[StateName, _PhaseStateTransition],
@@ -8344,6 +8342,65 @@ def _get_stochastic_transition_names(
     )
 
 
+@dataclass(frozen=True, eq=False, kw_only=True)
+class _ModelCallback(_WrappedCallable[PytreeValue]):
+    """Enforce frozen mapping results while preserving the authored DAG signature."""
+
+    name: str
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        object.__setattr__(self, "__annotations__", get_annotations(self.func))
+
+    @no_type_check
+    def __call__(self, *args: PytreeValue, **kwargs: PytreeValue) -> PytreeValue:
+        # Keep scalar and array results on the ordinary path. Validate every
+        # nested mapping before JAX flattens the tree or a downstream node reads it.
+        result = self.func(*args, **kwargs)
+        if isinstance(result, jax.Array | int | float):
+            return result
+        pending = [result]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, Mapping):
+                if type(node) is not frozendict:
+                    raise TypeError(
+                        f"Model callback {self.name!r} must return a frozendict "
+                        f"for every mapping, got {type(node).__name__}."
+                    )
+                pending.extend(node.values())
+            elif isinstance(node, tuple | list):
+                pending.extend(node)
+        return result
+
+
+def _process_callback(
+    *,
+    func: UserFunction,
+    regime_params_template: RegimeParamsTemplate,
+    param_key: str,
+    names_key: str | None,
+) -> EconFunction:
+    """Bind the callback's parameter names and check its result at evaluation."""
+    bound = _rename_params_to_qnames(
+        func=func,
+        regime_params_template=regime_params_template,
+        param_key=param_key,
+        names_key=names_key,
+    )
+    # dags recognizes bound keyword arguments on the partial itself. Keep it
+    # outside the adapter so those arguments stay out of the model graph.
+    callback = bound.func if isinstance(bound, functools.partial) else bound
+    checked = _ModelCallback(
+        func=callback, name=param_key, signature=inspect.signature(callback)
+    )
+    if isinstance(bound, functools.partial):
+        return cast(
+            "EconFunction", functools.partial(checked, *bound.args, **bound.keywords)
+        )
+    return cast("EconFunction", checked)
+
+
 def _process_one_function(
     *,
     func: UserFunction | PeriodizedUserFunction,
@@ -8365,7 +8422,7 @@ def _process_one_function(
         for period, concrete in func.concrete_by_period.items():
             signature = func.signature_by_period[period]
             if signature not in processed_by_signature:
-                processed_by_signature[signature] = _rename_params_to_qnames(
+                processed_by_signature[signature] = _process_callback(
                     func=concrete,
                     regime_params_template=regime_params_template,
                     param_key=param_key,
@@ -8379,7 +8436,7 @@ def _process_one_function(
             function_by_signature=frozendict(processed_by_signature),
             signature_by_period=func.signature_by_period,
         )
-    return _rename_params_to_qnames(
+    return _process_callback(
         func=func,
         regime_params_template=regime_params_template,
         param_key=param_key,
@@ -9617,7 +9674,6 @@ def _concatenated_regime_transition_probs(
     return concatenate_functions(
         functions=functions_pool,
         targets="regime_transition_probs",
-        return_type="dict",
         enforce_signature=False,
         set_annotations=True,
     )
@@ -10532,7 +10588,7 @@ def _build_nnbegm_outer_target_functions(
     functions: EconFunctionsMapping,
     outer_post_decision: FunctionName,
     outer_no_adjustment_target: FunctionName | None,
-) -> frozendict[int, Callable[..., dict[str, FloatND]]]:
+) -> frozendict[int, Callable[..., frozendict[str, FloatND]]]:
     """Build the smallest period-resolved DAG needed for replay inversion."""
     configs = group_periods_by_key(
         active_periods=active_periods,
@@ -10542,10 +10598,10 @@ def _build_nnbegm_outer_target_functions(
     if outer_no_adjustment_target is not None:
         targets.append(outer_no_adjustment_target)
 
-    built: dict[Hashable, Callable[..., dict[str, FloatND]]] = {}
+    built: dict[Hashable, Callable[..., frozendict[str, FloatND]]] = {}
     for key, periods in configs.items():
         representative_period = periods[0]
-        target_function = concatenate_functions(
+        built[key] = concatenate_frozen_functions(
             functions=cast(
                 "EconFunctionsMapping",
                 resolve_periodized_nodes(
@@ -10553,10 +10609,8 @@ def _build_nnbegm_outer_target_functions(
                 ),
             ),
             targets=targets,
-            return_type="dict",
             set_annotations=True,
         )
-        built[key] = cast("Callable[..., dict[str, FloatND]]", target_function)
 
     return expand_groups_to_periods(grouped_periods=configs, built_by_group=built)
 

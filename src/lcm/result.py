@@ -6,7 +6,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 import cloudpickle
 import jax
@@ -38,21 +38,10 @@ from _lcm.typing import (
     StateName,
 )
 from lcm._solver_api.entries import _LazyEntry
-from lcm._solver_api.stores import ValueStore, _ValueStoreBoundary
+from lcm._solver_api.stores import ValueStore, ValueStoreBoundary
 from lcm.typing import BoolND, FloatND, FunctionName
 lazy from lcm.exceptions import IncompatibleSolutionError
 lazy from lcm.solver_api import SolutionResult
-
-if TYPE_CHECKING:
-    type _PeriodValuesBoundary = PeriodToRegimeToVArr
-    type _SolutionResultBoundary = SolutionResult
-else:
-    # A block-major simulation holds a `ValueStore` whose values are assembled
-    # only when read; the runtime annotation check must not read them all.
-    type _PeriodValuesBoundary = object
-    # The solution a simulation keeps is the caller-visible result it replayed,
-    # whose lazy contents the runtime annotation check must not inspect.
-    type _SolutionResultBoundary = object
 
 # Version of the directory layout `SimulationResult.save` writes and its readers
 # read, stored in the file `_FORMAT_VERSION_FILE` at the directory root.
@@ -181,7 +170,7 @@ class SimulationResult:
         ],
         regimes: frozendict[RegimeName, Regime],
         flat_params: FlatParams,
-        step_to_regime_to_V_arr: _PeriodValuesBoundary,
+        step_to_regime_to_V_arr: PeriodToRegimeToVArr,
         ages: TimeAxis,
         simulation_output_dtypes: frozendict[str, pd.CategoricalDtype],
         agent_batch_size: int | None = None,
@@ -197,7 +186,7 @@ class SimulationResult:
         self._step_to_regime_to_V_arr = step_to_regime_to_V_arr
         self._ages = ages
         self._agent_batch_size = agent_batch_size
-        self._solution: _SolutionResultBoundary | None = None
+        self._solution: SolutionResult | None = None
         self._durable_identity = True
         self._plan_summary: SimulationPlanSummary | None = None
         self._dissolution_fallbacks: tuple[DissolutionFallback, ...] = ()
@@ -240,7 +229,7 @@ class SimulationResult:
         return self._flat_params
 
     @property
-    def step_to_regime_to_V_arr(self) -> _PeriodValuesBoundary:
+    def step_to_regime_to_V_arr(self) -> PeriodToRegimeToVArr:
         """Value function arrays from the solution, keyed by step then regime.
 
         A block-major simulation holds the solution's `ValueStore`, which
@@ -249,7 +238,7 @@ class SimulationResult:
         return self._step_to_regime_to_V_arr
 
     @property
-    def solution(self) -> _SolutionResultBoundary | None:
+    def solution(self) -> SolutionResult | None:
         """The complete `SolutionResult` this simulation replayed.
 
         The result `Model.simulate` consumed, whether the caller passed it or
@@ -782,7 +771,7 @@ def _log_top_array_tree_leaves(
 
 def _save_period_to_regime_to_V_arr(
     *,
-    period_to_regime_to_V_arr: _PeriodValuesBoundary,
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
     output_dir: Path,
 ) -> None:
     """Persist the solution as a single orbax checkpoint.
@@ -945,7 +934,7 @@ def _restored_arrays(node: ArrayTree) -> frozendict[str, jax.Array]:
 
 
 def _period_V_to_array_tree(
-    period_to_regime_to_V_arr: _PeriodValuesBoundary,
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
 ) -> dict[str, dict[RegimeName, FloatND]]:
     """Convert the per-period V-array dict into orbax-friendly form.
 
@@ -974,7 +963,7 @@ def _period_V_to_array_tree(
 
 def _host_or_device_value(
     *,
-    store: _ValueStoreBoundary,
+    store: ValueStoreBoundary,
     period: int,
     regime: RegimeName,
     host: jax.Device,

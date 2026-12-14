@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from _lcm.power_mean import weighted_power_mean
+from _lcm.regime_building.w_dag import _BuildWKwargs
 from lcm import CESAggregator, LinearAggregator, PowerMean
 from lcm.typing import FloatND
 from tests.test_models.taste_shocks_toy import get_model as get_toy_model
@@ -352,3 +353,16 @@ def test_CESAggregator_propagates_a_nan_discount_factor(x64_enabled: None) -> No
     )
     assert np.isnan(got).all()
     np.testing.assert_array_equal(np.isnan(got), np.isnan(expected))
+
+
+def test_aggregator_inputs_stay_frozen_when_combined_with_direct_parameters() -> None:
+    """Adding a direct parameter must keep the DAG's output table immutable."""
+
+    def discount(**inputs: FloatND) -> frozendict[str, FloatND]:
+        return frozendict({"discount_factor": inputs["beta"]})
+
+    build = _BuildWKwargs(passthrough=frozenset({"ies"}), dag_func=discount)
+    beta, ies = jnp.asarray(0.9), jnp.asarray(1.5)
+    result = build(frozendict({"beta": beta, "ies": ies}))
+    assert isinstance(result, frozendict)
+    assert result == {"discount_factor": beta, "ies": ies}

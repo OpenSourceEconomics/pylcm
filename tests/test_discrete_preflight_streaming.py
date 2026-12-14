@@ -40,8 +40,8 @@ from lcm.typing import (
 
 def _literal_law(
     *, x: IntND, y: IntND, age: IntND, period: ScalarInt
-) -> dict[str, IntND]:
-    return {"next_kind": jnp.where((x >= 1) & (y == 2), age + period, 0)}
+) -> frozendict[str, IntND]:
+    return frozendict({"next_kind": jnp.where((x >= 1) & (y == 2), age + period, 0)})
 
 
 def _literal_feasible(*, x: IntND, y: IntND, z: IntND) -> BoolND:
@@ -54,11 +54,13 @@ def test_compact_witness_matches_literal_complete_ij_reference(
     *, width: int, z: tuple[int, int]
 ) -> None:
     """Late blocks and feasibility-only axes retain the original first point."""
-    grids = {
-        "x": jnp.arange(3, dtype=jnp.int32),
-        "y": jnp.arange(4, dtype=jnp.int32),
-        "z": jnp.asarray(z, dtype=jnp.int32),
-    }
+    grids = frozendict(
+        {
+            "x": jnp.arange(3, dtype=jnp.int32),
+            "y": jnp.arange(4, dtype=jnp.int32),
+            "z": jnp.asarray(z, dtype=jnp.int32),
+        }
+    )
     kwargs = {"age": jnp.int32(1), "period": jnp.int32(1)}
     law = checks._NamedArgumentsCall(
         func=_literal_law, names=frozenset({"x", "y", "age", "period"})
@@ -95,8 +97,8 @@ def test_compact_witness_matches_literal_complete_ij_reference(
     assert not bool(changed)
 
 
-def _constant_bad() -> dict[str, ScalarInt]:
-    return {"next_kind": jnp.int32(2)}
+def _constant_bad() -> frozendict[str, ScalarInt]:
+    return frozendict({"next_kind": jnp.int32(2)})
 
 
 def test_scalar_law_and_empty_declared_axis() -> None:
@@ -106,7 +108,7 @@ def test_scalar_law_and_empty_declared_axis() -> None:
         func=checks._every_cell_feasible, names=frozenset()
     )
     found, point = checks._discrete_off_grid_search(
-        grid_args={},
+        grid_args=frozendict({}),
         grid_names=(),
         scalar_kwargs={},
         law=law,
@@ -118,7 +120,7 @@ def test_scalar_law_and_empty_declared_axis() -> None:
     assert bool(found)
     assert point == {}
     found, point = checks._discrete_off_grid_search(
-        grid_args={"x": jnp.empty((0,), dtype=jnp.int32)},
+        grid_args=frozendict({"x": jnp.empty((0,), dtype=jnp.int32)}),
         grid_names=("x",),
         scalar_kwargs={},
         law=law,
@@ -155,7 +157,7 @@ def test_law_order_precedes_global_first_row(
 def test_unaddressable_local_offsets_refuse(*, width: int) -> None:
     with pytest.raises(ExecutionPlanningError, match="int32 block offsets"):
         checks._discrete_off_grid_search(
-            grid_args={},
+            grid_args=frozendict({}),
             scalar_kwargs={},
             law=_constant_bad,
             feasibility=checks._every_cell_feasible,
@@ -499,15 +501,17 @@ def test_unbudgeted_simulation_serial_retry_keeps_model_producer_owner(
     monkeypatch.setattr(checks, "_find_discrete_law_off_grid", observe)
     with pytest.raises(InvalidStateTransitionError, match="next_kind"):
         initial_checks.validate_simulation_inputs(
-            initial_conditions={
-                "age": jnp.asarray([0.0]),
-                "regime_id": jnp.asarray(
-                    [model.regime_names_to_ids["source"]], dtype=jnp.int32
-                ),
-                "irrelevant": jnp.asarray([0], dtype=jnp.int32),
-                "kind": jnp.asarray([0], dtype=jnp.int32),
-                "wealth": jnp.asarray([2.0]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.asarray([0.0]),
+                    "regime_id": jnp.asarray(
+                        [model.regime_names_to_ids["source"]], dtype=jnp.int32
+                    ),
+                    "irrelevant": jnp.asarray([0], dtype=jnp.int32),
+                    "kind": jnp.asarray([0], dtype=jnp.int32),
+                    "wealth": jnp.asarray([2.0]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=model._process_params(params={"discount_factor": 1.0}),

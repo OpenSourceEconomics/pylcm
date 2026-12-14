@@ -87,7 +87,7 @@ def _utility_with_skill_action(
     return jnp.log(consumption) + 0.1 * skill
 
 
-def _skill_from_draw(draw: dict[str, ScalarInt]) -> ScalarInt:
+def _skill_from_draw(draw: frozendict[str, ScalarInt]) -> ScalarInt:
     return draw["skill"]
 
 

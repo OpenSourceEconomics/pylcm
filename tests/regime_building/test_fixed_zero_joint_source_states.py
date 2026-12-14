@@ -107,16 +107,16 @@ def _lottery_probabilities() -> FloatND:
     return jnp.asarray([0.25, 0.75])
 
 
-def _lottery_wealth(*, match: dict[str, FloatND]) -> ContinuousState:
+def _lottery_wealth(*, match: frozendict[str, FloatND]) -> ContinuousState:
     return match["wealth"]
 
 
-def _other_lottery_wealth(*, other: dict[str, FloatND]) -> ContinuousState:
+def _other_lottery_wealth(*, other: frozendict[str, FloatND]) -> ContinuousState:
     return other["wealth"]
 
 
 def _lottery_wealth_with_driver(
-    *, match: dict[str, FloatND], driver: DiscreteState
+    *, match: frozendict[str, FloatND], driver: DiscreteState
 ) -> ContinuousState:
     return match["wealth"] + driver
 

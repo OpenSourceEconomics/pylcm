@@ -9,7 +9,7 @@ pattern, so a future change to one without the other fails loudly.
 import pytest
 from dags.tree import qname_from_tree_path, tree_path_from_qname
 
-from _lcm.utils.namespace import ParamsQnameDepth
+from _lcm.utils.namespace import ParamsQnameDepth, unflatten_regime_namespace
 
 
 @pytest.mark.parametrize(
@@ -52,3 +52,10 @@ def test_stripping_the_regime_prefix_preserves_per_target_depth() -> None:
         ParamsQnameDepth.TARGETREGIME__FUNC__PARAM
         == ParamsQnameDepth.REGIME__TARGETREGIME__FUNC__PARAM - 1
     )
+
+
+def test_unflatten_regime_namespace_freezes_both_levels() -> None:
+    result = unflatten_regime_namespace({"alive__utility": 3})
+    assert isinstance(result, frozendict)
+    assert isinstance(result["alive"], frozendict)
+    assert result["alive"]["utility"] == 3

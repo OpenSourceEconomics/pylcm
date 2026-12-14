@@ -5,7 +5,7 @@ import os
 import shutil
 import subprocess
 import textwrap
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 
 import jax.numpy as jnp
@@ -65,7 +65,7 @@ def _one_node_probabilities() -> FloatND:
     return jnp.asarray([1.0])
 
 
-def _read_match(match: Mapping[str, FloatND]) -> FloatND:
+def _read_match(match: frozendict[str, FloatND]) -> FloatND:
     return match["wealth"]
 
 
@@ -73,7 +73,7 @@ def _next_wealth(matched_wealth: FloatND) -> FloatND:
     return matched_wealth
 
 
-def _read_income(*, next_wealth: FloatND, match: Mapping[str, FloatND]) -> FloatND:
+def _read_income(*, next_wealth: FloatND, match: frozendict[str, FloatND]) -> FloatND:
     return next_wealth + match["income"]
 
 
@@ -473,15 +473,15 @@ def test_joint_probabilities_cannot_read_a_next_output() -> None:
         )
 
 
-def _phase_schema_solve_support() -> dict[str, FloatND]:
-    return {"value": jnp.asarray([1.0, 2.0])}
+def _phase_schema_solve_support() -> frozendict[str, FloatND]:
+    return frozendict({"value": jnp.asarray([1.0, 2.0])})
 
 
-def _phase_schema_simulate_support() -> dict[str, FloatND]:
-    return {"value": jnp.asarray([1, 2], dtype=jnp.int32)}
+def _phase_schema_simulate_support() -> frozendict[str, FloatND]:
+    return frozendict({"value": jnp.asarray([1, 2], dtype=jnp.int32)})
 
 
-def _phase_schema_output(match: dict[str, FloatND]) -> FloatND:
+def _phase_schema_output(match: frozendict[str, FloatND]) -> FloatND:
     return jnp.asarray(match["value"], dtype=float)
 
 

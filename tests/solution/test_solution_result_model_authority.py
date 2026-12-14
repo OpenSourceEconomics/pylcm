@@ -60,8 +60,8 @@ def test_co_mutated_value_and_schema_dtype_is_rejected_before_forward(
     schemas[coordinate] = replace(schemas[coordinate], dtype=str(replacement.dtype))
     malformed = replace(
         solution,
-        values=values,
-        metadata=replace(solution.metadata, value_schemas=schemas),
+        values=frozendict({step: frozendict(row) for step, row in values.items()}),
+        metadata=replace(solution.metadata, value_schemas=frozendict(schemas)),
     )
 
     monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
@@ -95,7 +95,7 @@ def test_nnbegm_unknown_discrete_code_is_rejected_before_forward(
     malformed = replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts) | {ref: malformed_policy}
+            frozendict(solution.replay_artifacts) | frozendict({ref: malformed_policy})
         ),
     )
 
@@ -126,7 +126,7 @@ def test_nnbegm_noncanonical_discrete_dtype_is_rejected_before_forward(
     malformed = replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts) | {ref: malformed_policy}
+            frozendict(solution.replay_artifacts) | frozendict({ref: malformed_policy})
         ),
     )
 
@@ -155,7 +155,7 @@ def test_nnbegm_self_consistent_omitted_state_axis_is_rejected_before_forward(
     malformed = replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts) | {ref: malformed_policy}
+            frozendict(solution.replay_artifacts) | frozendict({ref: malformed_policy})
         ),
     )
 
@@ -188,7 +188,7 @@ def test_nnbegm_co_mutated_float_payload_dtype_is_rejected_before_forward(
     malformed = replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts) | {ref: malformed_policy}
+            frozendict(solution.replay_artifacts) | frozendict({ref: malformed_policy})
         ),
     )
 

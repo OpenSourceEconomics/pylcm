@@ -1293,7 +1293,7 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
     ) -> ActionOutput:
         assert tuple(fallback_actions) == ("consumption",)
         return ActionOutput(
-            actions={"consumption": jnp.full_like(states["wealth"], 1.0)}
+            actions=frozendict({"consumption": jnp.full_like(states["wealth"], 1.0)})
         )
 
     def evaluate() -> tuple[frozendict[ActionName, FloatND | IntND], FloatND]:

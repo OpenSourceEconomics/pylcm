@@ -9,7 +9,7 @@ artifact templates.
 
 from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import jax
 
@@ -19,6 +19,7 @@ from _lcm.solution.host_values import HostValueEntry, is_host_value
 from _lcm.solution.native_values import NativeValueMaterializer
 from _lcm.typing import ArtifactPayload, JSONScalar
 from lcm._solver_api.authority import _ArrayCopier
+from lcm._solver_api.stores import ArtifactStoreBoundary, ValueStoreBoundary
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import (
     ArtifactAuthority,
@@ -56,35 +57,18 @@ from lcm.solver_api import (
 from lcm.typing import RegimeName
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
-    from typing import Protocol
-
-    class _InputItems[K, V](Protocol):
-        """Read a public result field exactly once before it is trusted."""
-
-        def items(self) -> Iterable[tuple[K, V]]: ...
-
-    class _AuthorityLookup(_InputItems[ArtifactRef, ArtifactAuthority], Protocol):
-        """Resolve the authority for one retained artifact."""
-
-        def get(self, key: ArtifactRef, /) -> ArtifactAuthority | None: ...
-
-    type _ArtifactStoreBoundary = ArtifactStore
-    type _ValueStoreBoundary = ValueStore
-    type _OmissionsInput = _InputItems[ArtifactRef, OmissionReason]
-    type _OmissionsSnapshot = frozendict[ArtifactRef, OmissionReason]
-    type _AuthoritiesInput = _AuthorityLookup
-    type _AuthoritiesSnapshot = frozendict[ArtifactRef, ArtifactAuthority]
+    type _InputItems[K, V] = frozendict[K, V]
+    type _UntrustedArtifactStore = ArtifactStore
+    type _UntrustedValueStore = ValueStore
 else:
     # Explicit body checks own these hostile-input boundaries; runtime annotation
     # traversal must not inspect their contents first.
     type _InputItems[K, V] = object
-    type _ArtifactStoreBoundary = object
-    type _ValueStoreBoundary = object
-    type _OmissionsInput = object
-    type _OmissionsSnapshot = object
-    type _AuthoritiesInput = object
-    type _AuthoritiesSnapshot = object
+    type _UntrustedArtifactStore = object
+    type _UntrustedValueStore = object
+
+type _OmissionsInput = _InputItems[ArtifactRef, OmissionReason]
+type _AuthoritiesInput = _InputItems[ArtifactRef, ArtifactAuthority]
 
 
 # keyword-only-exempt: primary-argument=mapping
@@ -102,9 +86,8 @@ def capture_exact_mapping[RawKey, RawValue, Key, Value](
     """
     if type(mapping) is not frozendict:
         raise TypeError(f"{label} must be an immutable exact mapping.")
-    source = cast("frozendict[RawKey, RawValue]", mapping)
     try:
-        iterator = iter(source.items())
+        iterator = iter(mapping.items())
     except Exception as error:
         raise TypeError(
             f"{label} cannot be traversed as exact mapping items."
@@ -158,11 +141,11 @@ def snapshot_artifact_ref(ref: ArtifactRef) -> ArtifactRef:
 
 def snapshot_artifact_store(
     *,
-    store: _ArtifactStoreBoundary,
+    store: _UntrustedArtifactStore,
     authorities: _AuthoritiesInput | None = None,
     array_writer: CanonicalArrayWriter | None = None,
     array_copier: _ArrayCopier | None = None,
-) -> _ArtifactStoreBoundary:
+) -> ArtifactStoreBoundary:
     """Copy addresses and detach every authority-backed eager payload."""
     if type(store) is not ArtifactStore:
         raise TypeError("Artifact stores must be exact ArtifactStore objects.")
@@ -201,9 +184,9 @@ def snapshot_artifact_store(
 def own_artifact_store(
     *,
     entries: frozendict[ArtifactRef, ArtifactPayload | _LazyEntry],
-    authorities: _AuthoritiesInput,
+    authorities: frozendict[ArtifactRef, ArtifactAuthority],
     array_copier: _ArrayCopier | None = None,
-) -> _ArtifactStoreBoundary:
+) -> ArtifactStoreBoundary:
     """Build a store around buffers the engine's own solve allocated.
 
     Each authority-backed payload is validated against its authority and kept by
@@ -226,7 +209,7 @@ def own_artifact_store(
                 array_copier=array_copier,
             )
         )
-    return ArtifactStore(owned)
+    return ArtifactStore(frozendict(owned))
 
 
 # keyword-only-exempt: primary-argument=values
@@ -235,7 +218,7 @@ def own_value_store(
     *,
     coordinates: tuple[tuple[int, RegimeName], ...],
     host_budget_bytes: int | None = None,
-) -> _ValueStoreBoundary:
+) -> ValueStoreBoundary:
     """Build a value store around the engine's own value arrays, uncopied.
 
     The public constructor copies every value it admits because it cannot know
@@ -268,11 +251,11 @@ def own_value_store(
 
 # keyword-only-exempt: primary-argument=store
 def snapshot_value_store(
-    store: _ValueStoreBoundary,
+    store: _UntrustedValueStore,
     *,
     array_copier: _ArrayCopier | None = None,
     native_values: NativeValueMaterializer | None = None,
-) -> _ValueStoreBoundary:
+) -> ValueStoreBoundary:
     """Own value coordinates and detach eager payloads before later lazy reads."""
     if type(store) is not ValueStore:
         raise TypeError("Solution values must be an exact ValueStore.")
@@ -302,7 +285,7 @@ def snapshot_value_store(
 
 def snapshot_omissions(
     omissions: _OmissionsInput,
-) -> _OmissionsSnapshot:
+) -> frozendict[ArtifactRef, OmissionReason]:
     """Copy omission addresses while retaining exact enum values for later checks."""
     return capture_exact_mapping(
         omissions,
@@ -445,7 +428,7 @@ def snapshot_artifact_authorities(
     authorities: _AuthoritiesInput,
     *,
     array_copier: _ArrayCopier | None = None,
-) -> _AuthoritiesSnapshot:
+) -> frozendict[ArtifactRef, ArtifactAuthority]:
     """Copy private authority wrappers while preserving trusted templates/types."""
     return capture_exact_mapping(
         authorities,

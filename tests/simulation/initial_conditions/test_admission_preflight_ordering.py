@@ -101,7 +101,7 @@ def test_earlier_initial_errors_prevent_every_feasibility_build(
 
     monkeypatch.setattr(initial_module, "_get_feasibility", forbidden)
     with pytest.raises(InvalidInitialConditionsError) as caught:
-        _validate(model=model, initial=initial)
+        _validate(model=model, initial=frozendict(initial))
     assert expected in str(caught.value)
 
 
@@ -111,12 +111,14 @@ def test_name_errors_and_lengths_are_reported_in_the_existing_order() -> None:
     with pytest.raises(InvalidInitialConditionsError) as caught:
         _validate(
             model=model,
-            initial={
-                "regime_id": jnp.array([0, 0], dtype=jnp.int32),
-                "age": jnp.array([99.0, 99.0]),
-                "health": jnp.array([999], dtype=jnp.int32),
-                "extra": jnp.array([0.0]),
-            },
+            initial=frozendict(
+                {
+                    "regime_id": jnp.array([0, 0], dtype=jnp.int32),
+                    "age": jnp.array([99.0, 99.0]),
+                    "health": jnp.array([999], dtype=jnp.int32),
+                    "extra": jnp.array([0.0]),
+                }
+            ),
         )
     message = str(caught.value)
     fragments = (
@@ -159,11 +161,13 @@ def test_unused_regime_feasibility_is_neither_built_nor_traced(
     monkeypatch.setattr(initial_module, "_get_feasibility", observe)
     _validate(
         model=model,
-        initial={
-            "regime_id": jnp.array([1], dtype=jnp.int32),
-            "age": jnp.array([2.0]),
-            "wealth": jnp.array([40.0]),
-        },
+        initial=frozendict(
+            {
+                "regime_id": jnp.array([1], dtype=jnp.int32),
+                "age": jnp.array([2.0]),
+                "wealth": jnp.array([40.0]),
+            }
+        ),
     )
     assert len(visited) == 1
 
@@ -173,12 +177,14 @@ def test_a_discrete_code_in_an_unrelated_cohort_is_ignored() -> None:
     model = make_asymmetric_state_model()
     _validate(
         model=model,
-        initial={
-            "regime_id": jnp.array([1], dtype=jnp.int32),
-            "age": jnp.array([2.0]),
-            "wealth": jnp.array([40.0]),
-            "health": jnp.array([999], dtype=jnp.int32),
-        },
+        initial=frozendict(
+            {
+                "regime_id": jnp.array([1], dtype=jnp.int32),
+                "age": jnp.array([2.0]),
+                "wealth": jnp.array([40.0]),
+                "health": jnp.array([999], dtype=jnp.int32),
+            }
+        ),
     )
 
 
@@ -191,10 +197,10 @@ def test_changed_initial_values_are_validated_again_on_the_same_model() -> None:
         "wealth": jnp.array([40.0]),
         "health": jnp.array([0], dtype=jnp.int32),
     }
-    _validate(model=model, initial=initial)
+    _validate(model=model, initial=frozendict(initial))
     changed = {**initial, "health": jnp.array([999], dtype=jnp.int32)}
     with pytest.raises(InvalidInitialConditionsError) as caught:
-        _validate(model=model, initial=changed)
+        _validate(model=model, initial=frozendict(changed))
     assert str(caught.value) == (
         "Invalid values [999] for discrete state 'health'. Valid codes are: [0, 1]"
     )
@@ -289,7 +295,7 @@ def test_skipping_either_validation_family_breaks_a_real_refusal(
 
     def assert_rejected() -> None:
         with pytest.raises(error_type):
-            _validate(model=model, initial=initial)
+            _validate(model=model, initial=frozendict(initial))
 
     assert_rejected()
     monkeypatch.setattr(initial_module, target, lambda **_kwargs: None)
@@ -356,11 +362,13 @@ def test_a_later_feasibility_typeerror_overrides_earlier_aggregated_failures() -
     with pytest.raises(InvalidInitialConditionsError) as caught:
         _validate(
             model=model,
-            initial={
-                "regime_id": jnp.array([0, 1], dtype=jnp.int32),
-                "age": jnp.array([0.0, 0.0]),
-                "wealth": jnp.array([1.0, 1.0]),
-            },
+            initial=frozendict(
+                {
+                    "regime_id": jnp.array([0, 1], dtype=jnp.int32),
+                    "age": jnp.array([0.0, 0.0]),
+                    "wealth": jnp.array([1.0, 1.0]),
+                }
+            ),
         )
     assert str(caught.value) == (
         "TypeError in feasibility check for regime 'second': later feasibility sentinel"

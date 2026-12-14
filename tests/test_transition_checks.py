@@ -1400,7 +1400,7 @@ def _age_grid_next_wealth(*, wealth: ContinuousState) -> FloatND:
     return wealth + 10.0
 
 
-def _age_grid_health_from_draw(draw: dict[str, ScalarInt]) -> ScalarInt:
+def _age_grid_health_from_draw(draw: frozendict[str, ScalarInt]) -> ScalarInt:
     return draw["health"]
 
 

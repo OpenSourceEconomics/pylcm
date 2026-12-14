@@ -1,6 +1,5 @@
 """Versions, enumerations, and the identity and descriptor spine of the solver API."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
@@ -11,48 +10,48 @@ from typing import (
 import jax
 import numpy as np
 
-from lcm.typing import JSONScalar
+from lcm.typing import DataclassInstance, JSONScalar
 from lcm.version import __version__
-lazy from _lcm.typing import ArtifactPayload, DataclassInstance, HostArray
+lazy from _lcm.typing import ArtifactPayload, HostArray, UncheckedArtifact
+
+# One numerical leaf of an artifact payload, as a solver supplies it.
+type ArtifactLeafValue = jax.Array | HostArray | np.generic | bool | int | float
+# Static metadata an artifact PyTree carries beside its numerical leaves.
+type InertMetadata = (
+    bool
+    | int
+    | float
+    | complex
+    | str
+    | bytes
+    | Fraction
+    | tuple[InertMetadata, ...]
+    | frozenset[InertMetadata]
+    | DataclassInstance
+    | None
+)
 
 if TYPE_CHECKING:
     # A frozen dataclass record inside an artifact payload.
     type ArtifactRecord = DataclassInstance
-    # One numerical leaf of an artifact payload, as a solver supplies it.
-    type ArtifactLeafValue = jax.Array | HostArray | np.generic | bool | int | float
     # The class of every numerical leaf a model-authoritative artifact declares.
     type ArtifactLeafArray = jax.Array
-    # Static metadata an artifact PyTree carries beside its numerical leaves.
-    type InertMetadata = (
-        bool
-        | int
-        | float
-        | complex
-        | str
-        | bytes
-        | Fraction
-        | tuple[InertMetadata, ...]
-        | frozenset[InertMetadata]
-        | ArtifactRecord
-        | None
-    )
     # Any value in an artifact graph: the payload, a container or leaf inside it, or
     # its static metadata.
     type ArtifactValue = (
         ArtifactPayload | ArtifactLeafValue | InertMetadata | tuple[ArtifactValue, ...]
     )
 else:
-    # Artifact payloads and everything inside them come from solver plugins. The
-    # authority checks them by exact type identity without running plugin code, so
-    # the claw checks nothing here rather than run `isinstance` on plugin objects.
+    # These are inputs to the artifact validator. An isinstance check can run
+    # plugin code before the validator compares the exact classes of the record,
+    # its leaves and its metadata. Use ArtifactPayload for the checked result.
     type ArtifactRecord = object
-    type ArtifactLeafValue = object
     type ArtifactLeafArray = object
-    type InertMetadata = object
     type ArtifactValue = object
 
-# The exact class of an artifact payload or of one container node inside it.
-type ArtifactRuntimeType = type[ArtifactPayload]
+# A solver declares a runtime class. The validator compares it by identity.
+# A parameterized tuple in ArtifactPayload is not a class for issubclass().
+type ArtifactRuntimeType = type[UncheckedArtifact]
 
 _SHA256_HEX_LENGTH = 64
 PYLCM_VERSION = __version__
@@ -458,12 +457,11 @@ class LeafAuthority:
 
 
 if TYPE_CHECKING:
-    type _CategoricalDomainsBoundary = Mapping[str, CategoryDomain]
-    type _ContainerRuntimeTypesBoundary = Mapping[TreePath, ArtifactRuntimeType]
-    type _LeafAuthoritiesBoundary = Mapping[TreePath, LeafAuthority]
+    type _CategoricalDomainsBoundary = frozendict[str, CategoryDomain]
+    type _ContainerRuntimeTypesBoundary = frozendict[TreePath, ArtifactRuntimeType]
+    type _LeafAuthoritiesBoundary = frozendict[TreePath, LeafAuthority]
 else:
-    # These public constructors own exact, single-traversal mapping validation.
-    # Runtime annotation sampling must not observe a stateful mapping first.
+    # Validate the exact container before reading any keys or values from a plugin.
     type _CategoricalDomainsBoundary = object  # noqa: PYI047
     type _ContainerRuntimeTypesBoundary = object  # noqa: PYI047
     type _LeafAuthoritiesBoundary = object  # noqa: PYI047

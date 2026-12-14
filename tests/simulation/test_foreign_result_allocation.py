@@ -28,7 +28,7 @@ from _lcm.simulation.residency import (
 )
 from _lcm.simulation.solution_copies import copy_solution_leaf
 from _lcm.solution.result_snapshot import snapshot_artifact_store
-from _lcm.typing import ArtifactPayload, PytreeValue
+from _lcm.typing import ArtifactPayload, PytreeValue, SolutionResultBoundary
 from lcm import ExecutionConfig, Model
 from lcm._solver_api import authority as authority_module
 from lcm._solver_api import entries
@@ -61,7 +61,7 @@ from tests.test_models.initial_nodes import initial_nodes_of
 
 class _EntryOwnerInputs(TypedDict):
     original_inputs: SimulationEntryInputs | None
-    solution: model_module._SolutionResultBoundary | None
+    solution: SolutionResultBoundary | None
     model_roots: tuple[PytreeValue, ...]
     devices: tuple[jax.Device, ...]
     budget_bytes: int
@@ -69,7 +69,7 @@ class _EntryOwnerInputs(TypedDict):
 
 
 class _ForeignResolution(TypedDict):
-    solution: model_module._SolutionResultBoundary
+    solution: SolutionResultBoundary
     flat_params: model_module.FlatParams
     expected_fingerprint: str
     array_copier: NotRequired[model_module._ArrayCopier | None]
@@ -454,8 +454,8 @@ def test_unexpected_supplied_artifact_is_rejected_before_unprofiled_copy(
         step=0, regime="working_life", key=artifact_authority.descriptor.key
     )
     store = snapshot_artifact_store(
-        store=ArtifactStore({ref: jnp.asarray(4.0, dtype=jnp.float32)}),
-        authorities={ref: artifact_authority},
+        store=ArtifactStore(frozendict({ref: jnp.asarray(4.0, dtype=jnp.float32)})),
+        authorities=frozendict({ref: artifact_authority}),
     )
     foreign = replace(solution, **{channel: store})
     object.__setattr__(
@@ -564,7 +564,7 @@ def test_host_value_payload_is_rejected_before_its_unprofiled_copy(
     assert type(original_entry) is entries._CanonicalValueEntry
     host = np.asarray(original_entry.value)
     values[coordinate] = host
-    foreign = replace(owned, values=ValueStore(values))
+    foreign = replace(owned, values=ValueStore(frozendict(values)))
     original_copy = entries._copy_solution_value
 
     def guarded_copy(**kwargs: Unpack[_SolutionCopyInputs]) -> entries._SolutionValue:

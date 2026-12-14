@@ -13,11 +13,13 @@ to carry a state one step outside the grid that declares its domain, where the
 value function is not defined.
 """
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
 
+from _lcm.solution.nnbegm import _nnbegm_outer_replay_function
 from tests.test_models import n_nbegm_toy as toy
 from tests.test_models.n_nbegm_toy import RegimeId
 
@@ -32,6 +34,21 @@ _INITIAL = {
     "age": jnp.full(4, 20.0),
     "regime_id": jnp.full(4, RegimeId.alive, dtype=jnp.int32),
 }
+
+
+def test_compiled_outer_target_dag_returns_immutable_targets() -> None:
+    """Replay reads the same named outputs from the compiled outer law."""
+    model = toy.build_model(variant="n_nbegm", n_periods=3)
+    evaluate = _nnbegm_outer_replay_function(
+        functions=model._regimes["alive"].solution.functions,
+        outer_post_decision="new_illiquid",
+        outer_no_adjustment_candidate=None,
+    )
+    targets = jax.jit(evaluate)(
+        illiquid=jnp.asarray(2.0), illiquid_investment=jnp.asarray(1.0)
+    )
+    assert isinstance(targets, frozendict)
+    np.testing.assert_array_equal(targets["new_illiquid"], 3.0)
 
 
 @pytest.fixture(scope="module")

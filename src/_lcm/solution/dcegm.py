@@ -1512,15 +1512,15 @@ class _DCEGMPeriodKernel:
                 )
             if name == "main":
                 V_arr, egm_carry, feasibility = outputs.output
-                replay = {}
+                replay = frozendict({})
             else:
                 V_arr, egm_carry, sim_policy, feasibility = outputs.output
-                replay = {SIMULATION_POLICY: sim_policy}
+                replay = frozendict({SIMULATION_POLICY: sim_policy})
             if feasibility is not None:
                 raise TypeError("Count-only DC output cannot measure feasibility.")
             return ContinuationCountedKernelOutput(
                 value=V_arr,
-                continuations={EGM_CONTINUATION: egm_carry},
+                continuations=frozendict({EGM_CONTINUATION: egm_carry}),
                 replay=replay,
                 continuation_read_counts=outputs.continuation_read_counts,
             )
@@ -1528,15 +1528,15 @@ class _DCEGMPeriodKernel:
             V_arr, egm_carry = cast("tuple[FloatND, EGMCarry]", outputs)
             return KernelOutput(
                 value=V_arr,
-                continuations={EGM_CONTINUATION: egm_carry},
+                continuations=frozendict({EGM_CONTINUATION: egm_carry}),
             )
         V_arr, egm_carry, sim_policy = cast(
             "tuple[FloatND, EGMCarry, EGMSimPolicy]", outputs
         )
         return KernelOutput(
             value=V_arr,
-            continuations={EGM_CONTINUATION: egm_carry},
-            replay={SIMULATION_POLICY: sim_policy},
+            continuations=frozendict({EGM_CONTINUATION: egm_carry}),
+            replay=frozendict({SIMULATION_POLICY: sim_policy}),
         )
 
 
@@ -1593,16 +1593,16 @@ def _consume_bounded_dcegm_output[Output: PytreeValue](
         value, carry, counts = cast(
             "tuple[FloatND, EGMCarry, FeasibilityCounts]", evaluated.output
         )
-        replay = {}
+        replay = frozendict({})
     else:
         value, carry, policy, counts = cast(
             "tuple[FloatND, EGMCarry, EGMSimPolicy, FeasibilityCounts]",
             evaluated.output,
         )
-        replay = {SIMULATION_POLICY: policy}
+        replay = frozendict({SIMULATION_POLICY: policy})
     return FeasibilityKernelOutput(
         value=value,
-        continuations={EGM_CONTINUATION: carry},
+        continuations=frozendict({EGM_CONTINUATION: carry}),
         replay=replay,
         feasibility_counts=counts,
         bound_status=evaluated.bound_status,

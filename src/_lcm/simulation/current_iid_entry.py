@@ -15,6 +15,7 @@ from _lcm.current_iid import (
     CurrentIIDDrawPlan,
     _draw_base_value,
     _law_inputs,
+    law_parameters,
 )
 from _lcm.engine import Regime
 from _lcm.shock_overrides import CurrentIIDOverride, supplied_group_values
@@ -38,7 +39,6 @@ from _lcm.simulation.random_address import RandomAddress, draw_row_keys
 from _lcm.time import TimeAxis
 from _lcm.typing import (
     FlatParams,
-    JaxDict,
     PRNGKeyND,
     PytreeValue,
     QAndFArg,
@@ -57,6 +57,7 @@ from lcm.shocks import (
     ShockName,
     ShockOverride,
     Uniform,
+    _ordered_laws,
 )
 from lcm.typing import (
     BoolND,
@@ -83,30 +84,28 @@ class _SuppliedGroup:
         arguments: frozendict[ReferenceName, FloatND | IntND],
         values: frozendict[ShockName, FloatND | IntND],
         params: frozendict[ParameterName, LawInput],
-    ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
+    ) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
         support = cast("BoolND | None", params.get(CORRELATION_SUPPORT_ARGUMENT))
-        law_params = {
-            name: value
-            for name, value in params.items()
-            if name != CORRELATION_SUPPORT_ARGUMENT
-        }
+        law_params = law_parameters(params=params)
 
         # keyword-only-exempt: library-callback=jax.vmap
         def cell(
             state: frozendict[ReferenceName, FloatND | IntND],
             supplied: frozendict[ShockName, FloatND | IntND],
-        ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
+        ) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
             inputs = _law_inputs(
                 binding=self.binding,
-                arguments=cast("JaxDict[ReferenceName, QAndFArg]", state),
+                arguments=cast("frozendict[ReferenceName, QAndFArg]", state),
                 params=law_params,
             )
-            overrides = {
-                name: BaseInnovations(values=supplied[name])
-                if kind == "base"
-                else PhysicalValues(values=supplied[name])
-                for name, kind in self.kinds
-            }
+            overrides = frozendict(
+                {
+                    name: BaseInnovations(values=supplied[name])
+                    if kind == "base"
+                    else PhysicalValues(values=supplied[name])
+                    for name, kind in self.kinds
+                }
+            )
             physical, valid = supplied_group_values(
                 group=self.binding.group,
                 supplied=overrides,
@@ -114,7 +113,7 @@ class _SuppliedGroup:
                 inputs=inputs,
                 admitted_correlation_support=support,
             )
-            return dict(physical), valid & law_input_validity(
+            return physical, valid & law_input_validity(
                 binding=self.binding, inputs=inputs
             )
 
@@ -138,7 +137,7 @@ class SuppliedEntryFrames:
         *,
         regime: Regime,
         regime_name: RegimeName,
-        initial_states: JaxDict[ReferenceName, FloatND | IntND],
+        initial_states: frozendict[ReferenceName, FloatND | IntND],
         indices: list[int],
         periods: np.ndarray,
         ages: TimeAxis,
@@ -193,7 +192,7 @@ class SuppliedEntryFrames:
                 arguments=frozendict(
                     {
                         "arguments": initial_states,
-                        "values": {},
+                        "values": frozendict({}),
                         "indices": np.asarray(original, dtype=np.int32),
                         "periods": np.asarray(periods, dtype=np.int32),
                         "age_values": ages.values,
@@ -206,7 +205,7 @@ class SuppliedEntryFrames:
                 arguments=frozendict(
                     {
                         "arguments": local,
-                        "values": {},
+                        "values": frozendict({}),
                         "indices": np.asarray(positions, dtype=np.int32),
                         "periods": np.asarray(periods, dtype=np.int32)[indices],
                         "age_values": ages.values,
@@ -217,7 +216,7 @@ class SuppliedEntryFrames:
             names = tuple(
                 name
                 for group in groups
-                for name in bindings[group].group.shocks
+                for name in bindings[group].group.order
                 if name in supplied_names
             )
             if isinstance(self, SeededEntryFrames) and self.overrides is not None:
@@ -233,10 +232,10 @@ class SuppliedEntryFrames:
                     function=_gather_entry_values,
                     arguments=frozendict(
                         {
-                            "arguments": {},
-                            "values": {
-                                name: self.entries[name].values for name in names
-                            },
+                            "arguments": frozendict({}),
+                            "values": frozendict(
+                                {name: self.entries[name].values for name in names}
+                            ),
                             "indices": np.asarray(original, dtype=np.int32),
                             "periods": np.asarray(periods, dtype=np.int32),
                             "age_values": ages.values,
@@ -275,17 +274,19 @@ class SuppliedEntryFrames:
                     function=operation,
                     arguments=frozendict(
                         {
-                            "arguments": frozendict(arguments),
+                            "arguments": arguments,
                             "source_physical": frozendict(
                                 {name: source_physical[name] for name in local}
                             ),
-                            "values": frozendict(values),
+                            "values": values,
                             "group_params": cast(
                                 "PytreeValue",
-                                {
-                                    group: self.flat_params.get(group, {})
-                                    for group in groups
-                                },
+                                frozendict(
+                                    {
+                                        group: self.flat_params.get(group, frozendict())
+                                        for group in groups
+                                    }
+                                ),
                             ),
                             "query_arguments": queries.frame_arguments(
                                 source_state_names=frozenset(
@@ -321,7 +322,7 @@ class SuppliedEntryFrames:
         *,
         regime: Regime,
         regime_name: RegimeName,
-        initial_states: JaxDict[ReferenceName, FloatND | IntND],
+        initial_states: frozendict[ReferenceName, FloatND | IntND],
         indices: list[int],
         periods: np.ndarray,
         ages: TimeAxis,
@@ -341,8 +342,9 @@ class SuppliedEntryFrames:
                 f"{sorted({int(periods[index]) for index in indices})}."
             )
         result = {}
-        for group_name, binding in plan.bindings.items():
-            names = tuple(name for name in binding.group.shocks if name in entries)
+        for group_name in plan.group_order:
+            binding = plan.bindings[group_name]
+            names = tuple(name for name in binding.group.order if name in entries)
             if not names:
                 continue
             if binding.group.correlation is not None and any(
@@ -359,14 +361,18 @@ class SuppliedEntryFrames:
                         "a complete base frame "
                         "to determine its correlated outputs."
                     )
-            arguments = {name: initial_states[name] for name in binding.state_inputs}
+            arguments = frozendict(
+                {name: initial_states[name] for name in binding.state_inputs}
+            )
             gathered = run_simulation_operation(
                 memory=memory,
                 function=_gather_entry_values,
                 arguments=frozendict(
                     {
                         "arguments": arguments,
-                        "values": {name: entries[name].values for name in names},
+                        "values": frozendict(
+                            {name: entries[name].values for name in names}
+                        ),
                         "indices": np.asarray(indices, dtype=np.int32),
                         "periods": np.asarray(periods, dtype=np.int32),
                         "age_values": ages.values,
@@ -395,8 +401,8 @@ class SuppliedEntryFrames:
                 function=operation,
                 arguments=frozendict(
                     {
-                        "arguments": frozendict(gathered[0]),
-                        "values": frozendict(gathered[1]),
+                        "arguments": gathered[0],
+                        "values": gathered[1],
                         "params": cast(
                             "PytreeValue",
                             self.flat_params.get(group_name, frozendict()),
@@ -438,7 +444,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
         *,
         regime: Regime,
         regime_name: RegimeName,
-        initial_states: JaxDict[ReferenceName, FloatND | IntND],
+        initial_states: frozendict[ReferenceName, FloatND | IntND],
         indices: list[int],
         periods: np.ndarray,
         ages: TimeAxis,
@@ -483,10 +489,10 @@ class SeededEntryFrames(SuppliedEntryFrames):
             function=_gather_entry_values,
             arguments=frozendict(
                 {
-                    "arguments": {
-                        name: initial_states[name] for name in plan.state_inputs
-                    },
-                    "values": {},
+                    "arguments": frozendict(
+                        {name: initial_states[name] for name in plan.state_inputs}
+                    ),
+                    "values": frozendict({}),
                     "indices": np.asarray(indices, dtype=np.int32),
                     "periods": np.asarray(periods, dtype=np.int32),
                     "age_values": ages.values,
@@ -525,15 +531,17 @@ class SeededEntryFrames(SuppliedEntryFrames):
             arguments=frozendict(
                 {
                     "key": create_simulation_key(seed=self.seed, memory=memory),
-                    "arguments": frozendict(gathered),
+                    "arguments": gathered,
                     "rows": words,
-                    "values": frozendict(values),
+                    "values": values,
                     "group_params": cast(
                         "PytreeValue",
-                        {
-                            name: self.flat_params.get(name, {})
-                            for name in plan.bindings
-                        },
+                        frozendict(
+                            {
+                                name: self.flat_params.get(name, frozendict())
+                                for name in plan.group_order
+                            }
+                        ),
                     ),
                 }
             ),
@@ -554,14 +562,13 @@ def _entry_overrides(
     names: tuple[ShockName, ...],
     indices: list[int],
     periods: np.ndarray,
-) -> tuple[dict[ShockName, HostArray], tuple[str, ...]]:
+) -> tuple[frozendict[ShockName, HostArray], tuple[str, ...]]:
     """Reuse dated gathering on admitted original rows, never cohort row numbers.
 
-    The kinds follow the supplied names in the order of `names`, which is also
-    the key order of the returned values.
+    The kinds follow the supplied names in the order of `names`.
     """
     if bank is None:
-        return {}, ()
+        return frozendict(), ()
     values = {}
     kinds = {}
     for period in np.unique(periods):
@@ -582,7 +589,9 @@ def _entry_overrides(
                 kinds[name] = item.kind
             values[name][positions] = item.values
     supplied = tuple(name for name in names if name in kinds)
-    return values, values_in_order(mapping=kinds, names=supplied)
+    return frozendict(values), values_in_order(
+        mapping=frozendict(kinds), names=supplied
+    )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -601,37 +610,42 @@ class _SeededEntryDraw:
         rows: UInt32[jax.Array | np.ndarray, "rows 2"],
         values: frozendict[ShockName, FloatND | IntND | HostArray],
         group_params: AdmittedGroupParams,
-    ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
+    ) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
         # keyword-only-exempt: library-callback=jax.vmap
         def cell(
             state: frozendict[ReferenceName, FloatND | IntND],
             row: UInt32[jax.Array | np.ndarray, "2"],  # noqa: UP037 - jaxtyping shape string
             supplied: frozendict[ShockName, FloatND | IntND | HostArray],
-        ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
-            keys = {
-                name: draw_row_keys(
-                    key=key,
-                    address_words=np.asarray(
-                        RandomAddress(kind="shock", name=name).words(), dtype=np.uint32
-                    ),
-                    row_high=row[:1],
-                    row_low=row[1:],
-                    period=jnp.asarray(state["period"], dtype=jnp.uint32),
-                )[0]
-                for name in self.plan.physical_names
-            }
+        ) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
+            keys = frozendict(
+                {
+                    name: draw_row_keys(
+                        key=key,
+                        address_words=np.asarray(
+                            RandomAddress(kind="shock", name=name).words(),
+                            dtype=np.uint32,
+                        ),
+                        row_high=row[:1],
+                        row_low=row[1:],
+                        period=jnp.asarray(state["period"], dtype=jnp.uint32),
+                    )[0]
+                    for name in self.plan.physical_names
+                }
+            )
             frame = self.plan.realise(
                 keys=keys,
                 group_params=group_params,
                 arguments=state,
-                overrides={
-                    name: BaseInnovations(values=supplied[name])
-                    if kind == "base"
-                    else PhysicalValues(values=supplied[name])
-                    for name, kind in zip(self.names, self.kinds, strict=True)
-                },
+                overrides=frozendict(
+                    {
+                        name: BaseInnovations(values=supplied[name])
+                        if kind == "base"
+                        else PhysicalValues(values=supplied[name])
+                        for name, kind in zip(self.names, self.kinds, strict=True)
+                    }
+                ),
             )
-            return dict(frame.physical), frame.valid
+            return frame.physical, frame.valid
 
         return jax.vmap(cell)(arguments, rows, values)
 
@@ -658,21 +672,30 @@ def _seeded_entry_draw(
 
 def _gather_entry_values(
     *,
-    arguments: JaxDict[ReferenceName, FloatND | IntND | HostArray],
-    values: JaxDict[ShockName, FloatND | IntND | HostArray],
+    arguments: frozendict[ReferenceName, FloatND | IntND | HostArray],
+    values: frozendict[ShockName, FloatND | IntND | HostArray],
     indices: Int32[jax.Array | np.ndarray, "..."],  # noqa: UP037 - jaxtyping shape string
     periods: Int32[jax.Array | np.ndarray, "..."],  # noqa: UP037 - jaxtyping shape string
     age_values: FloatND | IntND,
-) -> tuple[dict[ReferenceName, FloatND | IntND], dict[ShockName, FloatND | IntND]]:
+) -> tuple[
+    frozendict[ReferenceName, FloatND | IntND], frozendict[ShockName, FloatND | IntND]
+]:
     """Gather original caller rows once, leaving scientific tags outside states."""
     local_periods = jnp.asarray(periods, dtype=jnp.int32)[indices]
     return (
-        {
-            **{name: jnp.asarray(value)[indices] for name, value in arguments.items()},
-            "period": local_periods,
-            "age": age_values[local_periods],
-        },
-        {name: jnp.asarray(value)[indices] for name, value in values.items()},
+        frozendict(
+            {
+                **{
+                    name: jnp.asarray(value)[indices]
+                    for name, value in arguments.items()
+                },
+                "period": local_periods,
+                "age": age_values[local_periods],
+            }
+        ),
+        frozendict(
+            {name: jnp.asarray(value)[indices] for name, value in values.items()}
+        ),
     )
 
 
@@ -696,48 +719,54 @@ class _MappedEntryFrames:
         key: PRNGKeyND | None,
         rows: UInt32[jax.Array | np.ndarray, "rows 2"],
     ) -> BoolND:
-        def cell(payload: dict[str, PytreeValue]) -> BoolND:
-            state = cast("JaxDict[ReferenceName, FloatND | IntND]", payload["state"])
-            physical = cast("JaxDict[ShockName, FloatND | IntND]", payload["physical"])
-            supplied = cast("JaxDict[ShockName, FloatND | IntND]", payload["values"])
+        def cell(payload: frozendict[str, PytreeValue]) -> BoolND:
+            state = cast("frozendict[ReferenceName, FloatND | IntND]", payload["state"])
+            physical = cast(
+                "frozendict[ShockName, FloatND | IntND]", payload["physical"]
+            )
+            supplied = cast("frozendict[ShockName, FloatND | IntND]", payload["values"])
             row = cast('UInt32[jax.Array | np.ndarray, "2"]', payload["row"])
             bindings = query_producing_bindings(queries=self.queries)
             frame = CurrentIIDDrawFrame(
                 physical=physical,
-                addressed_bases={},
-                held_bases={},
-                source_params={},
-                source_inputs={},
-                recovery_error={},
+                addressed_bases=frozendict({}),
+                held_bases=frozendict({}),
+                source_params=frozendict(),
+                source_inputs=frozendict(),
+                recovery_error=frozendict({}),
                 valid=jnp.asarray(a=True),
             )
-            keys: dict[ShockName, PRNGKeyND] = {}
+            keys: frozendict[ShockName, PRNGKeyND] = frozendict()
             if self.seeded:
                 if key is None:
                     raise ValueError(
                         "Seeded mapped entry requires its actual root key."
                     )
-                keys = {
-                    name: draw_row_keys(
-                        key=key,
-                        address_words=np.asarray(
-                            RandomAddress(kind="shock", name=name).words(),
-                            dtype=np.uint32,
-                        ),
-                        row_high=row[:1],
-                        row_low=row[1:],
-                        period=jnp.asarray(state["period"], dtype=jnp.uint32),
-                    )[0]
-                    for group in self.groups
-                    for name in bindings[group].group.shocks
-                }
-                bases = {
-                    name: _draw_base_value(
-                        key=keys[name], uniform=isinstance(law, Uniform | Discrete)
-                    )
-                    for group in self.groups
-                    for name, law in bindings[group].group.shocks.items()
-                }
+                keys = frozendict(
+                    {
+                        name: draw_row_keys(
+                            key=key,
+                            address_words=np.asarray(
+                                RandomAddress(kind="shock", name=name).words(),
+                                dtype=np.uint32,
+                            ),
+                            row_high=row[:1],
+                            row_low=row[1:],
+                            period=jnp.asarray(state["period"], dtype=jnp.uint32),
+                        )[0]
+                        for group in self.groups
+                        for name in bindings[group].group.order
+                    }
+                )
+                bases = frozendict(
+                    {
+                        name: _draw_base_value(
+                            key=keys[name], uniform=isinstance(law, Uniform | Discrete)
+                        )
+                        for group in self.groups
+                        for name, law in _ordered_laws(group=bindings[group].group)
+                    }
+                )
                 frame = frame._replace(addressed_bases=bases, held_bases=bases)
             return _observe_query_frame(
                 queries=self.queries,
@@ -746,24 +775,28 @@ class _MappedEntryFrames:
                 frame=frame,
                 keys=keys,
                 group_params=group_params,
-                overrides={
-                    name: CurrentIIDOverride(
-                        kind="base" if kind == "base" else "physical",
-                        values=supplied[name],
-                        active=jnp.asarray(a=True),
-                    )
-                    for name, kind in self.kinds
-                },
+                overrides=frozendict(
+                    {
+                        name: CurrentIIDOverride(
+                            kind="base" if kind == "base" else "physical",
+                            values=supplied[name],
+                            active=jnp.asarray(a=True),
+                        )
+                        for name, kind in self.kinds
+                    }
+                ),
                 supplied_only=not self.seeded,
             ).valid
 
         return jax.vmap(jax.custom_batching.sequential_vmap(cell))(
-            {
-                "state": arguments,
-                "physical": source_physical,
-                "values": values,
-                "row": rows,
-            }
+            frozendict(
+                {
+                    "state": arguments,
+                    "physical": source_physical,
+                    "values": values,
+                    "row": rows,
+                }
+            )
         )
 
 

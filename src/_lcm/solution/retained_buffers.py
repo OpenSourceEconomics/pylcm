@@ -59,21 +59,25 @@ lazy from _lcm.solution.feasibility import (
     ContinuationReadCounts,
     QueryInputStatus,
 )
-lazy from _lcm.typing import ArtifactPayload
+lazy from _lcm.typing import ArtifactPayload, SolutionResultBoundary
 lazy from lcm._solver_api.identity import ArtifactKey
 lazy from lcm.solver_api import ArtifactRef
 lazy from lcm.typing import RegimeName
 
 if TYPE_CHECKING:
-    from _lcm.typing import PeriodToRegimeToSimulationPolicy, PeriodToRegimeToVArr
+    from _lcm.typing import (
+        PeriodToRegimeToSimulationPolicy,
+        PeriodToRegimeToVArr,
+        PytreeValue,
+    )
     from lcm._solver_api.result import _SolutionValuesInput
     from lcm._solver_api.stores import _ArtifactEntriesInput
 
-    type _SolutionInput = SolutionResult
     # A value the budget walk reaches: a store, entry, authority, owned view or
     # prepared reader, a payload or inert metadata, or a container of those.
     type _RetainedValue = (
         ArtifactPayload
+        | PytreeValue
         | _SolutionValuesInput
         | _ArtifactEntriesInput
         | PeriodToRegimeToVArr
@@ -102,7 +106,6 @@ else:
     # The walk refuses a result or storage outside its known inventory with the
     # budget planning error; the claw checks nothing here so that refusal stays
     # reachable for any value.
-    type _SolutionInput = object
     type _RetainedValue = object
 
 _PAYLOAD_RECORDS = (
@@ -130,7 +133,9 @@ type _PayloadRecord = (
 )
 
 
-def retained_solution_buffers(*, solution: _SolutionInput) -> tuple[jax.Array, ...]:
+def retained_solution_buffers(
+    *, solution: SolutionResultBoundary
+) -> tuple[jax.Array, ...]:
     """Borrow all known arrays held by an already-resolved exact solution result."""
     if type(solution) is not SolutionResult:
         raise _unsupported(solution)

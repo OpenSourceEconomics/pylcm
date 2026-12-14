@@ -585,17 +585,21 @@ def test_scalar_query_prices_hidden_frame_without_hindsight(*, observed: bool) -
     )
     for code in (0, 1):
         frame = draw.realise(
-            keys={"offer": jax.random.key(123)},
-            group_params={"offers": {}},
-            arguments={
-                "wealth": jnp.asarray(0.0),
-                "period": jnp.int32(0),
-                "age": jnp.int32(0),
-            },
-            overrides={"offer": PhysicalValues(values=jnp.asarray(code, jnp.int32))},
+            keys=frozendict({"offer": jax.random.key(123)}),
+            group_params=frozendict({"offers": frozendict({})}),
+            arguments=frozendict(
+                {
+                    "wealth": jnp.asarray(0.0),
+                    "period": jnp.int32(0),
+                    "age": jnp.int32(0),
+                }
+            ),
+            overrides=frozendict(
+                {"offer": PhysicalValues(values=jnp.asarray(code, jnp.int32))}
+            ),
         )
         value, action, support, valid, landings = jax.jit(scalar)(
-            states={"wealth": jnp.asarray(0.0)},
+            states=frozendict({"wealth": jnp.asarray(0.0)}),
             arguments=arguments,
             frame=frame,
         )
@@ -692,7 +696,7 @@ def test_hidden_target_taste_is_priced_at_logsum_then_drawn_when_acting() -> Non
         {**built, root: frozendict({**built[root], "taste_shock_key": key})}
     )
     value, action, support, valid, landings = jax.jit(scalar)(
-        states={"wealth": jnp.asarray(0.0)}, arguments=arguments
+        states=frozendict({"wealth": jnp.asarray(0.0)}), arguments=arguments
     )
     assert landings.dtype == jnp.int32
     np.testing.assert_array_equal(landings, np.zeros(landings.shape, np.int32))
@@ -960,7 +964,7 @@ def test_strict_tie_has_empty_participating_policy_and_full_composition_action()
             fixed_flat_params=kernel.fixed_flat_params,
         )
         value, action, support, valid, landings = jax.jit(scalar)(
-            states={"wealth": jnp.asarray(0.0)},
+            states=frozendict({"wealth": jnp.asarray(0.0)}),
             arguments=arguments,
         )
         assert landings.dtype == jnp.int32
@@ -1818,7 +1822,7 @@ def test_static_single_sharing_retains_guard_and_projection_fallback(
         **cast("Mapping[str, Mapping[str, PytreeValue]]", arguments["query_arguments"])[
             root.own_raw
         ],
-        _lcm_query_source={"wealth": jnp.asarray([0.0, 1.0])},
+        _lcm_query_source=frozendict({"wealth": jnp.asarray([0.0, 1.0])}),
         _lcm_query_live=jnp.asarray([True, True]),
     )
     np.testing.assert_array_equal(

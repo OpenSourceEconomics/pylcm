@@ -11,6 +11,7 @@ import pytest
 import lcm
 from _lcm.current_iid import (
     CORRELATION_SUPPORT_ARGUMENT,
+    AdmittedGroupParams,
     CurrentIIDDrawFrame,
     CurrentIIDDrawPlan,
 )
@@ -58,8 +59,10 @@ def _plan(*, group: sh.ShockGroup) -> CurrentIIDDrawPlan:
     )
 
 
-def _keys(*, group: sh.ShockGroup) -> dict[sh.ShockName, jax.Array]:
-    return {name: jax.random.key(index + 31) for index, name in enumerate(group.order)}
+def _keys(*, group: sh.ShockGroup) -> frozendict[sh.ShockName, jax.Array]:
+    return frozendict(
+        {name: jax.random.key(index + 31) for index, name in enumerate(group.order)}
+    )
 
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
@@ -94,20 +97,24 @@ def test_draw_frame_retains_named_bases_and_existing_action(*, compiled: bool) -
     plan = _plan(group=group)
     keys = _keys(group=group)
     plain = plan.realise(
-        keys=keys,
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
+        keys=frozendict(keys),
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
     )
 
     def draw(value: FloatND) -> CurrentIIDDrawFrame:
         return plan.realise(
-            keys=keys,
-            group_params={},
-            arguments={
-                "period": jnp.asarray(0, dtype=jnp.int32),
-                "age": jnp.asarray(0.0),
-            },
-            overrides={"income": sh.BaseInnovations(values=value)},
+            keys=frozendict(keys),
+            group_params=frozendict({}),
+            arguments=frozendict(
+                {
+                    "period": jnp.asarray(0, dtype=jnp.int32),
+                    "age": jnp.asarray(0.0),
+                }
+            ),
+            overrides=frozendict({"income": sh.BaseInnovations(values=value)}),
         )
 
     frame = (jax.jit(draw) if compiled else draw)(jnp.asarray(2.0))
@@ -140,9 +147,11 @@ def test_independent_physical_inverse(
     supplied = jnp.asarray(physical)
     frame = jax.jit(plan.realise)(
         keys=_keys(group=group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={"eps": sh.PhysicalValues(values=supplied)},
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict({"eps": sh.PhysicalValues(values=supplied)}),
     )
     assert bool(frame.valid)
     np.testing.assert_array_equal(frame.physical["eps"], supplied)
@@ -165,9 +174,11 @@ def test_deterministic_physical_preserves_unresolved_base(
     group = sh.ShockGroup(shocks={"eps": law}, nodes=sh.MonteCarlo(1, seed=0))
     frame = _plan(group=group).realise(
         keys=_keys(group=group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={"eps": sh.PhysicalValues(values=jnp.asarray(physical))},
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict({"eps": sh.PhysicalValues(values=jnp.asarray(physical))}),
     )
     assert bool(frame.valid)
     np.testing.assert_array_equal(frame.held_bases["eps"], frame.addressed_bases["eps"])
@@ -189,15 +200,19 @@ def test_complete_correlated_physical_frame_and_singular_support() -> None:
         plan = _plan(group=group)
         frame = plan.realise(
             keys=_keys(group=group),
-            group_params={},
-            arguments={
-                "period": jnp.asarray(0, dtype=jnp.int32),
-                "age": jnp.asarray(0.0),
-            },
-            overrides={
-                name: sh.PhysicalValues(values=jnp.asarray(value))
-                for name, value in zip(("a", "b"), physical, strict=True)
-            },
+            group_params=frozendict({}),
+            arguments=frozendict(
+                {
+                    "period": jnp.asarray(0, dtype=jnp.int32),
+                    "age": jnp.asarray(0.0),
+                }
+            ),
+            overrides=frozendict(
+                {
+                    name: sh.PhysicalValues(values=jnp.asarray(value))
+                    for name, value in zip(("a", "b"), physical, strict=True)
+                }
+            ),
         )
         assert bool(frame.valid)
         np.testing.assert_allclose(
@@ -211,15 +226,19 @@ def test_complete_correlated_physical_frame_and_singular_support() -> None:
         if rho == 1:
             bad = plan.realise(
                 keys=_keys(group=group),
-                group_params={},
-                arguments={
-                    "period": jnp.asarray(0, dtype=jnp.int32),
-                    "age": jnp.asarray(0.0),
-                },
-                overrides={
-                    "a": sh.PhysicalValues(values=jnp.asarray(2.0)),
-                    "b": sh.PhysicalValues(values=jnp.asarray(-2.0)),
-                },
+                group_params=frozendict({}),
+                arguments=frozendict(
+                    {
+                        "period": jnp.asarray(0, dtype=jnp.int32),
+                        "age": jnp.asarray(0.0),
+                    }
+                ),
+                overrides=frozendict(
+                    {
+                        "a": sh.PhysicalValues(values=jnp.asarray(2.0)),
+                        "b": sh.PhysicalValues(values=jnp.asarray(-2.0)),
+                    }
+                ),
             )
             assert not bool(bad.valid)
 
@@ -243,11 +262,13 @@ def test_partial_and_mixed_correlated_physical_refuse() -> None:
         with pytest.raises(ShockDeclarationError, match="complete physical frame"):
             _plan(group=group).realise(
                 keys=_keys(group=group),
-                group_params={},
-                arguments={
-                    "period": jnp.asarray(0, dtype=jnp.int32),
-                    "age": jnp.asarray(0.0),
-                },
+                group_params=frozendict({}),
+                arguments=frozendict(
+                    {
+                        "period": jnp.asarray(0, dtype=jnp.int32),
+                        "age": jnp.asarray(0.0),
+                    }
+                ),
                 overrides=frozendict(overrides),
             )
 
@@ -261,9 +282,11 @@ def test_uniform_base_rejects_outside_support(*, value: float) -> None:
     )
     frame = _plan(group=group).realise(
         keys=_keys(group=group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={"eps": sh.BaseInnovations(values=jnp.asarray(value))},
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict({"eps": sh.BaseInnovations(values=jnp.asarray(value))}),
     )
     assert not bool(frame.valid)
 
@@ -277,9 +300,13 @@ def test_discrete_physical_uses_addressed_interval_residual() -> None:
     plan = _plan(group=group)
     frame = plan.realise(
         keys=_keys(group=group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={"offer": sh.PhysicalValues(values=jnp.asarray(0, dtype=jnp.int32))},
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict(
+            {"offer": sh.PhysicalValues(values=jnp.asarray(0, dtype=jnp.int32))}
+        ),
     )
     assert bool(frame.valid)
     np.testing.assert_array_equal(frame.physical["offer"], 0)
@@ -293,9 +320,13 @@ def test_discrete_physical_uses_addressed_interval_residual() -> None:
     )
     rejected = _plan(group=null).realise(
         keys=_keys(group=group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={"offer": sh.PhysicalValues(values=jnp.asarray(0, dtype=jnp.int32))},
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict(
+            {"offer": sh.PhysicalValues(values=jnp.asarray(0, dtype=jnp.int32))}
+        ),
     )
     assert not bool(rejected.valid)
 
@@ -311,12 +342,16 @@ def test_correlated_noninformative_frame_preserves_latent_custody() -> None:
     )
     frame = _plan(group=group).realise(
         keys=_keys(group=group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={
-            "a": sh.PhysicalValues(values=jnp.asarray(2.0)),
-            "b": sh.PhysicalValues(values=jnp.asarray(3.0)),
-        },
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict(
+            {
+                "a": sh.PhysicalValues(values=jnp.asarray(2.0)),
+                "b": sh.PhysicalValues(values=jnp.asarray(3.0)),
+            }
+        ),
     )
     assert bool(frame.valid)
     for name in group.shocks:
@@ -339,14 +374,18 @@ def test_original_wrapper_keeps_decision_physical_status_contract() -> None:
     arguments = frozendict(
         {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
     )
-    frame = plan.realise(keys=_keys(group=group), group_params={}, arguments=arguments)
+    frame = plan.realise(
+        keys=_keys(group=group),
+        group_params=frozendict({}),
+        arguments=arguments,
+    )
     result = jax.jit(plan.wrap(choose))(
-        **arguments, _lcm_current_iid={}, _lcm_current_iid_keys=_keys(group=group)
+        **arguments,
+        _lcm_current_iid=frozendict({}),
+        _lcm_current_iid_keys=_keys(group=group),
     )
     assert len(result) == 4
-    assert isinstance(result[2], dict), (
-        "simulation physical output tree must remain dict"
-    )
+    assert isinstance(result[2], frozendict)
     np.testing.assert_array_equal(result[0], frame.physical["eps"] > 2)
     np.testing.assert_array_equal(result[1], frame.physical["eps"])
     np.testing.assert_array_equal(result[2]["eps"], frame.physical["eps"])
@@ -361,17 +400,21 @@ def test_uniform_upper_endpoint_retains_forward_support() -> None:
     )
     frame = _plan(group=group).realise(
         keys=_keys(group=group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={"eps": sh.PhysicalValues(values=jnp.asarray(6.0))},
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict({"eps": sh.PhysicalValues(values=jnp.asarray(6.0))}),
     )
     assert bool(frame.valid)
     np.testing.assert_array_equal(frame.held_bases["eps"], 1.0)
     direct = _plan(group=group).realise(
         keys=_keys(group=group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={"eps": sh.BaseInnovations(values=jnp.asarray(1.0))},
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict({"eps": sh.BaseInnovations(values=jnp.asarray(1.0))}),
     )
     assert bool(direct.valid)
     np.testing.assert_array_equal(direct.physical["eps"], 6.0)
@@ -380,9 +423,11 @@ def test_uniform_upper_endpoint_retains_forward_support() -> None:
     )
     categorical_frame = _plan(group=categorical_group).realise(
         keys=_keys(group=categorical_group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={"offer": sh.BaseInnovations(values=jnp.asarray(1.0))},
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict({"offer": sh.BaseInnovations(values=jnp.asarray(1.0))}),
     )
     assert not bool(categorical_frame.valid)
 
@@ -406,12 +451,16 @@ def test_shifted_singular_physical_frame_requires_exact_recovered_witness(
     source.raise_if_invalid()
     frame = _plan(group=group).realise(
         keys=_keys(group=group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={
-            name: sh.PhysicalValues(values=value[0])
-            for name, value in source.values.items()
-        },
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict(
+            {
+                name: sh.PhysicalValues(values=value[0])
+                for name, value in source.values.items()
+            }
+        ),
     )
     reconstructed = group.transform(
         base_nodes=jnp.stack(tuple(frame.held_bases[name] for name in group.order))[
@@ -440,9 +489,11 @@ def test_physical_frame_replays_under_target_law() -> None:
     )
     frame = _plan(group=source).realise(
         keys=_keys(group=source),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={"eps": sh.PhysicalValues(values=jnp.asarray(2.0))},
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict({"eps": sh.PhysicalValues(values=jnp.asarray(2.0))}),
     )
     target = sh.ShockGroup(
         shocks={"eps": sh.Normal(mu=10, sigma=3)}, nodes=sh.MonteCarlo(1, seed=0)
@@ -465,9 +516,13 @@ def test_tiny_positive_categorical_inverse_cannot_invent_interval() -> None:
     )
     frame = _plan(group=group).realise(
         keys=_keys(group=group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={"offer": sh.PhysicalValues(values=jnp.asarray(1, dtype=jnp.int32))},
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict(
+            {"offer": sh.PhysicalValues(values=jnp.asarray(1, dtype=jnp.int32))}
+        ),
     )
     assert not bool(frame.valid)
 
@@ -485,11 +540,13 @@ def test_rounded_large_location_singular_inverse_is_unresolved() -> None:
     values = group.transform(base_nodes=jnp.asarray([[0.25, 0.0]])).values
     frame = _plan(group=group).realise(
         keys=_keys(group=group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={
-            name: sh.PhysicalValues(values=value[0]) for name, value in values.items()
-        },
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict(
+            {name: sh.PhysicalValues(values=value[0]) for name, value in values.items()}
+        ),
     )
     assert not bool(frame.valid)
 
@@ -507,12 +564,14 @@ def test_batched_native_draw_frame_keeps_payload_and_status_leaves() -> None:
     def draw(value: FloatND) -> CurrentIIDDrawFrame:
         return plan.realise(
             keys=_keys(group=group),
-            group_params={},
-            arguments={
-                "period": jnp.asarray(0, dtype=jnp.int32),
-                "age": jnp.asarray(0.0),
-            },
-            overrides={"eps": sh.BaseInnovations(values=value)},
+            group_params=frozendict({}),
+            arguments=frozendict(
+                {
+                    "period": jnp.asarray(0, dtype=jnp.int32),
+                    "age": jnp.asarray(0.0),
+                }
+            ),
+            overrides=frozendict({"eps": sh.BaseInnovations(values=value)}),
         )
 
     supplied = jnp.asarray([-1.0, 0.0, 2.0])
@@ -532,14 +591,16 @@ def test_categorical_physical_rejects_integer_narrowing() -> None:
     with pytest.raises(ShockDeclarationError, match="narrow"):
         _plan(group=group).realise(
             keys=_keys(group=group),
-            group_params={},
-            arguments={
-                "period": jnp.asarray(0, dtype=jnp.int32),
-                "age": jnp.asarray(0.0),
-            },
-            overrides={
-                "offer": sh.PhysicalValues(values=np.asarray(2**32, dtype=np.int64))
-            },
+            group_params=frozendict({}),
+            arguments=frozendict(
+                {
+                    "period": jnp.asarray(0, dtype=jnp.int32),
+                    "age": jnp.asarray(0.0),
+                }
+            ),
+            overrides=frozendict(
+                {"offer": sh.PhysicalValues(values=np.asarray(2**32, dtype=np.int64))}
+            ),
         )
 
 
@@ -556,12 +617,16 @@ def test_singular_physical_frame_rejects_adjacent_float_contradiction() -> None:
     adjacent = jnp.nextafter(value, jnp.inf)
     frame = _plan(group=group).realise(
         keys=_keys(group=group),
-        group_params={},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
-        overrides={
-            "a": sh.PhysicalValues(values=value),
-            "b": sh.PhysicalValues(values=adjacent),
-        },
+        group_params=frozendict({}),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
+        overrides=frozendict(
+            {
+                "a": sh.PhysicalValues(values=value),
+                "b": sh.PhysicalValues(values=adjacent),
+            }
+        ),
     )
     assert not bool(frame.valid), "singular frame lacks an exact producing witness"
 
@@ -579,8 +644,12 @@ def test_draw_frame_retains_runtime_correlation_admission_context() -> None:
     support = jnp.asarray(group.validate_runtime_correlation(correlation=corr))
     frame = _plan(group=group).realise(
         keys=_keys(group=group),
-        group_params={"risk": {"corr": corr, CORRELATION_SUPPORT_ARGUMENT: support}},
-        arguments={"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)},
+        group_params=frozendict(
+            {"risk": frozendict({"corr": corr, CORRELATION_SUPPORT_ARGUMENT: support})}
+        ),
+        arguments=frozendict(
+            {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+        ),
     )
     assert bool(frame.valid)
     np.testing.assert_array_equal(frame.source_params["risk"]["corr"], corr)
@@ -606,17 +675,21 @@ def test_exact_identity_allows_partial_physical_and_runtime_change_refuses(
     arguments = frozendict(
         {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
     )
-    group_params = (
-        {
-            "risk": {
-                "corr": jnp.asarray(identity),
-                CORRELATION_SUPPORT_ARGUMENT: jnp.asarray([False, False]),
+
+    def parameters(corr: FloatND) -> AdmittedGroupParams:
+        return frozendict(
+            {
+                "risk": frozendict(
+                    {
+                        "corr": corr,
+                        CORRELATION_SUPPORT_ARGUMENT: jnp.asarray([False, False]),
+                    }
+                )
             }
-        }
-        if runtime
-        else {}
-    )
-    overrides = {"a": sh.PhysicalValues(values=jnp.asarray(8.0))}
+        )
+
+    group_params = parameters(jnp.asarray(identity)) if runtime else frozendict({})
+    overrides = frozendict({"a": sh.PhysicalValues(values=jnp.asarray(8.0))})
     frame = jax.jit(plan.realise)(
         keys=_keys(group=group),
         group_params=group_params,
@@ -628,12 +701,7 @@ def test_exact_identity_allows_partial_physical_and_runtime_change_refuses(
     np.testing.assert_array_equal(frame.held_bases["a"], 2.0)
     np.testing.assert_array_equal(frame.held_bases["b"], frame.addressed_bases["b"])
     if runtime:
-        changed = {
-            "risk": {
-                "corr": jnp.asarray([[1.0, 0.5], [0.5, 1.0]]),
-                CORRELATION_SUPPORT_ARGUMENT: jnp.asarray([False, False]),
-            }
-        }
+        changed = parameters(jnp.asarray([[1.0, 0.5], [0.5, 1.0]]))
         refused = jax.jit(plan.realise)(
             keys=_keys(group=group),
             group_params=changed,
@@ -664,8 +732,8 @@ def test_seedless_supplied_group_keeps_physical_bits_and_exact_joint_support(
     physical, valid = supplied_group_values(
         group=group,
         supplied=frozendict(observed),
-        params={},
-        inputs={},
+        params=frozendict({}),
+        inputs=frozendict({}),
         admitted_correlation_support=None,
     )
     assert bool(valid)
@@ -679,8 +747,8 @@ def test_seedless_supplied_group_keeps_physical_bits_and_exact_joint_support(
         _, consistent = supplied_group_values(
             group=group,
             supplied=frozendict(contradictory),
-            params={},
-            inputs={},
+            params=frozendict({}),
+            inputs=frozendict({}),
             admitted_correlation_support=None,
         )
         assert not bool(consistent)
@@ -738,10 +806,10 @@ def test_complete_mixed_frame_recovers_canonical_witness(
     ]:
         recovered = apply_overrides(
             group=group,
-            addressed=baseline,
+            addressed=frozendict(baseline),
             overrides=frozendict(supplied),
-            params={},
-            inputs={},
+            params=frozendict({}),
+            inputs=frozendict({}),
             admitted_correlation_support=None,
         )
         actual_bases = jnp.stack(tuple(recovered.bases[name] for name in group.order))
@@ -791,20 +859,24 @@ def test_complete_mixed_actual_frame_keeps_original_addressed_custody(
 
     # Draw the original in the replay's own mode; the comparison is bitwise.
     def realise() -> CurrentIIDDrawFrame:
-        return plan.realise(keys=keys, group_params={}, arguments=arguments)
+        return plan.realise(
+            keys=frozendict(keys), group_params=frozendict({}), arguments=arguments
+        )
 
     original = (jax.jit(realise) if compiled else realise)()
     assert bool(original.valid)
 
     def draw() -> CurrentIIDDrawFrame:
         return plan.realise(
-            keys=keys,
-            group_params={},
+            keys=frozendict(keys),
+            group_params=frozendict({}),
             arguments=arguments,
-            overrides={
-                name: sh.PhysicalValues(values=original.physical[name])
-                for name in reversed(group.order)
-            },
+            overrides=frozendict(
+                {
+                    name: sh.PhysicalValues(values=original.physical[name])
+                    for name in reversed(group.order)
+                }
+            ),
         )
 
     actual = (jax.jit(draw) if compiled else draw)()
@@ -843,13 +915,15 @@ def test_complete_mixed_singular_support_rejects_adjacent_contradiction(
     ) -> tuple[Mapping[sh.ShockName, FloatND | IntND], ScalarBool]:
         return supplied_group_values(
             group=group,
-            supplied={
-                "c": sh.PhysicalValues(values=last),
-                "b": sh.PhysicalValues(values=producing.values["b"][0]),
-                "a": sh.PhysicalValues(values=producing.values["a"][0]),
-            },
-            params={},
-            inputs={},
+            supplied=frozendict(
+                {
+                    "c": sh.PhysicalValues(values=last),
+                    "b": sh.PhysicalValues(values=producing.values["b"][0]),
+                    "a": sh.PhysicalValues(values=producing.values["a"][0]),
+                }
+            ),
+            params=frozendict({}),
+            inputs=frozendict({}),
             admitted_correlation_support=None,
         )
 
@@ -883,12 +957,14 @@ def test_complete_mixed_runtime_mask_uses_current_law_parameters() -> None:
         )
         return supplied_group_values(
             group=group,
-            supplied={
-                name: sh.PhysicalValues(values=producing.values[name][0])
-                for name in reversed(group.order)
-            },
-            params=params,
-            inputs={},
+            supplied=frozendict(
+                {
+                    name: sh.PhysicalValues(values=producing.values[name][0])
+                    for name in reversed(group.order)
+                }
+            ),
+            params=frozendict(params),
+            inputs=frozendict({}),
             admitted_correlation_support=None,
         )
 

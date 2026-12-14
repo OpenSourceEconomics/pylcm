@@ -16,7 +16,7 @@ from jax.scipy.special import ndtr, ndtri
 from jaxtyping import Bool
 
 from _lcm.processes.base import sealed
-from _lcm.typing import JaxDict, PytreeChild
+from _lcm.typing import PytreeChild
 from lcm.exceptions import ShockDeclarationError
 from lcm.shocks import (
     BaseInnovations,
@@ -124,13 +124,13 @@ class OverrideBases(NamedTuple):
 def apply_overrides(  # noqa: C901 - scalar law/support cases and dated activation
     *,
     group: ShockGroup,
-    addressed: JaxDict[ShockName, FloatND],
-    overrides: JaxDict[ShockName, ShockOverride],
-    params: JaxDict[ParameterName, LawInput],
-    inputs: JaxDict[ReferenceName, LawInput],
+    addressed: frozendict[ShockName, FloatND],
+    overrides: frozendict[ShockName, ShockOverride],
+    params: frozendict[ParameterName, LawInput],
+    inputs: frozendict[ReferenceName, LawInput],
     admitted_correlation_support: BoolND | None,
-    active: JaxDict[ShockName, BoolND] = frozendict({}),
-    fallback_physical: JaxDict[ShockName, FloatND | IntND] = frozendict({}),
+    active: frozendict[ShockName, BoolND] = frozendict({}),
+    fallback_physical: frozendict[ShockName, FloatND | IntND] = frozendict({}),
 ) -> OverrideBases:
     """Recover one complete scalar frame under its original producing law.
 
@@ -249,10 +249,10 @@ def apply_overrides(  # noqa: C901 - scalar law/support cases and dated activati
 def _recover_correlated(
     *,
     group: ShockGroup,
-    params: JaxDict[ParameterName, LawInput],
+    params: frozendict[ParameterName, LawInput],
     coordinates: dict[ShockName, FloatND],
     informative: dict[ShockName, BoolND],
-    addressed: JaxDict[ShockName, FloatND],
+    addressed: frozendict[ShockName, FloatND],
     admitted_correlation_support: BoolND | None,
     identity: BoolND,
     enabled: BoolND,
@@ -273,10 +273,10 @@ def _recover_correlated(
 def _recover_factor(
     *,
     group: ShockGroup,
-    params: JaxDict[ParameterName, LawInput],
+    params: frozendict[ParameterName, LawInput],
     coordinates: dict[ShockName, FloatND],
     informative: dict[ShockName, BoolND],
-    completion: JaxDict[ShockName, FloatND] | None,
+    completion: frozendict[ShockName, FloatND] | None,
     admitted_correlation_support: BoolND | None,
     identity: BoolND,
     enabled: BoolND,
@@ -504,8 +504,8 @@ def _law_parameters(
     *,
     name: ShockName,
     law: Law,
-    params: JaxDict[ParameterName, LawInput],
-    inputs: JaxDict[ReferenceName, LawInput],
+    params: frozendict[ParameterName, LawInput],
+    inputs: frozendict[ReferenceName, LawInput],
 ) -> frozendict[ParameterName, FloatND]:
     """Resolve the same producing-law scalar parameters for either entry route."""
     parameters = {
@@ -544,9 +544,9 @@ def _forward_supplied_law(
 def supplied_group_values(
     *,
     group: ShockGroup,
-    supplied: JaxDict[ShockName, ShockOverride],
-    params: JaxDict[ParameterName, LawInput],
-    inputs: JaxDict[ReferenceName, LawInput],
+    supplied: frozendict[ShockName, ShockOverride],
+    params: frozendict[ParameterName, LawInput],
+    inputs: frozendict[ReferenceName, LawInput],
     admitted_correlation_support: BoolND | None,
 ) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
     """Validate supplied values or coordinates; return no latent draw evidence.
@@ -644,8 +644,8 @@ def _finish_supplied_group(
     informative: dict[ShockName, BoolND],
     physical: dict[ShockName, FloatND | IntND],
     physical_names: set[ShockName],
-    params: JaxDict[ParameterName, LawInput],
-    inputs: JaxDict[ReferenceName, LawInput],
+    params: frozendict[ParameterName, LawInput],
+    inputs: frozendict[ReferenceName, LawInput],
     identity: BoolND,
     admitted_correlation_support: BoolND | None,
 ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
@@ -696,8 +696,8 @@ def _finish_supplied_group(
 def _supplied_form(
     *,
     group: ShockGroup,
-    supplied: JaxDict[ShockName, ShockOverride],
-    params: JaxDict[ParameterName, LawInput],
+    supplied: frozendict[ShockName, ShockOverride],
+    params: frozendict[ParameterName, LawInput],
 ) -> tuple[set[ShockName], bool, bool | BoolND]:
     """Retain full-frame grammar unless runtime identity can validate a partial."""
     unknown = supplied.keys() - group.shocks.keys()

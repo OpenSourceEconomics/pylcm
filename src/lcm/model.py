@@ -333,6 +333,7 @@ from _lcm.typing import (
     RegimeName,
     RegimeNamesToIds,
     RegimeParamsTemplateNode,
+    SolutionResultBoundary,
     StateName,
 )
 from _lcm.user_regime_validation import (
@@ -497,14 +498,12 @@ _PARAM_NAME_SIMILARITY_THRESHOLD = 0.8
 
 if TYPE_CHECKING:
     type _TemporalGraphBoundary = DiGraph
-    type _SolutionResultBoundary = SolutionResult
     type _ArtifactStoreBoundary = ArtifactStore
 else:
     # NetworkX is loaded only by explicit graph conversion, not Model imports.
     type _TemporalGraphBoundary = object
     # Caller-visible result containers are validated and snapshotted explicitly;
     # runtime annotation traversal must not inspect hostile or lazy contents first.
-    type _SolutionResultBoundary = object
     type _ArtifactStoreBoundary = object
 
 
@@ -3430,7 +3429,7 @@ class Model:
         *,
         params: UserParams,
         inputs: EntryCallerInputs,
-        solution: _SolutionResultBoundary | None,
+        solution: SolutionResultBoundary | None,
         random_roots: tuple[PRNGKey, ...] = (),
         data_roots: tuple[jax.Array, ...] = (),
     ) -> SimulationEntryAllocations | None:
@@ -3464,7 +3463,7 @@ class Model:
     def _resolve_solution_result(
         self,
         *,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResultBoundary,
         flat_params: FlatParams,
         entry_allocations: SimulationEntryAllocations | None = None,
         process_grid_resolver: ProcessGridResolver | None = None,
@@ -3581,7 +3580,7 @@ class Model:
     def _consume_owned_solution(
         self,
         *,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResult,
         engine_view: OwnedSolutionView,
         flat_params: FlatParams,
         process_grid_resolver: ProcessGridResolver | None = None,
@@ -3619,7 +3618,7 @@ class Model:
     def _consume_foreign_solution(
         self,
         *,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResult,
         flat_params: FlatParams,
         expected_fingerprint: str,
         array_copier: _ArrayCopier | None = None,
@@ -3704,7 +3703,7 @@ class Model:
     def _check_solution_result_structure(
         self,
         *,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResult,
         metadata: SolutionMetadata,
         flat_params: FlatParams,
         expected_fingerprint: str,
@@ -3715,7 +3714,7 @@ class Model:
     ) -> tuple[
         SolutionAuthority,
         PeriodToRegimeToVArr,
-        _SolutionResultBoundary,
+        SolutionResult,
     ]:
         """Validate outer structure, then create the one canonical payload snapshot."""
         self._check_solution_result_metadata(
@@ -3745,7 +3744,7 @@ class Model:
             raise InvalidSimulationInputError(
                 f"Model solution authority cannot be bound to this result: {error}"
             ) from error
-        expected_descriptors = dict(authority.artifact_descriptors)
+        expected_descriptors = authority.artifact_descriptors
         if not _same_exact_artifact_contract(
             actual=metadata.artifact_descriptors,
             expected=expected_descriptors,
@@ -3855,10 +3854,10 @@ class Model:
     @staticmethod
     def _snapshot_solution_envelope(
         *,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResult,
         array_copier: _ArrayCopier | None = None,
         native_values: NativeValueMaterializer | None = None,
-    ) -> _SolutionResultBoundary:
+    ) -> SolutionResult:
         """Own exact result stores and metadata before any lazy callback can run."""
         supplied_metadata = solution.metadata
         supplied_values = solution.values  # noqa: PD011
@@ -3904,21 +3903,27 @@ class Model:
         expected_model_fingerprint: str,
     ) -> None:
         """Reject provenance, version, and regime metadata mismatches."""
-        expected_solver_types = {
-            regime_name: (
-                f"{type(user_regime.solver).__module__}."
-                f"{type(user_regime.solver).__qualname__}"
-            )
-            for regime_name, user_regime in self._user_regimes.items()
-        }
-        expected_solver_identities = {
-            regime_name: user_regime.solver.identity
-            for regime_name, user_regime in self._user_regimes.items()
-        }
-        expected_replay_routes = {
-            regime_name: _replay_route_identity(regime.simulation.replay_route)
-            for regime_name, regime in self._regimes.items()
-        }
+        expected_solver_types = frozendict(
+            {
+                regime_name: (
+                    f"{type(user_regime.solver).__module__}."
+                    f"{type(user_regime.solver).__qualname__}"
+                )
+                for regime_name, user_regime in self._user_regimes.items()
+            }
+        )
+        expected_solver_identities = frozendict(
+            {
+                regime_name: user_regime.solver.identity
+                for regime_name, user_regime in self._user_regimes.items()
+            }
+        )
+        expected_replay_routes = frozendict(
+            {
+                regime_name: _replay_route_identity(regime.simulation.replay_route)
+                for regime_name, regime in self._regimes.items()
+            }
+        )
         metadata_defects: list[str] = []
         route_plugin_mismatches = tuple(
             regime_name
@@ -4034,7 +4039,7 @@ class Model:
     @staticmethod
     def _check_solution_result_artifact_coordinates(
         *,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResult,
         metadata: SolutionMetadata,
         expected_coverage: set[tuple[int, RegimeName]],
         authority: SolutionAuthority,
@@ -4142,7 +4147,7 @@ class Model:
     @staticmethod
     def _check_solution_result_present_artifact_semantics(
         *,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResult,
         metadata: SolutionMetadata,
         authority: SolutionAuthority,
         persistable_artifact_refs: frozenset[ArtifactRef],
@@ -4193,7 +4198,7 @@ class Model:
     @staticmethod
     def _check_solution_result_omission_semantics(
         *,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResult,
         metadata: SolutionMetadata,
         authority: SolutionAuthority,
         persistable_artifact_refs: frozenset[ArtifactRef],
@@ -4315,7 +4320,7 @@ class Model:
     def _check_solution_result_artifacts(
         self,
         *,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResult,
         authority: SolutionAuthority,
         values: PeriodToRegimeToVArr,
         array_copier: _ArrayCopier | None = None,
@@ -4340,7 +4345,7 @@ class Model:
     def _build_external_replay_readers(  # noqa: C901, PLR0912, PLR0915
         self,
         *,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResult,
         metadata: SolutionMetadata,
         authority: SolutionAuthority,
         flat_params: FlatParams,
@@ -4492,7 +4497,7 @@ class Model:
     def _check_solution_result_replay_policies(
         self,
         *,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResult,
         authority: SolutionAuthority,
         policies: Mapping[int, Mapping[RegimeName, ArtifactPayload]],
         values: PeriodToRegimeToVArr,
@@ -4620,7 +4625,7 @@ class Model:
         *,
         params: UserParams,
         initial_conditions: SimulationInitialConditionsInput | pd.DataFrame,
-        solution: _SolutionResultBoundary | None = None,
+        solution: SolutionResultBoundary | None = None,
         log_level: LogLevel,
         runtime_checks: bool = True,
         seed: UserSeed | None = None,
@@ -5318,14 +5323,16 @@ class Model:
                     _save_simulate_snapshot(
                         model=self,
                         params=params,
-                        initial_conditions={
-                            (
-                                "period"
-                                if name == "age" and self.ages is None
-                                else name
-                            ): value
-                            for name, value in initial_conditions.items()
-                        },
+                        initial_conditions=frozendict(
+                            {
+                                (
+                                    "period"
+                                    if name == "age" and self.ages is None
+                                    else name
+                                ): value
+                                for name, value in initial_conditions.items()
+                            }
+                        ),
                         period_to_regime_to_V_arr=period_to_regime_to_V_arr,
                         result=result,
                         log_path=Path(log_path),
@@ -5355,7 +5362,7 @@ class Model:
         )
 
     def _owned_component_values(
-        self, *, solution: _SolutionResultBoundary | None
+        self, *, solution: SolutionResultBoundary | None
     ) -> RetainedComponentValues | None:
         """Return the host retention of a block-major result this model built.
 
@@ -5372,7 +5379,7 @@ class Model:
         return engine_view.component_values
 
     def _fail_if_another_instances_result(
-        self, *, solution: _SolutionResultBoundary | None
+        self, *, solution: SolutionResultBoundary | None
     ) -> None:
         """Refuse an in-memory result another instance built, before copying it.
 
@@ -5452,7 +5459,7 @@ class Model:
         self,
         *,
         params: UserParams,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResultBoundary,
         period: int,
         regime_name: RegimeName,
         states: PolicyStates,
@@ -5673,7 +5680,7 @@ class Model:
         self,
         *,
         params: UserParams,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResultBoundary,
         period: int,
         regime_name: RegimeName,
         states: PolicyStates,

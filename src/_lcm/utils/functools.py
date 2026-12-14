@@ -16,7 +16,7 @@ from typing import TypeIs, TypeVar, cast
 import jax.numpy as jnp
 from jax import Array
 
-from _lcm.typing import JaxDict, PytreeValue
+from _lcm.typing import PytreeValue
 from lcm.typing import (
     FloatND,
     IntND,
@@ -83,7 +83,7 @@ class ComposedProjection:
             if name in self.projection
         }
         contexts = cast(
-            "dict[str,JaxDict[ReferenceName,PytreeValue]]",
+            "dict[str,frozendict[ReferenceName,PytreeValue]]",
             operands.get(self.context_argument, {}),
         )
         return cast(

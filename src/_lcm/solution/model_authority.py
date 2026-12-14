@@ -2259,7 +2259,7 @@ def _authority_from_observed_template(
     array_copier: _ArrayCopier | None = None,
 ) -> ArtifactAuthority:
     """Build an exact authority from one already observed engine template."""
-    categories = {} if categorical_domains is None else categorical_domains
+    categories = frozendict(categorical_domains or {})
     if template_snapshot is None:
         if container_runtime_types:
             raise TypeError("A missing template snapshot cannot declare containers.")
@@ -2348,7 +2348,7 @@ def _authority_from_observed_template(
         payload_runtime_type=payload_runtime_type,
         template_snapshot=template_snapshot,
         container_runtime_types=container_runtime_types,
-        leaves=leaf_authorities,
+        leaves=frozendict(leaf_authorities),
         axes=authority_axes,
         state_roles=state_roles,
         action_roles=action_roles,
@@ -2425,15 +2425,17 @@ def _bind_model_owned_artifact_facts(  # noqa: C901
         else:
             bound_axes.append(axis)
 
-    categories = {
-        name: CategoryDomain(
-            labels=grid.categories,
-            codes=grid.codes,
-            ordered=grid.ordered,
-        )
-        for name in (*authority.state_roles, *authority.action_roles)
-        if isinstance((grid := regime.solution.grids.get(name)), DiscreteGrid)
-    }
+    categories = frozendict(
+        {
+            name: CategoryDomain(
+                labels=grid.categories,
+                codes=grid.codes,
+                ordered=grid.ordered,
+            )
+            for name in (*authority.state_roles, *authority.action_roles)
+            if isinstance((grid := regime.solution.grids.get(name)), DiscreteGrid)
+        }
+    )
     descriptor = replace(
         authority.descriptor,
         named_axes=tuple(axis.descriptor for axis in bound_axes),

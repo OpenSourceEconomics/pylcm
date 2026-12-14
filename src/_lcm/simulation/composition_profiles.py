@@ -112,15 +112,17 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     devices = inventory.runtime.agent_devices
     agent = agent_operand_sharding(devices=devices)
     shared = simulation_value_sharding(stored_sharding=agent, devices=devices)
-    codes = {
-        name: jax.ShapeDtypeStruct(
-            jax.typeof(code).shape,
-            jax.typeof(code).dtype,
-            weak_type=jax.typeof(code).weak_type,
-            sharding=shared,
-        )
-        for name, code in regime_names_to_ids.items()
-    }
+    codes = frozendict(
+        {
+            name: jax.ShapeDtypeStruct(
+                jax.typeof(code).shape,
+                jax.typeof(code).dtype,
+                weak_type=jax.typeof(code).weak_type,
+                sharding=shared,
+            )
+            for name, code in regime_names_to_ids.items()
+        }
+    )
 
     def window(
         *, function: Callable[..., PytreeValue], root: jax.ShapeDtypeStruct
@@ -149,11 +151,13 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             ),
         )
 
-    keys = {
-        shock: window(function=draw_window_keys, root=key)
-        for _, binding in bindings
-        for shock in binding.group.order
-    }
+    keys = frozendict(
+        {
+            shock: window(function=draw_window_keys, root=key)
+            for _, binding in bindings
+            for shock in binding.group.order
+        }
+    )
     tastes = {
         name: window(
             function=draw_taste_shock_keys, root=key if taste_key is None else taste_key
@@ -161,7 +165,9 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         for name, regime in actors.items()
         if regime.has_taste_shocks
     }
-    params = {name: dict(flat_params.get(name, {})) for name, _ in bindings}
+    params = frozendict(
+        {name: flat_params.get(name, frozendict()) for name, _ in bindings}
+    )
     overrides = current_iid_override_prototype(
         schema=current_iid_override_schema,
         names=tuple(shock for _, binding in bindings for shock in binding.group.order),
@@ -208,9 +214,9 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     {}
                     if family == "exit_full"
                     else {
-                        "taste_keys": {queries.root: tastes[name]}
+                        "taste_keys": frozendict({queries.root: tastes[name]})
                         if name in tastes
-                        else {}
+                        else frozendict()
                     }
                 ),
                 "query_arguments": frozendict(
@@ -335,8 +341,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             holders=holders,
             landings=bool(queries.landing_checks),
         )
-        projected = cast("dict[str, ShapeDtypePytree]", output[2])
-        paid = cast("dict[str, ShapeDtypePytree]", output[3])
+        projected = cast("frozendict[str, ShapeDtypePytree]", output[2])
+        paid = cast("frozendict[str, ShapeDtypePytree]", output[3])
         root = queries.definitions[queries.root]
         if root.state_updates:
             address = f"{name}:{queries.root}"
@@ -363,7 +369,7 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     address,
                 )
             )
-    decisions = {name: answer[1] for name, (answer, _) in originals.items()}
+    decisions = frozendict({name: answer[1] for name, (answer, _) in originals.items()})
     final_ids, final_roles, final_states, moved, paid = cast(
         "_RouteOutput",
         inventory.operation(
@@ -374,8 +380,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     "original_roles": roles,
                     "original_states": states,
                     "decisions": decisions,
-                    "projections": projections,
-                    "adjustments": adjustments,
+                    "projections": frozendict(projections),
+                    "adjustments": frozendict(adjustments),
                     "regime_ids": codes,
                 }
             ),
@@ -400,7 +406,9 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         arguments=frozendict(
             {
                 "regime_ids": regime_ids,
-                "bases": {name: frame[2] for name, (_, frame) in originals.items()},
+                "bases": frozendict(
+                    {name: frame[2] for name, (_, frame) in originals.items()}
+                ),
                 "regime_names_to_ids": codes,
             }
         ),
@@ -412,9 +420,9 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         arguments=frozendict(
             {
                 "regime_ids": regime_ids,
-                "availability": {
-                    name: frame[7] for name, (_, frame) in originals.items()
-                },
+                "availability": frozendict(
+                    {name: frame[7] for name, (_, frame) in originals.items()}
+                ),
                 "regime_names_to_ids": codes,
             }
         ),
@@ -489,7 +497,7 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 .landing_checks
             ),
         )
-        selected_states = cast("dict[str, jax.ShapeDtypeStruct]", output[2])
+        selected_states = cast("frozendict[str, jax.ShapeDtypeStruct]", output[2])
         if selected_states:
             updated_states[name] = cast(
                 "frozendict[str, jax.ShapeDtypeStruct]",
@@ -508,8 +516,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             )
         source_answer, source_frame = originals.get(name, (answer, frame))
         names = regime.simulation.composition_queries[period].physical_names
-        source_physical = cast("dict[str, jax.ShapeDtypeStruct]", source_frame[0])
-        target_physical = cast("dict[str, jax.ShapeDtypeStruct]", frame[0])
+        source_physical = cast("frozendict[str, jax.ShapeDtypeStruct]", source_frame[0])
+        target_physical = cast("frozendict[str, jax.ShapeDtypeStruct]", frame[0])
         reporting_sources = {name} | {
             source for source, target, *_ in routes if target == name
         }
@@ -524,22 +532,30 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                         "paid": paid,
                         "source_indices": source_answer[1],
                         "source_value": source_answer[0],
-                        "source_physical": {key: source_physical[key] for key in names},
+                        "source_physical": frozendict(
+                            {key: source_physical[key] for key in names}
+                        ),
                         "target_indices": answer[1],
                         "target_value": answer[0],
-                        "target_physical": {key: target_physical[key] for key in names},
+                        "target_physical": frozendict(
+                            {key: target_physical[key] for key in names}
+                        ),
                         "original_regime_ids": regime_ids,
                         "regime_names_to_ids": codes,
-                        "original_physical": {
-                            source: original[0]
-                            for source, (_, original) in originals.items()
-                            if source in reporting_sources
-                        },
-                        "original_available": {
-                            source: original[7]
-                            for source, (_, original) in originals.items()
-                            if source in reporting_sources
-                        },
+                        "original_physical": frozendict(
+                            {
+                                source: original[0]
+                                for source, (_, original) in originals.items()
+                                if source in reporting_sources
+                            }
+                        ),
+                        "original_available": frozendict(
+                            {
+                                source: original[7]
+                                for source, (_, original) in originals.items()
+                                if source in reporting_sources
+                            }
+                        ),
                     }
                 ),
                 static_arguments=frozendict(

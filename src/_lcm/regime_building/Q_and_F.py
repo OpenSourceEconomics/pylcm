@@ -84,6 +84,7 @@ from _lcm.typing import (
     EconFunction,
     EconFunctionArg,
     EconFunctionsMapping,
+    FrozenEconFunctionKwargs,
     LandingCheck,
     NextStateSolutionFunction,
     ParamsLeaf,
@@ -102,6 +103,7 @@ from _lcm.typing import (
 )
 from _lcm.utils.containers import unique_in_order
 from _lcm.utils.counts import sum_counts
+from _lcm.utils.dags import concatenate_frozen_functions
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.functools import get_union_of_args
 from _lcm.zero_safe import (
@@ -1513,7 +1515,7 @@ class _CollectiveQAndF:
     """The continuation aggregator."""
     koopmans_aggregator: EconFunction
     """The regime's Bellman aggregator `W`."""
-    build_W_kwargs: Callable[[QAndFKwargs], dict[ReferenceName, EconFunctionArg]]
+    build_W_kwargs: Callable[[QAndFKwargs], FrozenEconFunctionKwargs]
     """Assembles `W`'s further arguments from the cell."""
     arg_names: tuple[ReferenceName, ...]
     """The published argument names, in order."""
@@ -1535,9 +1537,9 @@ class _CollectiveQAndF:
     )
     """The aggregator `W_objective` the members' action is chosen on, or
     `None` when `W` also chooses."""
-    build_objective_kwargs: (
-        Callable[[QAndFKwargs], dict[ReferenceName, EconFunctionArg]] | None
-    ) = field(default=None, metadata={"fingerprint_omit_if_default": True})
+    build_objective_kwargs: Callable[[QAndFKwargs], FrozenEconFunctionKwargs] | None = (
+        field(default=None, metadata={"fingerprint_omit_if_default": True})
+    )
     """Assembles `W_objective`'s further arguments from the cell."""
 
     def __post_init__(self) -> None:
@@ -1645,7 +1647,7 @@ class _CollectiveQAndF:
                     utility=U_stack,
                     CE=CE,
                     **cast(
-                        "Callable[[QAndFKwargs], dict[ReferenceName, EconFunctionArg]]",
+                        "Callable[[QAndFKwargs], FrozenEconFunctionKwargs]",
                         self.build_objective_kwargs,
                     )(states_actions_params),
                 )
@@ -3434,7 +3436,7 @@ class _TargetContinuation:
     next_states: NextStateSolutionFunction
     """Next-period states of this target at one state-action point."""
 
-    lottery_weights: Callable[..., dict[str, FloatND | IntND]]
+    lottery_weights: Callable[..., frozendict[str, FloatND | IntND]]
     """Marginal probabilities of the target's stochastic laws."""
 
     joint_lottery_weights: Callable[..., tuple[FloatND, IntND]]
@@ -3756,7 +3758,7 @@ def draw_dependencies_by_law(
 def _fail_if_a_draw_reads_a_sibling_draw(
     *,
     target_regime_name: RegimeName,
-    lottery_weights: Callable[..., dict[str, FloatND | IntND]],
+    lottery_weights: Callable[..., frozendict[str, FloatND | IntND]],
     stochastic_names: tuple[TransitionFunctionName, ...],
 ) -> None:
     """Check that no draw's own distribution is conditioned on another draw.
@@ -3886,14 +3888,13 @@ def _get_interpolator_resolving_draws(
         the node resolution those laws come from.
 
     """
-    resolve = concatenate_functions(
+    resolve = concatenate_frozen_functions(
         functions={
             name: func
             for name, func in (dict(bundle) | dict(functions)).items()
             if name not in stochastic_names
         },
         targets=list(draw_dependent_names),
-        return_type="dict",
         enforce_signature=False,
         set_annotations=True,
     )

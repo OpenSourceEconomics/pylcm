@@ -22,7 +22,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from beartype import beartype
-from dags import concatenate_functions
 
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.constraints.routes import ConstraintRoute
@@ -155,6 +154,7 @@ from _lcm.typing import (
     SimulationPolicy,
 )
 from _lcm.utils.containers import values_in_order
+from _lcm.utils.dags import concatenate_frozen_functions
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.exceptions import (
     ModelInitializationError,
@@ -535,7 +535,7 @@ class NNBEGM(TwoMarginSolver):
         period_group_keys: dict[int, Hashable] = {}
         resolved_by_period: dict[int, SolverBuildContext] = {}
         outer_target_function_by_period: dict[
-            int, Callable[..., dict[str, FloatND]]
+            int, Callable[..., frozendict[str, FloatND]]
         ] = {}
         grouped_param_checks = []
         reader_capabilities: dict[int, TargetReaderCapabilities] = {}
@@ -896,15 +896,14 @@ def _nnbegm_outer_replay_function(
     functions: EconFunctionsMapping,
     outer_post_decision: FunctionName,
     outer_no_adjustment_candidate: FunctionName | None,
-) -> Callable[..., dict[str, FloatND]]:
+) -> Callable[..., frozendict[str, FloatND]]:
     """Compile the declared outer transition and optional keeper replay targets."""
     replay_targets = [outer_post_decision]
     if outer_no_adjustment_candidate is not None:
         replay_targets.append(outer_no_adjustment_candidate)
-    return concatenate_functions(
+    return concatenate_frozen_functions(
         functions=functions,
         targets=replay_targets,
-        return_type="dict",
         set_annotations=True,
     )
 
@@ -1094,7 +1093,7 @@ class _NNBEGMPeriodKernel:
     outer_post_decision: FunctionName
     """Name of the outer post-decision function bound per outer-grid node."""
 
-    outer_target_function: Callable[..., dict[str, FloatND]]
+    outer_target_function: Callable[..., frozendict[str, FloatND]]
     """Resolved solve-phase DAG used to recover the outer action bank."""
 
     outer_dispatch_width: int | None
@@ -1782,7 +1781,7 @@ class _OuterPostDecisionForward:
     declaration the solve used.
     """
 
-    outer_target_function: Callable[..., dict[str, FloatND]]
+    outer_target_function: Callable[..., frozendict[str, FloatND]]
     """The regime's outer target map, returning its post-decision outputs."""
 
     arguments: _OuterTargetArguments
@@ -1943,8 +1942,8 @@ class _FiniteNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
             )
             return FeasibilityKernelOutput(
                 value=V_arr,
-                continuations={EGM_CONTINUATION: carry},
-                replay=(
+                continuations=frozendict({EGM_CONTINUATION: carry}),
+                replay=frozendict(
                     {
                         SIMULATION_POLICY: self._finite_replay_policy(
                             replay_capability=replay_capability,
@@ -1967,24 +1966,28 @@ class _FiniteNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
             )
         if not retain_replay:
             return inherited.publish(
-                KernelOutput(value=V_arr, continuations={EGM_CONTINUATION: carry})
+                KernelOutput(
+                    value=V_arr, continuations=frozendict({EGM_CONTINUATION: carry})
+                )
             )
         return inherited.publish(
             KernelOutput(
                 value=V_arr,
-                continuations={EGM_CONTINUATION: carry},
-                replay={
-                    SIMULATION_POLICY: self._finite_replay_policy(
-                        replay_capability=replay_capability,
-                        keeper_result=keeper_result,
-                        adjuster_results=adjuster_results,
-                        state_action_space=state_action_space,
-                        flat_params=flat_params,
-                        period=period,
-                        ages=ages,
-                        logger=logger,
-                    )
-                },
+                continuations=frozendict({EGM_CONTINUATION: carry}),
+                replay=frozendict(
+                    {
+                        SIMULATION_POLICY: self._finite_replay_policy(
+                            replay_capability=replay_capability,
+                            keeper_result=keeper_result,
+                            adjuster_results=adjuster_results,
+                            state_action_space=state_action_space,
+                            flat_params=flat_params,
+                            period=period,
+                            ages=ages,
+                            logger=logger,
+                        )
+                    }
+                ),
             )
         )
 
@@ -2273,9 +2276,9 @@ class _AdaptiveNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
         return inherited.publish(
             KernelOutput(
                 value=collapse.V_arr,
-                continuations={EGM_CONTINUATION: collapse.carry},
-                replay=replay,
-                auxiliary=auxiliary,
+                continuations=frozendict({EGM_CONTINUATION: collapse.carry}),
+                replay=frozendict(replay),
+                auxiliary=frozendict(auxiliary),
             )
         )
 

@@ -20,12 +20,14 @@ def test_validate_initial_conditions_valid_input(
     """Valid input should not raise."""
     assert model.ages is not None
     validate_initial_conditions(
-        initial_conditions={
-            "age": jnp.array([0.0, 0.0]),
-            "wealth": jnp.array([10.0, 50.0]),
-            "health": jnp.array([0, 1]),
-            "regime_id": jnp.array([_ACTIVE, _ACTIVE]),
-        },
+        initial_conditions=frozendict(
+            {
+                "age": jnp.array([0.0, 0.0]),
+                "wealth": jnp.array([10.0, 50.0]),
+                "health": jnp.array([0, 1]),
+                "regime_id": jnp.array([_ACTIVE, _ACTIVE]),
+            }
+        ),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,
@@ -42,11 +44,13 @@ def test_validate_initial_conditions_missing_state(
         InvalidInitialConditionsError, match=r"Missing model states: \['health'\]"
     ):
         validate_initial_conditions(
-            initial_conditions={
-                "age": jnp.array([0.0, 0.0]),
-                "wealth": jnp.array([10.0, 50.0]),
-                "regime_id": jnp.array([_ACTIVE, _ACTIVE]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.array([0.0, 0.0]),
+                    "wealth": jnp.array([10.0, 50.0]),
+                    "regime_id": jnp.array([_ACTIVE, _ACTIVE]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -61,13 +65,15 @@ def test_validate_initial_conditions_extra_state(
     assert model.ages is not None
     with pytest.raises(InvalidInitialConditionsError, match="Unknown initial states"):
         validate_initial_conditions(
-            initial_conditions={
-                "age": jnp.array([0.0]),
-                "wealth": jnp.array([10.0]),
-                "health": jnp.array([0]),
-                "unknown": jnp.array([1.0]),
-                "regime_id": jnp.array([_ACTIVE]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.array([0.0]),
+                    "wealth": jnp.array([10.0]),
+                    "health": jnp.array([0]),
+                    "unknown": jnp.array([1.0]),
+                    "regime_id": jnp.array([_ACTIVE]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -82,12 +88,14 @@ def test_validate_initial_conditions_inconsistent_lengths(
     assert model.ages is not None
     with pytest.raises(InvalidInitialConditionsError, match="same length"):
         validate_initial_conditions(
-            initial_conditions={
-                "age": jnp.array([0.0, 0.0]),
-                "wealth": jnp.array([10.0, 20.0]),
-                "health": jnp.array([0]),
-                "regime_id": jnp.array([_ACTIVE, _ACTIVE]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.array([0.0, 0.0]),
+                    "wealth": jnp.array([10.0, 20.0]),
+                    "health": jnp.array([0]),
+                    "regime_id": jnp.array([_ACTIVE, _ACTIVE]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -102,12 +110,14 @@ def test_validate_initial_conditions_invalid_regime_id(
     assert model.ages is not None
     with pytest.raises(InvalidInitialConditionsError, match="Invalid regime"):
         validate_initial_conditions(
-            initial_conditions={
-                "age": jnp.array([0.0]),
-                "wealth": jnp.array([10.0]),
-                "health": jnp.array([0]),
-                "regime_id": jnp.array([99]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.array([0.0]),
+                    "wealth": jnp.array([10.0]),
+                    "health": jnp.array([0]),
+                    "regime_id": jnp.array([99]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -122,12 +132,14 @@ def test_validate_initial_conditions_invalid_age_values(
     assert model.ages is not None
     with pytest.raises(InvalidInitialConditionsError, match="Invalid age values"):
         validate_initial_conditions(
-            initial_conditions={
-                "age": jnp.array([0.0, 99.0]),
-                "wealth": jnp.array([10.0, 50.0]),
-                "health": jnp.array([0, 1]),
-                "regime_id": jnp.array([_ACTIVE, _ACTIVE]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.array([0.0, 99.0]),
+                    "wealth": jnp.array([10.0, 50.0]),
+                    "health": jnp.array([0, 1]),
+                    "regime_id": jnp.array([_ACTIVE, _ACTIVE]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -143,11 +155,13 @@ def test_missing_age_error_message(*, model: Model, flat_params: FlatParams) -> 
         match="'age' must be provided in initial_states",
     ):
         validate_initial_conditions(
-            initial_conditions={
-                "wealth": jnp.array([10.0]),
-                "health": jnp.array([0]),
-                "regime_id": jnp.array([_ACTIVE]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "wealth": jnp.array([10.0]),
+                    "health": jnp.array([0]),
+                    "regime_id": jnp.array([_ACTIVE]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -166,12 +180,14 @@ def test_agent_in_a_regime_not_solved_at_its_starting_age() -> None:
     assert model.ages is not None
     with pytest.raises(InvalidInitialConditionsError, match="not declared"):
         validate_initial_conditions(
-            initial_conditions={
-                "age": jnp.array([3.0]),
-                "wealth": jnp.array([10.0]),
-                "health": jnp.array([0]),
-                "regime_id": jnp.array([_alive]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.array([3.0]),
+                    "wealth": jnp.array([10.0]),
+                    "health": jnp.array([0]),
+                    "regime_id": jnp.array([_alive]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -189,11 +205,13 @@ def test_all_agents_in_regime_with_fewer_states() -> None:
 
     assert model.ages is not None
     validate_initial_conditions(
-        initial_conditions={
-            "age": jnp.array([2.0, 2.0]),
-            "wealth": jnp.array([10.0, 50.0]),
-            "regime_id": jnp.array([_dead, _dead]),
-        },
+        initial_conditions=frozendict(
+            {
+                "age": jnp.array([2.0, 2.0]),
+                "wealth": jnp.array([10.0, 50.0]),
+                "regime_id": jnp.array([_dead, _dead]),
+            }
+        ),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,
@@ -215,12 +233,14 @@ def test_mixed_regimes_all_union_states_provided() -> None:
 
     assert model.ages is not None
     validate_initial_conditions(
-        initial_conditions={
-            "age": jnp.array([0.0, 2.0]),
-            "wealth": jnp.array([10.0, 50.0]),
-            "health": jnp.array([0, 0]),
-            "regime_id": jnp.array([_alive, _dead]),
-        },
+        initial_conditions=frozendict(
+            {
+                "age": jnp.array([0.0, 2.0]),
+                "wealth": jnp.array([10.0, 50.0]),
+                "health": jnp.array([0, 0]),
+                "regime_id": jnp.array([_alive, _dead]),
+            }
+        ),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,

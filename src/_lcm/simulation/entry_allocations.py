@@ -15,7 +15,7 @@ import dataclasses
 import weakref
 from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING, Literal, cast
+from typing import Literal, cast
 
 import jax
 import jax.numpy as jnp
@@ -31,7 +31,7 @@ from _lcm.params.edges import EDGES, flat_namespaces
 # Load the query module before a simulation owns a model and its buffers.
 from _lcm.policy_queries import query_parameter_namespaces
 from _lcm.processes.base import _ContinuousStochasticProcess
-from _lcm.simulation.entry_inputs import SimulationEntryInputs, SolutionResultBoundary
+from _lcm.simulation.entry_inputs import SimulationEntryInputs
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.operand_placement import place_simulation_arguments
 from _lcm.simulation.process_grids import SimulationProcessGrids
@@ -53,6 +53,7 @@ from _lcm.typing import (
     PytreeByPeriod,
     PytreeValue,
     RegimeName,
+    SolutionResultBoundary,
 )
 from _lcm.utils.containers import by_position, unique_in_order
 from lcm.typing import Float1D, Int1D
@@ -86,19 +87,14 @@ lazy from lcm.exceptions import ExecutionPlanningError
 # The replay inputs resolved from a solution, keyed by period and regime: values,
 # simulation policies and replay readers, each `None` when
 # the solution provides none; empty before any solution is resolved.
-if TYPE_CHECKING:
-    type _ResolvedInputs = (
-        tuple[
-            StoredValues | None,
-            StoredPolicies | None,
-            frozendict[int, frozendict[RegimeName, PreparedReplayReader]] | None,
-        ]
-        | tuple[()]
-    )
-else:
-    # A runtime check samples one entry of each mapping, and sampling a view of
-    # values kept off the device copies that value onto the device.
-    type _ResolvedInputs = object
+type _ResolvedInputs = (
+    tuple[
+        StoredValues | None,
+        StoredPolicies | None,
+        frozendict[int, frozendict[RegimeName, PreparedReplayReader]] | None,
+    ]
+    | tuple[()]
+)
 
 
 @dataclasses.dataclass(kw_only=True, eq=False)
@@ -632,7 +628,7 @@ class SimulationEntryAllocations:
             )
             self._pending.append(result)
             padded[name] = result
-        return cast("InitialConditions", frozendict(padded)), original_n_agents
+        return frozendict(padded), original_n_agents
 
     def update_solution(
         self,

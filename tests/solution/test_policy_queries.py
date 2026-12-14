@@ -512,7 +512,7 @@ def test_noninformation_native_and_scalar_queries_keep_action_ids() -> None:
     native = jax.jit(queries._QueryCore(node=node, period=0))(
         **{
             **arguments["target"],
-            queries._SOURCE: {"wealth": jnp.asarray([0.0, 1.0])},
+            queries._SOURCE: frozendict({"wealth": jnp.asarray([0.0, 1.0])}),
             queries._LIVE: jnp.ones((2,), dtype=jnp.bool_),
         }
     )
@@ -520,7 +520,7 @@ def test_noninformation_native_and_scalar_queries_keep_action_ids() -> None:
     np.testing.assert_array_equal(native[1], [0, 1])
     for wealth in (0, 1):
         answer = scalar(
-            states={"wealth": jnp.asarray(float(wealth))},
+            states=frozendict({"wealth": jnp.asarray(float(wealth))}),
             arguments=cast("frozendict[QueryKey, QueryArguments]", arguments),
         )
         np.testing.assert_array_equal(answer[0], native[0][wealth])
@@ -1108,7 +1108,7 @@ def test_tied_household_query_follows_the_members_not_the_grid(
     )
 
     answer = scalar(
-        states={},
+        states=frozendict({}),
         arguments=cast("frozendict[QueryKey, QueryArguments]", arguments),
     )
 
@@ -1584,7 +1584,7 @@ def test_information_native_output_omits_hidden_policy_axes(
     )
     wealth = jnp.asarray([1.0, 4.0] if gate == "plain" else [-1.0, 1.0])
     live = jnp.asarray([gate != "live", True])
-    source = {"wealth": wealth}
+    source = frozendict({"wealth": wealth})
     information = frozendict({"parent": fixed})
     cell = InformationQueryCell(
         name="child",
@@ -1597,7 +1597,11 @@ def test_information_native_output_omits_hidden_policy_axes(
     )
 
     def scalar_child(index: IntND) -> PolicyAnswer:
-        return cell(live=live[index], source={"wealth": wealth[index]}, dependencies={})
+        return cell(
+            live=live[index],
+            source=frozendict({"wealth": wealth[index]}),
+            dependencies={},
+        )
 
     expected = jax.block_until_ready(
         jax.jit(lambda: jax.lax.map(scalar_child, jnp.arange(2)))()
@@ -1632,7 +1636,7 @@ def test_information_native_output_omits_hidden_policy_axes(
     def scalar_parent(index: IntND) -> PolicyAnswer:
         return parent_cell(
             live=live[index],
-            source={"wealth": wealth[index]},
+            source=frozendict({"wealth": wealth[index]}),
             dependencies={
                 "outside": (
                     expected[0][index],
@@ -1695,7 +1699,7 @@ def test_information_mesh_neutral_branch_keeps_axes_and_runtime_guard(
     def local(arguments: Mapping[str, FloatND | BoolND]) -> PolicyAnswer:
         answer = cell(
             live=arguments["live"][0],
-            source={"wealth": arguments["wealth"][0]},
+            source=frozendict({"wealth": arguments["wealth"][0]}),
             dependencies={},
         )
         for name, leaf in zip(
@@ -1814,7 +1818,7 @@ def test_information_mesh_unavailable_observation_keeps_producer_unexecuted(
             fixed=fixed,
             row=jnp.int32(0),
             observed=frozenset({"eps"}),
-            source={"wealth": wealth[0]},
+            source=frozendict({"wealth": wealth[0]}),
             frames={},
         )
         return frame.physical["eps"][None], frame.valid[None], weights[None]

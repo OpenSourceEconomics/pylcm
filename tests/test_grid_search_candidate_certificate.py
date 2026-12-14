@@ -156,7 +156,7 @@ type _SuppliedModelParams = dict[
 
 class _KernelOutputArguments(TypedDict, closed=True):
     value: FloatND
-    solve_time_artifacts: NotRequired[Mapping[ArtifactKey, ArtifactPayload]]
+    solve_time_artifacts: NotRequired[frozendict[ArtifactKey, ArtifactPayload]]
     feasibility_counts: tuple[IntND, IntND]
 
 

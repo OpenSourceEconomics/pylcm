@@ -9,8 +9,16 @@ live in `_lcm.typing`.
 """
 
 from collections.abc import Callable, Mapping
+from dataclasses import Field
 from fractions import Fraction
-from typing import TYPE_CHECKING, Literal, Protocol, TypeAliasType, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    ClassVar,
+    Literal,
+    Protocol,
+    TypeAliasType,
+    runtime_checkable,
+)
 
 import numpy as np
 import pandas as pd
@@ -56,6 +64,13 @@ type AgeLabel = int | float | Fraction | np.integer | np.floating
 type TimeLabel = PeriodLabel | AgeLabel
 
 from lcm.params import TimeVarying, UserMappingLeaf, UserSequenceLeaf  # noqa: E402
+
+
+@runtime_checkable
+class DataclassInstance(Protocol):
+    """An instance of any dataclass."""
+
+    __dataclass_fields__: ClassVar[dict[str, Field[object]]]  # noqa: PAN001 - a dataclass field may hold any value
 
 
 @runtime_checkable
@@ -213,14 +228,14 @@ type UserFacingParamsTemplate = dict[
 ]
 
 
-# What a user function returns: an array or a scalar, or mappings and tuples of
-# them (a regime transition returns probabilities keyed by regime name).
+# A joint transition can return one array per outcome name. The adapter
+# passes this frozen mapping to the output functions supplied by the model author.
 type UserFunctionResult = (
     ValueND
     | float
     | int
     | bool
-    | Mapping[str, UserFunctionResult]
+    | frozendict[str, UserFunctionResult]
     | tuple[UserFunctionResult, ...]
 )
 

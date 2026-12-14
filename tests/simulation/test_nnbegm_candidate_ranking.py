@@ -186,8 +186,8 @@ def _synthetic_replay(
         discrete_action_names=discrete_names,
     )
 
-    def outer_target(*, outer: jax.Array) -> dict[str, jax.Array]:
-        return {"outer_target": outer}
+    def outer_target(*, outer: jax.Array) -> frozendict[str, jax.Array]:
+        return frozendict({"outer_target": outer})
 
     template = _synthetic_regime_template()
     regime = dataclasses.replace(

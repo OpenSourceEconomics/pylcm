@@ -93,7 +93,7 @@ from lcm.typing import (
     ReferenceName,
 )
 
-type StochasticWeightsFunction = Callable[..., dict[str, FloatND | IntND]]
+type StochasticWeightsFunction = Callable[..., frozendict[str, FloatND | IntND]]
 
 
 @dataclass(frozen=True, kw_only=True)

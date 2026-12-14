@@ -4,7 +4,7 @@ canonicalization, and lazy canonical entries."""
 import dataclasses
 import functools
 import weakref
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from threading import RLock
@@ -49,6 +49,7 @@ from lcm._solver_api.identity import (
     LeafAuthority,
     ReplayRouteIdentity,
     TreePath,
+    UncheckedArtifact,
     _CategoricalDomainsBoundary,
     _ContainerRuntimeTypesBoundary,
     _LeafAuthoritiesBoundary,
@@ -156,15 +157,15 @@ class ArtifactAuthority:
     """Transport-safe description of the same artifact."""
     payload_runtime_type: ArtifactRuntimeType
     """Exact runtime class of the payload; `jax.Array` for a bare array."""
-    template: ArtifactPayload | None
+    template: UncheckedArtifact | None
     """Engine-built payload of the declared layout, or `None` for an artifact the model
     declares but never publishes in this cell.
     """
     container_runtime_types: _ContainerRuntimeTypesBoundary = field(
-        default_factory=dict
+        default_factory=frozendict
     )
     """Exact container class at each container path of the PyTree."""
-    leaves: _LeafAuthoritiesBoundary = field(default_factory=dict)
+    leaves: _LeafAuthoritiesBoundary = field(default_factory=frozendict)
     """Authority of every numerical leaf, keyed by its path."""
     axes: tuple[AxisAuthority, ...] = ()
     """Every axis a leaf dimension refers to, with its canonical coordinates."""
@@ -172,7 +173,7 @@ class ArtifactAuthority:
     """Names of the model states the leading axes index, in order."""
     action_roles: tuple[str, ...] = ()
     """Names of the model actions some axes index, in order."""
-    categorical_domains: _CategoricalDomainsBoundary = field(default_factory=dict)
+    categorical_domains: _CategoricalDomainsBoundary = field(default_factory=frozendict)
     """Exact label domain of each categorical state or action role."""
     consumer_route: ReplayRouteIdentity | None = None
     """The replay route that reads the payload, or `None` when none does."""
@@ -314,12 +315,12 @@ class ArtifactAuthority:
             if template_snapshot is None
             else template_snapshot.leaf_paths,
         )
-        object.__setattr__(self, "container_runtime_types", frozendict(containers))
-        object.__setattr__(self, "leaves", frozendict(leaves))
+        object.__setattr__(self, "container_runtime_types", containers)
+        object.__setattr__(self, "leaves", leaves)
         object.__setattr__(self, "axes", axes)
         object.__setattr__(self, "state_roles", state_roles)
         object.__setattr__(self, "action_roles", action_roles)
-        object.__setattr__(self, "categorical_domains", frozendict(categories))
+        object.__setattr__(self, "categorical_domains", categories)
         object.__setattr__(self, "template", template)
         _bind_artifact_authority_template(
             authority=self,
@@ -367,7 +368,7 @@ class _ArtifactAuthorityTemplateBinding:
     public_template_leaves: tuple[jax.Array, ...]
 
 
-def _sealed_mapping[K, V](value: Mapping[K, V]) -> frozendict[K, V]:
+def _sealed_mapping[K, V](value: frozendict[K, V]) -> frozendict[K, V]:
     """Retain the exact binding frozen by the authority constructor."""
     if not isinstance(value, frozendict):
         raise TypeError("Sealed authority mappings must be frozen.")
@@ -672,8 +673,8 @@ def _container_types_from_tree(
 
 def _same_container_runtime_types(
     *,
-    actual: Mapping[TreePath, ArtifactRuntimeType],
-    expected: Mapping[TreePath, ArtifactRuntimeType],
+    actual: frozendict[TreePath, ArtifactRuntimeType],
+    expected: frozendict[TreePath, ArtifactRuntimeType],
 ) -> bool:
     """Require identical paths and class identities without metaclass equality."""
     return len(actual) == len(expected) and all(
@@ -685,7 +686,7 @@ def _same_container_runtime_types(
 def _check_approved_artifact_containers(
     *,
     payload_runtime_type: ArtifactRuntimeType,
-    container_runtime_types: Mapping[TreePath, ArtifactRuntimeType],
+    container_runtime_types: frozendict[TreePath, ArtifactRuntimeType],
 ) -> None:
     """Accept only closed container layouts that can form detached snapshots."""
     if container_runtime_types:
@@ -730,7 +731,7 @@ def _validate_axes_and_leaves(
 
 
 def _payload_has_runtime_type(
-    *, payload: ArtifactPayload, expected: ArtifactRuntimeType
+    *, payload: UncheckedArtifact, expected: ArtifactRuntimeType
 ) -> bool:
     """Treat the public JAX Array ABC as the one intentionally polymorphic leaf."""
     return (
@@ -1231,7 +1232,7 @@ def _compile_artifact_construction_plan(
     *,
     tree: jax.tree_util.PyTreeDef,
     payload_runtime_type: ArtifactRuntimeType,
-    declaration_payload: ArtifactPayload,
+    declaration_payload: UncheckedArtifact,
 ) -> _ConstructionPlan:
     """Compile one callback result into a closed callback-free construction plan."""
     if tree.node_data() is None:
@@ -1580,7 +1581,7 @@ def _extract_plan_leaves(  # noqa: C901, PLR0912
 
 def _artifact_leaf_values_from_plan(
     *,
-    payload: ArtifactPayload,
+    payload: UncheckedArtifact,
     plan: _ConstructionPlan,
     leaf_count: int,
     validate_static: bool = True,
@@ -1607,7 +1608,7 @@ def _artifact_leaf_values_from_plan(
 
 def _validate_artifact_value_against_plan(
     *,
-    payload: ArtifactPayload,
+    payload: UncheckedArtifact,
     plan: _ConstructionPlan,
     leaves: tuple[ArtifactLeafValue, ...],
 ) -> None:
@@ -1651,11 +1652,11 @@ class _CanonicalArtifactPayload:
 
 def _validate_cached_artifact_template(  # noqa: C901, PLR0912
     *,
-    template: ArtifactPayload,
+    template: UncheckedArtifact,
     snapshot: _CanonicalArtifactTemplate | None,
     payload_runtime_type: ArtifactRuntimeType,
-    containers: Mapping[TreePath, ArtifactRuntimeType],
-    leaves: Mapping[TreePath, LeafAuthority],
+    containers: frozendict[TreePath, ArtifactRuntimeType],
+    leaves: frozendict[TreePath, LeafAuthority],
     array_copier: _ArrayCopier | None = None,
 ) -> tuple[
     jax.tree_util.PyTreeDef,
@@ -1745,11 +1746,11 @@ def _validate_cached_artifact_template(  # noqa: C901, PLR0912
 
 def _rebuild_cached_artifact_template(
     *,
-    template: ArtifactPayload,
+    template: UncheckedArtifact,
     snapshot: _CanonicalArtifactTemplate | None,
     payload_runtime_type: ArtifactRuntimeType,
-    containers: Mapping[TreePath, ArtifactRuntimeType],
-    leaves: Mapping[TreePath, LeafAuthority],
+    containers: frozendict[TreePath, ArtifactRuntimeType],
+    leaves: frozendict[TreePath, LeafAuthority],
     array_copier: _ArrayCopier | None = None,
 ) -> _CanonicalArtifactTemplate:
     """Rebuild a detached template solely from its cached declaration."""
@@ -1773,10 +1774,10 @@ def _rebuild_cached_artifact_template(
 
 def _canonicalize_declared_template_snapshot(
     *,
-    template: ArtifactPayload,
+    template: UncheckedArtifact,
     payload_runtime_type: ArtifactRuntimeType,
-    containers: Mapping[TreePath, ArtifactRuntimeType],
-    leaves: Mapping[TreePath, LeafAuthority],
+    containers: frozendict[TreePath, ArtifactRuntimeType],
+    leaves: frozendict[TreePath, LeafAuthority],
 ) -> _CanonicalArtifactTemplate:
     """Validate and cache one declaration after exactly one flatten observation."""
     if not _payload_has_runtime_type(payload=template, expected=payload_runtime_type):
@@ -1854,7 +1855,7 @@ def _canonicalize_declared_template_snapshot(
 
 def _snapshot_artifact_template_once(
     *,
-    template: ArtifactPayload,
+    template: UncheckedArtifact,
     payload_runtime_type: ArtifactRuntimeType,
     array_copier: _ArrayCopier | None = None,
 ) -> tuple[_CanonicalArtifactTemplate, frozendict[TreePath, ArtifactRuntimeType]]:
@@ -1930,7 +1931,7 @@ def _snapshot_artifact_template_once(
 
 
 def _same_paths(
-    *, paths: tuple[TreePath, ...], leaves: Mapping[TreePath, LeafAuthority]
+    *, paths: tuple[TreePath, ...], leaves: frozendict[TreePath, LeafAuthority]
 ) -> bool:
     """Whether the flattened TreePaths are exactly the paths `leaves` is keyed by."""
     return len(paths) == len(leaves) and leaves.keys() == set(paths)
@@ -1939,7 +1940,7 @@ def _same_paths(
 def _fail_if_leaf_descriptors_differ(
     *,
     descriptor: ArtifactDescriptor,
-    leaves: Mapping[TreePath, LeafAuthority],
+    leaves: frozendict[TreePath, LeafAuthority],
     leaf_paths: tuple[TreePath, ...],
 ) -> None:
     """Require the descriptor to list each leaf at its flatten position.
@@ -1962,12 +1963,12 @@ def _validate_artifact_authority_declarations(  # noqa: C901, PLR0912
     *,
     descriptor: ArtifactDescriptor,
     payload_runtime_type: ArtifactRuntimeType,
-    containers: Mapping[TreePath, ArtifactRuntimeType],
-    leaves: Mapping[TreePath, LeafAuthority],
+    containers: frozendict[TreePath, ArtifactRuntimeType],
+    leaves: frozendict[TreePath, LeafAuthority],
     axes: tuple[AxisAuthority, ...],
     state_roles: tuple[str, ...],
     action_roles: tuple[str, ...],
-    categories: Mapping[str, CategoryDomain],
+    categories: frozendict[str, CategoryDomain],
     consumer_route: ReplayRouteIdentity | None,
     applicable: bool,
     required: bool,
@@ -2038,40 +2039,34 @@ def _artifact_authority_from_template_snapshot(
     descriptor: ArtifactDescriptor,
     payload_runtime_type: ArtifactRuntimeType,
     template_snapshot: _CanonicalArtifactTemplate | None,
-    container_runtime_types: Mapping[TreePath, ArtifactRuntimeType] = frozendict({}),
-    leaves: Mapping[TreePath, LeafAuthority] = frozendict({}),
+    container_runtime_types: frozendict[TreePath, ArtifactRuntimeType] = frozendict({}),
+    leaves: frozendict[TreePath, LeafAuthority] = frozendict({}),
     axes: tuple[AxisAuthority, ...] = (),
     state_roles: tuple[str, ...] = (),
     action_roles: tuple[str, ...] = (),
-    categorical_domains: Mapping[str, CategoryDomain] = frozendict({}),
+    categorical_domains: frozendict[str, CategoryDomain] = frozendict({}),
     consumer_route: ReplayRouteIdentity | None = None,
     applicable: bool = True,
     required: bool = False,
     array_copier: _ArrayCopier | None = None,
 ) -> ArtifactAuthority:
     """Build a trusted authority from an already observed template declaration."""
-    containers = dict(container_runtime_types)
-    copied_leaves = dict(leaves)
-    copied_axes = tuple(axes)
-    copied_state_roles = tuple(state_roles)
-    copied_action_roles = tuple(action_roles)
-    categories = dict(categorical_domains)
     _validate_artifact_authority_declarations(
         descriptor=descriptor,
         payload_runtime_type=payload_runtime_type,
-        containers=containers,
-        leaves=copied_leaves,
-        axes=copied_axes,
-        state_roles=copied_state_roles,
-        action_roles=copied_action_roles,
-        categories=categories,
+        containers=container_runtime_types,
+        leaves=leaves,
+        axes=axes,
+        state_roles=state_roles,
+        action_roles=action_roles,
+        categories=categorical_domains,
         consumer_route=consumer_route,
         applicable=applicable,
         required=required,
     )
     public_template_leaves: tuple[jax.Array, ...] = ()
     if template_snapshot is None:
-        if containers or copied_leaves:
+        if container_runtime_types or leaves:
             raise ValueError(
                 "An authority without a materialization template cannot declare "
                 "containers or leaves."
@@ -2085,8 +2080,8 @@ def _artifact_authority_from_template_snapshot(
             template=template_snapshot.payload,
             snapshot=template_snapshot,
             payload_runtime_type=payload_runtime_type,
-            containers=containers,
-            leaves=copied_leaves,
+            containers=container_runtime_types,
+            leaves=leaves,
             array_copier=array_copier,
         )
         template = canonical_snapshot.payload
@@ -2095,13 +2090,13 @@ def _artifact_authority_from_template_snapshot(
             template=template,
             snapshot=canonical_snapshot,
             payload_runtime_type=payload_runtime_type,
-            containers=containers,
-            leaves=copied_leaves,
+            containers=container_runtime_types,
+            leaves=leaves,
             array_copier=array_copier,
         )
     _fail_if_leaf_descriptors_differ(
         descriptor=descriptor,
-        leaves=copied_leaves,
+        leaves=leaves,
         leaf_paths=() if canonical_snapshot is None else canonical_snapshot.leaf_paths,
     )
 
@@ -2112,16 +2107,16 @@ def _artifact_authority_from_template_snapshot(
     object.__setattr__(
         authority,
         "container_runtime_types",
-        frozendict(containers),
+        container_runtime_types,
     )
-    object.__setattr__(authority, "leaves", frozendict(copied_leaves))
-    object.__setattr__(authority, "axes", copied_axes)
-    object.__setattr__(authority, "state_roles", copied_state_roles)
-    object.__setattr__(authority, "action_roles", copied_action_roles)
+    object.__setattr__(authority, "leaves", leaves)
+    object.__setattr__(authority, "axes", axes)
+    object.__setattr__(authority, "state_roles", state_roles)
+    object.__setattr__(authority, "action_roles", action_roles)
     object.__setattr__(
         authority,
         "categorical_domains",
-        frozendict(categories),
+        categorical_domains,
     )
     object.__setattr__(authority, "consumer_route", consumer_route)
     object.__setattr__(authority, "applicable", applicable)
@@ -2226,7 +2221,7 @@ def _restore_artifact_authority_from_pickle(
 
 def _canonicalize_artifact_payload_snapshot(  # noqa: C901
     *,
-    payload: ArtifactPayload,
+    payload: UncheckedArtifact,
     authority: ArtifactAuthority,
     borrow: bool = False,
     array_writer: CanonicalArrayWriter | None = None,
@@ -2362,7 +2357,7 @@ def _canonicalize_artifact_payload_snapshot(  # noqa: C901
 
 def _canonicalize_artifact_payload(
     *,
-    payload: ArtifactPayload,
+    payload: UncheckedArtifact,
     authority: ArtifactAuthority,
     array_writer: CanonicalArrayWriter | None = None,
     array_copier: _ArrayCopier | None = None,

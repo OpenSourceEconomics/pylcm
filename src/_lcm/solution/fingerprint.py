@@ -19,7 +19,7 @@ import typing
 from collections.abc import Callable, Iterable, Mapping, Sized
 from enum import Enum, auto
 from fractions import Fraction
-from typing import TYPE_CHECKING, Final, Literal, Protocol, TypeIs, cast
+from typing import TYPE_CHECKING, Annotated, Final, Literal, TypeIs, cast
 
 import dags.exceptions as dags_exceptions
 import jax
@@ -29,6 +29,7 @@ import jaxlib
 import numpy as np
 from beartype import BeartypeConf
 from beartype import beartype as _beartype_decorator
+from beartype.vale import Is
 from jax import Array
 
 import _lcm.additive_shock_transition as additive_shock_declarations
@@ -55,7 +56,7 @@ from _lcm.output_roles import InRole, OutputRole
 from _lcm.params.edges import EDGES, flat_namespaces, regime_kernel_params
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building.value_adapter import AdaptedBuild, ValueAdapter
-from _lcm.regime_law import RegimeLaw
+from _lcm.regime_law import RegimeLaw, RegimeLaws
 from _lcm.time import ModelTime, Stages, TimeAxis, coordinate_kind, step_count
 from _lcm.typing import (
     DataclassInstance,
@@ -430,20 +431,8 @@ _NUMPY_PUBLIC_TYPE_OBJECTS = tuple(
 
 
 if TYPE_CHECKING:
-    type _ProjectionRegime = Regime
-    type _ProjectionRegimes = frozendict[RegimeName, Regime]
+    from lcm.regime import Regime as _UserRegime
 
-    class _SolverDeclaration(Protocol):
-        @property
-        def identity(self) -> SolverIdentity: ...
-
-    class _UserRegimeDeclaration(Protocol):
-        @property
-        def solver(self) -> _SolverDeclaration: ...
-
-    type _FingerprintUserRegimes = frozendict[RegimeName, _UserRegimeDeclaration]
-    type _UserRegime = _UserRegimeDeclaration
-    type _FingerprintLaws = frozendict[RegimeName, RegimeLaw]
     # The solve or simulate declarations whose callables a parameter-usage walk
     # reads, in one tuple.
     type _CallableDeclarations = tuple[
@@ -458,19 +447,21 @@ if TYPE_CHECKING:
     ]
     type _SolverInstance = Solver
 else:
-    # Runtime structural tests and extension boundaries reach the function's own
-    # conservative attribute inspection instead of decorator nominal checking.
-    type _ProjectionRegime = object
-    type _ProjectionRegimes = object
-    type _FingerprintUserRegimes = object
-    type _UserRegime = object
-    type _FingerprintLaws = object
-    type _CallableDeclarations = object
-    # The solver contract imports this module through the engine, so `Solver` is
-    # importable only once a value is classified, and the claw checks no solver.
-    type _SolverInstance = object
+    lazy from lcm.regime import Regime as _RegimeDeclaration
+
+    # Regime and Solver import this module. Check their classes at call time.
+    type _UserRegime = Annotated[
+        object, Is[lambda regime: isinstance(regime, _RegimeDeclaration)]
+    ]
+    type _SolverInstance = Annotated[
+        object, Is[lambda solver: isinstance(solver, Solver)]
+    ]
+    # The conservative walk must classify arbitrary nested callable declarations
+    # itself, without a decorator reading their attributes first.
+    type _CallableDeclarations = tuple[_Reachable, ...]
 
 
+type _FingerprintUserRegimes = frozendict[RegimeName, _UserRegime]
 type SolutionParamProjection = frozendict[RegimeName, frozenset[str]]
 
 # The rank, shape and dtype of one parameter leaf, nested like the data of a
@@ -482,7 +473,9 @@ type _ParamShapeSignature = (
 )
 
 
-def solution_param_projection(regimes: _ProjectionRegimes) -> SolutionParamProjection:
+def solution_param_projection(
+    regimes: frozendict[RegimeName, Regime],
+) -> SolutionParamProjection:
     """Name, per regime, the parameters proved to be realized-transition-only.
 
     A stored policy is priced against the solve-phase transition laws. A
@@ -522,7 +515,7 @@ def solution_param_projection(regimes: _ProjectionRegimes) -> SolutionParamProje
 def project_solution_params(
     *,
     flat_params: FlatParams,
-    regimes: _ProjectionRegimes,
+    regimes: frozendict[RegimeName, Regime],
     projection: SolutionParamProjection | None = None,
 ) -> FlatParams:
     """Drop canonical parameters proved to be realized-transition-only.
@@ -614,7 +607,7 @@ def _param_shape_signature(value: ParamsLeaf) -> _ParamShapeSignature:
 
 
 def _solution_parameter_usage(
-    regime: _ProjectionRegime,
+    regime: Regime,
 ) -> tuple[frozenset[str], bool]:
     """Return named solve params and whether a callable can accept unknown keys."""
     solution = regime.solution
@@ -727,7 +720,7 @@ def fingerprint_model(
     ages: TimeAxis,
     regimes: frozendict[RegimeName, Regime],
     user_regimes: _FingerprintUserRegimes,
-    laws: _FingerprintLaws,
+    laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
     flat_params: FlatParams,
     structure: str | None = None,
@@ -773,7 +766,7 @@ def fingerprint_model_programs(
     ages: TimeAxis,
     regimes: frozendict[RegimeName, Regime],
     user_regimes: _FingerprintUserRegimes,
-    laws: _FingerprintLaws,
+    laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
     flat_params: FlatParams,
     structure: str | None = None,
@@ -875,7 +868,7 @@ def fingerprint_model_declarations(
     *,
     ages: TimeAxis,
     user_regimes: _FingerprintUserRegimes,
-    laws: _FingerprintLaws,
+    laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
     fixed_params: FlatParams,
 ) -> str:
@@ -903,7 +896,7 @@ def fingerprint_model_structure(
     ages: TimeAxis,
     regimes: frozendict[RegimeName, Regime],
     user_regimes: _FingerprintUserRegimes,
-    laws: _FingerprintLaws,
+    laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
     binding_recorder: BindingRecorder | None = None,
     array_recorder: Callable[[Array], None] | None = None,
@@ -1142,12 +1135,11 @@ _TRANSITION_SLOTS = frozenset({"state_transitions", "transition"})
 
 # keyword-only-exempt: primary-argument=regime
 def _project_user_regime_declaration(
-    # A dataclass or `SimpleNamespace` declaration; the branches below inspect it.
     regime: _UserRegime,
     *,
     law: RegimeLaw,
 ) -> frozendict[str, str | frozendict[str, _Reachable]]:
-    """Return the semantic dataclass fields without importing declaration topology.
+    """Return the semantic dataclass fields of the regime and its law.
 
     The regime's law joins its fields as `transition` and `gated_edges`, read as
     declared without interpreting them.
@@ -1159,21 +1151,12 @@ def _project_user_regime_declaration(
     aggregator, or carried-state grid changes what the solution is replayed
     with, so two models that differ there are different models.
     """
-    if type(regime) is types.SimpleNamespace:
-        fields = vars(regime).items()
-    elif dataclasses.is_dataclass(regime) and not isinstance(regime, type):
-        fields = (
-            *(
-                (declaration.name, getattr(regime, declaration.name))
-                for declaration in dataclasses.fields(cast("DataclassInstance", regime))
-            ),
-            *_DURABLE_EMPTY_REGIME_FIELDS,
-        )
-    else:
-        msg = "A model fingerprint requires a dataclass user-regime declaration."
-        raise TypeError(msg)
     all_fields = (
-        *fields,
+        *(
+            (declaration.name, getattr(regime, declaration.name))
+            for declaration in dataclasses.fields(regime)
+        ),
+        *_DURABLE_EMPTY_REGIME_FIELDS,
         *(
             (declaration.name, getattr(law, declaration.name))
             for declaration in dataclasses.fields(law)

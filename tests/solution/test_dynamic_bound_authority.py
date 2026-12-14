@@ -19,14 +19,14 @@ from _lcm.solution import feasibility
 from _lcm.typing import (
     ConstraintFunction,
     EconFunction,
-    EconFunctionArg,
+    FrozenEconFunctionKwargs,
     QAndFArg,
     QAndFKwargs,
 )
 from lcm import post_decision_lower_bound, ref
 from lcm.exceptions import InvalidValueFunctionError
 from lcm.solver_api import EGM_ENDOGENOUS_COORDINATE, ContinuationCapabilities
-from lcm.typing import BoolND, FloatND, FunctionName, ReferenceName, RegimeName
+from lcm.typing import BoolND, FloatND, FunctionName, RegimeName
 from tests.constraints.test_dynamic_lower_bound import LIQUID, _model, lower
 
 
@@ -482,8 +482,8 @@ def test_nonterminal_action_evaluation_shares_flow_before_continuation(
     def W(*, utility: FloatND, CE: FloatND) -> FloatND:
         return utility + CE
 
-    def build_W_kwargs(_kwargs: QAndFKwargs) -> dict[ReferenceName, EconFunctionArg]:
-        return {}
+    def build_W_kwargs(_kwargs: QAndFKwargs) -> FrozenEconFunctionKwargs:
+        return frozendict()
 
     utility_name = member_name(base="utility", member=regime_members[0])
     flow = q_and_f_module._get_U_and_F(
@@ -549,8 +549,8 @@ def test_private_flow_transport_does_not_shadow_user_inputs(*, evaluated: bool) 
     def W(*, utility: FloatND, CE: FloatND) -> FloatND:
         return utility + CE
 
-    def build_W_kwargs(_kwargs: QAndFKwargs) -> dict[ReferenceName, EconFunctionArg]:
-        return {}
+    def build_W_kwargs(_kwargs: QAndFKwargs) -> FrozenEconFunctionKwargs:
+        return frozendict()
 
     flow = q_and_f_module._get_U_and_F(
         constraint_order=("borrowing",),

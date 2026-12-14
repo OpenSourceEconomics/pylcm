@@ -51,7 +51,7 @@ from lcm.typing import (
 class JointWeightsInputs(TypedDict):
     func: transition_checks.Callable[
         ...,
-        dict[str, transition_checks.FloatND | transition_checks.IntND],
+        frozendict[str, transition_checks.FloatND | transition_checks.IntND],
     ]
     state_action_space: transition_checks.StateActionSpace
     extra_grids: frozendict[
@@ -122,41 +122,47 @@ def _costly_joint_probabilities() -> FloatND:
     return jnp.stack((probability, probability))
 
 
-def _joint_support() -> Mapping[str, FloatND]:
-    return {
-        "wealth": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE),
-        "income": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE),
-    }
+def _joint_support() -> frozendict[str, FloatND]:
+    return frozendict(
+        {
+            "wealth": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE),
+            "income": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE),
+        }
+    )
 
 
-def _costly_joint_support() -> Mapping[str, FloatND]:
+def _costly_joint_support() -> frozendict[str, FloatND]:
     sample = jnp.cos(jnp.arange(4096, dtype=_FLOAT_DTYPE))
     shift = _FLOAT_DTYPE(0) * jnp.sort(sample)[2048]
-    return {
-        "wealth": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE) + shift,
-        "income": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE) + shift,
-    }
+    return frozendict(
+        {
+            "wealth": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE) + shift,
+            "income": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE) + shift,
+        }
+    )
 
 
-def _wrong_sized_joint_support() -> Mapping[str, FloatND]:
-    return {
-        "wealth": jnp.asarray([0, 0.5, 1], dtype=_FLOAT_DTYPE),
-        "income": jnp.asarray([0, 0.5, 1], dtype=_FLOAT_DTYPE),
-    }
+def _wrong_sized_joint_support() -> frozendict[str, FloatND]:
+    return frozendict(
+        {
+            "wealth": jnp.asarray([0, 0.5, 1], dtype=_FLOAT_DTYPE),
+            "income": jnp.asarray([0, 0.5, 1], dtype=_FLOAT_DTYPE),
+        }
+    )
 
 
-def _next_wealth(match: Mapping[str, FloatND]) -> FloatND:
+def _next_wealth(match: frozendict[str, FloatND]) -> FloatND:
     return match["wealth"]
 
 
-def _next_income(match: Mapping[str, FloatND]) -> FloatND:
+def _next_income(match: frozendict[str, FloatND]) -> FloatND:
     return match["income"]
 
 
 def _inputs(
     *,
     probabilities: Callable[[], FloatND],
-    support: Callable[[], Mapping[str, FloatND]],
+    support: Callable[[], frozendict[str, FloatND]],
     budget: int | None,
     devices: tuple[int, ...] | None = None,
 ) -> tuple[Model, UserParams, UserInitialConditions]:

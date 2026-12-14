@@ -27,7 +27,7 @@ def _probabilities() -> FloatND:
     return jnp.asarray([0.25, 0.75])
 
 
-def _output(match: dict[str, FloatND]) -> FloatND:
+def _output(match: frozendict[str, FloatND]) -> FloatND:
     return match["value"]
 
 

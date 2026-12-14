@@ -38,7 +38,6 @@ from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import jax
 import numpy as np
@@ -86,15 +85,8 @@ from _lcm.typing import (
 )
 from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.identity import LoadState
-from lcm._solver_api.stores import ArtifactStore, ValueStore, _ValueStoreBoundary
+from lcm._solver_api.stores import ArtifactStoreBoundary, ValueStore, ValueStoreBoundary
 from lcm.exceptions import ExecutionPlanningError
-
-if TYPE_CHECKING:
-    type _ComponentBlocks = StoredValues
-else:
-    # A component's blocks are read and deleted by the schedule itself; the
-    # runtime annotation check must not walk them while they are being retired.
-    type _ComponentBlocks = object
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -148,7 +140,7 @@ type _Coordinate = tuple[int, RegimeName]
 type _PublishedChannel = (
     SolvedPolicies
     | frozendict[int, frozendict[RegimeName, SolverDiagnostics]]
-    | ArtifactStore
+    | ArtifactStoreBoundary
 )
 
 
@@ -471,7 +463,7 @@ class RetainedComponentValues:
         """Return solved coordinates by time step, then regime id."""
         return self._coordinates
 
-    def retain(self, *, code: int, blocks: _ComponentBlocks) -> None:
+    def retain(self, *, code: int, blocks: StoredValues) -> None:
         """Copy one component's values to the host, then delete them on the device.
 
         The host copy completes before any buffer is deleted, so a reader still
@@ -712,7 +704,7 @@ class RetainedComponentValues:
             {period: frozendict(placed[period]) for period in sorted(placed)}
         )
 
-    def value_store(self) -> _ValueStoreBoundary:
+    def value_store(self) -> ValueStoreBoundary:
         """Return the complete logical store, one lazy entry per solved value."""
         self._coverage.fail_if_incomplete()
         entries: dict[_Coordinate, _ComponentValueEntry] = {
@@ -721,7 +713,7 @@ class RetainedComponentValues:
             )
             for coordinate in self._coordinates
         }
-        return ValueStore(entries)
+        return ValueStore(frozendict(entries))
 
     def admit_full_materialization(
         self, *, coordinates: tuple[_Coordinate, ...]
@@ -866,7 +858,7 @@ class _ComponentValueEntry(_LazyEntry):
             owner.admit_full_materialization(coordinates=tuple(coordinates))
 
 
-def delete_blocks(*, blocks: _ComponentBlocks) -> None:
+def delete_blocks(*, blocks: StoredValues) -> None:
     """Delete every device buffer of one component's values that is still alive.
 
     A block in host memory is the retention's own copy under host storage, so it
@@ -1033,7 +1025,7 @@ class ComponentSchedule:
             raise ExecutionPlanningError(msg)
         return values
 
-    def retain_component(self, *, code: int, blocks: _ComponentBlocks) -> None:
+    def retain_component(self, *, code: int, blocks: StoredValues) -> None:
         """Retain one solved component on the host; its device buffers are deleted.
 
         The buffers are deleted whether or not the retention succeeds.
@@ -1169,7 +1161,7 @@ class SolvingComponentValues:
         """Log the counts of the components solved so far, each exactly once."""
         self._schedule.flush_feasibility_warnings()
 
-    def values(self) -> _ValueStoreBoundary:
+    def values(self) -> ValueStoreBoundary:
         """Return the complete logical value store once every code is retained."""
         return self._schedule.finish().value_store()
 
@@ -1178,7 +1170,7 @@ class UploadedComponentValues:
     """Place each retained component back on the device for its agents."""
 
     def __init__(
-        self, *, retained: RetainedComponentValues, store: _ValueStoreBoundary
+        self, *, retained: RetainedComponentValues, store: ValueStoreBoundary
     ) -> None:
         """Wrap a complete retention and the value store the result exposes."""
         retained.coverage.fail_if_incomplete()
@@ -1212,7 +1204,7 @@ class UploadedComponentValues:
         if live is not None:
             delete_blocks(blocks=live)
 
-    def values(self) -> _ValueStoreBoundary:
+    def values(self) -> ValueStoreBoundary:
         """Return the value store of the result being simulated."""
         return self._store
 

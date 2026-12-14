@@ -13,7 +13,7 @@ from collections.abc import Callable, Hashable, Iterable, Mapping
 from typing import Protocol, TypeVar, cast, overload, runtime_checkable
 
 from _lcm.params.mapping_leaf import LeafEntry
-from _lcm.typing import FrozenJSONValue, JaxDict, JSONValue
+from _lcm.typing import FrozenJSONValue, JSONValue
 from lcm.params import UserMappingLeaf, UserSequenceLeaf
 from lcm.phased import Phased
 from lcm.typing import ScalarInt
@@ -106,7 +106,7 @@ def unique_in_order[Item: Hashable](items: Iterable[Item]) -> tuple[Item, ...]:
 
 
 def values_in_order[K, V](
-    *, mapping: JaxDict[K, V], names: tuple[K, ...]
+    *, mapping: dict[K, V] | frozendict[K, V], names: tuple[K, ...]
 ) -> tuple[V, ...]:
     """Return the values of `mapping` in the order of `names`.
 

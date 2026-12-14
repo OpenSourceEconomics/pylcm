@@ -91,9 +91,6 @@ beartype_package("lcm", conf=PUBLIC_CONF)
 
 from _lcm.additive_shock_transition import AdditiveShockTransition  # noqa: E402
 from _lcm.logsum import EULER_GAMMA  # noqa: E402
-from _lcm.variables import (  # noqa: E402
-    _bind_forward_refs as _bind_variables_forward_refs,
-)
 from lcm.ages import AgeGrid  # noqa: E402
 from lcm.case_piece import (  # noqa: E402
     affine_breakpoint,
@@ -169,9 +166,6 @@ from lcm.persistence import (  # noqa: E402
     load_solution,
     save_solution,
 )
-from lcm.persistence import (  # noqa: E402
-    _bind_forward_refs as _bind_persistence_forward_refs,
-)
 from lcm.phased import Phased  # noqa: E402
 from lcm.processes import (  # noqa: E402
     JointNormalIIDProcess,
@@ -214,11 +208,7 @@ from lcm.transition import AgeSelector as _AgeSelector  # noqa: E402
 from lcm.typing import _bind_forward_refs as _bind_typing_forward_refs  # noqa: E402
 from lcm.version import __version__  # noqa: E402
 
-# Modules with TYPE_CHECKING-only forward references expose a
-# `_bind_forward_refs` helper; calling it here makes the claw's
-# rewritten string annotations resolve at call time.
-_bind_variables_forward_refs(regime_cls=Regime)
-_bind_persistence_forward_refs(model_cls=Model, simulation_result_cls=SimulationResult)
+# Resolve the public typing aliases once all declaration classes are available.
 _bind_typing_forward_refs(
     age_selector=_AgeSelector,
     initial_nodes_cls=InitialNodes,
@@ -227,9 +217,7 @@ _bind_typing_forward_refs(
 del (
     _AgeSelector,
     _UserInitialNodes,
-    _bind_persistence_forward_refs,
     _bind_typing_forward_refs,
-    _bind_variables_forward_refs,
 )
 
 from lcm import shocks  # noqa: E402

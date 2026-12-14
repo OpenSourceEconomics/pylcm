@@ -226,7 +226,7 @@ def acquire_decision_inputs(
 ) -> tuple[frozendict[RegimeName, FloatND], frozendict[ReferenceName, QAndFArg]]:
     """Acquire the selected decision's V/Wbar leaves at their exact channels."""
     channels: dict[ReferenceName, QAndFArg] = {
-        "next_regime_to_V_arr": dict(next_values),
+        "next_regime_to_V_arr": next_values,
         **referenced,
     }
     for read in reads:
@@ -244,8 +244,6 @@ def acquire_decision_inputs(
         entries[cast("str", read.source.path[0])] = array
         channels[channel] = frozendict(entries)
     return (
-        frozendict(
-            cast("frozendict[str, jax.Array]", channels.pop("next_regime_to_V_arr"))
-        ),
+        cast("frozendict[str, jax.Array]", channels.pop("next_regime_to_V_arr")),
         frozendict(channels),
     )

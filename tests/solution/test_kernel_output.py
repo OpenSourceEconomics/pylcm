@@ -141,7 +141,7 @@ def test_kernel_output_is_public_dependency_safe_and_defensively_immutable() -> 
 
     key = ArtifactKey(type_id="example.continuation")
     source = {key: cast("ArtifactPayload", "payload")}
-    output = KernelOutput(value=jnp.asarray([1.0]), continuations=source)
+    output = KernelOutput(value=jnp.asarray([1.0]), continuations=frozendict(source))
     source.clear()
 
     assert output.continuations == {key: "payload"}
@@ -187,8 +187,8 @@ def test_kernel_output_rejects_one_artifact_identity_in_multiple_channels(
         KernelOutput(
             value=jnp.asarray([1.0]),
             **{
-                left_channel: {key: cast("ArtifactPayload", "left")},
-                right_channel: {key: cast("ArtifactPayload", "right")},
+                left_channel: frozendict({key: cast("ArtifactPayload", "left")}),
+                right_channel: frozendict({key: cast("ArtifactPayload", "right")}),
             },
         )
 
@@ -227,7 +227,7 @@ def test_the_consumer_reads_the_declared_continuation() -> None:
     carry = _carry()
     output = KernelOutput(
         value=jnp.asarray([3.0]),
-        continuations={EGM_CONTINUATION: carry},
+        continuations=frozendict({EGM_CONTINUATION: carry}),
     )
 
     consumed = _consume(output=output)
@@ -242,7 +242,7 @@ def test_the_consumer_reads_the_declared_continuation() -> None:
 def test_the_consumer_normalizes_an_accepted_numpy_value_to_jax() -> None:
     output = KernelOutput(
         value=np.asarray([3.0], dtype=np.float32),
-        continuations={EGM_CONTINUATION: _carry()},
+        continuations=frozendict({EGM_CONTINUATION: _carry()}),
     )
 
     consumed = _consume(output=output)
@@ -261,23 +261,27 @@ def test_the_consumer_normalizes_an_accepted_numpy_value_to_jax() -> None:
         (
             KernelOutput(
                 value=jnp.asarray([1.0]),
-                continuations={
-                    ArtifactKey(type_id="example.unknown", schema_version=1): cast(
-                        "ArtifactPayload", object()
-                    )
-                },
+                continuations=frozendict(
+                    {
+                        ArtifactKey(type_id="example.unknown", schema_version=1): cast(
+                            "ArtifactPayload", object()
+                        )
+                    }
+                ),
             ),
             "Regime 'saving'.*period 2.*unconsumed.*example.unknown",
         ),
         (
             KernelOutput(
                 value=jnp.asarray([1.0]),
-                continuations={
-                    ArtifactKey(
-                        type_id=EGM_CONTINUATION.type_id,
-                        schema_version=EGM_CONTINUATION.schema_version + 1,
-                    ): cast("ArtifactPayload", object())
-                },
+                continuations=frozendict(
+                    {
+                        ArtifactKey(
+                            type_id=EGM_CONTINUATION.type_id,
+                            schema_version=EGM_CONTINUATION.schema_version + 1,
+                        ): cast("ArtifactPayload", object())
+                    }
+                ),
             ),
             (
                 "Regime 'saving'.*period 2.*version.*"
@@ -303,8 +307,8 @@ def test_the_consumer_refuses_every_unconsumed_artifact_channel(channel: str) ->
     key = ArtifactKey(type_id=f"example.{channel}")
     output = KernelOutput(
         value=jnp.asarray([1.0]),
-        continuations={EGM_CONTINUATION: _carry()},
-        **{channel: {key: cast("ArtifactPayload", object())}},
+        continuations=frozendict({EGM_CONTINUATION: _carry()}),
+        **{channel: frozendict({key: cast("ArtifactPayload", object())})},
     )
 
     with pytest.raises(
@@ -317,7 +321,7 @@ def test_the_consumer_refuses_every_unconsumed_artifact_channel(channel: str) ->
 def test_the_consumer_refuses_a_wrong_payload_under_the_continuation_key() -> None:
     output = KernelOutput(
         value=jnp.asarray([1.0]),
-        continuations={EGM_CONTINUATION: cast("ArtifactPayload", object())},
+        continuations=frozendict({EGM_CONTINUATION: cast("ArtifactPayload", object())}),
     )
 
     with pytest.raises(
@@ -336,11 +340,13 @@ def test_the_consumer_reads_the_policy_diagnostics_and_generated_authority() -> 
     authority = GeneratedReplayAuthority(adaptive_outer_nodes=(0.0, 1.0))
     output = KernelOutput(
         value=jnp.asarray([1.0, 2.0]),
-        replay={SIMULATION_POLICY: policy},
-        auxiliary={
-            SOLVER_DIAGNOSTICS: diagnostics,
-            GENERATED_REPLAY_AUTHORITY: authority,
-        },
+        replay=frozendict({SIMULATION_POLICY: policy}),
+        auxiliary=frozendict(
+            {
+                SOLVER_DIAGNOSTICS: diagnostics,
+                GENERATED_REPLAY_AUTHORITY: authority,
+            }
+        ),
     )
 
     consumed = _consume(output=output, continuation_key=None)
@@ -353,11 +359,13 @@ def test_the_consumer_reads_the_policy_diagnostics_and_generated_authority() -> 
 def test_the_consumer_refuses_a_generated_authority_without_a_policy() -> None:
     output = KernelOutput(
         value=jnp.asarray([1.0]),
-        auxiliary={
-            GENERATED_REPLAY_AUTHORITY: GeneratedReplayAuthority(
-                adaptive_outer_nodes=(0.0,)
-            )
-        },
+        auxiliary=frozendict(
+            {
+                GENERATED_REPLAY_AUTHORITY: GeneratedReplayAuthority(
+                    adaptive_outer_nodes=(0.0,)
+                )
+            }
+        ),
     )
 
     with pytest.raises(RuntimeError, match=r"'saving'.*period 2.*no matching.*policy"):
@@ -377,7 +385,8 @@ def test_the_consumer_refuses_a_known_key_with_the_wrong_payload_type(
     *, channel: str, key: ArtifactKey
 ) -> None:
     output = KernelOutput(
-        value=jnp.asarray([1.0]), **{channel: {key: cast("ArtifactPayload", object())}}
+        value=jnp.asarray([1.0]),
+        **{channel: frozendict({key: cast("ArtifactPayload", object())})},
     )
 
     with pytest.raises(RuntimeError, match=f"'saving'.*period 2.*{key.type_id}"):
@@ -550,7 +559,7 @@ def test_a_kernel_output_survives_a_dataclass_replace_of_its_value() -> None:
     """The loop's placement seam may re-place the value without touching channels."""
     carry = _carry()
     output = KernelOutput(
-        value=jnp.asarray([1.0]), continuations={EGM_CONTINUATION: carry}
+        value=jnp.asarray([1.0]), continuations=frozendict({EGM_CONTINUATION: carry})
     )
 
     replaced = dataclasses.replace(output, value=jnp.asarray([2.0]))

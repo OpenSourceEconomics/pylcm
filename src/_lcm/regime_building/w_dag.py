@@ -20,14 +20,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import no_type_check
 
-from dags import concatenate_functions
-
 from _lcm.typing import (
-    EconFunctionArg,
     EconFunctionsMapping,
+    FrozenEconFunctionKwargs,
     FunctionName,
     QAndFKwargs,
 )
+from _lcm.utils.dags import concatenate_frozen_functions
 from _lcm.utils.functools import get_union_of_args
 from lcm.typing import FloatND, IntND, ReferenceName, UserFunction
 
@@ -83,7 +82,7 @@ def _get_build_W_kwargs(
 
     Returns:
         Callable mapping `states_actions_params` to the complete
-        `W_kwargs` dict.
+        `W_kwargs` table.
 
     """
     W_accepted_params = _accepted_params(koopmans_aggregator)
@@ -95,10 +94,9 @@ def _get_build_W_kwargs(
     if not dag_targets:
         return _BuildWKwargs(passthrough=passthrough, dag_func=None)
 
-    dag_func = concatenate_functions(
+    dag_func = concatenate_frozen_functions(
         functions=dict(functions),
         targets=sorted(dag_targets),
-        return_type="dict",
         enforce_signature=False,
     )
     return _BuildWKwargs(passthrough=passthrough, dag_func=dag_func)
@@ -110,7 +108,7 @@ class _BuildWKwargs:
 
     passthrough: frozenset[FunctionName]
     """Names W accepts directly from states, actions, and flat user params."""
-    dag_func: Callable[..., dict[FunctionName, FloatND | IntND]] | None
+    dag_func: Callable[..., frozendict[FunctionName, FloatND | IntND]] | None
     """Compiled DAG computing W's regime-function inputs, or `None` if it has none."""
 
     @property
@@ -124,13 +122,13 @@ class _BuildWKwargs:
     # Python scalars, arrays of either integer width -- so its annotations
     # document the contract and are not enforced at call time.
     @no_type_check
-    def __call__(
-        self, states_actions_params: QAndFKwargs
-    ) -> dict[ReferenceName, EconFunctionArg]:
+    def __call__(self, states_actions_params: QAndFKwargs) -> FrozenEconFunctionKwargs:
+        if self.dag_func is not None and not self.passthrough:
+            return self.dag_func(**states_actions_params)
         out = {k: v for k, v in states_actions_params.items() if k in self.passthrough}
         if self.dag_func is not None:
             out |= self.dag_func(**states_actions_params)
-        return out
+        return frozendict(out)
 
 
 def _accepted_params(koopmans_aggregator: UserFunction) -> frozenset[FunctionName]:

@@ -1542,9 +1542,9 @@ def solve(  # noqa: C901, PLR0912, PLR0915
         simulation_policies=frozendict(simulation_policies),
         generated_replay_authorities=frozendict(generated_replay_authorities),
         diagnostics=frozendict(solver_diagnostics),
-        retained_continuations=ArtifactStore(retained_continuations),
-        replay_artifacts=ArtifactStore(replay_artifacts),
-        auxiliary_artifacts=ArtifactStore(auxiliary_artifacts),
+        retained_continuations=ArtifactStore(frozendict(retained_continuations)),
+        replay_artifacts=ArtifactStore(frozendict(replay_artifacts)),
+        auxiliary_artifacts=ArtifactStore(frozendict(auxiliary_artifacts)),
     )
 
 

@@ -43,9 +43,9 @@ def test_one_compiled_partial_producer_rechecks_identity_and_law(*, base: bool) 
         )
         return supplied_group_values(
             group=group,
-            supplied={"eps": supplied},
-            params={"corr": corr, "eps__mu": location, "eps__sigma": scale},
-            inputs={},
+            supplied=frozendict({"eps": supplied}),
+            params=frozendict({"corr": corr, "eps__mu": location, "eps__sigma": scale}),
+            inputs=frozendict({}),
             admitted_correlation_support=support,
         )
 
@@ -95,12 +95,14 @@ def test_complete_base_frame_still_uses_the_correlated_transform() -> None:
     )
     physical, valid = supplied_group_values(
         group=group,
-        supplied={
-            "eps": BaseInnovations(values=jnp.asarray(3.0)),
-            "other": BaseInnovations(values=jnp.asarray(4.0)),
-        },
-        params={"corr": jnp.asarray([[1.0, 0.25], [0.25, 1.0]])},
-        inputs={},
+        supplied=frozendict(
+            {
+                "eps": BaseInnovations(values=jnp.asarray(3.0)),
+                "other": BaseInnovations(values=jnp.asarray(4.0)),
+            }
+        ),
+        params=frozendict({"corr": jnp.asarray([[1.0, 0.25], [0.25, 1.0]])}),
+        inputs=frozendict({}),
         admitted_correlation_support=jnp.asarray([False, False]),
     )
     assert bool(valid)

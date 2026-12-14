@@ -96,9 +96,12 @@ def current_iid_arguments(
             {
                 CURRENT_IID_KEYS_ARGUMENT: keys,
                 CURRENT_IID_OVERRIDES_ARGUMENT: overrides,
-                CURRENT_IID_ARGUMENT: {
-                    name: flat_params.get(name, {}) for name in plan.bindings
-                },
+                CURRENT_IID_ARGUMENT: frozendict(
+                    {
+                        name: flat_params.get(name, frozendict())
+                        for name in plan.group_order
+                    }
+                ),
             }
         ),
     )

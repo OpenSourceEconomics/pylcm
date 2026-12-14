@@ -1,6 +1,5 @@
 """Replay routes, their snapshots and build contexts, and kernel output."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import (
     Protocol,
@@ -10,11 +9,13 @@ from typing import (
 import jax
 import numpy as np
 import numpy.typing as npt
+from beartype import beartype
 from jaxtyping import Float
 
 from lcm._solver_api.authority import (
     ArtifactAuthority,
 )
+from lcm._solver_api.beartype_conf import SOLVER_API_CONF
 from lcm._solver_api.contract import (
     ReplayMode,
     SolutionMetadata,
@@ -25,10 +26,12 @@ from lcm._solver_api.identity import (
     ArtifactRuntimeType,
     ReplayRouteIdentity,
     SolverIdentity,
+    UncheckedArtifact,
 )
 from lcm.typing import (
     ActionName,
     BoolND,
+    DataclassInstance,
     FloatND,
     IntND,
     RegimeName,
@@ -137,18 +140,19 @@ class SimulationBuildContext:
         object.__setattr__(self, "action_names", tuple(self.action_names))
 
 
+@beartype(conf=SOLVER_API_CONF)
 @dataclass(frozen=True, kw_only=True)
 class ActionOutput:
     """Named action arrays returned by an external replay reader."""
 
-    # Callers pass any mapping; `__post_init__` stores a read-only copy.
-    actions: Mapping[
+    actions: frozendict[
         ActionName, ValueND | npt.NDArray[np.generic] | np.generic | float | int | bool
     ]
     """Immutable mapping of action names to their scalar or per-agent values."""
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "actions", frozendict(self.actions))
+        if type(self.actions) is not frozendict:
+            raise TypeError("ActionOutput.actions must be a frozendict.")
 
 
 @runtime_checkable
@@ -158,8 +162,8 @@ class ReplayReader(Protocol):
     def __call__(
         self,
         *,
-        states: Mapping[StateName, FloatND | IntND],
-        fallback_actions: Mapping[ActionName, ValueND],
+        states: frozendict[StateName, FloatND | IntND],
+        fallback_actions: frozendict[ActionName, ValueND],
     ) -> ActionOutput:
         """Return each named action as a scalar or per-agent-broadcastable array.
 
@@ -292,11 +296,11 @@ class ExecutableReplayRoute(ReplayRoute, Protocol):
 
 
 @runtime_checkable
-class ContinuationArtifact(Protocol):
+class ContinuationArtifact(DataclassInstance, Protocol):
     """A payload a period kernel publishes for the previous period's kernels.
 
-    The engine stores and rolls it opaquely under its `artifact_key`; only a
-    parent solver that declares the same key reads its fields.
+    A frozen dataclass supplies the fields and its versioned `artifact_key`.
+    Only a parent solver declaring the same key reads its fields.
     """
 
     @property
@@ -345,7 +349,7 @@ class ContinuationReader(Protocol):
         """Return the marginal of the continuation in `state` at `query`."""
         ...
 
-    def leaves(self) -> Mapping[tuple[str, ...], ContinuationLeaf]:
+    def leaves(self) -> frozendict[tuple[str, ...], ContinuationLeaf]:
         """Return original arrays, or ShapeDtypeStruct leaves for abstract templates.
 
         Concrete payload/storage and receiving buffer registries require actual
@@ -362,15 +366,15 @@ class ContinuationReader(Protocol):
         ...
 
 
+@beartype(conf=SOLVER_API_CONF)
 @dataclass(frozen=True, kw_only=True)
 class KernelOutput:
     """One solver kernel's value and explicitly typed artifact channels.
 
     This is the dependency-safe producer envelope for solver extensions. Artifact
     identity is carried by :class:`ArtifactKey`, while the engine decides which
-    declared artifacts it understands and consumes. The mappings are copied at
-    construction and exposed as immutable views so a producer cannot mutate a
-    published kernel result after returning it.
+    declared artifacts it understands and consumes. Each channel is a frozendict
+    supplied by the solver.
 
     Numerical diagnostics are kept outside this producer envelope. In-tree solvers
     that publish ``SolverDiagnostics`` use the engine-private result representation
@@ -380,16 +384,16 @@ class KernelOutput:
     value: FloatND | Float[np.ndarray, "*shape"]
     """The regime's value-function array on its exogenous state grid."""
 
-    continuations: Mapping[ArtifactKey, ArtifactPayload] = frozendict({})
+    continuations: frozendict[ArtifactKey, UncheckedArtifact] = frozendict({})
     """Cross-period artifacts required while backward induction is running."""
 
-    solve_time_artifacts: Mapping[ArtifactKey, ArtifactPayload] = frozendict({})
+    solve_time_artifacts: frozendict[ArtifactKey, UncheckedArtifact] = frozendict({})
     """Other artifacts consumed by the solve before the period rolls."""
 
-    replay: Mapping[ArtifactKey, ArtifactPayload] = frozendict({})
+    replay: frozendict[ArtifactKey, UncheckedArtifact] = frozendict({})
     """Artifacts a later simulation or policy replay may consume."""
 
-    auxiliary: Mapping[ArtifactKey, ArtifactPayload] = frozendict({})
+    auxiliary: frozendict[ArtifactKey, UncheckedArtifact] = frozendict({})
     """Optional, solver-defined artifacts for inspection or persistence."""
 
     def __post_init__(self) -> None:
@@ -416,7 +420,9 @@ class KernelOutput:
             "replay",
             "auxiliary",
         ):
-            entries = dict(getattr(self, field_name))
+            entries = getattr(self, field_name)
+            if type(entries) is not frozendict:
+                raise TypeError(f"KernelOutput.{field_name} must be a frozendict.")
             if not all(type(key) is ArtifactKey for key in entries):
                 raise TypeError(f"KernelOutput.{field_name} keys must be ArtifactKey.")
             for key in entries:
@@ -429,4 +435,3 @@ class KernelOutput:
                         "to exactly one semantic channel."
                     )
                 key_to_channel[key] = field_name
-            object.__setattr__(self, field_name, frozendict(entries))

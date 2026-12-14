@@ -21,8 +21,8 @@ from lcm.typing import FloatND, IntND
 
 def _stores() -> tuple[ValueStore, ArtifactStore, ArtifactRef]:
     ref = ArtifactRef(step=0, regime="alive", key=ArtifactKey(type_id="example.policy"))
-    values = ValueStore({(0, "alive"): jnp.asarray([1.0])})
-    artifacts = ArtifactStore({ref: cast("ArtifactPayload", object())})
+    values = ValueStore(frozendict({(0, "alive"): jnp.asarray([1.0])}))
+    artifacts = ArtifactStore(frozendict({ref: cast("ArtifactPayload", object())}))
     return values, artifacts, ref
 
 

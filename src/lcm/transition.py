@@ -471,7 +471,7 @@ def _freeze_joint_support(value: PytreeValue) -> PytreeValue:
 
 
 def _literal_joint_support_schema(
-    support: PytreeValue | Callable[..., PytreeValue],
+    support: PytreeValue | UserFunction,
 ) -> tuple[PyTreeDef, tuple[tuple[tuple[int, ...], np.dtype], ...]] | None:
     """Return a literal support's pytree and leaf event-shape/dtype schema."""
     if callable(support):
@@ -492,8 +492,9 @@ class JointTransition:
 
     A source regime owns joint transitions on an explicitly named target edge.
     ``support`` is either a literal JAX pytree whose leaves have leading axis
-    ``support_size``, or a callable returning such a pytree. ``probabilities``
-    returns the matching probability vector. Each entry of ``outputs`` is a
+    ``support_size``, or a callable returning such a pytree. Every mapping returned
+    by a callable must be a ``frozendict``. ``probabilities`` returns the matching
+    probability vector. Each entry of ``outputs`` is a
     target-state law; its function can read the sampled support node through the
     joint-transition mapping key declared on :class:`lcm.Regime`.
 
@@ -533,7 +534,7 @@ class JointTransition:
     support_size: int
     """Number of nodes on the joint finite support."""
 
-    support: PytreeValue | Callable[..., PytreeValue]
+    support: PytreeValue | UserFunction
     """Literal support pytree, or callable returning one."""
 
     probabilities: Callable[..., FloatND]

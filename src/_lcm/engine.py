@@ -13,9 +13,10 @@ pair's raw simulation output.
 import dataclasses
 from collections.abc import Callable, Hashable, Iterator, Mapping
 from math import prod as math_prod
-from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast, runtime_checkable
 
 import jax
+from beartype.vale import Is
 from jax import Array
 
 from _lcm.certainty_equivalent import CertaintyEquivalent
@@ -74,25 +75,23 @@ from lcm.typing import (
     IntND,
     ScalarFloat,
 )
+lazy from _lcm.regime_building.gated_edges import ResolvedGatedEdge
+lazy from _lcm.simulation.composition_actions import CompositionSimulationPlan
+lazy from _lcm.solution.contract import PeriodKernel
 
 if TYPE_CHECKING:
     from _lcm.current_iid import CurrentIIDDrawPlan, CurrentIIDPlan
-    from _lcm.regime_building.gated_edges import ResolvedGatedEdge
-    from _lcm.simulation.composition_actions import CompositionSimulationPlan
-    from _lcm.solution.contract import PeriodKernel
-
-    # The contract module imports this one at runtime, so `PeriodKernel` is
-    # reachable only under `TYPE_CHECKING`. ty reads the precise element type;
-    # the beartype claw checks only the outer `Mapping` container at runtime
-    # (see the runtime alias below).
-    type PeriodKernelsMapping = frozendict[int, PeriodKernel]
 else:
-    # Current-IID declarations reach the solver facade while it imports engine.
-    type CurrentIIDPlan = object
-    type CurrentIIDDrawPlan = object
-    # The simulation query metadata imports the canonical engine declarations.
-    type CompositionSimulationPlan = object
-    PeriodKernelsMapping = frozendict
+    lazy from _lcm import current_iid
+
+    # Resolve each plan class when checking its instances. Loading it during
+    # decoration would re-enter the solver facade while it imports the engine.
+    type CurrentIIDPlan = Annotated[
+        object, Is[lambda plan: isinstance(plan, current_iid.CurrentIIDPlan)]
+    ]
+    type CurrentIIDDrawPlan = Annotated[
+        object, Is[lambda plan: isinstance(plan, current_iid.CurrentIIDDrawPlan)]
+    ]
 
 # A precondition a solver can only check once parameter *values* exist. Kernels
 # are built at `Model` construction, before any params are supplied, so a check
@@ -482,7 +481,7 @@ class SolutionPhase:
     compute_regime_transition_probs: RegimeTransitionFunction | None
     """Regime transition probability function for solve, or `None`."""
 
-    period_kernels: PeriodKernelsMapping
+    period_kernels: frozendict[int, "PeriodKernel"]  # noqa: UP037 - defer the circular import during claw decoration
     """Immutable mapping of period to the regime's uniform period adapter.
 
     Every regime — grid search or DC-EGM — exposes one adapter per period; the
@@ -1091,7 +1090,9 @@ class NBEGMPolicyRead:
 class NNBEGMPolicyRead:
     """Realized-state adapter for the NNBEGM joint replay payload."""
 
-    outer_target_function_by_period: frozendict[int, Callable[..., dict[str, FloatND]]]
+    outer_target_function_by_period: frozendict[
+        int, Callable[..., frozendict[str, FloatND]]
+    ]
     """Resolved simulate-phase target DAG for each active period."""
 
     outer_post_decision: FunctionName
@@ -1230,8 +1231,10 @@ class SimulationPhase:
     namespace makes the phase explicit at every call site.
     """
 
-    composition_queries: frozendict[int, CompositionSimulationPlan] = dataclasses.field(
-        default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
+    composition_queries: frozendict[int, "CompositionSimulationPlan"] = (  # noqa: UP037 - defer the circular import during claw decoration
+        dataclasses.field(
+            default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
+        )
     )
     """Bound original Full and final Participating policies for current decisions
     on the composition."""
@@ -1575,7 +1578,7 @@ class Regime:
     thread each reference regime's OWN grid params beside it.
     """
 
-    gated_edges: frozendict[RegimeName, ResolvedGatedEdge] = frozendict({})
+    gated_edges: frozendict[RegimeName, "ResolvedGatedEdge"] = frozendict({})  # noqa: UP037 - defer the circular import during claw decoration
     """This regime's gated edges keyed by TARGET regime name, or empty.
 
     Non-empty only for a source regime with

@@ -1675,9 +1675,9 @@ def test_initial_conditions_map_discrete_pair_labels_to_codes() -> None:
 # probabilities; output parameters retain the ordinary target-local next_* path.
 def _series_joint_support(
     *, support_shift: FloatND, period: ScalarInt
-) -> dict[str, FloatND]:
+) -> frozendict[str, FloatND]:
     shift = support_shift[period]
-    return {"wealth": jnp.asarray([shift, shift + 1.0])}
+    return frozendict({"wealth": jnp.asarray([shift, shift + 1.0])})
 
 
 def _series_joint_probabilities(
@@ -1689,7 +1689,7 @@ def _series_joint_probabilities(
 
 def _series_joint_next_wealth(
     *,
-    match: dict[str, FloatND],
+    match: frozendict[str, FloatND],
     output_shift: FloatND,
     scalar_offset: ScalarFloat,
     period: ScalarInt,

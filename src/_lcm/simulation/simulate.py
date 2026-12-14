@@ -2327,7 +2327,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         # The immutable original-source pass already made the one Full choice and
         # revealed the final Participating action of a member who leaves. Only this
         # final actor advances below; it must never make another Full decision here.
-        current_shocks = frozendict(prepared_decision.physical)
+        current_shocks = prepared_decision.physical
         V_arr = prepared_decision.value
         optimal_actions = key_by_names(
             names=state_action_space.action_names,
@@ -2519,9 +2519,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                         "and mandatory validity."
                     )
                 indices, values, physical, invalid, *bound_records = decision_outputs
-                current_shocks = frozendict(
-                    cast("dict[str, FloatND | IntND]", physical)
-                )
+                current_shocks = cast("frozendict[str, FloatND | IntND]", physical)
                 invalid = cast("BoolND", invalid)
                 if invalid.shape != in_regime.shape or invalid.dtype != jnp.bool_:
                     raise TypeError(
@@ -2783,7 +2781,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
     )
 
     simulation_result = PeriodRegimeSimulationData(
-        shocks=frozendict(prepared_decision.reported_shocks)
+        shocks=prepared_decision.reported_shocks
         if prepared_decision is not None
         else current_shocks
         if regime.simulation.current_iid_draw_plan is not None
@@ -5086,7 +5084,7 @@ def _invert_nnbegm_outer_targets(
 class _NNBEGMOuterForward:
     """The declared outer target map over one candidate bank, per agent."""
 
-    target_function: Callable[..., dict[str, FloatND]]
+    target_function: Callable[..., frozendict[str, FloatND]]
     """The period's outer target function from the replay adapter."""
     accepted_names: frozenset[str]
     """Parameter names `target_function` accepts; every other input is dropped."""
@@ -5126,7 +5124,7 @@ class _NNBEGMOuterForward:
             name: value for name, value in pool.items() if name in self.accepted_names
         }
 
-    def evaluate(self, *, outer_action: FloatND) -> dict[str, FloatND]:
+    def evaluate(self, *, outer_action: FloatND) -> frozendict[str, FloatND]:
         """Evaluate every output of the map at `outer_action`."""
         return self.target_function(**self.bind(outer_action=outer_action))
 

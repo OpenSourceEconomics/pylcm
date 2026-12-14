@@ -251,8 +251,8 @@ def _zero_utility() -> float:
     return 0.0
 
 
-def _always_to_a() -> dict[str, float]:
-    return {"a": 1.0}
+def _always_to_a() -> frozendict[str, float]:
+    return frozendict({"a": 1.0})
 
 
 def test_default_H_injected_for_non_terminal() -> None:

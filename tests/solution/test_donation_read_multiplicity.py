@@ -235,7 +235,9 @@ class _MainKernel:
             if name == "main":
                 published = cast("tuple[Float2D, _Counter]", output)
         assert published is not None
-        return KernelOutput(value=published[0], continuations={_KEY: published[1]})
+        return KernelOutput(
+            value=published[0], continuations=frozendict({_KEY: published[1]})
+        )
 
 
 class _LeafReadingSolver(Solver):

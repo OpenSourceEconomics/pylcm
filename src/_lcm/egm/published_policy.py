@@ -74,10 +74,10 @@ from beartype.vale import Is
 
 from _lcm.egm.outer_replay_capability import OuterReplayCapability
 from lcm.typing import ActionName, FloatND, IntND, StateName
+lazy from _lcm.typing import PytreeChild
 
 if TYPE_CHECKING:
     from _lcm.execution.output_layout import OutputRoleLeaf
-    from _lcm.typing import PytreeChild
 else:
     lazy from _lcm.execution.output_layout import OutputRole, StateAxesLeading
 
@@ -85,8 +85,6 @@ else:
     type OutputRoleLeaf = Annotated[
         object, Is[lambda role: isinstance(role, OutputRole | StateAxesLeading)]
     ]
-    # JAX may unflatten with its own opaque object() placeholders.
-    type PytreeChild = object
 
 
 @dataclass(frozen=True, kw_only=True)

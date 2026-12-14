@@ -1,4 +1,5 @@
 import functools
+import inspect
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace as dataclasses_replace
@@ -6,6 +7,7 @@ from typing import NotRequired, TypedDict, cast
 
 import jax.numpy as jnp
 import pytest
+from dags import get_annotations, get_free_arguments
 from numpy.testing import assert_array_equal
 
 from _lcm.continuation import EGMContinuationSpec
@@ -16,6 +18,7 @@ from _lcm.regime_building.canonicalize import _canonicalize_phase_transitions
 from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.phases import normalize_regime_phases
 from _lcm.regime_building.processing import (
+    _process_one_function,
     _rename_params_to_qnames,
     process_regimes,
 )
@@ -368,6 +371,37 @@ def test_simulate_functions_use_per_regime_callables(
     early_func = getattr(two_non_terminal_regimes["early"].simulation, attr)
     late_func = getattr(two_non_terminal_regimes["late"].simulation, attr)
     assert id(early_func) != id(late_func)
+
+
+def test_model_callback_rejects_a_nested_mutable_mapping() -> None:
+    """A tuple or a frozen outer mapping cannot hide a mutable result."""
+
+    def benefits() -> tuple[frozendict[str, dict[str, int]], ...]:
+        return (frozendict({"plan": {"benefit": 1}}),)
+
+    processed = _process_one_function(
+        func=cast("UserFunction", benefits),
+        regime_params_template=frozendict({"benefits": frozendict({})}),
+        param_key="benefits",
+    )
+    with pytest.raises(TypeError, match=r"benefits.*frozendict"):
+        processed()
+
+
+def test_model_callback_keeps_bound_keywords_out_of_the_dag() -> None:
+    def benefits(*, wealth: float, shift: float) -> frozendict[str, float]:
+        return frozendict({"after": wealth + shift})
+
+    func = functools.partial(benefits, shift=1.5)
+    processed = _process_one_function(
+        func=func,
+        regime_params_template=frozendict({"benefits": frozendict({})}),
+        param_key="benefits",
+    )
+    assert inspect.signature(processed) == inspect.signature(func)
+    assert get_free_arguments(processed) == ["wealth"]
+    assert get_annotations(processed) == get_annotations(func)
+    assert processed(wealth=1.0) == frozendict({"after": 2.5})
 
 
 def test_rename_params_to_qnames_with_partial() -> None:

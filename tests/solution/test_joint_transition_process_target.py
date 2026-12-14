@@ -49,7 +49,7 @@ def _equal_probabilities() -> FloatND:
     return jnp.asarray([0.5, 0.5])
 
 
-def _next_wage_shock(match: dict[str, FloatND]) -> FloatND:
+def _next_wage_shock(match: frozendict[str, FloatND]) -> FloatND:
     """The shared draw, named as a physical value on the process's own axis."""
     return match["innovation"]
 

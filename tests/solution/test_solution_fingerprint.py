@@ -29,10 +29,17 @@ from _lcm.grids.categorical import DataclassInstance
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building import schedules
-from _lcm.regime_law import bind_regime_law
+from _lcm.regime_law import RegimeLaws, bind_regime_law
 from _lcm.solution import fingerprint as fingerprints
 from _lcm.time import TimeAxis
-from _lcm.typing import EconFunctionArg, FlatParams, FlatRegimeParams, RegimeNamesToIds
+from _lcm.typing import (
+    EconFunction,
+    EconFunctionArg,
+    FlatParams,
+    FlatRegimeParams,
+    RegimeNamesToIds,
+    TransitionFunction,
+)
 from _lcm.utils.functools import _PositionalAdapter, allow_args
 from lcm import (
     AgeGrid,
@@ -95,8 +102,6 @@ def _next_regime_code() -> int:
 
 
 _NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
-
-_fingerprint_model_for_test = inspect.unwrap(fingerprints.fingerprint_model)
 
 
 @categorical(ordered=False)
@@ -1931,12 +1936,13 @@ def _fingerprint_regime(
 
 def test_model_fingerprint_binds_each_periods_age_specialized_support() -> None:
     """Equal representative grids cannot hide a later period's moved nodes."""
-    solver = SimpleNamespace(identity=("test-solver", 1))
-    user_regimes = {"alive": SimpleNamespace(solver=solver)}
+    user_regimes = frozendict(
+        {"alive": UserRegime(functions={"utility": _terminal_utility})}
+    )
     flat_params = cast("FlatParams", frozendict({"alive": frozendict({})}))
     ages = AgeGrid(start=0, inclusive_stop=1, step="Y")
 
-    baseline = _fingerprint_model_for_test(
+    baseline = fingerprints.fingerprint_model(
         ages=ages,
         regimes=frozendict(
             {"alive": _fingerprint_regime(second_period_nodes=(2.0, 3.0))}
@@ -1946,7 +1952,7 @@ def test_model_fingerprint_binds_each_periods_age_specialized_support() -> None:
         regime_names_to_ids=frozendict({"alive": jnp.int32(0)}),
         flat_params=flat_params,
     )
-    moved = _fingerprint_model_for_test(
+    moved = fingerprints.fingerprint_model(
         ages=ages,
         regimes=frozendict(
             {"alive": _fingerprint_regime(second_period_nodes=(2.0, 4.0))}
@@ -1966,13 +1972,14 @@ def test_model_fingerprint_treats_artifact_authorities_as_keyed_mapping() -> Non
     right = ArtifactKey(type_id="example.right", schema_version=1)
     left_authority = SimpleNamespace(descriptor=("left", 1))
     right_authority = SimpleNamespace(descriptor=("right", 1))
-    solver = SimpleNamespace(identity=("test-solver", 1))
-    user_regimes = {"alive": SimpleNamespace(solver=solver)}
+    user_regimes = frozendict(
+        {"alive": UserRegime(functions={"utility": _terminal_utility})}
+    )
     flat_params = cast("FlatParams", frozendict({"alive": frozendict({})}))
     regime_names_to_ids = frozendict({"alive": jnp.int32(0)})
     ages = AgeGrid(start=0, inclusive_stop=1, step="Y")
 
-    forward = _fingerprint_model_for_test(
+    forward = fingerprints.fingerprint_model(
         ages=ages,
         regimes=frozendict(
             {
@@ -1990,7 +1997,7 @@ def test_model_fingerprint_treats_artifact_authorities_as_keyed_mapping() -> Non
         regime_names_to_ids=regime_names_to_ids,
         flat_params=flat_params,
     )
-    reversed_order = _fingerprint_model_for_test(
+    reversed_order = fingerprints.fingerprint_model(
         ages=ages,
         regimes=frozendict(
             {
@@ -2014,21 +2021,25 @@ def test_model_fingerprint_treats_artifact_authorities_as_keyed_mapping() -> Non
 
 def test_model_fingerprint_binds_exact_regime_name_to_id_mapping() -> None:
     """Equal names and regimes cannot hide a different categorical code assignment."""
-    solver = SimpleNamespace(identity=("test-solver", 1))
     regimes = frozendict(
         {
             name: _fingerprint_regime(second_period_nodes=(2.0, 3.0))
             for name in ("alive", "dead")
         }
     )
-    user_regimes = {name: SimpleNamespace(solver=solver) for name in ("alive", "dead")}
+    user_regimes = frozendict(
+        {
+            name: UserRegime(functions={"utility": _terminal_utility})
+            for name in ("alive", "dead")
+        }
+    )
     flat_params = cast(
         "FlatParams",
         frozendict({name: frozendict({}) for name in ("alive", "dead")}),
     )
     ages = AgeGrid(start=0, inclusive_stop=1, step="Y")
 
-    baseline = _fingerprint_model_for_test(
+    baseline = fingerprints.fingerprint_model(
         ages=ages,
         regimes=regimes,
         user_regimes=user_regimes,
@@ -2036,7 +2047,7 @@ def test_model_fingerprint_binds_exact_regime_name_to_id_mapping() -> None:
         regime_names_to_ids=frozendict({"alive": jnp.int32(0), "dead": jnp.int32(1)}),
         flat_params=flat_params,
     )
-    swapped = _fingerprint_model_for_test(
+    swapped = fingerprints.fingerprint_model(
         ages=ages,
         regimes=regimes,
         user_regimes=user_regimes,
@@ -2054,20 +2065,25 @@ def test_project_solution_params_removes_only_proven_transition_truth() -> None:
         "next_stock__truth", "helper__shared", "helper__current_value"
     )
     utility = _callable_with_params("helper__current_value")
-    solution = SimpleNamespace(
-        current_iid_plans=frozendict({}),
-        functions={"nested": {"utility": utility}},
-        continuation_functions={},
-        constraints={},
-        transitions={"alive": {"next_stock": belief}},
-        compute_regime_transition_probs=None,
-        pareto_weights=None,
-    )
-    simulation = SimpleNamespace(
-        transitions={"alive": {"next_stock": truth}},
+    prototype = get_toy_model()._regimes["alive"]
+    solution = dataclasses.replace(
+        prototype.solution,
+        functions=frozendict({"utility": cast("EconFunction", utility)}),
+        constraints=frozendict(),
+        constraint_order=(),
+        transitions=frozendict(
+            {"alive": frozendict({"next_stock": cast("TransitionFunction", belief)})}
+        ),
         compute_regime_transition_probs=None,
     )
-    regimes = {"alive": SimpleNamespace(solution=solution, simulation=simulation)}
+    simulation = dataclasses.replace(
+        prototype.simulation,
+        transitions=frozendict(
+            {"alive": frozendict({"next_stock": cast("TransitionFunction", truth)})}
+        ),
+        compute_regime_transition_probs=None,
+    )
+    regime = dataclasses.replace(prototype, solution=solution, simulation=simulation)
     flat_params = cast(
         "FlatParams",
         frozendict(
@@ -2087,8 +2103,7 @@ def test_project_solution_params_removes_only_proven_transition_truth() -> None:
 
     projected = fingerprints.project_solution_params(
         flat_params=flat_params,
-        # Focused structural fixture supplies only the fields projected here.
-        regimes=regimes,  # ty: ignore[invalid-argument-type]
+        regimes=frozendict({"alive": regime}),
     )
 
     assert projected == {
@@ -2100,14 +2115,19 @@ def test_project_solution_params_removes_only_proven_transition_truth() -> None:
         }
     }
 
-    solution.functions = {
-        "nested": {"utility": utility},
-        "generic": _generic_solve_callable,
-    }
+    generic = dataclasses.replace(
+        solution,
+        functions=frozendict(
+            {
+                **solution.functions,
+                "generic": cast("EconFunction", _generic_solve_callable),
+            }
+        ),
+    )
+    regime = dataclasses.replace(regime, solution=generic)
     conservative = fingerprints.project_solution_params(
         flat_params=flat_params,
-        # Focused structural fixture supplies only the fields projected here.
-        regimes=regimes,  # ty: ignore[invalid-argument-type]
+        regimes=frozendict({"alive": regime}),
     )
     assert conservative["alive"] == flat_params["alive"]
 
@@ -2116,7 +2136,7 @@ class _ModelStructureKwargs(TypedDict):
     ages: TimeAxis
     regimes: frozendict[RegimeName, EngineRegime]
     user_regimes: fingerprints._FingerprintUserRegimes
-    laws: fingerprints._FingerprintLaws
+    laws: RegimeLaws
     regime_names_to_ids: RegimeNamesToIds
     binding_recorder: NotRequired[fingerprints.BindingRecorder | None]
 
@@ -2144,8 +2164,9 @@ def test_the_model_structure_is_digested_once_across_many_parameter_vectors(
 def test_parameter_vectors_that_differ_carry_different_model_fingerprints() -> None:
     """The digest still separates two canonical parameter vectors of one model."""
     model = get_toy_model()
+    assert model.ages is not None
     digests = {
-        _fingerprint_model_for_test(
+        fingerprints.fingerprint_model(
             ages=model.ages,
             regimes=model._regimes,
             user_regimes=model.user_regimes,
@@ -2162,18 +2183,17 @@ def test_parameter_vectors_that_differ_carry_different_model_fingerprints() -> N
 def test_the_structure_digest_participates_in_the_model_fingerprint() -> None:
     """A model fingerprint changes when its parameter-free structure changes."""
     model = get_toy_model()
-    shared = {
-        "ages": model.ages,
-        "regimes": model._regimes,
-        "user_regimes": model.user_regimes,
-        "laws": model.graph.laws,
-        "regime_names_to_ids": model.regime_names_to_ids,
-        "flat_params": model._process_params(get_toy_params(scale=1.0)),
-    }
-
-    assert _fingerprint_model_for_test(**shared) != _fingerprint_model_for_test(
-        **shared, structure="0" * 64
+    digest = partial(
+        fingerprints.fingerprint_model,
+        ages=model._time,
+        regimes=model._regimes,
+        user_regimes=model.user_regimes,
+        laws=model.graph.laws,
+        regime_names_to_ids=model.regime_names_to_ids,
+        flat_params=model._process_params(get_toy_params(scale=1.0)),
     )
+
+    assert digest() != digest(structure="0" * 64)
 
 
 _ARRAY_METADATA_DEPENDENCY = jnp.array([0.7, 0.8, 0.9, 1.0])

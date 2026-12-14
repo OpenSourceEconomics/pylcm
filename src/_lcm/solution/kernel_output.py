@@ -33,7 +33,7 @@ from _lcm.solution.feasibility import (
     QueryInputStatus,
 )
 from _lcm.solution.solver_diagnostics import SolverDiagnostics
-from _lcm.typing import ArtifactPayload, RegimeName, SimulationPolicy
+from _lcm.typing import ArtifactPayload, RegimeName, SimulationPolicy, UncheckedArtifact
 from lcm.solver_api import (
     SIMULATION_POLICY,
     SOLVER_DIAGNOSTICS,
@@ -271,7 +271,7 @@ def consume_kernel_output(
 def _consume_declared_artifacts(
     *,
     channel: ArtifactChannel,
-    artifacts: dict[ArtifactKey, ArtifactPayload],
+    artifacts: dict[ArtifactKey, UncheckedArtifact],
     authorities: frozendict[ArtifactKey, ArtifactAuthority],
     regime_name: RegimeName,
     period: int,
@@ -302,7 +302,7 @@ def _consume_declared_artifacts(
 
 def _canonicalize_declared_artifact(
     *,
-    payload: ArtifactPayload,
+    payload: UncheckedArtifact,
     authority: ArtifactAuthority,
     channel: ArtifactChannel,
     key: ArtifactKey,
@@ -334,7 +334,7 @@ def _canonicalize_declared_artifact(
 def _pop_typed_artifact[Payload](
     *,
     channel: str,
-    artifacts: dict[ArtifactKey, ArtifactPayload],
+    artifacts: dict[ArtifactKey, UncheckedArtifact],
     key: ArtifactKey,
     expected_types: tuple[type[Payload], ...],
     regime_name: RegimeName,

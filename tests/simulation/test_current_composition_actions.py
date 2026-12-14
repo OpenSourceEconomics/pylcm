@@ -139,8 +139,8 @@ def test_opposing_routes_read_original_membership_and_coordinates(
         original_roles=jnp.full(3, -1, dtype=jnp.int32),
         original_states=frozendict(
             {
-                "source": {"x": jnp.asarray([10.0, 11.0, 12.0])},
-                "target": {"y": jnp.asarray([20.0, 21.0, 22.0])},
+                "source": frozendict({"x": jnp.asarray([10.0, 11.0, 12.0])}),
+                "target": frozendict({"y": jnp.asarray([20.0, 21.0, 22.0])}),
             }
         ),
         decisions=frozendict(
@@ -151,8 +151,8 @@ def test_opposing_routes_read_original_membership_and_coordinates(
         ),
         projections=frozendict(
             {
-                "outward": {"y": jnp.asarray([110.0, 111.0, 112.0])},
-                "inward": {"x": jnp.asarray([220.0, 221.0, 222.0])},
+                "outward": frozendict({"y": jnp.asarray([110.0, 111.0, 112.0])}),
+                "inward": frozendict({"x": jnp.asarray([220.0, 221.0, 222.0])}),
             }
         ),
         adjustments=frozendict(
@@ -1214,8 +1214,17 @@ def _branching_agent(
         "normal": _draw_base_value(key=rbg_key, uniform=False),
     }
     answer = (value, taken.astype(jnp.int32), taken, ~taken, jnp.ones((), jnp.int32))
-    frame = (physical, {}, {}, {}, {}, {}, taken, {})
-    return answer, frame, {"value": value, "empty": empty * scale}
+    frame = (
+        frozendict(physical),
+        frozendict(),
+        frozendict(),
+        frozendict(),
+        frozendict(),
+        frozendict(),
+        taken,
+        frozendict(),
+    )
+    return answer, frame, frozendict({"value": value, "empty": empty * scale})
 
 
 def _published(

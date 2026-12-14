@@ -420,19 +420,21 @@ def _decision_programs(
                 DECISION_VALUE,
                 *(
                     (
-                        {
-                            shock: StateAxesLeading(
-                                state_names=(),
-                                dtype=jnp.int32
-                                if isinstance(law, Discrete)
-                                else canonical_float_dtype(),
-                                shape=(),
-                            )
-                            for binding in (
-                                context.current_iid_draw_plan.bindings.values()
-                            )
-                            for shock, law in binding.group.shocks.items()
-                        },
+                        frozendict(
+                            {
+                                shock: StateAxesLeading(
+                                    state_names=(),
+                                    dtype=jnp.int32
+                                    if isinstance(law, Discrete)
+                                    else canonical_float_dtype(),
+                                    shape=(),
+                                )
+                                for binding in (
+                                    context.current_iid_draw_plan.bindings.values()
+                                )
+                                for shock, law in binding.group.shocks.items()
+                            }
+                        ),
                         StateAxesLeading(
                             state_names=(),
                             n_free_leading_axes=1,

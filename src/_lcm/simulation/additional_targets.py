@@ -6,8 +6,8 @@ from typing import Literal
 
 import jax.numpy as jnp
 import numpy as np
-from dags import concatenate_functions, get_ancestors
 from dags import dag as dags_dag
+from dags import get_ancestors
 
 from _lcm.egm.budget import DCEGM_BUDGET_CONSTRAINT_NAME
 from _lcm.engine import Regime
@@ -18,6 +18,7 @@ from _lcm.typing import (
     TransitionFunctionName,
     TransitionFunctionsMapping,
 )
+from _lcm.utils.dags import concatenate_frozen_functions
 from _lcm.utils.dispatchers import vmap_1d
 from lcm.exceptions import InvalidAdditionalTargetsError
 from lcm.typing import BoolND, FloatND, FunctionName, IntND, UserFunction
@@ -243,7 +244,7 @@ def _compute_targets(
     regime: Regime,
     regime_params: FlatRegimeParams,
     agent_batch_size: int | None = None,
-) -> dict[str, FloatND | IntND | BoolND | np.ndarray]:
+) -> frozendict[str, FloatND | IntND | BoolND | np.ndarray]:
     """Compute additional targets for a regime.
 
     The target DAG is vmapped over independent in-regime agent-period rows.
@@ -274,14 +275,14 @@ def _compute_targets(
     if not agent_batch_size or n_rows == 0:
         kwargs = {k: jnp.asarray(v) for k, v in inputs.items()}
         result = vectorized_func(**all_params, **kwargs)
-        return {
-            k: _one_value_per_row(values=v, n_rows=n_rows) for k, v in result.items()
-        }
+        return frozendict(
+            {k: _one_value_per_row(values=v, n_rows=n_rows) for k, v in result.items()}
+        )
 
     # Slice the (host-resident) inputs and move only one chunk to the device at a
     # time, so the fused DAG's workspace is bounded by the chunk.
     host_inputs = {name: np.asarray(values) for name, values in inputs.items()}
-    chunk_outputs: list[dict[str, np.ndarray]] = []
+    chunk_outputs: list[frozendict[str, np.ndarray]] = []
     for start in range(0, n_rows, agent_batch_size):
         stop = min(start + agent_batch_size, n_rows)
         chunk_kwargs = {}
@@ -299,18 +300,19 @@ def _compute_targets(
             chunk_kwargs[name] = jnp.asarray(chunk)
         chunk_result = vectorized_func(**all_params, **chunk_kwargs)
         chunk_outputs.append(
-            {
-                k: np.asarray(_one_value_per_row(values=v, n_rows=agent_batch_size))[
-                    : stop - start
-                ]
-                for k, v in chunk_result.items()
-            }
+            frozendict(
+                {
+                    k: np.asarray(
+                        _one_value_per_row(values=v, n_rows=agent_batch_size)
+                    )[: stop - start]
+                    for k, v in chunk_result.items()
+                }
+            )
         )
 
-    return {
-        name: np.concatenate([out[name] for out in chunk_outputs])
-        for name in chunk_outputs[0]
-    }
+    return frozendict(
+        {name: np.concatenate([out[name] for out in chunk_outputs]) for name in targets}
+    )
 
 
 def _one_value_per_row(
@@ -378,10 +380,9 @@ def _create_target_function(
     targets: Sequence[FunctionName],
 ) -> Callable[..., frozendict[FunctionName, FloatND | IntND | BoolND]]:
     """Create combined function for computing targets, keyed by target name."""
-    return concatenate_functions(
+    return concatenate_frozen_functions(
         functions=functions_pool,
         targets=targets,
-        return_type="dict",
         set_annotations=True,
     )
 

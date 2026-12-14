@@ -55,9 +55,12 @@ from _lcm.typing import (
     JSONScalar,
     JSONValue,
     SimulationPolicy,
+    SolutionResultBoundary,
+    UncheckedArtifact,
     ValueND,
 )
 from lcm._solver_api.authority import _ArrayCopier
+from lcm._solver_api.stores import ArtifactStoreBoundary, ValueStoreBoundary
 from lcm.exceptions import (
     IncompatibleSolutionError,
     SolutionIntegrityError,
@@ -102,24 +105,14 @@ from lcm.solver_api import (
 )
 from lcm.typing import FloatND, RegimeName
 
+type _ArtifactStores = tuple[tuple[ArtifactChannel, ArtifactStoreBoundary], ...]
+
 if TYPE_CHECKING:
-    type _SolutionResultBoundary = SolutionResult
-    type _ValueStoreBoundary = ValueStore
-    type _ArtifactStoreBoundary = ArtifactStore
-    type _OmissionsBoundary = frozendict[ArtifactRef, OmissionReason]
-    type _AuthoritiesBoundary = frozendict[ArtifactRef, ArtifactAuthority]
-    type _StoreTupleBoundary = tuple[
-        tuple[ArtifactChannel, _ArtifactStoreBoundary], ...
-    ]
+    type _UncheckedStores = _ArtifactStores
 else:
-    # Persistence bodies own exact-type and lazy-materialization checks. Runtime
-    # annotation traversal must not inspect caller or decoder-controlled stores first.
-    type _SolutionResultBoundary = object
-    type _ValueStoreBoundary = object
-    type _ArtifactStoreBoundary = object
-    type _OmissionsBoundary = object
-    type _AuthoritiesBoundary = object
-    type _StoreTupleBoundary = object
+    # _snapshot_solution_for_save checks each caller-supplied store before
+    # looking at its entries. A decorator must not traverse those inputs.
+    type _UncheckedStores = object
 
 
 class _Unloaded(Enum):
@@ -300,10 +293,10 @@ class _SaveEnvelope:
     """Engine-owned copy of every caller field inspected during save preflight."""
 
     metadata: SolutionMetadata
-    values: _ValueStoreBoundary
-    stores: _StoreTupleBoundary
-    omissions: _OmissionsBoundary
-    authorities: _AuthoritiesBoundary
+    values: ValueStoreBoundary
+    stores: _ArtifactStores
+    omissions: frozendict[ArtifactRef, OmissionReason]
+    authorities: frozendict[ArtifactRef, ArtifactAuthority]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -330,7 +323,7 @@ class _LazyHdf5Entry(_LazyEntry):
         )
 
     def materialize(
-        self, *, template: ArtifactPayload | None = None
+        self, *, template: UncheckedArtifact | None = None
     ) -> ArtifactPayload:
         """Load through the compatibility path that accepts a template object."""
         if template is None and self.standard_template_snapshot is not None:
@@ -360,7 +353,7 @@ class _LazyHdf5Entry(_LazyEntry):
     def _materialize(  # noqa: C901
         self,
         *,
-        template: ArtifactPayload | None,
+        template: UncheckedArtifact | None,
         template_snapshot: _CanonicalArtifactTemplate | None,
         array_writer: CanonicalArrayWriter | None = None,
         array_copier: _ArrayCopier | None = None,
@@ -525,7 +518,7 @@ class _LazyHdf5Entry(_LazyEntry):
         )
 
 
-def save_solution_archive(*, solution: _SolutionResultBoundary, path: Path) -> Path:
+def save_solution_archive(*, solution: SolutionResultBoundary, path: Path) -> Path:
     """Write a complete solution archive through an atomic sibling file."""
     if not path.parent.is_dir():
         raise FileNotFoundError(f"Parent directory does not exist: {path.parent}")
@@ -578,7 +571,7 @@ def save_solution_archive(*, solution: _SolutionResultBoundary, path: Path) -> P
 
 def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
     *, path: Path, verify_checksums: bool
-) -> _SolutionResultBoundary:
+) -> SolutionResult:
     """Read archive metadata and return a lazy complete solution result."""
     if not path.is_file():
         raise FileNotFoundError(path)
@@ -735,7 +728,7 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
         raise SolutionIntegrityError(
             "Solution archive value entries do not match its value schemas."
         )
-    values = ValueStore(value_entries)
+    values = ValueStore(frozendict(value_entries))
 
     stores: dict[ArtifactChannel, dict[ArtifactRef, _LazyHdf5Entry]] = {
         channel: {} for channel in ArtifactChannel
@@ -878,10 +871,14 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
     result = SolutionResult(
         values=values,
         metadata=replace(metadata, source=SolutionSource.PERSISTED),
-        retained_continuations=ArtifactStore(stores[ArtifactChannel.CONTINUATION]),
-        replay_artifacts=ArtifactStore(stores[ArtifactChannel.REPLAY]),
-        auxiliary_artifacts=ArtifactStore(stores[ArtifactChannel.AUXILIARY]),
-        diagnostics=ArtifactStore(stores[ArtifactChannel.DIAGNOSTIC]),
+        retained_continuations=ArtifactStore(
+            frozendict(stores[ArtifactChannel.CONTINUATION])
+        ),
+        replay_artifacts=ArtifactStore(frozendict(stores[ArtifactChannel.REPLAY])),
+        auxiliary_artifacts=ArtifactStore(
+            frozendict(stores[ArtifactChannel.AUXILIARY])
+        ),
+        diagnostics=ArtifactStore(frozendict(stores[ArtifactChannel.DIAGNOSTIC])),
         omissions=omissions,
     )
     _validate_archive_structure(
@@ -922,7 +919,7 @@ def _with_standard_template(
 
 def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
     *,
-    solution: _SolutionResultBoundary,
+    solution: SolutionResultBoundary,
     written_values: frozendict[tuple[int, RegimeName], jax.ShapeDtypeStruct]
     | None = None,
     written_artifacts: frozendict[ArtifactRef, dict[str, JSONValue]] = (frozendict({})),
@@ -1173,9 +1170,9 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
 def _prepare_persisted_artifacts(  # noqa: C901, PLR0912
     *,
     metadata: SolutionMetadata,
-    stores: _StoreTupleBoundary,
-    omissions: _OmissionsBoundary,
-    authorities: _AuthoritiesBoundary,
+    stores: _ArtifactStores,
+    omissions: frozendict[ArtifactRef, OmissionReason],
+    authorities: frozendict[ArtifactRef, ArtifactAuthority],
     descriptors: dict[ArtifactRef, ArtifactDescriptor],
 ) -> tuple[
     tuple[_PreparedPayload, ...],
@@ -1302,7 +1299,7 @@ def _prepare_persisted_artifacts(  # noqa: C901, PLR0912
 
 
 def _snapshot_solution_for_save(  # noqa: C901
-    *, solution: _SolutionResultBoundary
+    *, solution: SolutionResultBoundary
 ) -> _SaveEnvelope:
     """Copy the complete save envelope before any lazy entry can run user code."""
     if type(solution) is not SolutionResult:
@@ -2138,7 +2135,7 @@ def _array_checksum_from_leaf_metadata(
     return _array_checksum(identity=identity, array=array)
 
 
-def _solution_stores(*, solution: _SolutionResultBoundary) -> _StoreTupleBoundary:
+def _solution_stores(*, solution: SolutionResult) -> _UncheckedStores:
     """Return each public artifact store paired with its semantic channel."""
     return (
         (ArtifactChannel.CONTINUATION, solution.retained_continuations),
@@ -2148,7 +2145,7 @@ def _solution_stores(*, solution: _SolutionResultBoundary) -> _StoreTupleBoundar
     )
 
 
-def _verify_result_entries(*, result: _SolutionResultBoundary) -> None:
+def _verify_result_entries(*, result: SolutionResult) -> None:
     """Verify all lazy entries without materializing or caching any of them."""
     values = cast("ValueStore", result.values)
     for period in values:
@@ -2672,7 +2669,7 @@ def _metadata_from_manifest(  # noqa: C901, PLR0912, PLR0915
                 value=raw.get("n_steps"), label="step count"
             ),
             regime_names=regimes,
-            solver_types=solver_types,
+            solver_types=frozendict(solver_types),
             model_instance_id=_require_nonempty_exact_str(
                 value=raw.get("model_instance_id"), label="model instance ID"
             ),
@@ -2682,10 +2679,10 @@ def _metadata_from_manifest(  # noqa: C901, PLR0912, PLR0915
             params_fingerprint=_require_sha256(
                 value=raw.get("params_fingerprint"), label="parameter fingerprint"
             ),
-            value_schemas=value_schemas,
-            solver_identities=identities,
-            replay_routes=routes,
-            artifact_descriptors=descriptors,
+            value_schemas=frozendict(value_schemas),
+            solver_identities=frozendict(identities),
+            replay_routes=frozendict(routes),
+            artifact_descriptors=frozendict(descriptors),
             source=SolutionSource.PERSISTED,
             solver_api_version=SOLVER_API_VERSION,
             solution_schema_version=SOLUTION_SCHEMA_VERSION,
@@ -2835,7 +2832,7 @@ class _ArchiveFile:
         self.path = path
         self.handle: h5py.File | None = handle
         self.lock = threading.Lock()
-        self.completed_for: weakref.ref[_SolutionResultBoundary] | None = None
+        self.completed_for: weakref.ref[SolutionResult] | None = None
         self._fate = _ArchiveFate(path=path, handle=handle)
         weakref.finalize(self, _settle_archive, self._fate)
 
@@ -2947,7 +2944,7 @@ class DiskValueEntry(_LazyEntry):
             )
         return array
 
-    def materialize(self, *, template: ArtifactPayload | None = None) -> jax.Array:
+    def materialize(self, *, template: UncheckedArtifact | None = None) -> jax.Array:
         """Read the value onto the devices it was solved on.
 
         Raises:
@@ -2998,7 +2995,7 @@ class DiskPolicyEntry(_LazyEntry):
         return LoadState.UNLOADED
 
     def materialize(
-        self, *, template: ArtifactPayload | None = None
+        self, *, template: UncheckedArtifact | None = None
     ) -> ArtifactPayload:
         """Read the policy and place each leaf on the devices it was solved on.
 
@@ -3176,7 +3173,7 @@ class _SolutionArchiveFile:
     def _complete(
         self,
         *,
-        solution: _SolutionResultBoundary,
+        solution: SolutionResultBoundary,
         value_entries: list[JSONValue],
         written: frozendict[tuple[int, RegimeName], jax.ShapeDtypeStruct],
         artifact_entries: frozendict[ArtifactRef, dict[str, JSONValue]] = (
@@ -3332,7 +3329,7 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
             self._record["last_completed_step"] = min(self._written_periods)
             self._write_record()
 
-    def complete(self, *, solution: _SolutionResultBoundary) -> Path:
+    def complete(self, *, solution: SolutionResultBoundary) -> Path:
         """Add the result's artifacts and manifest, and publish the archive.
 
         Returns:
@@ -3438,7 +3435,7 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         """The file every block of this archive is read from."""
         return self._file
 
-    def complete(self, *, solution: _SolutionResultBoundary) -> Path:
+    def complete(self, *, solution: SolutionResultBoundary) -> Path:
         """Checksum every assembled value, add artifacts and manifest; publish.
 
         Returns:
@@ -3740,7 +3737,7 @@ def _archive_file_of(*, entry: _LazyEntry | FloatND) -> _ArchiveFile | None:
     return archive_file if isinstance(archive_file, _ArchiveFile) else None
 
 
-def _streamed_archive_of(*, solution: _SolutionResultBoundary) -> Path | None:
+def _streamed_archive_of(*, solution: SolutionResultBoundary) -> Path | None:
     """Return the archive a solve wrote for exactly this result, if there is one.
 
     Every value of the result must read from one complete archive that was

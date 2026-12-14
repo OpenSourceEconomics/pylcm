@@ -13,7 +13,7 @@ preserved within the sharded and unsharded parts of each group.
 """
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from _lcm.engine import VariableInfo, Variables
 from _lcm.grids import ContinuousGrid, Grid
@@ -21,13 +21,6 @@ from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.typing import ActionName, StateName, StateOrActionName
 from lcm.phased import Phased
 lazy from lcm.regime import Regime as UserRegime
-
-if TYPE_CHECKING:
-    type _RegimeClass = type[UserRegime]
-else:
-    # `lcm.__init__` binds `UserRegime` by calling `_bind_forward_refs`, so the
-    # class is not yet resolvable when that call is checked.
-    type _RegimeClass = object
 
 
 def from_regime(
@@ -126,19 +119,6 @@ def carried_state_grids(user_regime: UserRegime) -> dict[StateName, Grid]:
         for name, spec in user_regime.states.items()
         if isinstance(spec, Phased) and callable(spec.solve)
     }
-
-
-def _bind_forward_refs(*, regime_cls: _RegimeClass) -> None:
-    """Bind `UserRegime` into this module's globals.
-
-    The package claw rewrites string annotations on `from_regime`,
-    `get_grids`, and similar helpers into runtime forward references
-    resolved against this module's globals. `lcm.__init__` calls this
-    helper once the user-facing `Regime` is loaded so the refs resolve
-    at call time without depending on an ad-hoc assignment from outside
-    the module.
-    """
-    globals()["UserRegime"] = regime_cls
 
 
 def _grid_states(user_regime: UserRegime) -> dict[StateName, Grid]:

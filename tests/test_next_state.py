@@ -82,6 +82,7 @@ def test_get_next_state_function_with_solve_target() -> None:
         age=jnp.asarray(1.0),
         **flat_regime_params,
     )
+    assert isinstance(got, frozendict)
     assert got == {"next_wealth": 1.05 * (20 - 10)}
 
 
@@ -132,6 +133,8 @@ def test_get_next_state_function_with_simulate_target() -> None:
 
     got = got_func(state=jnp.array([1.0, 2.0]))
 
+    assert isinstance(got, frozendict)
+    assert isinstance(got["mock"], frozendict)
     assert set(got.keys()) == {"mock"}
     assert set(got["mock"].keys()) == {"next_a", "next_b"}
     assert jnp.array_equal(got["mock"]["next_a"], jnp.array([2.0, 4.0]))

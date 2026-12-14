@@ -15,7 +15,7 @@ from beartype import beartype
 from _lcm.beartype_conf import CATEGORICAL_CONF
 from _lcm.grids.categorical import get_category_codes, validate_category_class
 from _lcm.grids.discrete import MISSING_CAT_CODE
-from _lcm.typing import DataclassInstance, JaxDict
+from _lcm.typing import DataclassInstance
 from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import CategoricalDefinitionError
@@ -29,11 +29,18 @@ _INT32_MAX = int(np.iinfo(np.int32).max)
 _FLOAT32_MAX = float(np.finfo(np.float32).max)
 
 
+# Model authors can use dictionary literals for the table and each row.
+type _CategoryRow = (
+    dict[str, CharacteristicValue] | frozendict[str, CharacteristicValue]
+)
+type _CategoryRows = dict[str, _CategoryRow] | frozendict[str, _CategoryRow]
+
+
 @beartype(conf=CATEGORICAL_CONF)
 def characteristics(
     *,
     category_class: type[DataclassInstance],
-    by_category: JaxDict[str, JaxDict[str, CharacteristicValue]],
+    by_category: _CategoryRows,
 ) -> frozendict[str, np.ndarray]:
     """Check a table of category characteristics and return it by code.
 
@@ -193,7 +200,7 @@ def _prepare_value(*, name: str, value: ValueND | int) -> ValueND | None:
 
 def _check_rows(
     *,
-    by_category: JaxDict[str, JaxDict[str, CharacteristicValue]],
+    by_category: _CategoryRows,
     cases: tuple[str, ...],
     names: tuple[str, ...],
 ) -> list[str]:

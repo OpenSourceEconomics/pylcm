@@ -2298,7 +2298,7 @@ def test_the_planner_reserves_every_agents_state_for_several_chunks() -> None:
     devices = (jax.devices()[0],)
 
     reserved = chunk_admission._population_carry_bytes(
-        initial_conditions=initial_conditions, agent_devices=devices
+        initial_conditions=frozendict(initial_conditions), agent_devices=devices
     )
 
     columns = sum(int(column.nbytes) for column in initial_conditions.values())

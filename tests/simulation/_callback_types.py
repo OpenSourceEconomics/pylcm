@@ -28,7 +28,7 @@ from _lcm.simulation import (
 from _lcm.simulation.operand_placement import _OperandValue
 from _lcm.simulation.residency import DeviceBufferFootprint
 from _lcm.simulation.runtime import SimulationDispatchContext
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue, ShapeDtypePytree, SolutionResultBoundary
 from lcm.typing import ReferenceName
 
 
@@ -180,7 +180,7 @@ class EntryCapture(TypedDict):
     execution: entry_inputs.ResolvedExecution
     params: entry_inputs.UserParams
     initial_conditions: entry_inputs.EntryCallerInputs
-    solution: entry_inputs.SolutionResultBoundary | None
+    solution: SolutionResultBoundary | None
 
 
 class ChunkPreparation(TypedDict):
@@ -277,7 +277,7 @@ class DiagnosticInputs(TypedDict, total=False):
 
 
 class SolutionResolution(TypedDict):
-    solution: model_module._SolutionResultBoundary
+    solution: SolutionResultBoundary
     flat_params: model_module.FlatParams
     entry_allocations: NotRequired[model_module.SimulationEntryAllocations | None]
     process_grid_resolver: NotRequired[model_module.ProcessGridResolver | None]

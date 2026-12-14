@@ -73,8 +73,8 @@ type _FiniteDecisionOutput = tuple[
 type PreparedDecisionProfile = tuple[
     jax.ShapeDtypeStruct,
     jax.ShapeDtypeStruct,
-    dict[str, jax.ShapeDtypeStruct],
-    dict[str, jax.ShapeDtypeStruct],
+    frozendict[str, jax.ShapeDtypeStruct],
+    frozendict[str, jax.ShapeDtypeStruct],
 ]
 
 
@@ -540,7 +540,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                         sharding=agent,
                     )
         arguments = transition_arguments(
-            current_shocks=frozendict(current_shocks),
+            current_shocks=current_shocks,
             states=states,
             carried=carried,
             process_nodes=(

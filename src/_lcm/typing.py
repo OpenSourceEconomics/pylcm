@@ -8,11 +8,9 @@ they are re-exported here so engine-internal code can import everything from
 """
 
 from collections.abc import Hashable, Sequence
-from dataclasses import Field
 from typing import (
     TYPE_CHECKING,
     Annotated,
-    ClassVar,
     Literal,
     Protocol,
     runtime_checkable,
@@ -21,7 +19,7 @@ from typing import (
 import jax
 import numpy as np
 import numpy.typing as npt
-from beartype.vale import Is, IsInstance
+from beartype.vale import Is
 from jax import Array
 from jaxtyping import Int, Key
 
@@ -36,6 +34,7 @@ from lcm.typing import (
     Age,
     BoolND,
     ContinuousState,
+    DataclassInstance,
     DiscreteGridValue,  # noqa: F401
     DiscreteState,
     Float1D,
@@ -64,9 +63,7 @@ lazy from _lcm.egm.published_policy import (
 )
 lazy from _lcm.execution.output_layout import StateAxesLeading
 lazy from _lcm.solution.host_values import _ViewPeriods
-lazy from _lcm.solution.solver_diagnostics import SolverDiagnostics
 lazy from lcm._solver_api.authority import _ArtifactLeafToken
-lazy from lcm._solver_api.replay import ContinuationArtifact
 lazy from lcm._solver_api.stores import ValueStore
 lazy from lcm.solver_api import ArtifactKey
 
@@ -87,9 +84,14 @@ type QualifiedName = str
 type RegimeNamesToIds = frozendict[RegimeName, ScalarInt]
 type RegimeIdsToNames = frozendict[int, RegimeName]
 
-# Direct JAX calls preserve dict operands. Memory admission rebuilds them
-# as frozen nodes. Changing either type changes the compiled tree definition.
-type JaxDict[K, V] = dict[K, V] | frozendict[K, V]
+if TYPE_CHECKING:
+    from lcm._solver_api.result import SolutionResult
+
+    type SolutionResultBoundary = SolutionResult
+else:
+    # Check the exact class before reading a caller's solution. Looking up
+    # a value can read an archive or copy an array to the device.
+    type SolutionResultBoundary = object
 
 
 type EconFunctionsMapping = frozendict[FunctionName, EconFunction]
@@ -104,10 +106,9 @@ type StatesPerRegime = frozendict[RegimeName, RegimeStates]
 
 # Post-canonicalization form — emitted by `canonicalize_initial_conditions`
 # and consumed by `validate_initial_conditions`, `simulate`, and persistence.
-# Direct callers can supply a dictionary. Canonicalization returns
-# a frozen snapshot. Values are 1-D arrays
-# of length `n_agents`; the validator checks the rank-1 invariant.
-type InitialConditions = JaxDict[
+# Model.simulate accepts a dictionary. The engine receives a frozen snapshot
+# with one array of length `n_agents` per state.
+type InitialConditions = frozendict[
     StateName | Literal["regime_id", "own_member"], Float1D | Int1D
 ]
 
@@ -134,7 +135,8 @@ type EconFunctionArg = (
 type FrozenEconFunctionKwargs = frozendict[ReferenceName, EconFunctionArg]
 
 type EconFunctionKwargs = (
-    JaxDict[ReferenceName, EconFunctionArg]
+    FrozenEconFunctionKwargs
+    | dict[ReferenceName, EconFunctionArg]
     | dict[ReferenceName, ValueND]
     | dict[ReferenceName, ParamsLeaf]
     | dict[ReferenceName, IntND]
@@ -168,17 +170,24 @@ type AvailableOperands = frozendict[str, PytreeValue]
 
 type QAndFArg = (
     EconFunctionArg
-    | JaxDict[RegimeName, FloatND]
-    | JaxDict[RegimeName, JaxDict[QualifiedName, ParamsLeaf]]
+    | frozendict[RegimeName, FloatND]
+    | frozendict[RegimeName, frozendict[QualifiedName, ParamsLeaf]]
     | frozendict[QueryKey, QueryArguments]
     | StaticWidth
 )
-type QAndFKwargs = JaxDict[ReferenceName, QAndFArg] | EconFunctionKwargs
+# Python always collects **kwargs in a dict. The engine can also pass a
+# previously frozen set of arguments to the same reader.
+type QAndFKwargs = (
+    dict[ReferenceName, QAndFArg]
+    | frozendict[ReferenceName, QAndFArg]
+    | EconFunctionKwargs
+)
 
-# Recursive read-only traversal is covariant in the child type. A mutable
-# dict[str, Array] cannot be passed as dict[str, PytreeValue] because that
-# would allow insertion of other leaves. At runtime only these two concrete
-# JAX containers are accepted. Ordinary engine fields use their exact type.
+# Generic tree readers also see local dictionaries. For example, the query
+# evaluator maps lanes over a dict of shock codes. A reader can inspect those
+# arrays, but it must not insert other leaves such as tuples. A parameter of
+# type dict[str, PytreeValue] would allow that write. Give the type checker
+# only read operations. Keep concrete types on model and solver interfaces.
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
@@ -190,7 +199,7 @@ if TYPE_CHECKING:
         def __iter__(self) -> Iterator[K]: ...
         def __len__(self) -> int: ...
 else:
-    type _TreeDict[K, V] = JaxDict[K, V]
+    type _TreeDict[K, V] = dict[K, V] | frozendict[K, V]
 
 # A value tree as the engine hands it to JAX: arrays and Python scalars at the
 # leaves, nested in tuples, lists and string-keyed mappings. The beartype claw
@@ -232,7 +241,6 @@ type PytreeValue = (
     | MappingLeaf
     | SequenceLeaf
     | DataclassInstance
-    | _PluginPytree
     | tuple[PytreeValue, ...]
     | list[PytreeValue]
     | _TreeDict[str, PytreeValue]
@@ -269,7 +277,6 @@ type PytreeByPeriod = (
     | MappingLeaf
     | SequenceLeaf
     | DataclassInstance
-    | _PluginPytree
     | tuple[PytreeByPeriod, ...]
     | list[PytreeByPeriod]
     | _TreeDict[str, PytreeByPeriod]
@@ -318,7 +325,6 @@ type ArgumentTree = (
     | MappingLeaf
     | SequenceLeaf
     | DataclassInstance
-    | _PluginPytree
     | tuple[ArgumentTree, ...]
     | list[ArgumentTree]
     | _TreeDict[str, ArgumentTree]
@@ -368,7 +374,6 @@ type FootprintTree = (
     | MappingLeaf
     | SequenceLeaf
     | DataclassInstance
-    | _PluginPytree
     | tuple[FootprintTree, ...]
     | list[FootprintTree]
     | _TreeDict[Hashable, FootprintTree]
@@ -376,21 +381,27 @@ type FootprintTree = (
 )
 
 
+# Solvers can define their own frozen records. The artifact validator checks
+# the exact class, fields and array shapes against the solver declaration.
+# A record or tuple can contain an absent child.
+type ArtifactPayload = (
+    jax.Array
+    | HostArray
+    | np.generic
+    | bool
+    | int
+    | float
+    | DataclassInstance
+    | tuple[ArtifactPayload, ...]
+    | None
+)
+
 if TYPE_CHECKING:
-    # A payload a solver publishes under an artifact key: a simulation policy, a
-    # continuation artifact, solver diagnostics, or a value tree.
-    type ArtifactPayload = (
-        SimulationPolicy | ContinuationArtifact | SolverDiagnostics | PytreeValue
-    )
-    # A solver plugin's continuation artifact, which a value tree may carry.
-    type _PluginPytree = ContinuationArtifact
+    type UncheckedArtifact = ArtifactPayload
 else:
-    # Solver plugins publish payload classes of their own; the claw checks nothing
-    # here rather than run `isinstance` against a protocol on plugin objects.
-    type ArtifactPayload = object
-    # A plugin artifact inside a value tree is checked as the registered
-    # dataclass it is, never against the protocol.
-    type _PluginPytree = DataclassInstance
+    # Let the validator check a solver's input before any automatic check
+    # can inspect its fields or run code on a foreign object.
+    type UncheckedArtifact = object
 
 
 if TYPE_CHECKING:
@@ -429,7 +440,7 @@ type ShardingTree = (
     jax.sharding.Sharding
     | tuple[ShardingTree, ...]
     | list[ShardingTree]
-    | _TreeDict[str, ShardingTree]
+    | frozendict[str, ShardingTree]
     | None
 )
 
@@ -458,16 +469,9 @@ type FrozenJSONValue = (
 type HostArray = npt.NDArray[np.generic]
 
 
-@runtime_checkable
-class DataclassInstance(Protocol):
-    """An instance of any dataclass."""
-
-    __dataclass_fields__: ClassVar[dict[str, Field[object]]]  # noqa: PAN001 - a dataclass field may hold any value
-
-
-type Params = JaxDict[
+type Params = frozendict[
     str,
-    ParamsLeaf | JaxDict[str, ParamsLeaf | JaxDict[str, ParamsLeaf]],
+    ParamsLeaf | frozendict[str, ParamsLeaf | frozendict[str, ParamsLeaf]],
 ]
 
 # Internal regime parameters: A flat mapping with function-qualified names.
@@ -530,15 +534,19 @@ if TYPE_CHECKING:
         | _ViewPeriods[SimulationPolicy]
     )
 else:
-    # A runtime check samples one entry of a mapping, and a view or a value store
-    # reads an entry on lookup, copying it onto the device: the claw checks a
-    # frozendict's outer level and only the class of a view or a store.
+    # Reading values[step][regime] can load an archive entry or copy an array
+    # to the device. Check only the class of a view or store. The runtime
+    # checker does not inspect rows of a frozendict. ValueStore checks every
+    # row when it accepts a solver's table.
     type PeriodToRegimeToVArr = (
-        frozendict[int, object]
-        | Annotated[object, IsInstance[_ViewPeriods, ValueStore]]
+        frozendict[int, frozendict[RegimeName, object]]
+        | Annotated[
+            object, Is[lambda view: isinstance(view, (_ViewPeriods, ValueStore))]
+        ]
     )
     type PeriodToRegimeToSimulationPolicy = (
-        frozendict[int, object] | Annotated[object, IsInstance[_ViewPeriods]]
+        frozendict[int, frozendict[RegimeName, object]]
+        | Annotated[object, Is[lambda view: isinstance(view, _ViewPeriods)]]
     )
 
 
@@ -781,12 +789,11 @@ class NextStateSimulationFunction(Protocol):
 class NextStateSolutionFunction(Protocol):
     """The function that computes one target's next states during the solution.
 
-    Returns a flat mapping `{next_<state>: array}`. The mapping is the plain
-    dict the `dags` composition returns.
+    Returns a frozen table with one array per next state.
 
     """
 
     def __call__(
         self,
         **kwargs: EconFunctionArg,
-    ) -> dict[TransitionFunctionName, DiscreteState | ContinuousState]: ...
+    ) -> frozendict[TransitionFunctionName, DiscreteState | ContinuousState]: ...

@@ -225,6 +225,11 @@ multiple outputs, list each state exactly once in `output_order`.
 `probabilities` returns a vector of length `support_size`, and each `outputs` entry
 projects a sampled joint node into one target state.
 
+A literal support can use a plain dictionary. PyLCM freezes it when you declare the
+transition. A support function must return a `frozendict` at every mapping level, just
+like other model functions. For example, use
+`return frozendict({"wealth": wealth_nodes})`.
+
 Joint laws occupy the separate `Regime.joint_transitions` slot. Its public shape is a
 mapping from target regime, to local joint-node name, to the `JointTransition`:
 

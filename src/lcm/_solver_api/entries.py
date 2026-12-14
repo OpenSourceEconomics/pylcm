@@ -20,6 +20,7 @@ from lcm._solver_api.authority import (
 from lcm._solver_api.identity import (
     ArtifactPayload,
     LoadState,
+    UncheckedArtifact,
 )
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import CanonicalArrayWriter, FloatND
@@ -51,7 +52,7 @@ class _LazyEntry(ABC):
 
     @abstractmethod
     def materialize(
-        self, *, template: ArtifactPayload | None = None
+        self, *, template: UncheckedArtifact | None = None
     ) -> ArtifactPayload:
         """Load and verify the entry, optionally rebuilding a declared PyTree."""
 
@@ -103,8 +104,8 @@ class _LazyEntry(ABC):
 
 def _materialize_entry(
     *,
-    entry: _LazyEntry | ArtifactPayload,
-    template: ArtifactPayload | None = None,
+    entry: _LazyEntry | UncheckedArtifact,
+    template: UncheckedArtifact | None = None,
     template_snapshot: _CanonicalArtifactTemplate | None = None,
     array_writer: CanonicalArrayWriter | None = None,
     array_copier: _ArrayCopier | None = None,
@@ -189,7 +190,7 @@ class _CanonicalArtifactEntry(_LazyEntry):
         )
 
     def materialize(
-        self, *, template: ArtifactPayload | None = None
+        self, *, template: UncheckedArtifact | None = None
     ) -> ArtifactPayload:
         """Return a fresh graph; eager-entry compatibility ignores raw templates."""
         del template
@@ -214,7 +215,7 @@ class _CanonicalArtifactEntry(_LazyEntry):
 
 def _canonical_artifact_entry_from_authority(
     *,
-    payload: ArtifactPayload,
+    payload: UncheckedArtifact,
     authority: ArtifactAuthority,
     borrow: bool = False,
     array_writer: CanonicalArrayWriter | None = None,
@@ -257,7 +258,7 @@ def _canonical_artifact_entry_from_authority(
 
 def _copy_solution_value(
     *,
-    value: ArtifactPayload | _LazyEntry,
+    value: UncheckedArtifact | _LazyEntry,
     label: str,
     array_copier: _ArrayCopier | None = None,
 ) -> _SolutionValue:
@@ -300,7 +301,9 @@ class _CanonicalValueEntry(_LazyEntry):
         """An owned eager value is already loaded."""
         return LoadState.LOADED
 
-    def materialize(self, *, template: ArtifactPayload | None = None) -> _SolutionValue:
+    def materialize(
+        self, *, template: UncheckedArtifact | None = None
+    ) -> _SolutionValue:
         """Return an independent numerical value."""
         del template
         return self._fresh()

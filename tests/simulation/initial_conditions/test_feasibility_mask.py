@@ -130,11 +130,13 @@ def test_constraint_not_checked_for_unused_regime() -> None:
 
     assert model.ages is not None
     validate_initial_conditions(
-        initial_conditions={
-            "age": jnp.array([2.0]),
-            "wealth": jnp.array([40.0]),
-            "regime_id": jnp.array([_dead]),
-        },
+        initial_conditions=frozendict(
+            {
+                "age": jnp.array([2.0]),
+                "wealth": jnp.array([40.0]),
+                "regime_id": jnp.array([_dead]),
+            }
+        ),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,
@@ -153,11 +155,13 @@ def test_constraint_checked_for_starting_regime() -> None:
     assert model.ages is not None
     with pytest.raises(InvalidInitialConditionsError, match="infeasible"):
         validate_initial_conditions(
-            initial_conditions={
-                "age": jnp.array([0.0]),
-                "wealth": jnp.array([40.0]),
-                "regime_id": jnp.array([_alive]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.array([0.0]),
+                    "wealth": jnp.array([40.0]),
+                    "regime_id": jnp.array([_alive]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -180,11 +184,13 @@ def test_mixed_regimes_constraint_only_checked_for_starting_regime() -> None:
     assert model.ages is not None
     with pytest.raises(InvalidInitialConditionsError, match="infeasible"):
         validate_initial_conditions(
-            initial_conditions={
-                "age": jnp.array([0.0, 2.0]),
-                "wealth": jnp.array([40.0, 40.0]),
-                "regime_id": jnp.array([_alive, _dead]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.array([0.0, 2.0]),
+                    "wealth": jnp.array([40.0, 40.0]),
+                    "regime_id": jnp.array([_alive, _dead]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -203,11 +209,13 @@ def test_action_free_regime_state_only_constraint_rejects_violating_agent() -> N
     assert model.ages is not None
     with pytest.raises(InvalidInitialConditionsError, match="infeasible"):
         validate_initial_conditions(
-            initial_conditions={
-                "age": jnp.array([2.0, 2.0]),
-                "wealth": jnp.array([-1.0, 5.0]),
-                "regime_id": jnp.array([_dead, _dead]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.array([2.0, 2.0]),
+                    "wealth": jnp.array([-1.0, 5.0]),
+                    "regime_id": jnp.array([_dead, _dead]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -230,14 +238,14 @@ def test_action_free_regime_state_only_constraint_accepts_satisfying_agents() ->
 
     assert model.ages is not None
     validate_initial_conditions(
-        initial_conditions=initial,
+        initial_conditions=frozendict(initial),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,
         ages=model.ages,
     )
     mask = initial_conditions_feasibility_mask(
-        initial_conditions=initial,
+        initial_conditions=frozendict(initial),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,
@@ -310,11 +318,13 @@ def test_feasibility_mask_marks_each_agent_in_caller_order() -> None:
 
     assert model.ages is not None
     mask = initial_conditions_feasibility_mask(
-        initial_conditions={
-            "age": jnp.array([0.0, 0.0, 0.0, 0.0]),
-            "wealth": jnp.array([0.25, 5.0, 0.3, 7.0]),
-            "regime_id": jnp.array([_working_life] * 4),
-        },
+        initial_conditions=frozendict(
+            {
+                "age": jnp.array([0.0, 0.0, 0.0, 0.0]),
+                "wealth": jnp.array([0.25, 5.0, 0.3, 7.0]),
+                "regime_id": jnp.array([_working_life] * 4),
+            }
+        ),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,
@@ -335,11 +345,13 @@ def test_feasibility_mask_scatters_regime_verdicts_into_interleaved_rows() -> No
 
     assert model.ages is not None
     mask = initial_conditions_feasibility_mask(
-        initial_conditions={
-            "age": jnp.array([0.0, 2.0, 1.0, 2.0]),
-            "wealth": jnp.array([0.5, -1.0, 60.0, 5.0]),
-            "regime_id": jnp.array([_alive, _dead, _alive, _dead]),
-        },
+        initial_conditions=frozendict(
+            {
+                "age": jnp.array([0.0, 2.0, 1.0, 2.0]),
+                "wealth": jnp.array([0.5, -1.0, 60.0, 5.0]),
+                "regime_id": jnp.array([_alive, _dead, _alive, _dead]),
+            }
+        ),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,

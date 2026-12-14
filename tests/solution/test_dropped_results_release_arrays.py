@@ -72,7 +72,7 @@ def _live_value_entries() -> int:
 def test_dropped_value_stores_release_their_values() -> None:
     """Constructing and discarding stores leaves none of their values alive."""
     for _ in range(8):
-        ValueStore({0: {"alive": np.zeros(_VALUE_LENGTH)}})
+        ValueStore(frozendict({0: frozendict({"alive": np.zeros(_VALUE_LENGTH)})}))
 
     assert _live_holders(_VALUE_LENGTH) == 0
 

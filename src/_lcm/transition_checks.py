@@ -128,7 +128,6 @@ from _lcm.typing import (
     FlatParams,
     FlatRegimeParams,
     HostArray,
-    JaxDict,
     PytreeChild,
     PytreeValue,
     RegimeName,
@@ -235,7 +234,7 @@ jax.tree_util.register_pytree_with_keys(
 
 
 type _OffGridOutput = IntND | BoundedResult[IntND] | _CurrentIIDOffGridCounts
-type _OffGridGrid = JaxDict[StateOrActionName, FloatND | IntND | HostArray]
+type _OffGridGrid = frozendict[StateOrActionName, FloatND | IntND | HostArray]
 type _OffGridArguments = (
     frozendict[ReferenceName, PytreeValue] | dict[ReferenceName, PytreeValue]
 )
@@ -263,9 +262,7 @@ type _RegimeProbabilityOutput = tuple[
 ]
 # What a law evaluated on feasible rows returns, by name: a regime law's target
 # probabilities, or the codes deterministic laws of discrete states land on.
-type _FeasibleRowsLawOutput = (
-    frozendict[str, ValueND] | dict[str, FloatND | IntND] | dict[str, IntND]
-)
+type _FeasibleRowsLawOutput = frozendict[str, ValueND]
 type _FeasibleRowsOutput = tuple[
     _FeasibleRowsLawOutput, BoolND, dict[StateOrActionName, FloatND | IntND]
 ]
@@ -836,10 +833,12 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
     if current_plan is not None:
         scalar_inputs.update(
             {
-                CURRENT_IID_ARGUMENT: {
-                    name: flat_params.get(name, {})
-                    for name, _, _ in current_plan.bindings
-                },
+                CURRENT_IID_ARGUMENT: frozendict(
+                    {
+                        name: flat_params.get(name, frozendict({}))
+                        for name, _, _ in current_plan.bindings
+                    }
+                ),
                 CURRENT_IID_NODES_ARGUMENT: current_plan.node_operands,
                 CURRENT_IID_ROWS_ARGUMENT: current_plan.indices,
             }
@@ -856,9 +855,9 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
                 grid_names=grid_names,
                 **owned_inputs,
             )
-            return count(grid_args=available, scalar_kwargs=scalar_kwargs)
+            return count(grid_args=frozendict(available), scalar_kwargs=scalar_kwargs)
         return _off_grid_counts_law(
-            grid_args=available,
+            grid_args=frozendict(available),
             scalar_kwargs=scalar_kwargs,
             grid_names=grid_names,
             func=(
@@ -1324,8 +1323,8 @@ class _OffGridCell:
     caller sums them together with the cells in one reduction.
     """
 
-    next_inputs: Callable[..., dict[str, FloatND | IntND]]
-    weights: Callable[..., dict[str, FloatND | IntND]]
+    next_inputs: Callable[..., frozendict[str, FloatND | IntND]]
+    weights: Callable[..., frozendict[str, FloatND | IntND]]
     feasibility: Callable[..., BoolND | BoundedResult[BoolND]]
     regime_law: Callable[..., frozendict[RegimeName, FloatND]]
     reader: Callable[..., IntND]
@@ -1836,7 +1835,7 @@ def _evaluate_feasible_rows(
     )
     probabilities, feasible, point = cast("_FeasibleRowsOutput", produced)
     return (
-        frozendict(probabilities),
+        probabilities,
         jnp.atleast_1d(feasible),
         frozendict(point),
     )
@@ -1860,7 +1859,9 @@ def _feasible_rows_law(
         probabilities, feasible = point_call()
         # A constant law may return its code as a Python `int`.
         return (
-            {name: jnp.asarray(value) for name, value in probabilities.items()},
+            frozendict(
+                {name: jnp.asarray(value) for name, value in probabilities.items()}
+            ),
             jnp.asarray(feasible),
             {},
         )
@@ -2803,10 +2804,10 @@ def _find_discrete_law_off_grid(
     )
     arguments = frozendict(
         {
-            "grid_args": grid_args,
-            "scalar_kwargs": {
-                key: value for key, value in scalar_kwargs.items() if key in reads
-            },
+            "grid_args": frozendict(grid_args),
+            "scalar_kwargs": frozendict(
+                {key: value for key, value in scalar_kwargs.items() if key in reads}
+            ),
         }
     )
     widths = (
@@ -2884,7 +2885,7 @@ def _build_discrete_off_grid_search(
 
 def _discrete_off_grid_search(  # noqa: C901
     *,
-    grid_args: JaxDict[StateOrActionName, FloatND | IntND],
+    grid_args: frozendict[StateOrActionName, FloatND | IntND],
     scalar_kwargs: EconFunctionKwargs,
     law: Callable[..., _FeasibleRowsLawOutput],
     feasibility: Callable[..., BoolND],
@@ -3608,7 +3609,7 @@ def _validate_joint_probabilities(
 
 def _evaluate_joint_weights(
     *,
-    func: Callable[..., dict[str, FloatND | IntND]],
+    func: Callable[..., frozendict[str, FloatND | IntND]],
     state_action_space: StateActionSpace,
     extra_grids: frozendict[StateOrActionName, FloatND | IntND],
     regime_params: FlatRegimeParams,
@@ -3689,9 +3690,9 @@ def _evaluate_joint_weights(
             memory=memory,
         )
     )
-    weights = cast("dict[str, FloatND | IntND]", produced)
+    weights = cast("frozendict[str, FloatND | IntND]", produced)
     n_cells = prod(array.size for array in grid_args.values()) if grid_args else None
-    return frozendict(weights), n_cells
+    return weights, n_cells
 
 
 def _joint_weight_law(
@@ -3699,8 +3700,8 @@ def _joint_weight_law(
     grid_args: frozendict[StateOrActionName, FloatND | IntND],
     scalar_kwargs: EconFunctionKwargs,
     grid_names: tuple[StateOrActionName, ...],
-    func: Callable[..., dict[str, FloatND | IntND]],
-) -> dict[str, FloatND | IntND]:
+    func: Callable[..., frozendict[str, FloatND | IntND]],
+) -> frozendict[str, FloatND | IntND]:
     """Evaluate a joint weight DAG and its Cartesian grid in one producer."""
     if not grid_names:
         return func(**scalar_kwargs)

@@ -1239,7 +1239,9 @@ class _NEGMPeriodKernel:
                 **{_KEEPER_VALUE: keeper_value, _KEEPER_CARRY: keeper_carry},
             ),
         )
-        return KernelOutput(value=V_arr, continuations={EGM_CONTINUATION: carry})
+        return KernelOutput(
+            value=V_arr, continuations=frozendict({EGM_CONTINUATION: carry})
+        )
 
 
 def _with_member_axis_programs(
@@ -1504,10 +1506,12 @@ def _run_nested_feasibility_kernel(
     if evaluated.continuation_read_counts is not None:
         return ContinuationCountedKernelOutput(
             value=value,
-            continuations={EGM_CONTINUATION: carry},
+            continuations=frozendict({EGM_CONTINUATION: carry}),
             continuation_read_counts=evaluated.continuation_read_counts,
         )
-    return KernelOutput(value=value, continuations={EGM_CONTINUATION: carry})
+    return KernelOutput(
+        value=value, continuations=frozendict({EGM_CONTINUATION: carry})
+    )
 
 
 def _nested_outer_sweep_program(

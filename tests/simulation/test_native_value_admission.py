@@ -326,12 +326,12 @@ def test_invalid_native_envelope_is_rejected_before_archive_read(
     elif malformed == "coverage":
         coordinates = dict(_native_entries(loaded))
         coordinates.pop(next(reversed(coordinates)))
-        loaded = replace(loaded, values=ValueStore(coordinates))
+        loaded = replace(loaded, values=ValueStore(frozendict(coordinates)))
     else:
         schemas = dict(loaded.metadata.value_schemas)
         schemas.pop(next(reversed(schemas)))
         loaded = replace(
-            loaded, metadata=replace(loaded.metadata, value_schemas=schemas)
+            loaded, metadata=replace(loaded.metadata, value_schemas=frozendict(schemas))
         )
 
     def forbidden[Ignored](**kwargs: Ignored) -> Never:
@@ -843,7 +843,7 @@ def test_owned_artifact_store_refuses_unknown_entry_before_override(
             unknown.materialize_from_template_snapshot(template_snapshot=declaration)
         assert effects == ["snapshot"]
         effects.clear()
-        store = ArtifactStore({ref: unknown})
+        store = ArtifactStore(frozendict({ref: unknown}))
         # Unknown entries must be rejected before their snapshot override runs.
         materialize = cast(
             "Callable[..., ArtifactPayload]", store._materialize_from_template_snapshot

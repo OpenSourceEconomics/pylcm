@@ -1,7 +1,5 @@
 """A joint transition is realized after the source action is chosen."""
 
-from collections.abc import Mapping
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -42,7 +40,7 @@ def _uniform() -> FloatND:
     return jnp.asarray([0.5, 0.5])
 
 
-def _next_payoff(*, choice: DiscreteAction, shock: Mapping[str, FloatND]) -> FloatND:
+def _next_payoff(*, choice: DiscreteAction, shock: frozendict[str, FloatND]) -> FloatND:
     risky = jnp.where(shock["high"], 10.0, 0.0)
     return jnp.where(choice == Choice.risky, risky, 6.0)
 

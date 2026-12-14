@@ -83,7 +83,6 @@ from _lcm.shock_projection import (
 from _lcm.time import describe_step
 from _lcm.typing import (
     AvailableOperands,
-    JaxDict,
     ProjectionOperands,
     PytreeValue,
     QueryArguments,
@@ -380,7 +379,7 @@ class OutsideValueTable:
     def __call__(
         self,
         *,
-        states: JaxDict[StateName, FloatND | IntND],
+        states: frozendict[StateName, FloatND | IntND],
         query_arguments: frozendict[QueryKey, QueryArguments],
     ) -> tuple[FloatND, BoolND, IntND]:
         """Return the values, the support and the reached-landing totals.
@@ -413,7 +412,7 @@ class OutsideValueTable:
         )
 
         def answer(
-            point: JaxDict[StateName, FloatND | IntND],
+            point: frozendict[StateName, FloatND | IntND],
         ) -> tuple[FloatND, BoolND, IntND]:
             result = (
                 InformationQueryCell(
@@ -442,7 +441,7 @@ class OutsideValueTable:
 
         value_shape, support_shape = self.shapes()
         if not states:
-            values, support, landings = answer({})
+            values, support, landings = answer(frozendict({}))
             return values, support, _query_landing_totals(counts=landings[None])
         # The axes follow the destination's state names, as `shapes` lays them
         # out; `states` is a compiled program's argument and has no order.
@@ -453,7 +452,7 @@ class OutsideValueTable:
             for state, coordinate in zip(names, mesh, strict=True)
         }
         values, support, landings = map_lanes(
-            function=answer, operands=points, batch_size=self.width
+            function=answer, operands=frozendict(points), batch_size=self.width
         )
         return (
             values.reshape(value_shape),

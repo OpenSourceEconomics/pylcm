@@ -165,7 +165,7 @@ class _GraphKernel:
         assert isinstance(out, tuple)
         value, artifact = out
         return KernelOutput(
-            value=value, continuations={self.continuation_key: artifact}
+            value=value, continuations=frozendict({self.continuation_key: artifact})
         )
 
 
@@ -521,7 +521,8 @@ def test_a_payload_of_another_type_than_the_route_declares_fails_the_preflight()
     mutated = dataclasses.replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts) | {ref: _Counter(count=jnp.zeros(()))}
+            frozendict(solution.replay_artifacts)
+            | frozendict({ref: _Counter(count=jnp.zeros(()))})
         ),
     )
     with pytest.raises(Exception, match=declared.__name__) as excinfo:
@@ -682,7 +683,7 @@ class _ValueOnlyPayload:
         msg = f"This continuation publishes no marginal in {state!r}."
         raise ValueError(msg)
 
-    def leaves(self) -> Mapping[tuple[str, ...], FloatND]:
+    def leaves(self) -> frozendict[tuple[str, ...], FloatND]:
         """Return the one published row by its path."""
         return frozendict({("rows",): self.rows})
 

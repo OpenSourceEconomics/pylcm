@@ -3,7 +3,7 @@
 import dataclasses
 import functools
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Literal, Self, cast
 
 import jax
@@ -130,8 +130,8 @@ def _counter_authority(*, template: Counter) -> ArtifactAuthority:  # noqa: PAN0
         ),
         payload_runtime_type=Counter,
         template=template,
-        container_runtime_types={(): Counter},
-        leaves={leaf.path: leaf},
+        container_runtime_types=frozendict({(): Counter}),
+        leaves=frozendict({leaf.path: leaf}),
         required=True,
     )
 
@@ -357,17 +357,19 @@ class _PeriodKernel:
             )
             return KernelOutput(
                 value=value,
-                continuations={COUNTER_KEY: continuation},
-                replay={
-                    POLICY_KEY: policy,
-                    OPTIONAL_REPLAY_KEY: optional_replay,
-                },
-                auxiliary={} if scratch is None else {SCRATCH_KEY: scratch},
+                continuations=frozendict({COUNTER_KEY: continuation}),
+                replay=frozendict(
+                    {
+                        POLICY_KEY: policy,
+                        OPTIONAL_REPLAY_KEY: optional_replay,
+                    }
+                ),
+                auxiliary=frozendict({} if scratch is None else {SCRATCH_KEY: scratch}),
             )
         value, continuation = cast("tuple[FloatND, Counter]", raw_output)  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
         return KernelOutput(
             value=value,
-            continuations={COUNTER_KEY: continuation},
+            continuations=frozendict({COUNTER_KEY: continuation}),
         )
 
 
@@ -440,13 +442,15 @@ class _ReferenceReader:
     def __call__(
         self,
         *,
-        states: Mapping[StateName, FloatND],
-        fallback_actions: Mapping[ActionName, FloatND],  # noqa: ARG002
+        states: frozendict[StateName, FloatND],
+        fallback_actions: frozendict[ActionName, FloatND],  # noqa: ARG002
     ) -> ActionOutput:
         """Read the stored policy at each simulated wealth value."""
         wealth = jnp.asarray(states["wealth"])
         return ActionOutput(
-            actions={"consumption": jnp.full_like(wealth, self.policy.values[0, 0])}
+            actions=frozendict(
+                {"consumption": jnp.full_like(wealth, self.policy.values[0, 0])}
+            )
         )
 
 
@@ -709,8 +713,8 @@ class ReferenceSolver(Solver):
             ),
             payload_runtime_type=Policy,
             template=Policy(values=jnp.zeros(state_shape, dtype=state_nodes.dtype)),
-            container_runtime_types={(): Policy},
-            leaves={policy_leaf.path: policy_leaf},
+            container_runtime_types=frozendict({(): Policy}),
+            leaves=frozendict({policy_leaf.path: policy_leaf}),
             axes=(wealth_axis, productivity_axis),
             state_roles=("wealth", "productivity"),
             action_roles=("consumption",),
@@ -730,7 +734,7 @@ class ReferenceSolver(Solver):
             ),
             payload_runtime_type=jax.Array,
             template=jnp.zeros(state_shape, dtype=state_nodes.dtype),
-            leaves={scratch_leaf.path: scratch_leaf},
+            leaves=frozendict({scratch_leaf.path: scratch_leaf}),
             axes=(wealth_axis, productivity_axis),
             state_roles=("wealth", "productivity"),
             required=True,
@@ -747,7 +751,7 @@ class ReferenceSolver(Solver):
             ),
             payload_runtime_type=jax.Array,
             template=jnp.zeros(state_shape, dtype=state_nodes.dtype),
-            leaves={scratch_leaf.path: scratch_leaf},
+            leaves=frozendict({scratch_leaf.path: scratch_leaf}),
             axes=(wealth_axis, productivity_axis),
             state_roles=("wealth", "productivity"),
         )

@@ -40,6 +40,7 @@ from _lcm.typing import (
     StateName,
 )
 from _lcm.utils.containers import by_position
+from _lcm.utils.dags import concatenate_frozen_functions
 from lcm.exceptions import ModelInitializationError
 from lcm.grids import DiscreteGrid
 from lcm.transition import _period_by_age
@@ -313,7 +314,7 @@ class _SuccessorEvaluator:
 class _Program:
     """One source-target-period evaluation over members times other discrete codes."""
 
-    func: Callable[..., tuple[dict[str, jax.Array], jax.Array]]
+    func: Callable[..., tuple[frozendict[str, jax.Array], jax.Array]]
     members: tuple[StateName, ...]
     member_reads: tuple[StateName, ...]
     other_names: tuple[ReferenceName, ...]
@@ -389,10 +390,9 @@ def _build_program(
             )
             raise ModelInitializationError(msg)
         laws[law_name] = phase.transitions[target][law_name]
-    law_func = concatenate_functions(
+    law_func: Callable[..., frozendict[str, jax.Array]] = concatenate_frozen_functions(
         functions=dict(functions) | laws,
         targets=[f"next_{member}" for member in members],
-        return_type="dict",
         enforce_signature=False,
     )
     if bad := offending(law_func):
@@ -449,7 +449,7 @@ def _build_program(
         len(other_codes), len(other_names)
     )
 
-    def evaluate(**row: jax.Array) -> tuple[dict[str, jax.Array], jax.Array]:
+    def evaluate(**row: jax.Array) -> tuple[frozendict[str, jax.Array], jax.Array]:
         values = row | scalars
         nexts = law_func(**{arg: values[arg] for arg in law_args})
         if feasibility is None:
