@@ -335,13 +335,13 @@ def period_nan_error(
     on the device. The error's partial solution is the values solved so far,
     read back from value storage only if someone reads it.
     """
-    rows = []
+    rows: tuple[_DiagnosticRow, ...] = ()
     # The period's rows are the last ones; walk back only through them.
     for row in reversed(diagnostic_rows):
         if row.period != period:
             break
         if row.has_nan:
-            rows.insert(0, row)
+            rows = (row, *rows)
     if not rows:
         return None
     partial = frozendict({**stored_values, period: period_values})
@@ -367,7 +367,7 @@ def period_nan_error(
 def _raise_first_nan_row(
     *,
     logger: logging.Logger,
-    diagnostic_rows: list[_DiagnosticRow],
+    diagnostic_rows: tuple[_DiagnosticRow, ...],
     solution: PeriodToRegimeToVArr,
     partial_solution: PeriodToRegimeToVArr,
     regimes: frozendict[RegimeName, Regime],

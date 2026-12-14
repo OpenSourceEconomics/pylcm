@@ -553,20 +553,23 @@ def fingerprint_solution_support(
     rather than deriving it again per solve.
     """
     return _fingerprint_resolved_solution_support(
-        support={
-            name: _grid_support(
-                regime=regime,
-                regime_params=regime_kernel_params(flat_params, regime_name=name),
-                process_grid_resolver=process_grid_resolver,
+        support=frozendict(
+            (
+                name,
+                _grid_support(
+                    regime=regime,
+                    regime_params=regime_kernel_params(flat_params, regime_name=name),
+                    process_grid_resolver=process_grid_resolver,
+                ),
             )
             for name, regime in regimes.items()
-        },
+        ),
         flat_params=flat_params,
     )
 
 
 def _fingerprint_resolved_solution_support(
-    *, support: dict[RegimeName, _Reachable], flat_params: FlatParams
+    *, support: frozendict[RegimeName, _Reachable], flat_params: FlatParams
 ) -> str:
     """Hash original base coordinates and parameter schemas in one shared format."""
     record = (
@@ -2960,14 +2963,16 @@ def _slot_state(value: _Reachable) -> frozendict[str, _Reachable]:
 
 
 def _contains_identity[Candidate](
-    *, value: Candidate, candidates: Iterable[Candidate]
+    *, value: Candidate, candidates: tuple[Candidate, ...] | frozenset[Candidate]
 ) -> bool:
     """Check a captured runtime allowlist without invoking overloaded equality."""
     return any(value is candidate for candidate in candidates)
 
 
 def _has_exact_type[Candidate](
-    *, value: Candidate, candidates: Iterable[type[Candidate]]
+    *,
+    value: Candidate,
+    candidates: tuple[type[Candidate], ...] | frozenset[type[Candidate]],
 ) -> bool:
     """Classify a value by type identity without invoking metaclass equality."""
     return _contains_identity(value=type(value), candidates=candidates)

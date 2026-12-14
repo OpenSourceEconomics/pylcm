@@ -199,7 +199,6 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     auxiliary: dict[ArtifactRef, ArtifactPayload] = dict(
         internal_result.auxiliary_artifacts
     )
-    diagnostics: dict[ArtifactRef, ArtifactPayload] = {}
     omissions: dict[ArtifactRef, OmissionReason] = {}
     declared_replay_policies: SolvedPolicies = frozendict(
         {
@@ -217,10 +216,8 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     )
 
     if retention.retains_replay:
-        _add_nested_artifacts(
-            target=replay,
-            nested=declared_replay_policies,
-            key=SIMULATION_POLICY,
+        replay.update(
+            _nested_artifacts(nested=declared_replay_policies, key=SIMULATION_POLICY)
         )
 
     if retention is ResultRetention.ALL_PERSISTABLE_ARTIFACTS:
@@ -235,10 +232,8 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
                     del store[ref]
                     omissions[ref] = OmissionReason.NOT_PERSISTED
 
-    _add_nested_artifacts(
-        target=diagnostics,
-        nested=internal_result.diagnostics,
-        key=SOLVER_DIAGNOSTICS,
+    diagnostics = _nested_artifacts(
+        nested=internal_result.diagnostics, key=SOLVER_DIAGNOSTICS
     )
 
     for period, regime_name in value_coordinates:
@@ -314,6 +309,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
         else:
             omissions[ref] = OmissionReason.UNSUPPORTED
 
+    frozen_replay = frozendict(replay)
     result = SolutionResult(
         values=(
             own_value_store(
@@ -330,7 +326,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
             array_copier=array_copier,
         ),
         replay_artifacts=own_artifact_store(
-            entries=frozendict(replay),
+            entries=frozen_replay,
             authorities=authority.artifacts,
             array_copier=array_copier,
         ),
@@ -409,7 +405,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
         ),
         omissions=frozendict(omissions),
         diagnostics=own_artifact_store(
-            entries=frozendict(diagnostics),
+            entries=diagnostics,
             authorities=authority.artifacts,
             array_copier=array_copier,
         ),
@@ -440,9 +436,9 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
                 else frozendict({})
             ),
             replay_artifacts=(
-                frozendict(replay)
-                if _holds_no_lazy_entry(replay)
-                else lazy_read_view(entries=frozendict(replay))
+                frozen_replay
+                if _holds_no_lazy_entry(frozen_replay)
+                else lazy_read_view(entries=frozen_replay)
             ),
             authority=authority,
             component_values=component_values,
@@ -453,8 +449,8 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
 
 
 def _holds_no_lazy_entry(
-    entries: dict[ArtifactRef, ArtifactPayload | _LazyEntry],
-) -> TypeGuard[dict[ArtifactRef, ArtifactPayload]]:
+    entries: frozendict[ArtifactRef, ArtifactPayload | _LazyEntry],
+) -> TypeGuard[frozendict[ArtifactRef, ArtifactPayload]]:
     """Whether every artifact is its payload itself, none a lazy entry."""
     return not any(isinstance(entry, _LazyEntry) for entry in entries.values())
 
@@ -611,16 +607,17 @@ def _graph_publishes_replay(*, regime: Regime, period: int) -> bool:
     return any(program.scope is ProgramScope.REPLAY for program in graph.values())
 
 
-def _add_nested_artifacts[Payload](
+def _nested_artifacts[Payload](
     *,
-    target: dict[ArtifactRef, Payload],
     nested: frozendict[int, frozendict[RegimeName, Payload]],
     key: ArtifactKey,
-) -> None:
+) -> frozendict[ArtifactRef, Payload]:
     """Flatten one existing period/regime mapping into addressed artifacts."""
-    for period, regime_to_payload in nested.items():
-        for regime, payload in regime_to_payload.items():
-            target[ArtifactRef(step=period, regime=regime, key=key)] = payload
+    return frozendict(
+        (ArtifactRef(step=period, regime=regime, key=key), payload)
+        for period, regime_to_payload in nested.items()
+        for regime, payload in regime_to_payload.items()
+    )
 
 
 __all__ = [
