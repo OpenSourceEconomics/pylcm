@@ -28,6 +28,8 @@ _ORG_REPO = "git@github.com:OpenSourceEconomics/OpenSourceEconomics.github.io.gi
 _BRANCH = "main"
 _SITE_DIR = Path(".benchmark-site")
 _SUBDIR = "pylcm-benchmarks"
+_RUNNER_PYTHON = "_work/pylcm/pylcm/.pixi/envs/benchmarks-cuda12/bin/python"
+_MAIN_PYTHON_SUFFIX = f"/actions-runner-main/{_RUNNER_PYTHON}"
 
 # Separates the benchmark label from the statistic label in a dashboard title.
 _TITLE_SEPARATOR = " \u2014 "
@@ -142,6 +144,8 @@ def _normalise_results(results_dir: Path) -> None:
 
     - the machine params of every result (all but `python`) to the machine's current
       `machine.json`, with the RAM in stable whole gigabytes;
+    - the graph's Python path to its original spelling across the runner rename,
+      preserving the recorded interpreter path in the top-level `python` field;
     - the version column of every result to null, which ASV treats as matching any
       version;
     - the names in `_RENAMED_BENCHMARKS` to their current names;
@@ -166,6 +170,10 @@ def _normalise_results(results_dir: Path) -> None:
                 continue
             data = json.loads(result_file.read_text(encoding="utf-8"))
             data["params"].update(current)
+            python = data["params"].get("python")
+            if isinstance(python, str) and python.endswith(_MAIN_PYTHON_SUFFIX):
+                root = python.removesuffix(_MAIN_PYTHON_SUFFIX)
+                data["params"]["python"] = f"{root}/actions-runner/{_RUNNER_PYTHON}"
             results = data["results"]
             for old, new in _RENAMED_BENCHMARKS.items():
                 if old in results:

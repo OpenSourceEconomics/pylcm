@@ -331,7 +331,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/websocket-client-1.9.2-pyh5ded981_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/zipp-4.1.2-pyh5ded981_0.conda
       - pypi: ./
-      - pypi: git+https://github.com/OpenSourceEconomics/aca-model.git?rev=93dadb90385259f3825b8195e55a0ce5296371e6#93dadb90385259f3825b8195e55a0ce5296371e6
+      - pypi: git+https://github.com/OpenSourceEconomics/aca-model.git?rev=1e62ee850a5fd0c6c6a35b920570df092f393bbc#1e62ee850a5fd0c6c6a35b920570df092f393bbc
       - pypi: https://files.pythonhosted.org/packages/00/0b/b170089cd44848f25dbc9efda08e5aa4a8402d9a13f0d4d0f3d7808be539/wadler_lindig-0.1.8-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/05/6d/78dc67a9e779e594b49bf62604034d3a6aa428a55afc729cafda4b7333e1/googleapis_common_protos-1.76.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/0c/74/bb970f876202aa0e8c4a1e9904f0b3482e73c752512962b7e957091d5acf/humanize-4.17.0-py3-none-any.whl
@@ -27732,9 +27732,9 @@ packages:
   - scipy>=1.16
   - xarray>=2026.1
   requires_python: '>=3.15'
-- pypi: git+https://github.com/OpenSourceEconomics/aca-model.git?rev=93dadb90385259f3825b8195e55a0ce5296371e6#93dadb90385259f3825b8195e55a0ce5296371e6
+- pypi: git+https://github.com/OpenSourceEconomics/aca-model.git?rev=1e62ee850a5fd0c6c6a35b920570df092f393bbc#1e62ee850a5fd0c6c6a35b920570df092f393bbc
   name: aca-model
-  version: 0.1.dev96+g93dadb903
+  version: 0.1.dev101+g1e62ee850
   requires_dist:
   - attrs
   - beartype

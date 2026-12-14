@@ -589,6 +589,7 @@ def test_mahler_policy_identities_do_not_compare_to_legacy_default(tmp_path: Pat
     )
     assert timing.ratio == 1.25
     assert memory.ratio is None
+    assert memory.before_value == ""
     table = pr_comment._build_grouped_table(rows)
     assert table.count("| Mahler-Yum |") == 1
     assert "capacity-half" not in table
@@ -648,14 +649,17 @@ def test_simulation_dispatch_metric_units(
     assert pr_comment._format_value(bench_name=prefix + method, value=value) == expected
 
 
+@pytest.mark.parametrize("compiles", [0, 3])
 def test_simulation_dispatch_units_preserve_raw_values_and_ratios(
+    *,
     tmp_path: Path,
+    compiles: int,
 ) -> None:
-    """Display units change neither stored metrics nor zero-baseline policy."""
+    """Display a measured zero baseline without dividing by it."""
     prefix = "bench_simulation_dispatch.SimulationDispatch."
     methods = ("track_host_ms_per_period_regime", "track_second_call_compiles")
     base_file, head_file = tmp_path / "base.json", tmp_path / "head.json"
-    for path, values in ((base_file, (5.0, 0)), (head_file, (2.5, 0))):
+    for path, values in ((base_file, (5.0, 0)), (head_file, (2.5, compiles))):
         path.write_text(
             json.dumps(
                 {
@@ -675,15 +679,19 @@ def test_simulation_dispatch_units_preserve_raw_values_and_ratios(
         "2.5 ms",
         0.5,
     )
-    assert (count.before_value, count.after_value, count.ratio) == ("", "0", None)
+    assert (count.before_value, count.after_value, count.ratio) == (
+        "0",
+        str(compiles),
+        None,
+    )
     raw = pr_comment._parse_raw_values(head_file)
     assert raw == {
         ("SimulationDispatch", methods[0], ""): 2.5,
-        ("SimulationDispatch", methods[1], ""): 0,
+        ("SimulationDispatch", methods[1], ""): compiles,
     }
     table = pr_comment._format_raw_results(result_file=head_file, head_sha="head")
     assert "| 2.5 ms |" in table
-    assert "| 0 |" in table
+    assert f"| {compiles} |" in table
     assert "2.5 s" not in table
     assert "0 s" not in table
     assert head_file.read_bytes() == before

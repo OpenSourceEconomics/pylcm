@@ -10,10 +10,8 @@ instead.
 The comment uses the ``<!-- benchmark-check -->`` marker so the CI workflow
 can verify that benchmarks have been run.
 
-Comparison is done by parsing both ASV result JSON files directly (not by
-parsing ``asv compare`` text output). That way every benchmark present in
-both files gets a filled before/ratio cell; benchmarks present only in HEAD
-(e.g. a newly added one) fall through with empty before/ratio.
+Read both ASV result files directly. Each shared benchmark shows its previous
+value, including a measured zero. Ratios require a nonzero baseline.
 """
 
 import json
@@ -323,9 +321,8 @@ def _build_comparison_rows(
     """Build rows by diffing parsed base and HEAD JSON result files.
 
     For every (class, method, params) entry in HEAD that corresponds to a
-    tracked display name, look up the same key in base. If present, compute
-    the ratio and format both before and after. Otherwise, emit an entry
-    with empty before/ratio — a head-only benchmark.
+    tracked display name, look up the same key in base. Show the previous
+    value when available and compute a ratio only for a nonzero baseline.
     """
     base_raw = _parse_raw_values(base_file)
     head_raw = _parse_raw_values(head_file)
@@ -336,9 +333,9 @@ def _build_comparison_rows(
             continue
         after_formatted = _format_value(bench_name=method_name, value=head_value)
         base_value = base_raw.get((class_name, method_name, params))
-        if base_value is not None and base_value != 0:
+        if base_value is not None:
             before_formatted = _format_value(bench_name=method_name, value=base_value)
-            ratio: float | None = head_value / base_value
+            ratio = head_value / base_value if base_value != 0 else None
         else:
             before_formatted = ""
             ratio = None
