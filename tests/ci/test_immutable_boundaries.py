@@ -239,6 +239,136 @@ def test_allowed_construct_passes(*, tmp_path: Path, text: str) -> None:
     assert _violations(tmp_path=tmp_path, text=text) == ()
 
 
+CAST = "from typing import cast\n"
+
+CASTS = (
+    pytest.param(
+        CAST + "def f() -> None:\n    x = cast(frozendict[str, int], {})\n",
+        [(3, "IMM007")],
+        id="display-in-function",
+    ),
+    pytest.param(
+        CAST + "x = cast('tuple[int, ...]', [1, 2])\n",
+        [(2, "IMM007")],
+        id="string-target-list",
+    ),
+    pytest.param(
+        CAST + "x = cast(frozenset[int], {i for i in range(3)})\n",
+        [(2, "IMM007")],
+        id="set-comprehension",
+    ),
+    pytest.param(
+        CAST + "x = cast(tuple[int, ...], [i for i in range(3)])\n",
+        [(2, "IMM007")],
+        id="list-comprehension",
+    ),
+    pytest.param(
+        CAST + "x = cast(frozendict[str, int], {k: 1 for k in 'ab'})\n",
+        [(2, "IMM007")],
+        id="dict-comprehension",
+    ),
+    pytest.param(
+        "from collections import defaultdict\n" + CAST + "x = cast(\n"
+        "    frozendict[str, list[int]],\n    defaultdict(list),\n)\n",
+        [(3, "IMM007")],
+        id="multi-line-constructor",
+    ),
+    pytest.param(
+        CAST + "x = cast(tuple[int, ...] | None, list(range(3)))\n",
+        [(2, "IMM007")],
+        id="union-target-constructor",
+    ),
+    pytest.param(
+        "from typing import cast as c\nx = c(frozendict[str, int], dict(a=1))\n",
+        [(2, "IMM007")],
+        id="aliased-import",
+    ),
+    pytest.param(
+        "import typing\nx = typing.cast(frozenset[int], set())\n",
+        [(2, "IMM007")],
+        id="module-attribute",
+    ),
+    pytest.param(
+        CAST + "def f(*, y: int) -> None:\n    x = cast(frozendict[str, int], y)\n",
+        [(3, "IMM008")],
+        id="opaque-value",
+    ),
+    pytest.param(
+        CAST + "x = cast('Callable[..., frozendict[str, X]]', g)\n",
+        [(2, "IMM008")],
+        id="nested-string-target",
+    ),
+    pytest.param(
+        CAST + "x = cast(\n    tuple[int, ...],\n    g(),\n)\n",
+        [(2, "IMM008")],
+        id="multi-line-opaque",
+    ),
+    pytest.param(
+        "import typing as t\nx = t.cast(typ='tuple[int]', val=g())\n",
+        [(2, "IMM008")],
+        id="keyword-arguments",
+    ),
+)
+
+UNREPORTED_CASTS = (
+    pytest.param(CAST + "x = cast(int, {})\n", id="target-without-immutable"),
+    pytest.param(
+        "def cast(t: int, v: int) -> int:\n    return v\n"
+        "x = cast(frozendict[str, int], {})\n",
+        id="local-cast",
+    ),
+    pytest.param(
+        "from mylib import cast\nx = cast(frozendict[str, int], {})\n",
+        id="foreign-cast",
+    ),
+)
+
+
+@pytest.mark.parametrize(("text", "expected"), CASTS)
+def test_cast_to_immutable_type_is_reported(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str]]
+) -> None:
+    """A cast to a frozendict, tuple or frozenset is reported where it starts."""
+    assert _summarize(_violations(tmp_path=tmp_path, text=text)) == expected
+
+
+@pytest.mark.parametrize("text", UNREPORTED_CASTS)
+def test_other_cast_is_not_reported(*, tmp_path: Path, text: str) -> None:
+    """A cast to another type, or a `cast` that is not typing's, reports nothing."""
+    assert _violations(tmp_path=tmp_path, text=text) == ()
+
+
+REASONED_CAST_NOQA = (
+    CAST + "x = cast(tuple[int, ...], g())  # noqa: IMM008 - g returns a tuple\n",
+    CAST + "x = cast(tuple[int, ...], [1])  # noqa: IMM007 - deliberate\n",
+)
+
+
+@pytest.mark.parametrize("text", REASONED_CAST_NOQA)
+def test_cast_noqa_with_reason_silences(*, tmp_path: Path, text: str) -> None:
+    """A reasoned noqa on the line where the cast starts silences it."""
+    assert _violations(tmp_path=tmp_path, text=text) == ()
+
+
+def test_cast_noqa_without_reason_keeps_the_finding(tmp_path: Path) -> None:
+    """A cast noqa without a reason suppresses nothing."""
+    text = CAST + "x = cast(tuple[int, ...], g())  # noqa: IMM008\n"
+
+    (violation,) = _violations(tmp_path=tmp_path, text=text)
+
+    assert (violation.code, violation.message.endswith("needs a reason")) == (
+        "IMM008",
+        True,
+    )
+
+
+def test_unused_cast_noqa_is_reported(tmp_path: Path) -> None:
+    """A noqa naming a cast code on a line without that finding is an error."""
+    text = CAST + "x = cast(int, g())  # noqa: IMM008 - stale\n"
+
+    assert _summarize(_violations(tmp_path=tmp_path, text=text)) == [(2, "IMM006")]
+
+
 def test_noqa_with_reason_silences_the_finding(tmp_path: Path) -> None:
     """`# noqa: IMMxxx - <reason>` on the reported line silences that code."""
     text = "_CACHE = {}  # noqa: IMM004 - filled under a lock by `register`\n"

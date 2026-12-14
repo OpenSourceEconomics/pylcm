@@ -19,7 +19,17 @@ one function body. The rules:
   `WeakValueDictionary()`, ...), except `__all__`;
 - `IMM005`: a `TypedDict` definition, a dict at runtime; its fields are not
   reported;
-- `IMM006`: a `# noqa` naming an `IMM` code that its line does not report.
+- `IMM006`: a `# noqa` naming an `IMM` code that its line does not report;
+- `IMM007`: a `typing.cast` whose target names `frozendict`, `tuple` or
+  `frozenset` anywhere in it, applied to a dict, list or set display or
+  comprehension or a mutable constructor call: always wrong;
+- `IMM008`: any other `typing.cast` whose target names one of those three; it
+  needs `# noqa: IMM008 - <why the value is immutable>`.
+
+The cast codes apply anywhere in a file, function bodies included, and are
+reported on the line where the `cast(` call starts. A cast is `typing.cast`
+reached by name (also renamed on import) or through the `typing` module; a
+`cast` from anywhere else is not checked.
 
 The refused containers are `dict`, `list`, `set`, `bytearray`, the
 `collections` containers (`defaultdict`, `deque`, `OrderedDict`, `Counter`,
@@ -51,6 +61,7 @@ from typing import Literal
 
 from tests.ci.precise_annotations import (
     SourceText,
+    _cast_target,
     _comments,
     _head_name,
     _imported_names,
@@ -88,6 +99,8 @@ _MUTABLE = frozenset(
 _ABSTRACT = frozenset({"AbstractSet", "Collection", "Iterable", "Mapping", "Sequence"})
 _REFUSED = _MUTABLE | _ABSTRACT
 _NO_ARGUMENTS_READ = frozenset({"type", "Type"})
+_IMMUTABLE = frozenset({"FrozenSet", "Tuple", "frozendict", "frozenset", "tuple"})
+_TYPING_MODULES = frozenset({"typing", "typing_extensions"})
 _SUMMARY_OPTION = "--summary"
 
 type _Scope = Literal["module", "class", "function"]
@@ -198,6 +211,66 @@ def _findings_for_source(*, source: SourceText) -> list[_Finding]:
 def _raw_findings(*, tree: ast.Module, names: _Names) -> Iterator[_Finding]:
     yield from _module_state(statements=tree.body, names=names)
     yield from _scope(statements=tree.body, names=names, kind="module")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _is_typing_cast(node=node.func, names=names):
+            yield from _cast(node=node, names=names)
+
+
+def _is_typing_cast(*, node: ast.expr, names: _Names) -> bool:
+    if isinstance(node, ast.Name):
+        return names.imported.get(node.id) == "cast"
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "cast"
+        and isinstance(node.value, ast.Name)
+        and names.module(node.value.id) in _TYPING_MODULES
+    )
+
+
+def _cast(*, node: ast.Call, names: _Names) -> Iterator[_Finding]:
+    """Report a cast to a type that names an immutable container."""
+    target = _cast_target(node)
+    if target is None:
+        return
+    immutable = tuple(
+        dict.fromkeys(
+            head for head in _heads(node=target, names=names) if head in _IMMUTABLE
+        )
+    )
+    if not immutable:
+        return
+    value = (
+        node.args[1]
+        if len(node.args) >= 2
+        else next(
+            (keyword.value for keyword in node.keywords if keyword.arg == "val"), None
+        )
+    )
+    spelled = ", ".join(f"`{head}`" for head in immutable)
+    if value is not None and _is_mutable_value(node=value, names=names):
+        code, message = "IMM007", f"cast to {spelled} hides a mutable container"
+    else:
+        code, message = (
+            "IMM008",
+            f"cast to {spelled}; state why the value is immutable in a noqa",
+        )
+    yield _Finding(
+        line=node.lineno, column=node.col_offset + 1, code=code, message=message
+    )
+
+
+def _heads(*, node: ast.expr, names: _Names) -> Iterator[str]:
+    """Yield the name of every type head in a type expression, strings parsed."""
+    if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+        head = _head_name(
+            node=node.value if isinstance(node, ast.Subscript) else node, names=names
+        )
+        if head is not None:
+            yield head
+        if head in _NO_ARGUMENTS_READ:
+            return
+    for child, _ in _type_children(node=node, line_offset=0, names=names):
+        yield from _heads(node=child, names=names)
 
 
 def _scope(
