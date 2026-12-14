@@ -127,11 +127,11 @@ def _build_model(
                             support_size=2,
                             support=support,
                             probabilities=probabilities,
-                            output_order=("wealth", "income"),
                             outputs={
                                 "wealth": _next_wealth,
                                 "income": _next_income,
                             },
+                            output_order=("wealth", "income"),
                         )
                     }
                 },
@@ -410,12 +410,12 @@ def _bdy_model(*, enable_jit: bool, support_size: int = 2) -> Model:
                             support_size=support_size,
                             support=_bdy_match_support_with_size(support_size),
                             probabilities=_bdy_probabilities_with_size(support_size),
-                            output_order=("wealth", "ybar_p", "eps_p"),
                             outputs={
                                 "wealth": _bdy_next_wealth,
                                 "ybar_p": _bdy_next_ybar_p,
                                 "eps_p": _bdy_next_eps_p,
                             },
+                            output_order=("wealth", "ybar_p", "eps_p"),
                         )
                     }
                 },

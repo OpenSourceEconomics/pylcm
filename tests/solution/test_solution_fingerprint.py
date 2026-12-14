@@ -31,6 +31,7 @@ from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building import schedules
 from _lcm.regime_law import RegimeLaws, bind_regime_law
 from _lcm.solution import fingerprint as fingerprints
+from _lcm.solution.contract import UserRegimesMapping
 from _lcm.time import TimeAxis
 from _lcm.typing import (
     EconFunction,
@@ -2135,7 +2136,7 @@ def test_project_solution_params_removes_only_proven_transition_truth() -> None:
 class _ModelStructureKwargs(TypedDict):
     ages: TimeAxis
     regimes: frozendict[RegimeName, EngineRegime]
-    user_regimes: fingerprints._FingerprintUserRegimes
+    user_regimes: UserRegimesMapping
     laws: RegimeLaws
     regime_names_to_ids: RegimeNamesToIds
     binding_recorder: NotRequired[fingerprints.BindingRecorder | None]

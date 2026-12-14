@@ -942,6 +942,18 @@ def test_solution_result_has_no_mapping_compatibility_bridge() -> None:
         )
 
 
+def test_simulate_reports_a_dictionary_in_place_of_a_solution() -> None:
+    """A table of values alone cannot identify the model that produced it."""
+    model, params, initial_conditions = _small_grid_search_inputs()
+    with pytest.raises(InvalidSimulationInputError, match="SolutionResult"):
+        model.simulate(
+            params=params,
+            initial_conditions=initial_conditions,
+            solution=cast("SolutionResult", {}),
+            log_level="off",
+        )
+
+
 @pytest.mark.parametrize("defect", ["metadata", "coverage"])
 def test_solution_result_structure_is_checked_before_simulation(defect: str) -> None:
     model, params, initial_conditions = _small_grid_search_inputs()

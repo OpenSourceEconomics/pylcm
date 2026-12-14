@@ -98,7 +98,7 @@ def test_missing_solution_graph_value_raises_descriptive_simulation_input_error(
     # "source" needs to compute its continuation value.
     incomplete_solution = frozendict(
         {
-            **solution.values,
+            **{step: frozendict(row) for step, row in solution.values.items()},
             1: frozendict({k: v for k, v in solution.values[1].items() if k != "high"}),
         }
     )

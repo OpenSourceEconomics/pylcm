@@ -217,21 +217,22 @@ renormalizes mass. `model.graph.edges` retains declared support;
 
 ## Joint transitions
 
+Use `JointTransition` when one random event affects several states. For example, an
+illness can reduce both health and wealth. PyLCM uses the same draw for both states.
+
 `JointTransition(*, support_size, support, probabilities, outputs, output_order=())`
-declares next states driven by one shared draw. All arguments are keyword-only. For
-multiple outputs, list each state exactly once in `output_order`.
 
-`support` is a literal pytree of joint nodes or a callable returning one,
-`probabilities` returns a vector of length `support_size`, and each `outputs` entry
-projects a sampled joint node into one target state.
+- `support_size` is the number of possible outcomes.
+- `support` lists the outcomes. Entries at the same position belong together. You can
+  supply the values directly or write a function that computes them. If the function
+  returns a dictionary, use `frozendict`.
+- `probabilities` gives the probability of each outcome in the same order.
+- `outputs` gives the function that computes each state in the next period.
+- `output_order` lists the state names. Include each name once. You can omit it for a
+  single state.
 
-A literal support can use a plain dictionary. PyLCM freezes it when you declare the
-transition. A support function must return a `frozendict` at every mapping level, just
-like other model functions. For example, use
-`return frozendict({"wealth": wealth_nodes})`.
-
-Joint laws occupy the separate `Regime.joint_transitions` slot. Its public shape is a
-mapping from target regime, to local joint-node name, to the `JointTransition`:
+Use keyword arguments. In this example, the first wealth value goes with the first
+health value, and the second wealth value goes with the second health value.
 
 ```python
 source = Regime(
@@ -244,11 +245,11 @@ source = Regime(
                     "health": health_nodes,
                 },
                 probabilities=joint_probabilities,
-                output_order=("wealth", "health"),
                 outputs={
                     "wealth": next_wealth,
                     "health": next_health,
                 },
+                output_order=("wealth", "health"),
             )
         }
     },
@@ -256,50 +257,49 @@ source = Regime(
 )
 ```
 
-The source's edge into `target_regime` and its law are declared in `Model(edges=...)`,
-as for any regime transition. The outer key names the reachable target regime. The inner
-key names the sampled joint node that output functions may read. Each output owns one
-`(target, state)` producer cell. A bare `state_transitions[state]` law may coexist and
-broadcasts only to other, unclaimed reachable targets. An explicit ordinary law on the
-same target-state cell, or a second joint kernel claiming that cell, is rejected.
+Declare the transition to `target_regime` in `Model(edges=...)`. The name `joint_draw`
+tells PyLCM which argument to pass to `next_wealth` and `next_health`. For example,
+`next_wealth` can read `joint_draw["wealth"]`.
 
-Transition-local joint lotteries are currently implemented by `GridSearch` and
-`FactoredGridSearch`. Selecting an EGM-family solver for a regime that declares one is
-rejected when the model is built.
+Specify only one rule for each state in each destination regime. A general rule in
+`state_transitions` still applies to destinations where you did not specify a joint
+transition for that state.
 
-Use `Phased` around the entire `JointTransition` for perceived and actual variants; both
-variants keep the same output names and support size. When both supports are literal,
-they must also have the same pytree structure, leaf event shapes, and dtypes. Support
-values, probability functions, and output-law implementations may differ between phases.
+Use `GridSearch` or `FactoredGridSearch` for a regime with a joint transition. The EGM
+solvers do not support joint transitions.
 
-### What each part may read
+If beliefs differ from the actual distribution, wrap the whole `JointTransition` in
+`Phased`. Keep the same state names and number of possible outcomes. The values,
+probabilities, and functions that compute the next states can differ.
 
-- a callable `support` reads only the source `period`, the source `age` when the model
-  declares an age grid, and parameters; period models reject an `age` argument at
-  construction, including in either `Phased` variant;
-- `probabilities` may also read source states, actions, and helpers;
-- an output law may transform the shared node using source values, and may read
-  `next_<state>` outputs already resolved on the same target edge.
+### What each function can use
 
-Support shapes and probability vectors are checked in the params-bound runtime preflight
-for every active period and both phases. Callable supports may change values, but their
-pytree structure, leaf event shapes, and dtypes must stay fixed across periods and
-phases. Each support leaf has leading axis `support_size` and contains finite numeric or
-Boolean values. Probability rows have exactly `support_size` entries, are finite and in
-`[0, 1]`, and sum to one. `runtime_checks=True` rejects invalid mass at every log level;
-`runtime_checks=False` skips numerical preflight. Construction validation always runs.
-Any path that continues into aggregation normalizes the probability mass it receives.
+- A `support` function can use parameters and the current period. It can also use age if
+  the model has an age grid.
+- The probability function can also use current states, actions, and helper functions.
+- A function in `outputs` can use the shared draw, current values, and any
+  `next_<state>` already computed for the same destination.
 
-The solve variant is validated on solve grids. The simulation variant is validated on
-simulation grids, including the domain of a carried-only state that its probability
-function reads. With runtime checks enabled, a phase law that cannot be evaluated and
-checked is refused rather than treated as valid.
+### Checks on outcomes and probabilities
+
+Each array in `support` must have `support_size` entries along its first axis. Use
+finite numbers or Boolean values. Keep the same structure, array shapes, and data types
+across periods and between solution and simulation. Each probability vector must have
+`support_size` finite entries between zero and one and sum to one.
+
+PyLCM checks the declaration when you build the model. With `runtime_checks=True`, it
+also checks the outcomes and probabilities for every active period after you supply the
+parameters. It uses the grid for each phase. In simulation this includes states that the
+model tracks only during simulation if the probabilities depend on them. If PyLCM cannot
+evaluate a rule, the check fails at any log level.
+
+With `runtime_checks=False`, PyLCM skips the numerical checks. It still normalizes the
+probabilities when it computes expectations.
 
 ### Parameter paths
 
-A joint law belongs to the source regime, like a per-target state law, and so do its
-parameters. Support and probability parameters live below the kernel name; output
-parameters keep the ordinary target-local `next_<state>` paths:
+Set the parameters in the regime where the household starts the period. In the example
+above, `target` is `"target_regime"` and `kernel` is `"joint_draw"`.
 
 ```text
 params[source][target][kernel]["support"]

@@ -38,7 +38,9 @@ from _lcm.grids import Grid
 from _lcm.grids import coordinates as grid_coordinates
 from _lcm.regime_building.V import _clip_grid_value
 from _lcm.typing import ArgumentTree, HostArray
+from lcm.shocks import LawInput
 from lcm.typing import (
+    BoolND,
     FloatND,
     FunctionName,
     IntND,
@@ -123,6 +125,23 @@ class Composed:
         return self.concatenated(**kw)
 
 
+def current_group_params(
+    *, ctx: ModelContext, plan: CurrentIIDPlan
+) -> AdmittedGroupParams:
+    """Read each shock group's parameters from the active parameter context."""
+    return frozendict(
+        {
+            group: frozendict(
+                {
+                    key: cast("LawInput | BoolND", params.get(regime=group, key=key))
+                    for key in ctx.flat.get(group, {})
+                }
+            )
+            for group, _, _ in plan.bindings
+        }
+    )
+
+
 @dataclass(frozen=True, eq=False)
 class Realiser:
     """pylcm's realisation of the current shocks at one row of their joint support.
@@ -145,13 +164,9 @@ class Realiser:
             for s in plan.state_inputs
         }
         arguments.update(period=period, age=self.ctx.ages[period])
-        group_params = {
-            g: {k: params.get(regime=g, key=k) for k in self.ctx.flat.get(g, {})}
-            for g, _, _ in plan.bindings
-        }
         physical, factors, _ = plan.realise_nodes(
             arguments=arguments,
-            group_params=cast("AdmittedGroupParams", group_params),
+            group_params=current_group_params(ctx=self.ctx, plan=plan),
             node_operands=plan.node_operands,
             indices=plan.indices,
         )

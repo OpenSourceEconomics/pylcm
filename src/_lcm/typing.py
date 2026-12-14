@@ -89,8 +89,9 @@ if TYPE_CHECKING:
 
     type SolutionResultBoundary = SolutionResult
 else:
-    # Check the exact class before reading a caller's solution. Looking up
-    # a value can read an archive or copy an array to the device.
+    # Let each function report an invalid solution in its own terms.
+    # For example, simulate raises InvalidSimulationInputError. An automatic
+    # type check here would raise a generic error before simulate can do so.
     type SolutionResultBoundary = object
 
 
@@ -534,10 +535,10 @@ if TYPE_CHECKING:
         | _ViewPeriods[SimulationPolicy]
     )
 else:
-    # Reading values[step][regime] can load an archive entry or copy an array
-    # to the device. Check only the class of a view or store. The runtime
-    # checker does not inspect rows of a frozendict. ValueStore checks every
-    # row when it accepts a solver's table.
+    # A type check must not fetch a value function. For example, reading
+    # solution.values[0]["working"] can load an array from disk or copy it
+    # to the GPU. Check the type of the store or view without reading an entry.
+    # ValueStore checks each row when it accepts a solver's table.
     type PeriodToRegimeToVArr = (
         frozendict[int, frozendict[RegimeName, object]]
         | Annotated[

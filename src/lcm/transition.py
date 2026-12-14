@@ -514,8 +514,8 @@ class JointTransition:
                     support_size=2,
                     support={"wage": wages, "health": health_codes},
                     probabilities=match_probabilities,
-                    output_order=("wage", "health"),
                     outputs={"wage": next_wage, "health": next_health},
+                    output_order=("wage", "health"),
                 )
             }
         }

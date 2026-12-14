@@ -149,11 +149,11 @@ def _single() -> Regime:
                     support_size=2,
                     support={"partner_wealth": jnp.asarray([0.0, 2.0])},
                     probabilities=match_probabilities,
-                    output_order=("wealth", "partner_wealth"),
                     outputs={
                         "wealth": pooled_wealth,
                         "partner_wealth": partner_wealth_at_match,
                     },
+                    output_order=("wealth", "partner_wealth"),
                 )
             }
         },

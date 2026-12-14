@@ -3567,7 +3567,7 @@ class _TargetContinuation:
         *,
         next_values: FloatND,
         states_actions_params: QAndFKwargs,
-        marginals: dict[str, FloatND | IntND],
+        marginals: frozendict[str, FloatND | IntND],
         weights: FloatND,
         shifts: IntND,
         probability: FloatND,
@@ -3600,17 +3600,18 @@ class _TargetContinuation:
         # group. Copying floating-point results after interpolation can
         # change its fusion/vectorization relative to the original model.
         if self.original_node_axes:
-            next_states = dict(next_states)
+            restored = dict(next_states)
             for axis, indices in self.original_node_axes:
                 name = self.lottery_axis_names[axis]
-                nodes = next_states[name]
-                next_states[name] = jax.lax.concatenate(
+                nodes = restored[name]
+                restored[name] = jax.lax.concatenate(
                     tuple(
                         jax.lax.slice_in_dim(nodes, index, index + 1, axis=0)
                         for index in indices
                     ),
                     dimension=0,
                 )
+            next_states = frozendict(restored)
         # Contract before slicing fixed axes, while the received value layout remains.
         next_values = (
             prepared
@@ -3691,8 +3692,8 @@ class _TargetContinuation:
     def node_weights_at(
         self,
         *,
-        marginals: dict[str, FloatND | IntND],
-        next_states: dict[str, FloatND | IntND],
+        marginals: frozendict[str, FloatND | IntND],
+        next_states: frozendict[str, FloatND | IntND],
     ) -> tuple[FloatND, ...]:
         """Return each lottery axis's weight at its nodes, in axis order."""
         return tuple(

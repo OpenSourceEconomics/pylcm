@@ -22,6 +22,7 @@ from _lcm.bellman_compiler.frontend.context import (
     ModelContext,
     NotRepresentable,
 )
+from _lcm.bellman_compiler.frontend.functions import current_group_params
 from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import Period, VarName, carries_member_axis
 from _lcm.bellman_compiler.ir.params import FlatParamsLevel, FlatParamsView
@@ -47,7 +48,6 @@ from _lcm.bellman_compiler.solver.model_context import (
     target_grid_values,
     targets_of_period,
 )
-from _lcm.current_iid import AdmittedGroupParams
 from _lcm.solution.contract import (
     SolverBuildContext,
 )
@@ -322,15 +322,12 @@ class LazyGroupProgram:
             return jnp.zeros((), dtype=bool)
         names = tuple(sorted(n for n in plan.state_inputs if n in states))
         with params.runtime(flat_params):
-            group_params = {
-                g: {k: params.get(regime=g, key=k) for k in ctx.flat.get(g, {})}
-                for g, _, _ in plan.bindings
-            }
+            group_params = current_group_params(ctx=ctx, plan=plan)
 
         def valid_at(point: dict[VarName, ValueND]) -> ValueND:
             _, _, valid = plan.realise_nodes(
                 arguments={**point, "period": period, "age": age},
-                group_params=cast("AdmittedGroupParams", group_params),
+                group_params=group_params,
                 node_operands=plan.node_operands,
                 indices=plan.indices,
             )

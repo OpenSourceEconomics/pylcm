@@ -10,6 +10,7 @@ import pytest
 from _lcm.egm.preferences import concatenate_regime_function
 from _lcm.engine import NNBEGMPolicyRead
 from _lcm.regime_building.phases import phase_variation_paths
+from _lcm.regime_building.processing import _ModelCallback
 from lcm import (
     AgeGrid,
     AgeSpecializedFunction,
@@ -212,12 +213,16 @@ def _assert_actual_period_floor_authority(
     )
     early = dict(_evaluator_identity_pairs(contexts[1]))["floor_coefficient"]
     late = dict(_evaluator_identity_pairs(contexts[2]))["floor_coefficient"]
+    # Check the authored functions and the identity of their checked adapters.
+    assert isinstance(early, _ModelCallback)
+    assert isinstance(late, _ModelCallback)
     if specialized:
-        assert early is _early_coefficient
-        assert late is _late_coefficient
+        assert early.func is _early_coefficient
+        assert late.func is _late_coefficient
         assert early is not late
     else:
-        assert early is late is _ordinary_coefficient
+        assert early is late
+        assert early.func is _ordinary_coefficient
     assert dict(_evaluator_identity_pairs(contexts[None]))["floor_coefficient"] is early
     representative = late if subset else early
     assert alive.simulation.functions["floor_coefficient"] is representative

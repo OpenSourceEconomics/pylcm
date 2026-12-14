@@ -328,8 +328,8 @@ def create_regional_lottery(
         support_size=len(region),
         support=region,
         probabilities=regional_probabilities,
-        output_order=("equity", "log_region"),
         outputs={"equity": next_equity, "log_region": next_region},
+        output_order=("equity", "log_region"),
     )
 
 

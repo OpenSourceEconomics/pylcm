@@ -103,7 +103,7 @@ from lcm.typing import (
     UserParams,
 )
 lazy from _lcm.regime_building.collective import ParetoWeights
-lazy from _lcm.solution.contract import Solver
+lazy from _lcm.solution.contract import FinalizedUserRegime, Solver, UserRegimesMapping
 lazy from _lcm.typing import (
     ConstraintFunctionsMapping,
     EconFunctionsMapping,
@@ -431,8 +431,6 @@ _NUMPY_PUBLIC_TYPE_OBJECTS = tuple(
 
 
 if TYPE_CHECKING:
-    from lcm.regime import Regime as _UserRegime
-
     # The solve or simulate declarations whose callables a parameter-usage walk
     # reads, in one tuple.
     type _CallableDeclarations = tuple[
@@ -447,12 +445,7 @@ if TYPE_CHECKING:
     ]
     type _SolverInstance = Solver
 else:
-    lazy from lcm.regime import Regime as _RegimeDeclaration
-
-    # Regime and Solver import this module. Check their classes at call time.
-    type _UserRegime = Annotated[
-        object, Is[lambda regime: isinstance(regime, _RegimeDeclaration)]
-    ]
+    # Solver imports this module. Check its class at call time.
     type _SolverInstance = Annotated[
         object, Is[lambda solver: isinstance(solver, Solver)]
     ]
@@ -461,7 +454,6 @@ else:
     type _CallableDeclarations = tuple[_Reachable, ...]
 
 
-type _FingerprintUserRegimes = frozendict[RegimeName, _UserRegime]
 type SolutionParamProjection = frozendict[RegimeName, frozenset[str]]
 
 # The rank, shape and dtype of one parameter leaf, nested like the data of a
@@ -719,7 +711,7 @@ def fingerprint_model(
     *,
     ages: TimeAxis,
     regimes: frozendict[RegimeName, Regime],
-    user_regimes: _FingerprintUserRegimes,
+    user_regimes: UserRegimesMapping,
     laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
     flat_params: FlatParams,
@@ -765,7 +757,7 @@ def fingerprint_model_programs(
     *,
     ages: TimeAxis,
     regimes: frozendict[RegimeName, Regime],
-    user_regimes: _FingerprintUserRegimes,
+    user_regimes: UserRegimesMapping,
     laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
     flat_params: FlatParams,
@@ -867,7 +859,7 @@ def _clock_record(
 def fingerprint_model_declarations(
     *,
     ages: TimeAxis,
-    user_regimes: _FingerprintUserRegimes,
+    user_regimes: UserRegimesMapping,
     laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
     fixed_params: FlatParams,
@@ -895,7 +887,7 @@ def fingerprint_model_structure(
     *,
     ages: TimeAxis,
     regimes: frozendict[RegimeName, Regime],
-    user_regimes: _FingerprintUserRegimes,
+    user_regimes: UserRegimesMapping,
     laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
     binding_recorder: BindingRecorder | None = None,
@@ -1135,7 +1127,7 @@ _TRANSITION_SLOTS = frozenset({"state_transitions", "transition"})
 
 # keyword-only-exempt: primary-argument=regime
 def _project_user_regime_declaration(
-    regime: _UserRegime,
+    regime: FinalizedUserRegime,
     *,
     law: RegimeLaw,
 ) -> frozendict[str, str | frozendict[str, _Reachable]]:

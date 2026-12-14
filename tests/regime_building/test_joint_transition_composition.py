@@ -111,11 +111,11 @@ def _helper_model() -> Model:
                         "income": jnp.asarray([0.0, 1.0]),
                     },
                     probabilities=_joint_probabilities,
-                    output_order=("income", "wealth"),
                     outputs={
                         "wealth": _next_wealth,
                         "income": _next_income,
                     },
+                    output_order=("income", "wealth"),
                 )
             }
         },

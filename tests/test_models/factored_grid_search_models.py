@@ -914,8 +914,8 @@ def joint_transition_model(support: str) -> ModelAndParams:
             support_size=2,
             support=_birth_support,
             probabilities=_birth_probabilities,
-            output_order=("n_children", "age_youngest", "wealth"),
             outputs=outputs,
+            output_order=("n_children", "age_youngest", "wealth"),
         )
         kernel_params["support"] = {"gift": 0.8}
     else:
@@ -923,8 +923,8 @@ def joint_transition_model(support: str) -> ModelAndParams:
             support_size=2,
             support={"born": jnp.asarray([0, 1])},
             probabilities=_birth_probabilities,
-            output_order=("n_children", "age_youngest"),
             outputs=outputs,
+            output_order=("n_children", "age_youngest"),
         )
         if support == "phased":
             birth = lcm.Phased(

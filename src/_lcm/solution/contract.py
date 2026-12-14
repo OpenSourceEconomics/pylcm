@@ -145,18 +145,21 @@ if TYPE_CHECKING:
     from _lcm.regime_law import RegimeLaw
 
     type RegimeLawsMapping = frozendict[RegimeName, RegimeLaw]
-    type UserRegimesMapping = frozendict[RegimeName, FinalizedUserRegime]
 else:
+    lazy from _lcm.regime_building import finalize
     lazy from _lcm.regime_law import RegimeLaw
-    lazy from lcm.regime import Regime as UserRegime
 
-    # Wait for the public regime module to finish importing this contract.
-    type UserRegimesMapping = frozendict[
-        RegimeName, Annotated[object, Is[lambda regime: isinstance(regime, UserRegime)]]
+    # Finalization imports the solvers. Resolve its record class only after
+    # the solver contract has loaded and a caller supplies a regime.
+    type FinalizedUserRegime = Annotated[
+        object, Is[lambda regime: isinstance(regime, finalize.UserRegime)]
     ]
     type RegimeLawsMapping = frozendict[
         RegimeName, Annotated[object, Is[lambda law: isinstance(law, RegimeLaw)]]
     ]
+
+
+type UserRegimesMapping = frozendict[RegimeName, FinalizedUserRegime]
 
 
 def one_member_utility_name(*, members: tuple[str, ...]) -> FunctionName:

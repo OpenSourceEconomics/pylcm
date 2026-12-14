@@ -55,8 +55,9 @@ else:
     # Solved models return JAX arrays. A store can also hold a NumPy value
     # until archive validation reports an unsupported dtype, such as longdouble.
     type _StoredValue = _SolutionValue
-    # Beartype samples Mapping subclasses. Sampling a store recursively creates
-    # step views, and sampling a step view reads a potentially lazy value.
+    # Beartype normally reads a sample entry to check its type. In a saved
+    # solution that could load a value function from disk. Check only the
+    # class of the store and of the view for each period.
     type ValueStoreBoundary = Annotated[
         object, Is[lambda value: type(value) is ValueStore]
     ]

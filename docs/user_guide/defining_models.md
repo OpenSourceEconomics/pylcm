@@ -108,12 +108,9 @@ is an error, because then no axis is left to spread.
 
 ## Dictionaries in model functions
 
-You can pass a dictionary to `Model`, `Regime`, `solve`, or `simulate`. PyLCM freezes it
-when it takes ownership.
-
-If a function you supply returns a mapping, use `frozendict` at each level. For example,
-a joint transition can return `frozendict({"wealth": wealth_nodes})`. The next function
-reads `match["wealth"]`. It cannot replace the array that another function needs.
+Use `frozendict` whenever possible. If a model function returns a dictionary, it must be
+a `frozendict`, including any dictionaries inside it. You can still pass ordinary
+dictionaries to `Model`, `Regime`, `solve`, and `simulate`.
 
 ## Output-only functions
 

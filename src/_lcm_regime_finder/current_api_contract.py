@@ -28,7 +28,7 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = 'd0c8f6b58c30bbccdbfa6673284ec3c8cd1e3b2c9a28fbdd4b3b6492cbc41d14'
+_TRANSITION_FILE = 'c5211ec1e8e44dba9436d244293fee76e2dc99675cbfa00d48fa2cce453c9eca'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`; the
@@ -40,7 +40,7 @@ _SCHEDULES_FILES = (
     'dae75a4b903e91ad8a464146c5bef71d4b9320a8cf408c4f9a9c63e30b737774',
     'e9ccb9f3112256835793d6fee7f64652741b9ba703bb06de2a38274ff044e008',
     '4c54020709d30dd2844645294cb0241a0136e41b1916f7f6b6406615fca7f0d7',
-    '747831f0f704b437939484f98e9efa0163c4ff5c37598dedf65695567eb4058f',
+    '1aee557f3bccce99b503c019fe3a33a337b6e094cbfc3924a7bdfdd79539aaac',
 )
 _AUTHORITIES = frozendict({
     '_lcm.regime_building.schedules._PeriodDispatch': (
@@ -82,7 +82,7 @@ _AUTHORITIES = frozendict({
     ),
     '_lcm.utils.functools._WrappedCallable': (
         'd873f3c4cd5c0ac4254ea31e5bffba5181e4b520d0bef9be200c5667021529d9',
-        ('ca550f3f21acaa036ed88b4352a0c0ad56ac1a3255a54546bcdc96197ee042ff',),
+        ('d914807233379f9818b056acada0f275e5e685a209be853b32adef408a2c06e1',),
     ),
     '_lcm.output_roles.OutputRole': (
         '8a528a29ed7f27c87d1bebd2de6fe42276af2cedc8d986758ef2cc8988f57e4f',
@@ -543,7 +543,7 @@ def inspect_native_first_array_return(
         return None
     try:
         source = Path(filename).read_bytes().replace(b'\r\n', b'\n')
-        if hashlib.sha256(source).hexdigest() != 'bd28e1cbdaea3ee5d31bd4a4df742d1f0c69716b61d0bb20ae62f8f2ead72b85':
+        if hashlib.sha256(source).hexdigest() != '83e36ccf04d8753ccb4ef6a15ab275be08676a27108bf2ef16eb1c600dc94a54':
             return None
         evaluator = _native_array_alias_evaluator(alias, native_typing, source, filename, name='ValueND', dtype_name='Shaped')
         if evaluator is None:
@@ -842,7 +842,7 @@ def inspect_native_floatnd_alias(value: object) -> dict[str, JSONValue] | None:
     try:
         source, file_hash = _source_file(filename)
         _, array_hash = _source_file(array_filename)
-        if (file_hash not in {'bd28e1cbdaea3ee5d31bd4a4df742d1f0c69716b61d0bb20ae62f8f2ead72b85',
+        if (file_hash not in {'83e36ccf04d8753ccb4ef6a15ab275be08676a27108bf2ef16eb1c600dc94a54',
                              '5335c3c4cdfdcc48c231bd7ba3e44285d93be331242d77404d7778f977fe6c99'}
                 or array_hash != 'e63908f56c995f24cbed97d9ba820c8b5fd98bc0301dfb4095cde3ab7d5dd1e4'):
             return None

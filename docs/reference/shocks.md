@@ -4,26 +4,27 @@ title: IID shock declarations
 
 # IID shock declarations
 
-`lcm.shocks` separates a probability law from its numerical integration rule. A group
-owns named base innovations and maps them into physical values at the current state. The
-declarations and numerical helpers are independent of model consumers.
+Use `ShockGroup` to describe shocks that occur together. For example, suppose a worker's
+income and bonus have a correlation of 0.4. The example below uses five integration
+points for income and three for the bonus.
 
-A group with two or more shocks names their order in `order`, a tuple of the shock
-names. That order, not the order in which the `shocks` keys are written, sets the base
-columns, the rows and columns of `correlation`, and the column order of a `Product`
-rule. A group with one shock fills `order` itself. An `order` that is missing, leaves
-out a shock, names an unknown one or names one twice is refused with a
+For two or more shocks, list each name once in `order`. PyLCM uses this order for the
+columns of the draws, the rows and columns of the correlation matrix, and the columns of
+the `Product` rule. Here income comes first, even though the dictionary lists the bonus
+first. For one shock you can omit `order`. An incomplete or invalid order raises
 `ShockDeclarationError`.
 
 ```python
+from lcm import shocks as sh
+
 joint = sh.ShockGroup(
     shocks={
         "bonus": sh.Normal(mu=0.0, sigma=0.1),
         "income": sh.Normal(mu=0.0, sigma=0.2),
     },
     order=("income", "bonus"),
-    correlation=((1.0, 0.4), (0.4, 1.0)),
     nodes=sh.Product(income=sh.GaussHermite(5), bonus=sh.GaussHermite(3)),
+    correlation=((1.0, 0.4), (0.4, 1.0)),
 )
 ```
 
