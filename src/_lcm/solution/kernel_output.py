@@ -10,7 +10,6 @@ immediate error naming the regime and period rather than a silent loss, so a
 producer-side artifact without its engine reader cannot ship.
 """
 
-from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import cast
 
@@ -122,12 +121,12 @@ def consume_kernel_output(
         )
         raise TypeError(msg)
 
-    continuations = dict(output.continuations)
+    continuations = output.continuations
     published_continuations: dict[ArtifactKey, ArtifactPayload] = {}
     continuation: ContinuationPayload | None = None
     if continuation_key is not None:
         _fail_on_version_mismatch(
-            keys=continuations,
+            artifacts=continuations,
             expected=continuation_key,
             regime_name=regime_name,
             period=period,
@@ -145,7 +144,7 @@ def consume_kernel_output(
                 f"{continuation_key.schema_version}."
             )
             raise RuntimeError(msg)
-        continuation = _pop_typed_artifact(
+        continuation = _typed_artifact(
             channel="continuations",
             artifacts=continuations,
             key=continuation_key,
@@ -176,12 +175,13 @@ def consume_kernel_output(
     _fail_on_unconsumed(
         channel="continuations",
         artifacts=continuations,
+        consumed=frozenset(published_continuations),
         regime_name=regime_name,
         period=period,
     )
 
-    replay = dict(output.replay)
-    simulation_policy = _pop_typed_artifact(
+    replay = output.replay
+    simulation_policy = _typed_artifact(
         channel="replay",
         artifacts=replay,
         key=SIMULATION_POLICY,
@@ -189,9 +189,8 @@ def consume_kernel_output(
         regime_name=regime_name,
         period=period,
     )
-    solve_time_artifacts = dict(output.solve_time_artifacts)
-    auxiliary = dict(output.auxiliary)
-    diagnostics = _pop_typed_artifact(
+    auxiliary = output.auxiliary
+    diagnostics = _typed_artifact(
         channel="auxiliary",
         artifacts=auxiliary,
         key=SOLVER_DIAGNOSTICS,
@@ -199,7 +198,7 @@ def consume_kernel_output(
         regime_name=regime_name,
         period=period,
     )
-    generated_replay_authority = _pop_typed_artifact(
+    generated_replay_authority = _typed_artifact(
         channel="auxiliary",
         artifacts=auxiliary,
         key=GENERATED_REPLAY_AUTHORITY,
@@ -217,6 +216,7 @@ def consume_kernel_output(
     published_replay = _consume_declared_artifacts(
         channel=ArtifactChannel.REPLAY,
         artifacts=replay,
+        consumed=frozenset({SIMULATION_POLICY}),
         authorities=artifact_authorities,
         regime_name=regime_name,
         period=period,
@@ -224,13 +224,14 @@ def consume_kernel_output(
     declared_auxiliary = _consume_declared_artifacts(
         channel=ArtifactChannel.AUXILIARY,
         artifacts=auxiliary,
+        consumed=frozenset({SOLVER_DIAGNOSTICS, GENERATED_REPLAY_AUTHORITY}),
         authorities=artifact_authorities,
         regime_name=regime_name,
         period=period,
     )
     _fail_on_unconsumed(
         channel="solve_time_artifacts",
-        artifacts=solve_time_artifacts,
+        artifacts=output.solve_time_artifacts,
         regime_name=regime_name,
         period=period,
     )
@@ -271,18 +272,25 @@ def consume_kernel_output(
 def _consume_declared_artifacts(
     *,
     channel: ArtifactChannel,
-    artifacts: dict[ArtifactKey, UncheckedArtifact],
+    artifacts: frozendict[ArtifactKey, UncheckedArtifact],
+    consumed: frozenset[ArtifactKey],
     authorities: frozendict[ArtifactKey, ArtifactAuthority],
     regime_name: RegimeName,
     period: int,
 ) -> frozendict[ArtifactKey, ArtifactPayload]:
-    """Canonicalize extension artifacts once and return those exact snapshots."""
+    """Canonicalize extension artifacts once and return those exact snapshots.
+
+    Keys in `consumed` were already read by the engine and are skipped.
+    """
     canonical: dict[ArtifactKey, ArtifactPayload] = {}
-    for key in tuple(artifacts):
+    for key, payload in artifacts.items():
         authority = authorities.get(key)
-        if authority is None or authority.descriptor.channel is not channel:
+        if (
+            key in consumed
+            or authority is None
+            or authority.descriptor.channel is not channel
+        ):
             continue
-        payload = artifacts.pop(key)
         canonical[key] = _canonicalize_declared_artifact(
             payload=payload,
             authority=authority,
@@ -294,6 +302,7 @@ def _consume_declared_artifacts(
     _fail_on_unconsumed(
         channel=channel.value,
         artifacts=artifacts,
+        consumed=consumed | frozenset(canonical),
         regime_name=regime_name,
         period=period,
     )
@@ -331,23 +340,23 @@ def _canonicalize_declared_artifact(
         ) from error
 
 
-def _pop_typed_artifact[Payload](
+def _typed_artifact[Payload](
     *,
     channel: str,
-    artifacts: dict[ArtifactKey, UncheckedArtifact],
+    artifacts: frozendict[ArtifactKey, UncheckedArtifact],
     key: ArtifactKey,
     expected_types: tuple[type[Payload], ...],
     regime_name: RegimeName,
     period: int,
 ) -> Payload | None:
-    """Remove the artifact under `key` from `artifacts` after checking its type.
+    """Return the artifact under `key` in `artifacts` after checking its type.
 
     Returns `None` when the key is absent; a present artifact of a type the
     engine cannot consume is refused with the cell's coordinates.
     """
     if key not in artifacts:
         return None
-    payload = artifacts.pop(key)
+    payload = artifacts[key]
     if not isinstance(payload, expected_types):
         expected = ", ".join(expected_type.__name__ for expected_type in expected_types)
         msg = (
@@ -389,14 +398,14 @@ def _fail_on_self_declared_key_mismatch(
 
 def _fail_on_version_mismatch(
     *,
-    keys: Iterable[ArtifactKey],
+    artifacts: frozendict[ArtifactKey, UncheckedArtifact],
     expected: ArtifactKey,
     regime_name: RegimeName,
     period: int,
 ) -> None:
     mismatches = tuple(
         key
-        for key in keys
+        for key in artifacts  # noqa: MOR002 - the versions in the order the solver published them
         if key.type_id == expected.type_id
         and key.schema_version != expected.schema_version
     )
@@ -413,14 +422,16 @@ def _fail_on_version_mismatch(
 def _fail_on_unconsumed(
     *,
     channel: str,
-    artifacts: Collection[ArtifactKey],
+    artifacts: frozendict[ArtifactKey, UncheckedArtifact],
     regime_name: RegimeName,
     period: int,
+    consumed: frozenset[ArtifactKey] = frozenset(),
 ) -> None:
-    if not artifacts:
+    unconsumed = frozenset(artifacts) - consumed
+    if not unconsumed:
         return
     identities = ", ".join(
-        f"'{key.type_id}' v{key.schema_version}" for key in sorted(artifacts)
+        f"'{key.type_id}' v{key.schema_version}" for key in sorted(unconsumed)
     )
     msg = (
         f"Regime '{regime_name}' in period {period} published unconsumed "
