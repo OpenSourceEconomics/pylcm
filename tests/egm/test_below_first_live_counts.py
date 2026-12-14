@@ -331,7 +331,7 @@ def _installed_reads(
             "row_gradients": jnp.asarray(1.0, dtype=grid.dtype),
             "passive_values": (),
             "passive_grids": (),
-            "pool": {**pool, "liquid": point},
+            "pool": frozendict({**pool, "liquid": point}),
             "resource_gradient": jnp.asarray(1.0, dtype=grid.dtype),
             "floor_state": floor_state,
         }

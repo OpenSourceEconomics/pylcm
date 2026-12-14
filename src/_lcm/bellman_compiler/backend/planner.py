@@ -71,16 +71,16 @@ _PRODUCT_TERMS = 2
 type PlanOrder = tuple[tuple[VarName, ...], ActionOrder]
 
 
-@dataclass(kw_only=True)
+@dataclass(frozen=True, kw_only=True)
 class BellmanPlan:
     """A regime's elimination plan, its rule decisions and its schedule."""
 
     ir: BellmanIR
-    steps: list[Step]
-    decisions: list[rules.Decision]
+    steps: tuple[Step, ...]
+    decisions: tuple[rules.Decision, ...]
     order: PlanOrder
     schedule: Schedule = field(default_factory=Schedule)
-    dropped: list[str] = field(default_factory=list)
+    dropped: tuple[str, ...] = ()
     """Rules admission dropped to fit the plan."""
 
     admission: str = ""
@@ -88,7 +88,7 @@ class BellmanPlan:
 
     def with_schedule(self, schedule: Schedule) -> BellmanPlan:
         """Return the plan under another schedule."""
-        return dataclasses.replace(self, schedule=schedule, dropped=[], admission="")
+        return dataclasses.replace(self, schedule=schedule, dropped=(), admission="")
 
     @property
     def work(self) -> int:
@@ -202,7 +202,7 @@ class BellmanPlan:
 def build_plan(
     *,
     ir: BellmanIR,
-    enabled: set[rules.RuleName],
+    enabled: frozenset[rules.RuleName],
     decisions: Iterable[rules.Decision],
     action_order: tuple[VarName, ...] | None = None,
     draw_order: tuple[VarName, ...] | None = None,
@@ -220,7 +220,7 @@ class _PlanBuilder:
         self,
         *,
         ir: BellmanIR,
-        enabled: set[rules.RuleName],
+        enabled: frozenset[rules.RuleName],
         decisions: list[rules.Decision],
     ) -> None:
         self.ir = ir
@@ -403,8 +403,8 @@ class _PlanBuilder:
         a_order = self.action_steps(terms=terms, action_order=action_order)
         return BellmanPlan(
             ir=ir,
-            steps=self.steps,
-            decisions=self.decisions,
+            steps=tuple(self.steps),
+            decisions=tuple(self.decisions),
             order=(draw_order, a_order),
         )
 
@@ -659,7 +659,7 @@ class _PlanBuilder:
 def candidate_plans(
     *,
     ir: BellmanIR,
-    enabled: set[rules.RuleName],
+    enabled: frozenset[rules.RuleName],
     decisions: Iterable[rules.Decision],
     force: frozenset[rules.RuleName] = frozenset(),
     action_order: tuple[VarName, ...] | None = None,

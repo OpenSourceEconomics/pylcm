@@ -106,7 +106,6 @@ from _lcm.typing import (
     EconFunctionArg,
     EconFunctionKwargs,
     EconFunctionsMapping,
-    FrozenEconFunctionKwargs,
     FunctionName,
     NextStateSolutionFunction,
     PytreeValue,
@@ -999,7 +998,7 @@ class _ChildCarryReader:
     carry: EGMCarry
     """The target's carry rows for the period."""
 
-    combo_pool: FrozenEconFunctionKwargs
+    combo_pool: EconFunctionKwargs
     """The combo's pool: flat params, `period`, `age`, and the combo's values."""
 
     post_decision_name: FunctionName
@@ -1106,7 +1105,9 @@ class _ChildCarryReader:
         if not (read.stochastic_state_names or read.local_draw_names):
             queries, gradients = queries_and_gradients(())
             query_pool, euler_gradient = (
-                ({}, jnp.asarray(1.0)) if actual_query is None else actual_query(())
+                (frozendict(), jnp.asarray(1.0))
+                if actual_query is None
+                else actual_query(())
             )
             result = _aggregate_child_choices(
                 carry=self.carry,
@@ -1181,7 +1182,7 @@ class _ChildEulerState:
     next_state_func: NextStateSolutionFunction
     """The solution-phase next-state DAG of the target."""
 
-    combo_pool: FrozenEconFunctionKwargs
+    combo_pool: EconFunctionKwargs
     """The combo's pool, bound into every argument but the savings node."""
 
     post_decision_name: FunctionName
@@ -1212,7 +1213,7 @@ class _ActualChildQuery:
 
     read: _ChildRead
     """Canonical target reader and its coordinate/action declarations."""
-    combo_pool: FrozenEconFunctionKwargs
+    combo_pool: EconFunctionKwargs
     """Source values and namespaced target parameter leaves."""
     next_states: frozendict[ReferenceName, EconFunctionArg]
     """Actual deterministic target states at this source candidate."""
@@ -1260,7 +1261,7 @@ class _ActualChildQuery:
             for name in query.input_names
             if name not in internal
         }
-        return {**params, **time, **states}, gradient
+        return frozendict({**params, **time, **states}), gradient
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -1273,10 +1274,10 @@ class _RowQueriesAndGradients:
     child_euler_state: Callable[[ScalarFloat], ScalarFloat]
     """The child's Euler state as a function of the savings node."""
 
-    deterministic_resources_kwargs: FrozenEconFunctionKwargs
+    deterministic_resources_kwargs: EconFunctionKwargs
     """Deterministic next-state values the resources function reads."""
 
-    resources_param_kwargs: FrozenEconFunctionKwargs
+    resources_param_kwargs: EconFunctionKwargs
     """Flat params and `age`/`period` the resources function reads."""
 
     savings_value: ScalarFloat
@@ -1351,9 +1352,9 @@ def _compute_row_queries_and_gradients(
     # Empty when the resources function reads no stochastic state: the shared
     # (node-independent) computation passes no node values.
     stochastic_kwargs = (
-        dict(zip(read.stochastic_state_names, stochastic_values, strict=True))
+        frozendict(zip(read.stochastic_state_names, stochastic_values, strict=True))
         if stochastic_values
-        else {}
+        else frozendict()
     )
     composed_row = functools.partial(
         _composed_row_resources,
@@ -1696,7 +1697,7 @@ class _ReadAtNodes:
             )
         )
         query_pool, euler_gradient = (
-            ({}, jnp.asarray(1.0))
+            (frozendict(), jnp.asarray(1.0))
             if self.actual_query is None
             else self.actual_query(stochastic_values)
         )

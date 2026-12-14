@@ -323,14 +323,14 @@ def node_seam(request: pytest.FixtureRequest) -> _Seam:
     return seam
 
 
-def _combo_pool(*, seam: _Seam) -> dict[str, EconFunctionArg]:
+def _combo_pool(*, seam: _Seam) -> frozendict[str, EconFunctionArg]:
     statics = seam["kernel"].statics
     params = {
         key: _economic_argument(value)
         for key, value in seam["kwargs"].items()
         if key not in statics.state_names and key != "next_regime_to_continuation"
     }
-    return {**params, **seam["cell"]}
+    return frozendict({**params, **seam["cell"]})
 
 
 def _live_rows(raw: ArrayLike) -> np.ndarray:

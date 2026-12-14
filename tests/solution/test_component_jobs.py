@@ -26,6 +26,7 @@ from _lcm.persistence.solution import _array_checksum
 from _lcm.simulation.current_iid_entry import SuppliedEntryFrames
 from _lcm.solution.component_fragments import read_fragment, write_fragment
 from _lcm.typing import FlatParams, InitialConditions, PytreeValue
+from _lcm.utils.containers import freeze_json
 from lcm import InvariantBlockSchedule, Model
 from lcm.exceptions import ExecutionPlanningError, SolutionIntegrityError
 from lcm.result import SimulationResult
@@ -472,7 +473,9 @@ def test_one_dataset_cannot_supply_distinct_panel_addresses(
             raise ValueError(msg)
         del file[target["dataset"]]
         target["dataset"] = source["dataset"]
-        target["sha256"] = _array_checksum(identity=target["identity"], array=array)
+        target["sha256"] = _array_checksum(
+            identity=freeze_json(target["identity"]), array=array
+        )
         _reseal_manifest(file=file, manifest=manifest)
 
     with pytest.raises(
@@ -523,7 +526,7 @@ def test_fragment_metadata_preserves_exact_address_types(
             leaf["shape"][0] += 0.5
         else:
             manifest["format_version"] = True
-        leaf["sha256"] = _array_checksum(identity=identity, array=array)
+        leaf["sha256"] = _array_checksum(identity=freeze_json(identity), array=array)
         _reseal_manifest(file=file, manifest=manifest)
 
     with pytest.raises(SolutionIntegrityError):
@@ -698,7 +701,9 @@ def test_collector_validates_model_owned_fixed_raw_fields(
                 file.create_dataset(leaf["dataset"], data=array)
                 leaf["shape"] = list(array.shape)
                 leaf["dtype"] = array.dtype.str
-                leaf["sha256"] = _array_checksum(identity=leaf["identity"], array=array)
+                leaf["sha256"] = _array_checksum(
+                    identity=freeze_json(leaf["identity"]), array=array
+                )
                 changed += 1
             _reseal_manifest(file=file, manifest=manifest)
     if not changed:
@@ -833,7 +838,8 @@ def test_fragment_headers_and_panels_preserve_exact_metadata(
             else:
                 leaf["identity"]["kind"] = "value"
             leaf["sha256"] = _array_checksum(
-                identity=leaf["identity"], array=np.asarray(file[leaf["dataset"]][()])
+                identity=freeze_json(leaf["identity"]),
+                array=np.asarray(file[leaf["dataset"]][()]),
             )
         elif corruption == "population-count":
             manifest["panel"]["n_agents"] += 0.5
@@ -1136,7 +1142,9 @@ def test_collector_binds_original_rows_to_the_planned_jobs(
             file.create_dataset(leaf["dataset"], data=array)
             leaf["shape"] = list(array.shape)
             leaf["dtype"] = array.dtype.str
-            leaf["sha256"] = _array_checksum(identity=leaf["identity"], array=array)
+            leaf["sha256"] = _array_checksum(
+                identity=freeze_json(leaf["identity"]), array=array
+            )
             _reseal_manifest(file=file, manifest=manifest)
 
     with pytest.raises(SolutionIntegrityError):

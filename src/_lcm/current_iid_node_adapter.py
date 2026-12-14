@@ -19,6 +19,7 @@ The adapter keeps the `shocks=` contract at the model boundary:
 """
 
 import dataclasses
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
 from typing import ClassVar, cast
@@ -954,6 +955,8 @@ _CELL_PROGRAMS: dict[
         ShockGroup, Callable[..., tuple[frozendict[ShockName, FloatND | IntND], BoolND]]
     ],
 ] = {}
+# Simulations running on several threads at once share one program per key.
+_CELL_PROGRAMS_LOCK = threading.Lock()
 
 
 def _cell_program(
@@ -969,9 +972,30 @@ def _cell_program(
     traced program instead of wrapping a fresh closure in `jax.jit`.
     """
     cache_key = (group_name, id(group), kinds, flattened)
-    cached = _CELL_PROGRAMS.get(cache_key)
-    if cached is not None and cached[0] is group:
-        return cached[1]
+    with _CELL_PROGRAMS_LOCK:
+        cached = _CELL_PROGRAMS.get(cache_key)
+        if cached is None or cached[0] is not group:
+            cached = (
+                group,
+                _build_cell_program(
+                    group_name=group_name,
+                    group=group,
+                    kinds=kinds,
+                    flattened=flattened,
+                ),
+            )
+            _CELL_PROGRAMS[cache_key] = cached
+    return cached[1]
+
+
+def _build_cell_program(
+    *,
+    group_name: ShockGroupName,
+    group: ShockGroup,
+    kinds: frozendict[ShockName, type[BaseInnovations | PhysicalValues]],
+    flattened: bool,
+) -> Callable[..., tuple[frozendict[ShockName, FloatND | IntND], BoolND]]:
+    """Wrap the realisation of one shock group in `jax.jit`."""
     override_kinds = kinds
     plan = CurrentIIDDrawPlan(
         group_order=(group_name,),
@@ -1039,7 +1063,6 @@ def _cell_program(
             ), jnp.all(valid)
         return physical, valid
 
-    _CELL_PROGRAMS[cache_key] = (group, program)
     return program
 
 

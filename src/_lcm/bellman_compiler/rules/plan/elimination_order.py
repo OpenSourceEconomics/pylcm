@@ -163,7 +163,7 @@ def joint_action_groups(ir: BellmanIR) -> tuple[tuple[VarName, ...], ...]:
 def alternatives(
     *,
     ir: BellmanIR,
-    enabled: set[RuleName],
+    enabled: frozenset[RuleName],
     action_order: tuple[VarName, ...] | None,
 ) -> list[tuple[VarName, ...] | None]:
     """Return the action orders the search builds a plan for.
@@ -179,7 +179,7 @@ def alternatives(
 def choose(
     *,
     ir: BellmanIR,
-    enabled: set[RuleName],
+    enabled: frozenset[RuleName],
     action_order: tuple[VarName, ...] | None,
 ) -> tuple[ActionOrder, Decision]:
     """Return the reductions one plan runs over its actions, and the rule's decision."""

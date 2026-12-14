@@ -88,13 +88,13 @@ class PlanOptions:
     """Actions and draws the plan leaves unreduced (`BellmanIR.keep`)."""
 
     @property
-    def enabled(self) -> set[rules.RuleName]:
+    def enabled(self) -> frozenset[rules.RuleName]:
         """Return the rules not disabled."""
         unknown = set(self.disable_rules) - set(rules.ALL_RULES)
         if unknown:
             msg = f"unknown rules {sorted(unknown)}"
             raise rules.IllegalOverrideError(msg)
-        return set(rules.ALL_RULES) - set(self.disable_rules)
+        return frozenset(rules.ALL_RULES) - frozenset(self.disable_rules)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -424,13 +424,15 @@ class _Admission:
             return None
 
     def _admitted(self, *, plan: BellmanPlan, need: int) -> BellmanPlan:
-        plan.dropped = self.dropped
-        plan.admission = (
-            f"admitted: XLA temp+output {need / _MIB:.1f} MiB "
-            f"(budget {self.opts.memory_budget / _MIB:.0f} MiB, "
-            f"estimate x{need / max(plan.peak_bytes(), 1):.2f})"
+        return replace(
+            plan,
+            dropped=tuple(self.dropped),
+            admission=(
+                f"admitted: XLA temp+output {need / _MIB:.1f} MiB "
+                f"(budget {self.opts.memory_budget / _MIB:.0f} MiB, "
+                f"estimate x{need / max(plan.peak_bytes(), 1):.2f})"
+            ),
         )
-        return plan
 
 
 def log_progress(line: str) -> None:

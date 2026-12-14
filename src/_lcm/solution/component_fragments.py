@@ -43,6 +43,7 @@ from _lcm.persistence.solution import (
     _require_positive_exact_int,
 )
 from _lcm.typing import JSONValue, RegimeName
+from _lcm.utils.containers import freeze_json
 from lcm.exceptions import SolutionIntegrityError
 
 PLAN_FILE: Final = "plan.json"
@@ -214,7 +215,9 @@ class _BytesWriter:
 
 def array_checksum(*, identity: dict[str, JSONValue], array: np.ndarray) -> str:
     """Hash one array together with its logical address and representation."""
-    return _array_checksum(identity=dict(identity), array=np.ascontiguousarray(array))
+    return _array_checksum(
+        identity=freeze_json(identity), array=np.ascontiguousarray(array)
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -585,6 +588,8 @@ def _read_leaf(
             f"({entry['identity']!r})."
         )
         raise SolutionIntegrityError(msg)
+    # The verified bytes are what every reader of the fragment shares.
+    array.flags.writeable = False
     return array
 
 

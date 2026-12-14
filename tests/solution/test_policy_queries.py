@@ -1600,7 +1600,7 @@ def test_information_native_output_omits_hidden_policy_axes(
         return cell(
             live=live[index],
             source=frozendict({"wealth": wealth[index]}),
-            dependencies={},
+            dependencies=frozendict({}),
         )
 
     expected = jax.block_until_ready(
@@ -1637,15 +1637,17 @@ def test_information_native_output_omits_hidden_policy_axes(
         return parent_cell(
             live=live[index],
             source=frozendict({"wealth": wealth[index]}),
-            dependencies={
-                "outside": (
-                    expected[0][index],
-                    expected[1][index],
-                    expected[2][index],
-                    jnp.all(expected[3]),
-                    queries._query_landing_totals(counts=expected[4][index]),
-                )
-            },
+            dependencies=frozendict(
+                {
+                    "outside": (
+                        expected[0][index],
+                        expected[1][index],
+                        expected[2][index],
+                        jnp.all(expected[3]),
+                        queries._query_landing_totals(counts=expected[4][index]),
+                    )
+                }
+            ),
         )
 
     expected_parent = jax.block_until_ready(
@@ -1700,7 +1702,7 @@ def test_information_mesh_neutral_branch_keeps_axes_and_runtime_guard(
         answer = cell(
             live=arguments["live"][0],
             source=frozendict({"wealth": arguments["wealth"][0]}),
-            dependencies={},
+            dependencies=frozendict({}),
         )
         for name, leaf in zip(
             ("value", "action", "support", "valid", "landing_count"),
@@ -1819,7 +1821,7 @@ def test_information_mesh_unavailable_observation_keeps_producer_unexecuted(
             row=jnp.int32(0),
             observed=frozenset({"eps"}),
             source=frozendict({"wealth": wealth[0]}),
-            frames={},
+            frames=frozendict({}),
         )
         return frame.physical["eps"][None], frame.valid[None], weights[None]
 

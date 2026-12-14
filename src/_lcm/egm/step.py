@@ -826,7 +826,7 @@ class _EGMStep:
             *self.own_discrete_state_names,
             *self.own_passive_state_names,
         }
-        pool = {k: v for k, v in kwargs.items() if k not in own_state_names}
+        pool = frozendict({k: v for k, v in kwargs.items() if k not in own_state_names})
         state_grid = jnp.asarray(kwargs[pieces.euler_state_name], dtype=dtype)
         own_taste_shock_scale = (
             jnp.asarray(kwargs[TASTE_SHOCK_SCALE_PARAM], dtype=dtype)

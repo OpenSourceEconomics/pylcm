@@ -616,17 +616,18 @@ class RetainedComponentValues:
                     f"{array.shape}, not the component shape {expected}."
                 )
                 raise ExecutionPlanningError(msg)
-        self._blocks[code] = frozendict(
-            {
-                coordinate: (
-                    array
-                    if isinstance(array, _ArchivedBlock)
-                    or (isinstance(array, jax.Array) and is_host_value(array))
-                    else np.asarray(array)
-                )
-                for coordinate, array in host.items()
-            }
-        )
+        kept: dict[_Coordinate, _HostBlock] = {}
+        for coordinate, array in host.items():
+            if isinstance(array, _ArchivedBlock) or (
+                isinstance(array, jax.Array) and is_host_value(array)
+            ):
+                kept[coordinate] = array
+                continue
+            block = np.asarray(array)
+            # Every reader of the retention shares the block.
+            block.flags.writeable = False
+            kept[coordinate] = block
+        self._blocks[code] = frozendict(kept)
         self._coverage = coverage
 
     def assemble_host_value(self, *, period: int, regime: RegimeName) -> np.ndarray:

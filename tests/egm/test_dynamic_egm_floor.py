@@ -331,12 +331,14 @@ def scalar_reader(
         reader,
         carry,
         data,
-        {
-            "borrowing_lower__floor": jnp.asarray(floor),
-            "koopmans_aggregator__discount_factor": jnp.asarray(1.0),
-            "period": jnp.int32(0),
-            "age": jnp.int32(0),
-        },
+        frozendict(
+            {
+                "borrowing_lower__floor": jnp.asarray(floor),
+                "koopmans_aggregator__discount_factor": jnp.asarray(1.0),
+                "period": jnp.int32(0),
+                "age": jnp.int32(0),
+            }
+        ),
     )
 
 

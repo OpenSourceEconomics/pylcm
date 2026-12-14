@@ -137,7 +137,7 @@ def test_literal_query_keeps_original_nodes_and_reports_actual_grid_corruption(
         target_period=0,
     )
     assert query.lower is None
-    floor, nodes, status = query.evaluate_floor(pool={})
+    floor, nodes, status = query.evaluate_floor(pool=frozendict({}))
     original_nodes = grid.to_jax()
     np.testing.assert_array_equal(nodes, original_nodes)
     assert np.asarray(nodes).tobytes() == np.asarray(original_nodes).tobytes()
@@ -154,7 +154,9 @@ def test_literal_query_keeps_original_nodes_and_reports_actual_grid_corruption(
     # Corrupt numeric original-node input while retaining the genuine authority.
     bad_nodes = original_nodes.at[1].set(original_nodes[0])
     corrupted = replace(query, model=replace(query.model, literal_nodes=bad_nodes))
-    bad_floor, returned_nodes, bad_status = corrupted.evaluate_floor(pool={})
+    bad_floor, returned_nodes, bad_status = corrupted.evaluate_floor(
+        pool=frozendict({})
+    )
     np.testing.assert_array_equal(bad_floor, floor)
     np.testing.assert_array_equal(returned_nodes, bad_nodes)
     np.testing.assert_array_equal(jnp.stack(bad_status), [False, True])

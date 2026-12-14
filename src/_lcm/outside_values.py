@@ -425,12 +425,12 @@ class OutsideValueTable:
                     information_arguments=frozendict({}),
                     row_batch=self.row_batch,
                     kept=self.kept,
-                )(live=live, source=point, dependencies={})
+                )(live=live, source=point, dependencies=frozendict({}))
                 if information
                 else _query_cell(
                     live,
                     point,
-                    {},
+                    frozendict(),
                     node=node,
                     period=node.read.period,
                     fixed=fixed,

@@ -410,7 +410,7 @@ def _fail_if_required_functions_missing(
 def _fail_if_post_decision_signature_invalid(
     *,
     regime_name: RegimeName,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """The post-decision function consumes the action and the resources function."""
@@ -601,7 +601,7 @@ def fail_if_grid_withholds_its_points(
 def _fail_if_utility_depends_on_continuous_state(
     *,
     regime_name: RegimeName,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     utility_name: FunctionName,
     solver: _BoundDCEGM,
 ) -> None:
@@ -709,7 +709,7 @@ def fail_if_off_node_process_enters_utility(
 def _fail_if_resources_depend_on_continuous_action(
     *,
     regime_name: RegimeName,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """Resources are pre-decision: they must not depend on the continuous action."""
@@ -731,7 +731,7 @@ def _fail_if_passive_state_invalid(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """Every non-Euler continuous state must be passive.
@@ -834,7 +834,7 @@ def _fail_if_euler_transition_bypasses_post_decision(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """The Euler transition consumes the post-decision function.
@@ -887,7 +887,7 @@ def _fail_if_savings_stage_function_depends_on_decision(
     regime_name: RegimeName,
     user_regime: UserRegime,
     law: RegimeLaw,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """Savings-node-stage functions must not depend on the current decision.
@@ -1002,7 +1002,7 @@ def _savings_stage_euler_state_readers(
     *,
     user_regime: UserRegime,
     law: RegimeLaw,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> tuple[tuple[str, str, UserFunction], ...]:
     """Savings-stage function variants whose DAG ancestors include the Euler state.
@@ -1136,7 +1136,7 @@ def _fail_if_numeric_spot_checks_fail(
     regime_name: RegimeName,
     user_regime: UserRegime,
     law: RegimeLaw,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """Numeric spot checks on small grid samples, evaluated eagerly (no jit).
@@ -1279,7 +1279,7 @@ def _fail_if_numeric_spot_checks_fail(
 def _fail_if_inverse_marginal_utility_inconsistent(
     *,
     regime_name: RegimeName,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     utility_name: FunctionName,
     solver: _BoundDCEGM,
     grids: dict[StateOrActionName, Grid],
@@ -1388,7 +1388,7 @@ def _fail_if_savings_stage_function_jumps_in_euler_state(
     regime_name: RegimeName,
     user_regime: UserRegime,
     law: RegimeLaw,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """Savings-stage reads of the Euler state must be continuous at node resolution.
@@ -1747,7 +1747,7 @@ def _declared_transition_variants(
 
 def _without(
     *,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     names: set[FunctionName],
 ) -> frozendict[FunctionName, UserFunction]:
     """Return `functions` with `names` removed, so they become DAG leaves."""

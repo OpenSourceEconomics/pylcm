@@ -230,7 +230,6 @@ from _lcm.typing import (
     EconFunctionKwargs,
     EconFunctionsMapping,
     FlatParams,
-    FrozenEconFunctionKwargs,
     NextStateSolutionFunction,
     ParamsLeaf,
     PytreeChild,
@@ -2298,16 +2297,18 @@ class _NBEGMArgumentBuilder(_EGMArgumentBuilder):
                 period=period,
                 age=age,
             )
-        pool = {
-            **self.bound_params,
-            **union_free_params(
-                flat_params=flat_params,
-                regime_name=self.regime_name,
-                transition_target_names=self.transition_target_names,
-            ),
-            "period": jnp.int32(period),
-            "age": age,
-        }
+        pool = frozendict(
+            {
+                **self.bound_params,
+                **union_free_params(
+                    flat_params=flat_params,
+                    regime_name=self.regime_name,
+                    transition_target_names=self.transition_target_names,
+                ),
+                "period": jnp.int32(period),
+                "age": age,
+            }
+        )
         _floor, nodes, status = self.current_floor.evaluate_floor(pool=pool)
         prepared = replace(
             self, savings_grid=nodes, current_floor=None, current_query=None
@@ -3441,7 +3442,8 @@ class _NBEGMCaseCore:
     ) -> _RawNBEGMOutput:
         """Solve one period of the case-piece regime on the liquid grid."""
         case_spec = self.case_spec
-        preferences = self.build_preferences(params)
+        param_pool = frozendict(params)
+        preferences = self.build_preferences(param_pool)
         subsidy_below = case_spec.below_callable(
             **{
                 p: params[p if p == "period" else f"{case_spec.below_func}__{p}"]
@@ -3454,7 +3456,7 @@ class _NBEGMCaseCore:
                 for p in case_spec.above_param_names
             }
         )
-        asset_limit = case_spec.threshold_resolver(params)
+        asset_limit = case_spec.threshold_resolver(param_pool)
         step = nbegm_one_asset_step(
             next_value=next_value,
             next_marginal=next_marginal,
@@ -6279,7 +6281,8 @@ class _NBEGMContinuousCore:
             _schedule_kind_flags(kinds)
         )
         order_sensitive = len(set(kinds)) > 1
-        preferences = self.build_preferences(params)
+        param_pool = frozendict(params)
+        preferences = self.build_preferences(param_pool)
         coh_of_liquid = _BoundScalarFunction(
             func=self.schedule_spec.coh_of_liquid_dag,
             argument_name=self.schedule_spec.liquid_state_name,
@@ -6301,7 +6304,7 @@ class _NBEGMContinuousCore:
             else jnp.zeros((0,), dtype=liquid.dtype)
         )
         if self._evaluate_preimages is not None:
-            cuts, _orientation = self._evaluate_preimages(params)
+            cuts, _orientation = self._evaluate_preimages(param_pool)
             breakpoints = _sorted_thresholds(raw=cuts, order_sensitive=order_sensitive)
         midpoints = interval_midpoints(liquid_grid=liquid, breakpoints=breakpoints)
 
@@ -6310,7 +6313,7 @@ class _NBEGMContinuousCore:
             liquid=liquid,
             schedule_breakpoints=breakpoints,
             schedule_kinds=kinds,
-            params=frozendict(params),
+            params=param_pool,
         )
         query_liquid, unsort = _augment_liquid_for_feasibility(
             liquid=liquid,
@@ -6462,7 +6465,7 @@ class _BoundScalarFunction:
     argument_name: str
     """Name of the argument each call supplies."""
 
-    bound: FrozenEconFunctionKwargs
+    bound: EconFunctionKwargs
     """The other arguments, by parameter name."""
 
     def __call__(self, value: FloatND) -> FloatND:
@@ -7366,7 +7369,7 @@ def _cliff_targets_for_pool(
         }
         index = tuple(node[axis] if isinstance(axis, str) else axis for axis in row)
         return _cliff_targets_at_node(
-            pool={**pool, **draws},
+            pool=frozendict({**pool, **draws}),
             next_state_func=read.euler_state_func,
             next_state_key=read.next_state_key,
             post_decision_name=post_decision_name,
@@ -8037,15 +8040,16 @@ class _NBEGMTiledCore:
         )
         dtype = canonical_float_dtype()
         liquid = jnp.asarray(kwargs[statics.liquid_name], dtype=dtype)
-        solve_one_cell = replace(self.envelope_build.bind_cell, statics=statics)(kwargs)
+        pool = frozendict(kwargs)
+        solve_one_cell = replace(self.envelope_build.bind_cell, statics=statics)(pool)
         stacks = _solve_nbegm_over_co_map(
-            kwargs=kwargs,
+            kwargs=pool,
             carry=next_regime_to_continuation,
             continuation_plan=self.continuation_plan,
             co_map_names=statics.co_map_state_names,
             solve_inner=functools.partial(
                 _solve_nbegm_inner_mesh,
-                kwargs=kwargs,
+                kwargs=pool,
                 prepared_source_floor=_lcm_prepared_nested_floor,
                 solve_one_cell=solve_one_cell,
                 savings_grid=self.savings_grid,
@@ -8480,7 +8484,7 @@ class _NBEGMCellContinuation:
     scan requests and consumes one fixed-width row block at a time.
     """
 
-    kwargs: FrozenEconFunctionKwargs
+    kwargs: EconFunctionKwargs
     """The period's state grids and flat params."""
 
     carry: frozendict[RegimeName, EGMCarry]
@@ -8524,7 +8528,7 @@ class _NBEGMCellContinuation:
     action_names: tuple[ActionName, ...] = field(init=False)
     """The declared discrete actions' names; derived at construction."""
 
-    param_pool: FrozenEconFunctionKwargs = field(init=False)
+    param_pool: EconFunctionKwargs = field(init=False)
     """Every non-state entry of `kwargs`; derived at construction."""
 
     def __post_init__(self) -> None:
@@ -8630,7 +8634,7 @@ class _NBEGMCellContinuation:
 
     # keyword-only-exempt: library-callback=_lcm.utils.dispatchers.map_over_leading_axis
     def _rows_for_codes(
-        self, codes_row: IntND, *, base_pool: FrozenEconFunctionKwargs
+        self, codes_row: IntND, *, base_pool: EconFunctionKwargs
     ) -> _NBEGMContinuationRows:
         """Read the rows of the branch class one representative's codes name."""
         binding = {
@@ -8639,7 +8643,7 @@ class _NBEGMCellContinuation:
         return self._cell_rows_for_pool(combo_pool=frozendict({**base_pool, **binding}))
 
     def _bind_interval_reader_for_branch(
-        self, *, action_binding: dict[str, IntND], base_pool: FrozenEconFunctionKwargs
+        self, *, action_binding: frozendict[str, IntND], base_pool: EconFunctionKwargs
     ) -> _NBEGMIntervalBlockReader:
         """Bind one branch's action codes into the cell's interval reader."""
         return self._bind_cell_interval_reader_for_pool(
@@ -8647,14 +8651,14 @@ class _NBEGMCellContinuation:
         )
 
     def _bind_cell_interval_reader_for_pool(
-        self, *, combo_pool: FrozenEconFunctionKwargs
+        self, *, combo_pool: EconFunctionKwargs
     ) -> _NBEGMIntervalBlockReader:
         """Bind one branch and return read access to the intervals a scan asks for."""
         statics = self.statics
-        cell = {name: combo_pool[name] for name in statics.ride_names}
-        cell_action_binding = {
-            name: combo_pool[name] for name in self.action_names if name in combo_pool
-        }
+        cell = frozendict({name: combo_pool[name] for name in statics.ride_names})
+        cell_action_binding = frozendict(
+            {name: combo_pool[name] for name in self.action_names if name in combo_pool}
+        )
         breakpoints, _ = _nbegm_cell_breakpoints(
             statics=statics,
             kwargs=self.kwargs,
@@ -8676,11 +8680,11 @@ class _NBEGMCellContinuation:
         )
 
     def _cell_rows_for_pool(
-        self, *, combo_pool: FrozenEconFunctionKwargs
+        self, *, combo_pool: EconFunctionKwargs
     ) -> _NBEGMContinuationRows:
         """Read one cell's rows under one combo pool, interval by interval if needed."""
         statics = self.statics
-        cell = {name: combo_pool[name] for name in statics.ride_names}
+        cell = frozendict({name: combo_pool[name] for name in statics.ride_names})
 
         if statics.continuation_reads_liquid:
             # The next-period state law carries a current-asset boundary, so
@@ -8692,11 +8696,13 @@ class _NBEGMCellContinuation:
             # graph per interval. The interval partition follows the action when
             # it feeds the schedule variable — the branch rides in `combo_pool`,
             # so its per-branch breakpoints match the envelope's.
-            cell_action_binding = {
-                name: combo_pool[name]
-                for name in self.action_names
-                if name in combo_pool
-            }
+            cell_action_binding = frozendict(
+                {
+                    name: combo_pool[name]
+                    for name in self.action_names
+                    if name in combo_pool
+                }
+            )
             breakpoints, _ = _nbegm_cell_breakpoints(
                 statics=statics,
                 kwargs=self.kwargs,
@@ -8789,7 +8795,7 @@ class _NBEGMCellContinuation:
     def _cliff_targets_for(
         self,
         *,
-        combo_pool: FrozenEconFunctionKwargs,
+        combo_pool: EconFunctionKwargs,
         midpoints: Float1D | None,
     ) -> FloatND:
         """The cell's save-to-cliff savings targets under one combo pool.
@@ -8811,7 +8817,7 @@ class _NBEGMCellContinuation:
         )
 
     def _interval_rows_for(
-        self, *, combo_pool: FrozenEconFunctionKwargs
+        self, *, combo_pool: EconFunctionKwargs
     ) -> Callable[[tuple[FloatND, ...]], _NBEGMReadResult]:
         """The per-interval row read with this cell's combo pool bound."""
         return functools.partial(
@@ -8872,7 +8878,7 @@ def _bind_nbegm_cell_continuation(
 def _interval_rows(
     interval_inputs: tuple[FloatND, ...],
     *,
-    combo_pool: FrozenEconFunctionKwargs,
+    combo_pool: EconFunctionKwargs,
     liquid_name: str,
     continuation_plan: ContinuationPlan,
     carry: frozendict[RegimeName, EGMCarry],
@@ -8884,7 +8890,7 @@ def _interval_rows(
 ) -> _NBEGMReadResult:
     """One interval's continuation rows with the liquid state bound to its node."""
     midpoint, *interval_targets = interval_inputs
-    interval_pool = {**combo_pool, liquid_name: midpoint}
+    interval_pool = frozendict({**combo_pool, liquid_name: midpoint})
     interval_continuation = (
         functools.partial(bind_continuation, collect_continuation_read_counts=True)
         if collect_continuation_read_counts
@@ -9148,8 +9154,8 @@ class _NBEGMCellGrid(NamedTuple):
 def _nbegm_cell_publication_grid(
     *,
     binder: _NBEGMCellBinder,
-    kwargs: FrozenEconFunctionKwargs,
-    cell: FrozenEconFunctionKwargs,
+    kwargs: EconFunctionKwargs,
+    cell: EconFunctionKwargs,
     liquid: Float1D,
     dtype: DTypeLike,
 ) -> _NBEGMCellGrid:
@@ -9225,7 +9231,7 @@ class _NBEGMCellSolver:
     binder: _NBEGMCellBinder
     """The period-invariant half of the solve."""
 
-    kwargs: FrozenEconFunctionKwargs
+    kwargs: EconFunctionKwargs
     """The period's state grids and flat params."""
 
     dtype: DTypeLike
@@ -9234,13 +9240,13 @@ class _NBEGMCellSolver:
     liquid: Float1D
     """The liquid grid in the canonical dtype."""
 
-    coh_params: FrozenEconFunctionKwargs
+    coh_params: EconFunctionKwargs
     """The composed budget's params, read off `kwargs`."""
 
-    utility_params: FrozenEconFunctionKwargs
+    utility_params: EconFunctionKwargs
     """The utility DAG's params, read off `kwargs`."""
 
-    discount_params: FrozenEconFunctionKwargs
+    discount_params: EconFunctionKwargs
     """The per-cell discount factor's params, read off `kwargs`."""
 
     inverse_eis: FloatND | None
@@ -9326,7 +9332,7 @@ class _NBEGMCellSolver:
                 action_codes=rows.action_codes[modal, index],
             )
         row = branch_solver.solve(
-            action_binding={},
+            action_binding=frozendict(),
             branch_cont_value=cont_value,
             branch_cont_marginal=cont_marginal,
             branch_extra_cont_value=None,
@@ -9488,7 +9494,7 @@ class _NBEGMCellSolver:
                 feasible = jnp.any(feasible, axis=0)
         else:
             branch_rows = branch_solver.solve(
-                action_binding={},
+                action_binding=frozendict(),
                 branch_cont_value=cont_value,
                 branch_cont_marginal=cont_marginal,
                 branch_extra_cont_value=extra_cont_value,
@@ -9658,7 +9664,7 @@ class _NBEGMBranchSolver:
     def solve(
         self,
         *,
-        action_binding: dict[str, IntND],
+        action_binding: frozendict[str, IntND],
         branch_cont_value: FloatND | None,
         branch_cont_marginal: FloatND | None,
         branch_extra_cont_value: FloatND | None,
@@ -9671,7 +9677,7 @@ class _NBEGMBranchSolver:
     def solve(
         self,
         *,
-        action_binding: dict[str, IntND],
+        action_binding: frozendict[str, IntND],
         branch_cont_value: FloatND | None,
         branch_cont_marginal: FloatND | None,
         branch_extra_cont_value: FloatND | None,
@@ -9683,7 +9689,7 @@ class _NBEGMBranchSolver:
     def solve(
         self,
         *,
-        action_binding: dict[str, IntND],
+        action_binding: frozendict[str, IntND],
         branch_cont_value: FloatND | None,
         branch_cont_marginal: FloatND | None,
         branch_extra_cont_value: FloatND | None,
@@ -9877,10 +9883,12 @@ def _solve_one_owned_branch(
 ) -> _NBEGMRideSourcePoint:
     """Transport the original selected channels, keeping unused metadata local."""
     row = branch_solver.solve(
-        action_binding={
-            name: inputs["codes"][position]
-            for position, name in enumerate(branch_action_names)
-        },
+        action_binding=frozendict(
+            {
+                name: inputs["codes"][position]
+                for position, name in enumerate(branch_action_names)
+            }
+        ),
         branch_cont_value=inputs["cont_value"],
         branch_cont_marginal=inputs["cont_marginal"],
         branch_extra_cont_value=None,
@@ -9908,10 +9916,12 @@ def _solve_one_branch(
     branch_action_names: tuple[ActionName, ...],
 ) -> _NBEGMStepChannels | BoundedResult[_NBEGMStepChannels]:
     """Solve one branch of the mapped branch pytree."""
-    binding = {
-        name: inputs["codes"][position]
-        for position, name in enumerate(branch_action_names)
-    }
+    binding = frozendict(
+        {
+            name: inputs["codes"][position]
+            for position, name in enumerate(branch_action_names)
+        }
+    )
     step = branch_solver.solve(
         action_binding=binding,
         branch_cont_value=inputs.get("cont_value"),
@@ -10270,7 +10280,9 @@ class _NBEGMScheduleDiscreteCore:
             order_sensitive=order_sensitive,
         )
         if self.interval_recipe is not None:
-            cuts, _orientation = self.interval_recipe.evaluate_preimages(params)
+            cuts, _orientation = self.interval_recipe.evaluate_preimages(
+                frozendict(params)
+            )
             breakpoints = _sorted_thresholds(raw=cuts, order_sensitive=order_sensitive)
         midpoints = interval_midpoints(liquid_grid=liquid, breakpoints=breakpoints)
 
@@ -10278,7 +10290,7 @@ class _NBEGMScheduleDiscreteCore:
         marginals: list[Float1D] = []
         query_rows: list[EGMQueryData] = []
         for binding in spec.branch_bindings:
-            preferences = self.build_preferences({**params, **binding})
+            preferences = self.build_preferences(frozendict({**params, **binding}))
             coh_of_liquid = _BoundScalarFunction(
                 func=spec.coh_of_liquid_action_dag,
                 argument_name=spec.liquid_state_name,
@@ -10435,7 +10447,7 @@ class _NBEGMDiscreteCore:
         discrete_spec = self.discrete_spec
         coh_params = {name: params[name] for name in discrete_spec.coh_param_names}
         branch_preferences = tuple(
-            self.build_preferences({**params, **binding})
+            self.build_preferences(frozendict({**params, **binding}))
             for binding in discrete_spec.branch_bindings
         )
         empty_breakpoints = jnp.zeros((0,), dtype=liquid.dtype)
@@ -11638,7 +11650,7 @@ def _prepare_nbegm_scalar_child_reads(
 class _NBEGMActionEligibility:
     """Bind one actual action beside source resources and current predicates."""
 
-    params: FrozenEconFunctionKwargs
+    params: EconFunctionKwargs
     """The current source's already qualified fixed inputs."""
     binding: frozendict[ActionName, int]
     """One immutable product of the actual discrete action codes."""
@@ -11718,7 +11730,7 @@ class _NBEGMOwnedSingleAxisCore:
         if self.continuation_plan.query_targets:
             prepared_reads = _prepare_nbegm_scalar_child_reads(
                 plan=self.continuation_plan,
-                params=params,
+                params=frozendict(params),
                 next_regime_to_continuation=next_regime_to_continuation,
                 dtype=liquid.dtype,
                 effective_savings_grid=effective_savings_grid,

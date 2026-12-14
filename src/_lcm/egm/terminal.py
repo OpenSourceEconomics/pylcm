@@ -177,9 +177,8 @@ class _TerminalWealthCarryProducer:
             jnp.asarray(kwargs[name], dtype=dtype) for name in self.passive_state_names
         )
         # The utility's further arguments are flat params, `period` and `age`.
-        extra = cast(
-            "EconFunctionKwargs",
-            {name: kwargs[name] for name in self.utility_extra_arg_names},
+        extra = frozendict(
+            {name: kwargs[name] for name in self.utility_extra_arg_names}
         )
         discrete_grids = tuple(
             cast("FloatND | IntND", kwargs[name]) for name in self.discrete_state_names
@@ -233,7 +232,7 @@ def _euler_gradient_at_combo(
     Returns a `(passive…, Euler)` block — the gradient evaluated over the mesh
     of passive node values (leading) and the Euler grid (trailing).
     """
-    discrete_kwargs = dict(zip(discrete_state_names, discrete_codes, strict=True))
+    discrete_kwargs = frozendict(zip(discrete_state_names, discrete_codes, strict=True))
     utility_at_point = functools.partial(
         _terminal_utility_at_point,
         utility_func=utility_func,
@@ -259,7 +258,7 @@ def _terminal_utility_at_point(
     utility_func: Callable[..., ScalarFloat],
     state_name: StateName,
     passive_state_names: tuple[StateName, ...],
-    discrete_kwargs: dict[StateName, IntND],
+    discrete_kwargs: frozendict[StateName, IntND],
     extra: EconFunctionKwargs,
 ) -> ScalarFloat:
     """Terminal utility at one Euler-state value and one passive node tuple."""

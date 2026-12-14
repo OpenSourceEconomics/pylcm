@@ -233,19 +233,21 @@ def _terminal_cubic_inputs() -> tuple[ContinuationPlan, EconFunctionKwargs, EGMC
     assert read.n_outer_candidates == 0
     assert model.ages is not None
     flat = model._process_params(params, runtime_checks=False)
-    pool: EconFunctionKwargs = {
-        **union_free_params(
-            flat_params=flat,
-            regime_name="child",
-            transition_target_names=kernel.transition_target_names,
-        ),
-        "period": jnp.int32(1),
-        "age": model.ages.values[1],
-        "liquid": jnp.asarray(1.0),
-        "z": jnp.asarray(0.5),
-        "w": jnp.asarray(0.5),
-        "job": jnp.int32(0),
-    }
+    pool: EconFunctionKwargs = frozendict(
+        {
+            **union_free_params(
+                flat_params=flat,
+                regime_name="child",
+                transition_target_names=kernel.transition_target_names,
+            ),
+            "period": jnp.int32(1),
+            "age": model.ages.values[1],
+            "liquid": jnp.asarray(1.0),
+            "z": jnp.asarray(0.5),
+            "w": jnp.asarray(0.5),
+            "job": jnp.int32(0),
+        }
+    )
     np.testing.assert_array_equal(
         read.euler_state_func(**pool, savings=jnp.asarray(1.5))["next_liquid"], 1.5
     )

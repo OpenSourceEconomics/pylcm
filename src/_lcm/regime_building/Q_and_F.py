@@ -83,8 +83,8 @@ from _lcm.typing import (
     ConstraintFunctionsMapping,
     EconFunction,
     EconFunctionArg,
+    EconFunctionKwargs,
     EconFunctionsMapping,
-    FrozenEconFunctionKwargs,
     LandingCheck,
     NextStateSolutionFunction,
     ParamsLeaf,
@@ -1514,7 +1514,7 @@ class _CollectiveQAndF:
     """The continuation aggregator."""
     koopmans_aggregator: EconFunction
     """The regime's Bellman aggregator `W`."""
-    build_W_kwargs: Callable[[QAndFKwargs], FrozenEconFunctionKwargs]
+    build_W_kwargs: Callable[[QAndFKwargs], EconFunctionKwargs]
     """Assembles `W`'s further arguments from the cell."""
     arg_names: tuple[ReferenceName, ...]
     """The published argument names, in order."""
@@ -1536,8 +1536,8 @@ class _CollectiveQAndF:
     )
     """The aggregator `W_objective` the members' action is chosen on, or
     `None` when `W` also chooses."""
-    build_objective_kwargs: Callable[[QAndFKwargs], FrozenEconFunctionKwargs] | None = (
-        field(default=None, metadata={"fingerprint_omit_if_default": True})
+    build_objective_kwargs: Callable[[QAndFKwargs], EconFunctionKwargs] | None = field(
+        default=None, metadata={"fingerprint_omit_if_default": True}
     )
     """Assembles `W_objective`'s further arguments from the cell."""
 
@@ -1646,7 +1646,7 @@ class _CollectiveQAndF:
                     utility=U_stack,
                     CE=CE,
                     **cast(
-                        "Callable[[QAndFKwargs], FrozenEconFunctionKwargs]",
+                        "Callable[[QAndFKwargs], EconFunctionKwargs]",
                         self.build_objective_kwargs,
                     )(states_actions_params),
                 )

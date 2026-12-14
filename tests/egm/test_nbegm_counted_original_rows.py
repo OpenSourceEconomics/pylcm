@@ -179,15 +179,17 @@ def _canonical_query(
         flat_params=flat, regime_name="parent", transition_target_names=("child",)
     )
     assert model.ages is not None
-    pool = {
-        **{
-            name.removeprefix("child__"): value
-            for name, value in projected.items()
-            if name.startswith("child__")
-        },
-        "period": jnp.int32(1),
-        "age": model.ages.values[1],
-    }
+    pool = frozendict(
+        {
+            **{
+                name.removeprefix("child__"): value
+                for name, value in projected.items()
+                if name.startswith("child__")
+            },
+            "period": jnp.int32(1),
+            "age": model.ages.values[1],
+        }
+    )
     np.testing.assert_array_equal(query.read_discount_factor(pool), 1.0)
     return query, pool
 
@@ -276,7 +278,7 @@ def test_checked_nb_reads_count_original_support_before_current_domain_masking(
     operands: list[_Operands] = []
     ordinary: list[NBEGMQueryResult] = []
     for point in queries:
-        pool = {**target_pool, "liquid": point}
+        pool = frozendict({**target_pool, "liquid": point})
         floor_state = query.evaluate_floor(pool=pool)
         np.testing.assert_array_equal(floor_state[0], 0.5)
         np.testing.assert_array_equal(floor_state[1], [0.5, 1.0, 1.5])
@@ -348,7 +350,7 @@ def test_checked_nb_pad_rows_do_not_count_a_legal_compact_corner() -> None:
     grid, produced = _produce(unaffordable=True)
     query, target_pool = _canonical_query(resource_function=_unaffordable_resources)
     point = jnp.asarray(6.0, dtype=grid.dtype)
-    pool = {**target_pool, "liquid": point}
+    pool = frozendict({**target_pool, "liquid": point})
     item: _Operands = {
         "grid": grid,
         "value": produced.value,

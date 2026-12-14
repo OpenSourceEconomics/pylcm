@@ -133,15 +133,7 @@ type EconFunctionArg = (
 )
 
 # The arguments of a user economic function, keyed by the names they reference.
-type FrozenEconFunctionKwargs = frozendict[ReferenceName, EconFunctionArg]
-
-type EconFunctionKwargs = (
-    FrozenEconFunctionKwargs
-    | dict[ReferenceName, EconFunctionArg]
-    | dict[ReferenceName, ValueND]
-    | dict[ReferenceName, ParamsLeaf]
-    | dict[ReferenceName, IntND]
-)
+type EconFunctionKwargs = frozendict[ReferenceName, EconFunctionArg]
 
 # A value array, or its abstract description: shape, dtype and sharding without data.
 # Programs are lowered against the abstract form and called with the concrete one.

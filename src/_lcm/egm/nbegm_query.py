@@ -387,15 +387,17 @@ class NBEGMQuery:
                 jnp.unravel_index(index, action_shape) if action_shape else ()
             )
             positions = (slice(None),) * len(passive_grids) + action_index
-            actual = {
-                **pool,
-                **{
-                    name: values[position]
-                    for name, values, position in zip(
-                        action_names, action_values, action_index, strict=True
-                    )
-                },
-            }
+            actual = frozendict(
+                {
+                    **pool,
+                    **{
+                        name: values[position]
+                        for name, values, position in zip(
+                            action_names, action_values, action_index, strict=True
+                        )
+                    },
+                }
+            )
             return self._read_at_floor_with_summary(
                 grid=read_at_codes(array=grid, positions=positions),
                 value=read_at_codes(array=value, positions=positions),
@@ -562,7 +564,8 @@ class NBEGMQuery:
 
         def resources_at(liquid: ScalarFloat) -> ScalarFloat:
             return _evaluate(
-                function=self.resources, pool={**pool, bound.liquid_state: liquid}
+                function=self.resources,
+                pool=frozendict({**pool, bound.liquid_state: liquid}),
             )
 
         resource_slope = jax.grad(resources_at)(pool[bound.liquid_state])
@@ -879,13 +882,15 @@ def _read_nb_compact_corner_rows(
     sides = data.corner_side_id.reshape(n_rows, n_intervals)
 
     def read_one(index: ScalarInt) -> tuple[ScalarFloat, BoolND, BoolND, BoolND]:
-        row_pool = {
-            **pool,
-            **{
-                name: values[index]
-                for name, values in zip(passive_names, coordinates, strict=True)
-            },
-        }
+        row_pool = frozendict(
+            {
+                **pool,
+                **{
+                    name: values[index]
+                    for name, values in zip(passive_names, coordinates, strict=True)
+                },
+            }
+        )
         preimages, increasing = recipe.evaluate_preimages(row_pool)
         order = jnp.argsort(preimages, stable=True)
         ranks = jnp.argsort(order, stable=True)

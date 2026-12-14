@@ -123,7 +123,7 @@ def _candidates(ir: BellmanIR) -> list[MixCandidate]:
     ]
 
 
-def groups(*, ir: BellmanIR, enabled: set[RuleName]) -> MixingGroups:
+def groups(*, ir: BellmanIR, enabled: frozenset[RuleName]) -> MixingGroups:
     """Return the targets the rule mixes: each with the common tables and the parts.
 
     Table ids are as `shared_table_id` gives them, so the rule needs `shared_draws`;
@@ -144,15 +144,15 @@ def groups(*, ir: BellmanIR, enabled: set[RuleName]) -> MixingGroups:
 
 
 def alternatives(
-    *, enabled: set[RuleName], force: frozenset[RuleName]
-) -> list[set[RuleName]]:
+    *, enabled: frozenset[RuleName], force: frozenset[RuleName]
+) -> tuple[frozenset[RuleName], ...]:
     """Return the rule sets the search builds a plan for: mixed and separate.
 
     Mixing is not always cheaper, so both are offered unless an override forces it.
     """
     if NAME in enabled and NAME not in force:
-        return [enabled, enabled - {NAME}]
-    return [enabled]
+        return (enabled, enabled - {NAME})
+    return (enabled,)
 
 
 def decide(mixing: MixingGroups) -> Decision:

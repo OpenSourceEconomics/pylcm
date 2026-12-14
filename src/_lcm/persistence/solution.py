@@ -51,6 +51,7 @@ from _lcm.solution.result_snapshot import (
 from _lcm.solution.solver_diagnostics import diagnostics_template_snapshot
 from _lcm.typing import (
     ArtifactPayload,
+    FrozenJSONValue,
     HostArray,
     JSONScalar,
     JSONValue,
@@ -59,6 +60,7 @@ from _lcm.typing import (
     UncheckedArtifact,
     ValueND,
 )
+from _lcm.utils.containers import freeze_json
 from lcm._solver_api.authority import _ArrayCopier
 from lcm._solver_api.stores import ArtifactStoreBoundary, ValueStoreBoundary
 from lcm.exceptions import (
@@ -307,8 +309,8 @@ class _LazyHdf5Entry(_LazyEntry):
     address: str
     label: str
     payload_kind: str
-    identity: frozendict[str, JSONValue]
-    leaves: tuple[frozendict[str, JSONValue], ...]
+    identity: frozendict[str, FrozenJSONValue]
+    leaves: tuple[frozendict[str, FrozenJSONValue], ...]
     standard_template_snapshot: _CanonicalArtifactTemplate | None = None
     """Reconstruction plan of a pylcm-owned payload whose layout its descriptor
     fixes completely, so it reads back without a model; `None` for every
@@ -1012,7 +1014,7 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
             )
         prepared_values.append(prepared)
 
-    descriptors = dict(metadata.artifact_descriptors)
+    descriptors = metadata.artifact_descriptors
     if metadata.source is SolutionSource.PERSISTED:
         prepared_artifacts, persisted_omissions = _prepare_persisted_artifacts(
             metadata=metadata,
@@ -1173,7 +1175,7 @@ def _prepare_persisted_artifacts(  # noqa: C901, PLR0912
     stores: _ArtifactStores,
     omissions: frozendict[ArtifactRef, OmissionReason],
     authorities: frozendict[ArtifactRef, ArtifactAuthority],
-    descriptors: dict[ArtifactRef, ArtifactDescriptor],
+    descriptors: frozendict[ArtifactRef, ArtifactDescriptor],
 ) -> tuple[
     tuple[_PreparedPayload, ...],
     tuple[tuple[ArtifactRef, OmissionReason], ...],
@@ -1261,7 +1263,7 @@ def _prepare_persisted_artifacts(  # noqa: C901, PLR0912
                 "schema_version": ref.key.schema_version,
                 "channel": channel.value,
             }
-            if dict(entry.identity) != identity:
+            if entry.identity != identity:
                 raise IncompatibleSolutionError(
                     f"Artifact {ref!r} of a restored solution is filed under another "
                     "address in its archive."
@@ -1744,7 +1746,9 @@ def _write_payload_entry(
                 "shape": list(array.shape),
                 "dtype": array.dtype.str,
                 "identity": leaf_identity,
-                "sha256": _array_checksum(identity=leaf_identity, array=array),
+                "sha256": _array_checksum(
+                    identity=freeze_json(leaf_identity), array=array
+                ),
             }
         )
     return identity | {
@@ -1787,7 +1791,7 @@ def _lazy_entry(  # noqa: C901, PLR0912
         raw_leaves = _require_exact_list(
             value=entry.get("leaves"), label=f"{label} leaves"
         )
-        leaves: list[frozendict[str, JSONValue]] = []
+        leaves: list[frozendict[str, FrozenJSONValue]] = []
         for index, raw_leaf in enumerate(raw_leaves):
             if type(raw_leaf) is not dict:
                 raise TypeError("leaf is not an object")
@@ -1845,7 +1849,7 @@ def _lazy_entry(  # noqa: C901, PLR0912
                         "path": leaf_path,
                         "shape": tuple(cast("list[int]", shape)),
                         "dtype": dtype,
-                        "identity": frozendict(expected_leaf_identity),
+                        "identity": freeze_json(expected_leaf_identity),
                         "sha256": checksum,
                     }
                 )
@@ -1867,7 +1871,7 @@ def _lazy_entry(  # noqa: C901, PLR0912
             address=address,
             label=label,
             payload_kind=payload_kind,
-            identity=frozendict(identity),
+            identity=freeze_json(identity),
             leaves=tuple(leaves),
         )
     except (KeyError, TypeError, ValueError) as error:
@@ -1881,8 +1885,8 @@ def _read_and_verify_leaves(
     path: Path,
     label: str,
     address: str,
-    identity: frozendict[str, JSONValue],
-    leaves: tuple[frozendict[str, JSONValue], ...],
+    identity: frozendict[str, FrozenJSONValue],
+    leaves: tuple[frozendict[str, FrozenJSONValue], ...],
 ) -> tuple[np.ndarray, ...]:
     """Read and verify all leaves of one independently addressed payload."""
     arrays: list[np.ndarray] = []
@@ -1926,15 +1930,14 @@ def _read_and_verify_leaves(
         for index, leaf in enumerate(leaves):
             dataset_name = cast("str", leaf["dataset"])
             expected_dataset = f"{_PAYLOAD_GROUP}/{address}/leaf_{index:04d}"
-            expected_identity = dict(identity) | {
+            expected_identity = identity | {
                 "address": address,
                 "leaf": index,
-                "path": list(cast("tuple[str, ...]", leaf["path"])),
+                "path": leaf["path"],
             }
             if (
                 dataset_name != expected_dataset
-                or dict(cast("frozendict[str, JSONValue]", leaf["identity"]))
-                != expected_identity
+                or leaf["identity"] != expected_identity
             ):
                 raise SolutionIntegrityError(
                     f"Persisted {label} leaf {index} has an invalid logical address."
@@ -2110,7 +2113,9 @@ def _to_jax_without_narrowing(
     return result
 
 
-def _array_checksum(*, identity: dict[str, JSONValue], array: np.ndarray) -> str:
+def _array_checksum(
+    *, identity: frozendict[str, FrozenJSONValue], array: np.ndarray
+) -> str:
     """Hash one array together with its logical address and representation."""
     digest = hashlib.sha256()
     framed_identity = json.dumps(
@@ -2128,10 +2133,10 @@ def _array_checksum(*, identity: dict[str, JSONValue], array: np.ndarray) -> str
 
 
 def _array_checksum_from_leaf_metadata(
-    *, leaf: frozendict[str, JSONValue], array: np.ndarray
+    *, leaf: frozendict[str, FrozenJSONValue], array: np.ndarray
 ) -> str:
     """Recompute a leaf checksum from the identity stored in its manifest entry."""
-    identity = dict(cast("frozendict[str, JSONValue]", leaf["identity"]))
+    identity = cast("frozendict[str, FrozenJSONValue]", leaf["identity"])
     return _array_checksum(identity=identity, array=array)
 
 
@@ -2877,7 +2882,7 @@ class DiskValueEntry(_LazyEntry):
     dataset: str
     """Path of the value's dataset in the archive."""
 
-    identity: frozendict[str, JSONValue]
+    identity: frozendict[str, FrozenJSONValue]
     """The identity the value's checksum covers."""
 
     sha256: str
@@ -2937,7 +2942,7 @@ class DiskValueEntry(_LazyEntry):
 
         """
         array = self.file.read(dataset=self.dataset)
-        if _array_checksum(identity=dict(self.identity), array=array) != self.sha256:
+        if _array_checksum(identity=self.identity, array=array) != self.sha256:
             raise SolutionIntegrityError(
                 f"Value {self.dataset!r} in {self.file.path} differs from what the "
                 "solve wrote."
@@ -2980,7 +2985,7 @@ class DiskPolicyEntry(_LazyEntry):
     tree: jax.tree_util.PyTreeDef
     """Structure of the policy, rebuilt around the leaves read back."""
 
-    leaves: tuple[frozendict[str, JSONValue], ...]
+    leaves: tuple[frozendict[str, FrozenJSONValue], ...]
     """Manifest entry of each leaf: its dataset, identity and checksum."""
 
     shardings: tuple[jax.sharding.Sharding, ...]
@@ -3058,7 +3063,7 @@ class DiskPolicyEntry(_LazyEntry):
             self.tree,
             [
                 jax.ShapeDtypeStruct(
-                    tuple(cast("list[int]", leaf["shape"])),
+                    cast("tuple[int, ...]", leaf["shape"]),
                     np.dtype(cast("str", leaf["dtype"])),
                     sharding=sharding.with_memory_kind("device"),
                     weak_type=weak_type,
@@ -3069,7 +3074,7 @@ class DiskPolicyEntry(_LazyEntry):
             ],
         )
 
-    def _read_leaves(self) -> list[np.ndarray]:
+    def _read_leaves(self) -> tuple[np.ndarray, ...]:
         """Read every leaf from the archive and verify it against its checksum.
 
         Raises:
@@ -3079,14 +3084,14 @@ class DiskPolicyEntry(_LazyEntry):
         arrays = []
         for leaf in self.leaves:
             array = self.file.read(dataset=cast("str", leaf["dataset"]))
-            identity = cast("dict[str, JSONValue]", leaf["identity"])
+            identity = cast("frozendict[str, FrozenJSONValue]", leaf["identity"])
             if _array_checksum(identity=identity, array=array) != leaf["sha256"]:
                 raise SolutionIntegrityError(
                     f"Policy leaf {leaf['dataset']!r} in {self.file.path} differs "
                     "from what the solve wrote."
                 )
             arrays.append(array)
-        return arrays
+        return tuple(arrays)
 
 
 class _SolutionArchiveFile:
@@ -3273,7 +3278,7 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
         return DiskValueEntry(
             file=self._file,
             dataset=cast("str", leaf["dataset"]),
-            identity=frozendict(cast("dict[str, JSONValue]", leaf["identity"])),
+            identity=freeze_json(cast("dict[str, JSONValue]", leaf["identity"])),
             sha256=cast("str", leaf["sha256"]),
             sharding=sharding,
             shape=value.shape,
@@ -3310,7 +3315,7 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
             file=self._file,
             tree=tree,
             leaves=tuple(
-                frozendict(leaf)
+                freeze_json(leaf)
                 for leaf in cast("list[dict[str, JSONValue]]", entry["leaves"])
             ),
             shardings=tuple(leaf.sharding for leaf in leaves),
@@ -3472,7 +3477,7 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
                                 "dtype": array.dtype.str,
                                 "identity": leaf_identity,
                                 "sha256": _array_checksum(
-                                    identity=leaf_identity, array=array
+                                    identity=freeze_json(leaf_identity), array=array
                                 ),
                             }
                         ],
@@ -3613,7 +3618,7 @@ class PeriodValueWriter:
         """Queue one period's host copies; return the periods now written."""
         self._pending.append(
             self._executor.submit(
-                self._write, period=period, values=dict(values), policies=dict(policies)
+                self._write, period=period, values=values, policies=policies
             )
         )
         written = []
@@ -3637,8 +3642,8 @@ class PeriodValueWriter:
         self,
         *,
         period: int,
-        values: dict[RegimeName, jax.Array],
-        policies: dict[RegimeName, SimulationPolicy],
+        values: frozendict[RegimeName, jax.Array],
+        policies: frozendict[RegimeName, SimulationPolicy],
     ) -> WrittenPeriod:
         """Write one period, naming the value or policy and file of a failed write.
 
@@ -3660,8 +3665,8 @@ class PeriodValueWriter:
         self,
         *,
         period: int,
-        values: dict[RegimeName, jax.Array],
-        policies: dict[RegimeName, SimulationPolicy],
+        values: frozendict[RegimeName, jax.Array],
+        policies: frozendict[RegimeName, SimulationPolicy],
     ) -> WrittenPeriod:
         """Write one period's values and policies, then record it in the file.
 

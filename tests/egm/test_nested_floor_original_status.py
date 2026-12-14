@@ -44,7 +44,7 @@ def test_nested_floor_preserves_original_invalid_input_after_lookup(
             prepared=prepared,
             offsets=offsets,
             axes=(("stock", stock),),
-            pool={"stock": stock[position]},
+            pool=frozendict({"stock": stock[position]}),
         )
         np.testing.assert_array_equal(floor, [0.0, 0.25][position])
         np.testing.assert_array_equal(

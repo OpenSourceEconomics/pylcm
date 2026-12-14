@@ -42,7 +42,7 @@ from lcm import (
 )
 from lcm.exceptions import GridInitializationError
 from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
-from lcm.typing import ContinuousState, FloatND, ScalarInt
+from lcm.typing import ContinuousState, FloatND, ScalarInt, UserParamsNode
 from tests.test_state_conditioned_model import _get_model, _params
 
 
@@ -400,6 +400,37 @@ def test_fixed_process_law_is_float_before_any_integer_range_guard(
     np.testing.assert_array_equal(
         np.asarray(integer_law.get_gridpoints()), np.asarray(float_law.get_gridpoints())
     )
+
+
+def test_fixed_params_a_bound_law_leaves_are_immutable_at_every_level() -> None:
+    """The parameters left after binding a law are read-only in every branch."""
+    process = NormalIIDProcess(n_points=3, gauss_hermite=True, mu=None, sigma=1.0)
+    regime = Regime(states={"shock": process}, functions={"utility": _shock_utility})
+    _, residual, _ = bind_fixed_process_laws(
+        user_regimes=frozendict({"r": regime}),
+        fixed_params=frozendict(
+            {
+                "r": frozendict(
+                    {
+                        "shock": frozendict({"mu": 0.0}),
+                        "utility": frozendict({"scale": 2.0}),
+                    }
+                )
+            }
+        ),
+    )
+
+    assert _mapping_types(residual) == ["frozendict", "frozendict", "frozendict"]
+
+
+def _mapping_types(node: UserParamsNode) -> list[str]:
+    """Return the type name of every mapping in a params tree, parents first."""
+    if not isinstance(node, Mapping):
+        return []
+    return [
+        type(node).__name__,
+        *(kind for child in node.values() for kind in _mapping_types(child)),
+    ]
 
 
 def _fixed_law_model(mu: float) -> Model:

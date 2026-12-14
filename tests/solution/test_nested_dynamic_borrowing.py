@@ -598,11 +598,13 @@ def test_discount_factor_reader_selects_beta_among_ces_parameters() -> None:
         koopmans_aggregator=cast("EconFunction", aggregator),
     )
     beta = read(
-        {
-            "koopmans_aggregator__discount_factor": jnp.asarray(0.9),
-            "koopmans_aggregator__intertemporal_elasticity_of_substitution": (
-                jnp.asarray(0.5)
-            ),
-        }
+        frozendict(
+            {
+                "koopmans_aggregator__discount_factor": jnp.asarray(0.9),
+                "koopmans_aggregator__intertemporal_elasticity_of_substitution": (
+                    jnp.asarray(0.5)
+                ),
+            }
+        )
     )
     np.testing.assert_array_equal(beta, jnp.asarray(0.9))

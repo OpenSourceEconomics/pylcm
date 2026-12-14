@@ -55,7 +55,6 @@ from _lcm.solution.feasibility import (
 from _lcm.typing import (
     ActionName,
     EconFunctionKwargs,
-    FrozenEconFunctionKwargs,
     RegimeName,
     StateName,
 )
@@ -157,7 +156,7 @@ class _EgmKernelPieces:
     feasibility_func: Callable[..., ScalarBool] | None
     """Current predicate evaluated with the state names bound at its route site."""
 
-    build_W_kwargs: Callable[[EconFunctionKwargs], FrozenEconFunctionKwargs]
+    build_W_kwargs: Callable[[EconFunctionKwargs], EconFunctionKwargs]
     """Closure assembling the Bellman aggregator's keyword arguments."""
 
     refine: Callable[
@@ -295,7 +294,7 @@ class _ConstructedCombo:
     """Invocation-local producer state, consumed before numerical publication."""
 
     pieces: _EgmKernelPieces
-    combo_pool: FrozenEconFunctionKwargs
+    combo_pool: EconFunctionKwargs
     discount_factor: ScalarFloat
     utility_of_action: BoundUtilityOfAction
     expected_values: FloatND
@@ -324,7 +323,7 @@ class _SolveOneCombo:
     pieces: _EgmKernelPieces
     """Build-time statics shared by every per-combo computation."""
 
-    pool: FrozenEconFunctionKwargs
+    pool: EconFunctionKwargs
     """The kernel's flat params, `period`, and `age`."""
 
     state_grid: Float1D
@@ -724,7 +723,7 @@ class _CurrentNodeFeasibility:
 
     pieces: _EgmKernelPieces
     """The installed current-state predicate and liquid role."""
-    pool: FrozenEconFunctionKwargs
+    pool: EconFunctionKwargs
     """Actual discrete/passive values and qualified parameters for this period."""
 
     def __call__(self, state: ScalarFloat) -> ScalarBool:
@@ -945,7 +944,7 @@ class ResourcesOfState:
     euler_state_name: StateName
     """The regime's name for its continuous (Euler) state."""
 
-    bound: FrozenEconFunctionKwargs
+    bound: EconFunctionKwargs
     """Every other argument of `resources_func`, by name."""
 
     def __call__(self, state_value: ScalarFloat) -> ScalarFloat:

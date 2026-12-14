@@ -625,7 +625,7 @@ def test_the_stored_form_of_disk_policies_reads_one_policy_per_lookup(
 def test_measuring_a_view_does_not_read_its_periods() -> None:
     view = host_values.device_read_view(
         values=frozendict(
-            {0: copy_values_to_host(period=0, values={"a": _STORED_VALUE})}
+            {0: copy_values_to_host(period=0, values=frozendict({"a": _STORED_VALUE}))}
         )
     )
     assert not measure_buffer_footprint(tree=view).spans
@@ -639,7 +639,7 @@ def test_a_read_through_view_leaves_the_registry_with_the_view() -> None:
     """
     view = host_values.device_read_view(
         values=frozendict(
-            {0: copy_values_to_host(period=0, values={"a": _STORED_VALUE})}
+            {0: copy_values_to_host(period=0, values=frozendict({"a": _STORED_VALUE}))}
         )
     )
     period = view[0]
@@ -1212,7 +1212,9 @@ def _host_store(*, budget_bytes: int | None) -> ValueStore:
     return own_value_store(
         frozendict(
             {
-                period: copy_values_to_host(period=period, values={"a": _STORED_VALUE})
+                period: copy_values_to_host(
+                    period=period, values=frozendict({"a": _STORED_VALUE})
+                )
                 for period in range(3)
             }
         ),
@@ -1276,7 +1278,7 @@ def test_a_period_copy_is_dispatched_before_the_next_period_computes(
         return run_period_kernel(**kwargs)
 
     def _copy(
-        *, period: int, values: dict[RegimeName, jax.Array]
+        *, period: int, values: frozendict[RegimeName, jax.Array]
     ) -> frozendict[RegimeName, jax.Array]:
         events.append(("copy", len(events)))
         return copy_values_to_host(period=period, values=values)
@@ -1324,7 +1326,7 @@ def test_the_transfer_of_a_period_starts_before_the_period_before_it_ends(
         return result
 
     def _copy(
-        *, period: int, values: dict[RegimeName, jax.Array]
+        *, period: int, values: frozendict[RegimeName, jax.Array]
     ) -> frozendict[RegimeName, jax.Array]:
         events.append(("transfer start", period))
         return copy_values_to_host(period=period, values=values)
@@ -1549,7 +1551,7 @@ def _host_value_periods_at_each_kernel(
     copy_values_to_host = backward_induction.copy_values_to_host
 
     def _copy(
-        *, period: int, values: dict[RegimeName, jax.Array]
+        *, period: int, values: frozendict[RegimeName, jax.Array]
     ) -> frozendict[RegimeName, jax.Array]:
         copies = copy_values_to_host(period=period, values=values)
         if values and all(value.ndim >= 2 for value in values.values()):

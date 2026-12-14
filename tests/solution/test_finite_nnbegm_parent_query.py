@@ -296,7 +296,7 @@ def test_parent_reads_off_grid_finite_nb_value_and_associated_marginal() -> None
     np.testing.assert_array_equal(_landing_stock(illiquid=passive[0]), 0.5)
     continuation = bind_continuation(
         plan=plan,
-        combo_pool=pool,
+        combo_pool=frozendict(pool),
         next_regime_to_continuation=frozendict({"alive": child}),
         dtype=child.value.dtype,
     )

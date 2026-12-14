@@ -45,7 +45,7 @@ def refusal(certainty_equivalent: CertaintyEquivalent | None) -> str:
 
 
 def alternatives(
-    *, enabled: set[RuleName], certainty_equivalent: CertaintyEquivalent | None
+    *, enabled: frozenset[RuleName], certainty_equivalent: CertaintyEquivalent | None
 ) -> list[bool]:
     """Return the lowerings the search costs: split reads first, then joint ones."""
     if NAME in enabled and not refusal(certainty_equivalent):
@@ -57,7 +57,7 @@ def decide(
     *,
     reads: Sequence[Factor],
     split: bool,
-    enabled: set[RuleName],
+    enabled: frozenset[RuleName],
     certainty_equivalent: CertaintyEquivalent | None,
 ) -> Decision:
     """Return the rule's decision for one lowering of a regime with off-grid reads."""

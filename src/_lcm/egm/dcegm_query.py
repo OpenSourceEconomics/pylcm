@@ -275,20 +275,23 @@ class DCEGMQuery:
                 jnp.unravel_index(index, action_shape) if action_shape else ()
             )
             positions = (slice(None),) * len(passive_grids) + action_index
-            actual = {
-                **pool,
-                **{
-                    name: values[position]
-                    for name, values, position in zip(
-                        action_names, action_values, action_index, strict=True
-                    )
-                },
-            }
+            actual = frozendict(
+                {
+                    **pool,
+                    **{
+                        name: values[position]
+                        for name, values, position in zip(
+                            action_names, action_values, action_index, strict=True
+                        )
+                    },
+                }
+            )
             state_name = self.model.authority.bound.liquid_state
 
             def resources_at(state: ScalarFloat) -> ScalarFloat:
                 return _evaluate(
-                    function=self.resources, pool={**actual, state_name: state}
+                    function=self.resources,
+                    pool=frozendict({**actual, state_name: state}),
                 )
 
             resource_slope = jax.grad(resources_at)(actual[state_name])

@@ -70,7 +70,7 @@ _HOST_DESTINATION = "pinned host memory"
 
 
 def copy_values_to_host[T: jax.Array | SimulationPolicy](
-    *, period: int, values: dict[RegimeName, T]
+    *, period: int, values: frozendict[RegimeName, T]
 ) -> frozendict[RegimeName, T]:
     """Start copying one period's arrays or policies to pinned host memory.
 

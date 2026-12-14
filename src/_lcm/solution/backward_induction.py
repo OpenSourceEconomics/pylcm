@@ -1280,6 +1280,8 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     period=step,
                     enabled=logger.isEnabledFor(logging.WARNING),
                 )
+                # Every active regime is solved: the period's values are final.
+                period_values = frozendict(period_solution)
                 # The first NaN is diagnosed now, while this period's values and
                 # the next-period values its programs read are on the device.
                 if diagnostics_enabled and nan_error is None:
@@ -1287,7 +1289,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         logger=logger,
                         diagnostic_rows=diagnostic_rows,
                         period=step,
-                        period_values=frozendict(period_solution),
+                        period_values=period_values,
                         next_values=next_regime_to_V_arr,
                         stored_values=solution,
                         store_on_host=store_on_host,
@@ -1299,7 +1301,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 # Fold each declared gated edge whose target
                 # was solved this period onto the target grid, and roll the resulting
                 # Wbar into the edge continuation the source reads next period. Reads
-                # only the still-live period-t arrays (`period_solution`). The node
+                # only the still-live period-t arrays (`period_values`). The node
                 # fold is streamed to cap peak memory; parents then read Wbar in
                 # place of the raw target V via the existing next_regime_to_V_arr
                 # threading.
@@ -1307,7 +1309,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     regimes=regimes,
                     ages=ages,
                     period=step,
-                    period_solution=period_solution,
+                    period_solution=period_values,
                     base_state_action_spaces=base_state_action_spaces,
                     flat_params=flat_params,
                     edge_templates=input_templates.next_edge_to_V_arr,
@@ -1320,7 +1322,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 buffer_registry.declare_passed_through(
                     inputs=(
                         next_edge_to_V_arr,
-                        period_solution,
+                        period_values,
                     ),
                     outputs=folded_edge_to_V_arr,
                 )
@@ -1331,7 +1333,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 for folded_edge in _folded_edge_keys_at_period(
                     regimes=regimes,
                     period=step,
-                    solved_regimes=period_solution,
+                    solved_regimes=period_values,
                 ):
                     for closed in input_liveness.commit_successful_dispatch(
                         dispatch=(step, *folded_edge)
@@ -1366,7 +1368,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         ages=ages,
                         period=step,
                         next_regime_to_V_arr=next_regime_to_V_arr,
-                        period_solution=period_solution,
+                        period_solution=period_values,
                         period_continuations=period_continuations,
                         V_templates=input_templates.next_regime_to_V_arr,
                         next_regime_to_continuation=next_regime_to_continuation,
@@ -1375,27 +1377,25 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 # A period with no demanded node publishes no key in any of the
                 # period mappings below, so readers see exactly the periods of the
                 # root-derived domain, as persisted archives do.
-                if period_solution:
+                if period_values:
                     # Host storage dispatches the copy here, after this period's
                     # kernels and before the next period's, so it runs while the
                     # next period computes. The device copy stays reachable only
                     # through the rolled inputs, which release it once read.
                     host_copies = (
-                        copy_values_to_host(period=step, values=period_solution)
+                        copy_values_to_host(period=step, values=period_values)
                         if store_on_host
                         else None
                     )
                     solution[step] = (
-                        frozendict(period_solution)
-                        if host_copies is None
-                        else host_copies
+                        period_values if host_copies is None else host_copies
                     )
-                if period_solution and (retain_replay or period_simulation_policies):
+                if period_values and (retain_replay or period_simulation_policies):
                     # Under host storage policies travel as values do; device
                     # storage moves them to the CPU device before going on.
                     if store_on_host:
                         simulation_policies[step] = copy_values_to_host(
-                            period=step, values=period_simulation_policies
+                            period=step, values=frozendict(period_simulation_policies)
                         )
                     else:
                         assert host_device is not None  # noqa: S101
@@ -1413,7 +1413,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 # policies, from a background thread and swaps each written
                 # period's copies for disk entries.
                 # Until written, the period holds its host copies, not entries.
-                if value_writer is not None and period_solution:
+                if value_writer is not None and period_values:
                     _swap_in_written_periods(
                         written=value_writer.submit(
                             period=step,
@@ -2128,7 +2128,7 @@ def _roll_continuation_inputs(
     ages: TimeAxis,
     period: int,
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
-    period_solution: dict[RegimeName, FloatND],
+    period_solution: frozendict[RegimeName, FloatND],
     period_continuations: dict[RegimeName, ContinuationPayload],
     V_templates: frozendict[RegimeName, ValueTemplate],
     next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
@@ -2194,7 +2194,7 @@ def _roll_gated_edges(
     regimes: frozendict[RegimeName, Regime],
     ages: TimeAxis,
     period: int,
-    period_solution: dict[RegimeName, FloatND],
+    period_solution: frozendict[RegimeName, FloatND],
     base_state_action_spaces: frozendict[RegimeName, StateActionSpace],
     flat_params: FlatParams,
     edge_templates: frozendict[_EdgeKey, ValueTemplate],
@@ -2235,7 +2235,7 @@ def _roll_gated_edges(
         fold = edge.fold_at(period=period)
         same_period_mapping = build_same_period_mapping_for_fold(
             edge=edge,
-            period_solution=frozendict(period_solution),
+            period_solution=period_solution,
         )
         wbar = _evaluate_edge_fold(
             fold=fold,

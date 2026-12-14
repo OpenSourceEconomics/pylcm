@@ -352,7 +352,9 @@ def _source_reads_child(
         ),
         deterministic_resources_kwargs=frozendict({}),
         resources_param_kwargs=frozendict(
-            child_resources_params(read=read, combo_pool={"period": jnp.int32(period)})
+            child_resources_params(
+                read=read, combo_pool=frozendict({"period": jnp.int32(period)})
+            )
         ),
         savings_value=savings_value,
     )(())

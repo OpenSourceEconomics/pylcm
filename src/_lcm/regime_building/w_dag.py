@@ -23,8 +23,8 @@ from typing import no_type_check
 from dags import concatenate_functions
 
 from _lcm.typing import (
+    EconFunctionKwargs,
     EconFunctionsMapping,
-    FrozenEconFunctionKwargs,
     FunctionName,
     QAndFKwargs,
 )
@@ -125,7 +125,7 @@ class _BuildWKwargs:
     # Python scalars, arrays of either integer width -- so its annotations
     # document the contract and are not enforced at call time.
     @no_type_check
-    def __call__(self, states_actions_params: QAndFKwargs) -> FrozenEconFunctionKwargs:
+    def __call__(self, states_actions_params: QAndFKwargs) -> EconFunctionKwargs:
         if self.dag_func is not None and not self.passthrough:
             return self.dag_func(**states_actions_params)
         out = {k: v for k, v in states_actions_params.items() if k in self.passthrough}

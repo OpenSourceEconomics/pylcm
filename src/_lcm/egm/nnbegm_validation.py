@@ -87,7 +87,7 @@ def _fail_if_removed_outer_action_is_reachable(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNNBEGM,
 ) -> None:
     """Reject solve functions that still require the enumerated outer action."""
@@ -139,7 +139,7 @@ def _fail_if_outer_law_reads_the_inner_margin(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNNBEGM,
 ) -> None:
     """Reject an outer-state law that reaches into the inner solved margin."""

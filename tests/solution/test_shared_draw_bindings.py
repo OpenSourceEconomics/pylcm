@@ -131,7 +131,7 @@ def test_shared_draw_keys_preserve_runtime_parameter_binding(
     lazy = kernel.lazy
     context = lazy._context(_shapes(flat))
     ir = lower(ctx=context, periods=lazy.periods, targets=lazy.targets)
-    run_graph_rules(ir=ir, enabled={"shared_draws"}, flat=context.flat)
+    run_graph_rules(ir=ir, enabled=frozenset({"shared_draws"}), flat=context.flat)
     weights = {
         factor.block: factor
         for factor in ir.factors

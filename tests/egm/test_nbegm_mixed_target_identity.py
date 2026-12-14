@@ -88,17 +88,19 @@ def test_equal_shaped_living_and_terminal_targets_keep_distinct_marginals() -> N
     np.testing.assert_array_equal(
         carries["done"].marginal_utility, [[3.0, 12.0], [3.0, 12.0]]
     )
-    pool: EconFunctionKwargs = {
-        **union_free_params(
-            flat_params=context["flat_params"],
-            regime_name="parent",
-            transition_target_names=kernel.transition_target_names,
-        ),
-        "period": jnp.int32(0),
-        "age": context["ages"].values[0],
-        "liquid": jnp.asarray(2.0),
-        "z": jnp.asarray(0.5),
-    }
+    pool: EconFunctionKwargs = frozendict(
+        {
+            **union_free_params(
+                flat_params=context["flat_params"],
+                regime_name="parent",
+                transition_target_names=kernel.transition_target_names,
+            ),
+            "period": jnp.int32(0),
+            "age": context["ages"].values[0],
+            "liquid": jnp.asarray(2.0),
+            "z": jnp.asarray(0.5),
+        }
+    )
     continuation = bind_continuation(
         plan=plan,
         combo_pool=pool,

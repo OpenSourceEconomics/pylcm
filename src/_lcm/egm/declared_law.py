@@ -127,11 +127,13 @@ class _DeclaredLiquidLaw:
     ) -> tuple[Float1D, Float1D]:
         # The DAG's own signature takes arrays, so a scalar param declared as a
         # plain Python float is lifted before it enters.
-        array_params = {
-            name: jnp.asarray(value)
-            for name, value in params.items()
-            if name in self.wanted
-        }
+        array_params = frozendict(
+            {
+                name: jnp.asarray(value)
+                for name, value in params.items()
+                if name in self.wanted
+            }
+        )
         landing = functools.partial(
             _landing_point,
             next_state_func=self.next_state_func,
@@ -149,7 +151,7 @@ def _landing_point(
     next_state_func: NextStateSolutionFunction,
     post_decision_name: str,
     law_name: TransitionFunctionName,
-    array_params: dict[str, ValueND],
+    array_params: frozendict[str, ValueND],
 ) -> FloatND:
     """Where one savings level lands next period under the composed law."""
     return next_state_func(**{post_decision_name: savings}, **array_params)[law_name]

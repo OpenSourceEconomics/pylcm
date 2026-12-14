@@ -56,7 +56,6 @@ from _lcm.solution.feasibility import (
 )
 from _lcm.typing import (
     EconFunctionKwargs,
-    FrozenEconFunctionKwargs,
     RegimeName,
     StateName,
 )
@@ -171,7 +170,7 @@ class _SolveOneComboAssetRows:
     pieces: _EgmKernelPieces
     """Build-time statics shared by every per-combo computation."""
 
-    pool: FrozenEconFunctionKwargs
+    pool: EconFunctionKwargs
     """The kernel's flat params, `period`, and `age`."""
 
     state_grid: Float1D
@@ -367,7 +366,7 @@ class _SolveOneNode:
     pieces: _EgmKernelPieces
     """Build-time statics shared by every per-combo computation."""
 
-    combo_pool: FrozenEconFunctionKwargs
+    combo_pool: EconFunctionKwargs
     """The combo's pool: flat params, `period`, `age`, and the combo's values."""
 
     discount_factor: ScalarFloat
@@ -534,11 +533,11 @@ class _SolveOneNode:
         """Construct the original candidates once before selecting output channels."""
         pieces = bind_cell_floor(pieces=self.pieces, pool=self.combo_pool)
         discount_factor = self.discount_factor
-        node_pool = {**self.combo_pool, pieces.euler_state_name: node_value}
+        node_pool = frozendict({**self.combo_pool, pieces.euler_state_name: node_value})
         utility_of_action = BoundUtilityOfAction(
             utility_func=pieces.utility_func,
             action_name=pieces.action_name,
-            bound=frozendict(node_pool),
+            bound=node_pool,
         )
         compute_node = _get_compute_node(
             pieces=pieces,
@@ -744,7 +743,9 @@ def _asset_candidates_with_direct(
     ) -> tuple[ScalarFloat, _NodeOutput | BoundedResult[_NodeOutput]]:
         first_compute = _get_compute_node(
             pieces=pieces,
-            combo_pool={**node.combo_pool, pieces.euler_state_name: state_value},
+            combo_pool=frozendict(
+                {**node.combo_pool, pieces.euler_state_name: state_value}
+            ),
             discount_factor=node.discount_factor,
             utility_of_action=utility_of_action,
             next_regime_to_continuation=node.next_regime_to_continuation,
@@ -1029,7 +1030,7 @@ def _continuation_of_euler_state(
     bound to `state_value` (positional, so `jax.grad` differentiates the law's
     direct Euler-state channel) and evaluates it at fixed savings.
     """
-    node_pool = {**combo_pool, pieces.euler_state_name: state_value}
+    node_pool = frozendict({**combo_pool, pieces.euler_state_name: state_value})
     expected_continuation = _get_expected_continuation_value(
         pieces=pieces,
         combo_pool=node_pool,

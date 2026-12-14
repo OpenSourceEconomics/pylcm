@@ -180,15 +180,17 @@ def make_canonical_query(
         regime_name="parent",
         transition_target_names=("child",),
     )
-    pool = {
-        **{
-            name.removeprefix("child__"): value
-            for name, value in projected.items()
-            if name.startswith("child__")
-        },
-        "period": jnp.int32(1),
-        "age": model.ages.values[1],
-        "liquid": jnp.asarray(0.0),
-        "stock": jnp.asarray(0.0),
-    }
+    pool = frozendict(
+        {
+            **{
+                name.removeprefix("child__"): value
+                for name, value in projected.items()
+                if name.startswith("child__")
+            },
+            "period": jnp.int32(1),
+            "age": model.ages.values[1],
+            "liquid": jnp.asarray(0.0),
+            "stock": jnp.asarray(0.0),
+        }
+    )
     return query, pool

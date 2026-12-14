@@ -178,15 +178,17 @@ def read_finite_outer_choices(
         common_gradients = read_at_codes(
             array=row_gradients, positions=action_positions
         )
-        actual = {
-            **pool,
-            **{
-                name: values[position]
-                for name, values, position in zip(
-                    action_names, action_values, index, strict=True
-                )
-            },
-        }
+        actual = frozendict(
+            {
+                **pool,
+                **{
+                    name: values[position]
+                    for name, values, position in zip(
+                        action_names, action_values, index, strict=True
+                    )
+                },
+            }
+        )
         # Every O differs only in its index and identity, so the reads are one
         # program batched over the candidate axis rather than one per candidate.
         identities, row_identities = _finite_outer_identities(
@@ -208,7 +210,7 @@ def read_finite_outer_choices(
             BoolND,
             _FiniteCornerRead,
         ]:
-            chosen = {**actual, outer.outer_post_decision: identity}
+            chosen = frozendict({**actual, outer.outer_post_decision: identity})
             resources, eligible, domain, resource_gradient = (
                 _finite_outer_publication_inputs(
                     query=query,
@@ -451,7 +453,9 @@ def _finite_outer_identities(
 
     nodes = tuple(jnp.asarray(node, dtype=dtype) for node in outer.outer_nodes)
     row_keepers = tuple(
-        keeper_at({**actual, **{name: values[row] for name, values in row_states}})
+        keeper_at(
+            frozendict({**actual, **{name: values[row] for name, values in row_states}})
+        )
         for row in range(n_rows)
     )
     return (
@@ -481,11 +485,13 @@ def _finite_row_resources(
     ) -> ScalarFloat:
         return _evaluate(
             function=query.resources,
-            pool={
-                **actual,
-                **dict(zip(names, passive_row, strict=True)),
-                outer_post_decision: identity,
-            },
+            pool=frozendict(
+                {
+                    **actual,
+                    **dict(zip(names, passive_row, strict=True)),
+                    outer_post_decision: identity,
+                }
+            ),
         )
 
     return jax.vmap(at_row)(
@@ -592,7 +598,9 @@ def _read_finite_resource_gradient(
     liquid_state = query.model.authority.bound.liquid_state
 
     def resources_at(state: ScalarFloat) -> ScalarFloat:
-        return _evaluate(function=query.resources, pool={**pool, liquid_state: state})
+        return _evaluate(
+            function=query.resources, pool=frozendict({**pool, liquid_state: state})
+        )
 
     return jax.grad(resources_at)(pool[liquid_state]) * euler_gradient
 

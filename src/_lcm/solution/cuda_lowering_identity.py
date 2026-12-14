@@ -9,6 +9,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import threading
 from importlib.metadata import Distribution, distributions
 from pathlib import Path
 from types import ModuleType
@@ -27,6 +28,8 @@ _CUDA_PACKAGE_DIGESTS: dict[
     tuple[tuple[str, str, str], ...],
     tuple[frozendict[str, tuple[tuple[str, str], ...]], frozenset[Path]],
 ] = {}
+# Lowering identities captured on several threads at once hash the packages once.
+_CUDA_PACKAGE_DIGESTS_LOCK = threading.Lock()
 
 
 def capture_cuda_lowering_identity(
@@ -222,9 +225,10 @@ def _capture_cuda_packages() -> tuple[
         (str(package.metadata["Name"]), package.version, str(package.locate_file("")))
         for package in installed
     )
-    if inventory not in _CUDA_PACKAGE_DIGESTS:
-        _CUDA_PACKAGE_DIGESTS[inventory] = _hash_cuda_packages(packages=installed)
-    return _CUDA_PACKAGE_DIGESTS[inventory]
+    with _CUDA_PACKAGE_DIGESTS_LOCK:
+        if inventory not in _CUDA_PACKAGE_DIGESTS:
+            _CUDA_PACKAGE_DIGESTS[inventory] = _hash_cuda_packages(packages=installed)
+        return _CUDA_PACKAGE_DIGESTS[inventory]
 
 
 def _hash_cuda_packages(

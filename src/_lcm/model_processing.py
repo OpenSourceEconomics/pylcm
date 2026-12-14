@@ -1363,9 +1363,7 @@ def _partial_fixed_params_into_regimes(
     """Partial fixed params into all compiled functions on each Regime."""
     result: dict[RegimeName, Regime] = {}
     for regime_name, regime in raw_regimes.items():
-        regime_fixed = dict(
-            regime_kernel_params(fixed_flat_params, regime_name=regime_name)
-        )
+        regime_fixed = regime_kernel_params(fixed_flat_params, regime_name=regime_name)
         # A DC-EGM source carrying into a *different* target regime also binds
         # that target's fixed params (it reads the target's resources /
         # transition functions in its per-asset-node solve). Gate the rebuild on
@@ -1417,7 +1415,7 @@ def _partial_fixed_params_into_regimes(
         solution = regime.solution
         new_solve = dataclasses.replace(
             solution,
-            resolved_fixed_params=frozendict(regime_fixed),
+            resolved_fixed_params=regime_fixed,
             period_kernels=bound_kernels,
             compute_regime_transition_probs=(
                 functools.partial(
@@ -1513,7 +1511,7 @@ def _partial_fixed_params_into_regimes(
             regime,
             solution=new_solve,
             simulation=new_simulate,
-            resolved_fixed_params=frozendict(regime_fixed),
+            resolved_fixed_params=regime_fixed,
         )
     return frozendict(result)
 
@@ -1533,7 +1531,7 @@ def _filter_kwargs_for_func(
     # If the function accepts **kwargs, pass everything
     if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
         return kwargs
-    return {k: v for k, v in kwargs.items() if k in params}
+    return frozendict({k: v for k, v in kwargs.items() if k in params})
 
 
 def _validate_param_types(flat_params: FlatParams) -> None:

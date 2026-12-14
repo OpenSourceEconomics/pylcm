@@ -191,7 +191,7 @@ def _read(
         )
 
     passive = jnp.asarray(stock)
-    pool = {**pool, "stock": passive}
+    pool = frozendict({**pool, "stock": passive})
     result = (jax.jit(read) if jit else read)(
         grid=grid, value=value, marginal=marginal, data=data, pool=pool, stock=passive
     )
@@ -230,7 +230,7 @@ def _assert_matches(
 
 def _run(*, case: MixedCornerCase, jit: bool = False, counts: bool = False) -> None:
     query, pool = make_canonical_query()
-    pool = {**pool, "liquid": jnp.asarray(case.liquid)}
+    pool = frozendict({**pool, "liquid": jnp.asarray(case.liquid)})
     np.testing.assert_array_equal(query.read_discount_factor(pool), 1.0)
     result, pairs = _read(
         query=query,

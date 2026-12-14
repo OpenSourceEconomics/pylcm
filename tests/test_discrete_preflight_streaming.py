@@ -110,7 +110,7 @@ def test_scalar_law_and_empty_declared_axis() -> None:
     found, point = checks._discrete_off_grid_search(
         grid_args=frozendict({}),
         grid_names=(),
-        scalar_kwargs={},
+        scalar_kwargs=frozendict({}),
         law=law,
         feasibility=feasible,
         name="next_kind",
@@ -122,7 +122,7 @@ def test_scalar_law_and_empty_declared_axis() -> None:
     found, point = checks._discrete_off_grid_search(
         grid_args=frozendict({"x": jnp.empty((0,), dtype=jnp.int32)}),
         grid_names=("x",),
-        scalar_kwargs={},
+        scalar_kwargs=frozendict({}),
         law=law,
         feasibility=feasible,
         name="next_kind",
@@ -158,7 +158,7 @@ def test_unaddressable_local_offsets_refuse(*, width: int) -> None:
     with pytest.raises(ExecutionPlanningError, match="int32 block offsets"):
         checks._discrete_off_grid_search(
             grid_args=frozendict({}),
-            scalar_kwargs={},
+            scalar_kwargs=frozendict({}),
             law=_constant_bad,
             feasibility=checks._every_cell_feasible,
             name="next_kind",

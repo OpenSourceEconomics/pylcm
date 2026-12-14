@@ -388,15 +388,17 @@ def build_seam(*, kind: ResourceKind, x64: bool) -> Seam:
     )
     if model.ages is None:
         raise TypeError("The model has no age grid.")
-    pool = {
-        **{
-            name.removeprefix("child__"): value
-            for name, value in projected.items()
-            if name.startswith("child__")
-        },
-        "period": jnp.int32(1),
-        "age": model.ages.values[1],
-    }
+    pool = frozendict(
+        {
+            **{
+                name.removeprefix("child__"): value
+                for name, value in projected.items()
+                if name.startswith("child__")
+            },
+            "period": jnp.int32(1),
+            "age": model.ages.values[1],
+        }
+    )
     return Seam(query=query, carry=carry, pool=pool, authorities=authorities[0])
 
 
@@ -443,12 +445,15 @@ def read_lane(
     """Read the child at one actual lane through the production choice seam."""
     carry = seam.carry if carry is None else carry
     dtype = carry.endog_grid.dtype
-    pool = {
-        **seam.pool,
-        "liquid": jnp.asarray(liquid, dtype=dtype),
-        "stock": jnp.asarray(stock, dtype=dtype),
-        "z": jnp.asarray(z, dtype=dtype),
-    }
+    passive = (jnp.asarray(stock, dtype=dtype), jnp.asarray(z, dtype=dtype))
+    pool = frozendict(
+        {
+            **seam.pool,
+            "liquid": jnp.asarray(liquid, dtype=dtype),
+            "stock": passive[0],
+            "z": passive[1],
+        }
+    )
     action_values = jnp.asarray(jobs, dtype=jnp.int32)
     grids = (
         jnp.asarray(PASSIVE_NODES, dtype=dtype),
@@ -464,7 +469,7 @@ def read_lane(
         prepared_valid_length=jnp.zeros(shape, dtype=jnp.int32),
         has_taste_shocks=False,
         child_index=(),
-        child_passive_values=(pool["stock"], pool["z"]),
+        child_passive_values=passive,
         child_passive_grids=grids,
         row_queries=queries,
         row_gradients=jnp.ones_like(queries),
@@ -491,7 +496,8 @@ def _node_queries(
 
     def at(*, stock: ScalarFloat, z: ScalarFloat, job: ScalarInt) -> ScalarFloat:
         return _evaluate(
-            function=resources, pool={**pool, "stock": stock, "z": z, "job": job}
+            function=resources,
+            pool=frozendict({**pool, "stock": stock, "z": z, "job": job}),
         )
 
     return jax.vmap(
@@ -534,13 +540,16 @@ def lane_conditions(*, seam: Seam, lane: Lane, job: int) -> LaneConditions:
     """Run the installed reader's own row, corner and predicate reads for one job."""
     query = seam.query
     dtype = seam.carry.endog_grid.dtype
-    pool = {
-        **seam.pool,
-        "liquid": jnp.asarray(lane.liquid, dtype=dtype),
-        "stock": jnp.asarray(lane.stock, dtype=dtype),
-        "z": jnp.asarray(lane.z, dtype=dtype),
-        "job": jnp.int32(job),
-    }
+    passive = (jnp.asarray(lane.stock, dtype=dtype), jnp.asarray(lane.z, dtype=dtype))
+    pool = frozendict(
+        {
+            **seam.pool,
+            "liquid": jnp.asarray(lane.liquid, dtype=dtype),
+            "stock": passive[0],
+            "z": passive[1],
+            "job": jnp.int32(job),
+        }
+    )
     grids = (
         jnp.asarray(PASSIVE_NODES, dtype=dtype),
         jnp.asarray(PASSIVE_NODES, dtype=dtype),
@@ -556,9 +565,7 @@ def lane_conditions(*, seam: Seam, lane: Lane, job: int) -> LaneConditions:
         grids=grids,
         jobs=jnp.asarray([job], dtype=jnp.int32),
     )[..., 0]
-    weights, active, negative = _passive_weights(
-        values=(pool["stock"], pool["z"]), grids=grids
-    )
+    weights, active, negative = _passive_weights(values=passive, grids=grids)
     weights = tuple(weight.reshape(-1) for weight in weights)
     active, negative = active.reshape(-1), negative.reshape(-1)
     row = query._read_rows(

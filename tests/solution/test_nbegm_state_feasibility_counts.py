@@ -51,7 +51,7 @@ def _floor_and_nodes() -> tuple[ScalarFloat, Float1D, BoundInputStatus]:
         offsets=jnp.asarray([0.0, 0.5, 1.0]),
     )
     actual_floor, nodes, status = floor.evaluate_floor(
-        pool={"floor__level": jnp.asarray(0.5)}
+        pool=frozendict({"floor__level": jnp.asarray(0.5)})
     )
     np.testing.assert_array_equal(actual_floor, 0.5)
     np.testing.assert_array_equal(nodes, [0.5, 1.0, 1.5])

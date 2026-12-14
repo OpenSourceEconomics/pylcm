@@ -137,7 +137,7 @@ class Program:
         with params.runtime(flat_params):
             return self._run(
                 level=0,
-                steps=list(self.plan.steps),
+                steps=self.plan.steps,
                 env={},
                 grids=grids,
                 blocks=frozendict(),
@@ -149,7 +149,7 @@ class Program:
         self,
         *,
         level: int,
-        steps: list[Step],
+        steps: tuple[Step, ...],
         env: Env,
         grids: Grids,
         blocks: Blocks,
@@ -177,7 +177,7 @@ class Program:
             return env
         axis, width = self.schedule.loops[level]
         outer = [s for s in steps if depth[s.id] == level]
-        inner = [s for s in steps if depth[s.id] > level]
+        inner = tuple(s for s in steps if depth[s.id] > level)
         inner_ids = {s.id for s in inner}
         for s in outer:
             if any(i in inner_ids for i in s.inputs):

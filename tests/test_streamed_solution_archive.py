@@ -208,3 +208,31 @@ def test_a_read_refuses_to_narrow_a_value_the_solve_wrote_in_x64(
 
     with pytest.raises(IncompatibleSolutionError, match="float64"):
         entry.materialize()
+
+
+def _mutable_parts(value: JSONValue) -> list[str]:
+    """Return the type names of every mutable container anywhere inside `value`."""
+    found = [type(value).__name__] if isinstance(value, dict | list) else []
+    if isinstance(value, dict | frozendict):
+        children = list(value.values())
+    elif isinstance(value, list | tuple):
+        children = list(value)
+    else:
+        children = []
+    for child in children:
+        found.extend(_mutable_parts(child))
+    return found
+
+
+def test_a_disk_value_entry_holds_its_identity_immutable_at_every_level(
+    tmp_path: Path,
+) -> None:
+    """No part of a written value's identity, nested ones included, can change."""
+    archive = StreamedSolutionArchive(
+        directory=tmp_path, name="solution-8", record=_RECORD
+    )
+    entry = archive.write_value(
+        period=0, regime="a", value=np.ones(3), sharding=_cpu_sharding()
+    )
+
+    assert _mutable_parts(entry.identity) == []

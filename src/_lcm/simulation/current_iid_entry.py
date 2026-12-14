@@ -138,7 +138,7 @@ class SuppliedEntryFrames:
         regime: Regime,
         regime_name: RegimeName,
         initial_states: frozendict[ReferenceName, FloatND | IntND],
-        indices: list[int],
+        indices: tuple[int, ...],
         periods: np.ndarray,
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
@@ -185,7 +185,7 @@ class SuppliedEntryFrames:
         )
         for period, (queries, groups, fixed) in work.items():
             positions = [i for i, row in enumerate(indices) if periods[row] == period]
-            original = [indices[i] for i in positions]
+            original = tuple(indices[i] for i in positions)
             arguments, _ = run_simulation_operation(
                 memory=memory,
                 function=_gather_entry_values,
@@ -207,7 +207,9 @@ class SuppliedEntryFrames:
                         "arguments": local,
                         "values": frozendict({}),
                         "indices": np.asarray(positions, dtype=np.int32),
-                        "periods": np.asarray(periods, dtype=np.int32)[indices],
+                        "periods": np.asarray(periods, dtype=np.int32)[
+                            np.asarray(indices, dtype=np.intp)
+                        ],
                         "age_values": ages.values,
                     }
                 ),
@@ -323,7 +325,7 @@ class SuppliedEntryFrames:
         regime: Regime,
         regime_name: RegimeName,
         initial_states: frozendict[ReferenceName, FloatND | IntND],
-        indices: list[int],
+        indices: tuple[int, ...],
         periods: np.ndarray,
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
@@ -445,7 +447,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
         regime: Regime,
         regime_name: RegimeName,
         initial_states: frozendict[ReferenceName, FloatND | IntND],
-        indices: list[int],
+        indices: tuple[int, ...],
         periods: np.ndarray,
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
@@ -560,7 +562,7 @@ def _entry_overrides(
     *,
     bank: CurrentIIDOverrides | None,
     names: tuple[ShockName, ...],
-    indices: list[int],
+    indices: tuple[int, ...],
     periods: np.ndarray,
 ) -> tuple[frozendict[ShockName, HostArray], tuple[str, ...]]:
     """Reuse dated gathering on admitted original rows, never cohort row numbers.
@@ -843,7 +845,7 @@ def _mapped_entry_work(
     regime: Regime,
     regime_name: RegimeName,
     periods: np.ndarray,
-    indices: list[int],
+    indices: tuple[int, ...],
     local_names: frozenset[ShockName],
     supplied_names: frozenset[ShockName],
     seeded: bool,

@@ -34,7 +34,6 @@ from _lcm.typing import (
     EconFunctionArg,
     EconFunctionKwargs,
     EconFunctionsMapping,
-    FrozenEconFunctionKwargs,
     FunctionName,
     PytreeValue,
 )
@@ -417,7 +416,7 @@ class _PreferencesBuilder:
 class _DiscountFactorReader:
     """Read the discount factor off the Koopmans aggregator's own signature."""
 
-    build_W_kwargs: Callable[[EconFunctionKwargs], FrozenEconFunctionKwargs]
+    build_W_kwargs: Callable[[EconFunctionKwargs], EconFunctionKwargs]
     """Assembles the aggregator's keyword arguments beyond `utility` and `CE`."""
 
     def __call__(self, params: EconFunctionKwargs) -> ScalarFloat:

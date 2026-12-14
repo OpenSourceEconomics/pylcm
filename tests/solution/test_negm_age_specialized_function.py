@@ -104,7 +104,7 @@ class _KeeperBuilder(Protocol):
         no_adjustment_func: UserFunction | None,
         durable_state: StateName,
         outer_post_decision: FunctionName,
-        functions: dict[FunctionName, UserFunction],
+        functions: frozendict[FunctionName, UserFunction],
     ) -> UserFunction: ...
 
 
@@ -481,7 +481,7 @@ def _with_read_keep(read_keep: UserFunction) -> _KeeperBuilder:
         no_adjustment_func: UserFunction | None,
         durable_state: StateName,
         outer_post_decision: FunctionName,
-        functions: dict[FunctionName, UserFunction],
+        functions: frozendict[FunctionName, UserFunction],
     ) -> UserFunction:
         return build(
             no_adjustment_func=None if no_adjustment_func is None else read_keep,

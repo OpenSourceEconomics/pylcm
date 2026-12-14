@@ -106,11 +106,11 @@ def bind_fixed_process_laws(
     # A key naming the state exactly pinned that process and nothing else, so it
     # leaves the residual. A coarser key is a broadcast, which may serve slots
     # beyond the one it bound, so it stays — and is reported instead.
-    exact_keys = {
+    exact_keys = frozenset(
         key
         for key in consumed_keys
         if len(tree_path_from_qname(key)) == ParamsQnameDepth.REGIME__FUNC__PARAM
-    }
+    )
     residual = _drop_flat_keys(params=fixed_params, drop=exact_keys)
     return (
         frozendict(bound_regimes),
@@ -385,7 +385,7 @@ def _bind_declaration(
     return dataclasses.replace(declaration, **to_bind)
 
 
-def _drop_flat_keys(*, params: UserParams, drop: set[str]) -> UserParams:
+def _drop_flat_keys(*, params: UserParams, drop: frozenset[str]) -> UserParams:
     """Return `params` without the entries named by their flat qualified names.
 
     Args:
@@ -400,12 +400,12 @@ def _drop_flat_keys(*, params: UserParams, drop: set[str]) -> UserParams:
     if not drop:
         return params
 
-    return frozendict(_prune_flat_keys(branch=params, prefix=(), drop=drop))
+    return _prune_flat_keys(branch=params, prefix=(), drop=drop)
 
 
 def _prune_flat_keys(
-    *, branch: UserParams, prefix: tuple[str, ...], drop: set[str]
-) -> dict[str, UserParamsNode]:
+    *, branch: UserParams, prefix: tuple[str, ...], drop: frozenset[str]
+) -> frozendict[str, UserParamsNode]:
     """Copy `branch` without the leaves whose qualified name is in `drop`."""
     kept: dict[str, UserParamsNode] = {}
     for key, value in branch.items():
@@ -418,4 +418,4 @@ def _prune_flat_keys(
                 kept[key] = inner
             continue
         kept[key] = value
-    return kept
+    return frozendict(kept)

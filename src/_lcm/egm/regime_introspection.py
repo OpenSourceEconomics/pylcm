@@ -265,7 +265,7 @@ def _concatenate_child_resources(
             no_adjustment_func=(
                 resolved[no_adjustment_name] if no_adjustment_name is not None else None
             ),
-            functions=resolved,
+            functions=frozendict(resolved),
         )
     qnamed = {
         name: _proc._rename_params_to_qnames(  # noqa: SLF001
@@ -289,7 +289,7 @@ def _keeper_no_adjustment_function(
     durable_state: StateName,
     outer_post_decision: FunctionName,
     no_adjustment_func: UserFunction | None,
-    functions: dict[str, UserFunction],
+    functions: frozendict[str, UserFunction],
 ) -> UserFunction:
     """Build the keeper map `next_<durable>(durable) = keep(durable)`.
 
@@ -329,7 +329,7 @@ class _KeeperNoAdjustment:
 
 
 def _annotation_of_arg(
-    *, functions: dict[str, UserFunction], arg_name: StateName
+    *, functions: frozendict[str, UserFunction], arg_name: StateName
 ) -> str:
     """Return the annotation the regime's functions use for one argument.
 

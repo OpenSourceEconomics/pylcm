@@ -21,6 +21,7 @@ validators resolve the corresponding classes when the solver receives a value.
 """
 
 import logging
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, fields
@@ -1190,6 +1191,9 @@ class TwoMarginSolver(Solver):
 
 
 _BOUND_TYPES: dict[tuple[type[Solver], type[Solver]], type[Solver]] = {}
+# Models built on several threads at once bind roles concurrently; every caller of a
+# key gets the one bound type.
+_BOUND_TYPES_LOCK = threading.Lock()
 
 
 def bind_roles(
@@ -1237,10 +1241,11 @@ def bind_roles(
         bound_type = solver_type
     else:
         key = (solver_type, role_type)
-        if key not in _BOUND_TYPES:
-            derived = type(
-                f"_Bound{solver_type.__name__}", (solver_type, role_type), {}
-            )
-            _BOUND_TYPES[key] = dataclass(frozen=True, kw_only=True)(derived)
-        bound_type = _BOUND_TYPES[key]
+        with _BOUND_TYPES_LOCK:
+            if key not in _BOUND_TYPES:
+                derived = type(
+                    f"_Bound{solver_type.__name__}", (solver_type, role_type), {}
+                )
+                _BOUND_TYPES[key] = dataclass(frozen=True, kw_only=True)(derived)
+            bound_type = _BOUND_TYPES[key]
     return bound_type(**(values | roles))

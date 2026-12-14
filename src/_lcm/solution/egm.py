@@ -1279,14 +1279,16 @@ class _EGMArgumentBuilder:
             period=context.period,
             age=cast("TimeAxis", context.ages).values[context.period],
         )
-        pool = {
-            **self.bound_params,
-            **union_free_params(
-                flat_params=flat_params,
-                regime_name=self.regime_name,
-                transition_target_names=self.transition_target_names,
-            ),
-        }
+        pool = frozendict(
+            {
+                **self.bound_params,
+                **union_free_params(
+                    flat_params=flat_params,
+                    regime_name=self.regime_name,
+                    transition_target_names=self.transition_target_names,
+                ),
+            }
+        )
         if self.literal_dc_resources is not None:
             if leaves.get(("breakpoints",)) is not None:
                 raise TypeError(
@@ -1428,16 +1430,18 @@ class _EGMArgumentBuilder:
         no traced value can make. The check therefore has to see concrete
         numbers, which is exactly what this side of the boundary has.
         """
-        law_params = {
-            **self.bound_params,
-            **union_free_params(
-                flat_params=flat_params,
-                regime_name=self.regime_name,
-                transition_target_names=self.transition_target_names,
-            ),
-            "period": jnp.int32(period),
-            "age": age,
-        }
+        law_params = frozendict(
+            {
+                **self.bound_params,
+                **union_free_params(
+                    flat_params=flat_params,
+                    regime_name=self.regime_name,
+                    transition_target_names=self.transition_target_names,
+                ),
+                "period": jnp.int32(period),
+                "age": age,
+            }
+        )
         saving_nodes = self.savings_grid
         floor = saving_nodes[0]
         status = None
@@ -1966,8 +1970,9 @@ class _EGMCore:
             if savings_support is None
             else savings_support.floor
         )
-        preferences = self.build_preferences(params)
-        beta = self.read_discount_factor(params)
+        param_pool = frozendict(params)
+        preferences = self.build_preferences(param_pool)
+        beta = self.read_discount_factor(param_pool)
         step = self.egm_one_asset_step(
             next_value=next_value,
             next_marginal=next_marginal,
@@ -2005,7 +2010,7 @@ class _EGMCore:
                 next_resource_age=next_resource_age,
                 preferences=preferences,
                 beta=beta,
-                params=params,
+                params=param_pool,
             )
         )
         coverage |= valuation_coverage
@@ -2468,7 +2473,7 @@ def _read_one_row_dc_child(
     ) -> tuple[
         ScalarFloat, ScalarFloat, QueryInputStatus, ContinuationReadCounts | None
     ]:
-        actual = {**pool, state_name: state}
+        actual = frozendict({**pool, state_name: state})
         if isinstance(query, NBEGMQuery):
             nb_read = (
                 query.read_prepared_with_counts

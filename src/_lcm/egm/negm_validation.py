@@ -212,7 +212,7 @@ def _fail_if_outer_margin_absent(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNEGM,
 ) -> None:
     """The outer durable margin must be a real action and post-decision function.
@@ -292,7 +292,7 @@ def _fail_if_outer_margin_euler_coupled(
     regime_name: RegimeName,
     user_regime: UserRegime,
     law: RegimeLaw,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNEGM,
 ) -> None:
     """The outer margin must not enter the inner differentiated-Euler pool.
@@ -374,7 +374,7 @@ def _fail_if_outer_law_reads_the_inner_margin(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNEGM,
 ) -> None:
     """Reject an outer-state law of motion that reaches into the inner margin.
@@ -485,7 +485,7 @@ def _fail_if_utility_couples_action_and_outer_margin(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNEGM,
 ) -> None:
     """Require additive separability across the complete utility DAG.
@@ -619,7 +619,7 @@ def _fail_if_outer_cost_contract_violated(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNEGM,
 ) -> None:
     """The declared outer cost must be the sole outer-margin channel of resources.
@@ -720,7 +720,7 @@ def _fail_if_outer_cost_contract_violated(
 def _fail_if_no_adjustment_candidate_not_unary(
     *,
     regime_name: RegimeName,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNEGM,
 ) -> None:
     """The no-adjustment candidate must be a unary function of the durable state.

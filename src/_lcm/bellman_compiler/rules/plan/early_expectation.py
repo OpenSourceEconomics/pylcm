@@ -40,7 +40,7 @@ def refusal(ir: BellmanIR) -> str:
     return first_failure(conditions=CONDITIONS, target=ir)
 
 
-def applies(*, ir: BellmanIR, enabled: set[RuleName]) -> bool:
+def applies(*, ir: BellmanIR, enabled: frozenset[RuleName]) -> bool:
     """Return whether the plan sums draws one at a time."""
     return NAME in enabled and not refusal(ir)
 

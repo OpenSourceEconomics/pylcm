@@ -117,7 +117,7 @@ def _producer_and_read(
         pool[name] = value
     continuation = bind_continuation(
         plan=step.pieces.continuation_plan,
-        combo_pool=pool,
+        combo_pool=frozendict(pool),
         next_regime_to_continuation=frozendict(native_carries),
         dtype=jnp.asarray(0.0).dtype,
         collect_continuation_read_counts=True,

@@ -1375,7 +1375,7 @@ class _CurrentIIDOffGridCell:
     ) -> _CurrentIIDOffGridCounts:
         row = kwargs.pop(_CURRENT_IID_ROW)
         physical, factors, valid = self.plan.realise_nodes(
-            arguments=kwargs,
+            arguments=frozendict(kwargs),
             group_params=_lcm_current_iid,
             node_operands=_lcm_current_iid_nodes,
             indices=jnp.take(_lcm_current_iid_rows, jnp.asarray(row)[None], axis=0),

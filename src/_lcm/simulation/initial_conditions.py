@@ -262,11 +262,13 @@ def validate_simulation_inputs(  # noqa: C901
                     memory.close_unit()
                 _collect_feasibility_errors(
                     original_n_agents=original_n_agents,
-                    initial_states={
-                        name: value
-                        for name, value in initial_conditions.items()
-                        if name not in {"regime_id", "own_member"}
-                    },
+                    initial_states=frozendict(
+                        {
+                            name: value
+                            for name, value in initial_conditions.items()
+                            if name not in {"regime_id", "own_member"}
+                        }
+                    ),
                     regime_id_arr=initial_conditions["regime_id"],
                     regime_names_to_ids=regime_names_to_ids,
                     regimes=regimes,
@@ -1138,9 +1140,11 @@ def initial_conditions_feasibility_mask(
     )
     mask = np.ones(int(regime_arr.shape[0]), dtype=bool)
     for regime_name, regime in regimes.items():
-        agent_indices = np.flatnonzero(
-            np.asarray(regime_arr) == int(regime_names_to_ids[regime_name])
-        ).tolist()
+        agent_indices = tuple(
+            np.flatnonzero(
+                np.asarray(regime_arr) == int(regime_names_to_ids[regime_name])
+            ).tolist()
+        )
         if not agent_indices:
             continue
         regime_params = _merged_regime_params(
@@ -1164,7 +1168,7 @@ def initial_conditions_feasibility_mask(
             )
             # Without a summary the producer always returns a verdict.
             assert verdict is not None  # noqa: S101
-            mask[view_indices] = np.asarray(verdict.feasible)
+            mask[np.asarray(view_indices, dtype=np.intp)] = np.asarray(verdict.feasible)
     return jnp.asarray(mask)
 
 
@@ -1174,7 +1178,7 @@ def _admitted_initial_states(
     regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     ages: TimeAxis,
-) -> tuple[dict[StateName, FloatND | IntND], Int1D]:
+) -> tuple[frozendict[StateName, FloatND | IntND], Int1D]:
     """Return the initial states and regime IDs once their structure is admitted.
 
     Checks, in order, that `"regime_id"` is present and holds valid IDs, that
@@ -1216,11 +1220,13 @@ def _admitted_initial_states(
     # `own_member` names a role rather than a state, so it is excluded
     # alongside `regime_id` — the structural check below reports any key that
     # is not a state of the regime the agent starts in.
-    initial_states = {
-        k: v
-        for k, v in initial_conditions.items()
-        if k not in {"regime_id", "own_member"}
-    }
+    initial_states = frozendict(
+        {
+            k: v
+            for k, v in initial_conditions.items()
+            if k not in {"regime_id", "own_member"}
+        }
+    )
 
     # Validate regime names and state names/shapes first; early-exit on errors so that
     # downstream checks (discrete codes, feasibility) can assume correct names.
@@ -1464,12 +1470,14 @@ def _initial_own_member(
 
 def _merged_regime_params(
     *, regime: Regime, regime_name: RegimeName, flat_params: FlatParams
-) -> dict[QualifiedName, ParamsLeaf]:
+) -> frozendict[QualifiedName, ParamsLeaf]:
     """Merge a regime's fixed and runtime parameters; the runtime value binds."""
-    return {
-        **regime.resolved_fixed_params,
-        **dict(regime_kernel_params(flat_params, regime_name=regime_name)),
-    }
+    return frozendict(
+        {
+            **regime.resolved_fixed_params,
+            **regime_kernel_params(flat_params, regime_name=regime_name),
+        }
+    )
 
 
 def _format_missing_states_message(*, missing: set[str], required: set[str]) -> str:
@@ -1501,7 +1509,7 @@ def _format_missing_states_message(*, missing: set[str], required: set[str]) -> 
 
 def _collect_state_name_errors(
     *,
-    initial_states: dict[StateName, FloatND | IntND],
+    initial_states: frozendict[StateName, FloatND | IntND],
     regime_id_arr: Int1D,
     regime_ids_to_names: RegimeIdsToNames,
     regimes: frozendict[RegimeName, Regime],
@@ -1561,7 +1569,7 @@ def _collect_state_name_errors(
 
 def _collect_structural_errors(
     *,
-    initial_states: dict[StateName, FloatND | IntND],
+    initial_states: frozendict[StateName, FloatND | IntND],
     regime_id_arr: Int1D,
     regime_ids_to_names: RegimeIdsToNames,
     regime_names_to_ids: RegimeNamesToIds,
@@ -1655,7 +1663,7 @@ def _collect_structural_errors(
 
 def _collect_feasibility_errors(
     *,
-    initial_states: dict[StateName, FloatND | IntND],
+    initial_states: frozendict[StateName, FloatND | IntND],
     regime_id_arr: Int1D,
     regime_names_to_ids: RegimeNamesToIds,
     regimes: frozendict[RegimeName, Regime],
@@ -1695,15 +1703,15 @@ def _collect_feasibility_errors(
     for regime_name, regime in regimes.items():
         if cohorts is None:
             regime_id = regime_names_to_ids[regime_name]
-            agent_indices = np.flatnonzero(
-                np.asarray(regime_id_arr) == int(regime_id)
-            ).tolist()
+            agent_indices = tuple(
+                np.flatnonzero(np.asarray(regime_id_arr) == int(regime_id)).tolist()
+            )
         else:
-            agent_indices = list(cohorts.indices[regime_name])
+            agent_indices = tuple(cohorts.indices[regime_name])
         if original_n_agents is not None:
-            agent_indices = [
+            agent_indices = tuple(
                 index for index in agent_indices if index < original_n_agents
-            ]
+            )
         if not agent_indices:
             continue
 
@@ -1739,7 +1747,7 @@ def _collect_feasibility_errors(
 
 def _validate_discrete_state_values(
     *,
-    initial_states: dict[StateName, FloatND | IntND],
+    initial_states: frozendict[StateName, FloatND | IntND],
     regimes: frozendict[RegimeName, Regime],
     regime_id_arr: Int1D,
     regime_names_to_ids: RegimeNamesToIds,
@@ -1920,11 +1928,11 @@ def _regime_feasibility_function(
 def _regime_views_by_start_pool(
     *,
     regime: Regime,
-    initial_states: dict[StateName, FloatND | IntND],
-    agent_indices: list[int],
+    initial_states: frozendict[StateName, FloatND | IntND],
+    agent_indices: tuple[int, ...],
     ages: TimeAxis,
     cohorts: _InitialCohorts | None = None,
-) -> tuple[tuple[Regime, list[int]], ...]:
+) -> tuple[tuple[Regime, tuple[int, ...]], ...]:
     """Pair each group of a regime's agents with the regime view that judges them.
 
     The published `regime.simulation.constraints`/`functions` hold each
@@ -1979,7 +1987,7 @@ def _regime_views_by_start_pool(
                     constraints=pools[periods[0]][1],
                 ),
             ),
-            indices_array[np.isin(agent_periods, periods)].tolist(),
+            tuple(indices_array[np.isin(agent_periods, periods)].tolist()),
         )
         for period in ordered_periods
         if (periods := groups[id(pools[period])])[0] == period
@@ -2018,9 +2026,9 @@ def _check_regime_feasibility(
     *,
     regime: Regime,
     regime_name: RegimeName,
-    initial_states: dict[StateName, FloatND | IntND],
-    agent_indices: list[int],
-    regime_params: dict[QualifiedName, ParamsLeaf],
+    initial_states: frozendict[StateName, FloatND | IntND],
+    agent_indices: tuple[int, ...],
+    regime_params: frozendict[QualifiedName, ParamsLeaf],
     ages: TimeAxis,
     cohorts: _InitialCohorts | None = None,
     summary: _ValidationSummary | None = None,
@@ -2131,7 +2139,7 @@ def physical_state_at_row(
             {name: np.asarray(values)[[row]] for name, values in states.items()}
         ),
         regime=regime,
-        regime_params=dict(regime_params),
+        regime_params=regime_params,
         memory=memory,
     )
     state: dict[StateName, float | str] = {}
@@ -2149,9 +2157,9 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
     *,
     regime: Regime,
     regime_name: RegimeName,
-    initial_states: dict[StateName, FloatND | IntND],
-    agent_indices: list[int],
-    regime_params: dict[QualifiedName, ParamsLeaf],
+    initial_states: frozendict[StateName, FloatND | IntND],
+    agent_indices: tuple[int, ...],
+    regime_params: frozendict[QualifiedName, ParamsLeaf],
     ages: TimeAxis,
     cohorts: _InitialCohorts | None = None,
     summary: _ValidationSummary | None = None,
@@ -2191,7 +2199,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
     # substituted. The base grid's `to_jax()` raises for runtime-supplied
     # `IrregSpacedGrid`s declared with `pass_points_at_runtime=True`, so the
     # validator must read points from `state_action_space(regime_params=...)`.
-    flat_regime_params = frozendict(regime_params)
+    flat_regime_params = regime_params
     state_action_space = (
         regime.solution.state_action_space(
             regime_params=flat_regime_params,
@@ -2282,7 +2290,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
             ages=ages,
             regime=regime,
             regime_name=regime_name,
-            initial_states=frozendict(initial_states),
+            initial_states=initial_states,
             indices=agent_indices,
             periods=(
                 np.asarray(cohorts.periods, dtype=np.int32)
@@ -2366,8 +2374,8 @@ def _admit_composition_decided_starts(
     *,
     feasible: Bool1D,
     regime: Regime,
-    initial_states: dict[StateName, FloatND | IntND],
-    agent_indices: list[int],
+    initial_states: frozendict[StateName, FloatND | IntND],
+    agent_indices: tuple[int, ...],
     ages: TimeAxis,
 ) -> Bool1D:
     """Admit every agent starting at a step where the composition action decides.
@@ -2575,7 +2583,7 @@ def _per_constraint_feasibility(
     *,
     regime: Regime,
     agent_states: frozendict[str, FloatND | IntND],
-    regime_params: dict[QualifiedName, ParamsLeaf],
+    regime_params: frozendict[QualifiedName, ParamsLeaf],
     flat_actions: frozendict[ActionName, FloatND | IntND],
     idx_arr: Int1D | _HostIntArray,
     infeasible_indices: Sequence[int],
@@ -2711,7 +2719,7 @@ def _replace_joint_coordinates(
     *,
     state_df: pd.DataFrame,
     regime: Regime,
-    regime_params: dict[QualifiedName, ParamsLeaf],
+    regime_params: frozendict[QualifiedName, ParamsLeaf],
     memory: SimulationMemory | None,
 ) -> pd.DataFrame:
     """Replace each joint-normal group's standard coordinates by physical states.
@@ -2760,11 +2768,11 @@ def _format_infeasibility_message(
     infeasible_indices: Sequence[int],
     regime: Regime,
     regime_name: RegimeName,
-    initial_states: dict[StateName, FloatND | IntND],
+    initial_states: frozendict[StateName, FloatND | IntND],
     state_names: Sequence[StateName],
     per_constraint_admits_any: dict[str, np.ndarray],
     period: int,
-    regime_params: dict[QualifiedName, ParamsLeaf],
+    regime_params: frozendict[QualifiedName, ParamsLeaf],
     memory: SimulationMemory | None,
 ) -> str:
     """Format an error message for infeasible agents.

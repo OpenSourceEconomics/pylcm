@@ -818,7 +818,7 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
                 chunk_results=chunk_results, regimes=regimes, memory=memory
             )
             if chunk_results
-            else {}
+            else frozendict()
         )
         if group_plan is not None:
             simulation_results = _restore_agent_order(
@@ -838,21 +838,13 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
         logger.info("Simulation complete  (%s)", format_duration(seconds=total_elapsed))
 
     with solve_phase(name="simulation_result", logger=logger, call_id=call_id):
-        # Wrap results in frozendict for immutability
-        wrapped_results = frozendict(
-            {
-                regime_name: frozendict(period_results)
-                for regime_name, period_results in simulation_results.items()
-            }
-        )
-
         # Drop any agent-axis alignment pad rows so `SimulationResult` exposes
         # only the user's real agents (see `pad_initial_conditions_to_multiple`).
         # No-op when `original_n_agents` already matched the dispatched leading
         # axis.
         if original_n_agents is not None:
-            wrapped_results = trim_pad_from_raw_results(
-                raw_results=wrapped_results,
+            simulation_results = trim_pad_from_raw_results(
+                raw_results=simulation_results,
                 original_n_agents=original_n_agents,
                 memory=memory,
             )
@@ -867,7 +859,7 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
         )
 
         result = SimulationResult(
-            raw_results=wrapped_results,
+            raw_results=simulation_results,
             regimes=regimes,
             flat_params=flat_params,
             step_to_regime_to_V_arr=(
@@ -1603,19 +1595,19 @@ def _bind_unit_executor(
 
 def _concatenate_chunk_results(
     *,
-    chunk_results: list[dict[RegimeName, dict[int, PeriodRegimeSimulationData]]],
+    chunk_results: list[AgentChunkResults],
     regimes: frozendict[RegimeName, Regime],
     memory: SimulationMemory | None = None,
-) -> dict[RegimeName, dict[int, PeriodRegimeSimulationData]]:
+) -> frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]]:
     """Concatenate per-chunk simulation results along the agent axis.
 
     Every chunk runs the full period loop, so each populates the same
     (regime, period) slots with arrays over its own agents. Concatenating on
     axis 0 in chunk order reassembles the full population in global agent order.
-    A single chunk (the unbatched case) is returned untouched.
+    A single chunk (the unbatched case) is frozen as it is.
     """
     if len(chunk_results) == 1:
-        return chunk_results[0]
+        return _freeze_chunk_results(chunk_results[0])
 
     combined: dict[RegimeName, dict[int, PeriodRegimeSimulationData]] = {
         regime_name: {} for regime_name in regimes
@@ -1631,7 +1623,19 @@ def _concatenate_chunk_results(
                 for field in fields(PeriodRegimeSimulationData)
             }
             combined[regime_name][period] = replace(per_chunk[0], **merged)
-    return combined
+    return _freeze_chunk_results(combined)
+
+
+def _freeze_chunk_results(
+    results: AgentChunkResults,
+) -> frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]]:
+    """Return a copy of a chunk's working results that no one can change."""
+    return frozendict(
+        {
+            regime_name: frozendict(period_results)
+            for regime_name, period_results in results.items()
+        }
+    )
 
 
 def _population_window(
@@ -1652,34 +1656,38 @@ def _population_window(
 
 def _restore_agent_order(
     *,
-    results: dict[RegimeName, dict[int, PeriodRegimeSimulationData]],
+    results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
     plan: AgentGroupPlan,
     memory: SimulationMemory | None = None,
-) -> dict[RegimeName, dict[int, PeriodRegimeSimulationData]]:
+) -> frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]]:
     """Gather every grouped output back into original agent order.
 
     Each original row reads its own output; the outputs of a group's repeated
     tail rows are read by none. Gathering copies bytes, so values, signed zeros
     and NaN payloads are unchanged.
     """
-    return {
-        regime_name: {
-            period: replace(
-                data,
-                **{
-                    field.name: jax.tree.map(
-                        lambda array: take_rows(
-                            array=array, rows=plan.positions, memory=memory
-                        ),
-                        getattr(data, field.name),
+    return frozendict(
+        {
+            regime_name: frozendict(
+                {
+                    period: replace(
+                        data,
+                        **{
+                            field.name: jax.tree.map(
+                                lambda array: take_rows(
+                                    array=array, rows=plan.positions, memory=memory
+                                ),
+                                getattr(data, field.name),
+                            )
+                            for field in fields(PeriodRegimeSimulationData)
+                        },
                     )
-                    for field in fields(PeriodRegimeSimulationData)
-                },
+                    for period, data in periods.items()
+                }
             )
-            for period, data in periods.items()
+            for regime_name, periods in results.items()
         }
-        for regime_name, periods in results.items()
-    }
+    )
 
 
 def _require_next_period_values(

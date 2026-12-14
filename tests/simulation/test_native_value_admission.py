@@ -58,8 +58,8 @@ class _NativeReadInputs(TypedDict):
     path: archive.Path
     label: str
     address: str
-    identity: frozendict[str, archive.JSONValue]
-    leaves: tuple[frozendict[str, archive.JSONValue], ...]
+    identity: frozendict[str, archive.FrozenJSONValue]
+    leaves: tuple[frozendict[str, archive.FrozenJSONValue], ...]
 
 
 class _NativeLoaderInputs(TypedDict):

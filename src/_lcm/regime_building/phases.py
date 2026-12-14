@@ -299,8 +299,8 @@ def normalize_all_regime_phases(
 def _build_phase_spec(
     *,
     constraints: dict[str, ConstraintLike],
-    functions: dict[FunctionName, UserFunction],
-    grid_states: dict[StateName, Grid | AgeSpecializedGrid],
+    functions: frozendict[FunctionName, UserFunction],
+    grid_states: frozendict[StateName, Grid | AgeSpecializedGrid],
     state_transitions: frozendict[StateName, _PhaseStateTransition],
     joint_transitions: _PhaseJointTransitions,
     regime_transition: _PhaseRegimeTransition,
@@ -309,13 +309,13 @@ def _build_phase_spec(
 ) -> RegimePhaseSpec:
     """Assemble one phase's slice from its resolved slot values."""
     return RegimePhaseSpec(
-        functions=frozendict(functions),
+        functions=functions,
         # Constraints are phase-invariant by the slot grammar (phase-variant
         # containers are rejected by the resolver), so both slices normalize the
         # same declarations. A `None` entry is a model-level broadcast mask: it
         # has no local constraint to normalize and is removed during merge.
         constraints=normalize_constraints(constraints=frozendict(constraints)),
-        grid_states=frozendict(grid_states),
+        grid_states=grid_states,
         state_transitions=frozendict(state_transitions),
         joint_transitions=joint_transitions,
         koopmans_aggregator=koopmans_aggregator,
@@ -332,7 +332,7 @@ def _build_phase_spec(
 def _resolve_solve_functions(
     *,
     user_regime: Regime,
-) -> dict[FunctionName, UserFunction]:
+) -> frozendict[FunctionName, UserFunction]:
     """Return the single normalized solve-phase declaration pool.
 
     Every EGM-family validator that reasons about callable ancestry or solver
@@ -344,26 +344,26 @@ def _resolve_solve_functions(
     pools = _phase_function_pools(user_regime=user_regime)
     if pools.errors:
         raise RegimeInitializationError(format_messages(pools.errors))
-    return dict(pools.solve)
+    return pools.solve
 
 
 @dataclass(frozen=True, kw_only=True)
 class _PhaseFunctionPools:
     """Each phase's function pool and grid states, with their grammar errors."""
 
-    solve: dict[FunctionName, UserFunction]
+    solve: frozendict[FunctionName, UserFunction]
     """Solve-phase functions, augmented and with carried-state imputations."""
 
-    simulate: dict[FunctionName, UserFunction]
+    simulate: frozendict[FunctionName, UserFunction]
     """Simulate-phase functions, augmented."""
 
-    solve_grid_states: dict[StateName, Grid | AgeSpecializedGrid]
+    solve_grid_states: frozendict[StateName, Grid | AgeSpecializedGrid]
     """States on the solve-phase grid."""
 
-    simulate_grid_states: dict[StateName, Grid | AgeSpecializedGrid]
+    simulate_grid_states: frozendict[StateName, Grid | AgeSpecializedGrid]
     """States on the simulate-phase grid."""
 
-    errors: list[str]
+    errors: tuple[str, ...]
     """Function, state and carried-state collision errors, in that order."""
 
 
@@ -393,11 +393,11 @@ def _phase_function_pools(*, user_regime: Regime) -> _PhaseFunctionPools:
         if name in user_regime.decomposed_functions
     ]
     return _PhaseFunctionPools(
-        solve={**solve_functions, **carried_imputations},
-        simulate=simulate_functions,
-        solve_grid_states=solve_grid_states,
-        simulate_grid_states=simulate_grid_states,
-        errors=function_errors + state_errors + collision_errors,
+        solve=frozendict({**solve_functions, **carried_imputations}),
+        simulate=frozendict(simulate_functions),
+        solve_grid_states=frozendict(solve_grid_states),
+        simulate_grid_states=frozendict(simulate_grid_states),
+        errors=(*function_errors, *state_errors, *collision_errors),
     )
 
 

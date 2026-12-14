@@ -86,12 +86,12 @@ lazy from _lcm.policy_queries import (
 lazy from _lcm.utils.functools import ComposedProjection
 
 type SourceStates = frozendict[str, FloatND | IntND]
-type Frames = dict[str, CurrentIIDDrawFrame]
-type Dependencies = dict[QueryKey, PolicyAnswer]
+type Frames = frozendict[str, CurrentIIDDrawFrame]
+type Dependencies = frozendict[QueryKey, PolicyAnswer]
 # The node of each shock group a frame enumerates, per row of the frame.
-type Codes = dict[ShockGroupName, IntND]
+type Codes = frozendict[ShockGroupName, IntND]
 # Each ancestor's codes at the row its descendants are evaluated for, by query key.
-type FrameCodes = dict[QueryKey, Codes]
+type FrameCodes = frozendict[QueryKey, Codes]
 
 
 def support_size(*, node: QueryNode, period: int) -> int:
@@ -153,7 +153,10 @@ def _uniforms(
         )
     )
     # A uniform that rounds to one in single precision selects no cell.
-    return np.minimum(uniforms, np.nextafter(np.float32(1), np.float32(0)))
+    points = np.minimum(uniforms, np.nextafter(np.float32(1), np.float32(0)))
+    # Every caller of the cache shares this array.
+    points.flags.writeable = False
+    return points
 
 
 def sample_uniforms(*, node: QueryNode) -> np.ndarray:
@@ -1494,8 +1497,8 @@ class InformationQueryCell:
         """Retain caller axes, reduce only this producer's hidden node support."""
         return self._ancestors(
             position=0,
-            frames={},
-            codes={},
+            frames=frozendict({}),
+            codes=frozendict({}),
             indices=(),
             live=live,
             source=source,
@@ -1676,7 +1679,11 @@ class InformationQueryCell:
                     }
                 ),
             )
-            return _batch_metadata(frame=frame, size=1), jnp.ones((1, 1)), {}
+            return (
+                _batch_metadata(frame=frame, size=1),
+                jnp.ones((1, 1)),
+                frozendict({}),
+            )
         arguments = self._law_arguments(
             node=node, fixed=fixed, source=source, frames=frames, guard=guard
         )
@@ -1692,7 +1699,7 @@ class InformationQueryCell:
                 arguments=arguments,
             )
         elif plan is None:
-            frame, factors, codes = _empty_frame(), jnp.ones((1, 1)), {}
+            frame, factors, codes = _empty_frame(), jnp.ones((1, 1)), frozendict()
         else:
             indices = cast("IntND", fixed[CURRENT_IID_ROWS_ARGUMENT])
             codes = _plan_codes(plan=plan, indices=indices)
@@ -1767,7 +1774,7 @@ class InformationQueryCell:
             .set(jnp.full(rule.n, 1 / rule.n, uniforms.dtype))
         ]
         if plan is None:
-            frame, factors, codes = _empty_frame(), jnp.stack(scales), {}
+            frame, factors, codes = _empty_frame(), jnp.stack(scales), frozendict()
         else:
             params = cast("AdmittedGroupParams", fixed[CURRENT_IID_ARGUMENT])
             operands = cast("NodeOperands", fixed[CURRENT_IID_NODES_ARGUMENT])
@@ -1865,7 +1872,7 @@ class InformationQueryCell:
                     row=rows[axis],
                     observed=node.read.policy_information,
                     source=source,
-                    frames={**frames, key: frame},
+                    frames=frozendict({**frames, key: frame}),
                 )
                 observed = node.read.policy_information & chosen.physical.keys()
                 frame = CurrentIIDDrawFrame(
@@ -1907,7 +1914,7 @@ class InformationQueryCell:
                     ),
                 )
                 terms.append(weights)
-            return frame, jnp.concatenate(terms), named
+            return frame, jnp.concatenate(terms), frozendict(named)
 
         frame, weights, named = map_lanes(
             function=point,
@@ -2095,8 +2102,8 @@ class InformationQueryCell:
             if not _has_local_information(node=node, period=node.read.period):
                 return self._ancestors(
                     position=position + 1,
-                    frames={**frames, name: frame},
-                    codes={**codes, name: named},
+                    frames=frozendict({**frames, name: frame}),
+                    codes=frozendict({**codes, name: named}),
                     indices=indices,
                     live=live,
                     source=source,
@@ -2111,11 +2118,17 @@ class InformationQueryCell:
             ) -> PolicyAnswer:
                 return self._ancestors(
                     position=position + 1,
-                    frames={**frames, name: hold(_row(frame=frame, row=row))},
-                    codes={
-                        **codes,
-                        name: {group: code[row] for group, code in named.items()},
-                    },
+                    frames=frozendict(
+                        {**frames, name: hold(_row(frame=frame, row=row))}
+                    ),
+                    codes=frozendict(
+                        {
+                            **codes,
+                            name: frozendict(
+                                {group: code[row] for group, code in named.items()}
+                            ),
+                        }
+                    ),
                     indices=(*indices, at),
                     live=live,
                     source=source,
@@ -2229,7 +2242,7 @@ class InformationQueryCell:
                 node=self.node,
                 period=self.node.read.period,
                 arguments=arguments,
-                dependencies={},
+                dependencies=frozendict(),
                 participate=False,
             )
 
@@ -2309,23 +2322,25 @@ class InformationQueryCell:
                     node=self.node, period=self.node.read.period
                 )
                 physical = shocks if local else {}
-                projected = {
-                    name: (
-                        answer[0][index],
-                        jnp.asarray(-1, jnp.int32),
-                        answer[2][index],
-                        answer[3],
-                        answer[4],
-                    )
-                    for name, answer in dependencies.items()
-                    for index in (
-                        self._dependency_index(
-                            producer=self.node.inputs[name],
-                            indices=indices,
-                            at=at if local else None,
-                        ),
-                    )
-                }
+                projected = frozendict(
+                    {
+                        name: (
+                            answer[0][index],
+                            jnp.asarray(-1, jnp.int32),
+                            answer[2][index],
+                            answer[3],
+                            answer[4],
+                        )
+                        for name, answer in dependencies.items()
+                        for index in (
+                            self._dependency_index(
+                                producer=self.node.inputs[name],
+                                indices=indices,
+                                at=at if local else None,
+                            ),
+                        )
+                    }
+                )
                 return _query_cell(
                     live,
                     source,
@@ -2504,9 +2519,12 @@ def _standing_rows(*, node: QueryNode) -> np.ndarray:
 
 def _plan_codes(*, plan: CurrentIIDPlan, indices: IntND) -> Codes:
     """Each plan group's node at every row of `indices`, one column per group."""
-    return {
-        group: indices[:, column] for column, (group, _, _) in enumerate(plan.bindings)
-    }
+    return frozendict(
+        {
+            group: indices[:, column]
+            for column, (group, _, _) in enumerate(plan.bindings)
+        }
+    )
 
 
 def _scaled_counts(*, counts: IntND, copies: IntND) -> IntND:

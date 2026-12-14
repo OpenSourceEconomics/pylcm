@@ -4,6 +4,7 @@ import functools
 import inspect
 import logging
 import math
+import threading
 import weakref
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, replace
@@ -975,10 +976,12 @@ class ScalarPolicyQueries:
                 answer = cell(
                     live=jnp.asarray(a=True),
                     source=states,
-                    dependencies={
-                        operand: answers[producer]
-                        for operand, producer in node.inputs.items()
-                    },
+                    dependencies=frozendict(
+                        {
+                            operand: answers[producer]
+                            for operand, producer in node.inputs.items()
+                        }
+                    ),
                 )
                 answers[name] = (
                     *answer[:3],
@@ -989,10 +992,12 @@ class ScalarPolicyQueries:
             answers[name] = _query_cell(
                 jnp.asarray(a=True),
                 states,
-                {
-                    operand: answers[producer]
-                    for operand, producer in node.inputs.items()
-                },
+                frozendict(
+                    {
+                        operand: answers[producer]
+                        for operand, producer in node.inputs.items()
+                    }
+                ),
                 node=node,
                 period=node.read.period,
                 fixed=frozendict(
@@ -1920,10 +1925,12 @@ class _QueryCore:
             ],
         ) -> PolicyAnswer:
             active, states, rows, evaluated = item
-            dependencies_at = {
-                name: (*answer, dependencies[name][3], dependencies[name][4])
-                for name, answer in rows.items()
-            }
+            dependencies_at = frozendict(
+                {
+                    name: (*answer, dependencies[name][3], dependencies[name][4])
+                    for name, answer in rows.items()
+                }
+            )
             if evaluated is not None:
                 return _query_cell(
                     live=active,
@@ -2051,7 +2058,7 @@ def map_lanes[T: PytreeValue, R: PytreeValue](
 def _query_cell(
     live: BoolND,
     source: frozendict[str, FloatND | IntND],
-    dependencies: dict[QueryKey, PolicyAnswer],
+    dependencies: frozendict[QueryKey, PolicyAnswer],
     *,
     node: QueryNode,
     period: int,
@@ -2126,7 +2133,7 @@ def _stored_cell(
     *,
     live: BoolND,
     source: frozendict[str, FloatND | IntND],
-    dependencies: dict[QueryKey, PolicyAnswer],
+    dependencies: frozendict[QueryKey, PolicyAnswer],
     node: QueryNode,
     table: OutsideTable,
     fixed: QueryArguments,
@@ -2150,7 +2157,7 @@ def _stored_cell(
                 _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
             }
         ),
-        codes={},
+        codes=frozendict({}),
     )
 
 
@@ -2283,7 +2290,7 @@ def stay_table(
     node: QueryNode,
     period: int,
     arguments: QueryArguments,
-    dependencies: dict[QueryKey, PolicyAnswer],
+    dependencies: frozendict[QueryKey, PolicyAnswer],
     participate: bool = True,
     evaluated: EvaluatedQAndF | None = None,
 ) -> StayTable:
@@ -2324,7 +2331,7 @@ def kept_table(
     *,
     node: QueryNode,
     arguments: QueryArguments,
-    dependencies: dict[QueryKey, PolicyAnswer],
+    dependencies: frozendict[QueryKey, PolicyAnswer],
     table: StayTable,
 ) -> StayTable:
     """Apply the declared participation to a table evaluated without it."""
@@ -2370,7 +2377,7 @@ def _active_query_cell(
     live: BoolND,
     guard: BoolND,
     source: frozendict[str, FloatND | IntND],
-    dependencies: dict[QueryKey, PolicyAnswer],
+    dependencies: frozendict[QueryKey, PolicyAnswer],
     node: QueryNode,
     period: int,
     fixed: QueryArguments,
@@ -2856,7 +2863,7 @@ def _query_action(
     node: QueryNode,
     period: int,
     arguments: QueryArguments,
-    dependencies: dict[QueryKey, PolicyAnswer],
+    dependencies: frozendict[QueryKey, PolicyAnswer],
     participate: bool = True,
     **actions: PytreeValue,
 ) -> StayTable:
@@ -2914,6 +2921,8 @@ def _evaluate_query_action(
 _SHARED_EVALUATIONS: weakref.WeakKeyDictionary[
     CanonicalActionKernel, dict[Hashable, Callable[..., EvaluatedQAndF]]
 ] = weakref.WeakKeyDictionary()
+# Programs traced on several threads at once share one evaluation per signature.
+_SHARED_EVALUATIONS_LOCK = threading.Lock()
 
 
 def _shared_evaluation(
@@ -2942,8 +2951,10 @@ def _shared_evaluation(
     except TypeError:
         return _evaluate(function=function)(**arguments)
     key = cast("Hashable", key)
-    variants = _SHARED_EVALUATIONS.setdefault(function, {})
-    if key not in variants:
+    with _SHARED_EVALUATIONS_LOCK:
+        variants = _SHARED_EVALUATIONS.setdefault(function, {})
+        evaluation = variants.get(key)
+    if evaluation is None:
         # A strong reference here would keep the kernel, the weak key, alive.
         kernel = weakref.ref(function)
 
@@ -2959,8 +2970,9 @@ def _shared_evaluation(
                 )
             )
 
-        variants[key] = jax.jit(evaluate)
-    return variants[key](
+        with _SHARED_EVALUATIONS_LOCK:
+            evaluation = variants.setdefault(key, jax.jit(evaluate))
+    return evaluation(
         *(leaf for leaf, is_traced in zip(leaves, traced, strict=True) if is_traced)
     )
 

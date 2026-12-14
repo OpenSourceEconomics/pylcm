@@ -128,4 +128,4 @@ def test_a_literal_case_threshold_is_bound_once_when_the_recipe_is_built() -> No
         cast("MethodType", recipe.evaluate_preimages).__self__,
     )
     resolve = evaluators.threshold
-    assert resolve({}) is resolve({})
+    assert resolve(frozendict({})) is resolve(frozendict({}))

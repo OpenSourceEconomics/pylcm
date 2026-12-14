@@ -248,7 +248,7 @@ def _targets(
             regime_name="alive",
             statics=statics,
             child_carry=child_carry,
-            combo_pool={**param_pool, **cell},
+            combo_pool=frozendict({**param_pool, **cell}),
             savings_grid=jnp.asarray(kernel.savings_grid),
             dtype=dtype,
         )

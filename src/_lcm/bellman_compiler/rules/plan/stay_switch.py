@@ -102,7 +102,7 @@ class Site:
 
 
 def alternatives(
-    *, ir: BellmanIR, site: Site, enabled: frozenset[RuleName] | set[RuleName]
+    *, ir: BellmanIR, site: Site, enabled: frozenset[RuleName]
 ) -> tuple[list[SwitchMatch], list[str]]:
     """Return the rewrites the rule offers at `site`, and why it refused the others.
 
@@ -126,7 +126,7 @@ def alternatives(
 def decide(
     *,
     ir: BellmanIR,
-    enabled: frozenset[RuleName] | set[RuleName],
+    enabled: frozenset[RuleName],
     applied: Sequence[SwitchMatch],
     refused: Sequence[str],
 ) -> Decision:
