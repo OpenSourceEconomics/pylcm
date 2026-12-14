@@ -293,7 +293,7 @@ def test_vmap_without_axis_size_fails_for_a_stateless_target() -> None:
     # And the production body, on the identical inputs, does not raise.
     result = _call_vmapped_with_accepted_kwargs(
         func=evaluator,
-        batched_kwargs={},
+        batched_kwargs=frozendict(),
         static_kwargs=frozendict(static),
         axis_size=4,
     )

@@ -28,6 +28,7 @@ from lcm import (
     AgeGrid,
     InitialNodes,
     LinSpacedGrid,
+    LogNormalIIDProcess,
     Model,
     Regime,
     RouwenhorstAR1Process,
@@ -409,6 +410,40 @@ def test_runtime_process_refuses_before_completed_fallback_support(
         )
 
     assert (completed, "controlled refusal" in str(error.value)) == ([], False)
+
+
+def test_process_trace_follows_declaration_and_cache_uses_named_operands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fixed and runtime fields share one trace order across equivalent bindings."""
+    spec = LogNormalIIDProcess(n_points=5, gauss_hermite=False, sigma=1.876)
+    mu, n_std = jax.numpy.asarray(0.1415), jax.numpy.asarray(3.2)
+    runtime = frozendict({"n_std": n_std, "mu": mu})
+    owner = _owner(parameters=runtime)
+    required = jax.sharding.make_single_device_sharding(jax.devices()[0])
+    traces: list[tuple[ParameterName, ...]] = []
+    original = process_grids._trace_process_jaxpr
+
+    def trace(**kwargs: Unpack[_TraceArguments]) -> Jaxpr:
+        traces.append(kwargs["parameter_names"])
+        return original(**kwargs)
+
+    monkeypatch.setattr(process_grids, "_trace_process_jaxpr", trace)
+    grid = owner(spec=spec, parameters=runtime, required=required)
+    owner.seal()
+    reordered = frozendict({"mu": mu, "n_std": n_std})
+    assert owner(spec=spec, parameters=reordered, required=required) is grid
+    assert len(owner.bindings) == 1
+    copied = frozendict({"mu": mu.copy(), "n_std": n_std.copy()})
+    assert owner(spec=spec, parameters=copied, required=required) is grid
+    assert len(owner.bindings) == 2
+    assert traces == [("mu", "sigma", "n_std")]
+    with pytest.raises(ExecutionPlanningError, match="support changed"):
+        owner(
+            spec=spec,
+            parameters=frozendict({"mu": n_std, "n_std": mu}),
+            required=required,
+        )
 
 
 def test_staged_process_graph_is_preflighted_before_dispatch(

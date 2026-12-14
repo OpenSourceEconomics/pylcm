@@ -349,16 +349,14 @@ def run_simulation_producer[T: PytreeValue](
     )
     executable = (memory.producers if owner is None else owner).admit_producer(
         function=function,
-        arguments=frozendict(
-            jax.tree.map(
-                lambda value: jax.ShapeDtypeStruct(
-                    value.shape,
-                    value.dtype,
-                    sharding=value.sharding,
-                    weak_type=getattr(value, "weak_type", False),
-                ),
-                dict(placed),
-            )
+        arguments=jax.tree.map(
+            lambda value: jax.ShapeDtypeStruct(
+                value.shape,
+                value.dtype,
+                sharding=value.sharding,
+                weak_type=getattr(value, "weak_type", False),
+            ),
+            placed,
         ),
         devices=memory.agent_devices,
         output_sharding=None,
@@ -373,7 +371,7 @@ def run_simulation_producer[T: PytreeValue](
 
 def _replicate_onto_agent_mesh(
     *, arguments: frozendict[ReferenceName, PytreeValue]
-) -> dict[ReferenceName, PytreeValue]:
+) -> frozendict[ReferenceName, PytreeValue]:
     """Replicate single-device operands onto the one mesh sharding the others.
 
     Arguments are returned unchanged unless exactly one multi-device mesh
@@ -391,7 +389,7 @@ def _replicate_onto_agent_mesh(
         and len(leaf.sharding.device_set) > 1
     }
     if len(meshes) != 1:
-        return dict(arguments)
+        return arguments
     (mesh,) = meshes
     devices = set(mesh.devices.flat)
     replicated = jax.NamedSharding(mesh, jax.P())
@@ -405,7 +403,7 @@ def _replicate_onto_agent_mesh(
             return _replica_on_mesh(leaf=leaf, sharding=replicated)
         return leaf
 
-    return {name: jax.tree.map(place, value) for name, value in arguments.items()}
+    return jax.tree.map(place, arguments)
 
 
 _REPLICAS: dict[

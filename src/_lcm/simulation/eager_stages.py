@@ -77,8 +77,8 @@ def run_eager_stage[T: PytreeValue](
     )
     argument_buffers = measure_buffer_footprint(tree=placed)
     live = union_buffer_footprints(footprints=(live_footprint(), argument_buffers))
-    abstract: frozendict[ReferenceName, ShapeDtypePytree] = frozendict(
-        jax.tree.map(_abstract_stage_operand, dict(placed))
+    abstract: frozendict[ReferenceName, ShapeDtypePytree] = jax.tree.map(
+        _abstract_stage_operand, placed
     )
     compiler_key = _lowering_key(
         program_identity=program_identity,

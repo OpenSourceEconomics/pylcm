@@ -135,7 +135,7 @@ class ChunkCandidateReceipt:
     n_agents: int
     padded_population: int
     chunk_count: int
-    axis_widths: tuple[tuple[str, int], ...]
+    axis_widths: frozendict[str, int]
     admitted: bool
     devices: tuple[ChunkDeviceReceipt, ...]
     profile_seconds: float
@@ -158,7 +158,7 @@ class IndependentChunkReceipt:
     candidates: tuple[int, ...]
     attempts: tuple[ChunkCandidateReceipt, ...]
     selected_agents: int
-    axis_widths: tuple[tuple[str, int], ...]
+    axis_widths: frozendict[str, int]
     stopping_reason: str
     anchor_map_reason: str
     planning_seconds: float

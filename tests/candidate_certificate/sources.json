@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "7c48bd6785d4d41285d256bfe21fae5f79683c4ee82574f0e41e25babef78e49",
+  "source_inventory_sha256": "9073c9e4c2de2ec5888cadf6991ebef98e45fd2bcc5b270c5b54fa26ead0e6be",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -374,7 +374,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_admission.py",
-      "sha256": "2f68f35bf4967b77dc6d9ee6d1b3acadc90eabe8f72f9017e3546967c355325e"
+      "sha256": "43140efa304fdb4f8bdd1ddfc16827cd2d668b27024bcaf9268f056faa4364f9"
     },
     {
       "path": "src/_lcm/simulation/chunk_inputs.py",
@@ -390,7 +390,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_planning.py",
-      "sha256": "e05657f2be29e94c8cdc8872d0424d64a2586d0487a31f60e6c1e9a68123e209"
+      "sha256": "512a24516884f533d2a37c46dc39969aef4caaaec48f63f3779dd9403d426e1a"
     },
     {
       "path": "src/_lcm/simulation/chunk_profile_inventory.py",
@@ -398,7 +398,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_profiles.py",
-      "sha256": "842b06b6a00f2041aa09af69f2952fff98572f648f9bf2bfa9f6ed38e6c14e7d"
+      "sha256": "eb5d8feea9d3ea701e04ff4b796d4f207891830b89dac5af39881b980bc55f5a"
     },
     {
       "path": "src/_lcm/simulation/compile.py",
@@ -418,7 +418,7 @@
     },
     {
       "path": "src/_lcm/simulation/eager_stages.py",
-      "sha256": "fbde40ef987a848e026c4d7417f2994d42206a31a733ec4b1833a40b193bedd6"
+      "sha256": "08fe68cab844ecc8fd85ee5ffe7fc4142aabb7869ebf4029dbfbfc63ac517903"
     },
     {
       "path": "src/_lcm/simulation/entry_allocations.py",
@@ -430,15 +430,15 @@
     },
     {
       "path": "src/_lcm/simulation/forward_program_profiles.py",
-      "sha256": "774495ac233a9dc4569bd71574b9af589a28b9b70bd6bb9cca68d6fc92ed6c30"
+      "sha256": "98c4f7175a2b55e6bf44b761abf59b29317ffcd29cb4760b65a2278d95b30bf1"
     },
     {
       "path": "src/_lcm/simulation/gated_routing.py",
-      "sha256": "b5d058aed54a43aa707a5c94c1d2788bea56645dadc2fe17f13598eb1caa9e0d"
+      "sha256": "57866ef44245ab6df89418595b39a6ecd32126d280041e2a71c5adeefc272d2b"
     },
     {
       "path": "src/_lcm/simulation/host_operations.py",
-      "sha256": "e93389f24a6bdb8d587f89dd39045f968e805532f5316c1704cd72007dcc7542"
+      "sha256": "c37a01fcebc891ca43aa8a9e861a1f72b7a86303ba8261da1b9956620b430a7b"
     },
     {
       "path": "src/_lcm/simulation/initial_conditions.py",
@@ -450,7 +450,7 @@
     },
     {
       "path": "src/_lcm/simulation/memory.py",
-      "sha256": "d1e8bd8ba8dc90f62110ab2163a132f02b24924cf72972199b62ca10cc55758d"
+      "sha256": "4870a1b09934ca64f296a3d49ed86531c1c2a4826d7c1699506855a7b2129f19"
     },
     {
       "path": "src/_lcm/simulation/operand_placement.py",
@@ -470,7 +470,7 @@
     },
     {
       "path": "src/_lcm/simulation/process_grids.py",
-      "sha256": "8e259d5b6ccfad19328f24ae81fb79d4f1c50883290ac4d47790a7c7873b4b94"
+      "sha256": "474c5b6ccadc9fad1055df56250132c7f9ce6b80dfe3f1da11c255c98bd7da6a"
     },
     {
       "path": "src/_lcm/simulation/program_arguments.py",
@@ -510,7 +510,7 @@
     },
     {
       "path": "src/_lcm/simulation/runtime.py",
-      "sha256": "7f26b27da1a77e31e64f40a6f5503ba27c7e02249a6f27c9c7087880c0dbbeca"
+      "sha256": "81522bd5a11111117cdb3935540ec6c7f88a0a4217877666872fb2972cd6fe03"
     },
     {
       "path": "src/_lcm/simulation/simulate.py",
@@ -526,7 +526,7 @@
     },
     {
       "path": "src/_lcm/simulation/transitions.py",
-      "sha256": "2151b08bbc540f5ffaec44fda98d1f07dfcf95745f53e6d47199e58907989159"
+      "sha256": "ad720ddf63ca3c6f22aa484d552988fb42f884ccf4df90759d695a2b930f7755"
     },
     {
       "path": "src/_lcm/simulation/unit_executor.py",
@@ -654,7 +654,7 @@
     },
     {
       "path": "src/_lcm/transition_checks.py",
-      "sha256": "425cc4b44bd1bfd079ec439232443fc0f32a0ab89d6e2f2da5559d719aa46562"
+      "sha256": "14bc623760f5a088dfbaa81fee82f4735987904b29e223af4b5624b9e6a8c2e6"
     },
     {
       "path": "src/_lcm/utils/containers.py",

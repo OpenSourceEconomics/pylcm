@@ -162,7 +162,7 @@ class ProfiledSimulationOperations:
         # so the `unsafe_buffer_pointer` barrier over the operands is not repeated.
         argument_footprint = measure_buffer_footprint(tree=arguments)
         placed = place_simulation_arguments(
-            arguments=frozendict(sorted(arguments.items())),
+            arguments=arguments,
             agent_arg_names=agent_arg_names,
             value_reads=(),
             devices=devices,
@@ -186,7 +186,7 @@ class ProfiledSimulationOperations:
         external = resident_bytes_by_device(
             live=live, arguments=argument_buffers, devices=devices
         )
-        abstract = frozendict(jax.tree.map(_abstract_operand, dict(placed)))
+        abstract = jax.tree.map(_abstract_operand, placed)
         key = _operation_key(
             function=function,
             arguments=abstract,
@@ -494,7 +494,7 @@ def _abstract_operation(
                 tree=value,
                 required=agent if name in agent_arg_names else shared,
             )
-            for name, value in sorted(arguments.items())
+            for name, value in arguments.items()
         }
     )
     key = _operation_key(
@@ -584,12 +584,11 @@ def _validated_static_arguments(
     _validated_operation_function(function)
     if any(type(name) is not str for name in (*arguments, *static_arguments)):
         raise ExecutionPlanningError("Operation argument names must be strings.")
-    static = frozendict(sorted(static_arguments.items()))
-    for value in static.values():
+    for value in static_arguments.values():
         _static_identity(value)
-    if arguments.keys() & static.keys():
+    if arguments.keys() & static_arguments.keys():
         raise ExecutionPlanningError("Dynamic and static operation arguments overlap.")
-    return static
+    return static_arguments
 
 
 def _operation_key(

@@ -3,7 +3,7 @@
 import dataclasses
 import math
 import threading
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from concurrent.futures import Future
 from functools import partial
 from typing import cast
@@ -295,8 +295,8 @@ class SimulationRuntime:
 
         Three guards keep the reuse exact. The record must have been published
         for this very `CoreProgram` object, so a rebuilt period program cannot
-        inherit a predecessor's preparation. The builder's result must still be
-        a mapping, the check `materialize_core_program` performs. And the bound,
+        inherit a predecessor's preparation. The builder must return a
+        `frozendict`, as required by `materialize_core_program`. Finally, the
         placed operands must carry exactly the abstract signature the cached
         executable was compiled for — which also settles the donation-candidate
         check, since that reads only the argument names the signature pins. Any
@@ -309,11 +309,14 @@ class SimulationRuntime:
         built = route.argument_builder(
             _build_context(arguments=arguments, period=period)
         )
-        if not isinstance(built, Mapping):
-            return None
+        if type(built) is not frozendict:
+            msg = (
+                f"CoreProgram {program.name!r} argument_builder must return a "
+                "frozendict."
+            )
+            raise TypeError(msg)
         placed = place_simulation_arguments(
-            # A solver's argument builder may return any mapping; freeze a copy here.
-            arguments=frozendict(built),
+            arguments=built,
             agent_arg_names=route.agent_arg_names,
             value_reads=route.requirements.value_reads,
             devices=self.agent_devices,
@@ -689,7 +692,7 @@ def _operand_signature(
     static leaf. `None` reports a tree this runtime cannot key on, which sends
     the call down the full validated route rather than guessing.
     """
-    leaves, treedef = jax.tree_util.tree_flatten(dict(arguments))
+    leaves, treedef = jax.tree_util.tree_flatten(arguments)
     signature = (treedef, tuple(_abstract_operand(leaf) for leaf in leaves))
     try:
         hash(signature)
@@ -1194,5 +1197,5 @@ def _build_context(
         flat_params=frozendict(),
         period=period,
         ages=None,
-        call_arguments=frozendict(sorted(arguments.items())),
+        call_arguments=arguments,
     )

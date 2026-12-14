@@ -12,7 +12,11 @@ import pytest
 
 from _lcm.engine import Regime
 from _lcm.execution import workspace_planning
-from _lcm.execution.core_program import ReducedAxis, TiledOutputAxis
+from _lcm.execution.core_program import (
+    CoreExecutionRequirements,
+    ReducedAxis,
+    TiledOutputAxis,
+)
 from _lcm.simulation import chunk_admission as admission
 from _lcm.simulation.chunk_planning import (
     IndependentChunkReceipt,
@@ -40,6 +44,58 @@ class WidthCandidateInputs(TypedDict):
     budget_bytes: NotRequired[int | None]
     width_ceilings: NotRequired[frozendict[str, int]]
     covered_axes: NotRequired[workspace_planning.Collection[str]]
+
+
+def test_common_axes_follow_program_declarations_across_regimes_and_periods() -> None:
+    """A later reduction still precedes agent tiling when sizing the workspace."""
+
+    def program(*names: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            requirements=CoreExecutionRequirements(
+                reduced_axes=tuple(
+                    ReducedAxis(
+                        name=name,
+                        coordinate_names=(name,),
+                        coordinate_extents=(8,),
+                        canonical_order="c",
+                        reduction=_MaxReduction(),
+                        width_keyword=name,
+                    )
+                    for name in names
+                ),
+                tiled_axes=(
+                    TiledOutputAxis(
+                        name="agent", state_names=(), extent=1, width_keyword="tile"
+                    ),
+                ),
+            )
+        )
+
+    def regime(*, identifier: int, decisions: dict[int, SimpleNamespace]) -> Regime:
+        programs = SimpleNamespace(
+            policy_prepare={},
+            decision=decisions,
+            transition={},
+            route={},
+            gate_fold={},
+            gate_route={},
+        )
+        result = object.__new__(Regime)
+        object.__setattr__(result, "regime_id", identifier)
+        object.__setattr__(result, "active_periods", (0, 1))
+        object.__setattr__(result, "simulation", SimpleNamespace(programs=programs))
+        return result
+
+    first = regime(
+        identifier=0,
+        decisions={1: program("z", "x"), 0: program("z", "y")},
+    )
+    second = regime(identifier=1, decisions={0: program("w")})
+    axes = admission._common_axes(
+        regimes=frozendict({"second": second, "first": first}), n_agents=16
+    )
+    assert tuple(axis.name for axis in axes) == ("z", "y", "x", "w", "agent")
+    assert axes[-1].extent == 16
 
 
 def _selector(
@@ -674,6 +730,27 @@ def test_unpinned_agent_tiles_keep_a_pinned_or_capped_action_width(
     )
     tile.select()
     assert {call["action_product"] for call in tile.calls} == {1000}
+
+
+def test_chunk_receipts_keep_widths_by_name_including_pins_absent_from_axes(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unrelated solve pin has no position among the forward axes."""
+    tile = _UnpinnedTile(
+        monkeypatch=monkeypatch,
+        population=4000,
+        max_block=2048 * 6000,
+        axis_widths={"solve_only": 7},
+    )
+    plan = tile.select()
+    receipt = plan.receipt
+    assert receipt is not None
+    assert receipt.axis_widths == plan.profile.axis_widths
+    assert receipt.axis_widths["solve_only"] == 7
+    assert len(receipt.attempts) == len(tile.calls)
+    for attempt, widths in zip(receipt.attempts, tile.calls, strict=True):
+        assert isinstance(attempt.axis_widths, frozendict)
+        assert attempt.axis_widths == widths
 
 
 def _narrowed_receipt(*, monkeypatch: pytest.MonkeyPatch) -> IndependentChunkReceipt:

@@ -8,7 +8,11 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.simulation.memory import run_simulation_operation, run_simulation_producer
+from _lcm.simulation.memory import (
+    _replicate_onto_agent_mesh,
+    run_simulation_operation,
+    run_simulation_producer,
+)
 
 # Pin before backend initialization; ordinary-suite workers must skip atomically.
 try:
@@ -127,3 +131,17 @@ def test_run_simulation_operation_passes_uncommitted_operands_through() -> None:
         arguments=frozendict({"values": values, "points": points}),
     )
     assert returned is points
+
+
+@pytest.mark.parametrize("sharded", [False, True])
+def test_replication_preserves_frozen_operand_structure(*, sharded: bool) -> None:
+    rows = jnp.arange(4)
+    if sharded:
+        rows = jax.device_put(rows, _agent_sharding())
+    arguments = frozendict(
+        {"rows": rows, "params": frozendict({"beta": jnp.asarray(0.9)})}
+    )
+    replicated = _replicate_onto_agent_mesh(arguments=arguments)
+    assert jax.tree.structure(replicated) == jax.tree.structure(arguments)
+    if not sharded:
+        assert replicated is arguments

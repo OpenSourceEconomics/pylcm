@@ -135,7 +135,7 @@ def reroute_rows_without_feasible_action(
     # Every leg projects from the same original target state. A self-target
     # leg may overwrite the carrier below; later legs must not compose their
     # projections with that write.
-    original_target_states = dict(states[regime_name])
+    original_target_states = states[regime_name]
     rerouted = jnp.zeros_like(empty)
     fallback_ids = jnp.full_like(agent_regime_ids, -1)
     for source_name, source in regimes.items():

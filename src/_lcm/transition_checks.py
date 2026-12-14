@@ -4161,7 +4161,7 @@ def _evaluate_state_probability_law(
             grid_names=grid_names,
             func=func,
         ),
-        arguments=frozendict(jax.tree.map(_abstract_transition_operand, dict(placed))),
+        arguments=jax.tree.map(_abstract_transition_operand, placed),
         devices=memory.agent_devices,
         output_sharding=output_sharding,
         budget_bytes=memory.budget_bytes,
@@ -4201,7 +4201,7 @@ def _evaluate_admitted_transition_producer(
     )
     executable = memory.producers.admit_producer(
         function=function,
-        arguments=frozendict(jax.tree.map(_abstract_transition_operand, dict(placed))),
+        arguments=jax.tree.map(_abstract_transition_operand, placed),
         devices=memory.agent_devices,
         output_sharding=output_sharding,
         budget_bytes=memory.budget_bytes,

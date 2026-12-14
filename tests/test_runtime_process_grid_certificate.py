@@ -97,7 +97,7 @@ def _runtime_process_admission_errors(  # noqa: C901, PLR0912, PLR0915
     )
     staged_node = _definition(tree=tree, name="SimulationProcessGrids._produce_staged")
     ordered_stages = (
-        "parameter_names = tuple(sorted(parameters))",
+        "parameter_names = spec._param_field_names",
         "closed = _trace_process_jaxpr(",
         "recipe = _validated_process_recipe(",
         "for stage in recipe.stages:",
@@ -400,7 +400,7 @@ def test_runtime_process_admission_contract_is_complete() -> None:
         ),
         (
             "SimulationProcessGrids._produce_staged",
-            "tuple(sorted(parameters))",
+            "spec._param_field_names",
             "tuple(parameters)",
             "the complete graph must preflight before the first stage",
         ),

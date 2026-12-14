@@ -160,7 +160,9 @@ def clip_next_states(
         arguments=frozendict(
             {
                 "states": states,
-                "points": points,
+                "points": frozendict(
+                    {target: frozendict(nodes) for target, nodes in points.items()}
+                ),
                 "agents": agents,
                 "new_regime_ids": new_regime_ids,
                 "regime_ids": regime_ids,
@@ -301,8 +303,7 @@ def _count_realized_grid_state(
 def _clip_next_states(
     *,
     states: StatesPerRegime,
-    points: dict[RegimeName, dict[StateName, Float1D]]
-    | frozendict[RegimeName, frozendict[StateName, Float1D]],
+    points: frozendict[RegimeName, frozendict[StateName, Float1D]],
     agents: Bool1D,
     new_regime_ids: Int1D,
     regime_ids: RegimeNamesToIds,

@@ -112,7 +112,6 @@ from _lcm.typing import (
     ParamsLeaf,
     PeriodToRegimeToVArr,
     PytreeValue,
-    QAndFKwargs,
     RegimeName,
     RegimeNamesToIds,
     StatesPerRegime,
@@ -148,8 +147,9 @@ type DerivedResidency = frozendict[
 type _EdgeCallable = Callable[..., ArrayTree]
 
 # A population call: the per-agent and the shared keyword pools, positionally.
+type _PopulationArguments = frozendict[ReferenceName, PytreeValue]
 type _PopulationCall = Callable[
-    [dict[ReferenceName, PytreeValue], dict[ReferenceName, PytreeValue]],
+    [_PopulationArguments, _PopulationArguments],
     ArrayTree,
 ]
 
@@ -624,7 +624,7 @@ def route_gated_edges(
         # `period + 1`.
         if target_name not in same_period_mappings:
             continue
-        candidate_target_states = dict(next_states[target_name])
+        candidate_target_states = next_states[target_name]
 
         # Recompute the gate at the realized candidate state, instead of
         # interpolating the fold's baked boolean `gate` array and thresholding
@@ -854,8 +854,8 @@ def bind_provenance_params(
 def _call_vmapped_with_accepted_kwargs(
     *,
     func: _EdgeCallable,
-    batched_kwargs: QAndFKwargs,
-    static_kwargs: frozendict[ReferenceName, PytreeValue],
+    batched_kwargs: _PopulationArguments,
+    static_kwargs: _PopulationArguments,
     axis_size: int,
     agent_devices: tuple[jax.Device, ...] = (),
     agent_width: int | None = None,
@@ -916,11 +916,13 @@ def _call_vmapped_with_accepted_kwargs(
         )
         # Value arrays were acquired by the period owner; preserve those exact
         # copies even when their mesh has a different named-axis structure.
-        batched = {name: placed[name] for name in batched}
-        static = {
-            name: value if name == SAME_PERIOD_V_ARG else placed[name]
-            for name, value in static.items()
-        }
+        batched = frozendict({name: placed[name] for name in batched})
+        static = frozendict(
+            {
+                name: value if name == SAME_PERIOD_V_ARG else placed[name]
+                for name, value in static.items()
+            }
+        )
     return population_call(func=func, axis_size=axis_size, agent_width=agent_width)(
         batched, static
     )
@@ -929,26 +931,25 @@ def _call_vmapped_with_accepted_kwargs(
 def split_population_call_args(
     *,
     func: _EdgeCallable,
-    batched_kwargs: QAndFKwargs,
-    static_kwargs: frozendict[ReferenceName, PytreeValue],
-) -> tuple[dict[ReferenceName, PytreeValue], dict[ReferenceName, PytreeValue]]:
+    batched_kwargs: _PopulationArguments,
+    static_kwargs: _PopulationArguments,
+) -> tuple[_PopulationArguments, _PopulationArguments]:
     """Filter both kwarg pools down to what `func` accepts, `static` winning.
 
-    The two dicts are the positional pair a population call is invoked with,
-    so ahead-of-time compilation has to lower against exactly the pair the
-    router later dispatches. Both go through this one function, which is what
-    keeps a compiled program's signature and its call site from drifting
-    apart.
+    JAX distinguishes a dict from a frozendict. Pass two frozen tables to
+    the compiled function whether or not we move arrays to another device.
     """
     accepted = _accepted_arg_names(func)
-    static: dict[ReferenceName, PytreeValue] = {
-        name: value for name, value in static_kwargs.items() if name in accepted
-    }
-    batched: dict[ReferenceName, PytreeValue] = {
-        name: value
-        for name, value in batched_kwargs.items()
-        if name in accepted and name not in static
-    }
+    static = frozendict(
+        {name: value for name, value in static_kwargs.items() if name in accepted}
+    )
+    batched = frozendict(
+        {
+            name: value
+            for name, value in batched_kwargs.items()
+            if name in accepted and name not in static
+        }
+    )
     return batched, static
 
 
@@ -1032,8 +1033,8 @@ def population_call(
 
 # keyword-only-exempt: library-callback=jax.jit
 def _map_agent_tiles(
-    batched_kwargs: QAndFKwargs,
-    shared_kwargs: dict[ReferenceName, PytreeValue],
+    batched_kwargs: _PopulationArguments,
+    shared_kwargs: _PopulationArguments,
     *,
     func: _EdgeCallable,
     agent_width: int,
@@ -1057,10 +1058,10 @@ def _map_agent_tiles(
 
 # keyword-only-exempt: library-callback=jax.lax.map
 def _call_one_agent_with_shared(
-    one_agent_kwargs: QAndFKwargs,
+    one_agent_kwargs: _PopulationArguments,
     *,
     func: _EdgeCallable,
-    shared: dict[ReferenceName, PytreeValue],
+    shared: _PopulationArguments,
 ) -> ArrayTree:
     """Invoke one gate evaluator or projector with shared dynamic operands."""
     return func(**one_agent_kwargs, **shared)
@@ -1068,8 +1069,8 @@ def _call_one_agent_with_shared(
 
 # keyword-only-exempt: library-callback=jax.vmap
 def _call_one_agent(
-    one_agent_kwargs: QAndFKwargs,
-    shared_kwargs: dict[ReferenceName, PytreeValue],
+    one_agent_kwargs: _PopulationArguments,
+    shared_kwargs: _PopulationArguments,
     *,
     func: _EdgeCallable,
 ) -> ArrayTree:

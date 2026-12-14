@@ -65,7 +65,7 @@ from lcm.typing import (
 type ProcessValue = ValueND | HostArray | np.generic | int | float | complex
 
 # A support's identity: the process, sharding, operand ids or bytes and weak-type
-# flags, nested in tuples that serve as dictionary keys.
+# flags. Each set of named operands compares independently of insertion order.
 type _SupportKey = tuple[Hashable, ...]
 
 # The canonical content of one operand: dtype string, shape and raw bytes.
@@ -97,15 +97,15 @@ type _EquationSchema = tuple[
     str,
     tuple[_AtomSchema, ...],
     tuple[_AtomSchema, ...],
-    tuple[str, ...],
-    tuple[tuple[str, _NestedJaxprSchema | str], ...],
+    frozenset[str],
+    frozendict[str, _NestedJaxprSchema | str],
 ]
 
 # A graph: constant and input avals, effects, equations and outputs.
 type _JaxprSchema = tuple[
     tuple[_AvalSchema, ...],
     tuple[_AvalSchema, ...],
-    tuple[str, ...],
+    frozenset[str],
     tuple[_EquationSchema, ...],
     tuple[_AtomSchema, ...],
 ]
@@ -267,7 +267,7 @@ class SimulationProcessGrids:
         binding_key = (
             spec,
             required,
-            tuple((name, id(value)) for name, value in sorted(parameters.items())),
+            frozenset((name, id(value)) for name, value in parameters.items()),
         )
         if type(spec) is NormalIIDProcess and not spec.gauss_hermite:
             binding_key = (binding_key, _normal_fixed_identity(spec))
@@ -286,21 +286,20 @@ class SimulationProcessGrids:
         key = (
             spec.n_points,
             required,
-            tuple(
-                (name, _parameter_bytes(value))
-                for name, value in sorted(complete.items())
+            frozenset(
+                (name, _parameter_bytes(value)) for name, value in complete.items()
             ),
         )
         if type(spec) is NormalIIDProcess and not spec.gauss_hermite:
             key = (
                 NormalIIDProcess,
                 key,
-                tuple(
+                frozenset(
                     (
                         name,
                         type(value) is float or getattr(value, "weak_type", False),
                     )
-                    for name, value in sorted(complete.items())
+                    for name, value in complete.items()
                 ),
             )
         elif type(spec) is not UniformIIDProcess:
@@ -308,9 +307,9 @@ class SimulationProcessGrids:
                 type(spec),
                 getattr(spec, "gauss_hermite", None),
                 key,
-                tuple(
+                frozenset(
                     (name, _staged_parameter_is_weak(value))
-                    for name, value in sorted(complete.items())
+                    for name, value in complete.items()
                 ),
             )
         if type(spec) is _TauchenOnNodesProcess:
@@ -416,7 +415,7 @@ class SimulationProcessGrids:
         required: jax.sharding.Sharding,
     ) -> Float1D:
         """Replay exact eager primitive boundaries through admitted operations."""
-        parameter_names = tuple(sorted(parameters))
+        parameter_names = spec._param_field_names  # noqa: SLF001
         parameter_values = tuple(parameters[name] for name in parameter_names)
         closed = _trace_process_jaxpr(
             spec=spec,
@@ -884,7 +883,7 @@ def _jaxpr_schema(jaxpr: Jaxpr) -> _JaxprSchema:
     return (
         tuple(_aval_schema(var) for var in jaxpr.constvars),
         tuple(_aval_schema(var) for var in jaxpr.invars),
-        tuple(sorted(map(repr, jaxpr.effects))),
+        frozenset(map(repr, jaxpr.effects)),
         tuple(equations),
         tuple(
             _graph_atom_schema(atom=atom, variables=variables) for atom in jaxpr.outvars
@@ -918,15 +917,12 @@ def _equation_schema(
             _graph_atom_schema(atom=atom, variables=variables)
             for atom in equation.outvars
         ),
-        tuple(sorted(map(repr, equation.effects))),
-        tuple(
-            sorted(
-                (
-                    name,
-                    _jaxpr_schema(value) if isinstance(value, Jaxpr) else repr(value),
-                )
+        frozenset(map(repr, equation.effects)),
+        frozendict(
+            {
+                name: _jaxpr_schema(value) if isinstance(value, Jaxpr) else repr(value)
                 for name, value in equation.params.items()
-            )
+            }
         ),
     )
 

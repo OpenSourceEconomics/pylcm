@@ -751,9 +751,7 @@ def _profile_program(
     return ForwardProgramProfile(
         executable=cast("jax.stages.Compiled", compiled.executable),
         # Preparation refused any argument leaf that is not a shape descriptor.
-        arguments=frozendict(
-            dict(cast("frozendict[ReferenceName, ShapeDtypePytree]", arguments))
-        ),
+        arguments=cast("frozendict[ReferenceName, ShapeDtypePytree]", arguments),
         memory=compiled.memory,
     )
 

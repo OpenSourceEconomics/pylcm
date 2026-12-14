@@ -66,7 +66,7 @@ from _lcm.typing import (
     RegimeName,
     RegimeNamesToIds,
 )
-from _lcm.utils.containers import by_position
+from _lcm.utils.containers import by_position, values_in_order
 from _lcm.utils.logging import LogLevel
 from lcm.exceptions import ExecutionPlanningError
 
@@ -775,7 +775,7 @@ def _plan_independent_chunks(
             candidates=candidates,
             attempts=tuple(attempts),
             selected_agents=selected.profile.n_agents,
-            axis_widths=tuple(sorted(selected.profile.axis_widths.items())),
+            axis_widths=selected.profile.axis_widths,
             stopping_reason=reason,
             anchor_map_reason=map_reason,
             planning_seconds=perf_counter() - started,
@@ -974,7 +974,7 @@ def _profile_independent_candidate(
             n_agents=n_agents,
             padded_population=profile.padded_population,
             chunk_count=profile.padded_population // n_agents,
-            axis_widths=tuple(sorted(profile.axis_widths.items())),
+            axis_widths=profile.axis_widths,
             admitted=admitted,
             devices=tuple(devices),
             profile_seconds=elapsed,
@@ -991,9 +991,18 @@ def _profile_independent_candidate(
 def _common_axes(
     *, regimes: frozendict[str, Regime], n_agents: int
 ) -> tuple[ReducedAxis | TiledOutputAxis, ...]:
-    """Build a deliberately common axis policy from actual program declarations."""
+    """Combine reduced axes before tiled axes, as in CoreExecutionRequirements.
+
+    The bootstrap tile cap depends on earlier widths. Within each kind, the
+    first declaration in regime ID, program family and active period order
+    fixes the axis position even when a later declaration widens it.
+    """
     axes: dict[str, ReducedAxis | TiledOutputAxis] = {}
-    for regime in regimes.values():
+    reduced: list[str] = []
+    tiled: list[str] = []
+    for regime in by_position(
+        items=regimes.values(), position=lambda item: item.regime_id
+    ):
         programs = regime.simulation.programs
         for family in (
             programs.policy_prepare,
@@ -1003,8 +1012,10 @@ def _common_axes(
             programs.gate_fold,
             programs.gate_route,
         ):
-            for program in family.values():
-                for declared in program.requirements.axes:
+            for period in regime.active_periods:
+                if period not in family:
+                    continue
+                for declared in family[period].requirements.axes:
                     axis = (
                         replace(declared, extent=n_agents)
                         if declared.name == "agent"
@@ -1013,7 +1024,10 @@ def _common_axes(
                     if axis.extent == 1:
                         continue
                     previous = axes.get(axis.name)
-                    if previous is not None:
+                    if previous is None:
+                        names = reduced if isinstance(axis, ReducedAxis) else tiled
+                        names.append(axis.name)
+                    else:
                         representative = (
                             previous if previous.extent >= axis.extent else axis
                         )
@@ -1025,4 +1039,4 @@ def _common_axes(
                             alignment=math.lcm(previous.alignment, axis.alignment),
                         )
                     axes[axis.name] = axis
-    return tuple(axes[name] for name in sorted(axes))
+    return values_in_order(mapping=axes, names=(*reduced, *tiled))

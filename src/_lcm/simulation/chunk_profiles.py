@@ -1045,7 +1045,9 @@ def _profile_clip_next_states(
             arguments=frozendict(
                 {
                     "states": carrier,
-                    "points": points,
+                    "points": frozendict(
+                        {target: frozendict(nodes) for target, nodes in points.items()}
+                    ),
                     "agents": mask,
                     "new_regime_ids": new_ids,
                     "regime_ids": regime_names_to_ids,

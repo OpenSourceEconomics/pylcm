@@ -608,10 +608,12 @@ def test_state_clipping_preserves_other_target_and_unselected_carriers() -> None
                 "terminal": frozendict({"wealth": jnp.array([5.0, 6.0, 7.0])}),
             }
         ),
-        points={
-            "alive": {"wealth": jnp.array([0.0, 2.0])},
-            "terminal": {"wealth": jnp.array([0.0, 4.0])},
-        },
+        points=frozendict(
+            {
+                "alive": frozendict({"wealth": jnp.array([0.0, 2.0])}),
+                "terminal": frozendict({"wealth": jnp.array([0.0, 4.0])}),
+            }
+        ),
         agents=jnp.array([True, True, False]),
         new_regime_ids=jnp.array([RegimeId.alive, RegimeId.terminal, RegimeId.alive]),
         regime_ids=frozendict({"alive": RegimeId.alive, "terminal": RegimeId.terminal}),

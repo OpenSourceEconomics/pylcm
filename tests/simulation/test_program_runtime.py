@@ -4,7 +4,7 @@ import dataclasses
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from typing import Unpack
+from typing import Unpack, cast
 
 import jax
 import jax.numpy as jnp
@@ -417,6 +417,7 @@ class _RecordingArguments:
     """Record materializations while declaring the exact agent operand."""
 
     calls: list[int]
+    mutable_on_repeat: bool = False
     agent_arg_names: tuple[ReferenceName, ...] = ("state",)
 
     def __call__(
@@ -425,6 +426,11 @@ class _RecordingArguments:
         if not isinstance(context, SimulationBuildContext):
             raise TypeError("This test builder requires simulation arguments.")
         self.calls.append(context.period)
+        if self.mutable_on_repeat and len(self.calls) > 1:
+            return cast(
+                "frozendict[str, PytreeValue | ShapeDtypePytree]",
+                dict(context.call_arguments),
+            )
         return context.call_arguments
 
 
@@ -441,6 +447,24 @@ def test_dispatch_invokes_the_argument_builder_once() -> None:
         n_agents=7,
     )
     assert calls == [0]
+
+
+def test_prepared_route_rejects_mutable_builder_results() -> None:
+    """A cache hit retains the first dispatch's exact argument contract."""
+    calls: list[int] = []
+    runtime = _runtime()
+    program = dataclasses.replace(
+        _program(),
+        argument_builder=_RecordingArguments(calls=calls, mutable_on_repeat=True),
+    )
+    arguments = frozendict({"state": jnp.arange(7.0)})
+    runtime.dispatch(program=program, arguments=arguments, period=0, n_agents=7)
+    assert runtime.routes
+
+    with pytest.raises(TypeError, match="argument_builder must return a frozendict"):
+        runtime.dispatch(program=program, arguments=arguments, period=0, n_agents=7)
+
+    assert calls == [0, 0]
 
 
 def test_prepared_program_dispatch_uses_the_cached_executable() -> None:

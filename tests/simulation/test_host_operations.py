@@ -24,6 +24,7 @@ from _lcm.simulation.membership import initialize_agent_membership
 from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.operand_placement import agent_operand_sharding
 from _lcm.simulation.residency import DeviceBufferFootprint, measure_buffer_footprint
+from _lcm.simulation.runtime import _build_context, _operand_signature
 from _lcm.simulation.simulate import _lookup_values_from_indices
 from _lcm.simulation.transitions import (
     _advance_states_for_agents,
@@ -403,6 +404,67 @@ def test_agent_output_contract_selects_its_own_profile_and_executable(
     assert profiles[0] is profiles[2]
     assert profiles[0] is not profiles[1]
     np.testing.assert_array_equal(state, np.arange(6, dtype=np.int32))
+
+
+def _difference(
+    *, left: jax.Array, right: jax.Array, scale: int, offset: int
+) -> jax.Array:
+    return scale * (left - right) + offset
+
+
+def test_preparation_reuses_frozen_argument_tables() -> None:
+    """Hand the original immutable bindings to the builder and static adapter."""
+    devices = (jax.devices()[0],)
+    shape = jax.ShapeDtypeStruct(
+        (2,), jnp.int32, sharding=agent_operand_sharding(devices=devices)
+    )
+    arguments = frozendict({"right": shape, "left": shape})
+    static = frozendict({"scale": 3, "offset": 1})
+    context = _build_context(arguments=arguments, period=0)
+    _, _, validated, _ = _abstract_operation(
+        function=_difference,
+        arguments=arguments,
+        static_arguments=static,
+        agent_arg_names=("left", "right"),
+        devices=devices,
+        agent_outputs=False,
+    )
+    assert context.call_arguments is arguments
+    assert validated is static
+
+
+def test_dispatch_binds_reordered_operands_by_name() -> None:
+    """An abstract profile survives independently reordered static and array inputs."""
+    devices = (jax.devices()[0],)
+    sharding = agent_operand_sharding(devices=devices)
+    shape = jax.ShapeDtypeStruct((2,), jnp.int32, sharding=sharding)
+    operations = ProfiledSimulationOperations()
+    profile = operations.prepare_abstract(
+        function=_difference,
+        arguments=frozendict({"right": shape, "left": shape}),
+        static_arguments=frozendict({"scale": 3, "offset": 1}),
+        agent_arg_names=("left", "right"),
+        devices=devices,
+    )
+    left = jax.device_put(np.array([5, 9], dtype=np.int32), sharding)
+    right = jax.device_put(np.array([3, 5], dtype=np.int32), sharding)
+    arguments = frozendict({"left": left, "right": right})
+    assert _operand_signature(arguments=arguments) == _operand_signature(
+        arguments=frozendict({"right": right, "left": left})
+    )
+    actual = operations.dispatch(
+        function=_difference,
+        arguments=arguments,
+        static_arguments=frozendict({"offset": 1, "scale": 3}),
+        agent_arg_names=("left", "right"),
+        devices=devices,
+        live_footprint=_OwnedInputs(arrays=[left, right]),
+        budget_devices=devices,
+        budget_bytes=1_000_000,
+    )
+    np.testing.assert_array_equal(actual, [7, 13])
+    assert len(operations.cache) == 1
+    assert next(iter(operations.cache.values())) is profile
 
 
 def _abstract_shift_operands() -> Mapping[ReferenceName, ShapeDtypePytree]:
