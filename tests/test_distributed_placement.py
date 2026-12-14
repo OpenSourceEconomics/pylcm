@@ -229,7 +229,7 @@ class _ProcessArguments(TypedDict, closed=True):
 
 
 class _WaveArguments(TypedDict, closed=True):
-    nodes: Sequence[scheduler.ScheduledNode]
+    nodes: tuple[scheduler.ScheduledNode, ...]
     device_sets: frozendict[scheduler.RegimeName, frozenset[int]]
 
 
@@ -1011,7 +1011,7 @@ def test_the_planner_partitions_the_models_own_devices(
     original = processing.plan_submesh_placement
 
     def _recording(
-        *, requests: Sequence[placement.PlacementRequest], n_devices: int
+        *, requests: tuple[placement.PlacementRequest, ...], n_devices: int
     ) -> placement.SubmeshPlacement:
         recorded.append(n_devices)
         return original(requests=requests, n_devices=n_devices)

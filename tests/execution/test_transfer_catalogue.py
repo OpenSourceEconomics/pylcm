@@ -56,13 +56,18 @@ def _lower_value_view_selection(
     The stored value is described abstractly on its stored layout, so the
     lowering and its compiled memory report describe the selection alone.
     """
+    operands = _selection_operands(transfer=transfer)
     return _select_value_view.lower(
         value=jax.ShapeDtypeStruct(
             transfer.expected_shape,
             transfer.expected_dtype,
             sharding=transfer.stored_sharding,
         ),
-        **_selection_operands(transfer=transfer),
+        starts=operands.starts,
+        axes=operands.axes,
+        widths=operands.widths,
+        kept=operands.kept,
+        out_sharding=operands.out_sharding,
     )
 
 

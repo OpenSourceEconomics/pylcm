@@ -59,9 +59,9 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
     def __init__(
         self,
         *,
-        dispatch_accesses: frozendict[DispatchKey, Iterable[ArtifactKey]],
+        dispatch_accesses: frozendict[DispatchKey, tuple[ArtifactKey, ...]],
         pinned_artifacts: Iterable[ArtifactKey] = (),
-        retained_artifacts: Iterable[ArtifactKey] = (),
+        retained_artifacts: tuple[ArtifactKey, ...] = (),
         aliases: frozendict[ArtifactKey, ArtifactKey] = frozendict({}),
     ) -> None:
         """Build remaining-consumer counts from the declared dispatch accesses."""

@@ -85,7 +85,9 @@ def _load_h5(path: Path) -> PeriodToRegimeToVArr:
     return frozendict({p: frozendict(regimes) for p, regimes in result.items()})
 
 
-def _write_metadata(*, snap_dir: Path, snapshot_type: str, fields: list[str]) -> None:
+def _write_metadata(
+    *, snap_dir: Path, snapshot_type: str, fields: tuple[str, ...]
+) -> None:
     """Write metadata.json into a snapshot directory."""
     metadata = {
         "snapshot_type": snapshot_type,

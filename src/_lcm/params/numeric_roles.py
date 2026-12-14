@@ -79,7 +79,7 @@ def role_of_annotation(annotation: object) -> NumericRole:  # noqa: PAN001 - any
 
 def callable_param_roles(
     func: Callable[..., object],  # noqa: PAN001 - any user callable
-) -> dict[str, NumericRole]:
+) -> frozendict[str, NumericRole]:
     """Return the numeric role of each parameter of `func`, from its annotations.
 
     String annotations are resolved against the callable's module and the public
@@ -88,21 +88,23 @@ def callable_param_roles(
     try:
         signature = inspect.signature(func, annotation_format=Format.FORWARDREF)
     except TypeError, ValueError:
-        return {}
+        return frozendict({})
     namespace = {
         **vars(lcm.typing),
         **getattr(inspect.unwrap(func), "__globals__", {}),
     }
-    return {
-        name: role_of_annotation(
-            _resolve(annotation=parameter.annotation, namespace=namespace)
-        )
-        for name, parameter in signature.parameters.items()
-    }
+    return frozendict(
+        {
+            name: role_of_annotation(
+                _resolve(annotation=parameter.annotation, namespace=namespace)
+            )
+            for name, parameter in signature.parameters.items()
+        }
+    )
 
 
 def annotated_params(
-    *, params: frozendict[str, str], roles: dict[str, NumericRole]
+    *, params: frozendict[str, str], roles: frozendict[str, NumericRole]
 ) -> frozendict[str, TemplateAnnotation]:
     """Attach each parameter's role to its display text."""
     return frozendict(

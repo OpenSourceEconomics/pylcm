@@ -338,7 +338,7 @@ def release_closed_artifacts(
                 keys=tuple(sorted(partners, key=repr)),
             )
         )
-    to_delete = _one_delete_per_shared_buffer(candidates=eligible)
+    to_delete = _one_delete_per_shared_buffer(candidates=tuple(eligible))
     if not to_delete:
         return ()
     jax.block_until_ready(tuple(pending_outputs))
@@ -377,7 +377,7 @@ class _ReleaseCandidate:
 
 
 def _one_delete_per_shared_buffer(
-    *, candidates: Sequence[_ReleaseCandidate]
+    *, candidates: tuple[_ReleaseCandidate, ...]
 ) -> tuple[_ReleaseCandidate, ...]:
     """Pick, per group of buffer-sharing candidates, the one that frees them all.
 
@@ -441,7 +441,7 @@ class DispatchUnit:
 
 def plan_period_waves(
     *,
-    nodes: Sequence[ScheduledNode],
+    nodes: tuple[ScheduledNode, ...],
     device_sets: frozendict[RegimeName, frozenset[int]],
 ) -> tuple[tuple[DispatchUnit, ...], ...]:
     """Group one period's nodes into waves of concurrently dispatchable units.

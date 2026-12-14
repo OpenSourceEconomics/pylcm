@@ -143,7 +143,7 @@ def broadcast_to_template(
         elif required:
             missing.append(user_path(path=path) if path[0] == EDGES else qname)
 
-    unknown = set(params_flat) - used_keys - already_consumed
+    unknown = frozenset(params_flat) - used_keys - already_consumed
     if missing or unknown:
         messages = []
         if missing:
@@ -168,7 +168,7 @@ def broadcast_to_template(
 
 
 def _edge_slot_hints(
-    *, unknown: set[str], template_flat: frozendict[str, str]
+    *, unknown: frozenset[str], template_flat: frozendict[str, str]
 ) -> tuple[str, ...]:
     """Point each unknown key written under a source regime at its edge slots.
 
@@ -815,18 +815,21 @@ def get_flat_param_names(
     `retired__next_wealth__exit_tax`.
 
     """
-    result: set[str] = set()
-    for key, value in regime_params_template.items():
-        _collect_flat_param_names(prefix=(key,), node=value, result=result)
-    return frozenset(result)
+    return frozenset(
+        name
+        for key, value in regime_params_template.items()
+        for name in _collect_flat_param_names(prefix=(key,), node=value)
+    )
 
 
 def _collect_flat_param_names(
-    *, prefix: tuple[str, ...], node: RegimeParamsTemplateNode, result: set[str]
-) -> None:
-    """Add the qualified name of every leaf under `node` to `result`."""
-    if isinstance(node, Mapping):
-        for name, child in node.items():
-            _collect_flat_param_names(prefix=(*prefix, name), node=child, result=result)
-    else:
-        result.add(qname_from_tree_path(prefix))
+    *, prefix: tuple[str, ...], node: RegimeParamsTemplateNode
+) -> frozenset[QualifiedName]:
+    """Return the qualified name of every leaf under `node`."""
+    if not isinstance(node, Mapping):
+        return frozenset({qname_from_tree_path(prefix)})
+    return frozenset(
+        qname
+        for name, child in node.items()
+        for qname in _collect_flat_param_names(prefix=(*prefix, name), node=child)
+    )

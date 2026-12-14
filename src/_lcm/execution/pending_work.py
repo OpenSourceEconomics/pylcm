@@ -1,7 +1,6 @@
 """Call-local completion ownership for budgeted solve execution."""
 
 import sys
-from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from typing import Protocol, runtime_checkable
 
@@ -45,7 +44,7 @@ class PendingSolveWork:
         """Start with no dispatched work or retained numerical owners."""
         self._records: list[_PendingRecord] = []
 
-    def before(self, *, devices: AbstractSet[jax.Device]) -> None:
+    def before(self, *, devices: frozenset[jax.Device]) -> None:
         """Complete only previous work whose physical device footprint intersects."""
         selected = tuple(record for record in self._records if record.devices & devices)
         self._records[:] = [
@@ -53,7 +52,7 @@ class PendingSolveWork:
         ]
         _drain(records=selected)
 
-    def record(self, *, outputs: PytreeValue, devices: AbstractSet[jax.Device]) -> None:
+    def record(self, *, outputs: PytreeValue, devices: frozenset[jax.Device]) -> None:
         """Own every returned array before a later output contract can raise."""
         arrays = tuple(
             {  # noqa: MOR002 - identity-deduplicated owned arrays, a set in effect
@@ -64,7 +63,7 @@ class PendingSolveWork:
         )
         if not arrays:
             return
-        record = _PendingRecord(arrays=arrays, devices=frozenset(devices))
+        record = _PendingRecord(arrays=arrays, devices=devices)
         # Take ownership first: even an invalid/deleted output must not prevent
         # cleanup of the other returned arrays if inspecting its placement fails.
         self._records.append(record)
@@ -110,9 +109,7 @@ class _MaterializedCopies:
         del transfer
         self.arrays.append(array)
 
-    def close(
-        self, *, owner: PendingSolveWork, devices: AbstractSet[jax.Device]
-    ) -> None:
+    def close(self, *, owner: PendingSolveWork, devices: frozenset[jax.Device]) -> None:
         """Hand copies to the solve owner without obscuring a dispatch error."""
         active_error = sys.exception()
         try:

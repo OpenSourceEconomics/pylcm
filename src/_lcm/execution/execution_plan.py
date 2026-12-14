@@ -13,7 +13,7 @@ import math
 import operator
 import os
 import re
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
@@ -544,7 +544,7 @@ def _fail_if_a_width_names_an_unknown_regime(
 def fail_if_per_regime_widths_name_non_solve_axes(
     *,
     axis_widths_by_regime: frozendict[RegimeName, frozendict[str, int]],
-    solve_programs: Iterable[CoreProgram],
+    solve_programs: Iterator[CoreProgram],
 ) -> None:
     """Reject a per-regime width for an axis the solve phase does not declare.
 
@@ -580,7 +580,7 @@ def fail_if_per_regime_widths_name_non_solve_axes(
 def fail_if_axis_widths_name_undeclared_axes(
     *,
     axis_widths: Collection[str],
-    program_collections: tuple[Iterable[CoreProgram], ...],
+    program_collections: tuple[Iterator[CoreProgram], ...],
     label: str = "axis_widths",
 ) -> None:
     """Reject an axis width for a name none of the model's programs declares.
@@ -642,7 +642,7 @@ class SupportsMemoryStats(Protocol):
 
 
 def visible_device_pool_limits(
-    *, devices: Iterable[SupportsMemoryStats] | None = None
+    *, devices: tuple[SupportsMemoryStats, ...] | None = None
 ) -> frozendict[int, int | None]:
     """Return each device's allocator pool limit in bytes, by device id.
 
@@ -662,7 +662,7 @@ def visible_device_pool_limits(
         The pool limit of each device by id, `None` where unreported.
 
     """
-    queried = visible_devices() if devices is None else tuple(devices)
+    queried = visible_devices() if devices is None else devices
     return frozendict(
         {device.id: _pool_limit_bytes(device=device) for device in queried}
     )
@@ -837,7 +837,7 @@ def build_core_plan_record(
     value_sharding: jax.sharding.Sharding,
     axis_extents: frozendict[str, int],
     widths: frozendict[str, int],
-    transfer_costs: Iterable[TransferCost],
+    transfer_costs: tuple[TransferCost, ...],
     stored_owner_bytes: frozendict[int, int],
     resident_bytes: int | None,
     period_transfer_scratch_bytes: frozendict[int, int],
@@ -902,7 +902,9 @@ def build_core_plan_record(
     )
 
 
-def summarize_transfer_costs(*, costs: Iterable[TransferCost]) -> frozendict[str, int]:
+def summarize_transfer_costs(
+    *, costs: tuple[TransferCost, ...]
+) -> frozendict[str, int]:
     """Sum what a core's planned value transfers hold and gather.
 
     - `active_replica_bytes`: per-device result bytes of every non-local transfer;

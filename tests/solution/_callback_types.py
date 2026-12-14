@@ -227,7 +227,7 @@ class WidthCandidatesKwargs(TypedDict):
     fixed_widths: NotRequired[frozendict[str, int]]
     budget_bytes: NotRequired[int | None]
     width_ceilings: NotRequired[frozendict[str, int]]
-    covered_axes: NotRequired[workspace_planning.Collection[str]]
+    covered_axes: NotRequired[frozenset[str]]
 
 
 def filled_toy_params[Input](params: Input) -> TypeGuard[UserParams]:

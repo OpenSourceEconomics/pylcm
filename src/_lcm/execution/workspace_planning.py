@@ -12,7 +12,7 @@ import itertools
 import logging
 import math
 import operator
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
@@ -142,7 +142,7 @@ def workspace_width_candidates(
     fixed_widths: frozendict[str, int] = frozendict({}),
     budget_bytes: int | None = None,
     width_ceilings: frozendict[str, int] = frozendict({}),
-    covered_axes: Collection[str] = (),
+    covered_axes: frozenset[str] = frozenset(),
 ) -> tuple[frozendict[str, int], ...]:
     """Return the candidate sequence in planner rank order without compiling it.
 
@@ -189,7 +189,7 @@ def plan_workspace[Compiled](
     memory_for: Callable[[Compiled], CompilerMemoryReservation] | None = None,
     resident_bytes: int = 0,
     resident_bytes_for: Callable[[Compiled], int] | None = None,
-    covered_axes: Collection[str] = (),
+    covered_axes: frozenset[str] = frozenset(),
 ) -> WorkspacePlan[Compiled]:
     """Compile the width frontier widest-first and return the first candidate that fits.
 
@@ -261,12 +261,12 @@ def plan_workspace[Compiled](
     least_resident = resident
     out_of_memory: list[Exception] = []
     for widths in candidates:
-        compiled = _compile_unless_out_of_memory(
+        compiled, compile_errors = _compile_unless_out_of_memory(
             compile_candidate=compile_candidate,
             widths=widths,
             refusable=len(candidates) > 1,
-            out_of_memory=out_of_memory,
         )
+        out_of_memory.extend(compile_errors)
         if compiled is None:
             continue
         memory = _memory_for_candidate(
@@ -301,7 +301,7 @@ def plan_workspace[Compiled](
         reservation=least_reservation,
         resident=least_resident,
         peak=least_peak,
-        out_of_memory=out_of_memory,
+        out_of_memory=tuple(out_of_memory),
     )
 
 
@@ -360,7 +360,7 @@ class BoundedWidthSelector:
     """A mapping to evaluate first; a declaration that refuses it logs and skips it."""
     label: str = ""
     """What the diagnostics call this core."""
-    covered_axes: Collection[str] = ()
+    covered_axes: frozenset[str] = frozenset()
     """Axes whose conservative seed is their whole extent where it is covered."""
 
     def __post_init__(self) -> None:
@@ -464,7 +464,7 @@ class BoundedWidthSelector:
             self._refining = True
             self._refine_queue = [
                 name
-                for name in _most_recent_first(names=self._shrunk)
+                for name in _most_recent_first(names=tuple(self._shrunk))
                 if name in self._last_refused
             ]
             self._ceiling = (
@@ -479,7 +479,7 @@ class BoundedWidthSelector:
     def exhaustion_message(self, *, budget: int) -> str:
         """State that the search, not the model, ran out of candidates."""
         return _search_exhausted_message(
-            budget=budget, policy=self.policy, decisions=self._decisions
+            budget=budget, policy=self.policy, decisions=tuple(self._decisions)
         )
 
     def _admissible(self, *, axis: ReducedAxis | TiledOutputAxis, width: int) -> int:
@@ -649,7 +649,7 @@ class BoundedWidthSelector:
         return None
 
 
-def _most_recent_first(*, names: list[str]) -> tuple[str, ...]:
+def _most_recent_first(*, names: tuple[str, ...]) -> tuple[str, ...]:
     """Return each axis name once, the most recently shrunk one first."""
     ordered: list[str] = []
     for name in reversed(names):
@@ -659,7 +659,7 @@ def _most_recent_first(*, names: list[str]) -> tuple[str, ...]:
 
 
 def _search_exhausted_message(
-    *, budget: int, policy: WidthSearchPolicy, decisions: list[WidthDecision]
+    *, budget: int, policy: WidthSearchPolicy, decisions: tuple[WidthDecision, ...]
 ) -> str:
     """State that the search, not the model, ran out of candidates."""
     trail = "; ".join(
@@ -741,20 +741,19 @@ def _compile_unless_out_of_memory[Compiled](
     compile_candidate: Callable[[frozendict[str, int]], Compiled],
     widths: frozendict[str, int],
     refusable: bool,
-    out_of_memory: list[Exception],
-) -> Compiled | None:
-    """Compile one candidate, or record that its compile ran out of device memory.
+) -> tuple[Compiled | None, tuple[Exception, ...]]:
+    """Compile one candidate, or return the error of a compile out of device memory.
 
-    Only a `refusable` candidate is passed over, with `None`; any other compile
+    Only a `refusable` candidate is passed over, with `None` in place of the
+    compiled program and its out-of-memory error next to it; any other compile
     error propagates unchanged.
     """
     try:
-        return compile_candidate(widths)
+        return compile_candidate(widths), ()
     except Exception as error:
         if not refusable or not is_device_out_of_memory(error=error):
             raise
-        out_of_memory.append(error)
-        return None
+        return None, (error,)
 
 
 def _no_admission_error(
@@ -766,7 +765,7 @@ def _no_admission_error(
     reservation: int | None,
     resident: int,
     peak: int | None,
-    out_of_memory: list[Exception],
+    out_of_memory: tuple[Exception, ...],
 ) -> ExecutionPlanningError:
     """Say why the frontier admitted no candidate.
 
@@ -957,7 +956,7 @@ def bootstrap_width(*, extent: int, cap: int = BOOTSTRAP_WIDTH_CAP) -> int:
 
 
 def _covers(
-    *, axis: ReducedAxis | TiledOutputAxis, covered_axes: Collection[str]
+    *, axis: ReducedAxis | TiledOutputAxis, covered_axes: frozenset[str]
 ) -> bool:
     """Report whether a named axis is seeded at its whole extent.
 
@@ -992,7 +991,7 @@ def bootstrap_widths(
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
     fixed_widths: frozendict[str, int] = frozendict({}),
     width_ceilings: frozendict[str, int] = frozendict({}),
-    covered_axes: Collection[str] = (),
+    covered_axes: frozenset[str] = frozenset(),
 ) -> frozendict[str, int]:
     """Return the one width map an unbudgeted plan lowers, in declaration order.
 
@@ -1039,7 +1038,7 @@ def _workspace_width_candidates(
     fixed_widths: frozendict[str, int],
     budget_bytes: int | None,
     width_ceilings: frozendict[str, int] = frozendict({}),
-    covered_axes: Collection[str] = (),
+    covered_axes: frozenset[str] = frozenset(),
 ) -> tuple[frozendict[str, int], ...]:
     """Enumerate one bootstrap width map or the budgeted frontier, widest first."""
     if budget_bytes is None:

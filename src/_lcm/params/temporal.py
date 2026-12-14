@@ -1,7 +1,6 @@
 """Static time alignment and declared temporal-consumer metadata."""
 
 import inspect
-from collections.abc import Sequence
 from typing import cast
 
 import jax.numpy as jnp
@@ -32,7 +31,7 @@ def temporal_parameter_names(func: UserFunction | None) -> frozenset[str]:
 
 
 def validate_temporal_variants(
-    *, functions: Sequence[UserFunction], name: str
+    *, functions: tuple[UserFunction, ...], name: str
 ) -> frozenset[str]:
     """Require one temporal meaning for every parameter shared by variants."""
     names = frozenset().union(*(temporal_parameter_names(func) for func in functions))
