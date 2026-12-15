@@ -118,7 +118,7 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
         self._retained_artifacts = retained
         self._alias_of = frozendict(alias_of)
         self._dispatch_accesses = frozendict(planned_dispatches)
-        self._pending_dispatches = set(planned_dispatches)  # noqa: IMM009 - ledger of uncommitted dispatches, shrunk by every commit
+        self._pending_dispatches: frozenset[DispatchKey] = frozenset(planned_dispatches)
         for artifact in alias_of:
             # A cycle would make every group query loop; reject it at construction.
             self.alias_group(artifact=artifact)
@@ -126,7 +126,7 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
     @property
     def pending_dispatches(self) -> frozenset[DispatchKey]:
         """Return the exact dispatch IDs not yet committed."""
-        return frozenset(self._pending_dispatches)
+        return self._pending_dispatches
 
     @property
     def remaining_counts(self) -> frozendict[ArtifactKey, int]:
@@ -262,7 +262,7 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
 
         for artifact in snapshot:
             self._remaining_by_artifact[artifact] -= 1
-        self._pending_dispatches.remove(dispatch)
+        self._pending_dispatches = self._pending_dispatches - {dispatch}
         newly_eligible: set[ArtifactKey] = set()
         for artifact in snapshot:
             if self._remaining_by_artifact[artifact] == 0 and (

@@ -345,29 +345,12 @@ def plan_resident_inventory(
     any other — never twice, and never not at all.
     """
     _fail_if_footprint_is_unplanned(ledger=ledger, footprints=footprints)
-    counts = dict(ledger.remaining_counts)
-    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]] = {}
+    walk = _ResidentWalk(ledger=ledger, footprints=footprints)
     resident: dict[tuple[int, RegimeName], ResidentInventory] = {}
     for period in sorted(waves_by_period, reverse=True):
         for wave in waves_by_period[period]:
-            resident.update(
-                _walk_wave(
-                    period=period,
-                    wave=wave,
-                    ledger=ledger,
-                    footprints=footprints,
-                    counts=counts,
-                    live=live,
-                )
-            )
-        _walk_period_folds(
-            period=period,
-            fold_dispatches=fold_dispatches,
-            ledger=ledger,
-            footprints=footprints,
-            counts=counts,
-            live=live,
-        )
+            resident.update(walk.wave(period=period, wave=wave))
+        walk.period_folds(period=period, fold_dispatches=fold_dispatches)
     return frozendict(resident)
 
 
@@ -411,82 +394,96 @@ def sharding_device_ids(*, sharding: jax.sharding.Sharding) -> tuple[int, ...]:
     return tuple(sorted(device.id for device in sharding.device_set))
 
 
-def _walk_wave(
-    *,
-    period: int,
-    wave: tuple[ScheduledUnit, ...],
-    ledger: PlannedInputLiveness,
-    footprints: frozendict[Hashable, ArtifactFootprint],
-    counts: dict[Hashable, int],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
-    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
-) -> frozendict[tuple[int, RegimeName], ResidentInventory]:
-    """Return what one wave's units find resident, then commit the whole wave.
+class _ResidentWalk:
+    """The live buffers and remaining accesses, stepped over every dispatch.
 
-    The three passes are ordered as the runtime dispatches them: every unit is
-    measured against the state it starts from, all outputs land together, and
-    only then do the accesses of the wave commit.
+    The walk owns the remaining access counts and changes them in place, since
+    rebuilding them at every dispatch would be quadratic. The live buffers are
+    rebound as a new frozen mapping, so a wave's units read them as they stood.
     """
-    snapshot = frozendict(
-        {group: frozendict(members) for group, members in live.items()}
-    )
-    for unit in wave:
-        _fail_if_period_disagrees(unit=unit, period=period)
-    resident = frozendict(
-        {
-            (period, unit.regime): _resident_inventory(
-                unit=unit, wave=wave, live=snapshot
-            )
-            for unit in wave
-        }
-    )
-    for unit in wave:
-        _register_outputs(
-            produces=unit.produces, footprints=footprints, ledger=ledger, live=live
+
+    def __init__(
+        self,
+        *,
+        ledger: PlannedInputLiveness,
+        footprints: frozendict[Hashable, ArtifactFootprint],
+    ) -> None:
+        self._ledger = ledger
+        self._footprints = footprints
+        self._counts: dict[Hashable, int] = dict(ledger.remaining_counts)  # noqa: IMM001 - counts owned by the walk, never handed out; stepped at every dispatch, rebuilding is quadratic
+        self._live: frozendict[
+            frozenset[Hashable], frozendict[Hashable, ArtifactFootprint]
+        ] = frozendict()
+
+    def wave(
+        self, *, period: int, wave: tuple[ScheduledUnit, ...]
+    ) -> frozendict[tuple[int, RegimeName], ResidentInventory]:
+        """Return what one wave's units find resident, then commit the whole wave.
+
+        The three passes are ordered as the runtime dispatches them: every unit is
+        measured against the state it starts from, all outputs land together, and
+        only then do the accesses of the wave commit.
+        """
+        snapshot = self._live
+        for unit in wave:
+            _fail_if_period_disagrees(unit=unit, period=period)
+        resident = frozendict(
+            {
+                (period, unit.regime): _resident_inventory(
+                    unit=unit, wave=wave, live=snapshot
+                )
+                for unit in wave
+            }
         )
-    for unit in wave:
-        _release_after_dispatch(
-            dispatch=(period, unit.regime), ledger=ledger, counts=counts, live=live
+        for unit in wave:
+            self._register_outputs(produces=unit.produces)
+        for unit in wave:
+            self._release_after_dispatch(dispatch=(period, unit.regime))
+        return resident
+
+    def period_folds(
+        self,
+        *,
+        period: int,
+        fold_dispatches: frozendict[tuple[int, RegimeName, RegimeName], Hashable],
+    ) -> None:
+        """Register and commit the gated-edge folds that run after a period's waves."""
+        for dispatch, produced in fold_dispatches.items():
+            if dispatch[0] != period:
+                continue
+            self._register_outputs(produces=(produced,))
+            self._release_after_dispatch(dispatch=dispatch)
+
+    def _register_outputs(self, *, produces: tuple[Hashable, ...]) -> None:
+        """Make the sized outputs of one dispatch resident, one entry per buffer.
+
+        Every key of an alias group names the same buffer, so they share one entry
+        and each key contributes only its own claim on the devices it names.
+        """
+        for artifact in produces:
+            if artifact in self._footprints:
+                group = self._ledger.alias_group(artifact=artifact)
+                self._live = self._live | {
+                    group: self._live.get(group, frozendict())
+                    | {artifact: self._footprints[artifact]}
+                }
+
+    def _release_after_dispatch(self, *, dispatch: Hashable) -> None:
+        """Decrement one dispatch's accesses and drop what the ledger would release."""
+        for artifact in self._ledger.accesses_of(dispatch=dispatch):
+            self._counts[artifact] -= 1
+        self._live = frozendict(
+            {
+                group: members
+                for group, members in self._live.items()
+                if not all(
+                    self._counts[member] == 0
+                    and not self._ledger.is_pinned(artifact=member)
+                    and not self._ledger.is_retained(artifact=member)
+                    for member in group
+                )
+            }
         )
-    return resident
-
-
-def _walk_period_folds(
-    *,
-    period: int,
-    fold_dispatches: frozendict[tuple[int, RegimeName, RegimeName], Hashable],
-    ledger: PlannedInputLiveness,
-    footprints: frozendict[Hashable, ArtifactFootprint],
-    counts: dict[Hashable, int],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
-    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
-) -> None:
-    """Register and commit the gated-edge folds that run after a period's waves."""
-    for dispatch, produced in fold_dispatches.items():
-        if dispatch[0] != period:
-            continue
-        _register_outputs(
-            produces=(produced,), footprints=footprints, ledger=ledger, live=live
-        )
-        _release_after_dispatch(
-            dispatch=dispatch, ledger=ledger, counts=counts, live=live
-        )
-
-
-def _register_outputs(
-    *,
-    produces: tuple[Hashable, ...],
-    footprints: frozendict[Hashable, ArtifactFootprint],
-    ledger: PlannedInputLiveness,
-    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
-) -> None:
-    """Make the sized outputs of one dispatch resident, one entry per buffer.
-
-    Every key of an alias group names the same buffer, so they share one entry
-    and each key contributes only its own claim on the devices it names.
-    """
-    for artifact in produces:
-        if artifact in footprints:
-            group = ledger.alias_group(artifact=artifact)
-            live.setdefault(group, {})[artifact] = footprints[artifact]
 
 
 def _resident_inventory(
@@ -564,26 +561,6 @@ def _group_is_consumed(
         key in consumed and device in footprint.device_ids
         for key, footprint in members.items()
     )
-
-
-def _release_after_dispatch(
-    *,
-    dispatch: Hashable,
-    ledger: PlannedInputLiveness,
-    counts: dict[Hashable, int],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
-    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
-) -> None:
-    """Decrement one dispatch's accesses and drop what the ledger would release."""
-    for artifact in ledger.accesses_of(dispatch=dispatch):
-        counts[artifact] -= 1
-    for group in tuple(live):
-        if all(
-            counts[member] == 0
-            and not ledger.is_pinned(artifact=member)
-            and not ledger.is_retained(artifact=member)
-            for member in group
-        ):
-            del live[group]
 
 
 def _fail_if_footprint_is_unplanned(

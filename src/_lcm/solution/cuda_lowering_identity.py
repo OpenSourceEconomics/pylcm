@@ -17,7 +17,7 @@ from types import ModuleType
 import jax
 
 from _lcm.solution.fingerprint import _semantic_fingerprint
-from _lcm.typing import JSONValue
+from _lcm.typing import FrozenJSONValue, JSONValue
 from lcm.exceptions import ExecutionPlanningError
 
 _PROC_MAPS_FIELD_COUNT = 6
@@ -36,7 +36,7 @@ def capture_cuda_lowering_identity(
     *,
     root: Path,
     native_directory: Path,
-    manifest: dict[str, JSONValue],  # noqa: IMM001 - JSON: the decoded native manifest, whose list entries are type-checked here
+    manifest: frozendict[str, FrozenJSONValue],
     hatch_build: ModuleType,
 ) -> frozendict[str, JSONValue]:
     """Bind actual single-device CUDA placement, loaded plugin and native bytes."""
@@ -55,14 +55,14 @@ def capture_cuda_lowering_identity(
         if manifest["inputs"] != hatch_build.native_build_inputs(root=root):
             raise ExecutionPlanningError("Current native build inputs do not match.")
         libraries = manifest["libraries"]
-        if not isinstance(libraries, list) or not all(
+        if not isinstance(libraries, tuple) or not all(
             isinstance(name, str) for name in libraries
         ):
             raise ExecutionPlanningError("Native library inventory is invalid.")
         if "libcertified_affine_ffi_cuda.so" not in libraries:
             raise ExecutionPlanningError("Native payload has no CUDA library.")
         inputs = manifest["inputs"]
-        if not isinstance(inputs, dict):
+        if not isinstance(inputs, frozendict):
             raise ExecutionPlanningError("Native build inputs are not a mapping.")
         return frozendict(
             {

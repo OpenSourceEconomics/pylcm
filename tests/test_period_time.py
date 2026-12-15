@@ -728,7 +728,7 @@ def test_period_nan_report_uses_period_labels(*, phase: str, tmp_path: Path) -> 
     ) as caught:
         run()
     if phase == "solve":
-        assert isinstance(caught.value.diagnostics, dict)
+        assert isinstance(caught.value.diagnostics, frozendict)
         assert "age" not in caught.value.diagnostics
         assert caught.value.diagnostics["period"] == 0
         assert "at period 0" in "\n".join(caught.value.__notes__)

@@ -1,7 +1,7 @@
 """Call-local completion ownership for budgeted solve execution."""
 
 import sys
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import Protocol, runtime_checkable
 
 import jax
@@ -42,14 +42,14 @@ class PendingSolveWork:
 
     def __init__(self) -> None:
         """Start with no dispatched work or retained numerical owners."""
-        self._records: list[_PendingRecord] = []  # noqa: IMM001 - ledger of pending witnesses over the whole solve
+        self._records: tuple[_PendingRecord, ...] = ()
 
     def before(self, *, devices: frozenset[jax.Device]) -> None:
         """Complete only previous work whose physical device footprint intersects."""
         selected = tuple(record for record in self._records if record.devices & devices)
-        self._records[:] = [
+        self._records = tuple(
             record for record in self._records if not record.devices & devices
-        ]
+        )
         _drain(records=selected)
 
     def record(self, *, outputs: PytreeValue, devices: frozenset[jax.Device]) -> None:
@@ -66,11 +66,14 @@ class PendingSolveWork:
         record = _PendingRecord(arrays=arrays, devices=devices)
         # Take ownership first: even an invalid/deleted output must not prevent
         # cleanup of the other returned arrays if inspecting its placement fails.
-        self._records.append(record)
+        self._records = (*self._records, record)
         actual_devices = frozenset(
             device for array in arrays for device in array.devices()
         )
-        self._records[-1] = replace(record, devices=record.devices | actual_devices)
+        self._records = (
+            *self._records[:-1],
+            replace(record, devices=record.devices | actual_devices),
+        )
 
     def before_delete(self, *, arrays: tuple[ValueND, ...]) -> None:
         """Discharge tracked wrappers before the existing owner invalidates them."""
@@ -81,8 +84,8 @@ class PendingSolveWork:
     def close(self) -> None:
         """Drain remaining outputs and clear owners on normal or exceptional exit."""
         active_error = sys.exception()
-        records = tuple(self._records)
-        self._records.clear()
+        records = self._records
+        self._records = ()
         try:
             _drain(records=records)
         except Exception as cleanup_error:
@@ -96,24 +99,24 @@ class PendingSolveWork:
             records = ()
 
 
-@dataclass(frozen=True, kw_only=True)
+@dataclass(kw_only=True, eq=False)
 class _MaterializedCopies:
     """Transient observation of returned transfers, including partial-plan failure."""
 
-    arrays: list[ValueND] = field(default_factory=list)  # noqa: IMM001, IMM003 - observer filled copy by copy during one dispatch
+    arrays: tuple[ValueND, ...] = ()
     """Fresh copy wrappers returned in this call and not yet known complete."""
 
     def __call__(self, *, transfer: ResolvedValueTransfer, array: ValueND) -> None:
         """Hold the result before the transfer adapter validates its metadata."""
         # Complete declared endpoints were collected before allocation.
         del transfer
-        self.arrays.append(array)
+        self.arrays = (*self.arrays, array)
 
     def close(self, *, owner: PendingSolveWork, devices: frozenset[jax.Device]) -> None:
         """Hand copies to the solve owner without obscuring a dispatch error."""
         active_error = sys.exception()
         try:
-            owner.record(outputs=tuple(self.arrays), devices=devices)
+            owner.record(outputs=self.arrays, devices=devices)
         except Exception as cleanup_error:
             if active_error is None:
                 raise
@@ -122,7 +125,7 @@ class _MaterializedCopies:
                 f"{cleanup_error}"
             )
         finally:
-            self.arrays.clear()
+            self.arrays = ()
 
 
 def execute_with_pending_work(
@@ -195,14 +198,14 @@ def execute_with_pending_work(
         if must_wait:
             jax.block_until_ready(must_wait)
             waited = {id(array) for array in must_wait}
-            copies.arrays[:] = [
+            copies.arrays = tuple(
                 array for array in copies.arrays if id(array) not in waited
-            ]
+            )
         output = compiled(**planned_arguments)
         # Include auxiliary and pass-through outputs before any layout check can
         # fail. Kept copy witnesses travel with the complete output tree.
-        owner.record(outputs=(output, tuple(copies.arrays)), devices=devices)
-        copies.arrays.clear()
+        owner.record(outputs=(output, copies.arrays), devices=devices)
+        copies.arrays = ()
         return output
     finally:
         copies.close(owner=owner, devices=devices)

@@ -62,13 +62,22 @@ from lcm.composition_actions import (
     CompositionAction,
     CompositionRule,
     Consent,
+    Counterparty,
+    Destination,
     MutualConsent,
     PCOnActions,
     PCOnWeight,
 )
 from lcm.phased import Phased
 from lcm.regime import Regime
-from lcm.typing import BoolND, FloatND, RegimeName, StateName, ValueND
+from lcm.typing import (
+    BoolND,
+    FloatND,
+    RegimeName,
+    StateName,
+    UserFunction,
+    ValueND,
+)
 
 # the prefix of the source's states inside a destination's sub-problem
 SOURCE = "source__"
@@ -150,6 +159,20 @@ def unsupported_composition(  # noqa: C901, PLR0911, PLR0912 - one refusal per c
                     f"whose grid declares off_grid={mode!r}"
                 )
     return None
+
+
+def _landing_projection(
+    *, declaration: Destination | Counterparty
+) -> frozendict[StateName, UserFunction]:
+    """Return the landing states' projection the declaration freezes.
+
+    `unsupported_composition` refuses a `Phased` projection before compiling.
+    """
+    projection = declaration.projection
+    if not isinstance(projection, frozendict):
+        msg = f"{declaration.regime}: a projection that is not a frozen mapping"
+        raise NotRepresentable(msg)
+    return projection
 
 
 def reached_regimes(
@@ -733,7 +756,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             prefix = f"composition_action__destinations__{member}"
             answer = raw(
                 regime=d.regime,
-                projection=cast("frozendict[StateName, Function]", d.projection),  # noqa: IMM008 - frozen by the declaration's `__post_init__`; its public field is typed `Mapping`
+                projection=_landing_projection(declaration=d),
                 owner_ctx=ctx,
                 prefix=prefix,
                 through=through,
@@ -781,7 +804,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         couple_ctx = context(d.regime)
         sub_ctx, couple_states = projected(
             regime=d.regime,
-            projection=cast("frozendict[StateName, Function]", d.projection),  # noqa: IMM008 - frozen by the declaration's `__post_init__`; its public field is typed `Mapping`
+            projection=_landing_projection(declaration=d),
             owner_ctx=root_ctx,
             prefix="composition_action__destinations__self",
             through=through_root,
@@ -812,7 +835,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         counterparty = rule.counterparty
         other = raw(
             regime=counterparty.regime,
-            projection=cast("frozendict[StateName, Function]", counterparty.projection),  # noqa: IMM008 - frozen by the declaration's `__post_init__`; its public field is typed `Mapping`
+            projection=_landing_projection(declaration=counterparty),
             owner_ctx=root_ctx,
             prefix="composition_action__counterparty",
             through=through_root,

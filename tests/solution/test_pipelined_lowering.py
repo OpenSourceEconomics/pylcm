@@ -59,7 +59,7 @@ def _layout(*, core_key: str, wealth: jax.Array) -> ResolvedOutputLayout:
     )
 
 
-def _run_wave(*, n_workers: int) -> dict[Hashable, jax.stages.Compiled]:
+def _run_wave(*, n_workers: int) -> frozendict[Hashable, jax.stages.Compiled]:
     """Lower and compile one wave of three distinct programs."""
     wealth = jnp.linspace(0.0, 1.0, 8)
     candidates: dict[Hashable, backward_induction._CoreCandidate] = {
@@ -91,7 +91,7 @@ def _run_wave(*, n_workers: int) -> dict[Hashable, jax.stages.Compiled]:
         )
         for i, key in enumerate(_KEYS)
     }
-    compiled: dict[Hashable, jax.stages.Compiled] = {}
+    cache = backward_induction.ExecutableCache()
     backward_induction._lower_and_compile_wave(
         new_lowerings=tuple((key, candidates[key]) for key in _KEYS),
         resolved_programs=frozendict(resolved),
@@ -110,10 +110,9 @@ def _run_wave(*, n_workers: int) -> dict[Hashable, jax.stages.Compiled]:
         log_kernel_memory=False,
         n_workers=n_workers,
         logger=logging.getLogger("pipelined-lowering-test"),
-        compiled=compiled,
-        labels={},
+        cache=cache,
     )
-    return compiled
+    return frozendict(cache.compiled)
 
 
 def test_lower_and_compile_wave_compiles_a_program_before_the_next_is_lowered(

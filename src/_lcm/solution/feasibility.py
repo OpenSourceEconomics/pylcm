@@ -704,6 +704,19 @@ def _fail_if_invalid_child_summaries(
         raise TypeError("Kernel query integrity requires scalar Boolean records.")
 
 
+def output_channels(*, evaluated: PytreeValue, count: int) -> tuple[PytreeValue, ...]:
+    """Return a program's `count` output channels, a tuple or list, as a tuple.
+
+    Raises:
+        TypeError: When the program returned another structure.
+
+    """
+    if not isinstance(evaluated, tuple | list) or len(evaluated) != count:
+        msg = f"A compiled program returned other than its {count} output channels."
+        raise TypeError(msg)
+    return tuple(evaluated)
+
+
 @dataclass(frozen=True, kw_only=True, eq=False)
 class CountedGridSearch:
     """Reduce canonical feasibility and final values inside the admitted program."""

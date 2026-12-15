@@ -40,12 +40,11 @@ from _lcm.solution.public_period_capture import (
     load_period_capture,
     optimized_hlo_records,
     period_identity,
-    plain_metadata,
     validate_capture_route,
 )
 from _lcm.solution.v_topology import _get_regime_V_shapes_and_shardings
 from _lcm.time import TimeAxis
-from _lcm.typing import FlatParams, HostArray, JSONValue, RegimeName
+from _lcm.typing import FlatParams, FrozenJSONValue, HostArray, RegimeName
 from _lcm.utils.logging import LogLevel, RunPolicy, get_logger
 from lcm.period_capture import CapturedPeriodReplay
 
@@ -87,8 +86,7 @@ def replay_public_period(
 ) -> CapturedPeriodReplay:
     """Bind, compile and validate one captured period before dispatching it."""
     record = load_period_capture(directory=directory)
-    # The archive validator checks decoded JSON objects and arrays exactly.
-    metadata = {key: plain_metadata(value) for key, value in record.metadata.items()}
+    metadata = record.metadata
     expected_identity = period_identity(
         model_fingerprint=model_fingerprint,
         params_fingerprint=params_fingerprint,
@@ -396,8 +394,18 @@ class _Malformed(Enum):
 
 _WRONG: Final = _Malformed.WRONG
 
+
+def _json_type_name(value: FrozenJSONValue) -> str:
+    """Name a frozen JSON node by the JSON container it was decoded from."""
+    if isinstance(value, frozendict):
+        return "dict"
+    if isinstance(value, tuple):
+        return "list"
+    return type(value).__name__
+
+
 # Read one JSON value at its declared type, or mark it as at the wrong type.
-type _Parse[Parsed] = Callable[[JSONValue], Parsed | _Malformed]
+type _Parse[Parsed] = Callable[[FrozenJSONValue], Parsed | _Malformed]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -456,9 +464,9 @@ class _CaptureMetadata:
     """The call policy of the captured call."""
 
 
-def _parse_capture_metadata(raw: JSONValue, /) -> _CaptureMetadata | _Malformed:
+def _parse_capture_metadata(raw: FrozenJSONValue, /) -> _CaptureMetadata | _Malformed:
     """Read capture metadata; a malformed entry is refused by name."""
-    if not isinstance(raw, dict):
+    if not isinstance(raw, frozendict):
         return _WRONG
     record = "metadata"
     return _CaptureMetadata(
@@ -492,16 +500,18 @@ def _parse_capture_metadata(raw: JSONValue, /) -> _CaptureMetadata | _Malformed:
     )
 
 
-def _parse_call_policy(raw: JSONValue, /) -> RunPolicy | _Malformed:
+def _parse_call_policy(raw: FrozenJSONValue, /) -> RunPolicy | _Malformed:
     """Read a call policy; a missing, extra or malformed entry is refused.
 
     A capture without an explicit policy is refused rather than given a default.
     """
-    if isinstance(raw, dict) and (extra := set(raw) - set(RunPolicy.__annotations__)):
+    if isinstance(raw, frozendict) and (
+        extra := set(raw) - set(RunPolicy.__annotations__)
+    ):
         unknown = sorted(str(key) for key in extra)
         msg = f"The period capture's call_policy record holds unknown {unknown}."
         raise ValueError(msg)
-    if not isinstance(raw, dict):
+    if not isinstance(raw, frozendict):
         return _WRONG
     record = "call_policy"
     return RunPolicy(
@@ -512,9 +522,9 @@ def _parse_call_policy(raw: JSONValue, /) -> RunPolicy | _Malformed:
     )
 
 
-def _parse_admission(raw: JSONValue, /) -> _AdmissionRecord | _Malformed:
+def _parse_admission(raw: FrozenJSONValue, /) -> _AdmissionRecord | _Malformed:
     """Read an admission record; a malformed entry is refused by name."""
-    if not isinstance(raw, dict):
+    if not isinstance(raw, frozendict):
         return _WRONG
     record = "admission"
     return _AdmissionRecord(
@@ -531,9 +541,9 @@ def _parse_admission(raw: JSONValue, /) -> _AdmissionRecord | _Malformed:
     )
 
 
-def _parse_layouts(raw: JSONValue, /) -> PeriodLayouts | _Malformed:
+def _parse_layouts(raw: FrozenJSONValue, /) -> PeriodLayouts | _Malformed:
     """Read a layout block; a malformed entry is refused by name."""
-    if not isinstance(raw, dict):
+    if not isinstance(raw, frozendict):
         return _WRONG
     record = "layouts"
     return PeriodLayouts(
@@ -553,17 +563,17 @@ def _parse_layouts(raw: JSONValue, /) -> PeriodLayouts | _Malformed:
     )
 
 
-def _optional_core(raw: JSONValue, /) -> CoreLayoutDescriptor | _Malformed | None:
+def _optional_core(raw: FrozenJSONValue, /) -> CoreLayoutDescriptor | _Malformed | None:
     """Read a core layout record, or `None` for a core recorded as absent."""
     return None if raw is None else _parse_core(raw)
 
 
-def _parse_core(raw: JSONValue, /) -> CoreLayoutDescriptor | _Malformed:
+def _parse_core(raw: FrozenJSONValue, /) -> CoreLayoutDescriptor | _Malformed:
     """Read a core layout record; a malformed entry is refused by name.
 
     Each compiled placement is a `[path, sharding]` pair.
     """
-    if not isinstance(raw, dict):
+    if not isinstance(raw, frozendict):
         return _WRONG
     record = "core"
     named_shardings = _tuple_of(item=_tuple_of(item=_path_or_sharding))
@@ -620,16 +630,16 @@ def _named_sharding(
     return path, sharding
 
 
-def _path_or_sharding(raw: JSONValue, /) -> str | ShardingDescriptor | _Malformed:
+def _path_or_sharding(raw: FrozenJSONValue, /) -> str | ShardingDescriptor | _Malformed:
     """Read one item of a compiled placement pair: a path or a sharding record."""
     if isinstance(raw, str) and type(raw) is str:
         return raw
     return _parse_sharding(raw)
 
 
-def _parse_transfer(raw: JSONValue, /) -> ValueTransferDescriptor | _Malformed:
+def _parse_transfer(raw: FrozenJSONValue, /) -> ValueTransferDescriptor | _Malformed:
     """Read a transfer record; a malformed entry is refused by name."""
-    if not isinstance(raw, dict):
+    if not isinstance(raw, frozendict):
         return _WRONG
     record = "transfer"
     return ValueTransferDescriptor(
@@ -654,9 +664,9 @@ def _parse_transfer(raw: JSONValue, /) -> ValueTransferDescriptor | _Malformed:
     )
 
 
-def _parse_leaf(raw: JSONValue, /) -> LeafLayoutDescriptor | _Malformed:
+def _parse_leaf(raw: FrozenJSONValue, /) -> LeafLayoutDescriptor | _Malformed:
     """Read an array-leaf record; a malformed entry is refused by name."""
-    if not isinstance(raw, dict):
+    if not isinstance(raw, frozendict):
         return _WRONG
     record = "leaf"
     return LeafLayoutDescriptor(
@@ -671,9 +681,9 @@ def _parse_leaf(raw: JSONValue, /) -> LeafLayoutDescriptor | _Malformed:
     )
 
 
-def _parse_sharding(raw: JSONValue, /) -> ShardingDescriptor | _Malformed:
+def _parse_sharding(raw: FrozenJSONValue, /) -> ShardingDescriptor | _Malformed:
     """Read a sharding record; a malformed entry is refused by name."""
-    if not isinstance(raw, dict):
+    if not isinstance(raw, frozendict):
         return _WRONG
     record = "sharding"
     names = _tuple_of(item=_string)
@@ -703,7 +713,9 @@ def _parse_sharding(raw: JSONValue, /) -> ShardingDescriptor | _Malformed:
     )
 
 
-def _partition_entry(raw: JSONValue, /) -> str | tuple[str, ...] | _Malformed | None:
+def _partition_entry(
+    raw: FrozenJSONValue, /
+) -> str | tuple[str, ...] | _Malformed | None:
     """Read one partition-spec entry: an axis name, a tuple of them, or `None`."""
     if raw is None or (isinstance(raw, str) and type(raw) is str):
         return raw
@@ -712,7 +724,7 @@ def _partition_entry(raw: JSONValue, /) -> str | tuple[str, ...] | _Malformed | 
 
 def _entry[Parsed](
     *,
-    raw: dict[str, JSONValue],  # noqa: IMM001 - JSON: a decoded capture record, parsed straight into a dataclass
+    raw: frozendict[str, FrozenJSONValue],
     record: str,
     key: str,
     parse: _Parse[Parsed],
@@ -725,34 +737,34 @@ def _entry[Parsed](
     if isinstance(parsed, _Malformed):
         msg = (
             f"The period capture's {record} record holds {key!r} at the wrong "
-            f"type ({type(raw[key]).__name__})."
+            f"type ({_json_type_name(raw[key])})."
         )
         raise TypeError(msg)
     return parsed
 
 
 # Exact types, so a JSON `true` is never taken for an integer.
-def _string(raw: JSONValue, /) -> str | _Malformed:
+def _string(raw: FrozenJSONValue, /) -> str | _Malformed:
     return raw if isinstance(raw, str) and type(raw) is str else _WRONG
 
 
-def _optional_string(raw: JSONValue, /) -> str | _Malformed | None:
+def _optional_string(raw: FrozenJSONValue, /) -> str | _Malformed | None:
     return None if raw is None else _string(raw)
 
 
-def _integer(raw: JSONValue, /) -> int | _Malformed:
+def _integer(raw: FrozenJSONValue, /) -> int | _Malformed:
     return raw if isinstance(raw, int) and type(raw) is int else _WRONG
 
 
-def _optional_integer(raw: JSONValue, /) -> int | _Malformed | None:
+def _optional_integer(raw: FrozenJSONValue, /) -> int | _Malformed | None:
     return None if raw is None else _integer(raw)
 
 
-def _boolean(raw: JSONValue, /) -> bool | _Malformed:
+def _boolean(raw: FrozenJSONValue, /) -> bool | _Malformed:
     return raw if isinstance(raw, bool) else _WRONG
 
 
-def _log_level(raw: JSONValue, /) -> LogLevel | _Malformed:
+def _log_level(raw: FrozenJSONValue, /) -> LogLevel | _Malformed:
     if (
         isinstance(raw, str)
         and type(raw) is str
@@ -765,7 +777,7 @@ def _log_level(raw: JSONValue, /) -> LogLevel | _Malformed:
 def _optional[Parsed](*, parse: _Parse[Parsed]) -> _Parse[Parsed | None]:
     """Read `null` as `None` and anything else with `parse`."""
 
-    def read(raw: JSONValue, /) -> Parsed | _Malformed | None:
+    def read(raw: FrozenJSONValue, /) -> Parsed | _Malformed | None:
         return None if raw is None else parse(raw)
 
     return read
@@ -774,8 +786,8 @@ def _optional[Parsed](*, parse: _Parse[Parsed]) -> _Parse[Parsed | None]:
 def _tuple_of[Item](*, item: _Parse[Item]) -> _Parse[tuple[Item, ...]]:
     """Read a JSON array whose every element `item` reads."""
 
-    def read(raw: JSONValue, /) -> tuple[Item, ...] | _Malformed:
-        if not isinstance(raw, list):
+    def read(raw: FrozenJSONValue, /) -> tuple[Item, ...] | _Malformed:
+        if not isinstance(raw, tuple):
             return _WRONG
         items = []
         for element in raw:
@@ -791,8 +803,8 @@ def _tuple_of[Item](*, item: _Parse[Item]) -> _Parse[tuple[Item, ...]]:
 def _frozendict_of[Value](*, value: _Parse[Value]) -> _Parse[frozendict[str, Value]]:
     """Read a JSON object with string keys whose every value `value` reads."""
 
-    def read(raw: JSONValue, /) -> frozendict[str, Value] | _Malformed:
-        if not isinstance(raw, dict):
+    def read(raw: FrozenJSONValue, /) -> frozendict[str, Value] | _Malformed:
+        if not isinstance(raw, frozendict):
             return _WRONG
         entries = {}
         for key, entry in raw.items():

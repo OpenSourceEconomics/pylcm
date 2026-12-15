@@ -19,16 +19,17 @@ from _lcm.persistence.solution import (
     _validate_archive_structure,
     _write_payload_entry,
 )
-from _lcm.typing import JSONValue
+from _lcm.typing import FrozenJSONValue
+from _lcm.utils.containers import freeze_json
 
 # Version 2 stores value arrays with the trailing member axis.
 PERIOD_ARCHIVE_SCHEMA = 2
 
 
-def write_period_archive[Meta: JSONValue, Payload: np.ndarray](
+def write_period_archive[Payload: np.ndarray](
     *,
     path: Path,
-    metadata: dict[str, Meta],  # noqa: IMM001 - metadata is serialised by `json.dumps`
+    metadata: frozendict[str, FrozenJSONValue],
     arrays: frozendict[str, Payload],
 ) -> str:
     """Publish one complete archive atomically and return its manifest identity."""
@@ -54,7 +55,7 @@ def write_period_archive[Meta: JSONValue, Payload: np.ndarray](
                         leaf_paths=((),),
                         leaves=(leaf,),
                     ),
-                )
+                ).entry
             encoded = json.dumps(
                 {
                     "schema": PERIOD_ARCHIVE_SCHEMA,
@@ -88,7 +89,7 @@ def write_period_archive[Meta: JSONValue, Payload: np.ndarray](
 
 def read_period_archive(
     *, path: Path
-) -> tuple[dict[str, JSONValue], frozendict[str, np.ndarray], str]:  # noqa: IMM001 - metadata is the parsed JSON manifest object
+) -> tuple[frozendict[str, FrozenJSONValue], frozendict[str, np.ndarray], str]:
     """Verify metadata and native payload checksums before returning host arrays."""
     with h5py.File(path, "r") as archive:
         dataset = _require_local_dataset(
@@ -107,17 +108,21 @@ def read_period_archive(
         encoded, object_pairs_hook=_json_object_without_duplicate_keys
     )
     if (
-        type(manifest) is not dict
+        type(manifest) is not frozendict
         or set(manifest) != {"schema", "metadata", "arrays"}
         or type(manifest["schema"]) is not int
         or manifest["schema"] != PERIOD_ARCHIVE_SCHEMA
-        or type(manifest["metadata"]) is not dict
-        or type(manifest["arrays"]) is not dict
+        or type(manifest["metadata"]) is not frozendict
+        or type(manifest["arrays"]) is not frozendict
+        or any(type(entry) is not frozendict for entry in manifest["arrays"].values())
     ):
         raise ValueError("Unsupported period archive schema.")
     entries = {
         name: _lazy_entry(
-            path=path, entry=entry, label=name, identity=frozendict({"name": name})
+            path=path,
+            entry=freeze_json(entry),
+            label=name,
+            identity=frozendict({"name": name}),
         )
         for name, entry in manifest["arrays"].items()
     }
@@ -134,4 +139,4 @@ def read_period_archive(
             for name, entry in entries.items()
         }
     )
-    return manifest["metadata"], arrays, digest
+    return freeze_json(manifest["metadata"]), arrays, digest

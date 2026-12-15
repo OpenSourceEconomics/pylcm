@@ -27,7 +27,7 @@ from _lcm.solution import (
     period_replay,
     public_period_capture,
 )
-from _lcm.typing import JSONValue, PytreeValue
+from _lcm.typing import FrozenJSONValue, PytreeValue
 from lcm.persistence import PeriodCapture, replay_period
 from tests.solution._callback_types import RunPeriodKernelKwargs, RunPeriodKernelResult
 from tests.solution.test_period_target_value_reads import _three_regime_model
@@ -102,7 +102,7 @@ def test_a_capture_puts_no_padding_on_the_device(
     def _write(
         *,
         path: Path,
-        metadata: dict[str, JSONValue],
+        metadata: frozendict[str, FrozenJSONValue],
         arrays: frozendict[str, np.ndarray],
     ) -> str:
         # The completed reference is written after the period ran, while its

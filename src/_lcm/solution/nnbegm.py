@@ -2116,13 +2116,11 @@ class _AdaptiveNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
         capability gates publication rather than the search.
         """
         config = self.outer_search
-        cache: dict[float, OuterCandidateResult] = {}
         solve_nodes = _AdaptiveNodeSolver(
             kernel=self,
             adjuster_cores=self._role_cores(
                 compiled_cores=compiled_cores, role="adjuster"
             ),
-            cache=cache,
             dispatch_width=self.outer_dispatch_width,
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
@@ -2139,6 +2137,7 @@ class _AdaptiveNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
             fail_closed=config.fail_closed,
         )
         mesh_nodes_host = np.asarray(mesh.nodes)
+        cache = solve_nodes.solved()
         bank = build_outer_candidate_bank(
             outer_nodes=mesh.nodes,
             results=tuple(cache[float(node)] for node in mesh_nodes_host),
@@ -2602,10 +2601,6 @@ class _AdaptiveNodeSolver:
     adjuster_cores: frozendict[str, Callable[..., PytreeValue]]
     """Immutable mapping of the adjuster's compiled core programs."""
 
-    cache: dict[float, OuterCandidateResult]  # noqa: IMM001 - cache: solved outer nodes, filled as the adaptive mesh refines
-    """Node value to its solved candidate; the driver's caller reads it back
-    to assemble the final bank."""
-
     dispatch_width: int | None
     """Mesh nodes dispatched per host loop step, or `None` for all pending."""
 
@@ -2630,6 +2625,13 @@ class _AdaptiveNodeSolver:
     logger: logging.Logger
     """Logger the adjuster kernel reports through."""
 
+    _cache: dict[float, OuterCandidateResult] = field(default_factory=dict, init=False)  # noqa: IMM001, IMM003 - cache: this solver's own solved outer nodes, handed out only as a `solved` snapshot
+    """Node value to its solved candidate."""
+
+    def solved(self) -> frozendict[float, OuterCandidateResult]:
+        """Return the candidates solved so far, by node value."""
+        return frozendict(self._cache)
+
     def __call__(self, nodes_arr: Float1D) -> FloatND:
         """Return the candidate values on `nodes_arr`, stacked in request order.
 
@@ -2637,7 +2639,7 @@ class _AdaptiveNodeSolver:
         sole positional argument.
         """
         requested = [float(node) for node in np.asarray(nodes_arr)]
-        pending = [node for node in requested if node not in self.cache]
+        pending = [node for node in requested if node not in self._cache]
         for chunk_start, chunk_stop in _dispatch_bounds(
             n_items=len(pending), width=self.dispatch_width
         ):
@@ -2659,8 +2661,8 @@ class _AdaptiveNodeSolver:
             jax.block_until_ready(
                 [(result.V_arr, result.carry) for result in chunk_results]
             )
-            self.cache.update(zip(chunk, chunk_results, strict=True))
-        return jnp.stack([self.cache[node].V_arr for node in requested])
+            self._cache.update(zip(chunk, chunk_results, strict=True))
+        return jnp.stack([self._cache[node].V_arr for node in requested])
 
 
 def derive_nnbegm_replay_capability(

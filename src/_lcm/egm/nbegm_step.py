@@ -2505,13 +2505,12 @@ def nbegm_per_interval_continuation_step_savings(
             collect_continuation_read_counts=collect_continuation_read_counts,
         )
         summary = streamed if isinstance(streamed, BoundedResult) else None
-        if summary is not None:
-            streamed = summary.output
-        if retain_query:
-            value, marginal, policy, saving, owner, corner_value, corner_kind = cast(  # noqa: IMM008 - retain_query selects this tuple arm of the stream result
-                "tuple[Float1D, Float1D, Float1D, Float1D, Int1D, Float1D, Int1D]",
-                streamed,
-            )
+        channels = streamed.output if isinstance(streamed, BoundedResult) else streamed
+        if len(channels) != (7 if retain_query else 4):
+            msg = "The interval stream returned channels of the other query layout."
+            raise TypeError(msg)
+        if len(channels) == 7:  # noqa: PLR2004
+            value, marginal, policy, saving, owner, corner_value, corner_kind = channels
             return _with_nbegm_interval_summary(
                 summary=summary,
                 output=_publish_interval_step(
@@ -2531,7 +2530,7 @@ def nbegm_per_interval_continuation_step_savings(
         return _with_nbegm_interval_summary(
             summary=summary,
             output=_publish_interval_step(
-                published=cast("tuple[Float1D, Float1D, Float1D, Int1D]", streamed),  # noqa: IMM008 - retain_query selects this tuple arm of the stream result
+                published=channels,
                 liquid_grid=liquid_grid,
                 savings_grid=savings_grid,
                 coh_slopes=coh_slopes,

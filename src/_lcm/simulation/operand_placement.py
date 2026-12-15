@@ -3,7 +3,7 @@
 import dataclasses
 import math
 from collections.abc import Iterator, Mapping
-from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, TypeIs, cast, runtime_checkable
 
 import jax
 import numpy as np
@@ -20,7 +20,6 @@ from _lcm.simulation.value_placement import simulation_value_sharding
 from _lcm.typing import (
     ArgumentTree,
     HostArray,
-    PytreeChild,
 )
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName, ValueND
@@ -295,17 +294,16 @@ def _place_operand_tree(
         return tuple(values) if isinstance(tree, tuple) else values
     if dataclasses.is_dataclass(tree) and not isinstance(tree, type):
         if isinstance(tree, ReplayPayload):
-            placed_tree = _unflatten_payload(
-                structure=tree.structure,
-                arrays=cast(  # noqa: IMM008 - the generic placement walk rebuilds the payload's array tuple as a tuple
-                    "tuple[PytreeChild, ...]",
-                    _place_operand_tree(
-                        tree=tree.arrays,
-                        sharding=sharding,
-                        protected=_paths_below(paths=protected, segment="arrays"),
-                    ),
-                ),
+            arrays = _place_operand_tree(
+                tree=tree.arrays,
+                sharding=sharding,
+                protected=_paths_below(paths=protected, segment="arrays"),
             )
+            if not _is_payload_arrays(arrays):
+                raise ExecutionPlanningError(
+                    "Placing a replay payload must keep its tuple of arrays."
+                )
+            placed_tree = _unflatten_payload(structure=tree.structure, arrays=arrays)
         else:
             placed_tree = dataclasses.replace(
                 tree,
@@ -321,6 +319,14 @@ def _place_operand_tree(
             )
         return placed_tree
     return _place_operand_leaf(leaf=tree, sharding=sharding)
+
+
+def _is_payload_arrays(
+    value: _Operand,
+) -> TypeIs[tuple[jax.Array | jax.ShapeDtypeStruct, ...]]:
+    return isinstance(value, tuple) and all(
+        isinstance(item, jax.Array | jax.ShapeDtypeStruct) for item in value
+    )
 
 
 def _place_operand_leaf(*, leaf: _Operand, sharding: jax.sharding.Sharding) -> _Operand:

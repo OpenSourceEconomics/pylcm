@@ -372,13 +372,13 @@ class BoundedWidthSelector:
                 for axis in self.axes
             }
         )
-        self._decisions: list[WidthDecision] = []  # noqa: IMM001 - width-search state, advanced by every evaluated proposal
-        self._seen: set[frozendict[str, int]] = set()  # noqa: IMM001 - width-search state, advanced by every evaluated proposal
-        self._last_refused: dict[str, int] = {}  # noqa: IMM001 - width-search state, advanced by every evaluated proposal
-        self._shrunk: list[str] = []  # noqa: IMM001 - width-search state, advanced by every evaluated proposal
+        self._decisions: tuple[WidthDecision, ...] = ()
+        self._seen: frozenset[frozendict[str, int]] = frozenset()
+        self._last_refused: frozendict[str, int] = frozendict()
+        self._shrunk: tuple[str, ...] = ()
         self._best: WidthDecision | None = None
         self._refining = False
-        self._refine_queue: list[str] = []  # noqa: IMM001 - width-search state, advanced by every evaluated proposal
+        self._refine_queue: tuple[str, ...] = ()
         self._ceiling: int | None = None
         self._spent = 0
         self._pending: frozendict[str, int] | None = self._seed()
@@ -396,7 +396,7 @@ class BoundedWidthSelector:
     @property
     def decisions(self) -> tuple[WidthDecision, ...]:
         """Return every decision recorded so far, in decision order."""
-        return tuple(self._decisions)
+        return self._decisions
 
     @property
     def selected(self) -> WidthDecision | None:
@@ -439,8 +439,8 @@ class BoundedWidthSelector:
             peak_bytes=peak_bytes,
             admitted=admitted,
         )
-        self._decisions.append(decision)
-        self._seen.add(frozen)
+        self._decisions = (*self._decisions, decision)
+        self._seen = self._seen | {frozen}
         _logger.info(
             "bounded width search %s: evaluation %d at %r — %d reservation plus %d "
             "resident bytes, %s",
@@ -462,11 +462,11 @@ class BoundedWidthSelector:
         if admitted:
             self._best = decision
             self._refining = True
-            self._refine_queue = [  # noqa: IMM009 - width-search state, advanced by every evaluated proposal
+            self._refine_queue = tuple(
                 name
-                for name in _most_recent_first(names=tuple(self._shrunk))
+                for name in _most_recent_first(names=self._shrunk)
                 if name in self._last_refused
-            ]
+            )
             self._ceiling = (
                 self._last_refused[self._refine_queue[0]]
                 if self._refine_queue
@@ -479,7 +479,7 @@ class BoundedWidthSelector:
     def exhaustion_message(self, *, budget: int) -> str:
         """State that the search, not the model, ran out of candidates."""
         return _search_exhausted_message(
-            budget=budget, policy=self.policy, decisions=tuple(self._decisions)
+            budget=budget, policy=self.policy, decisions=self._decisions
         )
 
     def _admissible(self, *, axis: ReducedAxis | TiledOutputAxis, width: int) -> int:
@@ -518,8 +518,8 @@ class BoundedWidthSelector:
             widths[name] == axis.extent
             and _covers(axis=axis, covered_axes=self.covered_axes)
         ):
-            self._last_refused[name] = widths[name]
-        self._shrunk.append(name)
+            self._last_refused = self._last_refused | {name: widths[name]}
+        self._shrunk = (*self._shrunk, name)
         if len(self._decisions) >= self.policy.max_evaluations:
             return None
         if narrower in self._seen:
@@ -640,7 +640,7 @@ class BoundedWidthSelector:
                 )
                 if widths not in self._seen:
                     return widths
-            self._refine_queue.pop(0)
+            self._refine_queue = self._refine_queue[1:]
             self._ceiling = (
                 self._last_refused[self._refine_queue[0]]
                 if self._refine_queue

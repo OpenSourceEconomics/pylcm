@@ -19,7 +19,6 @@ from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
     joint_work,
-    register,
 )
 
 
@@ -70,4 +69,4 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return joint_work(ir=ir, step=step, inputs=inputs) * len(ir.blocks)
 
 
-register(Primitive(kind="combine", work=_work, impl=_impl, doc=__doc__ or ""))
+PRIMITIVE = Primitive(kind="combine", work=_work, impl=_impl, doc=__doc__ or "")

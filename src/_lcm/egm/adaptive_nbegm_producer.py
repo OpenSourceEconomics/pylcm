@@ -3,7 +3,6 @@
 import functools
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -38,9 +37,10 @@ _NATIVE_CONDITIONAL_ARITY = 3
 
 def _tuple_roles(*, roles: OutputRoleTree) -> BoundedResult[tuple[OutputRoleTree, ...]]:
     """Narrow an actual bounded role record after checking its tuple structure."""
-    if type(roles) is not BoundedResult or type(roles.output) is not tuple:
+    if not isinstance(roles, BoundedResult) or type(roles.output) is not tuple:
         raise TypeError("A nested NB program must declare bounded tuple roles.")
-    return cast("BoundedResult[tuple[OutputRoleTree, ...]]", roles)  # noqa: IMM008 - narrows the checked generic record; output type checked above
+    output: tuple[OutputRoleTree, ...] = roles.output
+    return replace(roles, output=output)
 
 
 def _floor_template(*, shape: tuple[int, ...], offsets: Float1D) -> PreparedNestedFloor:
@@ -87,13 +87,13 @@ def with_keeper_floor(
         state_names=state_names,
         **arguments,
     )
-    result = inner(**arguments, **{NESTED_FLOOR_INPUT: prepared})
+    native = inner(**arguments, **{NESTED_FLOOR_INPUT: prepared})
     if (
-        type(result) is not BoundedResult
-        or len(result.output) != _NATIVE_CONDITIONAL_ARITY
+        not isinstance(native, BoundedResult)
+        or not isinstance(native.output, tuple)
+        or len(native.output) != _NATIVE_CONDITIONAL_ARITY
     ):
         raise TypeError("A nested NB keeper must retain genuine conditional channels.")
-    native = cast("BoundedResult[tuple[PytreeValue, ...]]", result)  # noqa: IMM008 - narrows the checked generic record; output type checked above
     output: tuple[PytreeValue, ...] = (*native.output, prepared)
     return BoundedResult(
         output=output,

@@ -14,7 +14,6 @@ from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
     masked_table_bytes,
-    register,
 )
 
 
@@ -56,13 +55,11 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return ir.size(step.axes)
 
 
-register(
-    Primitive(
-        kind="final",
-        abstract_eval=_abstract_eval,
-        work=_work,
-        table_bytes=masked_table_bytes,
-        impl=_impl,
-        doc=__doc__ or "",
-    )
+PRIMITIVE = Primitive(
+    kind="final",
+    abstract_eval=_abstract_eval,
+    work=_work,
+    table_bytes=masked_table_bytes,
+    impl=_impl,
+    doc=__doc__ or "",
 )

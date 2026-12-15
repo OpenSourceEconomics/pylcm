@@ -36,15 +36,11 @@ class SimulationUnitExecutor:
         default_factory=lambda: frozendict({})
     )
     on_output: Callable[[PytreeValue], None] | None = None
-    _outputs: list[DeviceBufferFootprint] = dataclasses.field(  # noqa: IMM001 - ledger: the unit's outputs, appended per operation and cleared at the whole-unit commit
-        default_factory=list,  # noqa: IMM003 - ledger: the unit's outputs, appended per operation and cleared at the whole-unit commit
-        init=False,
-        repr=False,
+    _outputs: tuple[DeviceBufferFootprint, ...] = dataclasses.field(
+        default=(), init=False, repr=False
     )
-    _owned_outputs: list[PytreeValue] = dataclasses.field(  # noqa: IMM001 - ledger: the unit's outputs, appended per operation and cleared at the whole-unit commit
-        default_factory=list,  # noqa: IMM003 - ledger: the unit's outputs, appended per operation and cleared at the whole-unit commit
-        init=False,
-        repr=False,
+    _owned_outputs: tuple[PytreeValue, ...] = dataclasses.field(
+        default=(), init=False, repr=False
     )
     _closed: bool = dataclasses.field(default=False, init=False, repr=False)
     _union: tuple[DeviceBufferFootprint, int, DeviceBufferFootprint] | None = (
@@ -102,15 +98,15 @@ class SimulationUnitExecutor:
         )
         if budgeted:
             jax.block_until_ready(result)
-            self._owned_outputs.append(result)
-            self._outputs.append(measure_buffer_footprint(tree=result))
+            self._owned_outputs = (*self._owned_outputs, result)
+            self._outputs = (*self._outputs, measure_buffer_footprint(tree=result))
             if self.on_output is not None:
                 self.on_output(result)
         return result
 
     def close(self) -> None:
         """End intermediate ownership after the caller's whole-unit commit barrier."""
-        self._outputs.clear()
-        self._owned_outputs.clear()
+        self._outputs = ()
+        self._owned_outputs = ()
         self._union = None
         self._closed = True

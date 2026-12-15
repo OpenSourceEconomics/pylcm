@@ -636,10 +636,7 @@ def _validate_function_usage(
             functions |= {
                 key: constraint.as_function(pool=frozendict(functions))
                 for key, constraint in normalize_constraints(
-                    constraints=cast(  # noqa: IMM008 - a frozendict already; narrows the values of the phase-resolved constraints
-                        "frozendict[FunctionName, ConstraintLike]",
-                        complete.decomposed_constraints,
-                    )
+                    constraints=_resolved_constraints(complete.decomposed_constraints)
                 ).items()
             }
             roots = root_functions(
@@ -1582,3 +1579,18 @@ def _check_leaf(*, value: ParamsLeaf, path: str) -> None:
     type_name = type(value).__module__ + "." + type(value).__name__
     msg = f"Parameter {path!r} is a {type_name}, expected a JAX Array."
     raise InvalidParamsError(msg)
+
+
+def _resolved_constraints(
+    constraints: frozendict[FunctionName, ConstraintLike | Phased | None],
+) -> frozendict[FunctionName, ConstraintLike]:
+    """Return a regime's constraints, refusing a `Phased` or removed one."""
+    resolved = {
+        name: constraint
+        for name, constraint in constraints.items()
+        if constraint is not None and not isinstance(constraint, Phased)
+    }
+    if len(resolved) != len(constraints):
+        msg = f"Constraints are not phase-resolved: {constraints!r}."
+        raise TypeError(msg)
+    return frozendict(resolved)

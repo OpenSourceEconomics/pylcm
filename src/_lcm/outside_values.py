@@ -722,9 +722,12 @@ def _flat_projection(
             frames.setdefault(frame_shock.owner, {})[frame_shock.shock] = arrays[
                 operand
             ]
+        contexts = frozendict(
+            {owner: frozendict(frame) for owner, frame in frames.items()}
+        )
         return helper(
             **{
-                name: frames if name == _PHYSICAL_CONTEXTS else arrays[name]
+                name: contexts if name == _PHYSICAL_CONTEXTS else arrays[name]
                 for name in names
             }
         )

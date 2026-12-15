@@ -168,11 +168,6 @@ class SimulationRuntime:
     )
     """Executable identities containing abstract metadata only."""
 
-    prepared: dict[tuple[int, str, Hashable], CompiledSimulationProgram] = (  # noqa: IMM001 - cache: selected executable per period and program, mutated under lock
-        dataclasses.field(default_factory=dict, repr=False)  # noqa: IMM003 - cache: selected executable per period and program, mutated under lock
-    )
-    """Selected executable for each period and declared program identity."""
-
     routes: dict[Hashable, _PreparedRoute] = dataclasses.field(  # noqa: IMM001 - cache: prepared routes per abstract signature, mutated under lock
         default_factory=dict,  # noqa: IMM003 - cache: prepared routes per abstract signature, mutated under lock
         repr=False,
@@ -374,12 +369,7 @@ class SimulationRuntime:
         materialized = self._materialize(
             program=program, arguments=arguments, period=period, n_agents=n_agents
         )
-        compiled = self._prepare_materialized(program=materialized, n_agents=n_agents)
-        with self.lock:
-            self.prepared[
-                (period, program.name, _func_dedup_key(func=program.function))
-            ] = compiled
-        return compiled
+        return self._prepare_materialized(program=materialized, n_agents=n_agents)
 
     def _materialize(
         self,

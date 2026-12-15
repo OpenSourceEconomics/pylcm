@@ -17,7 +17,6 @@ from _lcm.bellman_compiler.primitives.env import (
 from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
-    register,
 )
 
 
@@ -61,12 +60,10 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return ir.size(step.axes + ir.outer)
 
 
-register(
-    Primitive(
-        kind="outer_sum",
-        abstract_eval=_abstract_eval,
-        work=_work,
-        impl=_impl,
-        doc=__doc__ or "",
-    )
+PRIMITIVE = Primitive(
+    kind="outer_sum",
+    abstract_eval=_abstract_eval,
+    work=_work,
+    impl=_impl,
+    doc=__doc__ or "",
 )

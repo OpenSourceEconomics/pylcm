@@ -105,9 +105,10 @@ type _KernelKwargsLeaf = (
 )
 
 
-# Width per execution axis of every core: the plain dicts a capture pickles, or
-# the frozendicts they are validated into, or the capture metadata's JSON dicts.
-type CoreTileWidths = frozendict[str, frozendict[str, int]] | dict[str, dict[str, int]]  # noqa: IMM002 - pickle and JSON: the plain dicts a capture stores, before validation
+# Width per execution axis of every core.
+type CoreTileWidths = frozendict[str, frozendict[str, int]]
+
+type _Unpickled = object  # noqa: PAN001 - an unpickled capture entry holds any object until the reader narrows it
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -280,9 +281,7 @@ def _fail_if_capture_entries_are_malformed(
             raise TypeError(msg)
 
 
-def _normalize_core_tile_widths(
-    *, raw: CoreTileWidths
-) -> frozendict[str, frozendict[str, int]]:
+def _normalize_core_tile_widths(*, raw: _Unpickled) -> CoreTileWidths:
     """Validate and freeze the portable width map stored in a capture."""
     if not isinstance(raw, Mapping):
         msg = "Period capture 'core_tile_widths' must be a mapping."

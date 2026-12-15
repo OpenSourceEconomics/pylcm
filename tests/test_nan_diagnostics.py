@@ -324,7 +324,7 @@ def test_diagnostic_failure_preserves_original_error() -> None:
 
 class _MetricSummary(TypedDict):
     overall: float
-    by_dim: dict[str, list[float]]
+    by_dim: frozendict[str, tuple[float, ...]]
 
 
 @pytest.mark.parametrize(

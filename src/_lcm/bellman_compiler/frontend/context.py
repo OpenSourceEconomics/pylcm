@@ -77,7 +77,7 @@ class ModelContext:
     transitions: frozendict[RegimeName, frozendict[FunctionName, Function]]
     """Per target: the laws of motion, or a weight function per lottery."""
 
-    regime_transition_probs: Function | None
+    regime_transition_probs: Callable[..., frozendict[RegimeName, FloatND]] | None
     """pylcm's regime transition probabilities; None for a terminal regime."""
 
     current_plan: CurrentIIDPlan | None

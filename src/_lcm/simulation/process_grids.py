@@ -36,6 +36,7 @@ from _lcm.simulation.host_operations import (
     StaticArgument,
 )
 from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.output_types import mapping_of
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
     measure_buffer_footprint,
@@ -181,6 +182,12 @@ class _LiteralOperand:
 
 
 type _ProcessOperand = int | _LiteralOperand
+type _TemporaryRoot = ValueND | frozendict[ParameterName, ValueND]
+
+# The empty states a call's supports, bindings and temporary roots return to.
+_NO_GRIDS: frozendict[_SupportKey, Float1D] = frozendict()
+_NO_BINDINGS: frozendict[_SupportKey, _GridBinding] = frozendict()
+_NO_TEMPORARY_ROOTS: tuple[_TemporaryRoot, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -218,15 +225,13 @@ class SimulationProcessGrids:
         default_factory=_shared_uniform_operations
     )
     """Shared executable profiles that retain no concrete bindings."""
-    grids: dict[_SupportKey, Float1D] = field(default_factory=dict)  # noqa: IMM001, IMM003 - cache: call-owned supports held through every entry, solve and forward consumer
+    grids: frozendict[_SupportKey, Float1D] = _NO_GRIDS
     """Ready supports held through all entry, solve and forward consumers."""
-    bindings: dict[_SupportKey, _GridBinding] = field(default_factory=dict)  # noqa: IMM001, IMM003 - cache: call-owned exact operand bindings for the identity lookup
+    bindings: frozendict[_SupportKey, _GridBinding] = _NO_BINDINGS
     """Exact operand owners for the synchronization-free identity lookup."""
     sealed: bool = False
     """Whether every supported producer has completed entry admission."""
-    temporary_roots: list[ValueND | frozendict[ParameterName, ValueND]] = field(  # noqa: IMM001 - ledger: operands and stages held until support publication
-        default_factory=list  # noqa: IMM003 - ledger: operands and stages held until support publication
-    )
+    temporary_roots: tuple[_TemporaryRoot, ...] = _NO_TEMPORARY_ROOTS
     """Placed operands and completed stages held until support publication."""
 
     def supports(self, spec: _ContinuousStochasticProcess) -> bool:
@@ -250,7 +255,7 @@ class SimulationProcessGrids:
         return (
             tuple(self.grids.values()),  # noqa: MOR002 - buffer roots for memory accounting
             tuple(binding.parameters for binding in self.bindings.values()),  # noqa: MOR002 - residency counts buffers by identity
-            tuple(self.temporary_roots),
+            self.temporary_roots,
         )
 
     def __call__(  # noqa: C901
@@ -324,8 +329,8 @@ class SimulationProcessGrids:
                 raise ExecutionPlanningError(
                     "Process support changed after entry admission."
                 )
-            self.grids[key] = (
-                self._produce_normal(
+            self.grids = self.grids | {
+                key: self._produce_normal(
                     parameters=complete, n_points=spec.n_points, required=required
                 )
                 if type(spec) is NormalIIDProcess and not spec.gauss_hermite
@@ -336,10 +341,10 @@ class SimulationProcessGrids:
                 else self._produce_staged(
                     spec=spec, parameters=complete, required=required
                 )
-            )
-        self.bindings[binding_key] = _GridBinding(
-            parameters=frozendict(parameters), key=key
-        )
+            }
+        self.bindings = self.bindings | {
+            binding_key: _GridBinding(parameters=frozendict(parameters), key=key)
+        }
         return self.grids[key]
 
     def seal(self) -> None:
@@ -348,9 +353,9 @@ class SimulationProcessGrids:
 
     def close(self) -> None:
         """Release all call-owned support and identity bindings."""
-        self.grids.clear()
-        self.bindings.clear()
-        self.temporary_roots.clear()
+        self.grids = _NO_GRIDS
+        self.bindings = _NO_BINDINGS
+        self.temporary_roots = _NO_TEMPORARY_ROOTS
 
     def _produce_normal(
         self,
@@ -365,8 +370,7 @@ class SimulationProcessGrids:
         )
         current = self.snapshot()
         # Placement uploads every numerical operand as a device array.
-        placed = cast(  # noqa: IMM008 - the generic placement walk rebuilds the parameters frozendict as a frozendict
-            "frozendict[ParameterName, ValueND]",
+        placed = mapping_of(
             place_simulation_arguments(
                 arguments=parameters,
                 agent_arg_names=(),
@@ -381,8 +385,9 @@ class SimulationProcessGrids:
                     )
                 ),
             ),
+            leaf=jax.Array,
         )
-        self.temporary_roots.append(placed)
+        self.temporary_roots = (*self.temporary_roots, placed)
         try:
             endpoints: dict[ParameterName, ValueND] = {}
             for endpoint, stage in (("start", "subtract"), ("stop", "add")):
@@ -394,14 +399,14 @@ class SimulationProcessGrids:
                     required=required,
                     stage="multiply",
                 )
-                self.temporary_roots.append(offset)
+                self.temporary_roots = (*self.temporary_roots, offset)
                 value = self._produce(
                     parameters=frozendict({"left": placed["mu"], "right": offset}),
                     n_points=n_points,
                     required=required,
                     stage=cast("_GridStage", stage),
                 )
-                self.temporary_roots.append(value)
+                self.temporary_roots = (*self.temporary_roots, value)
                 endpoints[endpoint] = value
             return self._produce(
                 parameters=frozendict(endpoints),
@@ -410,7 +415,7 @@ class SimulationProcessGrids:
                 stage="normal",
             )
         finally:
-            self.temporary_roots.clear()
+            self.temporary_roots = _NO_TEMPORARY_ROOTS
 
     def _produce_staged(
         self,
@@ -432,7 +437,7 @@ class SimulationProcessGrids:
             parameter_values=parameter_values,
             n_points=spec.n_points,
         )
-        environment = list(recipe.initial_values)
+        environment: tuple[ProcessValue, ...] = recipe.initial_values
         try:
             for stage in recipe.stages:
                 output = self._produce(
@@ -452,8 +457,8 @@ class SimulationProcessGrids:
                     weak_type=stage.weak_type,
                     process_stage=True,
                 )
-                environment.append(output)
-                self.temporary_roots.append(output)
+                environment = (*environment, output)
+                self.temporary_roots = (*self.temporary_roots, output)
             result = _read_process_operand(
                 operand=recipe.result, environment=environment
             )
@@ -469,7 +474,7 @@ class SimulationProcessGrids:
                 )
             return result
         finally:
-            self.temporary_roots.clear()
+            self.temporary_roots = _NO_TEMPORARY_ROOTS
 
     def _produce(
         self,
@@ -535,7 +540,7 @@ def _uniform_parameters(
             complete[name] = read_only_host_array(
                 value=value, dtype=np.dtype(canonical_float_dtype())
             )
-    return _read_only_operands(complete)
+    return _read_only_operands(frozendict(complete))
 
 
 def _normal_parameters(
@@ -548,7 +553,7 @@ def _normal_parameters(
         for name in ("mu", "sigma", "n_std")
         if getattr(spec, name) is not None
     )
-    return _read_only_operands(complete)
+    return _read_only_operands(frozendict(complete))
 
 
 def _normal_fixed_identity(spec: NormalIIDProcess) -> _FixedIdentity:
@@ -571,11 +576,11 @@ def _complete_process_parameters(
         value = getattr(spec, name)
         if value is not None:
             complete[name] = value
-    return _read_only_operands(complete)
+    return _read_only_operands(frozendict(complete))
 
 
 def _read_only_operands(
-    operands: dict[ParameterName, ProcessValue],  # noqa: IMM001 - the builder being completed
+    operands: frozendict[ParameterName, ProcessValue],
 ) -> frozendict[ParameterName, ProcessValue]:
     """Freeze the completed operands, a host array among them as a read-only copy."""
     return frozendict(
@@ -716,10 +721,12 @@ def _validated_process_recipe(  # noqa: C901
     initial_values = tuple(
         _stored_process_value(value) for value in (*closed.consts, *parameter_values)
     )
-    variables = {
-        variable: index
-        for index, variable in enumerate((*closed.constvars, *closed.invars))
-    }
+    variables = frozendict(
+        {
+            variable: index
+            for index, variable in enumerate((*closed.constvars, *closed.invars))
+        }
+    )
     stages: list[_ProcessStage] = []
     for equation in closed.eqns:
         operation = equation.primitive.name
@@ -752,7 +759,9 @@ def _validated_process_recipe(  # noqa: C901
                 weak_type=cast("bool", equation.params.get("weak_type", False)),
             )
         )
-        variables[equation.outvars[0]] = len(initial_values) + len(stages) - 1
+        variables = variables | {
+            equation.outvars[0]: len(initial_values) + len(stages) - 1
+        }
 
     result = _validated_process_operand(
         atom=closed.outvars[0], variables=variables, n_points=n_points
@@ -797,7 +806,7 @@ def _validate_attached_process_value(
 def _validated_process_operand(
     *,
     atom: Var | JaxprLiteral,
-    variables: dict[Var, int],  # noqa: IMM001 - read while the caller fills its binder index one equation at a time; a frozen copy per equation would be quadratic
+    variables: frozendict[Var, int],
     n_points: int,
 ) -> _ProcessOperand:
     """Resolve one already-declared variable or validated embedded literal."""
@@ -901,15 +910,17 @@ def _validate_linspace_jaxpr(*, equation: JaxprEqn, n_points: int) -> None:
 
 def _jaxpr_schema(jaxpr: Jaxpr) -> _JaxprSchema:
     """Describe graph dataflow canonically, independent of variable spellings."""
-    variables = {
-        variable: index
-        for index, variable in enumerate((*jaxpr.constvars, *jaxpr.invars))
-    }
+    variables = frozendict(
+        {
+            variable: index
+            for index, variable in enumerate((*jaxpr.constvars, *jaxpr.invars))
+        }
+    )
     equations: list[_EquationSchema] = []
     for equation in jaxpr.eqns:
         for variable in equation.outvars:
             if isinstance(variable, Var):
-                variables[variable] = len(variables)
+                variables = variables | {variable: len(variables)}
         equations.append(_equation_schema(equation=equation, variables=variables))
     return (
         tuple(_aval_schema(var) for var in jaxpr.constvars),
@@ -931,13 +942,13 @@ def _root_equation_schema(equation: JaxprEqn) -> _EquationSchema:
     for variable in equation.outvars:
         if isinstance(variable, Var):
             variables[variable] = len(variables)
-    return _equation_schema(equation=equation, variables=variables)
+    return _equation_schema(equation=equation, variables=frozendict(variables))
 
 
 def _equation_schema(
     *,
     equation: JaxprEqn,
-    variables: dict[Var, int],  # noqa: IMM001 - read while the caller fills its binder index one equation at a time; a frozen copy per equation would be quadratic
+    variables: frozendict[Var, int],
 ) -> _EquationSchema:
     """Capture one primitive's complete abstract and static contract."""
     return (
@@ -963,7 +974,7 @@ def _equation_schema(
 def _graph_atom_schema(
     *,
     atom: Var | DropVar | JaxprLiteral,
-    variables: dict[Var, int],  # noqa: IMM001 - read while the caller fills its binder index one equation at a time; a frozen copy per equation would be quadratic
+    variables: frozendict[Var, int],
 ) -> _AtomSchema:
     """Name graph variables by canonical binder index and literals by value."""
     if isinstance(atom, JaxprLiteral):
@@ -1005,7 +1016,7 @@ def _aval_dtype(atom: Var | DropVar | JaxprLiteral) -> str:
 def _read_process_operand(
     *,
     operand: _ProcessOperand,
-    environment: list[ProcessValue],  # noqa: IMM001 - read while the interpreter appends each stage's output; a frozen copy per stage would be quadratic
+    environment: tuple[ProcessValue, ...],
 ) -> ProcessValue:
     """Read one validated environment slot or embedded literal."""
     return (

@@ -661,19 +661,23 @@ def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and compo
                         if isinstance(role_val, Mapping)
                     }
                     if nested_roles:
-                        if set(func_val) != {"support", "probabilities"}:
+                        role_branches = {
+                            role: role_val
+                            for role, role_val in func_val.items()
+                            if isinstance(role_val, frozendict)
+                        }
+                        if set(role_branches) != {"support", "probabilities"} or (
+                            len(role_branches) != len(func_val)
+                        ):
                             raise InvalidNameError(
                                 f"Joint transition kernel {func_key!r} in regime "
                                 f"{name!r} must contain exactly 'support' and "
                                 "'probabilities' role mappings."
                             )
-                        for role, role_params in func_val.items():
+                        for role, role_params in role_branches.items():
                             arg_names |= _validated_arg_names(
                                 func_name=f"{func_key}.{role}",
-                                params=cast(  # noqa: IMM008 - a joint role branch the template builder froze; narrows str | frozendict
-                                    "frozendict[str, RegimeParamsTemplateNode]",
-                                    role_params,
-                                ),
+                                params=role_params,
                                 regime_name=name,
                             )
                     else:

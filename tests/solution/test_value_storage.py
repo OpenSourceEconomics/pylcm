@@ -92,6 +92,7 @@ from tests.solution._callback_types import (
     ResidentInventoryResult,
     RunPeriodKernelKwargs,
     RunPeriodKernelResult,
+    WaveRefusals,
 )
 from tests.solution.test_invariant_blocking import _independent_types_model
 from tests.solution.test_period_target_value_reads import (
@@ -919,9 +920,9 @@ def _compilation_waves(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     waves: list[int] = []
     lower_and_compile_wave = backward_induction._lower_and_compile_wave
 
-    def _count(**kwargs: Unpack[LowerWaveKwargs]) -> None:
+    def _count(**kwargs: Unpack[LowerWaveKwargs]) -> WaveRefusals:
         waves.append(len(kwargs["new_lowerings"]))
-        lower_and_compile_wave(**kwargs)
+        return lower_and_compile_wave(**kwargs)
 
     monkeypatch.setattr(backward_induction, "_lower_and_compile_wave", _count)
     return waves

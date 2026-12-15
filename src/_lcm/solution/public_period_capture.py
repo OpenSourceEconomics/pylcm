@@ -109,13 +109,11 @@ def prepare_period_capture(
             raise FileExistsError(f"Period capture target already exists: {target}")
     return CaptureContext(
         request=request,
-        identity=freeze_json(
-            period_identity(
-                model_fingerprint=model_fingerprint,
-                params_fingerprint=params_fingerprint,
-                source_identity=frozendict(request.source_identity),
-                execution=execution,
-            )
+        identity=period_identity(
+            model_fingerprint=model_fingerprint,
+            params_fingerprint=params_fingerprint,
+            source_identity=frozendict(request.source_identity),
+            execution=execution,
         ),
     )
 
@@ -152,7 +150,7 @@ def period_identity(
     params_fingerprint: str,
     source_identity: SourceIdentity,
     execution: ResolvedExecution,
-) -> dict[str, JSONValue]:  # noqa: IMM001 - JSON: compared with the decoded identity of a capture
+) -> frozendict[str, FrozenJSONValue]:
     """Bind mathematical identity separately from strict execution provenance."""
     source_root = Path(__file__).resolve().parents[2]
     digest = hashlib.sha256()
@@ -168,32 +166,34 @@ def period_identity(
     native_manifest = json.loads(
         (native_directory / "native-manifest.json").read_bytes()
     )
-    return {
-        "model": model_fingerprint,
-        "parameters": params_fingerprint,
-        "source": dict(source_identity),
-        "installed_source_sha256": digest.hexdigest(),
-        "jax": jax.__version__,
-        "jaxlib": jaxlib.__version__,
-        "x64": bool(jax.config.jax_enable_x64),
-        "xla_flags": os.environ.get("XLA_FLAGS", ""),
-        "matmul_precision": jax.config.jax_default_matmul_precision,
-        "native_build": native_manifest["fingerprint"],
-        "native_libraries": {
-            name: hashlib.sha256((native_directory / name).read_bytes()).hexdigest()
-            for name in native_manifest["libraries"]
-        },
-        "execution": plain_metadata(execution),
-        "devices": [
-            {
-                "id": int(device.id),
-                "kind": device.device_kind,
-                "platform": device.platform,
-                "runtime": device.client.platform_version,
-            }
-            for device in devices
-        ],
-    }
+    return freeze_json(
+        {
+            "model": model_fingerprint,
+            "parameters": params_fingerprint,
+            "source": dict(source_identity),
+            "installed_source_sha256": digest.hexdigest(),
+            "jax": jax.__version__,
+            "jaxlib": jaxlib.__version__,
+            "x64": bool(jax.config.jax_enable_x64),
+            "xla_flags": os.environ.get("XLA_FLAGS", ""),
+            "matmul_precision": jax.config.jax_default_matmul_precision,
+            "native_build": native_manifest["fingerprint"],
+            "native_libraries": {
+                name: hashlib.sha256((native_directory / name).read_bytes()).hexdigest()
+                for name in native_manifest["libraries"]
+            },
+            "execution": plain_metadata(execution),
+            "devices": [
+                {
+                    "id": int(device.id),
+                    "kind": device.device_kind,
+                    "platform": device.platform,
+                    "runtime": device.client.platform_version,
+                }
+                for device in devices
+            ],
+        }
+    )
 
 
 def capture_public_entry(
@@ -238,25 +238,29 @@ def capture_public_entry(
         next_value_templates=next_value_templates,
     )
     call_policy = get_run_policy(kernel_kwargs["logger"])
-    metadata = {
-        "identity": plain_metadata(context.identity),
-        "regime": kernel_kwargs["regime_name"],
-        "period": period,
-        "age": age_at(ages=kernel_kwargs["ages"], step=period),
-        "layouts": plain_metadata(layouts),
-        "widths": {
-            name: dict(core.tile_widths) for name, core in compiled_cores.items()
-        },
-        "admission": plain_metadata(admission),
-        "optimized_hlo": plain_metadata(
-            optimized_hlo_records(compiled_cores=compiled_cores)
-        ),
-        "retain_replay": kernel_kwargs["retain_replay"],
-        "call_policy": {
-            "log_level": call_policy.log_level,
-            "runtime_checks": call_policy.runtime_checks,
-        },
-    }
+    metadata = frozendict(
+        {
+            "identity": context.identity,
+            "regime": kernel_kwargs["regime_name"],
+            "period": period,
+            "age": age_at(ages=kernel_kwargs["ages"], step=period),
+            "layouts": plain_metadata(layouts),
+            "widths": frozendict(
+                {name: core.tile_widths for name, core in compiled_cores.items()}
+            ),
+            "admission": plain_metadata(admission),
+            "optimized_hlo": plain_metadata(
+                optimized_hlo_records(compiled_cores=compiled_cores)
+            ),
+            "retain_replay": kernel_kwargs["retain_replay"],
+            "call_policy": frozendict(
+                {
+                    "log_level": call_policy.log_level,
+                    "runtime_checks": call_policy.runtime_checks,
+                }
+            ),
+        }
+    )
     next_values = padded_next_values(
         next_regime_to_V_arr=kernel_kwargs["next_regime_to_V_arr"],
         templates=next_value_templates,
@@ -291,7 +295,7 @@ def complete_public_capture(
     array = np.asarray(value)
     write_period_archive(
         path=entry.directory / "completed.h5",
-        metadata={"entry_sha256": entry.digest, "seconds": seconds},
+        metadata=frozendict({"entry_sha256": entry.digest, "seconds": seconds}),
         arrays=frozendict(
             {
                 "value": array,
@@ -330,7 +334,7 @@ def load_period_capture(*, directory: Path) -> PeriodCaptureRecord:
             raise ValueError("Invalid completed reference timing.")
         reference.flags.writeable = False
     return PeriodCaptureRecord(
-        metadata=freeze_json(metadata),
+        metadata=metadata,
         reference=reference,
         in_context_seconds=seconds,
     )
@@ -413,14 +417,14 @@ class _BackendJsonNumber(str):
 
 def _backend_json_object(
     pairs: list[tuple[str, JSONValue]],  # noqa: IMM001 - JSON: the pair list `json.loads` hands its object hook
-) -> dict[str, JSONValue]:  # noqa: IMM001 - JSON: the object `json.loads` builds the tree from
+) -> frozendict[str, JSONValue]:
     """Reject ambiguous members, including differently escaped duplicate keys."""
     result = {}
     for key, value in pairs:
         if key in result:
             raise ValueError(f"Duplicate backend JSON member: {key!r}")
         result[key] = value
-    return result
+    return frozendict(result)
 
 
 def _reject_backend_json_constant(value: str) -> NoReturn:
@@ -432,7 +436,7 @@ def _encode_backend_json(value: JSONValue) -> str:
     """Order members while retaining numeric tokens and array order."""
     if isinstance(value, _BackendJsonNumber):
         return str(value)
-    if isinstance(value, dict):
+    if isinstance(value, frozendict):
         members = (
             f"{json.dumps(key)}:{_encode_backend_json(value[key])}"
             for key in sorted(value)
@@ -485,20 +489,24 @@ def _canonicalize_optimized_hlo(text: str) -> str:
     return "\n".join(line.rstrip() for line in "".join(pieces).splitlines()).rstrip()
 
 
-def plain_metadata(value: _Metadata) -> JSONValue:
-    """Convert known metadata containers into non-executable JSON values."""
+def plain_metadata(value: _Metadata) -> FrozenJSONValue:
+    """Convert known metadata containers into non-executable frozen JSON values."""
     if isinstance(value, enum.Enum):
         return plain_metadata(value.value)
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return {
-            field.name: plain_metadata(getattr(value, field.name))
-            for field in dataclasses.fields(value)
-        }
+        return frozendict(
+            {
+                field.name: plain_metadata(getattr(value, field.name))
+                for field in dataclasses.fields(value)
+            }
+        )
     if isinstance(value, frozendict):
-        return {str(key): plain_metadata(item) for key, item in value.items()}
+        return frozendict(
+            {str(key): plain_metadata(item) for key, item in value.items()}
+        )
     if isinstance(value, (tuple, frozenset)):
         items = sorted(value) if isinstance(value, frozenset) else value
-        return [plain_metadata(item) for item in items]
+        return tuple(plain_metadata(item) for item in items)
     if not isinstance(value, type) and (
         value is None or type(value) in (str, bool, int, float)
     ):

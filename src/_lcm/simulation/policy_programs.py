@@ -23,6 +23,7 @@ from _lcm.execution.value_transfer import (
     ValueConsumerAddress,
     ValueInputChannel,
 )
+from _lcm.simulation.output_types import mapping_of, tuple_of
 from _lcm.simulation.program_types import agent_axis
 from _lcm.simulation.programs import _AgentTiled, _ArgumentsBoundAtDispatch
 from _lcm.solution.continuation_reads import rekeyed_value_reads
@@ -289,7 +290,7 @@ class _Rank:
 
     def __call__(self, **arguments: PytreeValue) -> PytreeValue:
         payload = cast("ReplayPayload", arguments.pop("payload"))
-        bank = cast("tuple[jax.Array, ...]", arguments.pop("bank"))  # noqa: IMM008 - **kwargs value of a compiled program call, typed only as a pytree
+        bank = tuple_of(arguments.pop("bank"), leaf=jax.Array)
         states = arguments.pop("canonical_states")
         ranked = _rank_nnbegm_candidate_bank(
             candidate_inner=bank[0][:, None],
@@ -304,18 +305,14 @@ class _Rank:
             age=cast("ScalarFloat | ScalarInt", arguments.pop("age")),
             canonical_states=jax.tree.map(lambda value: value[None], states),
             action_names=self.regime.simulation.action_names,
-            next_regime_to_V_arr=cast(  # noqa: IMM008 - **kwargs value of a compiled program call, typed only as a pytree
-                "frozendict[RegimeName, FloatND]",
-                arguments.pop("next_regime_to_V_arr"),
+            next_regime_to_V_arr=mapping_of(
+                arguments.pop("next_regime_to_V_arr"), leaf=jax.Array
             ),
             # What remains after the pops are the declared reference channels.
             referenced_value_kwargs=cast("QAndFKwargs", arguments),
             bound_summary=True,
         )
-        actions, values = cast(  # noqa: IMM008 - output of a compiled ranking program, typed only as a pytree
-            "tuple[frozendict[ActionName, FloatND | IntND], FloatND]",
-            ranked.output if type(ranked) is BoundedResult else ranked,
-        )
+        actions, values = ranked.output if isinstance(ranked, BoundedResult) else ranked
         output = (
             jax.tree.map(lambda value: value[0], actions),
             values[0],
@@ -325,6 +322,6 @@ class _Rank:
             BoundedResult[
                 tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND]
             ](output=output, bound_status=ranked.bound_status)
-            if type(ranked) is BoundedResult
+            if isinstance(ranked, BoundedResult)
             else output
         )

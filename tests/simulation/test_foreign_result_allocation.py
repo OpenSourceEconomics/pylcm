@@ -349,7 +349,7 @@ def test_foreign_copy_owners_release_and_never_enter_the_compiler_cache(
     else:
         run()
     assert copied
-    assert owners[-1]._foreign_copies == []
+    assert owners[-1]._foreign_copies == ()
     cache = owners[-1].operations
     assert cache.cache
     owner_ref = weakref.ref(owners[-1])

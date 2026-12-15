@@ -131,14 +131,6 @@ def lower_post_decision_shocks(
 def _without(
     *, declared: tuple[ShockGroupName, ...], removed: tuple[ShockGroupName, ...]
 ) -> tuple[ShockGroupName, ...]:
-    if isinstance(declared, Phased):
-        return cast(  # noqa: IMM008 - Regime.shocks is typed a tuple but also holds a Phased pair
-            "tuple[ShockGroupName, ...]",
-            Phased(
-                solve=_without(declared=declared.solve, removed=removed),
-                simulate=_without(declared=declared.simulate, removed=removed),
-            ),
-        )
     return tuple(name for name in declared if name not in removed)
 
 

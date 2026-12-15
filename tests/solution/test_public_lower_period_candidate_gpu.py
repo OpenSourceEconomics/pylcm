@@ -41,7 +41,6 @@ from tests.solution.test_public_lower_period_candidate import (
     _describe,
     _DispatchAddress,
     _DispatchCallback,
-    _FallbackKwargs,
     _forbid_candidate_execution,
     _KernelKwargs,
     _LowerCallback,
@@ -180,7 +179,6 @@ def _run_gpu_reference(
     observed: _Observed = []
     dispatched: set[_DispatchAddress] = set()
     prepare = lcm.Model._prepare_solution
-    bind_fallbacks = engine._LazyCandidateFrontier.bind_fallbacks
     wave_fanout: dict[str, int] = {}
     lowered_ids: dict[str, int] = {}
     compiled_keys: dict[int, str] = {}
@@ -207,15 +205,12 @@ def _run_gpu_reference(
         # Keep ordinary GPU admission enabled. This is a budgeted profile, unlike
         # the unchanged CPU witness whose default device budget resolves to None.
         assert kwargs["execution_widths"].device_memory_bytes is not None
-        return _observe_context(resolve=resolve, contexts=contexts, **kwargs)
-
-    def observe_fallbacks(
-        self: engine._LazyCandidateFrontier, **kwargs: Unpack[_FallbackKwargs]
-    ) -> None:
-        result = bind_fallbacks(self, **kwargs)
-        for candidate, key in kwargs["fallback_keys"].items():
-            fallback_contexts[candidate] = _semantic_fingerprint(_describe(key))
-        return result
+        return _observe_context(
+            resolve=resolve,
+            contexts=contexts,
+            fallback_contexts=fallback_contexts,
+            **kwargs,
+        )
 
     observe_wave = functools.partial(
         _observe_wave,
@@ -267,9 +262,6 @@ def _run_gpu_reference(
         reference.setattr(lcm.Model, "_prepare_solution", observe_prepare)
         reference.setattr(
             engine, "_resolve_output_layouts_and_lowering_keys", observe_context
-        )
-        reference.setattr(
-            engine._LazyCandidateFrontier, "bind_fallbacks", observe_fallbacks
         )
         reference.setattr(engine, "_lower_and_compile_wave", observe_wave)
         reference.setattr(engine, "_lower_resolved_candidate", observe_lower)

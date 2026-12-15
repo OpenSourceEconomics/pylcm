@@ -51,7 +51,7 @@ from _lcm.execution.core_program import (
     ReducedAxis,
     ValueRead,
 )
-from _lcm.execution.output_layout import OutputRoleLeaf, StateAxesLeading
+from _lcm.execution.output_layout import StateAxesLeading
 from _lcm.regime_building.collective import ParetoWeights
 from _lcm.regime_building.decoupled import (
     DECOUPLED_LOOKUP_OUTPUT_ROLES,
@@ -59,7 +59,10 @@ from _lcm.regime_building.decoupled import (
     DecoupledTasteShockLookup,
     DecoupledWithActionParts,
 )
-from _lcm.regime_building.max_Q_over_a import _HardMaxArgmaxQOverA
+from _lcm.regime_building.max_Q_over_a import (
+    BoundedArgmaxOutput,
+    _HardMaxArgmaxQOverA,
+)
 from _lcm.regime_building.Q_and_F import (
     BoundedQAndF,
     QAndFParts,
@@ -72,6 +75,7 @@ from _lcm.simulation.gated_routing import (
     simulation_gate_fold,
     simulation_gate_route_delta,
 )
+from _lcm.simulation.output_types import tree_tuple, tuple_of
 from _lcm.simulation.program_arguments import ACTIVE_AGENTS_ARGUMENT
 from _lcm.simulation.program_types import (
     ACTION_INDEX,
@@ -886,7 +890,7 @@ def _flatten_agent_integrity[Output: PytreeValue](
 ) -> tuple[PytreeValue, ...]:
     """Require scalar Boolean summaries before exposing the agent core's outputs."""
     if (
-        type(result) is not BoundedResult
+        not isinstance(result, BoundedResult)
         or len(result.bound_status) != n_records
         or len(result.query_status or ()) != n_query_records
     ):
@@ -897,7 +901,7 @@ def _flatten_agent_integrity[Output: PytreeValue](
         for flag in status
     ):
         raise TypeError("Agent integrity outputs must be scalar Boolean arrays.")
-    outputs = cast("tuple[PytreeValue, ...]", result.output)  # noqa: IMM008 - a bounded body's output is its tuple of published outputs, typed only as a pytree
+    outputs = tree_tuple(result.output)
     return (
         *outputs,
         *(
@@ -1043,9 +1047,7 @@ def with_kept_action_parts(
         )
         raise ValueError(msg)
     published = tuple(
-        role
-        for role in cast("tuple[str | OutputRoleLeaf, ...]", program.output_roles)  # noqa: IMM008 - a lookup decision publishes a flat tuple of roles; OutputRoleTree is the general tree type
-        if isinstance(role, str)
+        role for role in tree_tuple(program.output_roles) if isinstance(role, str)
     )
     if roles >= {role for role in published if role in LOOKUP_PART_ROLES}:
         return program
@@ -1066,9 +1068,7 @@ def with_kept_action_parts(
                     *kept,
                     *(
                         role
-                        for role in cast(  # noqa: IMM008 - a lookup decision publishes a flat tuple of roles; OutputRoleTree is the general tree type
-                            "tuple[str | OutputRoleLeaf, ...]", program.output_roles
-                        )
+                        for role in tree_tuple(program.output_roles)
                         if not isinstance(role, str)
                     ),
                 ),
@@ -1125,18 +1125,15 @@ class _SelectedOutputs:
     ) -> tuple[PytreeValue, ...] | BoundedResult[tuple[PytreeValue, ...]]:
         """Return the outputs of `body` at `positions`."""
         result = self.body(**kwargs)
-        outputs = result.output if type(result) is BoundedResult else result
-        selected = tuple(
-            cast("tuple[PytreeValue, ...]", outputs)[position]  # noqa: IMM008 - output of the traced decision body, typed only as a pytree
-            for position in self.positions
-        )
+        outputs = result.output if isinstance(result, BoundedResult) else result
+        selected = tuple(tree_tuple(outputs)[position] for position in self.positions)
         return (
             BoundedResult[tuple[PytreeValue, ...]](
                 output=selected,
                 bound_status=result.bound_status,
                 query_status=result.query_status,
             )
-            if type(result) is BoundedResult
+            if isinstance(result, BoundedResult)
             else selected
         )
 
@@ -1250,15 +1247,16 @@ class _DecisionWithActionParts:
     def __call__(self, **kwargs: PytreeValue) -> ActionPartsDecisionOutput:
         """Return the chosen flat index, its value, and `Q`, `F`, `U` and `CE`."""
         parts = self.parts(**kwargs)
-        decision = cast(  # noqa: IMM008 - without a bound summary the argmax returns the plain (index, value) branch of BoundedArgmaxOutput
-            "Callable[..., tuple[IntND, FloatND]]",
+        # The argmax takes the parts' keyword arguments, which arrive as pytrees.
+        decision = cast(
+            "Callable[..., BoundedArgmaxOutput]",
             _HardMaxArgmaxQOverA(
                 Q_and_F=partial(_given_action_values, Q=parts.Q, F=parts.F),
                 members=self.members,
                 pareto_weights=self.pareto_weights,
             ),
         )
-        index, value = decision(**kwargs)
+        index, value = tuple_of(decision(**kwargs), leaf=jax.Array, length=2)
         return index, value, parts.Q, parts.F, parts.U, parts.CE
 
 
@@ -1322,7 +1320,7 @@ class _StreamedArgmaxQOverA:
         evaluated = fold(next_regime_to_V_arr=next_regime_to_V_arr, **q_and_f_params)
         result = cast(
             "CollectiveHardMaxResult",
-            evaluated.output if type(evaluated) is BoundedResult else evaluated,
+            evaluated.output if isinstance(evaluated, BoundedResult) else evaluated,
         )
         output = (
             result.best_global_action_id.astype(jnp.int32),
@@ -1334,7 +1332,7 @@ class _StreamedArgmaxQOverA:
                 bound_status=evaluated.bound_status,
                 query_status=evaluated.query_status,
             )
-            if type(evaluated) is BoundedResult
+            if isinstance(evaluated, BoundedResult)
             else output
         )
 

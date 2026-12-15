@@ -15,7 +15,6 @@ from _lcm.bellman_compiler.primitives.env import Env, EnvTable, evaluate, slice_
 from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
-    register,
 )
 
 
@@ -166,14 +165,12 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return n
 
 
-register(
-    Primitive(
-        kind="build",
-        abstract_eval=_abstract_eval,
-        work=_work,
-        impl=_impl,
-        table_bytes=_table_bytes,
-        temp_bytes=_temp_bytes,
-        doc=__doc__ or "",
-    )
+PRIMITIVE = Primitive(
+    kind="build",
+    abstract_eval=_abstract_eval,
+    work=_work,
+    impl=_impl,
+    table_bytes=_table_bytes,
+    temp_bytes=_temp_bytes,
+    doc=__doc__ or "",
 )

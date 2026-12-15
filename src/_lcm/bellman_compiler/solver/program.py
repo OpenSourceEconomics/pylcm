@@ -52,7 +52,9 @@ from _lcm.solution.contract import (
     SolverBuildContext,
 )
 from _lcm.typing import (
+    FlatEdgeParams,
     FlatParams,
+    FlatRegimeParams,
     ParamsLeaf,
     QualifiedName,
     ShapeDtypePytree,
@@ -155,14 +157,11 @@ class LazyGroupProgram:
         pylcm hands the regimes' fixed params and their edges' fixed params apart; the
         front end reads them together, as the engine's resolved fixed params.
         """
-        own = cast("FlatParamsLevel", self.fixed_flat_params.get(regime, frozendict()))
+        own = cast("FlatRegimeParams", self.fixed_flat_params.get(regime, frozendict()))
         edges = cast(
-            "FlatParamsView", self.fixed_flat_params.get("edges", frozendict())
+            "FlatEdgeParams", self.fixed_flat_params.get("edges", frozendict())
         )
-        return cast(  # noqa: IMM008 - both levels hold parameter leaves; ty infers the spread mappings' wider value union
-            "frozendict[QualifiedName, ParamsLeaf]",
-            frozendict({**own, **edges.get(regime, frozendict())}),
-        )
+        return frozendict({**own, **edges.get(regime, frozendict())})
 
     def __getstate__(self) -> dict[str, object]:  # noqa: PAN001, IMM001 - the instance's own attributes, of every type; pickle's protocol takes a dict
         """Pickle the group's declaration; its lowered program is rebuilt on demand.

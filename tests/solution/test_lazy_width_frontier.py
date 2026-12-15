@@ -72,10 +72,12 @@ def _bind_whole_frontier(
 
     The replacement candidate method receives its frontier instance positionally.
     """
-    bound = frontier.candidates_by_triple[triple]
-    while len(bound) < frontier.frontier_lengths[triple]:
+    while (
+        len(frontier.bound_candidates(triple=triple))
+        < frontier.frontier_lengths[triple]
+    ):
         frontier._bind_next(triple=triple)
-    return bound[position]
+    return frontier.bound_candidates(triple=triple)[position]
 
 
 def _observe_solve(
@@ -162,8 +164,8 @@ def _observe_solve(
     (programs,) = compiled
     return _SolveObservation(
         bound_per_triple={
-            triple: len(bound)
-            for triple, bound in frontier.candidates_by_triple.items()
+            triple: len(frontier.bound_candidates(triple=triple))
+            for triple in frontier.order
         },
         frontier_lengths=frontier.frontier_lengths,
         resolutions=resolutions,
@@ -173,8 +175,10 @@ def _observe_solve(
             for cell, cores in programs.executables.items()
         },
         axes_by_triple={
-            triple: frontier.resolved_programs[bound[0]].requirements.axes
-            for triple, bound in frontier.candidates_by_triple.items()
+            triple: frontier.bound(
+                frontier.bound_candidates(triple=triple)[0]
+            ).resolved.requirements.axes
+            for triple in frontier.order
         },
         values=solution.values,
     )

@@ -71,6 +71,10 @@ CURRENT_IID_OVERRIDES_ARGUMENT = "_lcm_current_iid_overrides"
 CORRELATION_SUPPORT_ARGUMENT = "_lcm_corr_zero_pivots"
 
 type CurrentIIDMaxOutput = tuple[FloatND, BoolND, ScalarBool]
+# What a cell reducer returns before the current law wraps it: each member's
+# value with the dissolution flag, or the chosen action's index with the values.
+type CellMaxOutput = tuple[FloatND, BoolND] | BoundedResult[tuple[FloatND, BoolND]]
+type CellArgmaxOutput = tuple[IntND, FloatND] | BoundedResult[tuple[IntND, FloatND]]
 type CurrentIIDDrawOutput = tuple[
     IntND, FloatND, frozendict[ShockName, FloatND | IntND], ScalarBool
 ]
@@ -304,7 +308,7 @@ class CurrentIIDDrawPlan:
         )
 
     def wrap(
-        self, function: Callable[..., PytreeValue]
+        self, function: Callable[..., CellArgmaxOutput]
     ) -> ArgmaxQOverAFunction[CurrentIIDDrawOutput]:
         """Realize before the canonical action reducer, retaining replay inputs."""
         names = inspect.signature(function).parameters
@@ -342,36 +346,25 @@ class CurrentIIDDrawPlan:
 class _CurrentIIDDraw:
     """Apply the physical law once and return it beside the selected decision."""
 
-    function: Callable[..., PytreeValue]
+    function: Callable[..., CellArgmaxOutput]
     plan: CurrentIIDDrawPlan
 
+    # The three engine operands are named after `CURRENT_IID_ARGUMENT`,
+    # `CURRENT_IID_KEYS_ARGUMENT` and `CURRENT_IID_OVERRIDES_ARGUMENT`.
     def __call__(
-        self, **kwargs: PytreeValue
+        self,
+        *,
+        _lcm_current_iid: AdmittedGroupParams,
+        _lcm_current_iid_keys: frozendict[ShockName, PRNGKeyND],
+        _lcm_current_iid_overrides: frozendict[
+            ShockName, CurrentIIDOverride
+        ] = frozendict(),
+        **arguments: PytreeValue,
     ) -> CurrentIIDDrawOutput | BoundedResult[CurrentIIDDrawOutput]:
-        group_params = cast(
-            "AdmittedGroupParams",
-            kwargs[CURRENT_IID_ARGUMENT],
-        )
-        keys = cast(  # noqa: IMM008 - a PytreeValue kwarg; the engine passes a frozendict
-            "frozendict[ShockName, PRNGKeyND]", kwargs[CURRENT_IID_KEYS_ARGUMENT]
-        )
-        overrides = cast(  # noqa: IMM008 - a PytreeValue kwarg; the engine passes a frozendict
-            "frozendict[ShockName, CurrentIIDOverride]",
-            kwargs.get(CURRENT_IID_OVERRIDES_ARGUMENT, frozendict()),
-        )
-        arguments = {
-            name: value
-            for name, value in kwargs.items()
-            if name
-            not in {
-                CURRENT_IID_ARGUMENT,
-                CURRENT_IID_KEYS_ARGUMENT,
-                CURRENT_IID_OVERRIDES_ARGUMENT,
-            }
-        }
+        overrides = _lcm_current_iid_overrides
         frame = self.plan.realise(
-            keys=keys,
-            group_params=group_params,
+            keys=_lcm_current_iid_keys,
+            group_params=_lcm_current_iid,
             arguments=frozendict(arguments),
             overrides=frozendict(
                 {
@@ -393,7 +386,7 @@ class _CurrentIIDDraw:
                 for name in inspect.signature(self.function).parameters
             }
         )
-        if type(evaluated) is not BoundedResult:
+        if not isinstance(evaluated, BoundedResult):
             return _replay_output(decision=evaluated, physical=physical, valid=valid)
         return BoundedResult(
             output=_replay_output(
@@ -403,13 +396,23 @@ class _CurrentIIDDraw:
         )
 
 
+def _node_codes(
+    codes: FloatND | frozendict[ShockName, IntND],
+) -> frozendict[ShockName, IntND]:
+    """Return the `"codes"` entry of a group's node operands."""
+    if not isinstance(codes, frozendict):
+        msg = f"Current-IID node codes are not a frozendict: {codes!r}."
+        raise TypeError(msg)
+    return codes
+
+
 def _replay_output(
     *,
-    decision: PytreeValue,
+    decision: tuple[IntND, FloatND],
     physical: frozendict[ShockName, FloatND | IntND],
     valid: ScalarBool,
 ) -> CurrentIIDDrawOutput:
-    index, value = cast("tuple[IntND, FloatND]", decision)  # noqa: IMM008 - a traced PytreeValue output, the decision pair
+    index, value = decision
     return index, value, physical, ~valid
 
 
@@ -556,7 +559,7 @@ class CurrentIIDPlan:
         )
 
     def wrap(
-        self, function: Callable[..., PytreeValue]
+        self, function: Callable[..., CellMaxOutput]
     ) -> Callable[..., CurrentIIDMaxOutput | BoundedResult[CurrentIIDMaxOutput]]:
         """Bind the current law inside the native scalar-cell decision program."""
         names = tuple(inspect.signature(function).parameters)
@@ -634,7 +637,7 @@ class CurrentIIDPlan:
                 fixed_nodes,
                 base_nodes=cast("FloatND", operands["base"]),
                 weights=cast("FloatND", operands["weights"]),
-                discrete_codes=cast("frozendict[ShockName, IntND]", operands["codes"]),  # noqa: IMM008 - the "codes" entry of a mixed operand record is a frozendict
+                discrete_codes=_node_codes(operands["codes"]),
             )
             supplied = group_params[name]
             params = law_parameters(params=supplied)
@@ -763,7 +766,7 @@ class CurrentIIDPlan:
 class _CurrentIIDExpectation:
     """Select each node's action before reducing the current innovation."""
 
-    function: Callable[..., PytreeValue]
+    function: Callable[..., CellMaxOutput]
     """Canonical scalar action reducer."""
     plan: CurrentIIDPlan
     """Immutable law and joint support."""
@@ -799,7 +802,7 @@ class _CurrentIIDExpectation:
         evaluated = jax.vmap(
             partial(_evaluate_node, function=self.function, arguments=arguments)
         )(physical)
-        if type(evaluated) is not BoundedResult:
+        if not isinstance(evaluated, BoundedResult):
             return _integrate_nodes(
                 evaluated=evaluated, factor_array=factor_array, valid=valid
             )
@@ -817,14 +820,14 @@ class _CurrentIIDExpectation:
 
 
 def _integrate_nodes(
-    *, evaluated: PytreeValue, factor_array: FloatND, valid: ScalarBool
+    *, evaluated: tuple[FloatND, BoolND], factor_array: FloatND, valid: ScalarBool
 ) -> CurrentIIDMaxOutput:
     """Integrate the per-node values over the node axis.
 
     In a regime with several members, the values carry a trailing member axis.
     Each node's factors broadcast against it, and the integral keeps it.
     """
-    values, empty = cast("tuple[FloatND, BoolND]", evaluated)  # noqa: IMM008 - a traced PytreeValue output, the value pair
+    values, empty = evaluated
     support = jnp.all(~is_represented_zero(factor_array), axis=0)
     factors = factor_array.reshape(factor_array.shape + (1,) * (values.ndim - 1))
     terms = factored_weighted_term(factors=factors, values=values)
@@ -835,9 +838,9 @@ def _integrate_nodes(
 def _evaluate_node(
     physical: frozendict[ShockName, FloatND | IntND],
     *,
-    function: Callable[..., PytreeValue],
+    function: Callable[..., CellMaxOutput],
     arguments: QAndFKwargs,
-) -> PytreeValue:
+) -> CellMaxOutput:
     inputs = {**arguments, **physical}
     return function(
         **{name: inputs[name] for name in inspect.signature(function).parameters}

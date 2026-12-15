@@ -8,6 +8,8 @@ from lcm.composition_actions import (
     CompositionAction,
     CompositionRule,
     Consent,
+    Counterparty,
+    Destination,
     MutualConsent,
     PCOnActions,
 )
@@ -62,10 +64,7 @@ def composition_action_for_phase(
             counterparty=replace(
                 counterparty,
                 projection=_for_phase(
-                    value=cast(  # noqa: IMM008 - public field typed Mapping, frozen to a frozendict in __post_init__
-                        "frozendict[StateName,UserFunction]|Phased",
-                        counterparty.projection,
-                    ),
+                    value=frozen_projection(counterparty),
                     phase=phase,
                 ),
             ),
@@ -98,8 +97,8 @@ def composition_action_functions(
         functions.update(
             {
                 (*target_path, "projection", state): function
-                for state, function in cast(  # noqa: IMM008 - public field typed Mapping, frozen to a frozendict in __post_init__, phase resolved
-                    "frozendict[str, UserFunction]", target.projection
+                for state, function in _for_phase(
+                    value=frozen_projection(target), phase=phase
                 ).items()
             }
         )
@@ -107,9 +106,8 @@ def composition_action_functions(
         functions.update(
             {
                 ("composition_action", "counterparty", "projection", state): function
-                for state, function in cast(  # noqa: IMM008 - public field typed Mapping, frozen to a frozendict in __post_init__, phase resolved
-                    "frozendict[str, UserFunction]",
-                    declaration.rule.counterparty.projection,
+                for state, function in _for_phase(
+                    value=frozen_projection(declaration.rule.counterparty), phase=phase
                 ).items()
             }
         )
@@ -179,10 +177,7 @@ def composition_action_without_pruned_states(
             counterparty=replace(
                 counterparty,
                 projection=kept(
-                    value=cast(  # noqa: IMM008 - public field typed Mapping, frozen to a frozendict in __post_init__
-                        "frozendict[StateName,UserFunction]|Phased",
-                        counterparty.projection,
-                    ),
+                    value=frozen_projection(counterparty),
                     destination=counterparty.regime,
                 ),
             ),
@@ -194,15 +189,35 @@ def composition_action_without_pruned_states(
             role: replace(
                 target,
                 projection=kept(
-                    value=cast(  # noqa: IMM008 - public field typed Mapping, frozen to a frozendict in __post_init__
-                        "frozendict[StateName,UserFunction]|Phased", target.projection
-                    ),
+                    value=frozen_projection(target),
                     destination=target.regime,
                 ),
             )
             for role, target in declaration.destinations.items()
         },
     )
+
+
+def frozen_projection(
+    target: Destination | Counterparty,
+) -> frozendict[StateName, UserFunction] | Phased:
+    """Return a projection as `__post_init__` froze it: a frozendict or a `Phased`."""
+    projection = target.projection
+    if isinstance(projection, frozendict | Phased):
+        return projection
+    msg = f"Projection of {target!r} was not frozen on construction."
+    raise TypeError(msg)
+
+
+def resolved_projection(
+    target: Destination | Counterparty,
+) -> frozendict[StateName, UserFunction]:
+    """Return a projection after `composition_action_for_phase` resolved its phase."""
+    projection = frozen_projection(target)
+    if isinstance(projection, Phased):
+        msg = "Composition action query requires phase-resolved projections."
+        raise TypeError(msg)
+    return projection
 
 
 def _for_phase[T](*, value: T | Phased, phase: Phase) -> T:

@@ -2,8 +2,7 @@
 
 import functools
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from typing import cast
+from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
@@ -62,18 +61,26 @@ def make_eager_core(
     )
     return _EagerCore(
         function=functools.partial(program.function, **program.static_kwargs),
-        # Both trees were checked above to hold only shape descriptors.
-        arguments=cast(  # noqa: IMM008 - frozendict built here; narrows leaves checked above to shapes
-            "frozendict[ReferenceName, ShapeDtypePytree]",
-            frozendict(program.arguments),
-        ),
-        internal_input_templates=cast(  # noqa: IMM008 - frozendict built here; narrows leaves checked above to shapes
-            "frozendict[ReferenceName, ShapeDtypePytree]",
-            frozendict(internal_input_templates),
-        ),
+        arguments=_shape_trees(trees=program.arguments),
+        internal_input_templates=_shape_trees(trees=internal_input_templates),
         device=devices[0],
         mesh=mesh,
     )
+
+
+def _shape_trees[Tree](
+    *, trees: frozendict[ReferenceName, Tree]
+) -> frozendict[ReferenceName, ShapeDtypePytree]:
+    """Return `trees`, each leaf checked to be a shape descriptor."""
+    return frozendict(
+        {name: jax.tree.map(_shape_leaf, tree) for name, tree in trees.items()}
+    )
+
+
+def _shape_leaf[Leaf](leaf: Leaf) -> jax.ShapeDtypeStruct:
+    if not isinstance(leaf, jax.ShapeDtypeStruct):
+        raise ExecutionPlanningError("An eager core requires abstract input layouts.")
+    return leaf
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -117,7 +124,7 @@ class _EagerCore:
                         return self.function(**placed)
                 return self.function(**placed)
         finally:
-            placement.results.clear()
+            placement.results = frozendict()
 
     def place_operand(
         self, *, value: PytreeValue, template: jax.ShapeDtypeStruct
@@ -178,15 +185,13 @@ class _EagerCore:
         )
 
 
-@dataclass(frozen=True, kw_only=True)
+@dataclass(kw_only=True, eq=False)
 class _EagerPlacement:
     """Transient tree callback; its concrete memo is cleared at every call exit."""
 
     core: _EagerCore
     """Immutable numerical callable and layout metadata for this invocation."""
-    results: dict[tuple[int, jax.ShapeDtypeStruct], jax.Array] = field(  # noqa: IMM001 - per-call placement memo, cleared at every call exit
-        default_factory=dict  # noqa: IMM003 - per-call placement memo, cleared at every call exit
-    )
+    results: frozendict[tuple[int, jax.ShapeDtypeStruct], jax.Array] = frozendict()
     """One placement per original identity and complete destination descriptor."""
 
     # keyword-only-exempt: library-callback=jax.tree.map
@@ -216,7 +221,9 @@ class _EagerPlacement:
         """Share placements while validating each occurrence's numerical metadata."""
         key = (id(value), template)
         if key not in self.results:
-            self.results[key] = self.core.place_operand(value=value, template=template)
+            self.results = self.results | {
+                key: self.core.place_operand(value=value, template=template)
+            }
         placed = self.results[key]
         if (
             placed.shape != template.shape

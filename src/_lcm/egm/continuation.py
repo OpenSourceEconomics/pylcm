@@ -661,10 +661,12 @@ class _BoundContinuation:
                 left=read_counts, right=child_counts
             )
             # Linear mode: the reader returns the plain (value, marginal) pair.
-            target_value, target_marginal = cast(  # noqa: IMM008 - picks the linear arm of the child-read union, a tuple
-                "tuple[ScalarFloat, ScalarFloat]",
-                child_result,
-            )
+            match child_result:
+                case (target_value, target_marginal):
+                    pass
+                case _:
+                    msg = "A linear child read must return its value and marginal."
+                    raise TypeError(msg)
             prob = regime_transition_probs[target]
             # Zero unreachable-target contributions on the results, never by
             # multiplying into a possibly non-finite value. The else branch is
@@ -724,13 +726,12 @@ class _BoundContinuation:
             or len(result.query_status) != 1
         ):
             raise TypeError("An installed child query requires exactly one query slot.")
-        statuses = cast(  # noqa: IMM008 - drops the None arm; query_status was checked non-None above
-            "tuple[QueryInputStatus, ...]",
-            reduce_query_input_status(
-                statuses=result.query_status,
-                active=is_live(self.regime_transition_probs[target]),
-            ),
+        statuses = reduce_query_input_status(
+            statuses=result.query_status,
+            active=is_live(self.regime_transition_probs[target]),
         )
+        if statuses is None:
+            raise TypeError("An installed child query requires exactly one query slot.")
         return result.output, statuses[0], counts
 
     def _with_query_status(

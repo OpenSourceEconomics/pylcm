@@ -83,28 +83,23 @@ def current_iid_arguments(
     *,
     regime: Regime,
     flat_params: frozendict[str, PytreeValue | ShapeDtypePytree],
-    keys: frozendict[str, PRNGKeyND | jax.ShapeDtypeStruct],
+    keys: frozendict[str, PRNGKeyND] | frozendict[str, jax.ShapeDtypeStruct],
     overrides: frozendict[str, CurrentIIDOverride] = frozendict({}),
 ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
     """Use the same group/key operands for forward profiling and dispatch."""
     plan = regime.simulation.current_iid_draw_plan
     if plan is None:
         return frozendict({})
-    return cast(  # noqa: IMM008 - a frozendict display of key, override and parameter mappings; ty cannot widen their value types to the pytree union
-        "frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]",
-        frozendict(
-            {
-                CURRENT_IID_KEYS_ARGUMENT: keys,
-                CURRENT_IID_OVERRIDES_ARGUMENT: overrides,
-                CURRENT_IID_ARGUMENT: frozendict(
-                    {
-                        name: flat_params.get(name, frozendict())
-                        for name in plan.group_order
-                    }
-                ),
-            }
-        ),
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree] = frozendict(
+        {
+            CURRENT_IID_KEYS_ARGUMENT: keys,
+            CURRENT_IID_OVERRIDES_ARGUMENT: overrides,
+            CURRENT_IID_ARGUMENT: frozendict(
+                {name: flat_params.get(name, frozendict()) for name in plan.group_order}
+            ),
+        }
     )
+    return arguments
 
 
 def process_node_arguments(

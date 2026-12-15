@@ -150,7 +150,7 @@ def _runtime_process_admission_errors(  # noqa: C901, PLR0912, PLR0915
             "conversion strength must flow from recipe to admission",
         ),
         (
-            "self.temporary_roots.append(output)",
+            "self.temporary_roots = (*self.temporary_roots, output)",
             "every completed stage must remain in the live inventory",
         ),
     ):
@@ -159,7 +159,7 @@ def _runtime_process_admission_errors(  # noqa: C901, PLR0912, PLR0915
     if not any(
         isinstance(node, ast.Try)
         and any(
-            ast.unparse(statement) == "self.temporary_roots.clear()"
+            ast.unparse(statement) == "self.temporary_roots = _NO_TEMPORARY_ROOTS"
             for statement in node.finalbody
         )
         for node in ast.walk(staged_node)
@@ -279,7 +279,7 @@ def _runtime_process_admission_errors(  # noqa: C901, PLR0912, PLR0915
     equation_schema = ast.unparse(_definition(tree=tree, name="_equation_schema"))
     atom_schema = ast.unparse(_definition(tree=tree, name="_graph_atom_schema"))
     if (
-        "variables[variable] = len(variables)" not in graph
+        "variables = variables | {variable: len(variables)}" not in graph
         or equation_schema.count("_graph_atom_schema(") != 2
         or "variables[atom]" not in atom_schema
     ):
@@ -439,13 +439,13 @@ def test_runtime_process_admission_contract_is_complete() -> None:
         ),
         (
             "SimulationProcessGrids._produce_staged",
-            "self.temporary_roots.append(output)",
-            "None",
+            "self.temporary_roots = (*self.temporary_roots, output)",
+            "pass",
             "every completed stage must remain in the live inventory",
         ),
         (
             "SimulationProcessGrids._produce_staged",
-            "finally:\n            self.temporary_roots.clear()",
+            "finally:\n            self.temporary_roots = _NO_TEMPORARY_ROOTS",
             "finally:\n            pass",
             "staged roots must release on success and failure",
         ),
@@ -559,8 +559,8 @@ def test_runtime_process_admission_contract_is_complete() -> None:
         ),
         (
             "_jaxpr_schema",
-            "variables[variable] = len(variables)",
-            "variables[variable] = 0",
+            "variables = variables | {variable: len(variables)}",
+            "variables = variables | {variable: 0}",
             "nested graph schema must preserve canonical dataflow",
         ),
         (

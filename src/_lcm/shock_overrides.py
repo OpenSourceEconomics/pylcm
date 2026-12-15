@@ -11,17 +11,14 @@ from typing import Literal, NamedTuple
 
 import jax
 import jax.numpy as jnp
-import numpy as np
 from jax.scipy.special import ndtr, ndtri
-from jaxtyping import Bool
 
 from _lcm.processes.base import sealed
-from _lcm.typing import PytreeChild
+from _lcm.typing import PytreeChild, ReadOnlyBoolHostArray, ReadOnlyHostArray
 from lcm.exceptions import ShockDeclarationError
 from lcm.shocks import (
     BaseInnovations,
     Discrete,
-    HostArray,
     Law,
     LawInput,
     LogNormal,
@@ -63,10 +60,9 @@ class CurrentIIDOverride:
 
     kind: Literal["base", "physical"]
     """Scientific interpretation of the supplied numeric coordinate."""
-    values: FloatND | IntND | HostArray | jax.ShapeDtypeStruct
-    """One agent-axis leaf, or its exact native prototype."""
-    # Jaxtyping consumes the string as an array shape, not a forward reference.
-    active: BoolND | Bool[np.ndarray, "..."] | jax.ShapeDtypeStruct  # noqa: UP037
+    values: FloatND | IntND | ReadOnlyHostArray | jax.ShapeDtypeStruct
+    """One agent-axis leaf, or its exact native prototype; a host leaf is read-only."""
+    active: BoolND | ReadOnlyBoolHostArray | jax.ShapeDtypeStruct
     """Whether this row consumes the input at this computational period."""
 
 

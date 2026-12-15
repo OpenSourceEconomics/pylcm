@@ -444,10 +444,7 @@ def _simulation_chunk_profile_key(
     program_identity = (
         frozenset(regimes),
         frozendict(
-            {
-                name: tuple(sorted(regime.active_periods))
-                for name, regime in regimes.items()
-            }
+            {name: frozenset(regime.active_periods) for name, regime in regimes.items()}
         ),
         _hashable_metadata(regime_names_to_ids),
         step_count(ages),
@@ -736,13 +733,14 @@ def _plan_independent_chunks(
         ceilings=profiler.runtime.execution.axis_width_ceilings,
     )
     attempts: list[ChunkCandidateReceipt] = []
-    selected = _profile_independent_candidate(
-        profiler=profiler, n_agents=largest, widths=choices[0], attempts=attempts
+    selected, receipt = _profile_independent_candidate(
+        profiler=profiler, n_agents=largest, widths=choices[0]
     )
+    attempts.append(receipt)
     reason = "largest candidate admitted; smaller profiles skipped"
     map_reason = "preferred anchor-derived map admitted at largest candidate"
     if selected is None and "agent" not in configured:
-        selected = _narrow_agent_tile(
+        selected, receipts = _narrow_agent_tile(
             profiler=profiler,
             n_agents=largest,
             maps=_agent_tile_maps(
@@ -750,21 +748,22 @@ def _plan_independent_chunks(
                 full=choices[0],
                 ceilings=profiler.runtime.execution.axis_width_ceilings,
             ),
-            attempts=attempts,
         )
+        attempts.extend(receipts)
         if selected is not None:
             reason = "largest candidate admitted with a narrower agent tile"
             map_reason = (
                 "agent tile narrowed; every other axis kept at its starting-map width"
             )
     if selected is None:
-        selected, reason, map_reason = _admit_anchor_then_descend(
+        selected, reason, map_reason, receipts = _admit_anchor_then_descend(
             profiler=profiler,
             candidates=candidates,
             choices=choices,
-            attempts=attempts,
+            attempts=tuple(attempts),
             budget=budget,
         )
+        attempts.extend(receipts)
     return replace(
         selected,
         receipt=IndependentChunkReceipt(
@@ -827,9 +826,10 @@ def _narrow_agent_tile(
     profiler: _ChunkProfiler,
     n_agents: int,
     maps: tuple[frozendict[str, int], ...],
-    attempts: list[ChunkCandidateReceipt],  # noqa: IMM001 - ledger: every profiled candidate of one admission search appends its receipt, in profiling order
-) -> SimulationChunkPlan | None:
+) -> tuple[SimulationChunkPlan | None, tuple[ChunkCandidateReceipt, ...]]:
     """Admit an agent tile by bisection, or `None` when the narrowest is refused.
+
+    Also returns the receipt of every profiled tile, in profiling order.
 
     Agents are independent, so a narrower agent tile adds no reduction and keeps
     every reduced axis whole; a narrower action block instead folds the product
@@ -846,27 +846,26 @@ def _narrow_agent_tile(
     it always returns one whose own profile was admitted.
     """
     if not maps:
-        return None
+        return None, ()
     ascending = maps[::-1]
-    admitted = _profile_independent_candidate(
-        profiler=profiler, n_agents=n_agents, widths=ascending[0], attempts=attempts
+    admitted, receipt = _profile_independent_candidate(
+        profiler=profiler, n_agents=n_agents, widths=ascending[0]
     )
+    receipts = [receipt]
     if admitted is None:
-        return None
+        return None, tuple(receipts)
     fits, refused = 0, len(ascending)
     while refused - fits > 1:
         middle = (fits + refused) // 2
-        candidate = _profile_independent_candidate(
-            profiler=profiler,
-            n_agents=n_agents,
-            widths=ascending[middle],
-            attempts=attempts,
+        candidate, receipt = _profile_independent_candidate(
+            profiler=profiler, n_agents=n_agents, widths=ascending[middle]
         )
+        receipts.append(receipt)
         if candidate is None:
             refused = middle
         else:
             fits, admitted = middle, candidate
-    return admitted
+    return admitted, tuple(receipts)
 
 
 def _admit_anchor_then_descend(
@@ -874,16 +873,18 @@ def _admit_anchor_then_descend(
     profiler: _ChunkProfiler,
     candidates: tuple[int, ...],
     choices: tuple[frozendict[str, int], ...],
-    attempts: list[ChunkCandidateReceipt],  # noqa: IMM001 - ledger: every profiled candidate of one admission search appends its receipt, in profiling order
+    attempts: tuple[ChunkCandidateReceipt, ...],
     budget: int,
-) -> tuple[SimulationChunkPlan, str, str]:
+) -> tuple[SimulationChunkPlan, str, str, tuple[ChunkCandidateReceipt, ...]]:
     """Admit an anchor map after a largest-candidate refusal, then descend.
 
     The full map is tried at the anchor first, then a distinct bootstrap map. The
     admitted map is frozen while the remaining frontier is profiled largest first;
     the pair already refused at the top is not repeated. Returns the selected plan
-    with its stopping and anchor-map reasons.
+    with its stopping and anchor-map reasons, and the receipts of the candidates it
+    profiled after the earlier `attempts`, in profiling order.
     """
+    receipts: list[ChunkCandidateReceipt] = []
     anchor = candidates[0]
     largest = candidates[-1]
     map_reason = "full/bootstrap maps identical; duplicate suppressed"
@@ -896,18 +897,19 @@ def _admit_anchor_then_descend(
             continue
         if index:
             map_reason = "full anchor rejected; bootstrap profiled"
-        selected = _profile_independent_candidate(
-            profiler=profiler, n_agents=anchor, widths=widths, attempts=attempts
+        selected, receipt = _profile_independent_candidate(
+            profiler=profiler, n_agents=anchor, widths=widths
         )
+        receipts.append(receipt)
         if selected is not None:
             break
     if selected is None:
         raise ExecutionPlanningError(
             "no anchor map fits after top-first admission in the bounded "
             f"independent frontier with the {budget}-byte device budget "
-            f"({len(attempts)} complete profiles; {map_reason});"
+            f"({len(attempts) + len(receipts)} complete profiles; {map_reason});"
             f"{profiler.runtime.execution.device_memory_cap_note()} "
-            "rejected attempts: " + repr(tuple(attempts))
+            "rejected attempts: " + repr((*attempts, *receipts))
         )
     reason = "descending candidates rejected; admitted anchor retained"
     frozen_widths = selected.profile.axis_widths
@@ -915,17 +917,15 @@ def _admit_anchor_then_descend(
         # Revisit the top only if anchor fallback changed the entire width map.
         if extent == largest and dict(frozen_widths) == dict(choices[0]):
             continue
-        larger = _profile_independent_candidate(
-            profiler=profiler,
-            n_agents=extent,
-            widths=frozen_widths,
-            attempts=attempts,
+        larger, receipt = _profile_independent_candidate(
+            profiler=profiler, n_agents=extent, widths=frozen_widths
         )
+        receipts.append(receipt)
         if larger is not None:
             selected = larger
             reason = "first fitting descending candidate admitted"
             break
-    return selected, reason, map_reason
+    return selected, reason, map_reason, tuple(receipts)
 
 
 def _profile_independent_candidate(
@@ -933,9 +933,14 @@ def _profile_independent_candidate(
     profiler: _ChunkProfiler,
     n_agents: int,
     widths: frozendict[str, int],
-    attempts: list[ChunkCandidateReceipt],  # noqa: IMM001 - ledger: every profiled candidate of one admission search appends its receipt, in profiling order
-) -> SimulationChunkPlan | None:
-    """Profile once, keeping scalar evidence and no rejected executable owners."""
+) -> tuple[SimulationChunkPlan | None, ChunkCandidateReceipt]:
+    """Profile once, keeping scalar evidence and no rejected executable owners.
+
+    Returns:
+        The plan when the profile is admitted, else `None`, and the candidate's
+        receipt.
+
+    """
     started = perf_counter()
     profile = profiler.profile_widths(n_agents=n_agents, widths=widths)
     elapsed = perf_counter() - started
@@ -969,23 +974,22 @@ def _profile_independent_candidate(
                 required_bytes=required[device],
             )
         )
-    attempts.append(
-        ChunkCandidateReceipt(
-            n_agents=n_agents,
-            padded_population=profile.padded_population,
-            chunk_count=profile.padded_population // n_agents,
-            axis_widths=profile.axis_widths,
-            admitted=admitted,
-            devices=tuple(devices),
-            profile_seconds=elapsed,
-            stage_entries=len(profile.stages) + len(profile.host_stages),
-        )
+    receipt = ChunkCandidateReceipt(
+        n_agents=n_agents,
+        padded_population=profile.padded_population,
+        chunk_count=profile.padded_population // n_agents,
+        axis_widths=profile.axis_widths,
+        admitted=admitted,
+        devices=tuple(devices),
+        profile_seconds=elapsed,
+        stage_entries=len(profile.stages) + len(profile.host_stages),
     )
-    return (
+    plan = (
         SimulationChunkPlan(profile=profile, required_bytes=required)
         if admitted
         else None
     )
+    return plan, receipt
 
 
 def _common_axes(

@@ -886,9 +886,12 @@ def test_a_type_view_two_carriers_share_is_released_after_the_second_commit(
 
     # keyword-only-exempt: primary-argument=self
     def observed(
-        self: PeriodTransferCache, *, key: tuple[Hashable, Hashable]
+        self: PeriodTransferCache,
+        *,
+        key: tuple[Hashable, Hashable],
+        pending_outputs: tuple[jax.Array, ...],
     ) -> tuple[ReleaseRecord, ...]:
-        released = commit(self, key=key)
+        released = commit(self, key=key, pending_outputs=pending_outputs)
         commits.append((key, len(released)))
         return released
 

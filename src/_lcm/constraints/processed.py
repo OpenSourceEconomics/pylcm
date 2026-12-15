@@ -20,6 +20,7 @@ from _lcm.constraints.ir import Compare, Const, conjuncts, dependencies_of
 from _lcm.post_decision_bound import _PostDecisionLowerBound
 from _lcm.typing import ConstraintFunction, FunctionName
 from lcm.condition import Condition, Ref
+from lcm.phased import Phased
 from lcm.typing import BoolND, UserFunction, ValueND
 lazy from _lcm.constraints.materialize import as_constraint_function
 
@@ -108,6 +109,35 @@ class ProcessedConstraint:
 
         """
         return self.condition.evaluate(**values)
+
+
+def resolved_constraint_declarations(
+    *, constraints: frozendict[FunctionName, ConstraintLike | Phased | None]
+) -> frozendict[FunctionName, ConstraintLike]:
+    """Return a finalized regime's constraint declarations.
+
+    The phase grammar refuses `Phased` in the constraints slot and finalization
+    resolves a `None` mask, so every entry is a declaration.
+
+    Raises:
+        TypeError: If an entry is still `Phased` or `None`.
+
+    """
+    return frozendict(
+        {
+            name: _resolved(name=name, declaration=declaration)
+            for name, declaration in constraints.items()
+        }
+    )
+
+
+def _resolved(
+    *, name: FunctionName, declaration: ConstraintLike | Phased | None
+) -> ConstraintLike:
+    if declaration is None or isinstance(declaration, Phased):
+        msg = f"The constraint {name!r} is not resolved to a declaration."
+        raise TypeError(msg)
+    return declaration
 
 
 def normalize_constraints(

@@ -954,7 +954,7 @@ class ComponentSchedule:
         self._solve = solve
         self._cache = ExecutableCache()
         self._logger = logger
-        self._feasibility_warnings: FeasibilityWarnings = {}
+        self._feasibility_warnings = FeasibilityWarnings()
         self._unflushed_codes: list[int] = []  # noqa: IMM001 - ledger: codes solved since the last flush, cleared by each flush
         self._retained = RetainedComponentValues(
             regime_names=regime_names,
@@ -1060,7 +1060,7 @@ class ComponentSchedule:
         every_code = tuple(component.code for component in self._components)
         emit_component_feasibility_warnings(
             logger=self._logger,
-            counts=self._feasibility_warnings,
+            counts=self._feasibility_warnings.drain(),
             scope=""
             if not codes or (self._agent_codes is None and codes == every_code)
             else f", {self._components[0].state_name} codes {codes} only",

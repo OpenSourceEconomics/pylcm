@@ -1160,9 +1160,7 @@ class _SamePeriodReferenceReader:
 
     @no_type_check
     def __call__(self, **kwargs: ParamsLeaf) -> FloatND:
-        regime_to_V = cast(  # noqa: IMM008 - `**kwargs` slot; the fold binds the frozendict of values
-            "frozendict[RegimeName, FloatND]", kwargs[self.v_mapping_arg]
-        )
+        regime_to_V = kwargs[self.v_mapping_arg]
         # Read the declared member's slice of the reference V (state axes only
         # remain).
         V_ref = regime_to_V[self.ref.regime][..., self.ref.member_index]
@@ -4429,13 +4427,10 @@ def _build_target_continuation(
         fixed_value_axes=fixed_value_axes,
         original_node_axes=original_axes if reader_does_arithmetic else (),
         original_value_axes=() if reader_does_arithmetic else original_axes,
-        next_V=cast(  # noqa: IMM008 - `productmap` returns an untyped callable; the reader returns this pair
-            "Callable[..., FloatND | tuple[FloatND, IntND]]",
-            productmap(
-                func=cast("Callable[..., ArrayTree]", mapped_interpolator),
-                variables=node_variables,
-                batch_sizes=dict.fromkeys(node_variables, 0),
-            ),
+        next_V=productmap(
+            func=mapped_interpolator,
+            variables=node_variables,
+            batch_sizes=dict.fromkeys(node_variables, 0),
         ),
         # Read off the MAPPED interpolator: a gated target's gate carries free
         # parameters of its own, and naming them here is how they reach the

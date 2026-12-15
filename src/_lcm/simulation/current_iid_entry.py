@@ -34,6 +34,7 @@ from _lcm.simulation.memory import (
     run_simulation_operation,
     run_simulation_producer,
 )
+from _lcm.simulation.output_types import mapping_of
 from _lcm.simulation.random import create_simulation_key
 from _lcm.simulation.random_address import RandomAddress, draw_row_keys
 from _lcm.time import TimeAxis
@@ -737,11 +738,9 @@ class _MappedEntryFrames:
         rows: UInt32[jax.Array | np.ndarray, "rows 2"],
     ) -> BoolND:
         def cell(payload: frozendict[str, PytreeValue]) -> BoolND:
-            state = cast("frozendict[ReferenceName, FloatND | IntND]", payload["state"])  # noqa: IMM008 - jax.vmap callback: the payload's values arrive typed only as pytrees
-            physical = cast(  # noqa: IMM008 - jax.vmap callback: the payload's values arrive typed only as pytrees
-                "frozendict[ShockName, FloatND | IntND]", payload["physical"]
-            )
-            supplied = cast("frozendict[ShockName, FloatND | IntND]", payload["values"])  # noqa: IMM008 - jax.vmap callback: the payload's values arrive typed only as pytrees
+            state = mapping_of(payload["state"], leaf=jax.Array)
+            physical = mapping_of(payload["physical"], leaf=jax.Array)
+            supplied = mapping_of(payload["values"], leaf=jax.Array)
             row = cast('UInt32[jax.Array | np.ndarray, "2"]', payload["row"])
             bindings = query_producing_bindings(queries=self.queries)
             frame = CurrentIIDDrawFrame(

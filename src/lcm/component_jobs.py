@@ -92,7 +92,7 @@ from _lcm.solution.component_fragments import (
 )
 from _lcm.transition_checks import validate_transitions
 from _lcm.typing import FlatParams, FrozenJSONValue, InitialConditions, JSONValue
-from _lcm.utils.containers import freeze_json
+from _lcm.utils.containers import freeze_json, thaw_json
 from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError, SolutionIntegrityError
 from lcm.model import _VALUES_RETAINED_ON_THE_HOST, Model
@@ -921,7 +921,7 @@ def _planned_rows(
 def _job_row_checksum(*, job: int, codes: tuple[int, ...], rows: np.ndarray) -> str:
     """Checksum the ordered original rows owned by one planned job."""
     return array_checksum(
-        identity={"kind": "component-job-rows", "job": job, "codes": list(codes)},
+        identity=frozendict({"kind": "component-job-rows", "job": job, "codes": codes}),
         array=rows,
     )
 
@@ -1183,7 +1183,7 @@ def _fail_if_execution_differs(
             "The jobs ran on different kinds of execution, whose values need not "
             "agree bit for bit: "
             + "; ".join(
-                f"job {fragment.job}: {dict(fragment.execution)!r}"
+                f"job {fragment.job}: {thaw_json(fragment.execution)!r}"
                 for fragment in fragments
             )
             + ". Rerun the jobs on one kind of node."

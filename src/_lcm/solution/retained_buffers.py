@@ -75,7 +75,7 @@ if TYPE_CHECKING:
 
     # A value the budget walk reaches: a store, entry, authority, owned view or
     # prepared reader, a payload or inert metadata, or a container of those.
-    type _RetainedValue = (  # noqa: IMM002 - the walk accepts the lists a stored payload tree may hold
+    type _RetainedValue = (
         ArtifactPayload
         | PytreeValue
         | _SolutionValuesInput
@@ -93,7 +93,6 @@ if TYPE_CHECKING:
         | bytes
         | Fraction
         | tuple[_RetainedValue, ...]
-        | list[_RetainedValue]
         | frozendict[int, _RetainedValue]
         | frozendict[RegimeName, _RetainedValue]
         | frozendict[tuple[int, RegimeName], _RetainedValue]
@@ -287,8 +286,8 @@ class _RetainedBuffers:
             BoundInputStatus,
             QueryInputStatus,
             ContinuationReadCounts,
-        ):
-            for child in tuple.__iter__(cast("tuple[_RetainedValue, ...]", value)):  # noqa: IMM008 - checked above: one of the exact tuple record types
+        ) and isinstance(value, tuple):
+            for child in tuple.__iter__(value):
                 self.collect(child)
             return
         if type(value) is not PreparedReplayReader:

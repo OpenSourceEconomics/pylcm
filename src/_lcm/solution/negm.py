@@ -97,6 +97,7 @@ from _lcm.solution.feasibility import (
     merge_bound_input_status,
     merge_continuation_read_counts,
     merge_query_input_status,
+    output_channels,
     reduce_bound_input_status,
     reduce_continuation_read_counts,
     reduce_query_input_status,
@@ -1232,15 +1233,16 @@ class _NEGMPeriodKernel:
                 )
             )
         )
-        V_arr, carry = cast(  # noqa: IMM008 - jit result: the adjuster program's value and carry
-            "tuple[FloatND, EGMCarry]",
-            compiled_cores["outer_sweep"](
+        V_arr, carry = output_channels(
+            evaluated=compiled_cores["outer_sweep"](
                 **arguments,
                 **{_KEEPER_VALUE: keeper_value, _KEEPER_CARRY: keeper_carry},
             ),
+            count=2,
         )
         return KernelOutput(
-            value=V_arr, continuations=frozendict({EGM_CONTINUATION: carry})
+            value=cast("FloatND", V_arr),
+            continuations=frozendict({EGM_CONTINUATION: cast("EGMCarry", carry)}),
         )
 
 
@@ -1415,9 +1417,11 @@ def _nested_tuple_roles(
     *, roles: OutputRoleTree
 ) -> BoundedResult[tuple[OutputRoleTree, ...]]:
     """Require the bounded tuple roles already declared by the nested DC producer."""
-    if type(roles) is not BoundedResult or type(roles.output) is not tuple:
+    if not isinstance(roles, BoundedResult) or type(roles) is not BoundedResult:
         raise TypeError("A nested DC program must declare bounded tuple roles.")
-    return cast("BoundedResult[tuple[OutputRoleTree, ...]]", roles)  # noqa: IMM008 - checked above: a BoundedResult whose output is exactly a tuple
+    if type(roles.output) is not tuple:
+        raise TypeError("A nested DC program must declare bounded tuple roles.")
+    return roles
 
 
 def _stacked_nested_carry_roles(

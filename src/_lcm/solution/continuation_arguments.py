@@ -24,26 +24,24 @@ class MarginalLeafArguments:
     def __call__(
         self, context: CoreBuildContext
     ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
-        arguments = dict(self.inner(context))
-        carries = dict(
-            cast(  # noqa: IMM008 - built as a frozendict by the inner builder; PytreeValue cannot say so
-                "frozendict[RegimeName, PytreeValue]",
-                arguments["next_regime_to_continuation"],
-            )
-        )
+        arguments = self.inner(context)
+        carries = arguments["next_regime_to_continuation"]
+        if not isinstance(carries, frozendict):
+            raise TypeError("A marginal-leaf program requires a continuation mapping.")
         carry = carries[self.target]
         if not isinstance(carry, EGMCarry):
             raise TypeError("A marginal-leaf program requires an EGMCarry input.")
-        carries[self.target] = frozendict(
+        unmarginal = frozendict(
             {
                 field.name: getattr(carry, field.name)
                 for field in fields(EGMCarry)
                 if field.name != "marginal_utility"
             }
         )
-        arguments["next_regime_to_continuation"] = frozendict(carries)
-        arguments[MARGINAL_ARGUMENT] = carry.marginal_utility
-        return frozendict(arguments)
+        return arguments | {
+            "next_regime_to_continuation": carries | {self.target: unmarginal},
+            MARGINAL_ARGUMENT: carry.marginal_utility,
+        }
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -55,15 +53,13 @@ class MarginalLeafCore:
 
     def __call__(self, **arguments: PytreeValue) -> PytreeValue:
         marginal = cast("FloatND", arguments.pop(MARGINAL_ARGUMENT))
-        carries = dict(
-            cast(  # noqa: IMM008 - jax operand: the frozendict MarginalLeafArguments built, typed PytreeValue
-                "frozendict[RegimeName, PytreeValue]",
-                arguments["next_regime_to_continuation"],
-            )
-        )
-        residual = cast(  # noqa: IMM008 - jax operand: the residual frozendict MarginalLeafArguments built
-            "frozendict[str, FloatND | EGMQueryData | None]", carries[self.target]
-        )
+        continuations = arguments["next_regime_to_continuation"]
+        if not isinstance(continuations, frozendict):
+            raise TypeError("A marginal-leaf core requires a continuation mapping.")
+        carries = dict(continuations)
+        residual = carries[self.target]
+        if not isinstance(residual, frozendict):
+            raise TypeError("A marginal-leaf core requires the residual carry fields.")
         carries[self.target] = EGMCarry(
             endog_grid=cast("FloatND", residual["endog_grid"]),
             value=cast("FloatND", residual["value"]),

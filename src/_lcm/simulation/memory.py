@@ -94,13 +94,13 @@ class SimulationMemory:
 
     def __post_init__(self) -> None:
         """Start the call's held, period and snapshot bookkeeping empty."""
-        self._held: list[PytreeByPeriod] = []  # noqa: IMM001 - ledger: host intermediates the unit holds until its commit
+        self._held: tuple[PytreeByPeriod, ...] = ()
         self._period_generation: int | None = None
         self._period_footprint = _EMPTY_FOOTPRINT
         self._period_stable = True
-        self._snapshots: dict[  # noqa: IMM001 - cache: footprint snapshots per device set for the call
+        self._snapshots: frozendict[
             tuple[jax.Device, ...] | None, tuple[tuple[int, int | None], _Footprint]
-        ] = {}
+        ] = frozendict()
         # The dataclass assigned the owner fields before `ledger` existed, so bind
         # their initial values now; every later assignment goes through the hook.
         for name in (*_LEDGER_FOOTPRINT_FIELDS, *_LEDGER_TREE_FIELDS):
@@ -124,7 +124,7 @@ class SimulationMemory:
             if name == "unit_inputs":
                 # Rebinding the unit roots has always discarded the temporaries
                 # held since the previous rebinding; release their owners too.
-                self._held = []  # noqa: IMM009 - ledger: rebinding the unit roots starts a new held list
+                self._held = ()
                 self.ledger.release_prefix(prefix=_HELD_PREFIX)
             if _is_empty(tree=tree):
                 # Releasing an owner set needs no measurement, only an epoch.
@@ -162,7 +162,7 @@ class SimulationMemory:
                 else union_buffer_footprints(footprints=(base, period), devices=devices)
             )
             if self._period_stable:
-                self._snapshots[devices] = (key, combined)
+                self._snapshots = self._snapshots | {devices: (key, combined)}
         if _is_empty(tree=additional):
             return combined
         jax.block_until_ready(additional)
@@ -199,7 +199,7 @@ class SimulationMemory:
         The owner joins the unit's live list and its spans are measured once here,
         so an admission check later in the same unit never re-walks it.
         """
-        self._held.append(tree)
+        self._held = (*self._held, tree)
         self.ledger.measure(owner=f"{_HELD_PREFIX}{len(self._held)}", tree=tree)
 
     def before_transfer(

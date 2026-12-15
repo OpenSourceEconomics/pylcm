@@ -248,7 +248,7 @@ def _composition_action_available(
     def at_node(shocks: frozendict[ShockName, FloatND | IntND]) -> BoolND:
         return jnp.asarray(
             call_with_declared_arguments(
-                function=predicate, operands={**arguments, **shocks}
+                function=predicate, operands=frozendict({**arguments, **shocks})
             )
         ).astype(bool)
 
@@ -1546,9 +1546,9 @@ class InformationQueryCell:
                 **source,
                 "period": fixed["period"],
                 "age": fixed["age"],
-                _PHYSICAL_CONTEXTS: {
-                    name: frame.physical for name, frame in frames.items()
-                },
+                _PHYSICAL_CONTEXTS: frozendict(
+                    {name: frame.physical for name, frame in frames.items()}
+                ),
             }
         )
         return _query_availability(node=node, available=available)
@@ -1573,9 +1573,9 @@ class InformationQueryCell:
                 **source,
                 "period": fixed["period"],
                 "age": fixed["age"],
-                _PHYSICAL_CONTEXTS: {
-                    name: frame.physical for name, frame in frames.items()
-                },
+                _PHYSICAL_CONTEXTS: frozendict(
+                    {name: frame.physical for name, frame in frames.items()}
+                ),
             }
         )
         mapped = _mapped_query_states(node=node, available=available, guard=guard)
@@ -1976,9 +1976,9 @@ class InformationQueryCell:
         available = frozendict(
             {
                 **source,
-                _PHYSICAL_CONTEXTS: {
-                    name: frame.physical for name, frame in frames.items()
-                },
+                _PHYSICAL_CONTEXTS: frozendict(
+                    {name: frame.physical for name, frame in frames.items()}
+                ),
             }
         )
 
@@ -2246,10 +2246,15 @@ class InformationQueryCell:
                     {
                         **self.fixed,
                         **physical,
-                        _PHYSICAL_CONTEXTS: {
-                            **{name: frame.physical for name, frame in frames.items()},
-                            self.name: physical,
-                        },
+                        _PHYSICAL_CONTEXTS: frozendict(
+                            {
+                                **{
+                                    name: frame.physical
+                                    for name, frame in frames.items()
+                                },
+                                self.name: physical,
+                            }
+                        ),
                     }
                 ),
                 projection_operands=self.projection_operands,
@@ -2296,9 +2301,9 @@ class InformationQueryCell:
                         **source,
                         "period": self.fixed["period"],
                         "age": self.fixed["age"],
-                        _PHYSICAL_CONTEXTS: {
-                            name: frame.physical for name, frame in frames.items()
-                        },
+                        _PHYSICAL_CONTEXTS: frozendict(
+                            {name: frame.physical for name, frame in frames.items()}
+                        ),
                     }
                 ),
                 codes=codes,
@@ -2367,13 +2372,15 @@ class InformationQueryCell:
                         {
                             **self.fixed,
                             **physical,
-                            _PHYSICAL_CONTEXTS: {
-                                **{
-                                    name: frame.physical
-                                    for name, frame in frames.items()
-                                },
-                                self.name: physical,
-                            },
+                            _PHYSICAL_CONTEXTS: frozendict(
+                                {
+                                    **{
+                                        name: frame.physical
+                                        for name, frame in frames.items()
+                                    },
+                                    self.name: physical,
+                                }
+                            ),
                         }
                     ),
                     projection_operands=self.projection_operands,

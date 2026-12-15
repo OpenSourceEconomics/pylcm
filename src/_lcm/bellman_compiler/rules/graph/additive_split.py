@@ -119,9 +119,9 @@ def _rewrite(*, target: GraphTarget) -> tuple[Decision, ...]:
                 bodies=tuple(p.function for p in group),
             )
         )
-        ir.exact_scopes[fid] = tuple(scope)
-        ir.declared_scopes[fid] = tuple(scope)
-    ir.factors[:] = new_factors + [f for f in ir.factors if f.id != "u0"]
+        ir.exact_scopes = ir.exact_scopes | {fid: tuple(scope)}
+        ir.declared_scopes = ir.declared_scopes | {fid: tuple(scope)}
+    ir.factors = (*new_factors, *(f for f in ir.factors if f.id != "u0"))
     expr = " ".join(labels).lstrip("+ ")
     return (
         Decision(

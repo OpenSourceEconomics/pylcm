@@ -63,7 +63,10 @@ import jax.numpy as jnp
 from dags import concatenate_functions, get_ancestors
 
 from _lcm.constraints.bounds import lower_bound_declaration
-from _lcm.constraints.processed import ConstraintLike, normalize_constraints
+from _lcm.constraints.processed import (
+    normalize_constraints,
+    resolved_constraint_declarations,
+)
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.outer_search import FiniteOuterGrid
 from _lcm.egm.preferences import BoundUtilityOfAction, concatenate_felicity
@@ -469,9 +472,8 @@ def fail_if_declared_lower_bound_disagrees_with_the_grid(
     # `None` mask is resolved at finalization, so every value here is a
     # declaration normalization accepts.
     normalized = normalize_constraints(
-        constraints=cast(  # noqa: IMM008 - value is already a frozendict; cast narrows its value type
-            "frozendict[FunctionName, ConstraintLike]",
-            user_regime.decomposed_constraints,
+        constraints=resolved_constraint_declarations(
+            constraints=user_regime.decomposed_constraints
         )
     )
     for constraint_name, constraint in normalized.items():

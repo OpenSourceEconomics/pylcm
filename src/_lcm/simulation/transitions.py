@@ -26,6 +26,7 @@ from _lcm.processes.iid import _IIDProcess
 from _lcm.processes.joint_normal_lowering import _JointNormalCoordinate
 from _lcm.simulation.agent_groups import AgentRows
 from _lcm.simulation.memory import SimulationMemory, run_simulation_operation
+from _lcm.simulation.output_types import mapping_of, nested_mapping_of
 from _lcm.simulation.program_arguments import transition_arguments
 from _lcm.simulation.random import generate_simulation_keys
 from _lcm.simulation.random_address import RandomAddress, draw_categorical_index
@@ -458,8 +459,7 @@ def calculate_next_states(
     )
 
     states_with_next_prefix = (
-        cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
-            "frozendict[RegimeName, frozendict[str, FloatND | IntND]]",
+        nested_mapping_of(
             execute_simulation_program(
                 programs=regime.simulation.programs,
                 family="transition",
@@ -479,6 +479,7 @@ def calculate_next_states(
                     params=regime_params,
                 ),
             ),
+            leaf=jax.Array,
         )
         if period in regime.simulation.programs.transition
         else frozendict()
@@ -571,8 +572,7 @@ def calculate_next_regime_membership(
             for name in regime.simulation.carried_grids
         }
     )
-    regime_transition_probs = cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
-        "frozendict[RegimeName, FloatND]",
+    regime_transition_probs = mapping_of(
         execute_simulation_program(
             programs=regime.simulation.programs,
             family="route",
@@ -589,6 +589,7 @@ def calculate_next_regime_membership(
                 params=regime_params,
             ),
         ),
+        leaf=jax.Array,
     )
     # The realized rows are checked on the law's full output, before the
     # projection below could hide mass outside the targets and before the draw,

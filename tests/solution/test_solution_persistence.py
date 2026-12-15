@@ -2031,11 +2031,11 @@ def test_a_period_archive_identity_ignores_the_written_order_of_its_arrays(
     """Arrays are stored by name, so their written order leaves the manifest alone."""
     arrays = frozendict({"wealth": np.arange(3.0), "consumption": np.ones(2)})
     first = write_period_archive(
-        path=tmp_path / "first.h5", metadata={"period": 0}, arrays=arrays
+        path=tmp_path / "first.h5", metadata=frozendict({"period": 0}), arrays=arrays
     )
     second = write_period_archive(
         path=tmp_path / "second.h5",
-        metadata={"period": 0},
+        metadata=frozendict({"period": 0}),
         arrays=frozendict(
             {"consumption": arrays["consumption"], "wealth": arrays["wealth"]}
         ),

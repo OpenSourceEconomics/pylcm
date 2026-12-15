@@ -1,7 +1,7 @@
 """Retained shape-only inputs remain charged when compiled arithmetic drops them."""
 
 import logging
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Mapping
 
 import jax
 import jax.numpy as jnp
@@ -222,7 +222,7 @@ def _compile_solve_read(
     assert inventory.resident_bytes() == 0
     triple = ("acting", 0, "main")
     candidate = (triple, frozendict({}))
-    compiled: dict[Hashable, jax.stages.Compiled] = {}
+    cache = backward_induction.ExecutableCache()
     backward_induction._lower_and_compile_wave(
         new_lowerings=(("shape-only", candidate),),
         resolved_programs=frozendict({candidate: resolved}),
@@ -243,8 +243,7 @@ def _compile_solve_read(
         log_kernel_memory=False,
         n_workers=1,
         logger=logging.getLogger("unused-input-test"),
-        compiled=compiled,
-        labels={},
+        cache=cache,
     )
 
     def resident(executable: jax.stages.Compiled) -> int:
@@ -255,7 +254,7 @@ def _compile_solve_read(
             inventory=inventory,
         )
 
-    return compiled["shape-only"], resident
+    return cache.compiled["shape-only"], resident
 
 
 def test_solve_refuses_a_declared_shape_only_read_over_budget() -> None:

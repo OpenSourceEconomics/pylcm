@@ -1,8 +1,7 @@
 """Optional `additional_targets` computation for `SimulationResult.to_dataframe`."""
 
 import inspect
-from collections.abc import Callable, Sequence
-from typing import Literal
+from collections.abc import Callable
 
 import jax.numpy as jnp
 import numpy as np
@@ -25,13 +24,14 @@ from lcm.typing import BoolND, FloatND, FunctionName, IntND, UserFunction
 
 def _resolve_targets(
     *,
-    additional_targets: Sequence[FunctionName] | Literal["all"] | None,  # noqa: IMM001 - user input: the public `additional_targets` argument may be any sequence
+    additional_targets: tuple[FunctionName, ...] | str | None,
     available_targets: tuple[FunctionName, ...],
 ) -> tuple[FunctionName, ...] | None:
     """Resolve and validate additional targets.
 
     Args:
-        additional_targets: User-provided targets specification.
+        additional_targets: User-provided targets specification, a sequence frozen
+            to a tuple at the public entry; a string is `"all"` or refused.
         available_targets: Tuple of all available target names.
 
     Returns:

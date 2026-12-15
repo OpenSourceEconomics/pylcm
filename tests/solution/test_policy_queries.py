@@ -512,7 +512,7 @@ def test_noninformation_native_and_scalar_queries_keep_action_ids() -> None:
     native = jax.jit(queries._QueryCore(node=node, period=0))(
         **{
             **arguments["target"],
-            queries._SOURCE: frozendict({"wealth": jnp.asarray([0.0, 1.0])}),
+            "_lcm_query_source": frozendict({"wealth": jnp.asarray([0.0, 1.0])}),
             queries._LIVE: jnp.ones((2,), dtype=jnp.bool_),
         }
     )
@@ -1608,7 +1608,7 @@ def test_information_native_output_omits_hidden_policy_axes(
     )
     arguments = {
         **fixed,
-        queries._SOURCE: source,
+        "_lcm_query_source": source,
         queries._LIVE: live,
         queries._INFORMATION: information,
     }

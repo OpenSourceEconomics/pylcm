@@ -11,6 +11,7 @@ diagnostic-intermediates closure (built during regime canonicalization in
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Literal
 
 import jax.numpy as jnp
@@ -20,7 +21,7 @@ from _lcm.engine import StateActionSpace
 from _lcm.time import format_age
 from _lcm.typing import (
     FlatRegimeParams,
-    JSONValue,
+    FrozenJSONValue,
     PeriodToRegimeToVArr,
     QAndFArg,
     ReferenceName,
@@ -251,8 +252,82 @@ def _enrich_with_diagnostics(
         period=period,
         time_kind=time_kind,
     )
-    exc.diagnostics = summary
-    exc.add_note(_format_diagnostic_summary(summary))
+    exc.diagnostics = summary.mapping()
+    exc.add_note(summary.note())
+
+
+@dataclass(frozen=True, kw_only=True)
+class _NaNFraction:
+    """One metric's fraction overall and along each state or action."""
+
+    overall: float
+    """The fraction over every state-action pair."""
+    by_dim: frozendict[str, tuple[float, ...]]
+    """The fraction at each point of each variable, by variable name."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class _DiagnosticSummary:
+    """The NaN diagnostics of one regime and time, attached to the exception."""
+
+    regime_name: RegimeName
+    """The regime whose value function holds the NaN."""
+    time_kind: Literal["age", "period"]
+    """Whether the summary is keyed by age or by period."""
+    time_value: float | int | None
+    """The age or period of the summary."""
+    fractions: frozendict[str, _NaNFraction]
+    """Each metric's fractions, by its summary key."""
+    regime_probs: frozendict[str, float]
+    """The mean transition probability into each target regime."""
+
+    def mapping(self) -> frozendict[str, FrozenJSONValue]:
+        """Return the summary as the immutable JSON tree the exception carries."""
+        return frozendict(
+            {
+                "regime_name": self.regime_name,
+                self.time_kind: self.time_value,
+                **{
+                    key: frozendict(
+                        {"overall": fraction.overall, "by_dim": fraction.by_dim}
+                    )
+                    for key, fraction in self.fractions.items()
+                },
+                "regime_probs": self.regime_probs,
+            }
+        )
+
+    def note(self) -> str:
+        """Format the summary as a human-readable note for `Exception.add_note`."""
+        lines = [
+            (
+                f"\nDiagnostics for regime '{self.regime_name}' "
+                f"at {self.time_kind} {self.time_value}:"
+            ),
+        ]
+        u_frac = self.fractions["U_nan_fraction"].overall
+        ce_frac = self.fractions["CE_nan_fraction"].overall
+        f_feas = self.fractions["F_feasible_fraction"].overall
+        lines.append(f"  F: {f_feas:.4f} feasible")
+        lines.append(
+            f"  Among feasible state-action pairs:  "
+            f"U: {u_frac:.4f} NaN  |  CE: {ce_frac:.4f} NaN"
+        )
+        if self.regime_probs:
+            # Printed, so in a canonical order: by target name.
+            prob_parts = [f"{t}: {p:.4f}" for t, p in sorted(self.regime_probs.items())]
+            lines.append(f"  Regime probs: {' | '.join(prob_parts)}")
+        for label, key in (("U", "U_nan_fraction"), ("CE", "CE_nan_fraction")):
+            fraction = self.fractions[key]
+            if fraction.overall > 0 and fraction.by_dim:
+                lines.append(
+                    f"  {label} NaN fraction by state "
+                    "(among feasible state-action pairs):"
+                )
+                for dim_name, values in fraction.by_dim.items():
+                    formatted = ", ".join(f"{v:.2f}" for v in values)
+                    lines.append(f"    {dim_name:24s} [{formatted}]")
+        return "\n".join(lines)
 
 
 def _summarize_diagnostics(
@@ -263,8 +338,8 @@ def _summarize_diagnostics(
     age: float,
     period: int | None = None,
     time_kind: Literal["age", "period"] = "age",
-) -> dict[str, JSONValue]:
-    """Restructure the flat reduction pytree into the summary dict shape.
+) -> _DiagnosticSummary:
+    """Restructure the flat reduction pytree into the frozen summary.
 
     Pure host-side — no device computation. Consumes the output of the
     fused compute-and-reduce function built in
@@ -277,87 +352,50 @@ def _summarize_diagnostics(
             matches the productmap axes.
         regime_name: Name of the regime for the summary header.
         age: Age for the summary header.
+        period: Period for the summary header when it is keyed by period.
+        time_kind: Whether the summary is keyed by age or by period.
 
     Returns:
-        dict with per-metric `"overall"` and `"by_dim"` entries plus a
-        `"regime_probs"` mapping, suitable for `_format_diagnostic_summary`.
+        Per-metric overall and per-variable fractions plus the regime
+        probabilities.
 
     """
-    summary: dict[str, JSONValue] = {
-        "regime_name": regime_name,
-        time_kind: age if time_kind == "age" else period,
-    }
     # `regime_probs` is the one mapping-valued reduction; every other is an array.
-    arrays = {k: v for k, v in reductions.items() if not isinstance(v, frozendict)}
-    regime_probs = {
-        target: float(probability)
-        for value in reductions.values()
-        if isinstance(value, frozendict)
-        for target, probability in value.items()
-    }
-
-    for key_out, key_in in [
-        ("U_nan_fraction", "U_nan"),
-        ("CE_nan_fraction", "CE_nan"),
-        ("Q_nan_fraction", "Q_nan"),
-        ("F_feasible_fraction", "F_feasible"),
-    ]:
-        by_dim: dict[str, list[float]] = {}
-        for name in variable_names:
-            k = f"{key_in}_by_{name}"
-            if k in arrays:
-                by_dim[name] = arrays[k].tolist()
-        summary[key_out] = {
-            "overall": float(arrays[f"{key_in}_overall"]),
-            "by_dim": by_dim,
-        }
-
-    summary["regime_probs"] = regime_probs
-    return summary
-
-
-def _format_diagnostic_summary(summary: dict[str, JSONValue]) -> str:
-    """Format diagnostic summary for exception note.
-
-    Args:
-        summary: Nested summary dict as produced by `_summarize_diagnostics`.
-
-    Returns:
-        Human-readable multi-line string suitable for `Exception.add_note`.
-
-    """
-    time_kind = "age" if "age" in summary else "period"
-    lines = [
-        (
-            f"\nDiagnostics for regime '{summary['regime_name']}' "
-            f"at {time_kind} {summary[time_kind]}:"
-        ),
-    ]
-
-    u_frac = summary.get("U_nan_fraction", {}).get("overall", 0)
-    ce_frac = summary.get("CE_nan_fraction", {}).get("overall", 0)
-    f_feas = summary.get("F_feasible_fraction", {}).get("overall", 0)
-    lines.append(f"  F: {f_feas:.4f} feasible")
-    lines.append(
-        f"  Among feasible state-action pairs:  "
-        f"U: {u_frac:.4f} NaN  |  CE: {ce_frac:.4f} NaN"
+    arrays = frozendict(
+        {k: v for k, v in reductions.items() if not isinstance(v, frozendict)}
     )
-
-    probs = summary.get("regime_probs", {})
-    if probs:
-        prob_parts = [f"{t}: {p:.4f}" for t, p in sorted(probs.items())]
-        lines.append(f"  Regime probs: {' | '.join(prob_parts)}")
-
-    for label, key in (("U", "U_nan_fraction"), ("CE", "CE_nan_fraction")):
-        info = summary.get(key, {})
-        frac = info.get("overall", 0)
-        by_dim = info.get("by_dim", {})
-        if frac > 0 and by_dim:
-            lines.append(
-                f"  {label} NaN fraction by state (among feasible state-action pairs):"
+    regime_probs = frozendict(
+        {
+            target: float(probability)
+            for value in reductions.values()
+            if isinstance(value, frozendict)
+            for target, probability in value.items()
+        }
+    )
+    fractions = frozendict(
+        {
+            key_out: _NaNFraction(
+                overall=float(arrays[f"{key_in}_overall"]),
+                by_dim=frozendict(
+                    {
+                        name: tuple(arrays[f"{key_in}_by_{name}"].tolist())
+                        for name in variable_names
+                        if f"{key_in}_by_{name}" in arrays
+                    }
+                ),
             )
-            for dim_name, values in by_dim.items():
-                formatted = ", ".join(f"{v:.2f}" for v in values)
-                lines.append(f"    {dim_name:24s} [{formatted}]")
-
-    return "\n".join(lines)
+            for key_out, key_in in (
+                ("U_nan_fraction", "U_nan"),
+                ("CE_nan_fraction", "CE_nan"),
+                ("Q_nan_fraction", "Q_nan"),
+                ("F_feasible_fraction", "F_feasible"),
+            )
+        }
+    )
+    return _DiagnosticSummary(
+        regime_name=regime_name,
+        time_kind=time_kind,
+        time_value=age if time_kind == "age" else period,
+        fractions=fractions,
+        regime_probs=regime_probs,
+    )

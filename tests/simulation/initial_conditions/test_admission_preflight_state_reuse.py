@@ -208,11 +208,11 @@ def test_every_consumed_binding_and_context_is_rechecked(
             replacement["period"] = 1
         checks._validate_state_transition_single(**replacement, summary=summary)
         assert len(evaluations) == 2
-        assert len(summary.flags) == 3
+        assert len(summary._flags) == 3
         assert summary.valid() is (changed not in ("parameter", "age", "period"))
     finally:
         summary.close()
-    assert not summary.state_probabilities
+    assert not summary._probabilities
     again = checks._ValidationSummary()
     try:
         checks._validate_state_transition_single(**arguments, summary=again)
@@ -258,7 +258,7 @@ def test_reuse_keeps_reduced_flags_without_retaining_probability_grids(
     try:
         checks._validate_state_transition_single(**arguments, summary=summary)
         assert summary.valid()
-        assert summary.state_probabilities
+        assert summary._probabilities
         gc.collect()
         assert probabilities
         assert all(reference() is None for reference in probabilities)
@@ -286,7 +286,7 @@ def test_replaced_canonical_wrapper_is_evaluated_again(
         )
         checks._validate_state_transition_single(**arguments, summary=summary)
         assert len(evaluations) == 2
-        assert not summary.state_probabilities
+        assert not summary._probabilities
         assert not summary.valid()
     finally:
         summary.close()
@@ -329,7 +329,7 @@ def test_budgeted_preflight_admits_each_check_and_traces_the_law_once(
         checks._validate_state_transition_single(**arguments, summary=summary)
         checks._validate_state_transition_single(**arguments, summary=summary)
         assert (len(admissions), len(evaluations)) == (2, 1)
-        assert not summary.state_probabilities
+        assert not summary._probabilities
         assert summary.valid()
     finally:
         summary.close()

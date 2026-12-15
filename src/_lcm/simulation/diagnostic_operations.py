@@ -46,9 +46,9 @@ def profiled_transition_counts(
     prev_regime_ids: Int1D,
     new_regime_ids: Int1D,
     sorted_ids: tuple[int, ...],
-) -> list[list[int]]:  # noqa: IMM001 - ndarray.tolist output for utils.logging.log_regime_transition_counts, whose counts_factory is typed list[list[int]] outside this file set
+) -> tuple[tuple[int, ...], ...]:
     """Return host counts after admitting the exact current diagnostic operation."""
-    return memory.run(
+    counts = memory.run(
         function=transition_counts,
         arguments=frozendict(
             {
@@ -58,7 +58,8 @@ def profiled_transition_counts(
         ),
         agent_arg_names=("prev_regime_ids", "new_regime_ids"),
         static_arguments=frozendict({"sorted_ids": sorted_ids}),
-    ).tolist()
+    )
+    return tuple(tuple(row) for row in counts.tolist())
 
 
 @dataclass(frozen=True, kw_only=True)

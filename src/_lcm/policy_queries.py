@@ -111,7 +111,6 @@ from lcm.typing import (
     LoopIndex,
     RegimeName,
     StateName,
-    UserFunction,
 )
 lazy from _lcm.outside_values import (
     _TableArguments,
@@ -130,7 +129,6 @@ lazy from _lcm.regime_building.max_Q_over_a import (
 )
 lazy from _lcm.regime_building.Q_and_F import prepare_contracted_values
 
-_SOURCE = "_lcm_query_source"
 _LIVE = "_lcm_query_live"
 _PROJECTION = "_lcm_query_projection"
 _PHYSICAL_CONTEXTS = "_lcm_query_physical_contexts"
@@ -181,7 +179,7 @@ class QueryRead:
     """Actual model regime, never a synthetic scheduler name."""
     phase: Literal["solve", "simulate"]
     """Physical-law and projection phase."""
-    projection: frozendict[StateName, UserFunction]
+    projection: frozendict[StateName, Callable[..., PytreeValue]]
     """Effective target-state helpers, including their canonical code adapters."""
     state_inputs: frozenset[str]
     """Actual state ancestors of the demanded action problem and laws."""
@@ -330,7 +328,9 @@ class QueryNode:
     """The same bound once-paid source adjustments used by the decision."""
     ancestors: tuple[str, ...] = ()
     """Exact producing contexts along the mapped source path."""
-    source_projection: frozendict[StateName, UserFunction] = frozendict({})
+    source_projection: frozendict[StateName, Callable[..., PytreeValue]] = frozendict(
+        {}
+    )
     """Immediate caller-to-target binding for exact shared-law admission."""
     observation_sources: frozendict[ShockGroupName, QueryKey] = frozendict({})
     """Target-only observed group to its exact producing mapped query context."""
@@ -721,7 +721,7 @@ class ScalarPolicyQueries:
                     **physical,
                     "period": fixed["period"],
                     "age": fixed["age"],
-                    _PHYSICAL_CONTEXTS: {self.root: physical},
+                    _PHYSICAL_CONTEXTS: frozendict({self.root: physical}),
                 }
             ),
         )
@@ -746,7 +746,7 @@ class ScalarPolicyQueries:
                     **physical,
                     "period": fixed["period"],
                     "age": fixed["age"],
-                    _PHYSICAL_CONTEXTS: {self.root: physical},
+                    _PHYSICAL_CONTEXTS: frozendict({self.root: physical}),
                 }
             ),
         )
@@ -771,7 +771,7 @@ class ScalarPolicyQueries:
                 {
                     **states,
                     **physical,
-                    _PHYSICAL_CONTEXTS: {self.root: physical},
+                    _PHYSICAL_CONTEXTS: frozendict({self.root: physical}),
                 }
             ),
         )
@@ -797,7 +797,7 @@ class ScalarPolicyQueries:
                 {
                     **states,
                     **physical,
-                    _PHYSICAL_CONTEXTS: {self.root: physical},
+                    _PHYSICAL_CONTEXTS: frozendict({self.root: physical}),
                 }
             ),
         )
@@ -1018,7 +1018,11 @@ class ScalarPolicyQueries:
                 source=states,
                 node=root,
                 fixed=frozendict(
-                    {**fixed, **physical, _PHYSICAL_CONTEXTS: {self.root: physical}}
+                    {
+                        **fixed,
+                        **physical,
+                        _PHYSICAL_CONTEXTS: frozendict({self.root: physical}),
+                    }
                 ),
                 projection_operands=cast("ProjectionOperands", fixed[_PROJECTION]),
             )
@@ -1566,7 +1570,7 @@ class _QueryChunks:
             evaluations: dict[str, EvaluatedQAndF] = {}
             for step in self.schedule:
                 arguments = dict(query_arguments[step.name])
-                arguments[_SOURCE], arguments[_LIVE] = source, live
+                arguments[_LIVE] = live
                 arguments.update(
                     {
                         operand: answers[producer]
@@ -1578,11 +1582,15 @@ class _QueryChunks:
                         tables[name] for name in self.outside[step.name]
                     )
                 if step.name in self.raw_sources.values():
-                    evaluations[step.name] = self.cores[step.name].evaluate(**arguments)
+                    evaluations[step.name] = self.cores[step.name].evaluate(
+                        _lcm_query_source=source, **arguments
+                    )
                 producer = self.raw_sources.get(step.name, step.name)
                 if producer in evaluations:
                     arguments[_EVALUATED] = evaluations[producer]
-                answers[step.identity] = self.cores[step.name](**arguments)
+                answers[step.identity] = self.cores[step.name](
+                    _lcm_query_source=source, **arguments
+                )
             return (
                 _write_query_chunk(
                     bank=bank, start=start, answer=answers[self.schedule[-1].identity]
@@ -1843,7 +1851,12 @@ class _QueryCore:
     row_batch: int = _ROW_BATCH
     """Information support rows evaluated together per step."""
 
-    def evaluate(self, **arguments: PytreeValue) -> EvaluatedQAndF:
+    def evaluate(
+        self,
+        *,
+        _lcm_query_source: frozendict[str, FloatND | IntND],
+        **arguments: PytreeValue,
+    ) -> EvaluatedQAndF:
         """Expose an unmasked no-action payload for this chunk's proven consumers."""
         return map_lanes(
             function=_RawQueryEvaluation(
@@ -1853,20 +1866,26 @@ class _QueryCore:
                     {
                         name: value
                         for name, value in arguments.items()
-                        if name not in {*self.node.inputs, _SOURCE, _LIVE, _PROJECTION}
+                        if name not in {*self.node.inputs, _LIVE, _PROJECTION}
                     }
                 ),
                 projection_operands=cast("ProjectionOperands", arguments[_PROJECTION]),
             ),
             operands=(
                 cast("BoolND", arguments[_LIVE]),
-                cast("frozendict[str, FloatND | IntND]", arguments[_SOURCE]),  # noqa: IMM008 - a PytreeValue kwarg; the engine passes a frozendict
+                _lcm_query_source,
             ),
         )
 
-    def __call__(self, **arguments: PytreeValue) -> PolicyAnswer:
+    # `_lcm_query_source` carries the chunk's source states.
+    def __call__(
+        self,
+        *,
+        _lcm_query_source: frozendict[str, FloatND | IntND],
+        **arguments: PytreeValue,
+    ) -> PolicyAnswer:
         """Select target actions at mapped coordinates, retaining common tuples."""
-        source = cast("frozendict[str, FloatND | IntND]", arguments[_SOURCE])  # noqa: IMM008 - a PytreeValue kwarg; the engine passes a frozendict
+        source = _lcm_query_source
         live = cast("BoolND", arguments[_LIVE])
         dependencies = {
             name: cast("PolicyAnswer", arguments[name]) for name in self.node.inputs
@@ -1878,7 +1897,6 @@ class _QueryCore:
                 if name
                 not in {
                     *self.node.inputs,
-                    _SOURCE,
                     _LIVE,
                     _PROJECTION,
                     _EVALUATED,
@@ -2085,7 +2103,7 @@ def _query_cell(
             **source,
             "period": fixed["period"],
             "age": fixed["age"],
-            _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
+            _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, frozendict()),
             **{
                 name: fixed[name] for name in node.read.physical_inputs if name in fixed
             },
@@ -2161,7 +2179,7 @@ def _stored_cell(
                 **source,
                 "period": fixed["period"],
                 "age": fixed["age"],
-                _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
+                _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, frozendict()),
             }
         ),
         codes=frozendict({}),
@@ -2268,7 +2286,7 @@ def query_arguments(
             **source,
             "period": fixed["period"],
             "age": fixed["age"],
-            _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
+            _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, frozendict()),
             **{
                 name: value
                 for name, value in fixed.items()
@@ -2290,7 +2308,7 @@ def query_arguments(
                 tuple(value[..., index] for index in indices), axis=-1
             )
         arguments["next_regime_to_V_arr"] = frozendict(values)
-    arguments.setdefault(_PHYSICAL_CONTEXTS, {})
+    arguments.setdefault(_PHYSICAL_CONTEXTS, frozendict())
     return frozendict(arguments), mapped
 
 

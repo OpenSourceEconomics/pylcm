@@ -44,6 +44,7 @@ from tests.solution._callback_types import (
     MeasureVariantKwargs,
     PlanningKwargs,
     PlanningResult,
+    WaveRefusals,
 )
 from tests.solution.test_compilation_identity import _capture_lowering_keys, _model
 from tests.test_models import nbegm_ride_along_toy
@@ -387,9 +388,9 @@ def test_admission_is_checked_per_candidate_not_per_lowering_key(
         measured.append(kwargs["variant_key"])
         return original_measure(**kwargs)
 
-    def _count_wave(**kwargs: Unpack[LowerWaveKwargs]) -> None:
+    def _count_wave(**kwargs: Unpack[LowerWaveKwargs]) -> WaveRefusals:
         lowered.extend(k for k, _ in kwargs["new_lowerings"])
-        original_wave(**kwargs)
+        return original_wave(**kwargs)
 
     monkeypatch.setattr(backward_induction, "_measure_variant", _count_measure)
     monkeypatch.setattr(backward_induction, "_lower_and_compile_wave", _count_wave)

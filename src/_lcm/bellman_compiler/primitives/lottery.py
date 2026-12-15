@@ -15,7 +15,6 @@ from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
     joint_axes,
-    register,
 )
 from lcm.typing import FloatND
 
@@ -76,12 +75,10 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     )
 
 
-register(
-    Primitive(
-        kind="lottery",
-        work=_work,
-        impl=_impl,
-        temp_bytes=_temp_bytes,
-        doc=__doc__ or "",
-    )
+PRIMITIVE = Primitive(
+    kind="lottery",
+    work=_work,
+    impl=_impl,
+    temp_bytes=_temp_bytes,
+    doc=__doc__ or "",
 )

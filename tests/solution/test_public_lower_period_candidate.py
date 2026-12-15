@@ -136,9 +136,8 @@ class _WaveCallback(Protocol):
         log_kernel_memory: bool,
         n_workers: int,
         logger: logging.Logger,
-        compiled: dict[Hashable, jax.stages.Compiled],
-        labels: dict[Hashable, str],
-    ) -> None: ...
+        cache: engine.ExecutableCache,
+    ) -> frozendict[Hashable, BaseException]: ...
 
 
 class _DispatchCallback(Protocol):
@@ -229,12 +228,6 @@ class _PrepareKwargs(TypedDict):
     retention: ResultRetention
     process_grid_resolver: engine.ProcessGridResolver | None
     call_id: engine.CallId | None
-
-
-class _FallbackKwargs(TypedDict):
-    fallback_keys: dict[engine._CoreCandidate, Hashable]
-    fallback_donations: dict[engine._CoreCandidate, tuple[engine.ResolvedDonation, ...]]
-    argument_keys: dict[engine._CoreTriple, Hashable]
 
 
 pytestmark = [
@@ -385,7 +378,6 @@ def test_public_lower_period_candidate_matches_solve(
     observed: _Observed = []
     dispatched: set[_DispatchAddress] = set()
     prepare = lcm.Model._prepare_solution
-    bind_fallbacks = engine._LazyCandidateFrontier.bind_fallbacks
     identities = _capture_source_runtime_identity()
 
     def observe_prepare(
@@ -406,15 +398,8 @@ def test_public_lower_period_candidate_matches_solve(
         _observe_context,
         resolve=engine._resolve_output_layouts_and_lowering_keys,
         contexts=contexts,
+        fallback_contexts=fallback_contexts,
     )
-
-    def observe_fallbacks(
-        self: engine._LazyCandidateFrontier, **kwargs: Unpack[_FallbackKwargs]
-    ) -> None:
-        result = bind_fallbacks(self, **kwargs)
-        for candidate, key in kwargs["fallback_keys"].items():
-            fallback_contexts[candidate] = _semantic_fingerprint(_describe(key))
-        return result
 
     observe_wave = functools.partial(
         _observe_wave,
@@ -442,9 +427,6 @@ def test_public_lower_period_candidate_matches_solve(
         reference.setattr(lcm.Model, "_prepare_solution", observe_prepare)
         reference.setattr(
             engine, "_resolve_output_layouts_and_lowering_keys", observe_context
-        )
-        reference.setattr(
-            engine._LazyCandidateFrontier, "bind_fallbacks", observe_fallbacks
         )
         reference.setattr(engine, "_lower_and_compile_wave", observe_wave)
         reference.setattr(engine, "_lower_resolved_candidate", observe_lower)
@@ -587,12 +569,18 @@ def _capture_source_runtime_identity() -> Mapping[str, JSONValue]:
 
 
 def _observe_context(
-    *, resolve: _ContextResolver, contexts: _Contexts, **kwargs: Unpack[_ContextKwargs]
+    *,
+    resolve: _ContextResolver,
+    contexts: _Contexts,
+    fallback_contexts: dict[engine._CoreCandidate, str],
+    **kwargs: Unpack[_ContextKwargs],
 ) -> _ResolvedContexts:
     result = resolve(**kwargs)
     _layouts, keys, programs, _internal, _liveness, donations, _metadata, frontier = (
         result
     )
+    for candidate, key in frontier.fallback_keys().items():
+        fallback_contexts[candidate] = _semantic_fingerprint(_describe(key))
     # The initial tracer chooses an actually dispatched top-ranked candidate.
     # It does not hold frontier/program/layout objects after this call returns.
     for candidate, resolved in programs.items():
@@ -611,7 +599,7 @@ def _observe_context(
             "step": period,
             "core": core,
             "widths": _describe(resolved.tile_widths),
-            "rank": frontier.candidates_by_triple[triple].index(candidate),
+            "rank": frontier.bound_candidates(triple=triple).index(candidate),
             "primary_donated": engine._donated_arguments(
                 donations=donations[candidate]
             ),
@@ -635,7 +623,7 @@ def _observe_wave(
     fallback_contexts: dict[engine._CoreCandidate, str],
     active: _Active,
     **kwargs: Unpack[_WaveKwargs],
-) -> None:
+) -> frozendict[Hashable, BaseException]:
     assert not active
     for key, candidate in kwargs["new_lowerings"]:
         context = contexts.get(candidate)

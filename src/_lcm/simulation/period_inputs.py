@@ -14,6 +14,7 @@ from _lcm.execution.value_transfer import (
     ValueInputChannel,
 )
 from _lcm.regime_building.gated_edges import edge_may_fold_at_period
+from _lcm.simulation.output_types import mapping_of
 from _lcm.simulation.replay_inputs import PreparedReplayReader, replay_payload_reads
 from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.solution.continuation_reads import rekeyed_value_reads
@@ -240,10 +241,10 @@ def acquire_decision_inputs(
             else stored_values[target.period][target.regime]
         )
         array = owner.read(unit=name, read=read, value=stored)
-        entries = dict(cast("frozendict[str, jax.Array]", channels[channel]))  # noqa: IMM008 - every read channel holds a frozendict of arrays (next_values or a referenced value mapping); the mixed channel map types it as QAndFArg
+        entries = dict(mapping_of(channels[channel], leaf=jax.Array))
         entries[cast("str", read.source.path[0])] = array
         channels[channel] = frozendict(entries)
     return (
-        cast("frozendict[str, jax.Array]", channels.pop("next_regime_to_V_arr")),  # noqa: IMM008 - every read channel holds a frozendict of arrays (next_values or a referenced value mapping); the mixed channel map types it as QAndFArg
+        mapping_of(channels.pop("next_regime_to_V_arr"), leaf=jax.Array),
         frozendict(channels),
     )

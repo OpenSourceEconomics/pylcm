@@ -12,7 +12,12 @@ from _lcm.shock_overrides import CurrentIIDOverride
 from _lcm.simulation.agent_groups import AgentRows, read_only
 from _lcm.simulation.composition_actions import query_producing_bindings
 from _lcm.time import TimeAxis
-from _lcm.typing import ReadOnlyHostArray, RegimeNamesToIds, frozen_host_array
+from _lcm.typing import (
+    ReadOnlyBoolHostArray,
+    ReadOnlyHostArray,
+    RegimeNamesToIds,
+    frozen_host_array,
+)
 from lcm.exceptions import InvalidInitialConditionsError, InvalidSimulationInputError
 from lcm.shocks import (
     BaseInnovations,
@@ -23,6 +28,8 @@ from lcm.shocks import (
     SimulationInitialConditionsInput,
 )
 from lcm.typing import (
+    FloatND,
+    IntND,
     RegimeName,
     StateName,
     UserInitialConditions,
@@ -270,12 +277,15 @@ def gather_current_iid_overrides(
             item = bank.entries[name]
             values = item.values[rows]  # noqa: PD011 - tagged numeric record
             active = bank.starts[rows] == period
+        # A host gather is a fresh array; a device gather stays on its device.
+        gathered: FloatND | IntND | ReadOnlyHostArray = (
+            frozen_host_array(values) if isinstance(values, np.ndarray) else values
+        )
+        active_rows: ReadOnlyBoolHostArray = frozen_host_array(active)
         result[name] = CurrentIIDOverride(
             kind="base" if isinstance(item, BaseInnovations) else "physical",
-            values=frozen_host_array(values)
-            if isinstance(values, np.ndarray)
-            else values,
-            active=frozen_host_array(active),
+            values=gathered,
+            active=active_rows,
         )
     return frozendict(result)
 

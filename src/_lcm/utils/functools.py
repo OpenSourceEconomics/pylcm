@@ -42,7 +42,7 @@ _WRAPPER_ASSIGNMENTS: tuple[str, ...] = (
 
 
 def call_with_declared_arguments[T](
-    *, function: Callable[..., T], operands: dict[ReferenceName, PytreeValue]
+    *, function: Callable[..., T], operands: frozendict[ReferenceName, PytreeValue]
 ) -> T:
     """Call a bound helper using exactly its declared named operands."""
     return function(
@@ -75,9 +75,10 @@ class ComposedProjection:
     """Reserved operand holding producing-context physical frames."""
 
     def __call__(self, **operands: PytreeValue) -> UserFunctionResult:
+        frozen = frozendict(operands)
         mapped = {
             name: call_with_declared_arguments(
-                function=self.projection[name], operands=operands
+                function=self.projection[name], operands=frozen
             )
             for name in inspect.signature(self.function).parameters
             if name in self.projection
@@ -90,7 +91,9 @@ class ComposedProjection:
             "UserFunctionResult",
             call_with_declared_arguments(
                 function=self.function,
-                operands={**operands, **mapped, **contexts.get(self.source, {})},
+                operands=frozendict(
+                    {**operands, **mapped, **contexts.get(self.source, {})}
+                ),
             ),
         )
 

@@ -3,7 +3,7 @@
 import inspect
 from collections.abc import Hashable
 from dataclasses import dataclass, replace
-from typing import Literal, cast, no_type_check, overload
+from typing import Literal, no_type_check, overload
 
 import jax
 import jax.numpy as jnp
@@ -12,9 +12,9 @@ from numpy.typing import DTypeLike
 
 from _lcm.constraints.ir import Const
 from _lcm.constraints.processed import (
-    ConstraintLike,
     ProcessedConstraint,
     normalize_constraints,
+    resolved_constraint_declarations,
 )
 from _lcm.dtypes import as_canonical_float, canonical_float_dtype
 from _lcm.post_decision_bound import (
@@ -187,8 +187,8 @@ def validate_declared_bounds(
 ) -> tuple[PostDecisionBoundSpec, ...]:
     """Validate both floor spellings at every active temporal/phase resolution."""
     normalized = normalize_constraints(
-        constraints=cast(  # noqa: IMM008 - a frozendict from `decomposed_constraints`; narrows only its value type
-            "frozendict[str, ConstraintLike]", user_regime.decomposed_constraints
+        constraints=resolved_constraint_declarations(
+            constraints=user_regime.decomposed_constraints
         )
     )
     # A stochastic process has discrete topology but is read at its float node

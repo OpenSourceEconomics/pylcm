@@ -41,7 +41,7 @@ class RenegotiationQueries:
     def select(
         self,
         *,
-        arguments: dict[ReferenceName, PytreeValue],  # noqa: IMM001 - the **operands kwargs dict of the composition reducer call
+        arguments: frozendict[ReferenceName, PytreeValue],
         outside: Float1D,
         undefined: Bool1D,
         active: BoolND,
@@ -170,7 +170,9 @@ class ClippedDefault:
 
     def __call__(self, **operands: PytreeValue) -> FloatND:
         value = jnp.asarray(
-            call_with_declared_arguments(function=self.function, operands=operands)
+            call_with_declared_arguments(
+                function=self.function, operands=frozendict(operands)
+            )
         )
         if value.shape != ():
             raise ValueError("A transfer default must be scalar.")

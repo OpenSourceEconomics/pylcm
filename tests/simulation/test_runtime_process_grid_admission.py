@@ -626,7 +626,7 @@ def test_process_stages_retain_intermediates_and_place_host_constants(
         bool(host_constants),
         np.asarray(actual).tobytes() == eager.tobytes(),
         owner.temporary_roots,
-    ) == (True, case_index == 5, True, [])
+    ) == (True, case_index == 5, True, ())
 
 
 def test_refused_process_stage_releases_all_intermediate_roots(
@@ -677,7 +677,7 @@ def test_refused_process_stage_releases_all_intermediate_roots(
     assert (attempts, observed_prior_ownership, owner.temporary_roots) == (
         5,
         [True],
-        [],
+        (),
     )
 
 

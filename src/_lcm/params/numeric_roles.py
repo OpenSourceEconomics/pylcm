@@ -136,9 +136,9 @@ def merge_roles(*, name: str, left: NumericRole, right: NumericRole) -> NumericR
 
 def merge_template_params[Node](
     *,
-    left: dict[str, Node],  # noqa: IMM001 - a branch of the parameter-template builder
+    left: frozendict[str, Node],
     right: frozendict[str, Node],
-) -> dict[str, Node]:  # noqa: IMM001 - a branch of the parameter-template builder
+) -> frozendict[str, Node]:
     """Union two consumers' parameters, merging the roles of a shared leaf.
 
     The display text of a shared leaf, and a shared branch, are `right`'s.
@@ -152,7 +152,7 @@ def merge_template_params[Node](
             )
             node = cast("Node", TemplateAnnotation(str(node), role=role))  # noqa: PLW2901
         merged[name] = node
-    return merged
+    return frozendict(merged)
 
 
 def role_of_leaf(leaf: str) -> NumericRole:

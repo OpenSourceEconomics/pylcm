@@ -23,6 +23,7 @@ from beartype import beartype
 
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.certainty_equivalent import PowerMean, aggregates_nonlinearly
+from _lcm.composition_actions import resolved_projection
 from _lcm.constraints.processed import ConstraintLike
 from _lcm.grids import Grid
 from _lcm.identity_transition import _IdentityTransition
@@ -433,7 +434,7 @@ def _validate_transfer(
         for member in sorted(declaration.destinations)
         for target in (declaration.destinations[member],)
         for function in (
-            *cast("frozendict[str, UserFunction]", target.projection).values(),  # noqa: IMM008 - public field typed Mapping, frozen in __post_init__, phase resolved
+            *resolved_projection(target).values(),
             *(
                 ()
                 if target.utility_adjustment is None

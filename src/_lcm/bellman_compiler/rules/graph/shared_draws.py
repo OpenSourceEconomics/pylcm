@@ -123,13 +123,14 @@ def _rename_draws(*, ir: BellmanIR, rename: frozendict[VarName, VarName]) -> Non
         if f.fn is not None and local:
             f.fn = _injecting(fn=f.fn, local=local)
         if f.id in ir.exact_scopes:
-            ir.exact_scopes[f.id] = renamed(ir.exact_scopes[f.id])
+            ir.exact_scopes = ir.exact_scopes | {f.id: renamed(ir.exact_scopes[f.id])}
         if f.id in ir.declared_scopes:
-            ir.declared_scopes[f.id] = renamed(ir.declared_scopes[f.id])
+            ir.declared_scopes = ir.declared_scopes | {
+                f.id: renamed(ir.declared_scopes[f.id])
+            }
     ir.axis_order = renamed(ir.axis_order)
-    ir.blocks = {b: renamed(ds) for b, ds in ir.blocks.items()}
-    for d2 in rename:
-        del ir.vars[d2]
+    ir.blocks = frozendict({b: renamed(ds) for b, ds in ir.blocks.items()})
+    ir.vars = frozendict({v: var for v, var in ir.vars.items() if v not in rename})
 
 
 def _injecting(
@@ -177,7 +178,7 @@ def _factor_key(
         with params.runtime(flat):
             with params.recording() as seen:
                 closed = jax.make_jaxpr(traced)(jnp.asarray(0, jnp.int32), *xs)
-            addresses = unique_in_order(seen)
+            addresses = seen.addresses
             parameter_values = tuple(
                 params.get(regime=regime, key=key) for regime, key in addresses
             )

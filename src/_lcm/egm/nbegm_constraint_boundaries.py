@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+import jax
 from dags.tree import qname_from_tree_path
 
 from _lcm.axis_boundaries import (
@@ -18,7 +19,7 @@ from _lcm.constraints.dispositions import (
 )
 from _lcm.constraints.ir import Compare, Const
 from _lcm.constraints.routes import BoundaryCompiler, BoundConstraint
-from _lcm.typing import FunctionName, QualifiedName
+from _lcm.typing import EconFunctionKwargs, FunctionName, QualifiedName
 from lcm.condition import Ref
 from lcm.typing import (
     BoolND,
@@ -232,13 +233,13 @@ def bind_feasibility_surfaces(
 def feasibility_axis_boundaries(
     *,
     surfaces: tuple[BoundFeasibilitySurface, ...],
-    params: frozendict[str, FloatND | IntND | BoolND],
+    params: EconFunctionKwargs,
 ) -> tuple[AxisBoundary, ...]:
     """Resolve bound literal and flat-parameter thresholds into axis sources."""
     return tuple(
         AxisBoundary(
             value=(
-                params[surface.threshold.name]
+                _threshold_param(params=params, name=surface.threshold.name)
                 if isinstance(surface.threshold, Ref)
                 else surface.threshold
             ),
@@ -250,6 +251,20 @@ def feasibility_axis_boundaries(
         )
         for surface in surfaces
     )
+
+
+def _threshold_param(
+    *, params: EconFunctionKwargs, name: ReferenceName
+) -> FloatND | IntND | BoolND:
+    """Return the flat parameter a threshold names; it must be a JAX array."""
+    value = params[name]
+    if not isinstance(value, jax.Array):
+        msg = (
+            f"The feasibility threshold parameter {name!r} is not an array: "
+            f"{type(value).__name__}."
+        )
+        raise TypeError(msg)
+    return value
 
 
 def _reject(

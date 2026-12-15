@@ -274,7 +274,8 @@ class _RecentDeviceCopies:
         to the same object while its period is open, so a period still in use
         must outlive one that was merely copied earlier.
         """
-        copies = self._period(period=period)
+        self._open_period(period=period)
+        copies = self._copies[period]
         if regime not in copies:
             copies[regime] = (
                 cast("_OnDevice", stored.materialize())
@@ -293,7 +294,8 @@ class _RecentDeviceCopies:
         value on disk, is read by a background thread, so the caller goes on
         while the file is read. The next read of the value waits for it.
         """
-        copies = self._period(period=period)
+        self._open_period(period=period)
+        copies = self._copies[period]
         if regime in copies:
             return
         copies[regime] = (
@@ -302,8 +304,8 @@ class _RecentDeviceCopies:
             else _copy_to_device(stored)
         )
 
-    def _period(self, *, period: int) -> dict[RegimeName, _OnDevice | Future]:  # noqa: IMM001 - cache: the period's own entry, filled in place by its readers
-        """Return one period's copies, dropping the least recent period for it."""
+    def _open_period(self, *, period: int) -> None:
+        """Make one period the most recent, dropping the least recent period for it."""
         if period in self._copies:
             self._recency.remove(period)
         else:
@@ -311,7 +313,6 @@ class _RecentDeviceCopies:
                 del self._copies[self._recency.popleft()]
             self._copies[period] = {}
         self._recency.append(period)
-        return self._copies[period]
 
 
 def _copy_to_device(stored: jax.Array | SimulationPolicy) -> _OnDevice:
@@ -402,15 +403,24 @@ def stored_form(
         {
             period: _LazyReadMapping[RegimeName, SimulationPolicy](
                 # The view stores what it was built from, policies or lazy entries.
-                entries=cast(  # noqa: IMM008 - already a frozendict; a policy view stores policies or lazy entries
-                    "frozendict[RegimeName, SimulationPolicy | _LazyEntry]",
-                    regime_to_stored,
+                entries=frozendict(
+                    {
+                        regime: _stored_policy(stored)
+                        for regime, stored in regime_to_stored.items()
+                    }
                 ),
                 read=lambda entry: cast("SimulationPolicy", _host_payload(entry)),
             )
             for period, regime_to_stored in copies.stored.items()
         }
     )
+
+
+def _stored_policy(stored: _Stored) -> SimulationPolicy | _LazyEntry:
+    """Return a policy view's stored entry, refusing a value array."""
+    if isinstance(stored, jax.Array):
+        raise TypeError("A policy read-through view stores no value arrays.")
+    return stored
 
 
 def _host_payload(entry: _LazyEntry) -> ArtifactPayload:

@@ -1430,17 +1430,23 @@ def _read_supports(
     def record(wealth: FloatND, live: BoolND, support: BoolND) -> None:
         records.append((np.asarray(wealth), np.asarray(live), np.asarray(support)))
 
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def recorded(
-        self: policy_queries._QueryCore, **arguments: PytreeValue
+        self: policy_queries._QueryCore,
+        *,
+        _lcm_query_source: frozendict[str, FloatND | IntND],
+        **arguments: PytreeValue,
     ) -> PolicyAnswer:
-        answer = original(self, **arguments)
+        answer = original(self, _lcm_query_source=_lcm_query_source, **arguments)
         if (
             self.node.read.kind is QueryKind.RAW
             and self.node.read.target == "destination"
         ):
-            source = cast("Mapping[str, FloatND]", arguments[policy_queries._SOURCE])
             jax.debug.callback(
-                record, source["wealth"], arguments[policy_queries._LIVE], answer[2]
+                record,
+                _lcm_query_source["wealth"],
+                arguments[policy_queries._LIVE],
+                answer[2],
             )
         return answer
 

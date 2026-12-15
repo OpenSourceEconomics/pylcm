@@ -280,6 +280,25 @@ def resolve_periodized_nodes(
     )
 
 
+def resolve_periodized_user_functions(
+    *, functions: frozendict[FunctionName, UserFunction], period: int
+) -> frozendict[FunctionName, UserFunction]:
+    """Resolve every periodized user function of a phase at `period`.
+
+    Returns the input unchanged when it holds no periodized function.
+    """
+    if not any(isinstance(func, PeriodizedUserFunction) for func in functions.values()):
+        return functions
+    return frozendict(
+        {
+            name: func.resolve(period)
+            if isinstance(func, PeriodizedUserFunction)
+            else func
+            for name, func in functions.items()
+        }
+    )
+
+
 def resolve_periodized_pools_by_period(
     *,
     functions: frozendict[str, PeriodizableNode],

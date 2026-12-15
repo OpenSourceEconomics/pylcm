@@ -652,8 +652,9 @@ def visible_device_pool_limits(
 
     The query is tolerant because reporting is backend-specific: a device whose
     backend returns no counters, omits `bytes_limit`, reports a limit of 0 (an
-    on-demand pool such as the async allocator's), or fails the query
-    contributes `None`, which places no cap on a requested budget.
+    on-demand pool such as the async allocator's), or whose runtime refuses the
+    query with a `JaxRuntimeError` contributes `None`, which places no cap on a
+    requested budget. Any other failure of the query propagates.
 
     Args:
         devices: The devices to query; every device JAX reports when omitted.
@@ -672,7 +673,8 @@ def _pool_limit_bytes(*, device: SupportsMemoryStats) -> int | None:
     """Return one device's reported pool limit, or `None` if it reports none."""
     try:
         stats = device.memory_stats()
-    except Exception:  # noqa: BLE001 - backends differ in what a query may raise
+    except jax.errors.JaxRuntimeError:
+        # The runtime refused the query: the backend keeps no allocator counters.
         return None
     if stats is None:
         return None

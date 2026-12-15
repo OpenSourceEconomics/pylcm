@@ -858,8 +858,6 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 period_transfer_cache = PeriodTransferCache(
                     registry=buffer_registry,
                     consumer_counts=shared_transfer_counts,
-                    # The live list: the cache reads it fresh at every commit.
-                    pending_outputs=period_pending_outputs,
                     release_enabled=enable_jit,
                     logger=logger,
                     before_delete=None
@@ -1227,11 +1225,15 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                             result = dataclasses.replace(
                                 result, continuation_read_counts=None
                             )
+                    # Every unit of the wave has appended its outputs by now.
+                    wave_pending_outputs = tuple(period_pending_outputs)
                     for unit in wave:
                         for key in regime_shared_transfer_keys.get(
                             unit.regime, frozenset()
                         ):
-                            period_transfer_cache.commit_consumer(key=key)
+                            period_transfer_cache.commit_consumer(
+                                key=key, pending_outputs=wave_pending_outputs
+                            )
                         for closed in input_liveness.commit_successful_dispatch(
                             dispatch=(step, unit.regime)
                         ):
@@ -1245,7 +1247,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     ) = _release_closed_period_inputs(
                         ledger=input_liveness,
                         registry=buffer_registry,
-                        candidates=period_release_candidates,
+                        candidates=frozendict(period_release_candidates),
                         inputs=SolveInputMappings(
                             next_regime_to_V_arr=next_regime_to_V_arr,
                             next_regime_to_continuation=next_regime_to_continuation,
@@ -1259,6 +1261,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         if pending_work is None
                         else pending_work.before_delete,
                     )
+                    period_release_candidates.clear()
 
                 # Force the device-side reduction kernels to finish before the
                 # next period dispatches, so each period's `isnan` / `isinf`
@@ -1351,7 +1354,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 ) = _release_closed_period_inputs(
                     ledger=input_liveness,
                     registry=buffer_registry,
-                    candidates=period_release_candidates,
+                    candidates=frozendict(period_release_candidates),
                     inputs=SolveInputMappings(
                         next_regime_to_V_arr=next_regime_to_V_arr,
                         next_regime_to_continuation=next_regime_to_continuation,
@@ -1365,6 +1368,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     if pending_work is None
                     else pending_work.before_delete,
                 )
+                period_release_candidates.clear()
                 next_regime_to_V_arr, next_regime_to_continuation = (
                     _roll_continuation_inputs(
                         regimes=regimes,
@@ -1380,29 +1384,30 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 # A period with no demanded node publishes no key in any of the
                 # period mappings below, so readers see exactly the periods of the
                 # root-derived domain, as persisted archives do.
-                if period_values:
-                    # Host storage dispatches the copy here, after this period's
-                    # kernels and before the next period's, so it runs while the
-                    # next period computes. The device copy stays reachable only
-                    # through the rolled inputs, which release it once read.
-                    host_copies = (
-                        copy_values_to_host(period=step, values=period_values)
-                        if store_on_host
-                        else None
-                    )
-                    solution[step] = (
-                        period_values if host_copies is None else host_copies
-                    )
+                # Host storage dispatches the copy here, after this period's
+                # kernels and before the next period's, so it runs while the
+                # next period computes. The device copy stays reachable only
+                # through the rolled inputs, which release it once read.
+                stored_values = (
+                    copy_values_to_host(period=step, values=period_values)
+                    if store_on_host and period_values
+                    else period_values
+                )
+                if stored_values:
+                    solution[step] = stored_values
+                stored_policies: frozendict[RegimeName, SimulationPolicy] = frozendict(
+                    {}
+                )
                 if period_values and (retain_replay or period_simulation_policies):
                     # Under host storage policies travel as values do; device
                     # storage moves them to the CPU device before going on.
                     if store_on_host:
-                        simulation_policies[step] = copy_values_to_host(
+                        stored_policies = copy_values_to_host(
                             period=step, values=frozendict(period_simulation_policies)
                         )
                     else:
                         assert host_device is not None  # noqa: S101
-                        simulation_policies[step] = frozendict(
+                        stored_policies = frozendict(
                             {
                                 regime_name: jax.block_until_ready(
                                     jax.device_put(simulation_policy, host_device)
@@ -1412,26 +1417,21 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                                 )
                             }
                         )
+                    simulation_policies[step] = stored_policies
                 # Disk storage writes the period's host copies, values and
                 # policies, from a background thread and swaps each written
                 # period's copies for disk entries.
                 # Until written, the period holds its host copies, not entries.
-                if value_writer is not None and period_values:
-                    _swap_in_written_periods(
+                if value_writer is not None and stored_values:
+                    written_values, written_policies = _written_period_entries(
                         written=value_writer.submit(
                             period=step,
-                            values=cast(  # noqa: IMM008 - the period's frozendict, not yet written, so it holds device arrays
-                                "frozendict[RegimeName, jax.Array]",
-                                solution[step],
-                            ),
-                            policies=cast(  # noqa: IMM008 - the period's frozendict, not yet written, so it holds policies
-                                "frozendict[RegimeName, SimulationPolicy]",
-                                simulation_policies.get(step, frozendict({})),
-                            ),
-                        ),
-                        solution=solution,
-                        simulation_policies=simulation_policies,
+                            values=stored_values,
+                            policies=stored_policies,
+                        )
                     )
+                    solution.update(written_values)
+                    simulation_policies.update(written_policies)
                 if period_generated_replay_authorities:
                     generated_replay_authorities[step] = frozendict(
                         period_generated_replay_authorities
@@ -1508,11 +1508,11 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     )
 
             if value_writer is not None:
-                _swap_in_written_periods(
-                    written=value_writer.drain(),
-                    solution=solution,
-                    simulation_policies=simulation_policies,
+                written_values, written_policies = _written_period_entries(
+                    written=value_writer.drain()
                 )
+                solution.update(written_values)
+                simulation_policies.update(written_policies)
 
             if diagnostics_enabled or stats_enabled:
                 try:
@@ -2839,7 +2839,8 @@ def _drain_V_arr_shards(
     jax.block_until_ready(array_leaves)
 
 
-type _InputDispatch = tuple[int, RegimeName] | tuple[int, RegimeName, RegimeName]
+type _FoldDispatch = tuple[int, RegimeName, RegimeName]
+type _InputDispatch = tuple[int, RegimeName] | _FoldDispatch
 type _CoreTriple = tuple[RegimeName, int, str]
 type _WidthKey = frozendict[str, int]
 type _CoreCandidate = tuple[_CoreTriple, _WidthKey]
@@ -3058,7 +3059,7 @@ def _release_closed_period_inputs(
     *,
     ledger: PlannedInputLiveness[_InputDispatch, ValueArtifactAddress],
     registry: BufferRegistry,
-    candidates: dict[ValueArtifactAddress, _InputDispatch],  # noqa: IMM001 - ledger: release candidates across periods; entries leave as they are released
+    candidates: frozendict[ValueArtifactAddress, _InputDispatch],
     inputs: SolveInputMappings[FloatND],
     templates: SolveInputMappings[ValueTemplate],
     pending_outputs: tuple[ValueND, ...],
@@ -3072,8 +3073,9 @@ def _release_closed_period_inputs(
 ]:
     """Release every candidate the period's inputs still hold and substitute it.
 
-    Candidates are the keys the period's commits closed, each with the dispatch
-    that closed it; they are consumed here, so a key is released once. A key the
+    Candidates are the keys the period's commits closed since the last call, each
+    with the dispatch that closed it; the caller passes each once, so a key is
+    released once. A key the
     mappings do not address (its buffer left them at an earlier roll), and one
     whose array is the solve-lifetime template leaf, need no physical action and
     are dropped.
@@ -3087,29 +3089,25 @@ def _release_closed_period_inputs(
     of a still-read key cannot fire under `enable_jit=False`.
     """
     if not release_enabled:
-        candidates.clear()
         return (
             inputs.next_regime_to_V_arr,
             inputs.next_regime_to_continuation,
             inputs.next_edge_to_V_arr,
         )
     located: dict[Hashable, jax.Array] = {}
-    for artifact in tuple(candidates):
+    by_dispatch: dict[_InputDispatch, list[ValueArtifactAddress]] = {}
+    for artifact, dispatch in candidates.items():
         array = locate_artifact(inputs=inputs, artifact=artifact)
         if not isinstance(array, jax.Array):
             # Abstract schema descriptors never identify a retireable buffer.
-            del candidates[artifact]
             continue
         if array is locate_artifact(inputs=templates, artifact=artifact):
             # The mappings hold the solve-lifetime template here: either the
             # last period read it, or a donated key closed at a later commit
             # and its leaf has already been substituted. Neither is a buffer
             # this solve may free.
-            del candidates[artifact]
             continue
         located[artifact] = array
-    by_dispatch: dict[_InputDispatch, list[ValueArtifactAddress]] = {}
-    for artifact, dispatch in candidates.items():
         by_dispatch.setdefault(dispatch, []).append(artifact)
     for dispatch, artifacts in by_dispatch.items():
         for record in release_closed_artifacts(
@@ -3127,7 +3125,6 @@ def _release_closed_period_inputs(
                 inputs = substitute_artifact(
                     inputs=inputs, templates=templates, artifact=released_artifact
                 )
-    candidates.clear()
     return (
         inputs.next_regime_to_V_arr,
         inputs.next_regime_to_continuation,
@@ -3542,14 +3539,14 @@ def _folded_edge_keys_at_period(
 def _gated_edge_fold_dispatches(
     *,
     regimes: frozendict[RegimeName, Regime],
-) -> frozendict[_InputDispatch, tuple[ValueArtifactAddress, ...]]:
+) -> frozendict[_FoldDispatch, tuple[ValueArtifactAddress, ...]]:
     """Plan one dispatch per gated-edge fold the induction will evaluate.
 
     A fold's dispatch id is `(period, source, target)`, so it is identified
     apart from the `(period, regime)` core dispatches of the same period and
     from every other edge folded there.
     """
-    dispatches: dict[_InputDispatch, tuple[ValueArtifactAddress, ...]] = {}
+    dispatches: dict[_FoldDispatch, tuple[ValueArtifactAddress, ...]] = {}
     for period in range(_model_n_steps(regimes=regimes)):
         reads_by_consumer: dict[tuple[RegimeName, str], list[ValueArtifactAddress]] = {}
         for read in gated_edge_fold_value_reads(regimes=regimes, period=period):
@@ -3666,9 +3663,8 @@ def _resident_inventory_by_triple(
         ),
         fold_dispatches=_fold_output_artifacts(regimes=regimes),
         ledger=ledger,
-        footprints=cast(  # noqa: IMM008 - already a frozendict; the planner keys footprints by any Hashable address
-            "frozendict[Hashable, ArtifactFootprint]", footprints
-        ),
+        # The planner keys footprints by any hashable artifact, the ledger's keys.
+        footprints=frozendict[Hashable, ArtifactFootprint](footprints.items()),
     )
     copies_by_period = {
         period: _period_copy_reservations(period=period, metadata=program_metadata)
@@ -3857,7 +3853,7 @@ def _internal_reservations_by_cell(
     output, so charge that destination once per cell, independent of code count
     and width candidates. A one-code value is returned directly and needs none.
     """
-    by_cell: dict[tuple[RegimeName, int], dict[Hashable, int]] = {}
+    by_cell: dict[tuple[RegimeName, int], dict[tuple[Hashable, ...], int]] = {}
     assembly_bytes: dict[tuple[RegimeName, int], int] = {}
     host_templates: dict[tuple[RegimeName, int, str], ShapeDtypePytree] = {}
     native_by_cell: dict[tuple[RegimeName, int], dict[str, ResolvedCoreProgram]] = {}
@@ -3924,7 +3920,7 @@ def _internal_reservations_by_cell(
         host_sizes = {
             key: value
             for key, value in sizes.items()
-            if len(cast("tuple[Hashable, ...]", key)) == _HOST_OWNER_KEY_LENGTH  # noqa: IMM008 - every size key is a tuple of names
+            if len(key) == _HOST_OWNER_KEY_LENGTH
         }
         by_cell[cell] = {**host_sizes, ("closed_schedule_peak",): peak}
     return frozendict(
@@ -3941,7 +3937,7 @@ _HOST_OWNER_KEY_LENGTH = 3
 def _scheduled_internal_peak(
     *,
     programs: frozendict[str, ResolvedCoreProgram],
-    sizes: frozendict[Hashable, int],
+    sizes: frozendict[tuple[Hashable, ...], int],
     schedule: tuple[InternalDispatch, ...],
 ) -> int:
     """Validate actual graph bindings, then charge output-before-input-release peaks."""
@@ -4004,7 +4000,7 @@ def _require_complete_internal_output_roles(*, program: ResolvedCoreProgram) -> 
 def _internal_schedule_accesses(
     *,
     programs: frozendict[str, ResolvedCoreProgram],
-    sizes: frozendict[Hashable, int],
+    sizes: frozendict[tuple[Hashable, ...], int],
     schedule: tuple[InternalDispatch, ...],
 ) -> frozendict[tuple[str, int], tuple[tuple[str, int, str], ...]]:
     """Require every binding to name an actual, preceding output generation."""
@@ -4082,9 +4078,7 @@ def _fold_output_artifacts(
     """Address the gated continuation every edge fold of the solve produces."""
     folds: dict[tuple[int, RegimeName, RegimeName], ValueArtifactAddress] = {}
     for dispatch in _gated_edge_fold_dispatches(regimes=regimes):
-        period, source_name, target_name = cast(  # noqa: IMM008 - a fold dispatch id is (period, source, target)
-            "tuple[int, RegimeName, RegimeName]", dispatch
-        )
+        period, source_name, target_name = dispatch
         folds[(period, source_name, target_name)] = ValueArtifactAddress(
             kind=ValueArtifactKind.GATED_CONTINUATION,
             period=period,
@@ -4471,19 +4465,26 @@ def _narrow_native_closure(
     return frozendict({**regimes, name: updated})
 
 
-def _swap_in_written_periods(
-    *,
-    written: tuple[WrittenPeriod, ...],
-    solution: dict[int, frozendict[RegimeName, FloatND | DiskValueEntry]],  # noqa: IMM001 - accumulator: the solve's values, written period by period
-    simulation_policies: dict[  # noqa: IMM001 - accumulator: the solve's policies, written period by period
-        int, frozendict[RegimeName, SimulationPolicy | DiskPolicyEntry]
-    ],
-) -> None:
-    """Replace written periods' host copies by the entries reading them from disk."""
-    for period in written:
-        solution[period.period] = frozendict(period.values)
-        if period.policies:
-            simulation_policies[period.period] = frozendict(period.policies)
+def _written_period_entries(
+    *, written: tuple[WrittenPeriod, ...]
+) -> tuple[
+    frozendict[int, frozendict[RegimeName, DiskValueEntry]],
+    frozendict[int, frozendict[RegimeName, DiskPolicyEntry]],
+]:
+    """Return the entries reading written periods from disk, values then policies.
+
+    They replace the periods' host copies; a period without policies has none.
+    """
+    return (
+        frozendict({period.period: frozendict(period.values) for period in written}),
+        frozendict(
+            {
+                period.period: frozendict(period.policies)
+                for period in written
+                if period.policies
+            }
+        ),
+    )
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -4909,13 +4910,13 @@ def _prepare_solve_programs(
     structural_blueprints: StructuralBlueprintCache | None = None,
     base_state_action_spaces: frozendict[RegimeName, StateActionSpace] | None = None,
     collect_continuation_read_counts: bool = False,
-) -> tuple[  # noqa: IMM001 - builder: hands out the frontier's own maps, which it grows
+) -> tuple[
     frozendict[_CoreTriple, ResolvedOutputLayout],
-    dict[_CoreCandidate, Hashable],
-    dict[_CoreCandidate, ResolvedCoreProgram],
-    dict[_CoreCandidate, frozendict[ReferenceName, ShapeDtypePytree]],
+    frozendict[_CoreCandidate, Hashable],
+    frozendict[_CoreCandidate, ResolvedCoreProgram],
+    frozendict[_CoreCandidate, frozendict[ReferenceName, ShapeDtypePytree]],
     PlannedInputLiveness[_InputDispatch, ValueArtifactAddress],
-    dict[_CoreCandidate, tuple[ResolvedDonation, ...]],
+    frozendict[_CoreCandidate, tuple[ResolvedDonation, ...]],
     frozendict[_CoreTriple, _ProgramExecutionMetadata],
     _LazyCandidateFrontier,
     frozendict[_CoreTriple, CoreProgram],
@@ -4923,8 +4924,9 @@ def _prepare_solve_programs(
 ]:
     """Resolve the full production graph and bind its primary and fallback keys.
 
-    Return the same mutable frontier-owned maps to each caller. No candidate is
-    lowered or compiled here, and no extra owner survives ordinary solve's unpack.
+    The candidate maps returned are snapshots of the frontier's top-ranked
+    candidates; candidates a later refusal binds are read from the frontier. No
+    candidate is lowered or compiled here.
     """
     # Collect every kernel's native graph, narrowed to the retention's scope.
     with solve_phase(name="program_graphs", logger=logger, call_id=call_id):
@@ -4979,35 +4981,13 @@ def _prepare_solve_programs(
         )
 
         _fail_if_one_key_covers_two_callables(
-            lowering_keys=frozendict(lowering_keys),
-            resolved_programs=frozendict(resolved_programs),
+            lowering_keys=lowering_keys, resolved_programs=resolved_programs
         )
         fallback_programs = frozendict(
             {
                 candidate: resolved_programs[candidate]
-                for candidate, decisions in donations.items()
-                if _donated_arguments(donations=decisions)
+                for candidate in frontier.fallback_keys()
             }
-        )
-        fallback_donations: dict[_CoreCandidate, tuple[ResolvedDonation, ...]] = (
-            dict.fromkeys(fallback_programs, ())
-        )
-        fallback_argument_keys: dict[_CoreTriple, Hashable] = {}
-        fallback_keys = dict(
-            _lowering_keys(
-                resolved_programs=fallback_programs,
-                internal_templates=frozendict(internal_templates),
-                layouts=all_layouts,
-                donations=frozendict(fallback_donations),
-                regimes=regimes,
-                program_fingerprint=program_fingerprint,
-                argument_keys=fallback_argument_keys,
-            )
-        )
-        frontier.bind_fallbacks(
-            fallback_keys=fallback_keys,
-            fallback_donations=fallback_donations,
-            argument_keys=fallback_argument_keys,
         )
 
     return (
@@ -5140,13 +5120,10 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         base_state_action_spaces=base_state_action_spaces,
         collect_continuation_read_counts=collect_continuation_read_counts,
     )
-    fallback_keys = frontier.fallback_keys
-    fallback_donations = frontier.fallback_donations
-
-    # Bound candidates, in rank order, of each core. The frontier appends to these
-    # lists as refusals ask for narrower candidates; `frontier_lengths` is the
-    # full ranked frontier a core still has left to offer.
-    candidates_by_triple = frontier.candidates_by_triple
+    # The maps above hold each core's top-ranked candidate. The frontier binds
+    # narrower candidates as refusals ask for them, so every later read takes the
+    # frontier's records or a fresh snapshot; `frontier_lengths` is the full ranked
+    # frontier a core still has left to offer.
 
     # Eager execution uses the same resolved function, arguments, requirements,
     # roles, static widths, and transfers as AOT. Only the final JAX compilation
@@ -5169,7 +5146,8 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             with solve_phase(name=skipped, logger=logger, call_id=call_id):
                 pass
         selected_candidates = {
-            triple: candidates[0] for triple, candidates in candidates_by_triple.items()
+            triple: frontier.bound_candidates(triple=triple)[0]
+            for triple in frontier.order
         }
         selected_programs = {
             triple: resolved_programs[candidate]
@@ -5282,8 +5260,8 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         ) = None
         if budget_bytes is not None:
             internal_bytes = _internal_reservations_by_cell(
-                programs=frozendict(resolved_programs),
-                templates=frozendict(internal_templates),
+                programs=resolved_programs,
+                templates=internal_templates,
                 value_templates=next_regime_to_V_arr,
                 value_axis_names=_value_axis_names(regimes=regimes),
             )
@@ -5338,9 +5316,6 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         max_compilation_workers=max_compilation_workers
     )
     cache = ExecutableCache() if executable_cache is None else executable_cache
-    compiled = cache.compiled
-    labels = cache.labels
-    memory_by_lowering_key = cache.memory
     resident_bytes_by_candidate: dict[_CoreCandidate, int] = {}
     admission_keys: dict[_CoreCandidate, Hashable] = {}
     eligible = _triples_within_budget(
@@ -5386,6 +5361,13 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             wave_candidates = {
                 triple: source.candidate(triple=triple) for triple in pending
             }
+            # Every candidate this wave reads is bound now.
+            resolved_programs = frontier.resolved_programs()
+            internal_templates = frontier.internal_templates()
+            lowering_keys = frontier.lowering_keys()
+            donations = frontier.donations()
+            fallback_keys = frontier.fallback_keys()
+            fallback_donations = frontier.fallback_donations()
             for triple in pending:
                 candidate = wave_candidates[triple]
                 logger.debug(
@@ -5397,9 +5379,9 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             wave_lowering_keys = frozendict(
                 {candidate: lowering_keys[candidate] for candidate in candidate_order}
             )
-            compiled_before_lowerings = frozenset(compiled)
+            compiled_before_lowerings = frozenset(cache.compiled)
             new_lowerings = _uncompiled(
-                keys=wave_lowering_keys, order=candidate_order, compiled=compiled
+                keys=wave_lowering_keys, order=candidate_order, cache=cache
             )
             logger.info(
                 "AOT compilation wave %d: %d unique lowerings for %d "
@@ -5409,12 +5391,12 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 len(pending),
                 n_workers,
             )
-            _lower_and_compile_wave(
+            refused = _lower_and_compile_wave(
                 new_lowerings=new_lowerings,
-                resolved_programs=frozendict(resolved_programs),
-                all_layouts=frozendict(all_layouts),
-                internal_templates=frozendict(internal_templates),
-                donations=frozendict(donations),
+                resolved_programs=resolved_programs,
+                all_layouts=all_layouts,
+                internal_templates=internal_templates,
+                donations=donations,
                 ages=ages,
                 n_triples_per_lowering=_count_triples_per_lowering_key(
                     lowering_keys=wave_lowering_keys
@@ -5422,11 +5404,12 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 log_kernel_memory=budget_bytes is None,
                 n_workers=n_workers,
                 logger=logger,
-                compiled=compiled,
-                labels=labels,
+                cache=cache,
                 refusable=_refusable_keys(keys=wave_lowering_keys, searched=searched),
-                out_of_memory=out_of_memory,
             )
+            for lowering_key, _ in new_lowerings:
+                out_of_memory.pop(lowering_key, None)
+            out_of_memory.update(refused)
             admission_keys.update(wave_lowering_keys)
             for triple in pending:
                 candidate = wave_candidates[triple]
@@ -5448,7 +5431,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 for triple in pending:
                     candidate = wave_candidates[triple]
                     primary_key = lowering_keys[candidate]
-                    if primary_key not in compiled:
+                    if primary_key not in cache.compiled:
                         _refuse_out_of_memory(source=source, triple=triple)
                         continue
                     resident = _measure_variant(
@@ -5456,9 +5439,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                         resolved_program=resolved_programs[candidate],
                         internal_arguments=internal_templates[candidate],
                         triple=triple,
-                        compiled=compiled,
-                        labels=labels,
-                        memory_by_lowering_key=memory_by_lowering_key,
+                        cache=cache,
                         resident_inventory=resident_inventory,
                         logger=logger,
                     )
@@ -5478,7 +5459,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                         resident_inventory[triple].internal_bytes,
                     )
                     if (
-                        memory_by_lowering_key[primary_key].reservation_bytes + resident
+                        cache.memory[primary_key].reservation_bytes + resident
                         <= budget_bytes
                     ):
                         survivors[triple] = candidate
@@ -5490,11 +5471,9 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                         wave_skipped_fallback_evaluations += 1
                     source.record(
                         triple=triple,
-                        reservation_bytes=memory_by_lowering_key[
-                            primary_key
-                        ].reservation_bytes,
+                        reservation_bytes=cache.memory[primary_key].reservation_bytes,
                         resident_bytes=resident,
-                        peak_bytes=memory_by_lowering_key[primary_key].peak_bytes,
+                        peak_bytes=cache.memory[primary_key].peak_bytes,
                         admitted=False,
                     )
             survivor_order = tuple(triple for triple in pending if triple in survivors)
@@ -5514,18 +5493,18 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                     and triple not in survivors
                 }
                 - set(wave_fallback_keys.values())
-                - set(compiled)
+                - set(cache.compiled)
             )
-            compiled_before_fallbacks = frozenset(compiled)
+            compiled_before_fallbacks = frozenset(cache.compiled)
             new_fallbacks = _uncompiled(
-                keys=wave_fallback_keys, order=fallback_order, compiled=compiled
+                keys=wave_fallback_keys, order=fallback_order, cache=cache
             )
-            _lower_and_compile_wave(
+            refused = _lower_and_compile_wave(
                 new_lowerings=new_fallbacks,
-                resolved_programs=frozendict(resolved_programs),
-                all_layouts=frozendict(all_layouts),
-                internal_templates=frozendict(internal_templates),
-                donations=frozendict(fallback_donations),
+                resolved_programs=resolved_programs,
+                all_layouts=all_layouts,
+                internal_templates=internal_templates,
+                donations=fallback_donations,
                 ages=ages,
                 n_triples_per_lowering=_count_triples_per_lowering_key(
                     lowering_keys=wave_fallback_keys
@@ -5533,11 +5512,12 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 log_kernel_memory=budget_bytes is None,
                 n_workers=n_workers,
                 logger=logger,
-                compiled=compiled,
-                labels=labels,
+                cache=cache,
                 refusable=_refusable_keys(keys=wave_fallback_keys, searched=searched),
-                out_of_memory=out_of_memory,
             )
+            for lowering_key, _ in new_fallbacks:
+                out_of_memory.pop(lowering_key, None)
+            out_of_memory.update(refused)
             for triple in survivor_order:
                 candidate = survivors[triple]
                 if candidate in fallback_keys:
@@ -5561,7 +5541,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 candidate = survivors[triple]
                 if (
                     fallback_keys.get(candidate, lowering_keys[candidate])
-                    not in compiled
+                    not in cache.compiled
                 ):
                     admission_keys[candidate] = fallback_keys[candidate]
                     _refuse_out_of_memory(source=source, triple=triple)
@@ -5582,9 +5562,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                         resolved_program=resolved_programs[candidate],
                         internal_arguments=internal_templates[candidate],
                         triple=triple,
-                        compiled=compiled,
-                        labels=labels,
-                        memory_by_lowering_key=memory_by_lowering_key,
+                        cache=cache,
                         resident_inventory=resident_inventory,
                         logger=logger,
                     )
@@ -5595,8 +5573,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 lowering_key = max(
                     variant_keys,
                     key=lambda key: (
-                        memory_by_lowering_key[key].reservation_bytes
-                        + variant_residency[key]
+                        cache.memory[key].reservation_bytes + variant_residency[key]
                     ),
                 )
                 admission_keys[candidate] = lowering_key
@@ -5604,14 +5581,11 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 resident_bytes_by_candidate[candidate] = resident
                 source.record(
                     triple=triple,
-                    reservation_bytes=memory_by_lowering_key[
-                        lowering_key
-                    ].reservation_bytes,
+                    reservation_bytes=cache.memory[lowering_key].reservation_bytes,
                     resident_bytes=resident,
-                    peak_bytes=memory_by_lowering_key[lowering_key].peak_bytes,
+                    peak_bytes=cache.memory[lowering_key].peak_bytes,
                     admitted=(
-                        memory_by_lowering_key[lowering_key].reservation_bytes
-                        + resident
+                        cache.memory[lowering_key].reservation_bytes + resident
                         <= budget_bytes
                     ),
                 )
@@ -5626,8 +5600,8 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
     with solve_phase(name="workspace_selection", logger=logger, call_id=call_id):
         memory_by_compiled_id = frozendict(
             {
-                id(compiled[lowering_key]): memory
-                for lowering_key, memory in memory_by_lowering_key.items()
+                id(cache.compiled[lowering_key]): memory
+                for lowering_key, memory in cache.memory.items()
             }
         )
 
@@ -5644,16 +5618,13 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         # them all before one re-plan; any other planning error stays fatal.
         budget_refusals: list[_CellBudgetError] = []
         for triple in frontier.order:
-            candidates = candidates_by_triple[triple]
-            programs_by_width = {
-                candidate[1]: resolved_programs[candidate] for candidate in candidates
-            }
+            candidates = frontier.bound_candidates(triple=triple)
             compiled_by_width = frozendict(
                 {
-                    candidate[1]: compiled[admission_keys[candidate]]
+                    candidate[1]: cache.compiled[admission_keys[candidate]]
                     for candidate in candidates
                     if candidate in admission_keys
-                    and admission_keys[candidate] in compiled
+                    and admission_keys[candidate] in cache.compiled
                 }
             )
             out_of_memory_by_width = frozendict(
@@ -5661,10 +5632,10 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                     candidate[1]: out_of_memory[admission_keys[candidate]]
                     for candidate in candidates
                     if candidate in admission_keys
-                    and admission_keys[candidate] not in compiled
+                    and admission_keys[candidate] not in cache.compiled
                 }
             )
-            representative = resolved_programs[candidates[0]]
+            representative = frontier.bound(candidates[0]).resolved
             try:
                 plan = (
                     _bounded_plan(
@@ -5748,13 +5719,13 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                     if host_storage_inventory is None
                     or not isinstance(error, WorkspaceBudgetError)
                     else _host_storage_fit(
-                        candidates=tuple(candidates),
-                        lowering_keys=frozendict(lowering_keys),
-                        fallback_keys=frozendict(fallback_keys),
-                        compiled=frozendict(compiled),
-                        memory_by_lowering_key=frozendict(memory_by_lowering_key),
-                        resolved_programs=frozendict(resolved_programs),
-                        internal_templates=frozendict(internal_templates),
+                        candidates=candidates,
+                        lowering_keys=frontier.lowering_keys(),
+                        fallback_keys=frontier.fallback_keys(),
+                        compiled=frozendict(cache.compiled),
+                        memory_by_lowering_key=frozendict(cache.memory),
+                        resolved_programs=frontier.resolved_programs(),
+                        internal_templates=frontier.internal_templates(),
                         device_inventory=resident_inventory[triple],
                         host_inventory=host_storage_inventory()[triple],
                         budget_bytes=budget_bytes,
@@ -5781,35 +5752,29 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                         budget_bytes=budget_bytes,
                         n_workers=n_workers,
                         logger=logger,
-                        compiled=compiled,
-                        labels=labels,
-                        memory_by_lowering_key=memory_by_lowering_key,
+                        cache=cache,
                         resident_inventory=resident_inventory,
                         budget_note=execution.device_memory_cap_note(),
                     ),
                     logger=logger,
                 )
-                programs_by_width[plan.widths] = resolved_programs[
-                    (triple, plan.widths)
-                ]
             selected_candidate = (triple, plan.widths)
-            selected = programs_by_width[selected_candidate[1]]
+            bound = frontier.bound(selected_candidate)
+            selected = bound.resolved
             selected_programs[triple] = selected
             selected_cores[triple] = _attach_resolved_output_layout(
-                compiled=compiled[lowering_keys[selected_candidate]],
+                compiled=cache.compiled[bound.lowering_key],
                 layout=all_layouts[triple],
                 tile_widths=plan.widths,
                 input_transfer_plan=selected.input_transfer_plan,
-                internal_input_templates=internal_templates[(triple, plan.widths)],
-                donated_arguments=_donated_arguments(
-                    donations=donations[(triple, plan.widths)]
-                ),
+                internal_input_templates=bound.internal_template,
+                donated_arguments=_donated_arguments(donations=bound.donations),
                 name=triple[2],
             )
-            if selected_candidate in fallback_keys:
+            if bound.fallback_key is not None:
                 selected_fallbacks[triple] = dataclasses.replace(
                     selected_cores[triple],
-                    compiled=compiled[fallback_keys[selected_candidate]],
+                    compiled=cache.compiled[bound.fallback_key],
                     donated_arguments=(),
                 )
             if logger.isEnabledFor(logging.DEBUG):
@@ -5819,10 +5784,8 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                     program=selected,
                     layout=all_layouts[triple],
                     widths=plan.widths,
-                    executable=compiled[lowering_keys[selected_candidate]],
-                    memory=memory_by_lowering_key.get(
-                        lowering_keys[selected_candidate]
-                    ),
+                    executable=cache.compiled[bound.lowering_key],
+                    memory=cache.memory.get(bound.lowering_key),
                     inventory=resident_inventory.get(triple),
                     resident_bytes=resident_bytes_by_candidate.get(selected_candidate),
                     logger=logger,
@@ -5847,9 +5810,9 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             None
             if budget_bytes is None
             else _candidate_resident_bytes(
-                compiled=compiled[lowering_keys[candidate]],
+                compiled=cache.compiled[frontier.bound(candidate).lowering_key],
                 program=selected_programs[triple],
-                internal_arguments=internal_templates[candidate],
+                internal_arguments=frontier.bound(candidate).internal_template,
                 inventory=resident_inventory[triple],
             )
         )
@@ -5872,7 +5835,9 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         input_liveness=input_liveness,
         donations=frozendict(
             {
-                triple: donations[(triple, selected_cores[triple].tile_widths)]
+                triple: frontier.bound(
+                    (triple, selected_cores[triple].tile_widths)
+                ).donations
                 for triple in selected_cores
             }
         ),
@@ -6105,9 +6070,7 @@ def _lower_and_compile_candidate(
     budget_bytes: int | None,
     n_workers: int,
     logger: logging.Logger,
-    compiled: dict[Hashable, jax.stages.Compiled],  # noqa: IMM001 - cache: the solve's executable cache, filled as waves compile
-    labels: dict[Hashable, str],  # noqa: IMM001 - cache: labels of the executable cache, filled as waves lower
-    memory_by_lowering_key: dict[Hashable, CompilerMemoryReservation],  # noqa: IMM001 - cache: compiler reservations, filled as variants are measured
+    cache: ExecutableCache,
     resident_inventory: frozendict[_CoreTriple, ResidentInventory],
     budget_note: str,
 ) -> tuple[jax.stages.Compiled, bool]:
@@ -6127,27 +6090,19 @@ def _lower_and_compile_candidate(
 
     """
     triple = candidate[0]
-    resolved = frontier.resolved_programs[candidate]
-    internal_arguments = frontier.internal_templates[candidate]
-    missed = frontier.lowering_keys[candidate] not in compiled
+    bound = frontier.bound(candidate)
+    resolved = bound.resolved
+    internal_arguments = bound.internal_template
+    missed = bound.lowering_key not in cache.compiled
     variants = (
-        (frontier.lowering_keys[candidate], frontier.donations[candidate]),
-        *(
-            (
-                (
-                    frontier.fallback_keys[candidate],
-                    frontier.fallback_donations[candidate],
-                ),
-            )
-            if candidate in frontier.fallback_keys
-            else ()
-        ),
+        (bound.lowering_key, bound.donations),
+        *(() if bound.fallback_key is None else ((bound.fallback_key, ()),)),
     )
     for variant_key, variant_donations in variants:
         new = _uncompiled(
             keys=frozendict({candidate: variant_key}),
             order=(candidate,),
-            compiled=compiled,
+            cache=cache,
         )
         _lower_and_compile_wave(
             new_lowerings=new,
@@ -6160,8 +6115,7 @@ def _lower_and_compile_candidate(
             log_kernel_memory=budget_bytes is None,
             n_workers=n_workers,
             logger=logger,
-            compiled=compiled,
-            labels=labels,
+            cache=cache,
         )
         if budget_bytes is None:
             continue
@@ -6170,13 +6124,11 @@ def _lower_and_compile_candidate(
             resolved_program=resolved,
             internal_arguments=internal_arguments,
             triple=triple,
-            compiled=compiled,
-            labels=labels,
-            memory_by_lowering_key=memory_by_lowering_key,
+            cache=cache,
             resident_inventory=resident_inventory,
             logger=logger,
         )
-        reservation = memory_by_lowering_key[variant_key].reservation_bytes
+        reservation = cache.memory[variant_key].reservation_bytes
         if reservation + resident > budget_bytes:
             msg = (
                 f"The narrower width {dict(resolved.tile_widths)!r}"
@@ -6186,7 +6138,7 @@ def _lower_and_compile_candidate(
                 f"{budget_note}"
             )
             raise ExecutionPlanningError(msg)
-    return compiled[frontier.lowering_keys[candidate]], missed
+    return cache.compiled[bound.lowering_key], missed
 
 
 # The planner's lookups are instances of module-level classes rather than functions
@@ -6261,9 +6213,9 @@ def _bounded_candidate_source(
     selectors: dict[_CoreTriple, BoundedWidthSelector | None] = {}
     proposals: dict[_CoreTriple, frozendict[str, int]] = {}
     for triple in triples:
-        representative = frontier.resolved_programs[
-            frontier.candidates_by_triple[triple][0]
-        ]
+        representative = frontier.bound(
+            frontier.bound_candidates(triple=triple)[0]
+        ).resolved
         if triple not in frontier.frontiers:
             selectors[triple] = None
             proposals[triple] = representative.tile_widths
@@ -6280,9 +6232,11 @@ def _bounded_candidate_source(
             label=_describe_triple(triple=triple),
         )
         selectors[triple] = selector
-        proposals[triple] = cast(  # noqa: IMM008 - a fresh search always proposes its seed widths
-            "frozendict[str, int]", selector.propose()
-        )
+        seed = selector.propose()
+        if seed is None:
+            msg = f"A fresh width search proposed no seed widths for {triple!r}."
+            raise ExecutionPlanningError(msg)
+        proposals[triple] = seed
     return _BoundedCandidateSource(
         frontier=frontier,
         order=triples,
@@ -6395,7 +6349,7 @@ class _RankedCandidateSource:
     def advance(self) -> tuple[_CoreTriple, ...]:
         """Open the next wave over the cores a refusal queued for it."""
         self.positions = frozendict(self._queued)
-        self._queued = {}  # noqa: IMM009 - ledger: the next wave's ranks start empty
+        self._queued.clear()
         return self.pending()
 
 
@@ -6481,7 +6435,7 @@ class _BoundedCandidateSource:
     def advance(self) -> tuple[_CoreTriple, ...]:
         """Open the next wave over the cores whose search proposed another width."""
         self.proposals = frozendict(self._queued)
-        self._queued = {}  # noqa: IMM009 - ledger: the next wave's proposals start empty
+        self._queued.clear()
         return self.pending()
 
     def selected(self, *, triple: _CoreTriple) -> frozendict[str, int] | None:
@@ -6530,14 +6484,14 @@ def _uncompiled(
     *,
     keys: frozendict[_CoreCandidate, Hashable],
     order: tuple[_CoreCandidate, ...],
-    compiled: dict[Hashable, jax.stages.Compiled],  # noqa: IMM001 - cache: the solve's executable cache, filled as waves compile
+    cache: ExecutableCache,
 ) -> _LoweringWave:
     """Take the first planned representative of each uncompiled key."""
     seen: set[Hashable] = set()
     new: list[tuple[Hashable, _CoreCandidate]] = []
     for candidate in order:
         key = keys[candidate]
-        if key not in compiled and key not in seen:
+        if key not in cache.compiled and key not in seen:
             seen.add(key)
             new.append((key, candidate))
     return tuple(new)
@@ -6581,9 +6535,7 @@ def _measure_variant(
     resolved_program: ResolvedCoreProgram,
     internal_arguments: frozendict[ReferenceName, ShapeDtypePytree],
     triple: _CoreTriple,
-    compiled: dict[Hashable, jax.stages.Compiled],  # noqa: IMM001 - cache: the solve's executable cache, filled as waves compile
-    labels: dict[Hashable, str],  # noqa: IMM001 - cache: labels of the executable cache, filled as waves lower
-    memory_by_lowering_key: dict[Hashable, CompilerMemoryReservation],  # noqa: IMM001 - cache: compiler reservations, filled as variants are measured
+    cache: ExecutableCache,
     resident_inventory: frozendict[_CoreTriple, ResidentInventory],
     logger: logging.Logger,
 ) -> int:
@@ -6594,20 +6546,20 @@ def _measure_variant(
     because the bytes a variant leaves resident depend on the triple's
     position in the plan.
     """
-    if variant_key not in memory_by_lowering_key:
+    if variant_key not in cache.memory:
         memory = compiler_memory_reservation(
-            compiled=compiled[variant_key],
+            compiled=cache.compiled[variant_key],
             widths=resolved_program.tile_widths,
         )
-        memory_by_lowering_key[variant_key] = memory
+        cache.memory[variant_key] = memory
         _log_kernel_memory(
-            compiled=compiled[variant_key],
-            label=labels[variant_key],
+            compiled=cache.compiled[variant_key],
+            label=cache.labels[variant_key],
             logger=logger,
             precomputed_peak_bytes=memory.peak_bytes,
         )
     return _candidate_resident_bytes(
-        compiled=compiled[variant_key],
+        compiled=cache.compiled[variant_key],
         program=resolved_program,
         internal_arguments=internal_arguments,
         inventory=resident_inventory[triple],
@@ -6642,30 +6594,32 @@ def _lower_and_compile_wave(
     log_kernel_memory: bool,
     n_workers: int,
     logger: logging.Logger,
-    compiled: dict[Hashable, jax.stages.Compiled],  # noqa: IMM001 - cache: the solve's executable cache, filled as waves compile
-    labels: dict[Hashable, str],  # noqa: IMM001 - cache: labels of the executable cache, filled as waves lower
+    cache: ExecutableCache,
     refusable: frozenset[Hashable] = frozenset(),
-    out_of_memory: dict[Hashable, BaseException] | None = None,  # noqa: IMM001 - ledger: the planner's compile refusals across waves
-) -> None:
+) -> frozendict[Hashable, BaseException]:
     """Lower one wave's new candidates in order and compile them on the pool.
 
-    Executables and their log labels land in `compiled` and `labels`, keyed by
-    lowering key; `CompilationWave` owns the threading and error contract.
+    Executables and their log labels land in the cache's `compiled` and `labels`,
+    keyed by lowering key; `CompilationWave` owns the threading and error
+    contract.
 
     A key in `refusable` whose compile runs out of device memory gets no
-    executable; XLA's error lands in `out_of_memory` under its key. XLA's
-    autotuner places a fusion's operands on the device while compiling, so
-    whether it runs out can depend on the wave's other compiles; such a key is
-    compiled once more on its own before it is given up.
+    executable. XLA's autotuner places a fusion's operands on the device while
+    compiling, so whether it runs out can depend on the wave's other compiles;
+    such a key is compiled once more on its own before it is given up.
+
+    Returns:
+        XLA's error for each key of the wave that was given up, by key.
+
     """
-    refused = {} if out_of_memory is None else out_of_memory
+    refused: dict[Hashable, BaseException] = {}
     batches = [new_lowerings]
     for batch in batches:
         with CompilationWave(
             n_workers=n_workers,
             logger=logger,
             log_kernel_memory=log_kernel_memory,
-            compiled=compiled,
+            cache=cache,
             refusable=refusable,
         ) as wave:
             for i, (lowering_key, candidate) in enumerate(batch, 1):
@@ -6677,7 +6631,7 @@ def _lower_and_compile_wave(
                     f"({coordinate_kind(ages)} {ages.values[period].item()}, "
                     f"widths={dict(resolved.tile_widths)!r})"
                 )
-                labels[lowering_key] = label
+                cache.labels[lowering_key] = label
                 log_module_fanout(
                     label=label,
                     n_triples=n_triples_per_lowering[lowering_key],
@@ -6705,9 +6659,10 @@ def _lower_and_compile_wave(
                     continue
                 logger.info(
                     "  compiling %s ran out of device memory; compiling it alone",
-                    labels[lowering_key],
+                    cache.labels[lowering_key],
                 )
                 batches.append(((lowering_key, candidate),))
+    return frozendict(refused)
 
 
 def _lower_resolved_candidate(
@@ -6744,9 +6699,9 @@ class CompilationWave:
     so every program is lowered on the thread that opened the wave. XLA releases
     the GIL, so each lowered program goes to the pool at once and compiles while
     the next one is being lowered. Pool tasks run in a copy of the caller's
-    contextvars. Executables land in `compiled`, keyed by lowering key; closing
-    the wave waits for every compile and hands each executable to the publisher
-    its `lower` call named.
+    contextvars. Executables land in the cache's `compiled`, keyed by lowering
+    key; closing the wave waits for every compile and hands each executable to
+    the publisher its `lower` call named.
 
     A lowered program's output descriptors carry the shardings its lowering
     declares; outputs whose placement the compiler chooses carry none. A caller
@@ -6773,7 +6728,7 @@ class CompilationWave:
         n_workers: int,
         logger: logging.Logger,
         log_kernel_memory: bool,
-        compiled: dict[Hashable, jax.stages.Compiled],  # noqa: IMM001 - cache: the solve's executable cache, filled as waves compile
+        cache: ExecutableCache,
         compile_phase: str | None = None,
         refusable: frozenset[Hashable] = frozenset(),
     ) -> None:
@@ -6783,7 +6738,7 @@ class CompilationWave:
             n_workers: Number of compile threads.
             logger: Receives the lowering and compile timings.
             log_kernel_memory: Whether to log each executable's memory analysis.
-            compiled: Receives each executable under its lowering key.
+            cache: Receives each executable in `compiled` under its lowering key.
             compile_phase: Phase record bracketing each compile, if any.
             refusable: Lowering keys whose compile may run out of device memory
                 without failing the wave.
@@ -6792,7 +6747,7 @@ class CompilationWave:
         self._pool = ThreadPoolExecutor(max_workers=n_workers)
         self._logger = logger
         self._log_kernel_memory = log_kernel_memory
-        self._compiled = compiled
+        self._cache = cache
         self._compile_phase = compile_phase
         self._refusable = refusable
         self.out_of_memory: dict[Hashable, BaseException] = {}  # noqa: IMM001 - ledger: compiles that ran out of memory in this wave
@@ -6909,10 +6864,10 @@ class CompilationWave:
                 raise
             executables[lowering_key] = executable
         self._pool.shutdown()
-        self._compiled.update(executables)
+        self._cache.compiled.update(executables)
         for lowering_key, publish in self._publishers.items():
             if publish is not None and lowering_key not in self.out_of_memory:
-                publish(executable=self._compiled[lowering_key])
+                publish(executable=self._cache.compiled[lowering_key])
 
     def _raise_first_compile_error(self) -> None:
         """Raise the error of a compile that has already failed, if any."""
@@ -7065,13 +7020,13 @@ def _resolve_candidate_donations(
     n_steps: int,
     enable_jit: bool,
     donate_buffers: bool,
-) -> tuple[  # noqa: IMM001 - builder: the nominations and donations become the frontier's maps, which it grows
-    dict[_CoreCandidate, tuple[ResolvedDonation, ...]],
+) -> tuple[
+    frozendict[_CoreCandidate, tuple[ResolvedDonation, ...]],
     frozendict[
         tuple[int, RegimeName],
         frozendict[ValueArtifactAddress, frozenset[ValueConsumerAddress]],
     ],
-    dict[_CoreCandidate, tuple[ResolvedDonation, ...]],
+    frozendict[_CoreCandidate, tuple[ResolvedDonation, ...]],
 ]:
     """Decide what each bound candidate donates, and against which read census.
 
@@ -7118,7 +7073,7 @@ def _resolve_candidate_donations(
         )
         for candidate, decisions in nominations.items()
     }
-    return nominations, readers_by_dispatch, donations
+    return frozendict(nominations), readers_by_dispatch, frozendict(donations)
 
 
 def _checked_producer_records(
@@ -7186,6 +7141,21 @@ def _check_against_top_record(
         )
 
 
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _BoundCandidate:
+    """One bound width candidate and every planning fact the solve reads of it."""
+
+    candidate: _CoreCandidate
+    resolved: ResolvedCoreProgram
+    internal_template: frozendict[ReferenceName, ShapeDtypePytree]
+    nominations: tuple[ResolvedDonation, ...]
+    """Donations the liveness ledger allows, before shared readers withhold any."""
+    donations: tuple[ResolvedDonation, ...]
+    lowering_key: Hashable
+    fallback_key: Hashable | None
+    """Lowering key of the donation-free variant, for a candidate that donates."""
+
+
 @dataclasses.dataclass(kw_only=True)
 class _LazyCandidateFrontier:
     """Bind a core's ranked width candidates one refusal at a time.
@@ -7201,21 +7171,18 @@ class _LazyCandidateFrontier:
     fact a later candidate needs is width-invariant and already complete, so the
     plan admission sees is the plan it saw when the whole frontier was bound
     ahead of it.
+
+    The bound candidates live in one private mapping, by core, in the order they
+    were bound. Readers ask for one candidate's record or take a snapshot; a
+    snapshot does not grow when a later refusal binds another candidate.
     """
 
     order: tuple[_CoreTriple, ...]
     frontiers: frozendict[_CoreTriple, _CoreFrontier]
-    candidates_by_triple: dict[_CoreTriple, list[_CoreCandidate]]  # noqa: IMM001 - builder: the frontier's own map, grown as refusals bind candidates
     frontier_lengths: frozendict[_CoreTriple, int]
     layouts: frozendict[_CoreTriple, ResolvedOutputLayout]
-    resolved_programs: dict[_CoreCandidate, ResolvedCoreProgram]  # noqa: IMM001 - builder: the frontier's own map, grown as refusals bind candidates
-    internal_templates: dict[  # noqa: IMM001 - builder: the frontier's own map, grown as refusals bind candidates
-        _CoreCandidate, frozendict[ReferenceName, ShapeDtypePytree]
-    ]
-    nominations: dict[_CoreCandidate, tuple[ResolvedDonation, ...]]  # noqa: IMM001 - builder: the frontier's own map, grown as refusals bind candidates
-    donations: dict[_CoreCandidate, tuple[ResolvedDonation, ...]]  # noqa: IMM001 - builder: the frontier's own map, grown as refusals bind candidates
-    lowering_keys: dict[_CoreCandidate, Hashable]  # noqa: IMM001 - builder: the frontier's own map, grown as refusals bind candidates
-    argument_keys: dict[_CoreTriple, Hashable]  # noqa: IMM001 - builder: the frontier's own map, grown as refusals bind candidates
+    argument_keys: frozendict[_CoreTriple, Hashable]
+    """The width-invariant description of each core's dynamic arguments."""
     transfer_consumers: frozendict[_ConsumerKey, frozenset[_CoreTriple]]
     readers_by_dispatch: frozendict[
         tuple[int, RegimeName],
@@ -7227,39 +7194,90 @@ class _LazyCandidateFrontier:
     n_steps: int
     enable_jit: bool
     donate_buffers: bool
-    fallback_keys: dict[_CoreCandidate, Hashable] = dataclasses.field(  # noqa: IMM001 - builder: the frontier's own map, grown as refusals bind candidates
-        default_factory=dict  # noqa: IMM003 - builder: the frontier's own map, grown as refusals bind candidates
-    )
-    fallback_donations: dict[_CoreCandidate, tuple[ResolvedDonation, ...]] = (  # noqa: IMM001 - builder: the frontier's own map, grown as refusals bind candidates
-        dataclasses.field(default_factory=dict)  # noqa: IMM003 - builder: the frontier's own map, grown as refusals bind candidates
-    )
-    fallback_argument_keys: dict[_CoreTriple, Hashable] = dataclasses.field(  # noqa: IMM001 - builder: the frontier's own map, grown as refusals bind candidates
-        default_factory=dict  # noqa: IMM003 - builder: the frontier's own map, grown as refusals bind candidates
+    initial: dataclasses.InitVar[frozendict[_CoreTriple, tuple[_BoundCandidate, ...]]]
+    _bound: frozendict[_CoreTriple, tuple[_BoundCandidate, ...]] = dataclasses.field(
+        init=False, repr=False
     )
 
-    def bind_fallbacks(
-        self,
-        *,
-        fallback_keys: dict[_CoreCandidate, Hashable],  # noqa: IMM001 - builder: becomes the frontier's own map, which it grows
-        fallback_donations: dict[_CoreCandidate, tuple[ResolvedDonation, ...]],  # noqa: IMM001 - builder: becomes the frontier's own map, which it grows
-        argument_keys: dict[_CoreTriple, Hashable],  # noqa: IMM001 - builder: becomes the frontier's own cache, which it grows
+    def __post_init__(
+        self, initial: frozendict[_CoreTriple, tuple[_BoundCandidate, ...]]
     ) -> None:
-        """Extend the caller's donation-free variant maps alongside the frontier."""
-        self.fallback_keys = fallback_keys
-        self.fallback_donations = fallback_donations
-        self.fallback_argument_keys = argument_keys
+        if frozenset(initial) != frozenset(self.order):
+            msg = "The frontier must start with one bound candidate per core in order."
+            raise ExecutionPlanningError(msg)
+        self._bound = initial
+
+    def bound(self, candidate: _CoreCandidate) -> _BoundCandidate:
+        """Return the record of one bound candidate.
+
+        Raises:
+            KeyError: The candidate has not been bound.
+
+        """
+        for record in self._bound.get(candidate[0], ()):
+            if record.candidate == candidate:
+                return record
+        raise KeyError(candidate)
+
+    def bound_candidates(self, *, triple: _CoreTriple) -> tuple[_CoreCandidate, ...]:
+        """Return one core's bound candidates in the order they were bound."""
+        return tuple(record.candidate for record in self._bound.get(triple, ()))
+
+    def _records(self) -> tuple[_BoundCandidate, ...]:
+        return tuple(
+            record for triple in self.order for record in self._bound.get(triple, ())
+        )
+
+    def resolved_programs(self) -> frozendict[_CoreCandidate, ResolvedCoreProgram]:
+        """Snapshot every bound candidate's resolved program."""
+        return frozendict({r.candidate: r.resolved for r in self._records()})
+
+    def internal_templates(
+        self,
+    ) -> frozendict[_CoreCandidate, frozendict[ReferenceName, ShapeDtypePytree]]:
+        """Snapshot every bound candidate's internal-input templates."""
+        return frozendict({r.candidate: r.internal_template for r in self._records()})
+
+    def nominations(
+        self,
+    ) -> frozendict[_CoreCandidate, tuple[ResolvedDonation, ...]]:
+        """Snapshot every bound candidate's nominated donations."""
+        return frozendict({r.candidate: r.nominations for r in self._records()})
+
+    def donations(self) -> frozendict[_CoreCandidate, tuple[ResolvedDonation, ...]]:
+        """Snapshot every bound candidate's donations."""
+        return frozendict({r.candidate: r.donations for r in self._records()})
+
+    def lowering_keys(self) -> frozendict[_CoreCandidate, Hashable]:
+        """Snapshot every bound candidate's lowering key."""
+        return frozendict({r.candidate: r.lowering_key for r in self._records()})
+
+    def fallback_keys(self) -> frozendict[_CoreCandidate, Hashable]:
+        """Snapshot the donation-free variant's key of every donating candidate."""
+        return frozendict(
+            {
+                r.candidate: r.fallback_key
+                for r in self._records()
+                if r.fallback_key is not None
+            }
+        )
+
+    def fallback_donations(
+        self,
+    ) -> frozendict[_CoreCandidate, tuple[ResolvedDonation, ...]]:
+        """Snapshot the (empty) donations of every donation-free variant."""
+        return frozendict(dict.fromkeys(self.fallback_keys(), ()))
 
     def candidate(self, *, triple: _CoreTriple, position: int) -> _CoreCandidate:
         """Return the candidate at one rank, binding the ranks up to it on the way."""
-        bound = self.candidates_by_triple[triple]
-        while len(bound) <= position:
+        while len(self._bound[triple]) <= position:
             self._bind_next(triple=triple)
-        return bound[position]
+        return self._bound[triple][position].candidate
 
     def _bind_next(self, *, triple: _CoreTriple) -> None:
         """Bind one core's next-ranked candidate and everything derived from it."""
         frontier = self.frontiers[triple]
-        position = len(self.candidates_by_triple[triple])
+        position = len(self._bound[triple])
         resolved = resolve_core_program_candidates(
             program=frontier.program,
             tile_widths=frontier.widths[position : position + 1],
@@ -7296,10 +7314,9 @@ class _LazyCandidateFrontier:
                 or a candidate publishes a width-dependent internal output.
 
         """
-        width_key = widths
-        for bound in self.candidates_by_triple[triple]:
-            if bound[1] == width_key:
-                return bound
+        for record in self._bound[triple]:
+            if record.candidate[1] == widths:
+                return record.candidate
         frontier = self.frontiers.get(triple)
         if frontier is None:
             msg = (
@@ -7317,22 +7334,36 @@ class _LazyCandidateFrontier:
         _check_against_top_record(frontier=frontier, resolved=resolved)
         return self._bind_resolved(triple=triple, resolved=resolved)
 
+    def _lowering_key(
+        self,
+        *,
+        candidate: _CoreCandidate,
+        resolved: ResolvedCoreProgram,
+        templates: frozendict[ReferenceName, ShapeDtypePytree],
+        donations: tuple[ResolvedDonation, ...],
+    ) -> Hashable:
+        return _lowering_keys(
+            resolved_programs=frozendict({candidate: resolved}),
+            internal_templates=frozendict({candidate: templates}),
+            layouts=self.layouts,
+            donations=frozendict({candidate: donations}),
+            regimes=self.regimes,
+            program_fingerprint=self.program_fingerprint,
+            argument_keys=self.argument_keys,
+        )[candidate]
+
     def _bind_resolved(
         self, *, triple: _CoreTriple, resolved: ResolvedCoreProgram
     ) -> _CoreCandidate:
         """Derive everything one resolved candidate needs and record it."""
-        frontier = self.frontiers[triple]
-        bound = self.candidates_by_triple[triple]
-        templates = frontier.templates
+        templates = self.frontiers[triple].templates
         candidate = (triple, resolved.tile_widths)
         resolved = _apply_transfer_marks(
             programs=frozendict({candidate: resolved}),
             consumers=self.transfer_consumers,
         )[candidate]
-        self.resolved_programs[candidate] = resolved
-        self.internal_templates[candidate] = templates
         regime_name, step, _core_key = triple
-        self.nominations[candidate] = (
+        nominations = (
             resolve_donations(
                 program=resolved,
                 dispatch=(step, regime_name),
@@ -7343,44 +7374,42 @@ class _LazyCandidateFrontier:
             else ()
         )
         _fail_if_a_unit_donates_one_artifact_twice(
-            donations=frozendict(self.nominations)
+            donations=self.nominations() | {candidate: nominations}
         )
-        self.donations[candidate] = withhold_shared_donations(
+        donations = withhold_shared_donations(
             program=resolved,
-            donations=self.nominations[candidate],
+            donations=nominations,
             unit_readers=self.readers_by_dispatch[(step, regime_name)],
         )
-        self.lowering_keys.update(
-            _lowering_keys(
-                resolved_programs=frozendict({candidate: resolved}),
-                internal_templates=frozendict({candidate: templates}),
-                layouts=self.layouts,
-                donations=frozendict({candidate: self.donations[candidate]}),
-                regimes=self.regimes,
-                program_fingerprint=self.program_fingerprint,
-                argument_keys=self.argument_keys,
-            )
+        lowering_key = self._lowering_key(
+            candidate=candidate,
+            resolved=resolved,
+            templates=templates,
+            donations=donations,
         )
         _fail_if_one_key_covers_two_callables(
-            lowering_keys=frozendict(self.lowering_keys),
-            resolved_programs=frozendict(self.resolved_programs),
+            lowering_keys=self.lowering_keys() | {candidate: lowering_key},
+            resolved_programs=self.resolved_programs() | {candidate: resolved},
         )
-        if _donated_arguments(donations=self.donations[candidate]):
-            self.fallback_donations[candidate] = ()
-            self.fallback_keys.update(
-                _lowering_keys(
-                    resolved_programs=frozendict({candidate: resolved}),
-                    internal_templates=frozendict({candidate: templates}),
-                    layouts=self.layouts,
-                    donations=frozendict(
-                        {candidate: self.fallback_donations[candidate]}
-                    ),
-                    regimes=self.regimes,
-                    program_fingerprint=self.program_fingerprint,
-                    argument_keys=self.fallback_argument_keys,
+        record = _BoundCandidate(
+            candidate=candidate,
+            resolved=resolved,
+            internal_template=templates,
+            nominations=nominations,
+            donations=donations,
+            lowering_key=lowering_key,
+            fallback_key=(
+                self._lowering_key(
+                    candidate=candidate,
+                    resolved=resolved,
+                    templates=templates,
+                    donations=(),
                 )
-            )
-        bound.append(candidate)
+                if _donated_arguments(donations=donations)
+                else None
+            ),
+        )
+        self._bound = self._bound | {triple: (*self._bound[triple], record)}
         return candidate
 
 
@@ -7405,13 +7434,13 @@ def _resolve_output_layouts_and_lowering_keys(
     structural_blueprints: StructuralBlueprintCache[_StructuralBlueprint] | None = None,
     base_state_action_spaces: frozendict[RegimeName, StateActionSpace] | None = None,
     logger: logging.Logger | None = None,
-) -> tuple[  # noqa: IMM001 - builder: hands out the frontier's own maps, which it grows
+) -> tuple[
     frozendict[_CoreTriple, ResolvedOutputLayout],
-    dict[_CoreCandidate, Hashable],
-    dict[_CoreCandidate, ResolvedCoreProgram],
-    dict[_CoreCandidate, frozendict[ReferenceName, ShapeDtypePytree]],
+    frozendict[_CoreCandidate, Hashable],
+    frozendict[_CoreCandidate, ResolvedCoreProgram],
+    frozendict[_CoreCandidate, frozendict[ReferenceName, ShapeDtypePytree]],
     PlannedInputLiveness[_InputDispatch, ValueArtifactAddress],
-    dict[_CoreCandidate, tuple[ResolvedDonation, ...]],
+    frozendict[_CoreCandidate, tuple[ResolvedDonation, ...]],
     frozendict[_CoreTriple, _ProgramExecutionMetadata],
     _LazyCandidateFrontier,
 ]:
@@ -7773,33 +7802,28 @@ def _bind_structural_blueprint(
     enable_jit: bool,
     donate_buffers: bool,
     persistable_artifact_refs: frozenset[ArtifactRef],
-) -> tuple[  # noqa: IMM001 - builder: hands out the frontier's own maps, which it grows
+) -> tuple[
     frozendict[_CoreTriple, ResolvedOutputLayout],
-    dict[_CoreCandidate, Hashable],
-    dict[_CoreCandidate, ResolvedCoreProgram],
-    dict[_CoreCandidate, frozendict[ReferenceName, ShapeDtypePytree]],
+    frozendict[_CoreCandidate, Hashable],
+    frozendict[_CoreCandidate, ResolvedCoreProgram],
+    frozendict[_CoreCandidate, frozendict[ReferenceName, ShapeDtypePytree]],
     PlannedInputLiveness[_InputDispatch, ValueArtifactAddress],
-    dict[_CoreCandidate, tuple[ResolvedDonation, ...]],
+    frozendict[_CoreCandidate, tuple[ResolvedDonation, ...]],
     frozendict[_CoreTriple, _ProgramExecutionMetadata],
     _LazyCandidateFrontier,
 ]:
     """Build one call's ledger, donations, lowering keys and frontier.
 
-    Every mutable object returned is new: the frontier extends its own copies
-    of the candidate, program and template maps as refusals bind narrower
-    widths, and the blueprint is left untouched for the next call.
+    The frontier starts from the blueprint's top-ranked candidate of every core,
+    with its donation-free variant's key where it donates, and binds narrower
+    candidates as refusals ask for them; the blueprint is left untouched for the
+    next call.
     """
     layouts = blueprint.layouts
-    resolved_programs = dict(blueprint.resolved_programs)
-    internal_templates = dict(blueprint.internal_templates)
-    candidates_by_triple = {
-        candidate[0]: [candidate] for candidate in blueprint.resolved_programs
-    }
+    resolved_programs = blueprint.resolved_programs
+    internal_templates = blueprint.internal_templates
     representatives = frozendict(
-        {
-            candidate[0]: resolved
-            for candidate, resolved in blueprint.resolved_programs.items()
-        }
+        {candidate[0]: resolved for candidate, resolved in resolved_programs.items()}
     )
     representative_metadata = blueprint.representative_metadata
     input_liveness = _build_planned_input_liveness(
@@ -7809,36 +7833,53 @@ def _bind_structural_blueprint(
     )
     n_steps = _model_n_steps(regimes=regimes)
     nominations, readers_by_dispatch, donations = _resolve_candidate_donations(
-        resolved_programs=blueprint.resolved_programs,
+        resolved_programs=resolved_programs,
         representatives=representatives,
         input_liveness=input_liveness,
         n_steps=n_steps,
         enable_jit=enable_jit,
         donate_buffers=donate_buffers,
     )
-    argument_keys: dict[_CoreTriple, Hashable] = {}
-    lowering_keys = dict(
-        _lowering_keys(
-            resolved_programs=blueprint.resolved_programs,
-            internal_templates=blueprint.internal_templates,
-            layouts=layouts,
-            donations=frozendict(donations),
-            regimes=regimes,
-            program_fingerprint=program_fingerprint,
-            argument_keys=argument_keys,
-        )
+    argument_keys = frozendict(
+        {
+            candidate[0]: _abstract_arguments_key(
+                arguments=frozendict(
+                    {**resolved.arguments, **internal_templates[candidate]}
+                )
+            )
+            for candidate, resolved in resolved_programs.items()
+        }
+    )
+    lowering_keys = _lowering_keys(
+        resolved_programs=resolved_programs,
+        internal_templates=internal_templates,
+        layouts=layouts,
+        donations=donations,
+        regimes=regimes,
+        program_fingerprint=program_fingerprint,
+        argument_keys=argument_keys,
+    )
+    fallback_programs = frozendict(
+        {
+            candidate: resolved_programs[candidate]
+            for candidate, decisions in donations.items()
+            if _donated_arguments(donations=decisions)
+        }
+    )
+    fallback_keys = _lowering_keys(
+        resolved_programs=fallback_programs,
+        internal_templates=internal_templates,
+        layouts=layouts,
+        donations=frozendict(dict.fromkeys(fallback_programs, ())),
+        regimes=regimes,
+        program_fingerprint=program_fingerprint,
+        argument_keys=argument_keys,
     )
     frontier = _LazyCandidateFrontier(
         order=blueprint.order,
         frontiers=blueprint.frontiers,
-        candidates_by_triple=candidates_by_triple,
         frontier_lengths=blueprint.frontier_lengths,
         layouts=layouts,
-        resolved_programs=resolved_programs,
-        internal_templates=internal_templates,
-        nominations=nominations,
-        donations=donations,
-        lowering_keys=lowering_keys,
         argument_keys=argument_keys,
         transfer_consumers=blueprint.transfer_consumers,
         readers_by_dispatch=readers_by_dispatch,
@@ -7848,6 +7889,22 @@ def _bind_structural_blueprint(
         n_steps=n_steps,
         enable_jit=enable_jit,
         donate_buffers=donate_buffers,
+        initial=frozendict(
+            {
+                candidate[0]: (
+                    _BoundCandidate(
+                        candidate=candidate,
+                        resolved=resolved,
+                        internal_template=internal_templates[candidate],
+                        nominations=nominations[candidate],
+                        donations=donations[candidate],
+                        lowering_key=lowering_keys[candidate],
+                        fallback_key=fallback_keys.get(candidate),
+                    ),
+                )
+                for candidate, resolved in resolved_programs.items()
+            }
+        ),
     )
     return (
         layouts,
@@ -7969,7 +8026,7 @@ def _lowering_keys(
     donations: frozendict[_CoreCandidate, tuple[ResolvedDonation, ...]],
     regimes: frozendict[RegimeName, Regime],
     program_fingerprint: str,
-    argument_keys: dict[_CoreTriple, Hashable] | None = None,  # noqa: IMM001 - cache: one argument description per core, kept by the frontier across binds
+    argument_keys: frozendict[_CoreTriple, Hashable] = frozendict(),
 ) -> frozendict[_CoreCandidate, Hashable]:
     """Compute every candidate's lowering key, donation set included.
 
@@ -7979,19 +8036,17 @@ def _lowering_keys(
     candidate's key.
 
     The frontier is bound one candidate at a time, so the caller may hand over the
-    cache that description lives in. A width candidate bound after a refusal then
-    reuses the description its core already published instead of assembling a
-    second one.
+    descriptions its cores already published. A width candidate bound after a
+    refusal then reuses its core's description instead of assembling a second one.
     """
     keys: dict[_CoreCandidate, Hashable] = {}
-    if argument_keys is None:
-        argument_keys = {}
+    described = dict(argument_keys)
     for candidate, resolved in resolved_programs.items():
         triple = candidate[0]
         regime_name, period, core_key = triple
         regime = regimes[regime_name]
-        if triple not in argument_keys:
-            argument_keys[triple] = _abstract_arguments_key(
+        if triple not in described:
+            described[triple] = _abstract_arguments_key(
                 arguments=frozendict(
                     {**resolved.arguments, **internal_templates[candidate]}
                 )
@@ -8010,7 +8065,7 @@ def _lowering_keys(
                 period_signature=regime.solution.period_signatures[period],
                 solver_group_key=regime.solution.solver_period_group_keys.get(period),
             ),
-            argument_keys[triple],
+            described[triple],
             resolved.specialization_key,
             _output_roles_key(output_roles=resolved.output_roles),
             layouts[triple].compilation_key,

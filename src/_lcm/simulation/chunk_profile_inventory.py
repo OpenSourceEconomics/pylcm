@@ -66,23 +66,21 @@ def payload_bytes(*, tree: ShapeDtypePytree) -> frozendict[jax.Device, int]:
 
 
 def add_bytes(
-    *,
-    target: dict[jax.Device, int],  # noqa: IMM001 - the caller's per-device byte accumulator, summed over many operations
-    source: frozendict[jax.Device, int],
-) -> None:
+    *, target: frozendict[jax.Device, int], source: frozendict[jax.Device, int]
+) -> frozendict[jax.Device, int]:
     """Sum distinct declared storage slots per actual backend device."""
-    for device, count in source.items():
-        target[device] = target.get(device, 0) + count
+    return target | {
+        device: target.get(device, 0) + count for device, count in source.items()
+    }
 
 
 def maximum_bytes(
-    *,
-    target: dict[jax.Device, int],  # noqa: IMM001 - the caller's per-device byte accumulator, maximized over many phases
-    source: frozendict[jax.Device, int],
-) -> None:
+    *, target: frozendict[jax.Device, int], source: frozendict[jax.Device, int]
+) -> frozendict[jax.Device, int]:
     """Combine phases that cannot execute concurrently."""
-    for device, count in source.items():
-        target[device] = max(target.get(device, 0), count)
+    return target | {
+        device: max(target.get(device, 0), count) for device, count in source.items()
+    }
 
 
 @dataclass(kw_only=True)
@@ -90,9 +88,18 @@ class ChunkProfileInventory:
     """Compile actual pure operations while accumulating only future metadata."""
 
     runtime: SimulationRuntime
-    stages: list[SimulationStageProfile] = field(default_factory=list)  # noqa: IMM001, IMM003 - builder: every profiled operation appends its stage
-    unit: dict[jax.Device, int] = field(default_factory=dict)  # noqa: IMM001, IMM003 - builder: bytes of the open unit, cleared at close_unit
-    maximum_unit: dict[jax.Device, int] = field(default_factory=dict)  # noqa: IMM001, IMM003 - builder: running maximum over closed units
+    unit: frozendict[jax.Device, int] = frozendict()
+    maximum_unit: frozendict[jax.Device, int] = frozendict()
+    _stages: list[SimulationStageProfile] = field(  # noqa: IMM001 - builder owned by the inventory, never handed out (`stages` is a snapshot); one append per profiled operation, rebuilding would be quadratic
+        default_factory=list,  # noqa: IMM003 - builder owned by the inventory, never handed out
+        init=False,
+        repr=False,
+    )
+
+    @property
+    def stages(self) -> tuple[SimulationStageProfile, ...]:
+        """Return a snapshot of the stages profiled so far."""
+        return tuple(self._stages)
 
     def operation(
         self,
@@ -142,7 +149,7 @@ class ChunkProfileInventory:
         devices: tuple[jax.Device, ...] | None = None,
     ) -> ShapeDtypePytree:
         """Adopt the caller's already-read compiler report; never reread it here."""
-        self.stages.append(
+        self._stages.append(
             SimulationStageProfile(
                 name=name,
                 executable=executable,
@@ -152,11 +159,12 @@ class ChunkProfileInventory:
         )
         # An operation may copy every argument and keep every returned leaf alive
         # through the unit. DCE and abstract pointer equality cannot erase owners.
-        add_bytes(target=self.unit, source=payload_bytes(tree=arguments))
-        add_bytes(target=self.unit, source=payload_bytes(tree=executable.out_info))
+        self.unit = add_bytes(target=self.unit, source=payload_bytes(tree=arguments))
+        outputs = payload_bytes(tree=executable.out_info)
+        self.unit = add_bytes(target=self.unit, source=outputs)
         return executable.out_info
 
     def close_unit(self) -> None:
         """Bound sequential units by their largest temporary inventory."""
-        maximum_bytes(target=self.maximum_unit, source=frozendict(self.unit))
-        self.unit.clear()
+        self.maximum_unit = maximum_bytes(target=self.maximum_unit, source=self.unit)
+        self.unit = frozendict()

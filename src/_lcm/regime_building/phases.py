@@ -166,9 +166,7 @@ def normalize_regime_phases(user_regime: Regime, *, law: RegimeLaw) -> PhasedReg
             state_transitions=solve_state_transitions,
             joint_transitions=solve_joint_transitions,
             regime_transition=solve_transition,
-            koopmans_aggregator=cast(  # noqa: IMM008 - the aggregator slot minus `Decoupled`, refused above; a member map is frozen
-                "UserFunction | frozendict[str, UserFunction] | None", solve_aggregator
-            ),
+            koopmans_aggregator=solve_aggregator,
             objective_aggregator=user_regime.get_objective_aggregator(),
         ),
         simulation=_build_phase_spec(
@@ -178,10 +176,7 @@ def normalize_regime_phases(user_regime: Regime, *, law: RegimeLaw) -> PhasedReg
             state_transitions=simulate_state_transitions,
             joint_transitions=simulate_joint_transitions,
             regime_transition=simulate_transition,
-            koopmans_aggregator=cast(  # noqa: IMM008 - the aggregator slot minus `Decoupled`, refused above; a member map is frozen
-                "UserFunction | frozendict[str, UserFunction] | None",
-                simulate_aggregator,
-            ),
+            koopmans_aggregator=simulate_aggregator,
             objective_aggregator=user_regime.get_objective_aggregator(phase="simulate"),
         ),
     )

@@ -20,7 +20,13 @@ import jax.numpy as jnp
 from dags import with_signature
 from jax import Array
 
-from _lcm.current_iid import CurrentIIDDrawOutput, CurrentIIDMaxOutput, CurrentIIDPlan
+from _lcm.current_iid import (
+    CellArgmaxOutput,
+    CellMaxOutput,
+    CurrentIIDDrawOutput,
+    CurrentIIDMaxOutput,
+    CurrentIIDPlan,
+)
 from _lcm.execution.placement import ACTION_PARTITION_AXIS
 from _lcm.logsum import EULER_GAMMA
 from _lcm.regime_building.collective import (
@@ -63,7 +69,10 @@ TASTE_SHOCK_SCALE_PARAM = "taste_shocks__scale"
 
 type MaxOutput = FloatND | tuple[FloatND, BoolND] | CurrentIIDMaxOutput
 type BoundedMaxOutput = (
-    MaxOutput | BoundedResult[MaxOutput] | BoundedResult[CurrentIIDMaxOutput]
+    MaxOutput
+    | CellMaxOutput
+    | BoundedResult[MaxOutput]
+    | BoundedResult[CurrentIIDMaxOutput]
 )
 type ArgmaxOutput = tuple[IntND, FloatND]
 type BoundedArgmaxOutput = (
@@ -340,7 +349,7 @@ class _SmoothedMaxQOverA:
         self,
         next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
-    ) -> BoundedMaxOutput:
+    ) -> CellMaxOutput:
         """Return each member's expected maximum and the dissolution flag."""
         evaluated = self.Q_and_F(
             next_regime_to_V_arr=next_regime_to_V_arr,
@@ -364,9 +373,8 @@ class _SmoothedMaxQOverA:
             n_discrete_action_axes=self.n_discrete_action_axes,
             scale=cast("ScalarFloat", states_actions_params[TASTE_SHOCK_SCALE_PARAM]),
         )
-        return _with_bound_summary(
-            evaluated=evaluated, output=cast("MaxOutput", (values, dissolution))
-        )
+        output: tuple[FloatND, BoolND] = (values, dissolution)
+        return _with_bound_summary(evaluated=evaluated, output=output)
 
 
 def _stacked_pareto_weights(
@@ -409,7 +417,7 @@ class _HardMaxQOverA:
         self,
         next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
-    ) -> BoundedMaxOutput:
+    ) -> CellMaxOutput:
         """Return each member's value at the cell and the dissolution flag."""
         evaluated = self.Q_and_F(
             next_regime_to_V_arr=next_regime_to_V_arr,
@@ -442,13 +450,11 @@ class _HardMaxQOverA:
             ),
             action_axes=action_axes,
         )
-        output: MaxOutput = (
+        output: tuple[FloatND, BoolND] = (
             jnp.stack([values[name] for name in self.members], axis=-1),
             dissolution,
         )
-        return _with_bound_summary(
-            evaluated=evaluated, output=cast("MaxOutput", output)
-        )
+        return _with_bound_summary(evaluated=evaluated, output=output)
 
 
 def get_streaming_max_Q_over_a(
@@ -609,7 +615,7 @@ class _StreamedMaxQOverA:
         *,
         next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
-    ) -> BoundedMaxOutput:
+    ) -> CellMaxOutput:
         """Return each member's value at the cell and the dissolution flag."""
         collective_cell = build_streaming_collective_max_Q_over_a(
             Q_and_F=self.Q_and_F,
@@ -624,9 +630,7 @@ class _StreamedMaxQOverA:
         )
         collective_result = collective_cell(
             next_regime_to_V_arr=next_regime_to_V_arr,
-            **_arguments_named(
-                arguments=states_actions_params, names=self.q_and_f_arg_names
-            ),
+            **_arguments_named(self.q_and_f_arg_names, **states_actions_params),
         )
         if isinstance(collective_result, BoundedResult):
             result = collective_result.output
@@ -805,9 +809,7 @@ class _ActionPartitionedMaxQOverA:
         )
         result = reduce_cell(
             next_regime_to_V_arr=next_regime_to_V_arr,
-            **_arguments_named(
-                arguments=states_actions_params, names=self.q_and_f_arg_names
-            ),
+            **_arguments_named(self.q_and_f_arg_names, **states_actions_params),
         )
         if isinstance(result, BoundedResult):
             return BoundedResult(
@@ -823,9 +825,7 @@ class _ActionPartitionedMaxQOverA:
 
 
 def _arguments_named[V](
-    *,
-    arguments: dict[ReferenceName, V],  # noqa: IMM001 - the kernel's `**kwargs` dict
-    names: frozenset[str],
+    names: frozenset[str], /, **arguments: V
 ) -> frozendict[ReferenceName, V]:
     """Return the entries of `arguments` whose names `names` lists."""
     return frozendict(
@@ -973,7 +973,7 @@ def get_argmax_and_max_Q_over_a(
     has_taste_shocks: bool = False,
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
-) -> ArgmaxQOverAFunction[BoundedArgmaxOutput]:
+) -> ArgmaxQOverAFunction[CellArgmaxOutput]:
     r"""Get the function returning the arguments maximizing Q over all actions.
 
     The state-action value function $Q$ is defined as:
@@ -1047,7 +1047,7 @@ def get_argmax_and_max_Q_over_a(
         bound_summary=bound_summary,
     )
 
-    argmax_and_max_Q_over_a: ArgmaxQOverAFunction[BoundedArgmaxOutput]
+    argmax_and_max_Q_over_a: ArgmaxQOverAFunction[CellArgmaxOutput]
     if has_taste_shocks:
         argmax_and_max_Q_over_a = with_signature(
             _TasteShockArgmaxQOverA(
@@ -1116,7 +1116,7 @@ class _TasteShockArgmaxQOverA:
         self,
         next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg | PRNGKeyND,
-    ) -> BoundedArgmaxOutput:
+    ) -> CellArgmaxOutput:
         """Return the flat index of the drawn action and its noise-free value."""
         taste_shock_key = cast("Array", states_actions_params.pop("taste_shock_key"))
         evaluated = self.Q_and_F(
@@ -1218,7 +1218,7 @@ class _HardMaxArgmaxQOverA:
         self,
         next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
-    ) -> BoundedArgmaxOutput:
+    ) -> CellArgmaxOutput:
         """Return the flat index of the chosen action and the value it attains."""
         evaluated = self.Q_and_F(
             next_regime_to_V_arr=next_regime_to_V_arr,

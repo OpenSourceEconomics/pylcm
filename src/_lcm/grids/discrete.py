@@ -70,7 +70,7 @@ class _DiscreteGrid(Grid):
         self.__codes = tuple(int(category_codes[name]) for name in self.__categories)
         self.__ordered: bool = getattr(category_class, "_ordered", False)
         self.__values: _DeclaredValues | None = None
-        self.__nodes_by_dtype: dict[np.dtype, _Nodes] = {}  # noqa: IMM001 - per-dtype node cache, filled on first read
+        self.__nodes_by_dtype: frozendict[np.dtype, _Nodes] = frozendict()
         self.__tolerance = 0.0
         self.__holds_integers = False
 
@@ -97,7 +97,7 @@ class _DiscreteGrid(Grid):
         self.__values = declared
         self.__tolerance = tolerance
         self.__holds_integers = is_integer
-        self.__nodes_by_dtype = {}  # noqa: IMM009 - per-dtype node cache, filled on first read
+        self.__nodes_by_dtype = frozendict()
         # Validated at the precision in force now; `values_to_jax` and every
         # other read build and validate the nodes again at a later precision.
         self.__nodes()
@@ -245,9 +245,11 @@ class _DiscreteGrid(Grid):
             jnp.int32 if self.__holds_integers else canonical_float_dtype()
         )
         if dtype not in self.__nodes_by_dtype:
-            self.__nodes_by_dtype[dtype] = _build_nodes(
-                declared=self.__values, tolerance=self.__tolerance, dtype=dtype
-            )
+            self.__nodes_by_dtype = self.__nodes_by_dtype | {
+                dtype: _build_nodes(
+                    declared=self.__values, tolerance=self.__tolerance, dtype=dtype
+                )
+            }
         return self.__nodes_by_dtype[dtype]
 
 

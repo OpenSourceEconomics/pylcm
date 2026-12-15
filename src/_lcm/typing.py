@@ -470,6 +470,9 @@ def _is_read_only(array: npt.NDArray[np.generic]) -> bool:
 # A host NumPy array that refuses writes, for an array stored in an object or a cache.
 type ReadOnlyHostArray = Annotated[npt.NDArray[np.generic], Is[_is_read_only]]
 
+# A read-only host array of Booleans, such as a row activation mask.
+type ReadOnlyBoolHostArray = Annotated[npt.NDArray[np.bool_], Is[_is_read_only]]
+
 
 # What `read_only_host_array` accepts: a host or device array, a scalar, or a
 # tuple of them, such as a random address's words.

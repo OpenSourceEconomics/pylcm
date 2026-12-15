@@ -33,6 +33,7 @@ from tests.solution._callback_types import (
     CompileFunctionsKwargs,
     LowerWaveKwargs,
     MeasureVariantKwargs,
+    WaveRefusals,
     filled_toy_params,
 )
 from tests.solution.test_footprint_width_selection import (
@@ -114,7 +115,7 @@ def _solve(
     original_wave = backward_induction._lower_and_compile_wave
     original_compile = backward_induction._compile_all_functions
 
-    def count_wave(**kwargs: Unpack[LowerWaveKwargs]) -> None:
+    def count_wave(**kwargs: Unpack[LowerWaveKwargs]) -> WaveRefusals:
         compiled_candidates.extend(c for _, c in kwargs["new_lowerings"])
         return original_wave(**kwargs)
 
@@ -191,7 +192,7 @@ def test_each_period_selects_its_first_admitted_rank(
         triple = kwargs["triple"]
         if triple[0] != "acting":
             return original_measure(**kwargs)
-        kwargs["memory_by_lowering_key"][kwargs["variant_key"]] = synthetic_memory(1)
+        kwargs["cache"].memory[kwargs["variant_key"]] = synthetic_memory(1)
         if not leader:
             leader.append(triple)
         row = 0 if triple == leader[0] else 1

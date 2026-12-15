@@ -145,9 +145,9 @@ def compile_group(
         log=log,
     )
     # the candidates of one group share their bodies, so one measurement serves all
-    workspaces: codegen.ChunkWorkspaces = {}
+    workspaces: codegen.ChunkWorkspaces = frozendict()
     for index, plan in enumerate(plans):
-        codegen.attach_chunk_workspace(
+        workspaces = codegen.attach_chunk_workspace(
             plan=plan,
             ctx=ctx,
             period=periods[0],
@@ -265,7 +265,7 @@ class _Admission:
         self.period = period
         self.opts = opts
         self.specs = specs
-        self.dropped: list[str] = list(dropped)  # noqa: IMM001 - ledger: every plan of the group appends why a schedule was dropped
+        self.dropped = dropped
         self.log = log
         self.compiles = 0
         self.calibration_failed = False
@@ -317,10 +317,11 @@ class _Admission:
                 label = self._label(candidate=candidate, schedule=schedule)
                 est = candidate.peak_bytes() * (ratio or 1.0)
                 if est > budget:
-                    self.dropped.append(
+                    self.dropped = (
+                        *self.dropped,
                         f"{label}: estimated {est / _MIB:.0f} MiB > budget "
                         f"{budget / _MIB:.0f} MiB"
-                        + (f" (calibrated x{ratio:.2f} by XLA)" if ratio else "")
+                        + (f" (calibrated x{ratio:.2f} by XLA)" if ratio else ""),
                     )
                     if ratio is None:
                         skipped.append(schedule)
@@ -334,9 +335,12 @@ class _Admission:
                 if need and candidate.peak_bytes():
                     ratio = need / candidate.peak_bytes()
                 if need > budget:
-                    self.dropped.append(
-                        f"{label}: XLA needs {need / _MIB:.0f} MiB > budget "
-                        f"{budget / _MIB:.0f} MiB"
+                    self.dropped = (
+                        *self.dropped,
+                        (
+                            f"{label}: XLA needs {need / _MIB:.0f} MiB > budget "
+                            f"{budget / _MIB:.0f} MiB"
+                        ),
                     )
                     continue
                 if first and ratio is not None and best_fit is None:
@@ -397,9 +401,12 @@ class _Admission:
         if need is None or need > budget:
             self.calibration_failed = True
             if need is not None:
-                self.dropped.append(
-                    f"{label}: XLA needs {need / _MIB:.0f} MiB > budget "
-                    f"{budget / _MIB:.0f} MiB (calibration)"
+                self.dropped = (
+                    *self.dropped,
+                    (
+                        f"{label}: XLA needs {need / _MIB:.0f} MiB > budget "
+                        f"{budget / _MIB:.0f} MiB (calibration)"
+                    ),
                 )
             return None
         return (candidate, need), (need / peak if need and peak else 1.0), probe
@@ -420,13 +427,16 @@ class _Admission:
                 raise
             # XLA's autotuning allocates while it compiles: a schedule whose
             # compile does not fit in the device's free memory does not fit
-            self.dropped.append(f"{label}: XLA ran out of memory compiling it")
+            self.dropped = (
+                *self.dropped,
+                f"{label}: XLA ran out of memory compiling it",
+            )
             return None
 
     def _admitted(self, *, plan: BellmanPlan, need: int) -> BellmanPlan:
         return replace(
             plan,
-            dropped=tuple(self.dropped),
+            dropped=self.dropped,
             admission=(
                 f"admitted: XLA temp+output {need / _MIB:.1f} MiB "
                 f"(budget {self.opts.memory_budget / _MIB:.0f} MiB, "

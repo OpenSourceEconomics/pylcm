@@ -72,7 +72,7 @@ replication code either way, not in this generic engine layer.
 from collections.abc import Callable
 from functools import partial
 from inspect import signature
-from typing import cast
+from typing import TypeIs, cast
 from weakref import WeakKeyDictionary
 
 import jax
@@ -99,6 +99,11 @@ from _lcm.regime_building.gated_edges import (
 )
 from _lcm.regime_building.Q_and_F import SAME_PERIOD_V_ARG
 from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.output_types import (
+    is_nested_mapping_of,
+    mapping_of,
+    nested_mapping_of,
+)
 from _lcm.simulation.transitions import _advance_states_for_agents
 from _lcm.simulation.value_placement import simulation_value_sharding
 from _lcm.solution.backward_induction import (
@@ -321,6 +326,29 @@ def simulation_gate_route_delta(
     return frozendict(delta), routed_ids, routed_roles
 
 
+def gated_route_delta(value: PytreeValue) -> frozendict[RegimeName, GatedRouteDelta]:
+    """Return a gate route program's published delta, checked entry by entry."""
+    if not _is_gated_route_delta(value):
+        msg = (
+            "A gate route must publish a frozendict of closed masks and projected "
+            f"states per target regime, got {type(value).__name__}."
+        )
+        raise TypeError(msg)
+    return value
+
+
+def _is_gated_route_delta(
+    value: PytreeValue,
+) -> TypeIs[frozendict[RegimeName, GatedRouteDelta]]:
+    return isinstance(value, frozendict) and all(
+        isinstance(target, str)
+        and isinstance(edge, frozendict)
+        and isinstance(edge.get("closed"), jax.Array)
+        and is_nested_mapping_of(edge.get("projected"), leaf=jax.Array)
+        for target, edge in value.items()
+    )
+
+
 def commit_gated_route_delta(
     *,
     delta: frozendict[RegimeName, GatedRouteDelta],
@@ -330,10 +358,7 @@ def commit_gated_route_delta(
     result = {name: dict(states) for name, states in next_states.items()}
     for edge_delta in delta.values():
         closed = cast("Bool1D", edge_delta["closed"])
-        projected_rows = cast(  # noqa: IMM008 - the gate route program builds every 'projected' entry as a frozendict; GatedRouteDelta types it as a pytree
-            "frozendict[RegimeName, frozendict[StateName, Float1D | Int1D]]",
-            edge_delta["projected"],
-        )
+        projected_rows = nested_mapping_of(edge_delta["projected"], leaf=jax.Array)
         for fallback, projected in projected_rows.items():
             result[fallback] = {
                 state: jnp.where(closed, projected[state], old)
@@ -714,8 +739,7 @@ def route_gated_edges(
             # agrees only for an elementwise projection; a table lookup
             # (`transfer[health]`) or any other rank-changing read returns one
             # number for the whole cohort.
-            fallback_states = cast(  # noqa: IMM008 - output of a compiled vmapped edge callable, typed only as a pytree
-                "frozendict[str, FloatND]",
+            fallback_states = mapping_of(
                 _call_vmapped_with_accepted_kwargs(
                     func=projector,
                     batched_kwargs=candidate_target_states,
@@ -737,6 +761,7 @@ def route_gated_edges(
                     axis_size=int(agents_in_regime.shape[0]),
                     agent_devices=agent_devices,
                 ),
+                leaf=jax.Array,
             )
             states = _advance_states_for_agents(
                 states_per_regime=states,

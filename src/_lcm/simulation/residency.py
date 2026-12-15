@@ -22,7 +22,7 @@ not an owner: the existing owner managers keep the arrays alive for their declar
 lifetime, and no pointer survives the call that measured it.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import jax
 
@@ -280,11 +280,11 @@ class OwnerLedger:
     epoch: int = 0
     """Advances on every ownership mutation; a cached union is valid for one value."""
 
-    _bindings: dict[str, DeviceBufferFootprint] = field(default_factory=dict)  # noqa: IMM001, IMM003 - ledger: measured spans per owner, rebound on every ownership change of the call
+    _bindings: frozendict[str, DeviceBufferFootprint] = frozendict()
     """Measured spans per owner name, in binding order."""
 
-    _unions: dict[tuple[jax.Device, ...] | None, DeviceBufferFootprint] = field(  # noqa: IMM001 - cache: merged projections valid for one epoch
-        default_factory=dict  # noqa: IMM003 - cache: merged projections valid for one epoch
+    _unions: frozendict[tuple[jax.Device, ...] | None, DeviceBufferFootprint] = (
+        frozendict()
     )
     """Merged projections of the current epoch, one per requested device set."""
 
@@ -296,11 +296,11 @@ class OwnerLedger:
         owner's spans are folded into it. A rebinding may instead remove ranges,
         so it discards the projections and re-merges from the bindings.
         """
-        if owner in self._bindings:
-            self._bindings[owner] = footprint
+        rebinding = owner in self._bindings
+        self._bindings = self._bindings | {owner: footprint}
+        if rebinding:
             self._invalidate()
             return
-        self._bindings[owner] = footprint
         self._extend(footprint=footprint)
 
     def measure(self, *, owner: str, tree: PytreeByPeriod) -> None:
@@ -315,18 +315,25 @@ class OwnerLedger:
 
     def release(self, *, owner: str) -> None:
         """Drop one owner binding, whether or not it was ever recorded."""
-        self._bindings.pop(owner, None)
+        self._bindings = frozendict(
+            {name: spans for name, spans in self._bindings.items() if name != owner}
+        )
         self._invalidate()
 
     def release_prefix(self, *, prefix: str) -> None:
         """Drop every binding of one owner family, such as a unit's temporaries."""
-        for owner in {name for name in self._bindings if name.startswith(prefix)}:
-            del self._bindings[owner]
+        self._bindings = frozendict(
+            {
+                name: spans
+                for name, spans in self._bindings.items()
+                if not name.startswith(prefix)
+            }
+        )
         self._invalidate()
 
     def clear(self) -> None:
         """Drop every binding at the end of the owning scope."""
-        self._bindings.clear()
+        self._bindings = frozendict()
         self._invalidate()
 
     def bump(self) -> None:
@@ -343,7 +350,7 @@ class OwnerLedger:
                 footprints=tuple(self._bindings.values()),  # noqa: MOR002 - a union of footprints
                 devices=devices,
             )
-            self._unions[devices] = cached
+            self._unions = self._unions | {devices: cached}
         return cached
 
     def _extend(self, *, footprint: DeviceBufferFootprint) -> None:
@@ -357,14 +364,16 @@ class OwnerLedger:
         addition and no cached admission verdict survives it.
         """
         self.epoch += 1
-        self._unions = {  # noqa: IMM009 - cache: the epoch's merged projections, rebuilt on each binding
-            devices: union_buffer_footprints(
-                footprints=(cached, footprint), devices=devices
-            )
-            for devices, cached in self._unions.items()
-        }
+        self._unions = frozendict(
+            {
+                devices: union_buffer_footprints(
+                    footprints=(cached, footprint), devices=devices
+                )
+                for devices, cached in self._unions.items()
+            }
+        )
 
     def _invalidate(self) -> None:
         """Make every cached union unusable before any owner can disappear."""
         self.epoch += 1
-        self._unions.clear()
+        self._unions = frozendict()

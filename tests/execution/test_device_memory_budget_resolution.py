@@ -9,6 +9,7 @@ never the pool limit itself.
 import logging
 import math
 
+import jax
 import pytest
 
 from _lcm.execution.execution_plan import (
@@ -76,7 +77,9 @@ class _FakeRaisingDevice:
 
     def memory_stats(self) -> dict[str, int]:
         """Raise the way a backend without the query raises."""
-        raise RuntimeError("memory_stats is unsupported on this backend")
+        raise jax.errors.JaxRuntimeError(
+            "UNIMPLEMENTED: memory_stats is unsupported on this backend"
+        )
 
 
 def test_a_request_at_the_pool_limit_is_capped_by_the_headroom() -> None:
@@ -534,6 +537,20 @@ def test_visible_device_pool_limits_tolerates_a_failing_query() -> None:
     devices = (_FakeRaisingDevice(device_id=0),)
 
     assert dict(visible_device_pool_limits(devices=devices)) == {0: None}
+
+
+def test_visible_device_pool_limits_propagates_an_unexpected_failure() -> None:
+    """A query failing other than as a backend runtime error is a bug, not `None`."""
+
+    class _BrokenQuery(_FakeMemoryStatsDevice):
+        def memory_stats(self) -> dict[str, int]:
+            """Fail the way a defect in the query path fails."""
+            raise TypeError("unexpected failure inside the allocator query")
+
+    devices = (_BrokenQuery(device_id=0, bytes_limit=_POOL_LIMIT),)
+
+    with pytest.raises(TypeError, match="unexpected failure"):
+        visible_device_pool_limits(devices=devices)
 
 
 def test_visible_device_pool_limits_tolerates_a_missing_counter() -> None:

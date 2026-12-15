@@ -131,9 +131,9 @@ _INDEPENDENT_CONTROLS: dict[str, MutationSpec] = {
         "src/_lcm/solution/egm.py",
         "_read_one_row_dc_child",
         "expression",
-        "reduce_query_input_status(statuses=(status,), active=activity)",
+        "_reduce_one_query_status(status=status, active=activity)",
         (
-            "reduce_query_input_status(statuses=(status,), "
+            "_reduce_one_query_status(status=status, "
             "active=jnp.ones(liquid.shape, dtype=jnp.bool_))"
         ),
         1,

@@ -19,6 +19,7 @@ from _lcm.composition_actions import (
     compares_at_optimum,
     composition_action_for_phase,
     composition_action_functions,
+    resolved_projection,
 )
 from _lcm.current_iid import CurrentIIDPlan
 from _lcm.engine import Regime
@@ -102,7 +103,7 @@ _COLLAPSE_UNAVAILABLE_NODES: bool = True
 def _predicate(
     *,
     function: Callable[..., PytreeValue],
-    operands: dict[ReferenceName, PytreeValue],  # noqa: IMM001 - the **operands kwargs dict, passed on to call_with_declared_arguments
+    operands: frozendict[ReferenceName, PytreeValue],
 ) -> BoolND:
     """Return a scalar Boolean, without reducing undeclared axes."""
     value = jnp.asarray(_call(function=function, operands=operands))
@@ -212,7 +213,7 @@ class _CompositionReducer:
     def _payoffs(
         self,
         *,
-        operands: dict[ReferenceName, PytreeValue],  # noqa: IMM001 - the **operands kwargs dict, passed on to call_with_declared_arguments
+        operands: frozendict[ReferenceName, PytreeValue],
         targets: frozendict[MemberName, tuple[str, int]] | None = None,
         adjustments: frozendict[MemberName, Callable[..., PytreeValue]] | None = None,
     ) -> tuple[frozendict[str, FloatND], BoolND, frozendict[str, BoolND]]:
@@ -269,15 +270,16 @@ class _CompositionReducer:
         if not isinstance(rule, PCOnActions):
             return jnp.asarray(a=True)
         q = cast("FloatND", operands["q"])
-        payoffs, active, _ = self._payoffs(operands=operands)
+        frozen = frozendict(operands)
+        payoffs, active, _ = self._payoffs(operands=frozen)
         threshold = jnp.stack(tuple(payoffs[member] for member in self.members))
         comparisons = q >= threshold if rule.tie == "stay" else q > threshold
-        return ~active | jnp.all(comparisons | self._undefined(operands=operands))
+        return ~active | jnp.all(comparisons | self._undefined(operands=frozen))
 
     def _undefined(
         self,
         *,
-        operands: dict[ReferenceName, PytreeValue],  # noqa: IMM001 - the **operands kwargs dict of the reducer call
+        operands: frozendict[ReferenceName, PytreeValue],
     ) -> BoolND:
         """Mark each member whose destination has no feasible action.
 
@@ -295,18 +297,19 @@ class _CompositionReducer:
     def __call__(self, **operands: PytreeValue) -> PolicyAnswer:
         """Route weak dissolution or strict consent, preserving common tuple/ID."""
         stay = cast("PolicyAnswer", operands["answer"])
-        payoffs, active, resolved = self._payoffs(operands=operands)
+        frozen = frozendict(operands)
+        payoffs, active, resolved = self._payoffs(operands=frozen)
         valid = jnp.all(jnp.stack((*resolved.values(), stay[3])))  # noqa: MOR003 - reduced by `jnp.all`, order-free
         if self.renegotiation is not None:
             return self._renegotiated(
-                operands=operands, payoffs=payoffs, active=active, valid=valid
+                operands=frozen, payoffs=payoffs, active=active, valid=valid
             )
         if compares_at_optimum(cast("CompositionAction", self.declaration).rule):
             return self._at_optimum(
-                operands=operands, payoffs=payoffs, active=active, valid=valid
+                operands=frozen, payoffs=payoffs, active=active, valid=valid
             )
         eligible, integrity = self._eligible(
-            operands=operands, payoffs=payoffs, active=active
+            operands=frozen, payoffs=payoffs, active=active
         )
         move = eligible & (self.kind is QueryKind.FULL)
         if not isinstance(cast("CompositionAction", self.declaration).rule, Consent):
@@ -323,7 +326,7 @@ class _CompositionReducer:
     def _renegotiated(
         self,
         *,
-        operands: dict[ReferenceName, PytreeValue],  # noqa: IMM001 - the **operands kwargs dict, passed on to call_with_declared_arguments
+        operands: frozendict[ReferenceName, PytreeValue],
         payoffs: frozendict[str, FloatND],
         active: BoolND,
         valid: BoolND,
@@ -358,7 +361,7 @@ class _CompositionReducer:
     def _at_optimum(
         self,
         *,
-        operands: dict[ReferenceName, PytreeValue],  # noqa: IMM001 - the **operands kwargs dict, passed on to call_with_declared_arguments
+        operands: frozendict[ReferenceName, PytreeValue],
         payoffs: frozendict[str, FloatND],
         active: BoolND,
         valid: BoolND,
@@ -462,11 +465,12 @@ class _CompositionReducer:
     def updated_state(self, **operands: PytreeValue) -> FloatND | IntND:
         """Carry the selected stay coordinate alongside its action and value."""
         adjustment = cast("RenegotiationQueries", self.renegotiation)
-        payoffs, active, _ = self._payoffs(operands=operands)
+        frozen = frozendict(operands)
+        payoffs, active, _ = self._payoffs(operands=frozen)
         index, kept = adjustment.select(
-            arguments=operands,
+            arguments=frozen,
             outside=jnp.stack(tuple(payoffs[member] for member in self.members)),
-            undefined=self._undefined(operands=operands),
+            undefined=self._undefined(operands=frozen),
             active=active,
         )
         return jnp.where(kept, index, cast("IntND", operands[adjustment.state]))
@@ -474,7 +478,7 @@ class _CompositionReducer:
     def _eligible(
         self,
         *,
-        operands: dict[ReferenceName, PytreeValue],  # noqa: IMM001 - the **operands kwargs dict, passed on to call_with_declared_arguments
+        operands: frozendict[ReferenceName, PytreeValue],
         payoffs: frozendict[str, FloatND],
         active: BoolND,
     ) -> tuple[BoolND, BoolND]:
@@ -578,8 +582,9 @@ class _Available:
 
     def __call__(self, **operands: PytreeValue) -> BoolND:
         active = jnp.asarray(a=True)
+        frozen = frozendict(operands)
         for predicate in self.predicates:
-            active &= _predicate(function=predicate, operands=operands)
+            active &= _predicate(function=predicate, operands=frozen)
         return active
 
 
@@ -594,6 +599,10 @@ def _guard(
     return with_signature(
         _Available(predicates=predicates), args=list(names), enforce=False
     )
+
+
+# A bound callable and what identifies it (see `_projection_identity`).
+type _DeclaredCallable = tuple[Callable[..., PytreeValue], Hashable]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -623,9 +632,7 @@ class _QueryGraphBuilder:
     depth, and the counterparty of a formation by consent. A consent destination and
     the reads of the source's own problem are not outside reads.
     """
-    declared: dict[int, tuple[Callable[..., PytreeValue], Hashable]] = field(  # noqa: IMM001 - builder: filled step by step while the graph is bound
-        default_factory=dict  # noqa: IMM003 - builder: filled step by step while the graph is bound
-    )
+    declared: dict[int, _DeclaredCallable] = field(default_factory=dict)  # noqa: IMM001, IMM003 - builder: filled step by step while the graph is bound
     """Each bound callable, by its id, with what identifies it: the owner, the
     model's own function and the parameters it reads (see `_projection_identity`)."""
 
@@ -759,16 +766,8 @@ class _QueryGraphBuilder:
             )
         )
         projection = clip_projection(projection=projection, rules=grid_rules)
-        read_projection = cast(  # noqa: IMM008 - a frozendict already; narrows its callables to UserFunction
-            "frozendict[StateName, UserFunction]", projection
-        )
-        source = (
-            read_projection
-            if source_projection is None
-            else cast(  # noqa: IMM008 - a frozendict already; narrows its callables to UserFunction
-                "frozendict[StateName, UserFunction]", source_projection
-            )
-        )
+        read_projection = projection
+        source = read_projection if source_projection is None else source_projection
         if occurrence != self.period:
             # Only the landing feasibility check uses the destination's draw.
             # The source's policy query must have no information about that draw.
@@ -1431,9 +1430,7 @@ class _QueryGraphBuilder:
                     ],
                     name=transfer.name,
                 )
-                for state in cast(  # noqa: IMM008 - public field typed Mapping, frozen in __post_init__, phase resolved
-                    "frozendict[StateName, UserFunction]", target.projection
-                )
+                for state in resolved_projection(target)
             )
         }
         inputs = {}

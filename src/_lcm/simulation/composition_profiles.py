@@ -36,11 +36,13 @@ from _lcm.simulation.forward_program_profiles import (
     _profile_program,
 )
 from _lcm.simulation.operand_placement import agent_operand_sharding
+from _lcm.simulation.output_types import mapping_of, tree_mapping, tree_tuple
 from _lcm.simulation.random_address import draw_window_keys
 from _lcm.simulation.taste_stream import draw_taste_shock_keys
 from _lcm.simulation.value_placement import simulation_value_sharding
 from _lcm.solution.backward_induction import (
     CompilationWave,
+    ExecutableCache,
     _resolve_compilation_workers,
 )
 from _lcm.solution.host_values import DeclaredValues
@@ -242,8 +244,7 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             concrete_widths = _concrete_widths(
                 program=program, n_agents=n_agents, widths=widths
             )
-            return cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
-                "tuple[ShapeDtypePytree, ...]",
+            return tree_tuple(
                 inventory.runtime.lower_abstract(
                     program=program,
                     arguments=inputs,
@@ -255,7 +256,7 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                         f"{name} {family} (period {period}, "
                         f"widths={dict(concrete_widths)!r})"
                     ),
-                ),
+                )
             )
         profile = _profile_program(
             runtime=inventory.runtime,
@@ -265,14 +266,13 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             n_agents=n_agents,
             widths=widths,
         )
-        return cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
-            "tuple[ShapeDtypePytree, ...]",
+        return tree_tuple(
             inventory.compiled(
                 name=f"core:{family}",
                 executable=profile.executable,
                 memory=profile.memory,
                 arguments=profile.arguments,
-            ),
+            )
         )
 
     def check(
@@ -341,8 +341,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             holders=holders,
             landings=bool(queries.landing_checks),
         )
-        projected = cast("frozendict[str, ShapeDtypePytree]", output[2])  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
-        paid = cast("frozendict[str, ShapeDtypePytree]", output[3])  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
+        projected = tree_mapping(output[2])
+        paid = tree_mapping(output[3])
         root = queries.definitions[queries.root]
         if root.state_updates:
             address = f"{name}:{queries.root}"
@@ -497,10 +497,9 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 .landing_checks
             ),
         )
-        selected_states = cast("frozendict[str, jax.ShapeDtypeStruct]", output[2])  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
+        selected_states = mapping_of(output[2], leaf=jax.ShapeDtypeStruct)
         if selected_states:
-            updated_states[name] = cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
-                "frozendict[str, jax.ShapeDtypeStruct]",
+            updated_states[name] = mapping_of(
                 inventory.operation(
                     function=apply_retained_state_updates,
                     arguments=frozendict(
@@ -513,11 +512,12 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     agent_arg_names=("states", "updates", "holders"),
                     agent_outputs=True,
                 ),
+                leaf=jax.ShapeDtypeStruct,
             )
         source_answer, source_frame = originals.get(name, (answer, frame))
         names = regime.simulation.composition_queries[period].physical_names
-        source_physical = cast("frozendict[str, jax.ShapeDtypeStruct]", source_frame[0])  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
-        target_physical = cast("frozendict[str, jax.ShapeDtypeStruct]", frame[0])  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
+        source_physical = mapping_of(source_frame[0], leaf=jax.ShapeDtypeStruct)
+        target_physical = mapping_of(frame[0], leaf=jax.ShapeDtypeStruct)
         reporting_sources = {name} | {
             source for source, target, *_ in routes if target == name
         }
@@ -603,6 +603,6 @@ def _compilation_wave(
         ),
         logger=logger,
         log_kernel_memory=False,
-        compiled={},
+        cache=ExecutableCache(),
         compile_phase="simulation_compilation",
     )

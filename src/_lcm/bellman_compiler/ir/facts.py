@@ -24,7 +24,7 @@ import inspect
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from typing import Literal, cast
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
@@ -34,9 +34,8 @@ from jax.extend.core import Literal as JaxprLiteral
 from numpy.typing import DTypeLike
 
 from _lcm.bellman_compiler.ir import params
-from _lcm.bellman_compiler.ir.params import ParamAddress, ParamValue
+from _lcm.bellman_compiler.ir.params import ParamValue
 from _lcm.typing import ArgumentTree, ReferenceName
-from _lcm.utils.containers import unique_in_order
 from lcm.typing import ValueND
 
 # Cases of a two-way `select_n`.
@@ -424,7 +423,7 @@ def trace(
     with params.recording() as seen:
         jax.make_jaxpr(call)(*avals)
     keys, specs = [], []
-    for k in unique_in_order(seen):
+    for k in seen.addresses:
         value = params.get(regime=k[0], key=k[1])
         leaves = jax.tree.leaves(value)
         if leaves and all(_array_like(leaf) for leaf in leaves):
@@ -441,14 +440,9 @@ def trace(
 
     # keyword-only-exempt: library-callback=jax.make_jaxpr
     def call_with_params(
-        values: tuple[ArgumentTree, ...], param_values: tuple[ArgumentTree, ...]
+        values: tuple[ArgumentTree, ...], param_values: tuple[ParamValue, ...]
     ) -> ArgumentTree:
-        with params.overriding(
-            cast(  # noqa: IMM008 - built here as a frozendict; its values are the traced parameters, typed ArgumentTree by `make_jaxpr`
-                "frozendict[ParamAddress, ParamValue]",
-                frozendict(zip(keys, param_values, strict=True)),
-            )
-        ):
+        with params.overriding(frozendict(zip(keys, param_values, strict=True))):
             return call(*values)
 
     # the jaxpr's inputs: the arguments' leaves in order, then the parameters

@@ -208,6 +208,7 @@ from _lcm.solution.feasibility import (
     _unflatten_continuation_read_counts,
     merge_continuation_read_counts,
     merge_query_input_status,
+    output_channels,
     reduce_bound_input_status,
     reduce_continuation_read_counts,
     reduce_query_input_status,
@@ -836,9 +837,9 @@ class NBEGM(OneMarginSolver):
     ) -> SolutionKernels:
         """Declare actual leaves on the single-liquid and adapted self-carry routes."""
         kernels = declare_egm_carry_reads(kernels=kernels, context=context)
-        adapted: dict[
-            tuple[int, int], tuple[CoreArgumentBuilder, MarginalLeafCore]
-        ] = {}
+        adapted = _ride_marginal_adapters(
+            period_kernels=kernels.period_kernels, context=context
+        )
         return replace(
             kernels,
             period_kernels=frozendict(
@@ -1989,7 +1990,7 @@ def _resolve_nbegm_feasibility(
     liquid: Float1D,
     schedule_breakpoints: Float1D,
     schedule_kinds: tuple[str, ...],
-    params: frozendict[str, ValueND],
+    params: EconFunctionKwargs,
 ) -> _ResolvedNBEGMFeasibility:
     """Resolve one owner-aware partition and evaluate every interval predicate."""
     schedule_sources = tuple(
@@ -2726,7 +2727,9 @@ class _RideAlongNBEGMPeriodKernel:
                 "NB integrity records require model-owned diagnostic slots."
             )
         if name == "main":
-            V_arr, carry = cast("tuple[FloatND, EGMCarry]", outputs)  # noqa: IMM008 - jit result: the compiled NBEGM program's output channels
+            V_arr, carry = output_channels(evaluated=outputs, count=2)
+            V_arr = cast("FloatND", V_arr)
+            carry = cast("EGMCarry", carry)
             if summary is not None:
                 return _bounded_nbegm_kernel_output(
                     value=V_arr,
@@ -2740,23 +2743,25 @@ class _RideAlongNBEGMPeriodKernel:
                 value=V_arr, continuations=frozendict({EGM_CONTINUATION: carry})
             )
         if self.statics.n_action_branches:
-            V_arr, carry, inner_action, branch_value, branch_inner_action = cast(  # noqa: IMM008 - jit result: the compiled NBEGM program's output channels
-                "tuple[FloatND, EGMCarry, FloatND, FloatND, FloatND]", outputs
+            V_arr, carry, inner_action, branch_value, branch_inner_action = (
+                output_channels(evaluated=outputs, count=5)
             )
+            branch_value = cast("FloatND", branch_value)
+            branch_inner_action = cast("FloatND", branch_inner_action)
             branch_discrete_actions = jnp.asarray(
                 self.statics.discrete_action_codes, dtype=jnp.int32
             )
         else:
-            V_arr, carry, inner_action = cast(  # noqa: IMM008 - jit result: the compiled NBEGM program's output channels
-                "tuple[FloatND, EGMCarry, FloatND]", outputs
-            )
+            V_arr, carry, inner_action = output_channels(evaluated=outputs, count=3)
             branch_value = None
             branch_inner_action = None
             branch_discrete_actions = None
+        V_arr = cast("FloatND", V_arr)
+        carry = cast("EGMCarry", carry)
         replay = frozendict(
             {
                 SIMULATION_POLICY: NBEGMGridPolicy(
-                    action=inner_action,
+                    action=cast("FloatND", inner_action),
                     state_names=state_action_space.state_names,
                     branch_inner_action=branch_inner_action,
                     branch_value=branch_value,
@@ -7683,26 +7688,70 @@ def _ride_along_core_programs(
     return frozendict(programs)
 
 
+def _rides_marginal_leaf(*, kernel: PeriodKernel, context: SolverBuildContext) -> bool:
+    """Whether a period's kernel reads its own carry's marginal as a separate leaf."""
+    return (
+        isinstance(kernel, _RideAlongNBEGMPeriodKernel)
+        and not context.sharded_state_names
+        and not kernel.statics.co_map_state_names
+        and kernel.stateful_targets == frozenset({kernel.regime_name})
+    )
+
+
+def _ride_marginal_adapters(
+    *,
+    period_kernels: frozendict[int, PeriodKernel],
+    context: SolverBuildContext,
+) -> frozendict[tuple[int, int], tuple[CoreArgumentBuilder, MarginalLeafCore]]:
+    """Build one marginal-leaf adapter per core of the riding kernels.
+
+    Grouped periods share a core, so they share its adapter: the adapters retain
+    only existing callables and target metadata, never concrete inputs. A checked
+    variant shares its main program's argument adapter.
+    """
+    adapted: dict[tuple[int, int], tuple[CoreArgumentBuilder, MarginalLeafCore]] = {}
+    for kernel in period_kernels.values():
+        if not isinstance(
+            kernel, _RideAlongNBEGMPeriodKernel
+        ) or not _rides_marginal_leaf(kernel=kernel, context=context):
+            continue
+        for program in kernel.core_programs().values():
+            key = (id(program.function), id(program.argument_builder))
+            if key not in adapted:
+                adapted[key] = (
+                    MarginalLeafArguments(
+                        inner=program.argument_builder, target=kernel.regime_name
+                    ),
+                    MarginalLeafCore(core=program.function, target=kernel.regime_name),
+                )
+            checked_variant = program.checked_variant
+            if checked_variant is None:
+                continue
+            checked_key = (id(checked_variant.function), id(program.argument_builder))
+            if checked_key not in adapted:
+                adapted[checked_key] = (
+                    adapted[key][0],
+                    MarginalLeafCore(
+                        core=checked_variant.function, target=kernel.regime_name
+                    ),
+                )
+    return frozendict(adapted)
+
+
 def _with_ride_marginal_reads(
     *,
     kernel: PeriodKernel,
     context: SolverBuildContext,
     period: int,
-    adapted: dict[tuple[int, int], tuple[CoreArgumentBuilder, MarginalLeafCore]],  # noqa: IMM001 - cache: one adapter per core across the periods, so grouped periods share it
+    adapted: frozendict[tuple[int, int], tuple[CoreArgumentBuilder, MarginalLeafCore]],
 ) -> PeriodKernel:
     """Install the adapter and its complete reads together on the top-level route.
 
     Composite solvers call NBEGM's builder but own a different declaration hook.
     Their argument trees and read inventories therefore remain unchanged here.
-    The call-local memo shares wrappers across grouped periods, retaining only
-    existing callables and target metadata, never concrete inputs.
     """
-    if not isinstance(kernel, _RideAlongNBEGMPeriodKernel):
-        return kernel
-    if (
-        context.sharded_state_names
-        or kernel.statics.co_map_state_names
-        or kernel.stateful_targets != frozenset({kernel.regime_name})
+    if not isinstance(kernel, _RideAlongNBEGMPeriodKernel) or not _rides_marginal_leaf(
+        kernel=kernel, context=context
     ):
         return kernel
     template = published_continuation_template(
@@ -7714,25 +7763,12 @@ def _with_ride_marginal_reads(
         )
     programs: dict[str, CoreProgram] = {}
     for name, program in kernel.core_programs().items():
-        key = (id(program.function), id(program.argument_builder))
-        if key not in adapted:
-            adapted[key] = (
-                MarginalLeafArguments(
-                    inner=program.argument_builder, target=kernel.regime_name
-                ),
-                MarginalLeafCore(core=program.function, target=kernel.regime_name),
-            )
-        builder, function = adapted[key]
+        builder, function = adapted[
+            (id(program.function), id(program.argument_builder))
+        ]
         checked_variant = program.checked_variant
         if checked_variant is not None:
             checked_key = (id(checked_variant.function), id(program.argument_builder))
-            if checked_key not in adapted:
-                adapted[checked_key] = (
-                    builder,
-                    MarginalLeafCore(
-                        core=checked_variant.function, target=kernel.regime_name
-                    ),
-                )
             checked_variant = replace(checked_variant, function=adapted[checked_key][1])
         programs[name] = replace(
             program,
@@ -9231,7 +9267,7 @@ def _nbegm_cell_publication_grid(
             liquid=liquid,
             schedule_breakpoints=cell_breakpoints,
             schedule_kinds=binder.schedule_kinds,
-            params=cast("frozendict[str, ValueND]", kwargs),  # noqa: IMM008 - already the frozendict EconFunctionKwargs; narrows its value type
+            params=kwargs,
         )
         query_grid, unsort = _augment_liquid_for_feasibility(
             liquid=liquid,
@@ -11626,7 +11662,6 @@ def _prepare_nbegm_scalar_child_reads(
     dtype: DTypeLike,
     effective_savings_grid: Float1D,
     next_liquid: Float1D,
-    records: list[BoundedResult[None]],  # noqa: IMM001 - builder: the owning call's summaries, appended to by each traced read
     collect_continuation_read_counts: bool = False,
 ) -> _NBEGMScalarChildReads:
     """Bind original node and off-node laws to one prepared child geometry."""
@@ -11680,7 +11715,7 @@ def _prepare_nbegm_scalar_child_reads(
         offnode=offnode_continuation,
         plan=plan,
         savings_grid=effective_savings_grid,
-        records=records,
+        records=[],
     )
 
 
@@ -11763,7 +11798,6 @@ class _NBEGMOwnedSingleAxisCore:
         # Child query arrays travel through the declared full-carry mapping. The
         # legacy flattened aliases have no independent evaluator authority.
         del next_query_data, next_query_pool
-        records: list[BoundedResult[None]] = []
         continuation_read = None
         if self.continuation_plan.query_targets:
             prepared_reads = _prepare_nbegm_scalar_child_reads(
@@ -11773,7 +11807,6 @@ class _NBEGMOwnedSingleAxisCore:
                 dtype=liquid.dtype,
                 effective_savings_grid=effective_savings_grid,
                 next_liquid=next_liquid,
-                records=records,
                 collect_continuation_read_counts=self.collect_continuation_read_counts,
             )
             next_value, next_marginal = prepared_reads.read_rows(
@@ -11840,9 +11873,9 @@ class _NBEGMOwnedSingleAxisCore:
             source_value = jnp.where(state_feasible, value, -jnp.inf)
         child_status = None
         read_counts = None
-        if self.continuation_plan.query_targets:
+        if continuation_read is not None:
             child_status, read_counts = _fold_nbegm_scalar_read_records(
-                records=records,
+                records=tuple(continuation_read.records),
                 n_slots=len(self.continuation_plan.query_targets),
                 collect_counts=self.collect_continuation_read_counts,
             )
@@ -11922,7 +11955,7 @@ def _nbegm_cell_continuation_columns(
 
 def _fold_nbegm_scalar_read_records(
     *,
-    records: list[BoundedResult[None]],  # noqa: IMM001 - builder: the summaries the traced reads appended, folded once
+    records: tuple[BoundedResult[None], ...],
     n_slots: int,
     collect_counts: bool,
 ) -> tuple[tuple[QueryInputStatus, ...] | None, ContinuationReadCounts | None]:

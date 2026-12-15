@@ -1516,8 +1516,14 @@ def test_own_raw_and_full_evaluate_canonical_problem_once(  # noqa: PLR0915 - ke
             jax.debug.callback(record_numerical, evaluated.parts.Q)
         return evaluated
 
-    def observed_core(self: _QueryCore, **arguments: PytreeValue) -> PolicyAnswer:
-        answer = core(self, **arguments)
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def observed_core(
+        self: _QueryCore,
+        *,
+        _lcm_query_source: frozendict[str, FloatND | IntND],
+        **arguments: PytreeValue,
+    ) -> PolicyAnswer:
+        answer = core(self, _lcm_query_source=_lcm_query_source, **arguments)
         if self.name in {kernel.root, own_key, outside_key}:
 
             def record_caller(*leaves: np.ndarray) -> None:
@@ -1530,7 +1536,7 @@ def test_own_raw_and_full_evaluate_canonical_problem_once(  # noqa: PLR0915 - ke
     def observed_eligible(
         self: composition_queries._CompositionReducer,
         *,
-        operands: dict[str, PytreeValue],
+        operands: frozendict[str, PytreeValue],
         payoffs: frozendict[str, FloatND],
         active: BoolND,
     ) -> tuple[BoolND, BoolND]:

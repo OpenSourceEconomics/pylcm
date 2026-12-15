@@ -310,6 +310,8 @@ type _FeasibleRowsOutput = tuple[
 type _SupportSchema = tuple[
     str, int, jax.tree_util.PyTreeDef, tuple[tuple[tuple[int, ...], str], ...]
 ]
+# Each joint support's first schema, by regime, target and kernel.
+type _SupportSchemas = frozendict[tuple[RegimeName, RegimeName, str], _SupportSchema]
 # One input a state-probability check binds: the period, the age, a grid or a
 # parameter leaf.
 type _BoundInput = int | float | ValueND | MappingLeaf | SequenceLeaf
@@ -320,6 +322,7 @@ type _BindingToken = (
 )
 # What a cached state probability is keyed by: the law's regime, state, target,
 # phase and function identity, and its exact bound inputs.
+type _SpaceKey = tuple[RegimeName, frozenset[tuple[str, int]]]
 type _StateProbabilityKey = tuple[
     RegimeName,
     StateName,
@@ -359,12 +362,10 @@ class _ValidationSummary:
     producers: ProfiledSimulationOperations | None = None
     """Model-owned owner of unbudgeted off-grid counts; `None` keeps them per call."""
     process_grid_resolver: ProcessGridResolver | None = None
-    flags: list[jax.Array] = field(default_factory=list)  # noqa: IMM001, IMM003 - accumulator: call-owned flags and caches filled across one validation
-    spaces: dict[tuple[RegimeName, frozenset[tuple[str, int]]], StateActionSpace] = (  # noqa: IMM001 - accumulator: call-owned flags and caches filled across one validation
-        field(default_factory=dict, repr=False)  # noqa: IMM003 - accumulator: call-owned flags and caches filled across one validation
-    )
-    state_probabilities: dict[_StateProbabilityKey, _StateProbabilitySummary] = field(  # noqa: IMM001 - accumulator: call-owned flags and caches filled across one validation
-        default_factory=dict,  # noqa: IMM003 - accumulator: call-owned flags and caches filled across one validation
+    _flags: list[jax.Array] = field(default_factory=list)  # noqa: IMM001, IMM003 - summary-owned accumulator of one validation; read only through its methods
+    _spaces: dict[_SpaceKey, StateActionSpace] = field(default_factory=dict, repr=False)  # noqa: IMM001, IMM003 - summary-owned cache of one validation; read only through its methods
+    _probabilities: dict[_StateProbabilityKey, _StateProbabilitySummary] = field(  # noqa: IMM001 - summary-owned cache of one validation; read only through its methods
+        default_factory=dict,  # noqa: IMM003 - the same summary-owned cache
         repr=False,
     )
 
@@ -376,14 +377,14 @@ class _ValidationSummary:
             regime.name,
             frozenset((name, id(value)) for name, value in params.items()),
         )
-        if key not in self.spaces:
+        if key not in self._spaces:
             space = regime.solution.state_action_space(
                 regime_params=params, process_grid_resolver=self.process_grid_resolver
             )
-            self.spaces[key] = space
+            self._spaces[key] = space
             if self.memory is not None:
                 self.memory.hold(tree=(space.states, space.actions))
-        return self.spaces[key]
+        return self._spaces[key]
 
     def append(
         self,
@@ -393,7 +394,7 @@ class _ValidationSummary:
         static_arguments: frozendict[str, StaticArgument] = frozendict({}),
     ) -> None:
         """Admit and retain only one check's reduced output."""
-        self.flags.append(
+        self._flags.append(
             run_simulation_operation(
                 memory=self.memory,
                 function=function,
@@ -402,23 +403,44 @@ class _ValidationSummary:
             )
         )
 
+    def reuse_state_probability(
+        self, key: _StateProbabilityKey
+    ) -> _StateProbabilitySummary | None:
+        """Append the flag of a retained reduction for `key` and return it."""
+        cached = self._probabilities.get(key)
+        if cached is not None:
+            self._flags.append(cached.flag)
+        return cached
+
+    def remember_state_probability(
+        self,
+        *,
+        key: _StateProbabilityKey,
+        shape: tuple[int, ...],
+        bound_inputs: _BoundInputs,
+    ) -> None:
+        """Retain the latest flag as the reduction of `key`, not its probabilities."""
+        self._probabilities[key] = _StateProbabilitySummary(
+            shape=shape, flag=self._flags[-1], bound_inputs=bound_inputs
+        )
+
     def valid(self) -> bool:
         """Read the packed reduced flags once on the valid numerical path."""
-        if not self.flags:
+        if not self._flags:
             return True
         packed = run_simulation_operation(
             memory=self.memory,
             function=_pack_validation_flags,
-            arguments=frozendict({"flags": tuple(self.flags)}),
+            arguments=frozendict({"flags": tuple(self._flags)}),
         )
         return not np.asarray(packed).any()
 
     def close(self) -> None:
         """Release all concrete temporary roots after validation completes."""
-        jax.block_until_ready(self.flags)
-        self.flags.clear()
-        self.spaces.clear()
-        self.state_probabilities.clear()
+        jax.block_until_ready(self._flags)
+        self._flags.clear()
+        self._spaces.clear()
+        self._probabilities.clear()
         if self.memory is not None:
             self.memory.close_unit()
 
@@ -945,20 +967,17 @@ def _off_grid_target_counts(
     arguments = frozendict({"grid_args": available, "scalar_kwargs": scalar_kwargs})
 
     def admitted_count(block_rows: int) -> _OffGridOutput:
-        return cast(
-            "_OffGridOutput",
-            _evaluate_admitted_transition_producer(
-                function=partial(
-                    _off_grid_counts_law,
-                    grid_names=grid_names,
-                    func=point_call,
-                    block_rows=block_rows,
-                    largest_count=1,
-                    multiplicity=multiplicity,
-                ),
-                arguments=arguments,
-                memory=memory,
+        return _evaluate_admitted_transition_producer(
+            function=partial(
+                _off_grid_counts_law,
+                grid_names=grid_names,
+                func=point_call,
+                block_rows=block_rows,
+                largest_count=1,
+                multiplicity=multiplicity,
             ),
+            arguments=arguments,
+            memory=memory,
         )
 
     *wider, narrowest = _off_grid_block_candidates(
@@ -1749,7 +1768,7 @@ def _validate_regime_transition_single(
         summary.memory if summary is not None and summary.memory is not None else memory
     )
     regime_transition_probs, point = _evaluate_regime_probability_law(
-        func=cast("Callable[..., frozendict[RegimeName, FloatND]]", law),  # noqa: IMM008 - narrows a regime law's return; regime laws return a frozendict
+        func=law,
         grid_args=frozendict(
             {k: v for k, v in available_grids.items() if k in law_names}
         ),
@@ -1781,7 +1800,7 @@ def _validate_regime_transition_single(
             raise
         del regime_transition_probs, point
         _validate_regime_law_on_feasible_rows(
-            law=cast("Callable[..., frozendict[RegimeName, FloatND]]", law),  # noqa: IMM008 - narrows a regime law's return; regime laws return a frozendict
+            law=law,
             phase=phase,
             available_grids=frozendict(available_grids),
             # The feasibility pools are not partialled over fixed params, while
@@ -1890,7 +1909,7 @@ def _evaluate_feasible_rows(
             function=function, arguments=arguments, memory=memory
         )
     )
-    probabilities, feasible, point = cast("_FeasibleRowsOutput", produced)
+    probabilities, feasible, point = produced
     return probabilities, jnp.atleast_1d(feasible), point
 
 
@@ -1956,7 +1975,7 @@ def _evaluate_regime_probability_law(
             memory=memory,
         )
     )
-    probabilities, point = cast("_RegimeProbabilityOutput", produced)
+    probabilities, point = produced
     return frozendict(probabilities), frozendict(point)
 
 
@@ -2732,20 +2751,22 @@ def _consume_discrete_off_grid_cell(
     diagnostic_names: tuple[StateOrActionName, ...],
     law_grids: frozendict[StateOrActionName, FloatND | IntND],
     source_grids: frozendict[StateOrActionName, Grid],
-) -> dict[str, int | float | str] | None:  # noqa: IMM001 - the cell is rendered by its dict repr in a fixed error message
+) -> frozendict[str, int | float | str] | None:
     """Consume the wider witness without retaining device roots in the law loop."""
     with _own_transition_outputs(memory=memory, outputs=result):
         found, point = result
         if not bool(np.asarray(found)):
             return None
         # Restore irrelevant axes at their first occurrence in the old ij product.
-        return {
-            key.removeprefix("__node_"): _cell_label(
-                code=point[key] if key in point else law_grids[key][0],
-                grid=source_grids.get(key.removeprefix("__node_")),
-            )
-            for key in diagnostic_names
-        }
+        return frozendict(
+            {
+                key.removeprefix("__node_"): _cell_label(
+                    code=point[key] if key in point else law_grids[key][0],
+                    grid=source_grids.get(key.removeprefix("__node_")),
+                )
+                for key in diagnostic_names
+            }
+        )
 
 
 def _consume_discrete_off_grid_flag(
@@ -2899,13 +2920,12 @@ def _find_discrete_law_off_grid(
                 **cast("dict[str, _BuilderInput]", inputs),
             )
         )
-        return cast(  # noqa: IMM008 - a compiled search's output, the witness pair
-            "tuple[BoolND, frozendict[str, FloatND | IntND]]",
+        return (
             function(**arguments)
             if memory is None
             else _evaluate_admitted_transition_producer(
                 function=function, arguments=arguments, memory=memory
-            ),
+            )
         )
 
     # Only planning refusals retry, before an executable is dispatched.
@@ -2922,7 +2942,7 @@ def _build_discrete_off_grid_search(
     name: str,
     grid_names: tuple[StateOrActionName, ...],
     limits: tuple[int, int],
-) -> Callable[..., PytreeValue]:
+) -> Callable[..., tuple[BoolND, frozendict[str, FloatND | IntND]]]:
     """Retain one block traversal under the original model-owned producers."""
     return jax.jit(
         partial(
@@ -3155,14 +3175,14 @@ def _evaluate_on_feasible_rows(
 
 def _raise_off_grid_at_cell(
     *,
-    cell: dict[str, int | float | str],  # noqa: IMM001 - rendered by its dict repr in a fixed error message
+    cell: frozendict[str, int | float | str],
     target_grid: DiscreteGrid,
     description: str,
     value_dependent: bool,
 ) -> None:
     """Keep the existing first-cell diagnostic for compact and array readers."""
     raise InvalidStateTransitionError(
-        f"{description} leaves its grid at the feasible cell {cell}. "
+        f"{description} leaves its grid at the feasible cell {_render_cell(cell)}. "
         + _off_grid_remedy(target_grid)
         + (
             " A gated edge cannot exclude that cell, since an off-grid code has no "
@@ -3173,6 +3193,11 @@ def _raise_off_grid_at_cell(
             else ""
         )
     )
+
+
+def _render_cell(cell: frozendict[str, int | float | str]) -> str:
+    """Render a cell as the message has always shown it, in a `dict`'s spelling."""
+    return "{" + ", ".join(f"{name!r}: {label!r}" for name, label in cell.items()) + "}"
 
 
 def _every_cell_feasible() -> BoolND:
@@ -3221,7 +3246,7 @@ def validate_joint_transitions_all_periods(
     # every active period and both phases in this one preflight instead.  Values
     # may differ, but tree structure, event shapes, and dtypes are a static JIT/AOT
     # contract and must not depend on the period or on the phase (solve or simulate).
-    support_schemas: dict[tuple[RegimeName, RegimeName, str], _SupportSchema] = {}
+    support_schemas: _SupportSchemas = frozendict()
     current_memory = (
         summary.memory if summary is not None and summary.memory is not None else memory
     )
@@ -3325,7 +3350,7 @@ def validate_joint_transitions_all_periods(
                         continue
                     weights, n_cells = evaluated
                     try:
-                        _validate_joint_laws(
+                        support_schemas = _validate_joint_laws(
                             joint_laws=joint_laws,
                             transitions=phase.transitions[target],
                             weights=weights,
@@ -3392,10 +3417,15 @@ def _validate_joint_laws(
     target: RegimeName,
     logger: logging.Logger,
     summary: _ValidationSummary | None,
-    support_schemas: dict[tuple[RegimeName, RegimeName, str], _SupportSchema],  # noqa: IMM001 - ledger of support schemas, compared and extended across the validation loop
+    support_schemas: _SupportSchemas,
     memory: SimulationMemory | None,
-) -> None:
-    """Validate one target's supports and weights while retaining their owners."""
+) -> _SupportSchemas:
+    """Validate one target's supports and weights while retaining their owners.
+
+    Returns:
+        `support_schemas` with the schema of each support met the first time.
+
+    """
     with _own_transition_outputs(memory=memory, outputs=weights):
         for kernel_name, law in joint_laws:
             support_provider_name = law.support_provider_name
@@ -3433,7 +3463,7 @@ def _validate_joint_laws(
                         memory=memory,
                     )
                     if valid_support:
-                        _check_joint_support_schema(
+                        support_schemas = _check_joint_support_schema(
                             support=support,
                             kernel_name=kernel_name,
                             regime_name=regime_name,
@@ -3459,6 +3489,7 @@ def _validate_joint_laws(
                     memory=memory,
                 )
             del owned, support
+    return support_schemas
 
 
 def _check_joint_support_schema(
@@ -3471,19 +3502,25 @@ def _check_joint_support_schema(
     period: int,
     logger: logging.Logger,
     summary: _ValidationSummary | None,
-    support_schemas: dict[tuple[RegimeName, RegimeName, str], _SupportSchema],  # noqa: IMM001 - ledger of support schemas, compared and extended across the validation loop
-) -> None:
-    """Preserve one support's pytree, event shapes, dtypes, and phase identity."""
+    support_schemas: _SupportSchemas,
+) -> _SupportSchemas:
+    """Preserve one support's pytree, event shapes, dtypes, and phase identity.
+
+    Returns:
+        `support_schemas`, with this support's schema if it is the first one met.
+
+    """
     leaves, tree = jax.tree_util.tree_flatten(support)
     leaf_schema = tuple((tuple(leaf.shape[1:]), str(leaf.dtype)) for leaf in leaves)
     signature_key = (regime_name, target, kernel_name)
     previous = support_schemas.get(signature_key)
     if previous is None:
-        support_schemas[signature_key] = (phase_name, period, tree, leaf_schema)
-        return
+        return support_schemas | {
+            signature_key: (phase_name, period, tree, leaf_schema)
+        }
     previous_phase, previous_period, previous_tree, previous_leaves = previous
     if tree == previous_tree and leaf_schema == previous_leaves:
-        return
+        return support_schemas
     if summary is not None:
         raise _SerialValidationRequired
     changed_support = (
@@ -3495,6 +3532,7 @@ def _check_joint_support_schema(
         f"{leaf_schema}."
     )
     raise_or_warn(logger=logger, error=RegimeInitializationError(changed_support))
+    return support_schemas
 
 
 def _evaluate_joint_support(
@@ -3755,7 +3793,7 @@ def _evaluate_joint_weights(
             memory=memory,
         )
     )
-    weights = cast("frozendict[str, FloatND | IntND]", produced)  # noqa: IMM008 - a compiled law's output, the weights mapping
+    weights = produced
     n_cells = prod(array.size for array in grid_args.values()) if grid_args else None
     return weights, n_cells
 
@@ -4241,12 +4279,12 @@ def _evaluate_state_probability_law(
     return cast("FloatND", executable(**placed).block_until_ready())
 
 
-def _evaluate_admitted_transition_producer(
+def _evaluate_admitted_transition_producer[Output: PytreeValue](
     *,
-    function: Callable[..., PytreeValue],
+    function: Callable[..., Output],
     arguments: frozendict[str, PytreeValue],
     memory: SimulationMemory,
-) -> PytreeValue:
+) -> Output:
     """Place, profile, admit, and complete one transition validation producer."""
     placed = place_simulation_arguments(
         arguments=arguments,
@@ -4336,7 +4374,7 @@ def _append_cached_state_probability(
     """Append a call-owned flag only after checking this occurrence's shape."""
     if summary is None or binding is None:
         return False
-    cached = summary.state_probabilities.get(binding[0])
+    cached = summary.reuse_state_probability(binding[0])
     if cached is None:
         return False
     _check_state_outcome_axis(
@@ -4346,7 +4384,6 @@ def _append_cached_state_probability(
         age=age,
         summary=summary,
     )
-    summary.flags.append(cached.flag)
     return True
 
 
@@ -4360,9 +4397,7 @@ def _remember_state_probability(
     if summary is None or binding is None:
         return
     key, bound_inputs = binding
-    summary.state_probabilities[key] = _StateProbabilitySummary(
-        shape=shape, flag=summary.flags[-1], bound_inputs=bound_inputs
-    )
+    summary.remember_state_probability(key=key, shape=shape, bound_inputs=bound_inputs)
 
 
 def _state_probability_binding(

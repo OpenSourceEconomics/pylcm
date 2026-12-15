@@ -35,6 +35,7 @@ from _lcm.reachability import PhaseReachability
 from _lcm.regime_building.max_Q_over_a import get_max_Q_over_a
 from _lcm.regime_building.ndimage import map_coordinates
 from _lcm.solution.backward_induction import (
+    ExecutableCache,
     _apply_transfer_marks,
     _CoreCandidate,
     _count_triples_per_lowering_key,
@@ -619,7 +620,7 @@ def test_uncompiled_uses_the_planned_representative_for_shared_keys() -> None:
     keys: frozendict[_CoreCandidate, Hashable] = frozendict(
         {_WIDE: "shared", _NARROW: "shared"}
     )
-    wave = _uncompiled(keys=keys, order=(_NARROW, _WIDE), compiled={})
+    wave = _uncompiled(keys=keys, order=(_NARROW, _WIDE), cache=ExecutableCache())
     assert wave == (("shared", _NARROW),)
 
     leaves, treedef = jax.tree_util.tree_flatten(wave)

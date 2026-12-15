@@ -158,8 +158,11 @@ class _Lowering:
             ctx=ctx, targets=targets, fed=self.fed | self.fed_inner
         )
         self.variables = set(ctx.state_names) | set(ctx.action_names)
-        self.feeds: dict[RegimeName, dict[VarName, Feed]] = {tg: {} for tg in targets}  # noqa: IMM001 - builder: each target's lottery draws are fed while it lowers
-        self.vars: dict[VarName, Var] = {}  # noqa: IMM001 - builder: the IR's variables, added while it lowers
+        self.feeds: frozendict[RegimeName, frozendict[VarName, Feed]] = frozendict(
+            {tg: frozendict() for tg in targets}
+        )
+        self._vars: frozendict[VarName, Var] = frozendict()
+        self._ir: BellmanIR | None = None
         self.bodies = self._trace_bodies()
         self.shock_scope = (
             {CURRENT_DRAW} | (set(plan.state_inputs) & self.variables)
@@ -169,6 +172,17 @@ class _Lowering:
         self.realise: Realiser | None = None
         self.n_weights = 0
         self.full: tuple[VarName, ...] = ()
+
+    @property
+    def vars(self) -> frozendict[VarName, Var]:
+        """Return the variables: the IR's once it exists, so its rules' edits show."""
+        return self._vars if self._ir is None else self._ir.vars
+
+    def _add_vars(self, added: frozendict[VarName, Var]) -> None:
+        if self._ir is None:
+            self._vars = self._vars | added
+        else:
+            self._ir.vars = self._ir.vars | added
 
     def _dtype(self, name: ParameterName) -> DTypeLike:
         if name == "period":
@@ -319,7 +333,7 @@ class _Lowering:
             ctx=self.ctx,
             fed=self.fed,
             realise=self.realise,
-            vars=frozendict(self.vars),
+            vars=self.vars,
             feeds=frozendict(feeds),
         )
         return Composed(inputs=inputs, funcs=self.funcs, target=target, extra=extra)
@@ -327,30 +341,41 @@ class _Lowering:
     def run(self) -> BellmanIR:  # noqa: C901 - one IR section per regime feature
         """Return the regime and period group's IR."""
         ctx = self.ctx
-        self.vars.update(
-            {
-                s: Var(s, "state", ctx.grids[s], is_discrete(ctx.grids[s]))
-                for s in ctx.state_names
-            }
+        self._add_vars(
+            frozendict(
+                {
+                    s: Var(s, "state", ctx.grids[s], is_discrete(ctx.grids[s]))
+                    for s in ctx.state_names
+                }
+            )
         )
-        self.vars.update(
-            {
-                a: Var(a, "action", ctx.grids[a], is_discrete(ctx.grids[a]))
-                for a in ctx.action_names
-            }
+        self._add_vars(
+            frozendict(
+                {
+                    a: Var(a, "action", ctx.grids[a], is_discrete(ctx.grids[a]))
+                    for a in ctx.action_names
+                }
+            )
         )
         full = ctx.state_names + ctx.action_names
         plan = ctx.current_plan
         if plan is not None:
-            self.vars[CURRENT_DRAW] = Var(
-                CURRENT_DRAW,
-                "draw",
-                read_only_grid(np.arange(int(np.shape(plan.indices)[0]))),
-                discrete=True,
-                law="current-period shocks " + ", ".join(sorted(plan.physical_names)),
+            self._add_vars(
+                frozendict(
+                    {
+                        CURRENT_DRAW: Var(
+                            CURRENT_DRAW,
+                            "draw",
+                            read_only_grid(np.arange(int(np.shape(plan.indices)[0]))),
+                            discrete=True,
+                            law="current-period shocks "
+                            + ", ".join(sorted(plan.physical_names)),
+                        )
+                    }
+                )
             )
             full = (*full, CURRENT_DRAW)
-            self.realise = Realiser(plan=plan, ctx=ctx, vars=frozendict(self.vars))
+            self.realise = Realiser(plan=plan, ctx=ctx, vars=self.vars)
         self.full = full
         ir = BellmanIR(
             regime=ctx.regime,
@@ -358,13 +383,14 @@ class _Lowering:
             vars=self.vars,
             axis_order=full,
             target_order=(),
-            factors=[],
+            factors=(),
             states=ctx.state_names,
             actions=ctx.action_names,
-            blocks={},
+            blocks=frozendict(),
             semiring=self.semiring,
             bodies=self.bodies,
         )
+        self._ir = ir
         # utility: one term over the full product (the additive split is a rule). A
         # regime names its member's utility `utility` (member "self") or
         # `utility_<member>`
@@ -406,7 +432,8 @@ class _Lowering:
         if plan is not None and self.realise is not None:
             # the current shocks' weights: pylcm's factors, multiplied across groups
             ws = ir.order(frozenset(plan.state_inputs) & self.variables)
-            ir.factors.append(
+            ir.factors = (
+                *ir.factors,
                 Factor(
                     id="o0",
                     kind="outer_weight",
@@ -414,17 +441,18 @@ class _Lowering:
                     scope=ws,
                     out_var=CURRENT_DRAW,
                     fn=OuterWeight(realise=self.realise),
-                )
+                ),
             )
-            ir.exact_scopes["o0"] = ws
-            ir.declared_scopes["o0"] = ws
+            ir.exact_scopes = ir.exact_scopes | {"o0": ws}
+            ir.declared_scopes = ir.declared_scopes | {"o0": ws}
             ir.outer = (CURRENT_DRAW,)
         agg, ce = (None, None) if ctx.terminal else aggregation(ctx)
         self._check_aggregation(agg=agg, ce=ce)
         if ctx.terminal or not self.targets:
             if not ctx.terminal:
-                ir.notes.append(
-                    "no target regime in the next period: V = max over the flow"
+                ir.notes = (
+                    *ir.notes,
+                    "no target regime in the next period: V = max over the flow",
                 )
             return ir
         if agg is not None:
@@ -435,9 +463,12 @@ class _Lowering:
             self._target_block(ir=ir, target=target)
         for name, fa in self.bodies.items():
             if fa.unsupported:
-                ir.notes.append(
-                    f"{name}: no transfer rule for {sorted(fa.unsupported)}; "
-                    "dependence only"
+                ir.notes = (
+                    *ir.notes,
+                    (
+                        f"{name}: no transfer rule for {sorted(fa.unsupported)}; "
+                        "dependence only"
+                    ),
                 )
         return ir
 
@@ -478,12 +509,18 @@ class _Lowering:
         ir.members = members
         ir.pareto = tuple(float(computed[m]) for m in members)
         ir.axis_order += (MEMBER,)
-        self.vars[MEMBER] = Var(
-            MEMBER,
-            "member",
-            read_only_grid(np.arange(len(members))),
-            discrete=True,
-            law="members " + ", ".join(members),
+        self._add_vars(
+            frozendict(
+                {
+                    MEMBER: Var(
+                        MEMBER,
+                        "member",
+                        read_only_grid(np.arange(len(members))),
+                        discrete=True,
+                        law="members " + ", ".join(members),
+                    )
+                }
+            )
         )
 
     def _member_utilities(self, *, ir: BellmanIR) -> None:
@@ -494,7 +531,8 @@ class _Lowering:
         for name in names:
             scope |= set(self.scope(name=name))
             declared |= set(self.declared(name=name))
-        ir.factors.append(
+        ir.factors = (
+            *ir.factors,
             Factor(
                 id="u0",
                 kind="term",
@@ -505,10 +543,10 @@ class _Lowering:
                 ),
                 facts=tuple(f for n in names for f in self.bodies[n].describe()),
                 bodies=names,
-            )
+            ),
         )
-        ir.exact_scopes["u0"] = ir.order(frozenset(scope))
-        ir.declared_scopes["u0"] = ir.order(frozenset(declared))
+        ir.exact_scopes = ir.exact_scopes | {"u0": ir.order(frozenset(scope))}
+        ir.declared_scopes = ir.declared_scopes | {"u0": ir.order(frozenset(declared))}
 
     def _add(
         self,
@@ -525,7 +563,8 @@ class _Lowering:
         facts: bool = True,
     ) -> None:
         """Add a factor over the full scope, built from one function's body."""
-        ir.factors.append(
+        ir.factors = (
+            *ir.factors,
             Factor(
                 id=fid,
                 kind=kind,
@@ -537,10 +576,12 @@ class _Lowering:
                 facts=tuple(self.bodies[name].describe()) if facts else (),
                 bodies=(name,),
                 extend=extend,
-            )
+            ),
         )
-        ir.exact_scopes[fid] = self.scope(name=name, block=block)
-        ir.declared_scopes[fid] = self.declared(name=name, block=block)
+        ir.exact_scopes = ir.exact_scopes | {fid: self.scope(name=name, block=block)}
+        ir.declared_scopes = ir.declared_scopes | {
+            fid: self.declared(name=name, block=block)
+        }
 
     def _check_aggregation(
         self,
@@ -621,7 +662,8 @@ class _Lowering:
                     {a: (regime, k) for a, k in ce.flat_param_names.items()}
                 ),
             )
-        ir.notes.append(
+        ir.notes = (
+            *ir.notes,
             f"W = {type(agg).__name__}(utility, CE"
             + "".join(f", {a}" for a in args)
             + ")"
@@ -629,7 +671,7 @@ class _Lowering:
                 f", CE = {type(ce).__name__} of the joint lottery"
                 if ce is not None
                 else ", CE = sum_r P_r E_r[V']"
-            )
+            ),
         )
 
     def _discount(self, ir: BellmanIR) -> None:
@@ -650,17 +692,18 @@ class _Lowering:
                 "supported (no discount_factor function or aggregator parameter found)"
             )
             raise NotRepresentable(msg)
-        ir.factors.append(
+        ir.factors = (
+            *ir.factors,
             Factor(
                 id="b0",
                 kind="discount",
                 source=keys[0],
                 scope=self.full,
                 fn=RuntimeParameter((self.ctx.regime, keys[0])),
-            )
+            ),
         )
-        ir.exact_scopes["b0"] = ()
-        ir.declared_scopes["b0"] = ()
+        ir.exact_scopes = ir.exact_scopes | {"b0": ()}
+        ir.declared_scopes = ir.declared_scopes | {"b0": ()}
 
     def _lottery_draws(
         self, *, ir: BellmanIR, target: RegimeName
@@ -701,15 +744,26 @@ class _Lowering:
                     "support function"
                 )
                 raise NotRepresentable(msg)
-            self.feeds[target][law] = Feed(draw=d, value=value, scope=sscope)
+            self.feeds = self.feeds | {
+                target: self.feeds[target]
+                | {law: Feed(draw=d, value=value, scope=sscope)}
+            }
             grid = tctx.grids[ts] if ts is not None and is_state else None
-            self.vars[d] = Var(
-                d,
-                "draw",
-                grid if grid is not None else read_only_grid(np.arange(n_nodes)),
-                is_discrete(grid) if grid is not None else True,
-                target=target,
-                law=law,
+            self._add_vars(
+                frozendict(
+                    {
+                        d: Var(
+                            d,
+                            "draw",
+                            grid
+                            if grid is not None
+                            else read_only_grid(np.arange(n_nodes)),
+                            is_discrete(grid) if grid is not None else True,
+                            target=target,
+                            law=law,
+                        )
+                    }
+                )
             )
         draws = []
         for law in self.lotteries[target]:
@@ -757,13 +811,19 @@ class _Lowering:
             d = f"{ts}'@{target}"
             if wname in self.funcs:
                 # a draw: pylcm's own weight function (processes and stochastic laws)
-                self.vars[d] = Var(
-                    d,
-                    "draw",
-                    tgrid,
-                    is_discrete(tgrid),
-                    target=target,
-                    law=wname.split("__", 1)[1],
+                self._add_vars(
+                    frozendict(
+                        {
+                            d: Var(
+                                d,
+                                "draw",
+                                tgrid,
+                                is_discrete(tgrid),
+                                target=target,
+                                law=wname.split("__", 1)[1],
+                            )
+                        }
+                    )
                 )
                 weight = self.funcs[wname]
                 rows = weight.edge_rows if isinstance(weight, Bound) else None
@@ -831,16 +891,23 @@ class _Lowering:
                 _runtime_points(ctx=ctx, target=target, state=ts, grid=grid_obj),
             )
             if self.split_reads:
-                self.vars[d] = Var(
-                    d,
-                    "draw",
-                    tgrid,
-                    is_discrete(tgrid),
-                    target=target,
-                    law=f"next_{ts} ({kind})",
+                self._add_vars(
+                    frozendict(
+                        {
+                            d: Var(
+                                d,
+                                "draw",
+                                tgrid,
+                                is_discrete(tgrid),
+                                target=target,
+                                law=f"next_{ts} ({kind})",
+                            )
+                        }
+                    )
                 )
                 fid = f"w{self._next_weight()}"
-                ir.factors.append(
+                ir.factors = (
+                    *ir.factors,
                     Factor(
                         id=fid,
                         kind="weight",
@@ -853,10 +920,14 @@ class _Lowering:
                         bodies=(name,),
                         pinned=is_discrete(tgrid),
                         facts=tuple(self.bodies[name].describe()),
-                    )
+                    ),
                 )
-                ir.exact_scopes[fid] = self.scope(name=name, block=target)
-                ir.declared_scopes[fid] = self.declared(name=name, block=target)
+                ir.exact_scopes = ir.exact_scopes | {
+                    fid: self.scope(name=name, block=target)
+                }
+                ir.declared_scopes = ir.declared_scopes | {
+                    fid: self.declared(name=name, block=target)
+                }
                 draws.append(d)
                 ir.axis_order += (d,)
                 read_axes.append(d)
@@ -875,7 +946,7 @@ class _Lowering:
                 )
                 read_axes.append(f"{ts}'=@next_{ts}")
         ir.target_order += (target,)
-        ir.blocks[target] = tuple(draws)
+        ir.blocks = ir.blocks | {target: tuple(draws)}
         index = len(ir.blocks) - 1
         p = f"P[{target}]"
         self._add(
@@ -888,8 +959,8 @@ class _Lowering:
             facts=False,
         )
         # the regime weight's scope is the block's, not the draws'
-        ir.exact_scopes[f"p{index}"] = self.scope(name=p)
-        ir.declared_scopes[f"p{index}"] = self.declared(name=p)
+        ir.exact_scopes = ir.exact_scopes | {f"p{index}": self.scope(name=p)}
+        ir.declared_scopes = ir.declared_scopes | {f"p{index}": self.declared(name=p)}
         self._read(
             ir=ir,
             target=target,
@@ -939,11 +1010,16 @@ class _Lowering:
         if coords:
             law_scope = set[VarName]().union(*(set(c[2]) for c in coords))
             rscope = ir.order(frozenset(plain) | set(self.full))
-            ir.exact_scopes[vid] = ir.order(frozenset(plain) | law_scope)
-            ir.declared_scopes[vid] = ir.order(frozenset(plain).union(*coords_declared))
+            ir.exact_scopes = ir.exact_scopes | {
+                vid: ir.order(frozenset(plain) | law_scope)
+            }
+            ir.declared_scopes = ir.declared_scopes | {
+                vid: ir.order(frozenset(plain).union(*coords_declared))
+            }
         else:
             rscope = read_axes
-        ir.factors.append(
+        ir.factors = (
+            *ir.factors,
             Factor(
                 id=vid,
                 kind="read",
@@ -954,7 +1030,7 @@ class _Lowering:
                 coords=coords,
                 facts=("ordinary reader",)
                 + (("joint interpolated read",) if coords else ()),
-            )
+            ),
         )
 
 

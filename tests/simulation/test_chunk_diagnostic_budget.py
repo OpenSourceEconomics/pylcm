@@ -211,7 +211,7 @@ def test_period_diagnostics_charge_new_carry_after_last_unit_closes(
         prev_regime_ids: Int1D,
         new_regime_ids: Int1D,
         regime_ids_to_names: RegimeIdsToNames,
-        counts_factory: Callable[[], list[list[int]]] | None = None,
+        counts_factory: Callable[[], tuple[tuple[int, ...], ...]] | None = None,
     ) -> None:
         counted_memberships.append(prev_regime_ids)
         original_counts(
@@ -292,7 +292,7 @@ def test_profiled_transition_counts_keep_exact_sorted_messages(
         new_regime_ids=current,
         sorted_ids=(2, 5),
     )
-    assert counts == [[1, 1], [1, 1]]
+    assert counts == ((1, 1), (1, 1))
     logger = get_logger(log_level="debug")
     with caplog.at_level(logging.DEBUG, logger="lcm"):
         log_regime_transition_counts(

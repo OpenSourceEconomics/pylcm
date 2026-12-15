@@ -1890,7 +1890,7 @@ def test_a_disjoint_device_shared_copy_survives_its_first_consumers_commit() -> 
     """The copy stays alive while a second declared consumer has not yet committed."""
     _registry, cache, key, copy = _disjoint_device_shared_transfer()
 
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
 
     assert not copy.is_deleted()
 
@@ -1901,9 +1901,9 @@ def test_a_disjoint_device_shared_copy_is_deleted_after_its_last_consumers_commi
 ):
     """The copy is released once every declared consumer has committed."""
     _registry, cache, key, copy = _disjoint_device_shared_transfer()
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
 
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
 
     assert copy.is_deleted()
 

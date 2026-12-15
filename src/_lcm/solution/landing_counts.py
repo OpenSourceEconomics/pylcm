@@ -37,6 +37,7 @@ from _lcm.solution.feasibility import (
     CountedGridSearch,
     CountedGridSearchOutput,
     FeasibilityCount,
+    output_channels,
 )
 from _lcm.typing import (
     ActionName,
@@ -207,13 +208,19 @@ class LandingCountedGridSearch:
     ):
         """Return the feasibility summary's outputs, then the landing totals."""
         evaluated = self.counted.function(**kwargs)
-        value, empty, landing_counts = cast(  # noqa: IMM008 - jit result: the kernel's value, feasibility and landing channels
-            "tuple[FloatND, BoolND, IntND]",
-            evaluated.output if isinstance(evaluated, BoundedResult) else evaluated,
+        value, empty, landing_counts = output_channels(
+            evaluated=evaluated.output
+            if isinstance(evaluated, BoundedResult)
+            else evaluated,
+            count=3,
         )
         summary = dataclasses.replace(
-            self.counted, function=_Evaluated(outputs=(value, empty))
+            self.counted,
+            function=_Evaluated(
+                outputs=(cast("FloatND", value), cast("BoolND", empty))
+            ),
         )(**kwargs)
+        landing_counts = cast("IntND", landing_counts)
         output = (
             *cast("CountedGridSearchOutput", summary),
             sum_counts(
@@ -297,20 +304,26 @@ class _LandingCountingReduction:
         evaluated = self.reducer.Q_and_F(
             next_regime_to_V_arr=next_regime_to_V_arr, **states_actions_params
         )
-        Q_arr, F_arr, landing_counts = cast(  # noqa: IMM008 - jit result: the kernel's value, feasibility and landing channels
-            "tuple[FloatND, BoolND, IntND]",
-            evaluated.output if isinstance(evaluated, BoundedResult) else evaluated,
+        Q_arr, F_arr, landing_counts = output_channels(
+            evaluated=evaluated.output
+            if isinstance(evaluated, BoundedResult)
+            else evaluated,
+            count=3,
         )
-        value, feasibility = cast(  # noqa: IMM008 - jit result: the kernel's value, feasibility and landing channels
-            "tuple[FloatND, BoolND]",
-            dataclasses.replace(
-                self.reducer, Q_and_F=_Evaluated(outputs=(Q_arr, F_arr))
+        F_arr = cast("BoolND", F_arr)
+        value, feasibility = output_channels(
+            evaluated=dataclasses.replace(
+                self.reducer,
+                Q_and_F=_Evaluated(outputs=(cast("FloatND", Q_arr), F_arr)),
             )(next_regime_to_V_arr=next_regime_to_V_arr, **states_actions_params),
+            count=2,
         )
         output = (
-            value,
-            feasibility,
-            _feasible_landing_counts(F_arr=F_arr, landing_counts=landing_counts),
+            cast("FloatND", value),
+            cast("BoolND", feasibility),
+            _feasible_landing_counts(
+                F_arr=F_arr, landing_counts=cast("IntND", landing_counts)
+            ),
         )
         return (
             BoundedResult(output=output, bound_status=evaluated.bound_status)

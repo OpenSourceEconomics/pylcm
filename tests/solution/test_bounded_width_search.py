@@ -80,7 +80,7 @@ def test_bind_widths_returns_the_bound_candidate_for_a_width_already_bound(
     frontier = _captured_frontier(monkeypatch=monkeypatch)["frontier"]
     frontier.bind_widths(triple=DEAD_3, widths=frozendict({"cell": 5}))
     frontier.bind_widths(triple=DEAD_3, widths=frozendict({"cell": 5}))
-    assert [candidate[1] for candidate in frontier.candidates_by_triple[DEAD_3]] == [
+    assert [candidate[1] for candidate in frontier.bound_candidates(triple=DEAD_3)] == [
         frozendict({"cell": 8}),
         frozendict({"cell": 5}),
     ]

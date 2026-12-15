@@ -10,7 +10,7 @@ from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.steps import Koopmans, Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import Env, EnvTable, as_table, value_of
-from _lcm.bellman_compiler.primitives.registry import EvalContext, Primitive, register
+from _lcm.bellman_compiler.primitives.registry import EvalContext, Primitive
 from lcm.typing import ParameterName, ValueND
 
 
@@ -51,4 +51,4 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     return tb.Table(jnp.broadcast_to(w, shape), axes, None)
 
 
-register(Primitive(kind="koopmans", impl=_impl, doc=__doc__ or ""))
+PRIMITIVE = Primitive(kind="koopmans", impl=_impl, doc=__doc__ or "")

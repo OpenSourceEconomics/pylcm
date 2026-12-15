@@ -251,7 +251,7 @@ def test_a_genuinely_new_copy_is_alive_after_one_of_two_sources_commits() -> Non
     copy = jax.device_put(np.arange(3.0), source_sharding)
     cache.put(transfer=transfer, array=copy, stored=stored)
 
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
 
     assert not copy.is_deleted()
 
@@ -268,9 +268,9 @@ def test_a_genuinely_new_copy_is_deleted_after_both_sources_commit() -> None:
     cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 2}))
     copy = jax.device_put(np.arange(3.0), source_sharding)
     cache.put(transfer=transfer, array=copy, stored=stored)
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
 
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
 
     assert copy.is_deleted()
 
@@ -314,7 +314,7 @@ def test_a_same_buffer_device_put_survives_the_caches_commit() -> None:
     cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 1}))
     cache.put(transfer=transfer, array=stored, stored=stored)
 
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
 
     assert not stored.is_deleted()
 
@@ -339,7 +339,7 @@ def test_a_not_produced_registered_copy_survives_its_consumers_commit() -> None:
     cache.put(transfer=transfer, array=copy, stored=stored)
     registry.declare_not_produced(tree=(copy,))
 
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
 
     assert not copy.is_deleted()
 
@@ -361,9 +361,8 @@ def test_commit_consumer_blocks_on_the_periods_pending_outputs_not_the_copy(
 
     A manual `jax.block_until_ready(array)` on the copy itself, instead of on
     the outputs the period has dispatched so far, is exactly the barrier
-    `release_closed_artifacts` avoids: with no `pending_outputs` declared
-    (the default, empty tuple), the barrier call observed here carries that
-    empty tuple, never the copy.
+    `release_closed_artifacts` avoids: the barrier call observed here carries
+    the outputs the commit passed, never the copy.
     """
     registry = BufferRegistry()
     stored_sharding, source_sharding = _shardings()
@@ -380,9 +379,12 @@ def test_commit_consumer_blocks_on_the_periods_pending_outputs_not_the_copy(
         scheduler.jax, "block_until_ready", blocked_on.append, raising=True
     )
 
-    cache.commit_consumer(key=key)
+    output = jax.device_put(np.zeros(2), source_sharding)
+    cache.commit_consumer(key=key, pending_outputs=(output,))
 
-    assert _sole_blocked_on_argument(blocked_on=blocked_on) == ()
+    blocked = _sole_blocked_on_argument(blocked_on=blocked_on)
+    assert len(blocked) == 1
+    assert blocked[0] is output
 
 
 def test_commit_consumer_logs_a_release_record_for_a_registered_copy() -> None:
@@ -404,7 +406,7 @@ def test_commit_consumer_logs_a_release_record_for_a_registered_copy() -> None:
     release_logger.setLevel(logging.DEBUG)
     release_logger.addHandler(handler)
     try:
-        cache.commit_consumer(key=key)
+        cache.commit_consumer(key=key, pending_outputs=())
     finally:
         release_logger.removeHandler(handler)
 
@@ -432,7 +434,7 @@ def test_commit_consumer_returns_a_release_record_naming_the_released_key() -> N
     copy = jax.device_put(np.arange(3.0), source_sharding)
     cache.put(transfer=transfer, array=copy, stored=stored)
 
-    records = cache.commit_consumer(key=key)
+    records = cache.commit_consumer(key=key, pending_outputs=())
 
     assert _released_artifacts(records=records) == (key,)
 
@@ -448,10 +450,10 @@ def test_committing_more_consumers_than_the_period_declared_names_the_key() -> N
     cache = PeriodTransferCache(
         registry=BufferRegistry(), consumer_counts=frozendict({key: 1})
     )
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
 
     with pytest.raises(ExecutionPlanningError, match="declared consumer"):
-        cache.commit_consumer(key=key)
+        cache.commit_consumer(key=key, pending_outputs=())
 
 
 def _planned_core(*, name: str, transfer: ResolvedValueTransfer) -> PlannedCore:
@@ -516,7 +518,7 @@ def test_a_cache_that_does_not_release_keeps_its_copy_after_every_commit() -> No
     copy = jax.device_put(np.arange(3.0), source_sharding)
     cache.put(transfer=transfer, array=copy, stored=stored)
 
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
 
     assert not copy.is_deleted()
 
@@ -534,7 +536,7 @@ def test_a_cache_that_does_not_release_still_refuses_an_undeclared_commit() -> N
         consumer_counts=frozendict({key: 1}),
         release_enabled=False,
     )
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
 
     with pytest.raises(ExecutionPlanningError, match="declared consumer"):
-        cache.commit_consumer(key=key)
+        cache.commit_consumer(key=key, pending_outputs=())

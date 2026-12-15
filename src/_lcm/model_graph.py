@@ -594,11 +594,10 @@ def bind_edge_laws(
         if isinstance(edges, Phased)
         else {"solve": edges, "simulate": edges}
     )
-    declared = cast(  # noqa: IMM008 - a frozendict already; narrows only the phases, which _resolve_edges validates
-        "frozendict[Side, PhaseEdges]",
-        _with_roles_as_gates(declared=as_written, regimes=regimes),
-    )
-    structural: dict[Side, _DeclaredPhaseDestinations] = {
+    lowered = _with_roles_as_gates(declared=as_written, regimes=regimes)
+    structural: dict[
+        Side, _DeclaredPhaseDestinations | Phased[PhaseEdges, PhaseEdges]
+    ] = {
         side: (
             frozendict(
                 {
@@ -622,13 +621,16 @@ def bind_edge_laws(
             if isinstance(phase, Mapping)
             else phase
         )
-        for side, phase in declared.items()
+        for side, phase in lowered.items()
     }
     resolved: frozendict[Side, ResolvedEdges] = frozendict(
         {
             side: _resolve_edges(edges=structural[side], regimes=regimes, ages=ages)
             for side in _PHASE_SIDES
         }
+    )
+    declared = frozendict(
+        {side: _resolved_phase(lowered[side]) for side in _PHASE_SIDES}
     )
     _fail_if_a_role_names_no_target(declared=as_written, resolved=resolved)
     bound: dict[RegimeName, RegimeTransitionLaw] = {}
@@ -790,9 +792,10 @@ def _transition_targets(
     if derived is None:
         # `Transition` requires `targets` for a law that names no target.
         # `Transition` freezes the `targets` it is given.
-        return cast(  # noqa: IMM008 - public field typed Mapping, frozen by Transition, set for this law
-            "frozendict[RegimeName, AgeSelector | PeriodSelector]", transition.targets
-        )
+        if not isinstance(transition.targets, frozendict):
+            msg = f"`Transition` left its targets unfrozen: {transition.targets!r}."
+            raise TypeError(msg)
+        return transition.targets
     if transition.targets is not None:
         period_by_age = _period_by_age(ages)
         # No transition leaves the last step, so a selector that also selects
@@ -943,6 +946,14 @@ def _declared_gated_edges(
             for target, gate in {**simulate, **solve}.items()
         }
     )
+
+
+def _resolved_phase(phase: DeclaredModelEdges) -> PhaseEdges:
+    """Return one phase's edges once `_resolve_edges` has accepted it."""
+    if not isinstance(phase, Mapping):
+        msg = f"`_resolve_edges` accepted a phase that is not a mapping: {phase!r}."
+        raise TypeError(msg)
+    return phase
 
 
 def _with_roles_as_gates(
@@ -1416,7 +1427,7 @@ def fixed_zero_edge_reasons(
 
 def _resolve_edges(
     *,
-    edges: _DeclaredPhaseDestinations,
+    edges: _DeclaredPhaseDestinations | Phased[PhaseEdges, PhaseEdges],
     regimes: frozendict[RegimeName, Regime],
     ages: TimeAxis,
 ) -> ResolvedEdges:

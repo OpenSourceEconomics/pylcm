@@ -87,6 +87,7 @@ from _lcm.solution.feasibility import (
     FeasibilityKernelOutput,
     _fail_if_feasibility_count_exceeds_capacity,
     get_feasibility_count_dtype,
+    output_channels,
 )
 from _lcm.time import TimeAxis, landing_step
 from _lcm.transition_plans import SupportOrigin
@@ -980,6 +981,29 @@ class _GridSearchArgumentBuilder:
         )
 
 
+def _split_bound_status(
+    *, outputs: PytreeValue, n_runtime_bounds: int
+) -> tuple[tuple[PytreeValue, ...], tuple[BoundInputStatus, ...]]:
+    """Split a core's value and counts from the scalar bound flags that follow them.
+
+    Raises:
+        TypeError: When the flags are missing or do not match the declared bounds.
+
+    """
+    if not isinstance(outputs, tuple | list):
+        raise TypeError("Mandatory bound records are missing.")
+    flag_values = outputs[3:]
+    if len(flag_values) != 2 * n_runtime_bounds:
+        raise TypeError("Mandatory bound records do not match declared scalar outputs.")
+    return tuple(outputs[:3]), tuple(
+        BoundInputStatus(
+            nonfinite_floor=cast("jax.Array", flag_values[index]),
+            invalid_shifted_grid=cast("jax.Array", flag_values[index + 1]),
+        )
+        for index in range(0, len(flag_values), 2)
+    )
+
+
 @dataclass(frozen=True, kw_only=True, eq=False)
 class _FlattenBoundedGridSearch:
     """Expose ordinary outputs and mandatory scalar flags to the role-owning core."""
@@ -993,7 +1017,9 @@ class _FlattenBoundedGridSearch:
             raise TypeError(
                 "A runtime-bound core must produce mandatory integrity records."
             )
-        outputs = cast("tuple[jax.Array, ...]", result.output)  # noqa: IMM008 - jit result: the runtime-bound core's numeric outputs
+        outputs = result.output
+        if not isinstance(outputs, tuple | list):
+            raise TypeError("A runtime-bound core must produce a tuple of outputs.")
         flags = tuple(*status for status in result.bound_status)
         if self.landings:
             return (*outputs[:-1], *flags, outputs[-1])
@@ -1147,7 +1173,10 @@ class _GridSearchPeriodKernel:
             out = (*out[:3], *out[4:])
         landing_totals = None
         if self.landing_checks:
-            *out, landing_totals = cast("tuple[PytreeValue, ...]", out)  # noqa: IMM008 - jit result: the kernel's outputs with landing totals last
+            if not isinstance(out, tuple | list) or not out:
+                raise TypeError("Mandatory landing totals are missing.")
+            landing_totals = out[-1]
+            out = tuple(out[:-1])
             if not self.n_runtime_bounds:
                 fail_on_reached_landings(
                     totals=cast("IntND", landing_totals),
@@ -1157,31 +1186,20 @@ class _GridSearchPeriodKernel:
                 )
         bound_status = ()
         if self.n_runtime_bounds:
-            # Scalar integrity flags follow the value and its two counts.
-            numeric_outputs = cast("tuple[jax.Array, ...] | list[jax.Array]", out)  # noqa: IMM008 - jit result, or the list the starred unpacking above made
-            flag_values = numeric_outputs[3:]
-            if len(flag_values) != 2 * self.n_runtime_bounds:
-                raise TypeError(
-                    "Mandatory bound records do not match declared scalar outputs."
-                )
-            bound_status = tuple(
-                BoundInputStatus(
-                    nonfinite_floor=flag_values[index],
-                    invalid_shifted_grid=flag_values[index + 1],
-                )
-                for index in range(0, len(flag_values), 2)
+            out, bound_status = _split_bound_status(
+                outputs=out, n_runtime_bounds=self.n_runtime_bounds
             )
-            out = numeric_outputs[:3]
         # A program declaring the value alone publishes no feasibility counts.
         if program.output_roles is VALUE:
             return KernelOutput(value=cast("FloatND", out))
-        V_arr, empty_count, other_inf_count = cast(  # noqa: IMM008 - jit result: value and the two feasibility counts
-            "tuple[FloatND, FeasibilityCount, FeasibilityCount]", out
-        )
+        V_arr, empty_count, other_inf_count = output_channels(evaluated=out, count=3)
         return FeasibilityKernelOutput(
-            value=V_arr,
+            value=cast("FloatND", V_arr),
             current_iid_invalid=current_iid_invalid,
-            feasibility_counts=(empty_count, other_inf_count),
+            feasibility_counts=(
+                cast("FeasibilityCount", empty_count),
+                cast("FeasibilityCount", other_inf_count),
+            ),
             bound_status=bound_status,
             landing_totals=cast("IntND | None", landing_totals)
             if self.n_runtime_bounds

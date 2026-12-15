@@ -24,6 +24,7 @@ from _lcm.regime_building.age_specialization import INVARIANT
 from _lcm.solution.cuda_lowering_identity import capture_cuda_lowering_identity
 from _lcm.solution.fingerprint import _semantic_fingerprint
 from _lcm.typing import HostArray, JSONValue, LoweringDescriptor
+from _lcm.utils.containers import freeze_json
 from lcm.exceptions import ExecutionPlanningError
 
 
@@ -206,7 +207,7 @@ def capture_lowering_identity() -> frozendict[str, JSONValue]:
         extra_identity = capture_cuda_lowering_identity(
             root=root,
             native_directory=directory,
-            manifest=manifest,
+            manifest=freeze_json(manifest),
             hatch_build=hatch_build,
         )
     return frozendict(

@@ -58,8 +58,7 @@ class _WaveKwargs(TypedDict):
     log_kernel_memory: bool
     n_workers: int
     logger: logging.Logger
-    compiled: dict[Hashable, jax.stages.Compiled]
-    labels: dict[Hashable, str]
+    cache: backward_induction.ExecutableCache
 
 
 type _ArrayBits = tuple[tuple[int, ...], np.dtype, bytes]
@@ -145,8 +144,7 @@ def _wave_kwargs(
         "log_kernel_memory": False,
         "n_workers": n_workers,
         "logger": logging.getLogger("pipelined-lowering-contract"),
-        "compiled": {},
-        "labels": {},
+        "cache": backward_induction.ExecutableCache(),
     }
     return kwargs, wealth
 
@@ -182,7 +180,7 @@ def test_lower_and_compile_wave_executables_match_literal_oracle(
     kwargs, wealth = _wave_kwargs(n=n, n_workers=n_workers)
     backward_induction._lower_and_compile_wave(**kwargs)
     key = _KEYS[scale - 1]
-    assert _bits(kwargs["compiled"][key](wealth=wealth)) == _bits(
+    assert _bits(kwargs["cache"].compiled[key](wealth=wealth)) == _bits(
         _literal_cumsum(wealth=wealth, scale=scale)
     )
 
@@ -205,7 +203,9 @@ def test_lower_and_compile_wave_executables_match_direct_execution(
         .lower(wealth=wealth, scale=scale)
         .compile()
     )
-    assert _bits(kwargs["compiled"][key](wealth=wealth)) == _bits(direct(wealth=wealth))
+    assert _bits(kwargs["cache"].compiled[key](wealth=wealth)) == _bits(
+        direct(wealth=wealth)
+    )
 
 
 @_SHAPES_AND_WORKERS
@@ -216,7 +216,7 @@ def test_lower_and_compile_wave_publishes_every_key(
     """Executables and labels land under exactly the wave's lowering keys."""
     kwargs, _ = _wave_kwargs(n=n, n_workers=n_workers)
     backward_induction._lower_and_compile_wave(**kwargs)
-    assert set(kwargs[output]) == set(_KEYS)
+    assert set(getattr(kwargs["cache"], output)) == set(_KEYS)
 
 
 def _run_reversed_finishing(monkeypatch: pytest.MonkeyPatch) -> _ReversedObservations:
@@ -261,9 +261,13 @@ def _run_reversed_finishing(monkeypatch: pytest.MonkeyPatch) -> _ReversedObserva
     backward_induction._lower_and_compile_wave(**kwargs)
     return {
         "finished": finished,
-        "identity": all(kwargs["compiled"][key] is returned[key] for key in _KEYS),
+        "identity": all(
+            kwargs["cache"].compiled[key] is returned[key] for key in _KEYS
+        ),
         "threads": (lowered_off_caller, compiled_on_caller, first_waited),
-        "values": [_bits(kwargs["compiled"][key](wealth=wealth)) for key in _KEYS],
+        "values": [
+            _bits(kwargs["cache"].compiled[key](wealth=wealth)) for key in _KEYS
+        ],
         "expected_values": [
             _bits(_literal_cumsum(wealth=wealth, scale=i + 1))
             for i in range(len(_KEYS))
@@ -383,10 +387,10 @@ def _run_lowering_error_while_compiling(
         "queued_compile_never_started": started == ["first"],
         "no_further_lowering": len(lowered) == 3,
         "note_names_failing_program": any(
-            kwargs["labels"]["third"] in note
+            kwargs["cache"].labels["third"] in note
             for note in getattr(raised, "__notes__", [])
         ),
-        "nothing_published": kwargs["compiled"] == {},
+        "nothing_published": kwargs["cache"].compiled == {},
         "no_threads_left": not any(t.is_alive() for t in pool._threads),
         "no_futures_left": all(future.done() for future in pool.futures),
     }
@@ -504,10 +508,10 @@ def _run_failing_second_compile(
         "queued_compile_never_started": "fourth" not in started,
         "no_further_lowering": len(lowered) == 4,
         "note_names_failing_program": any(
-            note == f"while compiling {kwargs['labels']['second']}"
+            note == f"while compiling {kwargs['cache'].labels['second']}"
             for note in getattr(raised, "__notes__", [])
         ),
-        "nothing_published": kwargs["compiled"] == {},
+        "nothing_published": kwargs["cache"].compiled == {},
     }
 
 
@@ -598,4 +602,6 @@ def test_lower_and_compile_wave_worker_exception_names_its_program(
     with pytest.raises(_CompileWorkerError) as caught:
         backward_induction._lower_and_compile_wave(**kwargs)
     notes = getattr(caught.value, "__notes__", [])
-    assert any(label in note for note in notes for label in kwargs["labels"].values())
+    assert any(
+        label in note for note in notes for label in kwargs["cache"].labels.values()
+    )

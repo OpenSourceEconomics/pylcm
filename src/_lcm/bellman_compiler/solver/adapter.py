@@ -30,6 +30,7 @@ import logging
 from collections.abc import Callable, Hashable
 from typing import Self, cast
 
+import jax
 import jax.numpy as jnp
 
 from _lcm.bellman_compiler.solver.model_context import (
@@ -77,7 +78,6 @@ from lcm.solver_api import (
 from lcm.typing import (
     FloatND,
     RegimeName,
-    ScalarBool,
 )
 
 
@@ -193,9 +193,12 @@ class _Kernel:
             ages=ages,
         )
         arguments = self.programs[CORE].argument_builder(context)
-        value, invalid = cast(  # noqa: IMM008 - a compiled JAX program's result, typed Any
-            "tuple[FloatND, ScalarBool]", compiled_cores[CORE](**arguments)
-        )
+        match compiled_cores[CORE](**arguments):
+            case (jax.Array() as value, jax.Array() as invalid):
+                pass
+            case _:
+                msg = "The factored core must return its value and the law's flag."
+                raise TypeError(msg)
         # the program returns the law's flag with the value, so reading it waits for
         # the period's work once, as `GridSearch`'s flag does
         if bool(invalid):

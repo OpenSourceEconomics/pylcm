@@ -327,12 +327,12 @@ def _find_top_first_descent_budget() -> int | None:
         profiler: chunk_admission._ChunkProfiler,
         n_agents: int,
         widths: frozendict[str, int],
-        attempts: list[chunk_admission.ChunkCandidateReceipt],
-    ) -> chunk_admission.SimulationChunkPlan | None:
+    ) -> tuple[
+        chunk_admission.SimulationChunkPlan | None,
+        chunk_admission.ChunkCandidateReceipt,
+    ]:
         visited.append(n_agents)
-        return original(
-            profiler=profiler, n_agents=n_agents, widths=widths, attempts=attempts
-        )
+        return original(profiler=profiler, n_agents=n_agents, widths=widths)
 
     with pytest.MonkeyPatch.context() as observe:
         observe.setattr(chunk_admission, "_profile_independent_candidate", counted)

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import cast
+from typing import TypeIs, cast
 
 import jax
 import jax.numpy as jnp
@@ -24,6 +24,7 @@ from _lcm.simulation.current_iid_overrides import (
     current_iid_override_prototype,
 )
 from _lcm.simulation.operand_placement import agent_operand_sharding
+from _lcm.simulation.output_types import mapping_of, tree_mapping, tree_tuple, tuple_of
 from _lcm.simulation.policy_programs import ReplayPayload
 from _lcm.simulation.program_arguments import (
     current_iid_arguments,
@@ -238,7 +239,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 ),
             }
         )
-        folded = _prepare_program(
+        folded, added = _prepare_program(
             runtime=runtime,
             program=regime.simulation.programs.gate_fold[period],
             arguments=fold_arguments,
@@ -247,13 +248,11 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             widths=widths,
             family="gate_fold",
             regime_name=name,
-            profiles=profiles,
             wave=wave,
             feeds_forward=True,
         )
-        next_values = frozendict(
-            {**next_values, **cast("frozendict[RegimeName, ShapeDtypePytree]", folded)}  # noqa: IMM008 - output descriptors of a compiled or lowered program, typed only as a pytree
-        )
+        profiles.update(added)
+        next_values = frozendict({**next_values, **tree_mapping(folded)})
     references = frozendict()
     edge_references = regime.simulation.edge_reference_regimes_by_period.get(period)
     if edge_references is not None:
@@ -307,26 +306,24 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             names=base.action_names, values=decoded.executable.out_info
         )
     elif regime.simulation.replay_route.consumer_route == "nnbegm_finite":
-        actions, _, _ = cast(
-            "_FiniteDecisionOutput",
-            _profile_finite_decision(
-                runtime=runtime,
-                regime=regime,
-                name=name,
-                profiles=profiles,
-                wave=wave,
-                period=period,
-                n_agents=n_agents,
-                widths=widths,
-                policy=policy,
-                states=current,
-                canonical_states=states,
-                params=params,
-                age=age,
-                next_values=_shared_tree(tree=next_values, devices=devices),
-                references=_shared_tree(tree=references, devices=devices),
-            ),
+        finite_outputs, added = _profile_finite_decision(
+            runtime=runtime,
+            regime=regime,
+            name=name,
+            wave=wave,
+            period=period,
+            n_agents=n_agents,
+            widths=widths,
+            policy=policy,
+            states=current,
+            canonical_states=states,
+            params=params,
+            age=age,
+            next_values=_shared_tree(tree=next_values, devices=devices),
+            references=_shared_tree(tree=references, devices=devices),
         )
+        profiles.update(added)
+        actions, _, _ = cast("_FiniteDecisionOutput", finite_outputs)
     else:
         # A grouped decision reads each continuation carrying the grouping
         # state through one code's block, which has that axis removed.
@@ -395,7 +392,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             period=period_value,
             age=age,
         )
-        prepared_outputs = _prepare_program(
+        prepared_outputs, added = _prepare_program(
             runtime=runtime,
             program=regime.simulation.programs.forward_decision[period],
             arguments=arguments,
@@ -404,11 +401,14 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             widths=widths,
             family="decision",
             regime_name=name,
-            profiles=profiles,
             wave=wave,
             feeds_forward=regime.simulation.current_iid_draw_plan is not None,
         )
-        indices = cast("tuple[jax.ShapeDtypeStruct, ...]", prepared_outputs)[0]  # noqa: IMM008 - output descriptors of a compiled or lowered program, typed only as a pytree
+        profiles.update(added)
+        # Current IID replay also publishes its physical draws.
+        (indices,) = tuple_of(
+            tree_tuple(prepared_outputs)[:1], leaf=jax.ShapeDtypeStruct, length=1
+        )
         if wave is None and _reads_egm_policy_first(
             regime=regime, sim_policy=policy, action_names=base.action_names
         ):
@@ -458,9 +458,9 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 arguments=frozendict(policy_first_arguments),
             )
         if regime.simulation.current_iid_draw_plan is not None:
-            current_shocks = cast(  # noqa: IMM008 - output descriptors of a compiled or lowered program, typed only as a pytree
-                "tuple[frozendict[str, jax.ShapeDtypeStruct], ...]", prepared_outputs
-            )[2]
+            current_shocks = mapping_of(
+                tree_tuple(prepared_outputs)[2], leaf=jax.ShapeDtypeStruct
+            )
         if not states and indices.ndim == 0:
             indices = jax.ShapeDtypeStruct((n_agents,), indices.dtype, sharding=agent)
         decoder_arguments = frozendict(
@@ -502,7 +502,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             )
         actions = key_by_names(
             names=base.action_names,
-            values=cast("tuple[ShapeDtypePytree, ...]", decoded_info),  # noqa: IMM008 - output descriptors of a compiled or lowered program, typed only as a pytree
+            values=tree_tuple(decoded_info),
         )
     for family in ("transition", "route"):
         program = getattr(regime.simulation.programs, family).get(period)
@@ -561,7 +561,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             age=age,
             params=params,
         )
-        _prepare_program(
+        _, added = _prepare_program(
             runtime=runtime,
             program=program,
             arguments=arguments,
@@ -570,9 +570,9 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             widths=widths,
             family=family,
             regime_name=name,
-            profiles=profiles,
             wave=wave,
         )
+        profiles.update(added)
     return frozendict(profiles)
 
 
@@ -581,7 +581,6 @@ def _profile_finite_decision(
     runtime: SimulationRuntime,
     regime: Regime,
     name: str,
-    profiles: dict[str, ForwardProgramProfile],  # noqa: IMM001 - builder: each program of the unit records its compiled profile here as it is compiled
     wave: CompilationWave | None,
     period: int,
     n_agents: int,
@@ -593,11 +592,12 @@ def _profile_finite_decision(
     age: jax.ShapeDtypeStruct,
     next_values: frozendict[RegimeName, ShapeDtypePytree],
     references: frozendict[ReferenceName, ShapeDtypePytree],
-) -> ShapeDtypePytree:
+) -> tuple[ShapeDtypePytree, frozendict[str, ForwardProgramProfile]]:
     """Use actual payload metadata and the preparation stage's bank schema.
 
     Returns:
-        The ranking stage's output descriptors.
+        The ranking stage's output descriptors and the profiles of the compiled
+        stages by family.
 
     """
     programs = regime.simulation.programs
@@ -620,7 +620,7 @@ def _profile_finite_decision(
     abstract_payload = jax.tree.map(
         partial(_abstract_policy_leaf, devices=runtime.agent_devices), payload
     )
-    bank = _prepare_program(
+    bank, prepared = _prepare_program(
         runtime=runtime,
         program=programs.policy_prepare[period],
         arguments=policy_prepare_arguments(
@@ -631,11 +631,10 @@ def _profile_finite_decision(
         widths=widths,
         family="policy_prepare",
         regime_name=name,
-        profiles=profiles,
         wave=wave,
         feeds_forward=True,
     )
-    return _prepare_program(
+    outputs, ranked = _prepare_program(
         runtime=runtime,
         program=programs.policy_rank[period],
         arguments=policy_rank_arguments(
@@ -652,10 +651,10 @@ def _profile_finite_decision(
         widths=widths,
         family="decision",
         regime_name=name,
-        profiles=profiles,
         wave=wave,
         feeds_forward=True,
     )
+    return outputs, prepared | ranked
 
 
 # keyword-only-exempt: library-callback=jax.tree.map
@@ -681,20 +680,20 @@ def _prepare_program(
     widths: frozendict[str, int],
     family: str,
     regime_name: RegimeName,
-    profiles: dict[str, ForwardProgramProfile],  # noqa: IMM001 - builder: each program of the unit records its compiled profile here as it is compiled
     wave: CompilationWave | None,
     feeds_forward: bool = False,
-) -> ShapeDtypePytree:
+) -> tuple[ShapeDtypePytree, frozendict[str, ForwardProgramProfile]]:
     """Compile a forward program here, or lower it into `wave`.
 
-    A compiled program's profile is stored in `profiles` under `family`. A lowered
+    A compiled program's profile is returned under `family`. A lowered
     one is named in the wave's logs and error notes by regime, family, period and
     widths. When a later program of the unit reads this one's outputs unplaced,
     the caller sets `feeds_forward`: the wave then waits for the compile, so the
     descriptors carry the compiler's shardings, as the ordered walk sees them.
 
     Returns:
-        The program's output descriptors.
+        The program's output descriptors, and the compiled program's profile by
+        family, empty for a lowered program.
 
     """
     if wave is None:
@@ -706,12 +705,11 @@ def _prepare_program(
             n_agents=n_agents,
             widths=widths,
         )
-        profiles[family] = profile
-        return profile.executable.out_info
+        return profile.executable.out_info, frozendict({family: profile})
     concrete_widths = _concrete_widths(
         program=program, n_agents=n_agents, widths=widths
     )
-    return runtime.lower_abstract(
+    outputs = runtime.lower_abstract(
         program=program,
         arguments=arguments,
         period=period,
@@ -724,6 +722,7 @@ def _prepare_program(
         ),
         wait=feeds_forward,
     )
+    return outputs, frozendict()
 
 
 def _profile_program(
@@ -750,9 +749,25 @@ def _profile_program(
         )
     return ForwardProgramProfile(
         executable=cast("jax.stages.Compiled", compiled.executable),
-        # Preparation refused any argument leaf that is not a shape descriptor.
-        arguments=cast("frozendict[ReferenceName, ShapeDtypePytree]", arguments),  # noqa: IMM008 - the prepared arguments mapping is a frozendict whose leaves preparation already checked are shape descriptors
+        arguments=_descriptor_arguments(arguments),
         memory=compiled.memory,
+    )
+
+
+def _descriptor_arguments(
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+) -> frozendict[ReferenceName, ShapeDtypePytree]:
+    """Return prepared arguments whose every leaf is a shape descriptor."""
+    if not _has_descriptor_leaves(arguments):
+        raise ExecutionPlanningError("Forward profiles require abstract arguments.")
+    return arguments
+
+
+def _has_descriptor_leaves(
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+) -> TypeIs[frozendict[ReferenceName, ShapeDtypePytree]]:
+    return all(
+        isinstance(leaf, jax.ShapeDtypeStruct) for leaf in jax.tree.leaves(arguments)
     )
 
 

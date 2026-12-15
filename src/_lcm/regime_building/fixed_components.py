@@ -274,10 +274,7 @@ def factor_fixed_components(
             next_outputs=next_outputs,
         )
         regime_functions = {
-            name: cast(
-                "FunctionEntry",
-                _lower_next_output_reads(node=func, next_outputs=next_outputs),
-            )
+            name: _lowered(node=func, next_outputs=next_outputs)
             for name, func in regime.functions.items()
         }
         for name, split in splits.items():
@@ -299,17 +296,14 @@ def factor_fixed_components(
             state_transitions=state_laws,
             functions=regime_functions,
             # Rewriting output dependencies preserves every kernel's kind.
-            joint_transitions=cast(  # noqa: IMM008 - the rewrite returns its input kind; the checker sees the union
-                "frozendict[RegimeName, frozendict[str, JointTransition | Phased]]",
-                _lower_next_output_reads(
-                    node=frozendict(
-                        {
-                            target: frozendict(kernels)
-                            for target, kernels in regime.joint_transitions.items()
-                        }
-                    ),
-                    next_outputs=next_outputs,
+            joint_transitions=_lowered(
+                node=frozendict(
+                    {
+                        target: frozendict(kernels)
+                        for target, kernels in regime.joint_transitions.items()
+                    }
                 ),
+                next_outputs=next_outputs,
             ),
         )
     return (
@@ -320,10 +314,7 @@ def factor_fixed_components(
         # Lowering keeps each declaration's kind and replaces only its leaves.
         frozendict(
             {
-                name: cast(
-                    "FunctionEntry",
-                    _lower_next_output_reads(node=func, next_outputs=next_outputs),
-                )
+                name: _lowered(node=func, next_outputs=next_outputs)
                 for name, func in functions.items()
             }
         ),
@@ -347,10 +338,7 @@ def _lower_state_laws(
     lowered: dict[StateName, StateTransitionEntry] = {}
     for name, law in laws.items():
         # Lowering keeps each declaration container and replaces only its leaves.
-        normalized = cast(
-            "StateTransitionEntry",
-            _lower_next_output_reads(node=law, next_outputs=next_outputs),
-        )
+        normalized = _lowered(node=law, next_outputs=next_outputs)
         lowered[f"{name}_rest" if name in splits else name] = (
             _lower_law(
                 law=normalized,
@@ -362,6 +350,15 @@ def _lower_state_laws(
             else normalized
         )
     return frozendict(lowered)
+
+
+def _lowered[Node: _DeclarationNode](
+    *,
+    node: Node,
+    next_outputs: frozendict[str, Callable[..., DiscreteState]],
+) -> Node:
+    """Return `node` lowered by `_lower_next_output_reads`, which keeps its kind."""
+    return cast("Node", _lower_next_output_reads(node=node, next_outputs=next_outputs))
 
 
 def _lower_next_output_reads(  # noqa: PLR0911 — one return per declaration kind

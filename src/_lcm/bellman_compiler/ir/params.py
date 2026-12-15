@@ -35,7 +35,26 @@ _CURRENT: contextvars.ContextVar[FlatParamsView] = contextvars.ContextVar(
 _OVERRIDE: contextvars.ContextVar[frozendict[ParamAddress, ParamValue] | None] = (
     contextvars.ContextVar("bellman_compiler_override", default=None)
 )
-_RECORD: contextvars.ContextVar[list[ParamAddress] | None] = contextvars.ContextVar(  # noqa: IMM001 - ledger: `get` appends each read while `recording` runs
+
+
+class Recording:
+    """The addresses `get` reads inside a `recording` block, in first-read order."""
+
+    def __init__(self) -> None:
+        self._addresses: tuple[ParamAddress, ...] = ()
+
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        """Return every address read so far, each once."""
+        return self._addresses
+
+    def add(self, *, address: ParamAddress) -> None:
+        """Record one read; a repeated address keeps its first position."""
+        if address not in self._addresses:
+            self._addresses = (*self._addresses, address)
+
+
+_RECORD: contextvars.ContextVar[Recording | None] = contextvars.ContextVar(
     "bellman_compiler_record", default=None
 )
 
@@ -56,9 +75,9 @@ def current() -> FlatParamsView | None:
 
 
 @contextlib.contextmanager
-def recording() -> Generator[list[ParamAddress]]:  # noqa: IMM001 - ledger: filled by `get` inside the block, read after it
+def recording() -> Generator[Recording]:
     """Collect the address of every parameter read inside the block."""
-    seen: list[ParamAddress] = []
+    seen = Recording()
     token = _RECORD.set(seen)
     try:
         yield seen
@@ -80,7 +99,7 @@ def get(*, regime: RegimeName, key: QualifiedName) -> ParamValue:
     """Return a regime's flat parameter; `regime="edges/<name>"` reads its edges'."""
     record = _RECORD.get()
     if record is not None:
-        record.append((regime, key))
+        record.add(address=(regime, key))
     override = _OVERRIDE.get()
     if override is not None and (regime, key) in override:
         return override[(regime, key)]

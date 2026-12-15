@@ -6,6 +6,7 @@ transition probabilities and functions as the factors will call them.
 """
 
 import inspect
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
@@ -32,7 +33,7 @@ from lcm.typing import (
 )
 
 
-class Bound:
+class Bound[Output: ArgumentTree = ArgumentTree]:
     """A finalized function with its parameters bound; variables and DAG nodes free.
 
     Runtime parameters are read from the flat parameters current when the function is
@@ -43,7 +44,7 @@ class Bound:
     def __init__(
         self,
         *,
-        fn: Function,
+        fn: Callable[..., Output],
         name: FunctionName,
         consts: frozendict[ParameterName, ParamsLeaf],
         runtime: frozendict[ParameterName, ParamAddress],
@@ -58,7 +59,7 @@ class Bound:
         )
         self.edge_rows: EdgeRows | None = None
 
-    def __call__(self, **kwargs: ArgumentTree) -> ArgumentTree:
+    def __call__(self, **kwargs: ArgumentTree) -> Output:
         runtime = {a: params.get(regime=r, key=k) for a, (r, k) in self.runtime.items()}
         return self.fn(**self.consts, **runtime, **kwargs)
 
@@ -75,17 +76,19 @@ class EdgeRows:
 class Pick:
     """One target's entry of the regime transition probabilities."""
 
-    def __init__(self, *, probabilities: Bound, target: RegimeName) -> None:
+    def __init__(
+        self,
+        *,
+        probabilities: Bound[frozendict[RegimeName, FloatND]],
+        target: RegimeName,
+    ) -> None:
         self.probabilities = probabilities
         self.target = target
         self.__name__ = f"P[{target}]"
         self.__signature__ = probabilities.__signature__
 
     def __call__(self, **kwargs: ArgumentTree) -> ArgumentTree:
-        probabilities = cast(  # noqa: IMM008 - pylcm's regime transition probabilities, by regime, returned through a user function typed ArgumentTree
-            "frozendict[RegimeName, ArgumentTree]", self.probabilities(**kwargs)
-        )
-        return probabilities[self.target]
+        return self.probabilities(**kwargs)[self.target]
 
 
 def _foreign_parameter(
@@ -191,16 +194,13 @@ def regime_probabilities(ctx: ModelContext) -> frozendict[RegimeName, Pick]:
         runtime=frozendict(runtime),
         free=free,
     )
-    probe = cast(  # noqa: IMM008 - pylcm's regime transition probabilities, by regime, returned through a user function typed ArgumentTree
-        "frozendict[RegimeName, FloatND]",
-        bound(
-            **{
-                a: jnp.asarray(ctx.grids[a][0])
-                if a in ctx.grids
-                else jnp.asarray(0, jnp.int32)
-                for a in free
-            }
-        ),
+    probe = bound(
+        **{
+            a: jnp.asarray(ctx.grids[a][0])
+            if a in ctx.grids
+            else jnp.asarray(0, jnp.int32)
+            for a in free
+        }
     )
     return frozendict({t: Pick(probabilities=bound, target=t) for t in probe})
 

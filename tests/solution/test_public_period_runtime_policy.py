@@ -12,7 +12,8 @@ import pytest
 from _lcm.persistence import period as period_archive
 from _lcm.persistence.period import read_period_archive, write_period_archive
 from _lcm.solution import public_period_replay
-from _lcm.typing import JSONValue
+from _lcm.typing import FrozenJSONValue, JSONValue
+from _lcm.utils.containers import freeze_json
 from _lcm.utils.logging import LogLevel, validation_enabled
 from lcm import (
     AgeGrid,
@@ -113,14 +114,16 @@ def _capture(
     return directory / f"{target[0]}@{target[1]}"
 
 
-def _replace_metadata(*, directory: Path, metadata: dict[str, JSONValue]) -> None:
+def _replace_metadata(
+    *, directory: Path, metadata: frozendict[str, FrozenJSONValue]
+) -> None:
     """Rewrite an entry and correctly rebind its completed reference checksum."""
     _, arrays, _ = read_period_archive(path=directory / "entry.h5")
     digest = write_period_archive(
         path=directory / "entry.h5", metadata=metadata, arrays=arrays
     )
     completed, references, _ = read_period_archive(path=directory / "completed.h5")
-    completed["entry_sha256"] = digest
+    completed |= {"entry_sha256": digest}
     write_period_archive(
         path=directory / "completed.h5", metadata=completed, arrays=references
     )
@@ -227,7 +230,9 @@ def test_public_replay_refuses_a_fieldless_legacy_policy(
         "optimized_hlo",
         "retain_replay",
     }
-    legacy = {name: value for name, value in entry.items() if name in legacy_names}
+    legacy = frozendict(
+        {name: value for name, value in entry.items() if name in legacy_names}
+    )
     _replace_metadata(directory=directory, metadata=legacy)
     run_period = Mock(wraps=public_period_replay._run_period_kernel)
     monkeypatch.setattr(public_period_replay, "_run_period_kernel", run_period)
@@ -266,7 +271,7 @@ def test_public_replay_refuses_malformed_checksum_consistent_policy(
     """A malformed recorded policy is refused before inputs are rebuilt."""
     directory = _capture(directory=tmp_path, runtime_checks=False)
     entry, _, _ = read_period_archive(path=directory / "entry.h5")
-    entry["call_policy"] = call_policy
+    entry |= freeze_json({"call_policy": call_policy})
     _replace_metadata(directory=directory, metadata=entry)
     run_period = Mock(wraps=public_period_replay._run_period_kernel)
     monkeypatch.setattr(public_period_replay, "_run_period_kernel", run_period)
@@ -288,7 +293,7 @@ def test_recorded_checked_policy_still_validates_probability_laws(
     """A recorded checked policy validates probability laws before dispatch."""
     directory = _capture(directory=tmp_path, probability_mass=0.4, runtime_checks=False)
     entry, _, _ = read_period_archive(path=directory / "entry.h5")
-    entry["call_policy"] = {"log_level": "off", "runtime_checks": True}
+    entry |= {"call_policy": frozendict({"log_level": "off", "runtime_checks": True})}
     _replace_metadata(directory=directory, metadata=entry)
     run_period = Mock(wraps=public_period_replay._run_period_kernel)
     monkeypatch.setattr(public_period_replay, "_run_period_kernel", run_period)
@@ -342,7 +347,7 @@ def test_a_period_archive_of_the_schema_before_the_member_axis_is_refused(
     monkeypatch.setattr(period_archive, "PERIOD_ARCHIVE_SCHEMA", 1, raising=False)
     write_period_archive(
         path=tmp_path / "entry.h5",
-        metadata={},
+        metadata=frozendict(),
         arrays=frozendict({"value": np.zeros(2)}),
     )
     monkeypatch.undo()

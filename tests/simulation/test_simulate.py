@@ -620,7 +620,7 @@ def test_resolve_explicit_targets_as_tuple(
 ) -> None:
     """Explicit target sequences retain their names and order in an immutable tuple."""
     assert _resolve_targets(
-        additional_targets=additional_targets, available_targets=("utility",)
+        additional_targets=tuple(additional_targets), available_targets=("utility",)
     ) == tuple(additional_targets)
 
 

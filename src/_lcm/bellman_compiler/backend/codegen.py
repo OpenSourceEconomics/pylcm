@@ -30,7 +30,7 @@ from _lcm.bellman_compiler.ir.graph import (
 )
 from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step, StepId
-from _lcm.bellman_compiler.primitives import EvalContext
+from _lcm.bellman_compiler.primitives import PRIMITIVES, EvalContext
 from _lcm.bellman_compiler.primitives import run_step as run_step_by_rule
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import (
@@ -182,7 +182,10 @@ class Program:
 
         def run_step(s: Step) -> EnvTable:
             return run_step_by_rule(
-                ctx=ctx, step=s, env=frozendict({i: table[i] for i in s.inputs})
+                primitives=PRIMITIVES,
+                ctx=ctx,
+                step=s,
+                env=frozendict({i: table[i] for i in s.inputs}),
             )
 
         if level == len(self.schedule.loops):
@@ -354,7 +357,7 @@ def v_specs(
 
 # Measured chunk workspaces of one regime and period group, by factor source,
 # interpolation and scope.
-type ChunkWorkspaces = dict[tuple[str, bool, tuple[VarName, ...]], int]  # noqa: IMM002 - cache: one group's candidate plans share the measurements
+type ChunkWorkspaces = frozendict[tuple[str, bool, tuple[VarName, ...]], int]
 
 
 def attach_chunk_workspace(
@@ -363,21 +366,23 @@ def attach_chunk_workspace(
     ctx: ModelContext,
     period: int,
     workspaces: ChunkWorkspaces,
-) -> None:
+) -> ChunkWorkspaces:
     """Measure, with XLA, the memory of one chunk of every build evaluated in chunks.
 
     A chunked build (`_evaluate`, more than `EVAL_CHUNK` points) holds one chunk of its
     body's intermediates at a time; how many XLA keeps alive depends on the body (what
     fuses), so it is measured rather than guessed: one small compile per build. The
-    measurements are kept in `workspaces`, which the caller shares between the
-    candidate plans of one context (one regime and period group) only, so a body is
-    never planned with another model's measurement. The planner reads the result from
+    measurements already taken are passed in `workspaces`, and the function returns
+    them with its own added; the caller shares them between the candidate plans of
+    one context (one regime and period group) only, so a body is never planned with
+    another model's measurement. The planner reads the result from
     `ir.hooks.chunk_workspace`.
     """
     ir = plan.ir
     if ir.hooks is None:
-        return
-    ws = ir.hooks.chunk_workspace
+        return workspaces
+    ws = dict(ir.hooks.chunk_workspace)
+    measured = dict(workspaces)
     args = arguments(ctx=ctx, period=period, v_next=frozendict())
     full = {v: jnp.asarray(var.values) for v, var in ir.vars.items()}
     for s in plan.steps:
@@ -392,7 +397,7 @@ def attach_chunk_workspace(
         if n <= EVAL_CHUNK:
             continue
         key = (f.source, f.interp, scope)
-        if key not in workspaces:
+        if key not in measured:
             fn = f.fn
 
             def chunk(
@@ -432,7 +437,9 @@ def attach_chunk_workspace(
                 .compile()
             )
             m = compiled.memory_analysis()
-            workspaces[key] = (
+            measured[key] = (
                 int(m.temp_size_in_bytes + m.output_size_in_bytes) if m else 0
             )
-        ws[s.id] = workspaces[key]
+        ws[s.id] = measured[key]
+    ir.hooks.chunk_workspace = frozendict(ws)
+    return frozendict(measured)

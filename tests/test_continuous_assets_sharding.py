@@ -156,6 +156,7 @@ class _CachePutArguments(TypedDict, closed=True):
 
 class _CacheCommitArguments(TypedDict, closed=True):
     key: tuple[Hashable, Hashable]
+    pending_outputs: tuple[jax.Array, ...]
 
 
 class _ReleaseArguments(TypedDict, closed=True):

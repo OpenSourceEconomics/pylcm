@@ -5,6 +5,7 @@ import re
 import pytest
 
 from _lcm.solution import public_period_replay
+from _lcm.utils.containers import freeze_json
 
 _SHARDING = {
     "kind": "named",
@@ -85,7 +86,7 @@ _KEY_CASES = [
 @pytest.mark.parametrize("validator", _RECORDS)
 def test_record_validator_accepts_a_well_formed_record(validator: str) -> None:
     """A record carrying every entry at its declared type is read."""
-    parsed = getattr(public_period_replay, validator)(_RECORDS[validator])
+    parsed = getattr(public_period_replay, validator)(freeze_json(_RECORDS[validator]))
     assert not isinstance(parsed, public_period_replay._Malformed)
 
 
@@ -95,7 +96,7 @@ def test_record_validator_names_a_missing_key(*, validator: str, key: str) -> No
     record = {name: value for name, value in _RECORDS[validator].items() if name != key}
 
     with pytest.raises(ValueError, match=re.escape(repr(key))):
-        getattr(public_period_replay, validator)(record)
+        getattr(public_period_replay, validator)(freeze_json(record))
 
 
 def test_layouts_validator_names_a_key_missing_from_a_nested_leaf() -> None:
@@ -103,10 +104,12 @@ def test_layouts_validator_names_a_key_missing_from_a_nested_leaf() -> None:
     leaf = {name: value for name, value in _LEAF.items() if name != "dtype"}
 
     with pytest.raises(ValueError, match="'dtype'"):
-        public_period_replay._parse_layouts({**_LAYOUTS, "leaves": [leaf]})
+        public_period_replay._parse_layouts(freeze_json({**_LAYOUTS, "leaves": [leaf]}))
 
 
 def test_call_policy_validator_names_an_unknown_key() -> None:
     """A call policy carrying an entry beyond its schema is refused, naming it."""
     with pytest.raises(ValueError, match="'unknown'"):
-        public_period_replay._parse_call_policy({**_CALL_POLICY, "unknown": 1})
+        public_period_replay._parse_call_policy(
+            freeze_json({**_CALL_POLICY, "unknown": 1})
+        )

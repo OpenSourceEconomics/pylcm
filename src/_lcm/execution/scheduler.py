@@ -15,7 +15,7 @@ nodes dispatch back to back instead of one at a time.
 import dataclasses
 import logging
 import weakref
-from collections.abc import Hashable, Sequence
+from collections.abc import Hashable
 
 import jax
 from jaxtyping import PyTree
@@ -36,7 +36,7 @@ type BufferIdentity = tuple[tuple[int, int], ...]
 type ShardIdentity = tuple[int, int]
 # Weak references to the arrays that made one declaration, keeping none of them
 # alive: the declaration holds while one of them is alive and undeleted.
-type _DeclaringArrays = list[weakref.ref[jax.Array]]  # noqa: IMM002 - the registry's weak owners, appended as arrays declare a shard
+type _DeclaringArrays = tuple[weakref.ref[jax.Array], ...]
 
 
 def buffer_identity(*, array: jax.Array) -> BufferIdentity:
@@ -132,8 +132,10 @@ class BufferRegistry:
 
     def __init__(self) -> None:
         """Start with no registered buffer and no declared foreign buffer."""
-        self._keys_by_shard: dict[ShardIdentity, dict[Hashable, _DeclaringArrays]] = {}  # noqa: IMM001 - BufferRegistry, a solve-lifetime registry of buffers
-        self._unproduced_shards: dict[ShardIdentity, _DeclaringArrays] = {}  # noqa: IMM001 - BufferRegistry, a solve-lifetime registry of buffers
+        self._keys_by_shard: dict[  # noqa: IMM001 - BufferRegistry's own solve-lifetime index, never handed out; changed per shard
+            ShardIdentity, frozendict[Hashable, _DeclaringArrays]
+        ] = {}
+        self._unproduced_shards: dict[ShardIdentity, _DeclaringArrays] = {}  # noqa: IMM001 - BufferRegistry's own solve-lifetime index, never handed out; changed per shard
 
     def declare_not_produced(self, *, tree: FootprintTree) -> None:
         """Mark every array leaf of `tree` as a buffer no dispatch produced.
@@ -152,9 +154,8 @@ class BufferRegistry:
         for leaf in jax.tree.leaves(tree):
             if isinstance(leaf, jax.Array) and not leaf.is_deleted():
                 for shard in shard_identities(array=leaf):
-                    _add_declaring_array(
-                        declaring=self._unproduced_shards.setdefault(shard, []),
-                        array=leaf,
+                    self._unproduced_shards[shard] = _with_declaring_array(
+                        declaring=self._unproduced_shards.get(shard, ()), array=leaf
                     )
 
     def declare_passed_through(self, *, inputs: PyTree, outputs: PyTree) -> None:
@@ -179,10 +180,14 @@ class BufferRegistry:
         for leaf in jax.tree.leaves(outputs):
             if isinstance(leaf, jax.Array) and not leaf.is_deleted():
                 for shard in shard_identities(array=leaf) & holders.keys():
-                    declaring = self._unproduced_shards.setdefault(shard, [])
-                    _add_declaring_array(declaring=declaring, array=leaf)
+                    declaring = _with_declaring_array(
+                        declaring=self._unproduced_shards.get(shard, ()), array=leaf
+                    )
                     for holder in holders[shard]:
-                        _add_declaring_array(declaring=declaring, array=holder)
+                        declaring = _with_declaring_array(
+                            declaring=declaring, array=holder
+                        )
+                    self._unproduced_shards[shard] = declaring
 
     def is_not_produced(self, *, array: jax.Array) -> bool:
         """Report whether any shard of this array is a buffer no dispatch produced.
@@ -197,8 +202,11 @@ class BufferRegistry:
             declaring = self._unproduced_shards.get(shard)
             if declaring is None:
                 continue
-            if _keep_live_declaring_arrays(declaring=declaring):
-                _add_declaring_array(declaring=declaring, array=array)
+            live = _live_declaring_arrays(declaring=declaring)
+            if live:
+                self._unproduced_shards[shard] = _with_declaring_array(
+                    declaring=live, array=array
+                )
                 answer = True
             else:
                 del self._unproduced_shards[shard]
@@ -212,8 +220,12 @@ class BufferRegistry:
         `array` is kept weakly, as the array the key names the buffer of.
         """
         for shard in shard_identities(array=array):
-            keys = self._keys_by_shard.setdefault(shard, {})
-            _add_declaring_array(declaring=keys.setdefault(artifact, []), array=array)
+            keys = self._keys_by_shard.get(shard, frozendict())
+            self._keys_by_shard[shard] = keys | {
+                artifact: _with_declaring_array(
+                    declaring=keys.get(artifact, ()), array=array
+                )
+            }
 
     def artifacts_sharing(self, *, array: jax.Array) -> frozenset[Hashable]:
         """Return every key whose registered array is alive on `array`'s buffer.
@@ -229,12 +241,17 @@ class BufferRegistry:
             keys = self._keys_by_shard.get(shard)
             if keys is None:
                 continue
-            for artifact in tuple(keys):
-                if _keep_live_declaring_arrays(declaring=keys[artifact]):
-                    sharing.add(artifact)
-                else:
-                    del keys[artifact]
-            if not keys:
+            live_keys = frozendict(
+                {
+                    artifact: live
+                    for artifact, declaring in keys.items()
+                    if (live := _live_declaring_arrays(declaring=declaring))
+                }
+            )
+            sharing.update(live_keys)
+            if live_keys:
+                self._keys_by_shard[shard] = live_keys
+            else:
                 del self._keys_by_shard[shard]
         return frozenset(sharing)
 
@@ -256,9 +273,10 @@ class BufferRegistry:
     def _prune_dead_declarations(self) -> None:
         """Drop every declared shard no live, undeleted array declares any more."""
         for shard in tuple(self._unproduced_shards):
-            if not _keep_live_declaring_arrays(
-                declaring=self._unproduced_shards[shard]
-            ):
+            live = _live_declaring_arrays(declaring=self._unproduced_shards[shard])
+            if live:
+                self._unproduced_shards[shard] = live
+            else:
                 del self._unproduced_shards[shard]
 
 
@@ -522,11 +540,11 @@ class PeriodTransferCache:
     through `release_closed_artifacts` — the same barrier and guards every
     other rolling solve input goes through — once every declared consumer has
     committed. Routing through that one implementation means a registered
-    copy is deleted only after `pending_outputs` (the period's dispatched
-    outputs so far) is confirmed ready, never while any of its shards is
-    declared a buffer no dispatch produced, and every release, or every
-    kept-buffer decision, is logged exactly like `release_closed_artifacts`'s
-    other callers.
+    copy is deleted only after the `pending_outputs` its closing commit passes
+    (the period's dispatched outputs so far) are confirmed ready, never while
+    any of its shards is declared a buffer no dispatch produced, and every
+    release, or every kept-buffer decision, is logged exactly like
+    `release_closed_artifacts`'s other callers.
 
     A cache built with releasing off frees nothing at all, however many
     consumers commit: an eager dispatch is an ordinary Python call whose result
@@ -552,7 +570,6 @@ class PeriodTransferCache:
         "_ledger",
         "_logger",
         "_next_dispatch_index",
-        "_pending_outputs",
         "_registered_keys",
         "_registry",
         "_release_enabled",
@@ -563,7 +580,6 @@ class PeriodTransferCache:
         *,
         registry: BufferRegistry,
         consumer_counts: frozendict[tuple[Hashable, Hashable], int],
-        pending_outputs: Sequence[jax.Array] = (),
         release_enabled: bool = True,
         logger: logging.Logger = _logger,
         before_delete: BeforeArrayDelete | None = None,
@@ -571,9 +587,6 @@ class PeriodTransferCache:
     ) -> None:
         """Start with no cached copy and the period's declared consumer counts.
 
-        `pending_outputs` is read fresh at every `commit_consumer` call, so
-        passing the same growing sequence the solve loop appends to keeps the
-        release barrier current without threading it through every call.
         `release_enabled` is the solve's own release gate: with it false the
         cache counts consumers and refuses an over-commit as ever, and frees
         nothing. `generation` names the solution generation the copies belong
@@ -582,15 +595,14 @@ class PeriodTransferCache:
         """
         # Match the key type accepted by release_closed_artifacts.
         self._generation = generation
-        self._arrays: dict[Hashable, jax.Array] = {}  # noqa: IMM001 - per-period transfer cache filled and drained across dispatches
+        self._arrays: frozendict[Hashable, jax.Array] = frozendict()
         self._before_delete = before_delete
         self._registry = registry
-        self._pending_outputs = pending_outputs
         self._release_enabled = release_enabled
         self._logger = logger
-        self._registered_keys: set[tuple[Hashable, Hashable]] = set()  # noqa: IMM001 - per-period transfer cache filled and drained across dispatches
-        self._next_dispatch_index: dict[tuple[Hashable, Hashable], int] = dict.fromkeys(  # noqa: IMM001 - per-period transfer cache filled and drained across dispatches
-            consumer_counts, 0
+        self._registered_keys: frozenset[tuple[Hashable, Hashable]] = frozenset()
+        self._next_dispatch_index: frozendict[tuple[Hashable, Hashable], int] = (
+            frozendict.fromkeys(consumer_counts, 0)
         )
         self._ledger: PlannedInputLiveness[
             tuple[tuple[Hashable, Hashable], int], tuple[Hashable, Hashable]
@@ -620,7 +632,7 @@ class PeriodTransferCache:
         buffer for this cache to release.
         """
         key = transfer_result_key(transfer=transfer, generation=self._generation)
-        self._arrays[key] = array
+        self._arrays = self._arrays | {key: array}
         if shares_a_buffer(first=array, second=stored):
             return
         if key not in self._next_dispatch_index:
@@ -630,12 +642,15 @@ class PeriodTransferCache:
             )
             raise ExecutionPlanningError(msg)
         self._registry.register(array=array, artifact=key)
-        self._registered_keys.add(key)
+        self._registered_keys = self._registered_keys | {key}
 
     def commit_consumer(
-        self, *, key: tuple[Hashable, Hashable]
+        self, *, key: tuple[Hashable, Hashable], pending_outputs: tuple[jax.Array, ...]
     ) -> tuple[ReleaseRecord, ...]:
         """Commit one of `key`'s declared consuming dispatches.
+
+        `pending_outputs` are the period's outputs dispatched so far, a snapshot
+        taken by the caller when it commits; a release blocks on them.
 
         A key this period declared no consumers for is a no-op, while one
         committed more often than the period declared consumers for it is an
@@ -651,7 +666,7 @@ class PeriodTransferCache:
         if key not in self._next_dispatch_index:
             return ()
         index = self._next_dispatch_index[key]
-        self._next_dispatch_index[key] = index + 1
+        self._next_dispatch_index = self._next_dispatch_index | {key: index + 1}
         dispatch = (key, index)
         try:
             newly_eligible = self._ledger.commit_successful_dispatch(dispatch=dispatch)
@@ -668,8 +683,8 @@ class PeriodTransferCache:
             ledger=self._ledger,
             registry=self._registry,
             artifacts=registered,
-            arrays_by_artifact=frozendict(self._arrays),
-            pending_outputs=tuple(self._pending_outputs),
+            arrays_by_artifact=self._arrays,
+            pending_outputs=pending_outputs,
             closing_dispatch=dispatch,
             logger=self._logger,
             before_delete=self._before_delete,
@@ -680,22 +695,24 @@ class PeriodTransferCache:
         return len(self._arrays)
 
 
-def _add_declaring_array(*, declaring: _DeclaringArrays, array: jax.Array) -> None:
-    """Add `array` to the arrays a declaration is held by, weakly and once."""
-    if not any(reference() is array for reference in declaring):
-        declaring.append(weakref.ref(array))
+def _with_declaring_array(
+    *, declaring: _DeclaringArrays, array: jax.Array
+) -> _DeclaringArrays:
+    """Return the arrays a declaration is held by, with `array` added weakly once."""
+    if any(reference() is array for reference in declaring):
+        return declaring
+    return (*declaring, weakref.ref(array))
 
 
-def _keep_live_declaring_arrays(*, declaring: _DeclaringArrays) -> bool:
-    """Drop the arrays that are gone or deleted; report whether one is left.
+def _live_declaring_arrays(*, declaring: _DeclaringArrays) -> _DeclaringArrays:
+    """Return the arrays that are neither gone nor deleted; empty when none is left.
 
     A buffer identity is a device pointer, so an identity outliving every
     array that declared it would name whatever allocation lands on that
     pointer next. Dropping the reference here is what ends the declaration.
     """
-    declaring[:] = [
+    return tuple(
         reference
         for reference in declaring
         if (array := reference()) is not None and not array.is_deleted()
-    ]
-    return bool(declaring)
+    )

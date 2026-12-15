@@ -65,14 +65,12 @@ from lcm.exceptions import ModelInitializationError, RegimeInitializationError
 from lcm.grids import DiscreteGrid
 from lcm.koopmans_aggregation import LinearAggregator
 from lcm.phased import Phased
-from lcm.regime import ConstraintEntry, StateEntry, StateTransitionEntry
 from lcm.regime import Regime as UserRegime
-from lcm.transition import JointTransition, _AgeSpecialized
+from lcm.transition import _AgeSpecialized
 from lcm.typing import (
     FloatND,
     IntND,
     ReferenceName,
-    StateName,
     UserFunction,
     ValueND,
 )
@@ -84,14 +82,9 @@ lazy from _lcm.egm.nbegm import collect_nbegm_metadata
 # validated).
 type FinalizedUserRegime = UserRegime
 
+
 # One slot of a `Regime` (`functions`, `states`, ...), as the regime holds it: a
 # public `Mapping` field that the regime freezes on construction.
-type _RegimeSlot = Annotated[
-    frozendict[str, AdaptableEntry],
-    IsInstance[frozendict],
-]
-
-
 def no_utility() -> FloatND:
     """Return zero, the utility flow of a regime declared without one."""
     return jnp.zeros(())
@@ -269,14 +262,11 @@ def finalize_regimes(
         # The engine composed these from `decomposed_functions`, so writing
         # them straight into `functions` would put the decomposition where the
         # declaration was. The write-back goes by provenance instead.
-        engine_functions = cast(  # noqa: IMM008 - `adapt_entry` keeps each entry's kind; the checker sees the union
-            "frozendict[FunctionName, UserFunction | Phased | None]",
-            _adapt_slot(
-                slot=frozendict(functions),
-                value_grids=value_grids,
-                encoded=frozenset(merged),
-                adapters=adapters,
-            ),
+        engine_functions = _adapt_slot(
+            slot=frozendict(functions),
+            value_grids=value_grids,
+            encoded=frozenset(merged),
+            adapters=adapters,
         )
         declaring = _with_adapted_household(
             user_regime=user_regime,
@@ -287,46 +277,34 @@ def finalize_regimes(
         finalized = declaring.with_engine_functions(
             engine_functions=engine_functions,
             # A carried state's imputation returns the state's value.
-            states=cast(  # noqa: IMM008 - `adapt_entry` keeps each entry's kind; the checker sees the union
-                "frozendict[StateName, StateEntry]",
-                _adapt_slot(
-                    slot=frozendict(declaring.states),
-                    value_grids=value_grids,
-                    encoded=frozenset(declaring.states),
-                    adapters=adapters,
-                ),
+            states=_adapt_slot(
+                slot=frozendict(declaring.states),
+                value_grids=value_grids,
+                encoded=frozenset(declaring.states),
+                adapters=adapters,
             ),
-            state_transitions=cast(  # noqa: IMM008 - `adapt_entry` keeps each entry's kind; the checker sees the union
-                "frozendict[StateName, StateTransitionEntry]",
-                _adapt_slot(
-                    slot=frozendict(user_regime.state_transitions),
-                    value_grids=value_grids,
-                    encoded=frozenset(user_regime.state_transitions),
-                    adapters=adapters,
-                ),
+            state_transitions=_adapt_slot(
+                slot=frozendict(user_regime.state_transitions),
+                value_grids=value_grids,
+                encoded=frozenset(user_regime.state_transitions),
+                adapters=adapters,
             ),
-            joint_transitions=cast(  # noqa: IMM008 - `adapt_entry` keeps each entry's kind; the checker sees the union
-                "frozendict[RegimeName, frozendict[str, JointTransition | Phased]]",
-                _adapt_slot(
-                    slot=frozendict(
-                        {
-                            target: frozendict(kernels)
-                            for target, kernels in declaring.joint_transitions.items()
-                        }
-                    ),
-                    value_grids=value_grids,
-                    encoded=frozenset(),
-                    adapters=adapters,
+            joint_transitions=_adapt_slot(
+                slot=frozendict(
+                    {
+                        target: frozendict(kernels)
+                        for target, kernels in declaring.joint_transitions.items()
+                    }
                 ),
+                value_grids=value_grids,
+                encoded=frozenset(),
+                adapters=adapters,
             ),
-            constraints=cast(  # noqa: IMM008 - `adapt_entry` keeps each entry's kind; the checker sees the union
-                "frozendict[FunctionName, ConstraintEntry]",
-                _adapt_slot(
-                    slot=frozendict(user_regime.constraints),
-                    value_grids=value_grids,
-                    encoded=frozenset(),
-                    adapters=adapters,
-                ),
+            constraints=_adapt_slot(
+                slot=frozendict(user_regime.constraints),
+                value_grids=value_grids,
+                encoded=frozenset(),
+                adapters=adapters,
             ),
             derived_categoricals=merged,
             koopmans_aggregator=cast(
@@ -504,23 +482,30 @@ def _authored(
     return func
 
 
-def _adapt_slot(
+def _adapt_slot[Entry: AdaptableEntry](
     *,
-    slot: _RegimeSlot,
+    slot: Annotated[frozendict[str, Entry], IsInstance[frozendict]],
     value_grids: frozendict[str, AdapterGrid],
     encoded: frozenset[str],
     adapters: AdapterMemo,
-) -> frozendict[str, AdaptableEntry]:
-    """Adapt one regime slot; entries named in `encoded` return their grid's code."""
+) -> frozendict[str, Entry]:
+    """Adapt one regime slot; entries named in `encoded` return their grid's code.
+
+    `adapt_entry` returns an entry of the kind it receives, so the slot keeps
+    its entry type.
+    """
     return frozendict(
         {
-            name: adapt_entry(
-                entry=entry,
-                value_grids=value_grids,
-                encode=encoding_grid(value_grids=value_grids, name=name)
-                if name in encoded
-                else None,
-                adapters=adapters,
+            name: cast(
+                "Entry",
+                adapt_entry(
+                    entry=entry,
+                    value_grids=value_grids,
+                    encode=encoding_grid(value_grids=value_grids, name=name)
+                    if name in encoded
+                    else None,
+                    adapters=adapters,
+                ),
             )
             for name, entry in slot.items()
         }

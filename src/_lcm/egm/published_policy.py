@@ -65,7 +65,6 @@ read requests it. Its rows are shared with the period's carry; only the `policy`
 row is additional state.
 """
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated
 
@@ -179,9 +178,9 @@ def _flatten_egm_sim_policy(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
 def _unflatten_egm_sim_policy(
     aux: _EGMSimPolicyAux,
-    children: Sequence[PytreeChild],  # noqa: IMM001 - JAX hands pytree children to this unflatten callback
+    children: tuple[PytreeChild, ...],
 ) -> EGMSimPolicy:
-    return _assemble_egm_sim_policy(aux=aux, children=tuple(children))
+    return _assemble_egm_sim_policy(aux=aux, children=children)
 
 
 def _assemble_egm_sim_policy(
@@ -334,7 +333,7 @@ def _flatten_grid_policy(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
 def _unflatten_grid_policy(
     aux: _GridPolicyAux,
-    children: Sequence[PytreeChild],  # noqa: IMM001 - JAX hands pytree children to this unflatten callback
+    children: tuple[PytreeChild, ...],
 ) -> NBEGMGridPolicy:
     state_names, discrete_action_names = aux
     policy = object.__new__(NBEGMGridPolicy)
@@ -383,7 +382,7 @@ def _flatten_nnbegm_policy(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
 def _unflatten_nnbegm_policy(
     aux: _NNBEGMPolicyAux,
-    children: Sequence[PytreeChild],  # noqa: IMM001 - JAX hands pytree children to this unflatten callback
+    children: tuple[PytreeChild, ...],
 ) -> NNBEGMSimPolicy:
     (
         state_names,

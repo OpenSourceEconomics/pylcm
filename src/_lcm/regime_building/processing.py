@@ -169,6 +169,7 @@ from _lcm.regime_building.age_normalization import (
     periodized_tree_signature,
     resolve_periodized_nodes,
     resolve_periodized_pools_by_period,
+    resolve_periodized_user_functions,
 )
 from _lcm.regime_building.canonicalize import canonicalize_phased_regimes
 from _lcm.regime_building.collective import (
@@ -2400,9 +2401,8 @@ def _nbegm_query_function_pools(
     )
     declarations_by_period = frozendict(
         {
-            period: cast(  # noqa: IMM008 - resolving a period replaces every marker; the checker sees the node union
-                "frozendict[FunctionName, UserFunction]",
-                resolve_periodized_nodes(mapping=phase.functions, period=period),
+            period: resolve_periodized_user_functions(
+                functions=phase.functions, period=period
             )
             for period in periods
         }
@@ -8261,10 +8261,7 @@ def _build_validation_regime_transition_probs(
         return compute_regime_transition_probs
 
     _, declared_cells = _process_next_regime_cells(
-        next_regime_cells_by_target=cast(  # noqa: IMM008 - the canonical per-target transition, checked to be a frozendict above
-            "frozendict[RegimeName, UserFunction | _CoarseTransitionCell]",
-            declared_regime_transition,
-        ),
+        next_regime_cells_by_target=declared_regime_transition,
         edge_params_template=edge_params_template,
     )
     assert declared_cells is not None  # noqa: S101
@@ -8307,14 +8304,15 @@ def _extract_phase_transitions(*, phase_slice: RegimePhaseSpec) -> _TransitionBu
         RegimeName, dict[TransitionFunctionName, UserFunction | _CoarseTransitionCell]
     ] = {}
     for state_name, canonical in phase_slice.state_transitions.items():
-        for target_regime_name, law in cast(  # noqa: IMM008 - canonical state laws are per-target frozendicts
-            "frozendict[RegimeName, UserFunction]", canonical
-        ).items():
+        if not isinstance(canonical, frozendict):
+            msg = f"The canonical law of state '{state_name}' is not per target."
+            raise TypeError(msg)
+        for target_regime_name, law in canonical.items():
             per_target.setdefault(target_regime_name, {})[f"next_{state_name}"] = law
-    for target_regime_name, cell in cast(  # noqa: IMM008 - a non-None canonical regime transition is a per-target frozendict
-        "frozendict[RegimeName, UserFunction | _CoarseTransitionCell]",
-        phase_slice.regime_transition,
-    ).items():
+    if not isinstance(phase_slice.regime_transition, frozendict):
+        msg = "The canonical regime transition is not per target."
+        raise TypeError(msg)
+    for target_regime_name, cell in phase_slice.regime_transition.items():
         per_target.setdefault(target_regime_name, {})["next_regime"] = cell
 
     return frozendict(
@@ -8483,7 +8481,13 @@ def _rename_params_to_qnames(
     # template branch; walk the tree path instead of subscripting directly.
     branch: frozendict[str, RegimeParamsTemplateNode] = regime_params_template
     for part in tree_path_from_qname(names_key if names_key is not None else param_key):
-        branch = cast("frozendict[str, RegimeParamsTemplateNode]", branch[part])  # noqa: IMM008 - a template branch above a leaf is a frozendict
+        node = branch[part]
+        if not isinstance(node, frozendict):
+            msg = (
+                f"The params template path of {param_key!r} ends in a leaf at {part!r}."
+            )
+            raise ModelInitializationError(msg)
+        branch = node
     # Rename only the parameters this law actually reads. The template branch of a
     # `Phased` state transition holds the union of both phases' parameters, so a law
     # that takes none of its own must not be stamped with one the other phase
@@ -10484,7 +10488,7 @@ def _build_per_agent_decisions_per_period(
                 ),
             )
         elif q_id not in built:
-            built[q_id] = get_argmax_and_max_Q_over_a(
+            cell = get_argmax_and_max_Q_over_a(
                 Q_and_F=Q_and_F,
                 action_names=state_action_space.action_names,
                 state_names=state_action_space.state_names,
@@ -10493,8 +10497,11 @@ def _build_per_agent_decisions_per_period(
                 members=members,
                 pareto_weights=pareto_weights,
             )
-            if current_iid_draw_plan is not None:
-                built[q_id] = current_iid_draw_plan.wrap(built[q_id])
+            built[q_id] = (
+                cell
+                if current_iid_draw_plan is None
+                else current_iid_draw_plan.wrap(cell)
+            )
         result[period] = built[q_id]
     return frozendict(result)
 
@@ -10878,7 +10885,7 @@ def _canonical_constraint_routing_inputs(
     """Qualify evaluated predicates while retaining structured compiler inputs."""
     if not isinstance(query_model, (DCEGMQueryModel, NBEGMQueryModel)):
         return functions, constraints
-    functions = cast("frozendict[FunctionName, UserFunction]", query_model.functions)  # noqa: IMM008 - a query model holds its functions as a frozendict
+    functions = query_model.functions
     pool = _routing_pool(functions=functions, active_periods=active_periods)
     return functions, frozendict(
         {

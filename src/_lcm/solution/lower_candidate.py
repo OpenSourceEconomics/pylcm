@@ -65,11 +65,11 @@ def lower_period_candidate(
     )
     (
         layouts,
-        keys,
-        programs,
-        internal,
+        _keys,
+        _programs,
+        _internal,
         _liveness,
-        donations,
+        _donations,
         _metadata,
         frontier,
         _all_programs,
@@ -91,15 +91,16 @@ def lower_period_candidate(
     triple = candidate.regime, candidate.step, candidate.core
     rank = _find_candidate_rank(candidate=candidate, frontier=frontier)
     selected = frontier.candidate(triple=triple, position=rank)
-    resolved = programs[selected]
-    donated = _donated_arguments(donations=donations[selected])
+    bound = frontier.bound(selected)
+    resolved = bound.resolved
+    donated = _donated_arguments(donations=bound.donations)
     fanout = _initial_wave_fanout(
         rank=rank,
         execution=execution,
         frontier=frontier,
         selected=selected,
     )
-    primary_key = _semantic_fingerprint(describe_lowering_value(keys[selected]))
+    primary_key = _semantic_fingerprint(describe_lowering_value(bound.lowering_key))
     context = {
         **authority,
         **identities,
@@ -132,7 +133,7 @@ def lower_period_candidate(
         "schema": 1,
         "retention": retention.name,
         "inputs": describe_lowering_value(resolved.arguments),
-        "internal_inputs": describe_lowering_value(internal[selected]),
+        "internal_inputs": describe_lowering_value(bound.internal_template),
         "static_kwargs": describe_lowering_value(resolved.static_kwargs),
         "output_roles": describe_lowering_value(resolved.output_roles),
         "output_layout": describe_lowering_value(layouts[triple]),
@@ -148,7 +149,7 @@ def lower_period_candidate(
         resolved=resolved,
         layout=layouts[triple],
         donated=donated,
-        internal_templates=internal[selected],
+        internal_templates=bound.internal_template,
         label=f"{candidate.regime} {candidate.core} (step {candidate.step})",
     )
     stablehlo = str(lowered.compiler_ir(dialect="stablehlo")).encode("utf-8")
@@ -168,8 +169,8 @@ def _find_candidate_rank(
 ) -> int:
     """Find exact ranked membership without inventing a width or a fallback."""
     triple = candidate.regime, candidate.step, candidate.core
-    bound = frontier.candidates_by_triple.get(triple)
-    if bound is None:
+    bound = frontier.bound_candidates(triple=triple)
+    if not bound:
         raise ExecutionPlanningError(
             "Candidate is absent from the selected solve graph."
         )
@@ -215,10 +216,10 @@ def _initial_wave_fanout(
     # The frontier's keys are read once every wave candidate is bound.
     wave_lowering_keys = frozendict(
         {
-            candidate: frontier.lowering_keys[candidate]
+            candidate: frontier.bound(candidate).lowering_key
             for candidate in wave_candidates.values()
         }
     )
     return _count_triples_per_lowering_key(lowering_keys=wave_lowering_keys)[
-        frontier.lowering_keys[selected]
+        frontier.bound(selected).lowering_key
     ]

@@ -67,7 +67,27 @@ class _DiagnosticRow:
     """Whether the row's V holds an Inf; a host bool once the barrier has passed."""
 
 
-type FeasibilityWarnings = dict[_DiagnosticRow, tuple[int, int]]  # noqa: IMM002 - ledger: counts combined across a block-major schedule, cleared when emitted
+class FeasibilityWarnings:
+    """Empty-set and other-Inf counts combined across a block-major schedule.
+
+    The counts of a regime-period add up over the components that solve it; a
+    drain hands them out once and starts over.
+    """
+
+    def __init__(self) -> None:
+        self._counts: dict[_DiagnosticRow, tuple[int, int]] = {}  # noqa: IMM001 - ledger: this object's own counts, handed out only as a drained snapshot
+
+    def add(self, *, row: _DiagnosticRow, empty: int, other: int) -> None:
+        """Add one row's counts to those of its regime-period."""
+        known_empty, known_other = self._counts.get(row, (0, 0))
+        self._counts[row] = known_empty + empty, known_other + other
+
+    def drain(self) -> frozendict[_DiagnosticRow, tuple[int, int]]:
+        """Return the counts combined so far and forget them."""
+        counts = frozendict(self._counts)
+        self._counts.clear()
+        return counts
+
 
 _component_feasibility_warnings: ContextVar[FeasibilityWarnings | None] = ContextVar(
     "component_feasibility_warnings", default=None
@@ -88,9 +108,12 @@ def collect_component_feasibility_warnings(
 
 
 def emit_component_feasibility_warnings(
-    *, logger: logging.Logger, counts: FeasibilityWarnings, scope: str = ""
+    *,
+    logger: logging.Logger,
+    counts: frozendict[_DiagnosticRow, tuple[int, int]],
+    scope: str = "",
 ) -> None:
-    """Report each completed regime-period once, then release host metadata.
+    """Report each completed regime-period once.
 
     A non-empty `scope` is appended to every message to name the part of the
     model the counts cover.
@@ -108,7 +131,6 @@ def emit_component_feasibility_warnings(
             ),
             scope=scope,
         )
-    counts.clear()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -508,8 +530,7 @@ def _warn_inf_rows(
                 key = dataclasses.replace(
                     row, feasibility_counts=None, has_nan=None, has_inf=None
                 )
-                empty, other = collected.get(key, (0, 0))
-                collected[key] = empty + empty_count, other + other_inf_count
+                collected.add(row=key, empty=empty_count, other=other_inf_count)
                 continue
             if empty_count:
                 logger.warning(

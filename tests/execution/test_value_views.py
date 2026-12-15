@@ -661,9 +661,9 @@ def test_a_selected_copy_is_released_only_after_its_last_consumer() -> None:
     cache = _cache(transfers=(transfer,), counts=(2,))
     copied = _single_copy(cache=cache, transfer=transfer, stored=stored)
 
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
     alive_after_first = not copied.is_deleted()
-    cache.commit_consumer(key=key)
+    cache.commit_consumer(key=key, pending_outputs=())
 
     assert (alive_after_first, copied.is_deleted()) == (True, True)
 
@@ -681,7 +681,7 @@ def test_type_copies_are_released_on_their_own_schedules() -> None:
     first_copy = _single_copy(cache=cache, transfer=first, stored=stored)
     second_copy = _single_copy(cache=cache, transfer=second, stored=stored)
 
-    cache.commit_consumer(key=transfer_result_key(transfer=second))
+    cache.commit_consumer(key=transfer_result_key(transfer=second), pending_outputs=())
 
     assert (first_copy.is_deleted(), second_copy.is_deleted()) == (False, True)
 

@@ -1127,10 +1127,7 @@ class _ComputeNode:
         savings_value: ScalarFloat,
     ) -> _NodeOutput | BoundedResult[_NodeOutput]:
         continuation = self.continuation(savings_value)
-        if type(continuation) is BoundedResult:
-            continuation = cast(  # noqa: IMM008 - narrows the generic of a type-checked BoundedResult
-                "BoundedResult[tuple[ScalarFloat, ScalarFloat]]", continuation
-            )
+        if isinstance(continuation, BoundedResult):
             if continuation.bound_status or (
                 continuation.query_status is None
                 and (
@@ -1143,9 +1140,7 @@ class _ComputeNode:
                 )
             expected_value, expected_marginal = continuation.output
         else:
-            expected_value, expected_marginal = cast(  # noqa: IMM008 - the non-bounded continuation arm is this tuple
-                "tuple[ScalarFloat, ScalarFloat]", continuation
-            )
+            expected_value, expected_marginal = continuation
         action = invert_euler(
             expected_marginal_continuation=expected_marginal,
             discount_factor=self.discount_factor,
@@ -1154,7 +1149,7 @@ class _ComputeNode:
         endog_point = savings_value + action
         value = self.utility_of_action(action) + self.discount_factor * expected_value
         output: _NodeOutput = (action, endog_point, value, expected_value)
-        if type(continuation) is BoundedResult:
+        if isinstance(continuation, BoundedResult):
             return BoundedResult[_NodeOutput](
                 output=output,
                 bound_status=(),

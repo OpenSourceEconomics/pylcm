@@ -97,8 +97,8 @@ _PROFILED_HELPER_MUTATIONS = {
     ),
     "automatic_params:copies_not_owned": (
         "src/_lcm/simulation/entry_allocations.py",
-        'self._stages["solve_params"] = placed',
-        'self._stages["solve_params"] = {}',
+        'self._set_stage(name="solve_params", tree=frozendict(placed))',
+        'self._set_stage(name="solve_params", tree=frozendict())',
     ),
     "automatic_params:transfer_budget_omitted": (
         "src/_lcm/simulation/entry_allocations.py",
@@ -311,7 +311,7 @@ _PROFILED_HELPER_MUTATIONS = {
     ),
     "simulation_entry:completed_output_owner_omitted": (
         "src/_lcm/simulation/entry_allocations.py",
-        "        self._pending.append(result)\n        return result",
+        "        self._pending = (*self._pending, result)\n        return result",
         "        return result",
     ),
     "simulation_entry:resolved_view_inventory_omitted": (
@@ -321,8 +321,8 @@ _PROFILED_HELPER_MUTATIONS = {
     ),
     "simulation_entry:canonical_padding_inputs_omitted": (
         "src/_lcm/simulation/entry_allocations.py",
-        'self._stages["initial"] = initial_conditions',
-        'self._stages["initial"] = frozendict({})',
+        'self._set_stage(name="initial", tree=initial_conditions)',
+        'self._set_stage(name="initial", tree=frozendict({}))',
     ),
     "simulation_entry:padding_budget_bypassed": (
         "src/_lcm/simulation/entry_allocations.py",
@@ -585,12 +585,12 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "foreign_owner:copy_not_retained": (
         "src/_lcm/simulation/entry_allocations.py",
-        "self._foreign_copies.append(result)",
-        "self._foreign_copies.extend(())",
+        "self._foreign_copies = (*self._foreign_copies, result)",
+        "self._foreign_copies = self._foreign_copies",
     ),
     "foreign_owner:copy_bank_not_inventoried": (
         "src/_lcm/simulation/entry_allocations.py",
-        "                        tuple(self._foreign_copies),",
+        "                        self._foreign_copies,",
         "                        (),",
     ),
     "foreign_model:foreign_copy_dependency_omitted": (
@@ -775,7 +775,7 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "chunk_profiles:outer_storage_omitted": (
         "src/_lcm/simulation/chunk_profiles.py",
-        "output_reservation=frozendict(output_bank),",
+        "output_reservation=output_bank,",
         "output_reservation=frozendict({}),",
     ),
     "chunk_dispatch:reserved_width_remaximized": (
@@ -1064,7 +1064,7 @@ _EAGER_PLACEMENT_MUTATIONS = {
     ),
     "eager_core:concrete_memo_retained": (
         "src/_lcm/execution/eager_core.py",
-        "placement.results.clear()",
+        "placement.results = frozendict()",
         "pass",
     ),
     "eager_core:committed_layout_guard_bypassed": (
@@ -1217,12 +1217,12 @@ _SOLVE_READINESS_MUTATIONS = {
     "solve_completion:discharged_records_retained": (
         "src/_lcm/execution/pending_work.py",
         (
-            "        self._records[:] = [\n"
+            "        self._records = tuple(\n"
             "            record for record in self._records "
             "if not record.devices & devices\n"
-            "        ]"
+            "        )"
         ),
-        "        self._records[:] = list(self._records)",
+        "        self._records = tuple(self._records)",
     ),
     "solve_completion:only_first_output_owned": (
         "src/_lcm/execution/pending_work.py",
@@ -1236,7 +1236,7 @@ _SOLVE_READINESS_MUTATIONS = {
     ),
     "solve_completion:close_retains_owners": (
         "src/_lcm/execution/pending_work.py",
-        "        self._records.clear()",
+        "        self._records = ()",
         "        pass  # keep stale records",
     ),
     "solve_completion:cleanup_replaces_original_error": (

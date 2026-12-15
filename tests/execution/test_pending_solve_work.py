@@ -207,7 +207,6 @@ def _exercise_copy(  # noqa: PLR0915 -- one real transfer/dispatch/lifetime witn
         PeriodTransferCache(
             registry=BufferRegistry(),
             consumer_counts=frozendict({cache_key: 2}),
-            pending_outputs=outputs,
             before_delete=owner.before_delete,
         )
         if shared
@@ -290,9 +289,11 @@ def _exercise_copy(  # noqa: PLR0915 -- one real transfer/dispatch/lifetime witn
         )
         assert jnp.array_equal(original, jnp.arange(8.0))
         if cache is not None:
-            cache.commit_consumer(key=cache_key)
+            cache.commit_consumer(key=cache_key, pending_outputs=tuple(outputs))
             assert not copies[0].is_deleted()
-            released = cache.commit_consumer(key=cache_key)
+            released = cache.commit_consumer(
+                key=cache_key, pending_outputs=tuple(outputs)
+            )
             assert len(released) == 1
             assert copies[0].is_deleted()
     finally:

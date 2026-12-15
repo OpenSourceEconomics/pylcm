@@ -13,7 +13,6 @@ from _lcm.bellman_compiler.primitives.registry import (
     Primitive,
     entries,
     joint_work,
-    register,
 )
 
 
@@ -62,13 +61,11 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return joint_work(ir=ir, step=step, inputs=inputs)
 
 
-register(
-    Primitive(
-        kind="sum",
-        work=_work,
-        impl=_impl,
-        table_bytes=_table_bytes,
-        temp_bytes=_temp_bytes,
-        doc=__doc__ or "",
-    )
+PRIMITIVE = Primitive(
+    kind="sum",
+    work=_work,
+    impl=_impl,
+    table_bytes=_table_bytes,
+    temp_bytes=_temp_bytes,
+    doc=__doc__ or "",
 )

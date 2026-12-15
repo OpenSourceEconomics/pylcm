@@ -277,7 +277,7 @@ class _ProvenanceBuilder:
 
     def __init__(self, *, states: frozenset[StateName]) -> None:
         self._states = states
-        self._params: dict[str, tuple[str, str]] = {}  # noqa: IMM001 - step-by-step builder filled by `expose`
+        self._params: frozendict[str, tuple[str, str]] = frozendict()
 
     def expose(
         self, *, qname: QualifiedName, namespace: str, qualify: bool = True
@@ -307,7 +307,7 @@ class _ProvenanceBuilder:
                 "namespace-qualified names instead."
             )
             raise ValueError(msg)
-        self._params[exposed] = (namespace, qname)
+        self._params = self._params | {exposed: (namespace, qname)}
         return exposed
 
     def build(
@@ -343,7 +343,7 @@ class _ProvenanceBuilder:
                 "tell which regime's parameters resolve them."
             )
             raise ValueError(msg)
-        return EdgeArgProvenance(states=self._states, params=frozendict(self._params))
+        return EdgeArgProvenance(states=self._states, params=self._params)
 
 
 def _uncompiled_edge_callable(*_args: QAndFArg, **_kwargs: QAndFArg) -> NoReturn:
@@ -1493,9 +1493,7 @@ class _EdgeSurfaces:
     # document the contract and are not enforced at call time.
     @no_type_check
     def __call__(self, **kwargs: ParamsLeaf) -> FloatND:
-        same_period_V = cast(  # noqa: IMM008 - `**kwargs` slot; `_evaluate_edge_fold` binds the frozendict
-            "frozendict[RegimeName, FloatND]", kwargs[SAME_PERIOD_V_ARG]
-        )
+        same_period_V = kwargs[SAME_PERIOD_V_ARG]
         # Direct (un-interpolated) reads of the target's own value, so a `-inf`
         # cell never poisons a neighbour through interpolation.
         target_V = same_period_V[self.edge_target]

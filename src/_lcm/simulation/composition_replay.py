@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import cast
+from typing import TypeIs, cast
 
 import jax
 import jax.numpy as jnp
@@ -10,7 +10,7 @@ import numpy as np
 
 from _lcm.current_iid import CurrentIIDDrawFrame
 from _lcm.engine import Regime
-from _lcm.execution.core_program import CoreBuildContext
+from _lcm.execution.core_program import CoreArguments, CoreBuildContext
 from _lcm.execution.value_transfer import ValueArtifactKind
 from _lcm.policy_queries import _definition_order
 from _lcm.regime_building.collective import role_code
@@ -567,30 +567,27 @@ def _query_arguments(
     regime: Regime,
 ) -> frozendict[QueryKey, QueryArguments]:
     context = queries.definitions[queries.root].context
-    arguments = cast(  # noqa: IMM008 - a frozendict of frozendict rows; the cast narrows the rows' declared value union, which ty does not see as QueryArguments
-        "frozendict[QueryKey, QueryArguments]",
-        frozendict(
-            {
-                name: frozendict(row)
-                for name, row in queries.arguments(
-                    context=CoreBuildContext(
-                        state_action_space=replace(
-                            context.state_action_space,
-                            states=frozendict(states),
-                        ),
-                        next_regime_to_V_arr=frozendict(values.get(period + 1, {})),
-                        next_regime_to_continuation=frozendict(),
-                        flat_params=flat_params,
-                        period=period,
-                        ages=ages,
-                        same_period_regime_to_V_arr=frozendict(values.get(period, {})),
-                        edge_regime_to_V_arr=frozendict(values.get(period + 1, {})),
-                    ),
-                    fixed_flat_params=plan.fixed_flat_params,
-                ).items()
-            }
+    rows = queries.arguments(
+        context=CoreBuildContext(
+            state_action_space=replace(
+                context.state_action_space,
+                states=frozendict(states),
+            ),
+            next_regime_to_V_arr=frozendict(values.get(period + 1, {})),
+            next_regime_to_continuation=frozendict(),
+            flat_params=flat_params,
+            period=period,
+            ages=ages,
+            same_period_regime_to_V_arr=frozendict(values.get(period, {})),
+            edge_regime_to_V_arr=frozendict(values.get(period + 1, {})),
         ),
+        fixed_flat_params=plan.fixed_flat_params,
     )
+    if not _has_concrete_leaves(rows):
+        raise ExecutionPlanningError(
+            "Composition action replay needs concrete query operands."
+        )
+    arguments = rows
     program = getattr(regime.simulation.programs, family)[period]
     for read in program.requirements.value_reads:
         if read.target.kind is ValueArtifactKind.REGIME_VALUE:
@@ -600,11 +597,44 @@ def _query_arguments(
                 "Composition action replay needs canonical regime-value query operands."
             )
         array = owner.read(unit=unit, read=read, value=stored)
-        arguments = cast(  # noqa: IMM008 - the generic leaf replacement keeps each level's mapping class, so the root stays this frozendict
-            "frozendict[QueryKey, QueryArguments]",
-            _replace_query_read(node=arguments, path=read.source.path, array=array),
+        arguments = _with_query_read(
+            arguments=arguments, path=read.source.path, array=array
         )
     return arguments
+
+
+def _has_concrete_leaves(
+    rows: frozendict[QueryKey, CoreArguments],
+) -> TypeIs[frozendict[QueryKey, QueryArguments]]:
+    """Whether no query operand is a shape descriptor."""
+    return not any(
+        isinstance(leaf, jax.ShapeDtypeStruct) for leaf in jax.tree.leaves(rows)
+    )
+
+
+def _with_query_read(
+    *,
+    arguments: frozendict[QueryKey, QueryArguments],
+    path: tuple[str | int, ...],
+    array: jax.Array,
+) -> frozendict[QueryKey, QueryArguments]:
+    """Replace the leaf a value read addresses inside one query's arguments."""
+    match path:
+        case (str() as query, str() as name, *remaining) if (
+            query in arguments and name in arguments[query]
+        ):
+            row = arguments[query]
+            return arguments | {
+                query: row
+                | {
+                    name: _replace_query_read(
+                        node=row[name], path=tuple(remaining), array=array
+                    )
+                }
+            }
+    raise ExecutionPlanningError(
+        "A GridSearch query value read needs its declared mapping field path."
+    )
 
 
 def _replace_query_read(

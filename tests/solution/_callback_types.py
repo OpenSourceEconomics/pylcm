@@ -62,9 +62,11 @@ class PlanningKwargs(TypedDict):
 
 type PlanningResult = tuple[
     frozendict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
-    dict[backward_induction._CoreCandidate, backward_induction.Hashable],
-    dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
-    dict[
+    frozendict[backward_induction._CoreCandidate, backward_induction.Hashable],
+    frozendict[
+        backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
+    ],
+    frozendict[
         backward_induction._CoreCandidate,
         frozendict[
             backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
@@ -73,7 +75,7 @@ type PlanningResult = tuple[
     backward_induction.PlannedInputLiveness[
         backward_induction._InputDispatch, backward_induction.ValueArtifactAddress
     ],
-    dict[
+    frozendict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ],
@@ -146,8 +148,10 @@ class LowerWaveKwargs(TypedDict):
     log_kernel_memory: bool
     n_workers: int
     logger: backward_induction.logging.Logger
-    compiled: dict[backward_induction.Hashable, backward_induction.jax.stages.Compiled]
-    labels: dict[backward_induction.Hashable, str]
+    cache: backward_induction.ExecutableCache
+
+
+type WaveRefusals = frozendict[backward_induction.Hashable, BaseException]
 
 
 class FloorRefusalKwargs(TypedDict):
@@ -176,11 +180,7 @@ class MeasureVariantKwargs(TypedDict):
         backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
     ]
     triple: backward_induction._CoreTriple
-    compiled: dict[backward_induction.Hashable, backward_induction.jax.stages.Compiled]
-    labels: dict[backward_induction.Hashable, str]
-    memory_by_lowering_key: dict[
-        backward_induction.Hashable, backward_induction.CompilerMemoryReservation
-    ]
+    cache: backward_induction.ExecutableCache
     resident_inventory: frozendict[
         backward_induction._CoreTriple, backward_induction.ResidentInventory
     ]

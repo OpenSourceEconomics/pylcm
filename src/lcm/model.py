@@ -2979,15 +2979,19 @@ class Model:
         """
         if self._execution.value_storage_kind != "disk":
             return None
+        dtype = "float64" if jax.config.read("jax_enable_x64") else "float32"
+        fingerprint = self._params_fingerprint(flat_params=flat_params)
         return (BlockedSolutionArchive if blocked else StreamedSolutionArchive)(
             directory=cast("Path", self._execution.value_storage),
             name=f"solution-{uuid.uuid4().hex}",
-            record={
-                "dtype": "float64" if jax.config.read("jax_enable_x64") else "float32",
-                "params_fingerprint": self._params_fingerprint(flat_params=flat_params),
-                "pylcm_version": PYLCM_VERSION,
-                "pylcm_commit": pylcm_commit(),
-            },
+            record=frozendict(
+                {
+                    "dtype": dtype,
+                    "params_fingerprint": fingerprint,
+                    "pylcm_version": PYLCM_VERSION,
+                    "pylcm_commit": pylcm_commit(),
+                }
+            ),
             budget_bytes=self._execution.device_memory_bytes,
         )
 

@@ -346,7 +346,7 @@ class SimulationResult:
 
         """
         resolved_targets = _resolve_targets(
-            additional_targets=additional_targets,
+            additional_targets=_frozen_targets(additional_targets),
             available_targets=self.available_targets,
         )
 
@@ -440,7 +440,7 @@ class SimulationResult:
                 "export its dataframe instead."
             )
         df_additional_targets = _resolve_targets(
-            additional_targets=df_additional_targets,
+            additional_targets=_frozen_targets(df_additional_targets),
             available_targets=self.available_targets,
         )
         target = directory.resolve()
@@ -986,3 +986,10 @@ def _array_tree_to_period_V(
             for period, regime_tree in tree.items()
         }
     )
+
+
+def _frozen_targets(
+    targets: Sequence[FunctionName] | Literal["all"] | None,
+) -> tuple[FunctionName, ...] | str | None:
+    """Freeze a public target sequence; a string or `None` passes unchanged."""
+    return targets if targets is None or isinstance(targets, str) else tuple(targets)

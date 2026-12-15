@@ -17,7 +17,7 @@ Each factor keeps the bodies it came from, so the rules can read their facts.
 
 import math
 from collections.abc import Callable, Hashable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 
 import numpy as np
@@ -282,7 +282,7 @@ class LoweringHooks:
     scope_mode: Literal["exact", "declared", "full"] = "exact"
     """Which scopes the scopes rule applied: exact, declared, or the full product."""
 
-    chunk_workspace: dict[str, int] = field(default_factory=dict)  # noqa: IMM001, IMM003 - cache filled after lowering by `codegen.attach_chunk_workspace`
+    chunk_workspace: frozendict[str, int] = frozendict()
     """Each step's chunk workspace in bytes, measured by the code generator."""
 
 
@@ -296,10 +296,10 @@ class BellmanIR:
     periods: tuple[int, ...]
     """The periods the IR serves."""
 
-    vars: dict[VarName, Var]  # noqa: IMM001 - builder: lowering adds members and draws after the IR exists
+    vars: frozendict[VarName, Var]
     """Every variable, in canonical order: states, actions, draws."""
 
-    factors: list[Factor]  # noqa: IMM001 - builder: lowering appends, graph rules rewrite in place
+    factors: tuple[Factor, ...]
     """Every factor."""
 
     states: tuple[VarName, ...]
@@ -314,7 +314,7 @@ class BellmanIR:
     target_order: tuple[RegimeName, ...]
     """Blocks in the order of the reachable targets."""
 
-    blocks: dict[RegimeName, tuple[VarName, ...]]  # noqa: IMM001 - builder: lowering adds each target's block
+    blocks: frozendict[RegimeName, tuple[VarName, ...]]
     """Each target regime's draws."""
 
     semiring: Semiring = MAX_PLUS
@@ -323,10 +323,10 @@ class BellmanIR:
     bodies: frozendict[str, Facts] = frozendict()
     """The facts of every regime function's body."""
 
-    exact_scopes: dict[FactorId, tuple[VarName, ...]] = field(default_factory=dict)  # noqa: IMM001, IMM003 - builder: lowering and graph rules set scopes
+    exact_scopes: frozendict[FactorId, tuple[VarName, ...]] = frozendict()
     """Each factor's scope from the facts: what its bodies read."""
 
-    declared_scopes: dict[FactorId, tuple[VarName, ...]] = field(default_factory=dict)  # noqa: IMM001, IMM003 - builder: lowering and graph rules set scopes
+    declared_scopes: frozendict[FactorId, tuple[VarName, ...]] = frozendict()
     """Each factor's scope from the declared arguments: what its bodies may read."""
 
     hooks: LoweringHooks | None = None
@@ -347,7 +347,7 @@ class BellmanIR:
     lottery: Lottery | None = None
     """A nonlinear certainty equivalent; None for expectations."""
 
-    notes: list[str] = field(default_factory=list)  # noqa: IMM001, IMM003 - builder: lowering and rules append notes
+    notes: tuple[str, ...] = ()
     """What the lowering and the rules decided, for printing."""
 
     members: tuple[str, ...] = ("self",)

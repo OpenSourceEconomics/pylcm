@@ -1,7 +1,7 @@
 """Own admitted Cartesian action products through preflight and serial diagnostics."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import jax
 
@@ -18,13 +18,13 @@ class PreflightActionGrids:
     """Current preflight accounting and pure-operation compiler owner."""
     build: Callable[..., frozendict[ActionName, FloatND | IntND]]
     """Module-level numerical producer using the declared Cartesian order."""
-    bindings: dict[  # noqa: IMM001 - cache: admitted products of one validation call, cleared by close
+    bindings: frozendict[
         tuple[tuple[ActionName, ...], tuple[tuple[int, jax.sharding.Sharding], ...]],
         tuple[
             frozendict[ActionName, FloatND | IntND],
             frozendict[ActionName, FloatND | IntND],
         ],
-    ] = field(default_factory=dict)  # noqa: IMM003 - cache: admitted products of one validation call, cleared by close
+    ] = frozendict()
     """Exact identity/layout keys with input owners and admitted output owners."""
 
     def resolve(
@@ -50,13 +50,13 @@ class PreflightActionGrids:
                 arguments=frozendict({"grids": grids}),
                 static_arguments=frozendict({"action_names": action_names}),
             )
-            self.bindings[key] = (grids, flat)
+            self.bindings = self.bindings | {key: (grids, flat)}
             self.memory.publish(tree=(grids, flat))
         return self.bindings[key][1]
 
     def close(self) -> None:
         """Release products after every validation exit, including exceptions."""
-        self.bindings.clear()
+        self.bindings = frozendict()
         if self.memory is not None:
             self.memory.close_unit()
             self.memory.replace_outputs(tree=())

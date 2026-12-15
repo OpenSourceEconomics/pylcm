@@ -95,6 +95,7 @@ from _lcm.solution.feasibility import (
     count_current_feasibility,
     merge_continuation_read_counts,
     merge_query_input_status,
+    output_channels,
     reduce_continuation_read_counts,
     reduce_query_input_status,
     validate_runtime_bound_status,
@@ -1735,10 +1736,10 @@ class _EGMPeriodKernel:
                 continuations=frozendict({EGM_CONTINUATION: carry}),
                 continuation_read_counts=evaluated.continuation_read_counts,
             )
-        V_arr, carry = cast("tuple[FloatND, EGMCarry]", evaluated)  # noqa: IMM008 - jit result: the compiled EGM program's value and carry
+        V_arr, carry = output_channels(evaluated=evaluated, count=2)
         return KernelOutput(
-            value=V_arr,
-            continuations=frozendict({EGM_CONTINUATION: carry}),
+            value=cast("FloatND", V_arr),
+            continuations=frozendict({EGM_CONTINUATION: cast("EGMCarry", carry)}),
         )
 
 
@@ -2542,14 +2543,10 @@ def _read_one_row_dc_child(
 
     values, marginals, status, counts = jax.vmap(read_one)(liquid)
     activity = jnp.ones(liquid.shape, dtype=jnp.bool_) if active is None else active
-    reduced = reduce_query_input_status(
-        statuses=(status,),
-        active=activity,
-    )
     output = (
         values,
         marginals,
-        cast("tuple[QueryInputStatus, ...]", reduced)[0],  # noqa: IMM008 - statuses were given, so the reduction returns statuses
+        _reduce_one_query_status(status=status, active=activity),
         floor_state,
     )
     if collect_continuation_read_counts:
@@ -2560,6 +2557,16 @@ def _read_one_row_dc_child(
             raise TypeError("A checked child reduction lacks its paired summary.")
         return (*output, summary)
     return output
+
+
+def _reduce_one_query_status(
+    *, status: QueryInputStatus, active: BoolND
+) -> QueryInputStatus:
+    """Reduce one query's lane statuses to the window's status."""
+    reduced = reduce_query_input_status(statuses=(status,), active=active)
+    if reduced is None:
+        raise TypeError("A reduction of given statuses must return statuses.")
+    return reduced[0]
 
 
 def guard_regime_mass(*, core: OneRowCore, enable_jit: bool) -> OneRowCore:
@@ -2587,14 +2594,12 @@ class _RegimeMassGuardedCore:
     ) -> OneRowOutput:
         """Run the core and poison its value and carry channels on lost mass."""
         evaluated = self.core(**kwargs)
-        if type(evaluated) is BoundedResult:
-            bounded = cast(
-                "BoundedOneRowOutput",
-                evaluated,
-            )
-            value, carry = bounded.output[:2]
+        if isinstance(evaluated, BoundedResult):
+            bounded = evaluated
+            value, carry = evaluated.output[:2]
         else:
-            value, carry = cast("tuple[FloatND, EGMCarry]", evaluated)  # noqa: IMM008 - jit result: the compiled EGM program's value and carry
+            bounded = None
+            value, carry = evaluated
         leaves = carry.leaves()
         guarded = (
             jnp.where(retains_regime_mass, value, jnp.nan),
@@ -2607,9 +2612,9 @@ class _RegimeMassGuardedCore:
             ),
         )
         return (
-            replace(bounded, output=(*guarded, *bounded.output[2:]))
-            if type(evaluated) is BoundedResult
-            else guarded
+            guarded
+            if bounded is None
+            else replace(bounded, output=(*guarded, *bounded.output[2:]))
         )
 
 

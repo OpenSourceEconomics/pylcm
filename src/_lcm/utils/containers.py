@@ -63,6 +63,19 @@ def freeze_json(value: _Items[str, JSONValue]) -> frozendict[str, FrozenJSONValu
     return frozendict((key, _freeze_json_value(child)) for key, child in value.items())
 
 
+def thaw_json(value: JSONValue) -> JSONValue:
+    """Return a JSON value with frozen objects and arrays as `dict` and `list`.
+
+    A message that quotes a decoded value reads the same whether the reader
+    froze it or not.
+    """
+    if isinstance(value, frozendict):
+        return {key: thaw_json(child) for key, child in value.items()}
+    if isinstance(value, tuple):
+        return [thaw_json(child) for child in value]
+    return value
+
+
 def _freeze_json_value(value: JSONValue) -> FrozenJSONValue:
     if value is None or isinstance(value, str | int | float):
         return value

@@ -350,16 +350,18 @@ def _solve(*, convention: str) -> SolutionResult:
 
 type _PlanningResult = tuple[
     frozendict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
-    dict[backward_induction._CoreCandidate, Hashable],
-    dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
-    dict[
+    frozendict[backward_induction._CoreCandidate, Hashable],
+    frozendict[
+        backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
+    ],
+    frozendict[
         backward_induction._CoreCandidate,
         frozendict[ReferenceName, backward_induction.ShapeDtypePytree],
     ],
     backward_induction.PlannedInputLiveness[
         backward_induction._InputDispatch, backward_induction.ValueArtifactAddress
     ],
-    dict[
+    frozendict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ],
@@ -439,9 +441,9 @@ def test_a_width_dependent_published_weak_typing_is_refused_where_it_binds(
         decimal=DECIMAL_PRECISION,
     )
     assert {
-        len(candidates)
+        len(observed.bound_candidates(triple=triple))
         for observed in frontiers
-        for candidates in observed.candidates_by_triple.values()
+        for triple in observed.order
     } == {1}
     with pytest.raises(ExecutionPlanningError, match="scalar"):
         frontier.candidate(triple=triple, position=narrowest)
@@ -457,7 +459,7 @@ def test_a_uniformly_typed_published_scalar_binds_at_every_width(
 
     frontier.candidate(triple=triple, position=narrowest)
 
-    assert len(frontier.candidates_by_triple[triple]) == narrowest + 1
+    assert len(frontier.bound_candidates(triple=triple)) == narrowest + 1
 
 
 @pytest.mark.parametrize("convention", ["weak", "strong"])

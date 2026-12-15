@@ -45,7 +45,7 @@ def validate_observed_laws(
     target: RegimeName,
     physical_inputs: frozenset[ShockName],
     source_physical_inputs: frozenset[ShockName],
-    projection: frozendict[StateName, UserFunction],
+    projection: frozendict[StateName, Callable[..., PytreeValue]],
     source_bindings: frozendict[ShockGroupName, ShockBinding],
     target_bindings: frozendict[ShockGroupName, ShockBinding],
     source_domains: frozendict[StateName, StateEntry],
@@ -112,7 +112,7 @@ def validate_observed_laws(
 def _kept(
     *,
     state: StateName,
-    func: UserFunction,
+    func: Callable[..., PytreeValue],
     functions: frozendict[FunctionName, UserFunction],
     source_domains: frozendict[StateName, StateEntry],
     target_domains: frozendict[StateName, StateEntry],
@@ -250,7 +250,7 @@ def finite_outputs(
 def _preserves_input(
     *,
     state: StateName,
-    func: UserFunction,
+    func: Callable[..., PytreeValue],
     functions: frozendict[FunctionName, UserFunction],
     source_domains: frozendict[StateName, StateEntry],
     grid: Grid,

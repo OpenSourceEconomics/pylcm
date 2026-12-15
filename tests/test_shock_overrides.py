@@ -7,6 +7,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from beartype.roar import BeartypeCallHintViolation
 
 import lcm
 from _lcm.current_iid import (
@@ -16,6 +17,7 @@ from _lcm.current_iid import (
     CurrentIIDDrawPlan,
 )
 from _lcm.shock_overrides import (
+    CurrentIIDOverride,
     OverrideBases,
     apply_overrides,
     physical_recovery_status,
@@ -66,6 +68,32 @@ def _keys(*, group: sh.ShockGroup) -> frozendict[sh.ShockName, jax.Array]:
 
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
+def _read_only(array: np.ndarray) -> np.ndarray:
+    array.flags.writeable = False
+    return array
+
+
+def test_override_accepts_a_read_only_boolean_host_activation() -> None:
+    """A read-only Boolean host `active` is the activation a gather produces."""
+    override = CurrentIIDOverride(
+        kind="base",
+        values=_read_only(np.zeros(2)),
+        active=_read_only(np.array([True, False])),
+    )
+
+    assert override.active.dtype == np.bool_
+
+
+def test_override_refuses_a_non_boolean_host_activation() -> None:
+    """A host `active` that is not Boolean is refused, read-only or not."""
+    with pytest.raises(BeartypeCallHintViolation):
+        CurrentIIDOverride(
+            kind="base",
+            values=_read_only(np.zeros(2)),
+            active=_read_only(np.array([1.0, 0.0])),
+        )
+
+
 def test_typed_payloads_are_dynamic_leaves() -> None:
     """Base and physical inputs remain distinguishable without hiding their arrays."""
     assert (

@@ -174,7 +174,9 @@ class Condition:
             The elementwise truth of the condition.
 
         """
-        return evaluate_expression(expression=self.expression, values=values)
+        return evaluate_expression(
+            expression=self.expression, values=frozendict(values)
+        )
 
     def __and__(self, other: Condition) -> Condition:
         return Condition(expression=And(left=self.expression, right=other.expression))

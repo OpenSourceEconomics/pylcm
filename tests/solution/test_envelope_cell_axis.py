@@ -58,7 +58,7 @@ class _LoweringKeysKwargs(TypedDict):
     ]
     regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
-    argument_keys: NotRequired[dict[backward_induction._CoreTriple, Hashable] | None]
+    argument_keys: NotRequired[frozendict[backward_induction._CoreTriple, Hashable]]
 
 
 def _law_reading_current_wealth(

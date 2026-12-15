@@ -100,9 +100,9 @@ from _lcm.simulation.dissolution_route import (
     rows_of,
 )
 from _lcm.simulation.gated_routing import (
-    GatedRouteDelta,
     commit_gated_route_delta,
     gated_route_candidates,
+    gated_route_delta,
 )
 from _lcm.simulation.host_operations import _HeldObject
 from _lcm.simulation.initial_conditions import (
@@ -121,6 +121,7 @@ from _lcm.simulation.memory import (
     run_simulation_producer,
 )
 from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.output_types import mapping_of, tree_tuple, tuple_of
 from _lcm.simulation.period_inputs import (
     GATE_FOLD,
     GATE_ROUTE,
@@ -221,7 +222,6 @@ from _lcm.typing import (
     PeriodToRegimeToSimulationPolicy,
     PeriodToRegimeToVArr,
     PRNGKeyND,
-    PytreeValue,
     QAndFArg,
     QAndFFunction,
     QAndFKwargs,
@@ -2240,8 +2240,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         values=period_to_regime_to_V_arr,
     )
     if period in regime.simulation.programs.gate_fold:
-        folded_gate_values = cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
-            "frozendict[RegimeName, FloatND]",
+        folded_gate_values = mapping_of(
             execute_simulation_program(
                 programs=regime.simulation.programs,
                 family="gate_fold",
@@ -2277,6 +2276,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 ),
                 n_agents=n_agents,
             ),
+            leaf=jax.Array,
         )
         next_regime_to_V_arr = frozendict(
             {**next_regime_to_V_arr, **folded_gate_values}
@@ -2527,7 +2527,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                         "and mandatory validity."
                     )
                 indices, values, physical, invalid, *bound_records = decision_outputs
-                current_shocks = cast("frozendict[str, FloatND | IntND]", physical)  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
+                current_shocks = mapping_of(physical, leaf=jax.Array)
                 invalid = cast("BoolND", invalid)
                 if invalid.shape != in_regime.shape or invalid.dtype != jnp.bool_:
                     raise TypeError(
@@ -2550,7 +2550,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     )
                 decision_outputs = (indices, values, *bound_records)
             indices, values = consume_runtime_bound_outputs(
-                outputs=cast("tuple[PytreeValue, ...]", decision_outputs),  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
+                outputs=tree_tuple(decision_outputs),
                 bound_specs=regime.simulation.post_decision_bounds,
                 regime_name=regime_name,
                 period=period,
@@ -2939,8 +2939,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 name=regime_name,
                 values=period_to_regime_to_V_arr,
             )
-            route_delta, new_agent_regime_ids, new_own_member = cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
-                "tuple[frozendict[RegimeName, GatedRouteDelta], Int1D, Int1D]",
+            route_output = tree_tuple(
                 execute_simulation_program(
                     programs=regime.simulation.programs,
                     family="gate_route",
@@ -2961,6 +2960,10 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     ),
                     n_agents=n_agents,
                 ),
+            )
+            route_delta = gated_route_delta(route_output[0])
+            new_agent_regime_ids, new_own_member = tuple_of(
+                route_output[1:], leaf=jax.Array, length=2
             )
             next_states = commit_gated_route_delta(
                 delta=route_delta,
@@ -3356,7 +3359,7 @@ def _execute_finite_replay(
             age=age,
         ),
     )
-    bank = cast("tuple[FloatND, FloatND, FloatND, BoolND]", bank)  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
+    bank = tuple_of(bank, leaf=jax.Array, length=4)
     ranked = execute_simulation_program(
         programs=regime.simulation.programs,
         family="policy_rank",
@@ -3372,15 +3375,14 @@ def _execute_finite_replay(
             references=referenced_value_kwargs,
         ),
     )
-    return cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
-        "tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND]",
-        consume_runtime_bound_outputs(
-            outputs=cast("tuple[PytreeValue, ...]", ranked),  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
-            bound_specs=regime.simulation.post_decision_bounds,
-            regime_name=regime.name,
-            period=period,
-        ),
+    actions, value, valid = consume_runtime_bound_outputs(
+        outputs=tree_tuple(ranked),
+        bound_specs=regime.simulation.post_decision_bounds,
+        regime_name=regime.name,
+        period=period,
     )
+    value, valid = tuple_of((value, valid), leaf=jax.Array, length=2)
+    return mapping_of(actions, leaf=jax.Array), value, valid
 
 
 def _replace_continuous_action_with_policy_read(
@@ -3732,10 +3734,7 @@ def _policy_first_body(
                 active_agents=in_regime,
                 Q_and_F=Q_and_F,
             )
-            return cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
-                "tuple[FloatND, BoolND]",
-                scored.output if type(scored) is BoundedResult else scored,
-            )
+            return scored.output if isinstance(scored, BoundedResult) else scored
 
         actions, winner_value, read_ok = _read_egm_policy_rows(
             regime=regime,
@@ -3763,9 +3762,8 @@ def _policy_first_body(
         Q_and_F=Q_and_F,
     )
     if winner_value is None:
-        winner_value, _ = cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
-            "tuple[FloatND, BoolND]",
-            evaluated.output if type(evaluated) is BoundedResult else evaluated,
+        winner_value, _ = (
+            evaluated.output if isinstance(evaluated, BoundedResult) else evaluated
         )
         read_ok &= jnp.isfinite(winner_value)
     return actions, winner_value, read_ok, evaluated
@@ -4930,7 +4928,7 @@ def _nnbegm_bank_feasibility(
     def at_point(point: frozendict[str, FloatND | IntND]) -> BoolND:
         pool = {**shared, **point}
         evaluated = feasibility(**{name: pool[name] for name in names})
-        output = evaluated.output if type(evaluated) is BoundedResult else evaluated
+        output = evaluated.output if isinstance(evaluated, BoundedResult) else evaluated
         return jnp.asarray(output, dtype=bool)
 
     def at_candidate(candidate: frozendict[ActionName, FloatND | IntND]) -> BoolND:
@@ -4965,7 +4963,7 @@ def _score_nnbegm_winner(
         age=age,
         Q_and_F=cast("QAndFFunction", regime.simulation.Q_and_F[period]),
     )
-    if type(scored) is not BoundedResult or bound_summary:
+    if not isinstance(scored, BoundedResult) or bound_summary:
         return scored
     validate_runtime_bound_status(
         statuses=scored.bound_status,
@@ -4977,7 +4975,7 @@ def _score_nnbegm_winner(
         regime_name=regime.name,
         period=period,
     )
-    return cast("tuple[FloatND, BoolND]", scored.output)  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
+    return scored.output
 
 
 def _invert_nnbegm_outer_targets(
@@ -5179,25 +5177,26 @@ def _replay_nnbegm_candidates(
             age=age,
         )
     )
-    return cast(  # noqa: IMM008 - called without bound_summary, so the result is the plain tuple branch of the union
-        "tuple[frozendict[ActionName, FloatND | IntND], FloatND]",
-        _rank_nnbegm_candidate_bank(
-            candidate_inner=candidate_inner,
-            candidate_outer=candidate_outer,
-            candidate_value=candidate_value,
-            represented=represented,
-            optimal_actions=optimal_actions,
-            regime=regime,
-            sim_policy=sim_policy,
-            flat_params=flat_params,
-            period=period,
-            age=age,
-            canonical_states=canonical_states,
-            action_names=action_names,
-            next_regime_to_V_arr=next_regime_to_V_arr,
-            referenced_value_kwargs=referenced_value_kwargs,
-        ),
+    ranked = _rank_nnbegm_candidate_bank(
+        candidate_inner=candidate_inner,
+        candidate_outer=candidate_outer,
+        candidate_value=candidate_value,
+        represented=represented,
+        optimal_actions=optimal_actions,
+        regime=regime,
+        sim_policy=sim_policy,
+        flat_params=flat_params,
+        period=period,
+        age=age,
+        canonical_states=canonical_states,
+        action_names=action_names,
+        next_regime_to_V_arr=next_regime_to_V_arr,
+        referenced_value_kwargs=referenced_value_kwargs,
     )
+    if isinstance(ranked, BoundedResult):
+        msg = "An NNBEGM ranking without a bound summary published bound records."
+        raise TypeError(msg)
+    return ranked
 
 
 def _prepare_nnbegm_candidate_bank(
@@ -5341,9 +5340,8 @@ def _rank_nnbegm_candidate_bank(
         referenced_value_kwargs=referenced_value_kwargs,
         bound_summary=bound_summary,
     )
-    selected_value, selected_feasible = cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
-        "tuple[FloatND, BoolND]",
-        scored.output if type(scored) is BoundedResult else scored,
+    selected_value, selected_feasible = (
+        scored.output if isinstance(scored, BoundedResult) else scored
     )
     any_valid = (
         jnp.any(represented & feasible, axis=0)
@@ -5375,7 +5373,7 @@ def _rank_nnbegm_candidate_bank(
         BoundedResult[tuple[frozendict[ActionName, FloatND | IntND], FloatND]](
             output=output, bound_status=scored.bound_status
         )
-        if type(scored) is BoundedResult
+        if isinstance(scored, BoundedResult)
         else output
     )
 
@@ -5542,7 +5540,7 @@ def _validated_canonical_Q(
     period: int,
 ) -> tuple[FloatND, BoolND]:
     """Refuse a canonical evaluation whose integrity records failed, else unwrap it."""
-    if type(evaluated) is BoundedResult:
+    if isinstance(evaluated, BoundedResult):
         validate_runtime_bound_status(
             statuses=evaluated.bound_status,
             bound_specs=tuple(
@@ -5553,8 +5551,8 @@ def _validated_canonical_Q(
             regime_name=regime.name,
             period=period,
         )
-        return cast("tuple[FloatND, BoolND]", evaluated.output)  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
-    return cast("tuple[FloatND, BoolND]", evaluated)  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
+        return evaluated.output
+    return evaluated
 
 
 def _evaluate_canonical_Q_at_actions(
@@ -5598,14 +5596,14 @@ def _evaluate_canonical_Q_at_actions(
             else {}
         ),
     )
-    if type(evaluated) is BoundedResult:
+    if isinstance(evaluated, BoundedResult):
         if len(evaluated.bound_status) != sum(
             bound.kind == "dag" for bound in regime.simulation.post_decision_bounds
         ):
             raise TypeError(
                 "Runtime bound status must match model declaration authority."
             )
-        values, feasible = cast("tuple[FloatND, BoolND]", evaluated.output)  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
+        values, feasible = evaluated.output
         return BoundedResult(
             output=(
                 _egm_member_value(value=jnp.asarray(values), regime=regime),

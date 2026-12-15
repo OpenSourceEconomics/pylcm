@@ -26,7 +26,6 @@ from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
     masked_table_bytes,
-    register,
 )
 from lcm.typing import LoopIndex, ValueND
 
@@ -140,13 +139,11 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     return acc
 
 
-register(
-    Primitive(
-        kind="max",
-        table_bytes=masked_table_bytes,
-        impl=_impl,
-        members=_members,
-        stream=_stream,
-        doc=__doc__ or "",
-    )
+PRIMITIVE = Primitive(
+    kind="max",
+    table_bytes=masked_table_bytes,
+    impl=_impl,
+    members=_members,
+    stream=_stream,
+    doc=__doc__ or "",
 )

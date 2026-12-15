@@ -1325,7 +1325,7 @@ def array_from_series(
             level_mappings = (*level_mappings, outcome_mapping)
 
     if "period" in indexing_params:
-        expected_levels = [mapping.name for mapping in level_mappings]
+        expected_levels = tuple(mapping.name for mapping in level_mappings)
         sr = _validate_and_reorder_levels(series=sr, expected_levels=expected_levels)
         kind = coordinate_kind(ages)
         labels = tuple(sr.index.get_level_values(kind))
@@ -1675,7 +1675,7 @@ def _scatter_series(
         JAX array with shape `[m.size for m in level_mappings]`.
 
     """
-    expected_levels = [m.name for m in level_mappings]
+    expected_levels = tuple(m.name for m in level_mappings)
     series = _validate_and_reorder_levels(
         series=series, expected_levels=expected_levels
     )
@@ -1773,7 +1773,7 @@ def _map_level(*, mapping: _LevelMapping, level_values: pd.Index) -> np.ndarray:
 def _validate_and_reorder_levels(
     *,
     series: pd.Series,
-    expected_levels: list[str],  # noqa: IMM001 - pandas boundary: compared with and handed to pandas level names
+    expected_levels: tuple[str, ...],
 ) -> pd.Series:
     """Validate MultiIndex level names and reorder to match expected order."""
     actual_names = list(series.index.names)
@@ -1794,13 +1794,13 @@ def _validate_and_reorder_levels(
 
     if set(actual_names) != set(expected_levels):
         msg = (
-            f"Series MultiIndex level names must be {expected_levels}, "
+            f"Series MultiIndex level names must be {list(expected_levels)}, "
             f"but got {actual_names}."
         )
         raise ValueError(msg)
 
-    if actual_names != expected_levels:
-        series = series.reorder_levels(expected_levels)  # ty: ignore[invalid-argument-type]
+    if actual_names != list(expected_levels):
+        series = series.reorder_levels(list(expected_levels))  # ty: ignore[invalid-argument-type]
 
     return series
 

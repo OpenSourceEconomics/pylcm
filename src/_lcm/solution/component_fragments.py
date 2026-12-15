@@ -43,7 +43,7 @@ from _lcm.persistence.solution import (
     _require_positive_exact_int,
 )
 from _lcm.typing import FrozenJSONValue, JSONValue, ReadOnlyHostArray, RegimeName
-from _lcm.utils.containers import freeze_json
+from _lcm.utils.containers import freeze_json, thaw_json
 from lcm.exceptions import SolutionIntegrityError
 
 PLAN_FILE: Final = "plan.json"
@@ -213,11 +213,11 @@ class _BytesWriter:
         path.write_bytes(self.payload)
 
 
-def array_checksum(*, identity: dict[str, JSONValue], array: np.ndarray) -> str:
+def array_checksum(
+    *, identity: frozendict[str, FrozenJSONValue], array: np.ndarray
+) -> str:
     """Hash one array together with its logical address and representation."""
-    return _array_checksum(
-        identity=freeze_json(identity), array=np.ascontiguousarray(array)
-    )
+    return _array_checksum(identity=identity, array=np.ascontiguousarray(array))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -436,7 +436,7 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
         code: {} for code in codes
     }
     listed_coordinates: dict[int, list[Coordinate]] = {code: [] for code in codes}
-    for entry in cast("list[dict[str, JSONValue]]", manifest["values"]):
+    for entry in _exact_objects(value=manifest["values"], label="fragment values"):
         identity = _require_exact_dict(
             value=entry["identity"], label=f"fragment {path.name} value address"
         )
@@ -487,7 +487,7 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
         else _read_panel(
             path=path,
             file=file,
-            entry=cast("dict[str, JSONValue]", panel_entry),
+            entry=_require_exact_dict(value=panel_entry, label="fragment panel"),
             listed=listed,
         )
     )
@@ -505,8 +505,12 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
         codes=codes,
         plan_sha256=str(manifest["plan_sha256"]),
         plan_id=str(manifest["plan_id"]),
-        identity=freeze_json(cast("dict[str, JSONValue]", manifest["identity"])),
-        execution=frozendict(cast("dict[str, JSONValue]", manifest["execution"])),
+        identity=freeze_json(
+            _require_exact_dict(value=manifest["identity"], label="fragment identity")
+        ),
+        execution=_require_exact_dict(
+            value=manifest["execution"], label="fragment execution"
+        ),
         coordinates=coordinates,
         values=frozendict(
             {code: frozendict(code_blocks) for code, code_blocks in blocks.items()}
@@ -532,8 +536,8 @@ _MANIFEST_KEYS: Final = frozenset(
 )
 
 
-def _read_manifest(*, path: Path, file: h5py.File) -> dict[str, JSONValue]:  # noqa: IMM001 - JSON: the decoded manifest, whose exact list types the readers check
-    """Verify and parse a fragment's manifest."""
+def _read_manifest(*, path: Path, file: h5py.File) -> frozendict[str, FrozenJSONValue]:
+    """Verify and parse a fragment's manifest into frozen JSON."""
     dataset = file[_MANIFEST]
     if not isinstance(dataset, h5py.Dataset):
         msg = f"Fragment {path.name} has no manifest dataset."
@@ -560,14 +564,24 @@ def _read_manifest(*, path: Path, file: h5py.File) -> dict[str, JSONValue]:  # n
             f"version {FORMAT_VERSION}."
         )
         raise SolutionIntegrityError(msg)
-    return manifest
+    return freeze_json(manifest)
+
+
+def _exact_objects(
+    *, value: JSONValue, label: str
+) -> tuple[frozendict[str, JSONValue], ...]:
+    """Return one exact JSON list of exact JSON objects."""
+    return tuple(
+        _require_exact_dict(value=item, label=label)
+        for item in _require_exact_list(value=value, label=label)
+    )
 
 
 def _read_leaf(
     *,
     path: Path,
     file: h5py.File,
-    entry: dict[str, JSONValue],  # noqa: IMM001 - JSON: a decoded manifest entry, whose exact list types are checked
+    entry: frozendict[str, JSONValue],
     listed: set[str],  # noqa: IMM001 - ledger: gains one dataset name per leaf; a frozenset per leaf would be quadratic
 ) -> ReadOnlyHostArray:
     """Read one listed array and verify its shape, dtype and checksum."""
@@ -591,13 +605,16 @@ def _read_leaf(
         or not isinstance(checksum, str)
         or len(checksum) != _SHA256_HEX_LENGTH
         or array_checksum(
-            identity=cast("dict[str, JSONValue]", entry["identity"]), array=array
+            identity=freeze_json(
+                _require_exact_dict(value=entry["identity"], label="leaf identity")
+            ),
+            array=array,
         )
         != checksum
     ):
         msg = (
             f"Fragment {path.name} fails the checksum of {name!r} "
-            f"({entry['identity']!r})."
+            f"({thaw_json(entry['identity'])!r})."
         )
         raise SolutionIntegrityError(msg)
     # The verified bytes are what every reader of the fragment shares.
@@ -609,14 +626,14 @@ def _read_panel(
     *,
     path: Path,
     file: h5py.File,
-    entry: dict[str, JSONValue],  # noqa: IMM001 - JSON: a decoded manifest entry, whose exact list types are checked
+    entry: frozendict[str, JSONValue],
     listed: set[str],  # noqa: IMM001 - ledger: gains one dataset name per leaf; a frozenset per leaf would be quadratic
 ) -> FragmentPanel:
     """Read and verify a fragment's simulated rows."""
     rows = _read_leaf(
         path=path,
         file=file,
-        entry=cast("dict[str, JSONValue]", entry["rows"]),
+        entry=_require_exact_dict(value=entry["rows"], label="raw rows"),
         listed=listed,
     )
     if rows.ndim != 1 or rows.dtype != np.dtype(np.int64):
@@ -624,7 +641,7 @@ def _read_panel(
         raise SolutionIntegrityError(msg)
     leaves: dict[LeafAddress, np.ndarray] = {}
     layouts: dict[LeafAddress, frozendict[str, JSONValue]] = {}
-    for leaf in cast("list[dict[str, JSONValue]]", entry["leaves"]):
+    for leaf in _exact_objects(value=entry["leaves"], label="raw leaves"):
         identity = _require_exact_dict(value=leaf["identity"], label="raw leaf address")
         if (
             set(identity) != {"kind", "regime", "step", "field", "key"}
@@ -666,7 +683,12 @@ def _read_panel(
                     )
                 ),
             )
-            for regime, periods in cast("list[list[JSONValue]]", entry["regimes"])
+            for regime, periods in (
+                _require_exact_list(value=pair, label="raw regime")
+                for pair in _require_exact_list(
+                    value=entry["regimes"], label="raw regimes"
+                )
+            )
         ),
         leaves=frozendict(leaves),
         layouts=frozendict(layouts),
@@ -675,24 +697,16 @@ def _read_panel(
 
 def _dataset_names(*, file: h5py.File) -> frozenset[str]:
     """Return the path of every dataset in the file."""
-    collector = _DatasetNames(names=set())
-    file.visititems(collector)
-    return frozenset(collector.names)
-
-
-@dataclass(frozen=True, kw_only=True)
-class _DatasetNames:
-    """Collect dataset addresses during one HDF5 traversal."""
-
-    names: set[str]  # noqa: IMM001 - builder: filled by the h5py visititems callback during one traversal
+    names: set[str] = set()
 
     # keyword-only-exempt: library-callback=h5py.Group.visititems
-    def __call__(
-        self, name: str, item: h5py.Group | h5py.Dataset | h5py.Datatype
-    ) -> None:
+    def collect(name: str, item: h5py.Group | h5py.Dataset | h5py.Datatype) -> None:
         """Record the addresses of numerical datasets."""
         if isinstance(item, h5py.Dataset):
-            self.names.add(name)
+            names.add(name)
+
+    file.visititems(collect)
+    return frozenset(names)
 
 
 def _fsync_directory(*, directory: Path) -> None:

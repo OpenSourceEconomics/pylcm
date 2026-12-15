@@ -119,7 +119,7 @@ def find_ast_violations(*, func: UserFunction, mode: CheckMode) -> tuple[str, ..
     tree = ast.parse(source)
     checker = _PiecewiseASTChecker(mode=mode)
     checker.visit(tree)
-    return tuple(checker.violations)
+    return checker.violations
 
 
 def find_jaxpr_violations(
@@ -197,38 +197,50 @@ class _PiecewiseASTChecker(ast.NodeVisitor):
 
     def __init__(self, *, mode: CheckMode) -> None:
         self.mode = mode
-        self.violations: list[str] = []  # noqa: IMM001 - builder filled step by step by the visit_* methods
+        self.violations: tuple[str, ...] = ()
 
     def visit_If(self, node: ast.If) -> None:
-        self.violations.append("Python `if` is not allowed in a NBEGM piece.")
+        self.violations = (
+            *self.violations,
+            "Python `if` is not allowed in a NBEGM piece.",
+        )
         self.generic_visit(node)
 
     def visit_IfExp(self, node: ast.IfExp) -> None:
-        self.violations.append("Conditional expression is not allowed in a piece.")
+        self.violations = (
+            *self.violations,
+            "Conditional expression is not allowed in a piece.",
+        )
         self.generic_visit(node)
 
     def visit_Match(self, node: ast.Match) -> None:
-        self.violations.append("`match`/`case` is not allowed in a NBEGM piece.")
+        self.violations = (
+            *self.violations,
+            "`match`/`case` is not allowed in a NBEGM piece.",
+        )
         self.generic_visit(node)
 
     def visit_Compare(self, node: ast.Compare) -> None:
         if self.mode == "smooth_user":
-            self.violations.append(
-                "Comparison in a smooth formula creates a hidden case boundary."
+            self.violations = (
+                *self.violations,
+                "Comparison in a smooth formula creates a hidden case boundary.",
             )
         self.generic_visit(node)
 
     def visit_BoolOp(self, node: ast.BoolOp) -> None:
         if self.mode == "smooth_user":
-            self.violations.append(
-                "Boolean logic in a smooth formula creates a hidden case boundary."
+            self.violations = (
+                *self.violations,
+                "Boolean logic in a smooth formula creates a hidden case boundary.",
             )
         self.generic_visit(node)
 
     def visit_UnaryOp(self, node: ast.UnaryOp) -> None:
         if self.mode == "smooth_user" and isinstance(node.op, ast.Not):
-            self.violations.append(
-                "`not` in a smooth formula creates a hidden case boundary."
+            self.violations = (
+                *self.violations,
+                "`not` in a smooth formula creates a hidden case boundary.",
             )
         self.generic_visit(node)
 
@@ -236,9 +248,12 @@ class _PiecewiseASTChecker(ast.NodeVisitor):
         name = _call_name(node.func)
         leaf = name.split(sep=".")[-1] if name else None
         if self.mode == "smooth_user" and leaf in _PIECEWISE_CALL_NAMES:
-            self.violations.append(
-                f"Call to piecewise function `{name}` is not allowed in a smooth "
-                f"NBEGM piece."
+            self.violations = (
+                *self.violations,
+                (
+                    f"Call to piecewise function `{name}` is not allowed in a smooth "
+                    f"NBEGM piece."
+                ),
             )
         self.generic_visit(node)
 

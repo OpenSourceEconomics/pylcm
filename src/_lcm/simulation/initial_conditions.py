@@ -2452,7 +2452,7 @@ def _validate_initial_bound_status(
     regime_name: RegimeName,
 ) -> BoolND:
     """Validate period-qualified bound integrity before interpreting feasibility."""
-    if type(any_feasible) is BoundedResult:
+    if isinstance(any_feasible, BoundedResult):
         runtime_bounds = tuple(
             bound
             for bound in regime.simulation.post_decision_bounds
@@ -2472,8 +2472,8 @@ def _validate_initial_bound_status(
                 regime_name=regime_name,
                 period=bound_period,
             )
-        any_feasible = cast("BoolND", any_feasible.output)
-    return cast("BoolND", any_feasible)
+        return any_feasible.output
+    return any_feasible
 
 
 @functools.partial(jax.jit, static_argnames=("needs_period",))
@@ -2579,7 +2579,7 @@ def _is_any_action_feasible(
         ),
         in_axes=(0, None),
     )(action_kwargs, per_agent_kwargs)
-    if type(per_combo) is BoundedResult:
+    if isinstance(per_combo, BoundedResult):
         per_combo = cast("BoundedResult[BoolND]", per_combo)
         return BoundedResult(
             output=jnp.any(per_combo.output),
@@ -2605,7 +2605,7 @@ def _is_feasible_without_actions(
             output=jnp.any(cast("BoundedResult[BoolND]", evaluated).output),
             bound_status=evaluated.bound_status,
         )
-        if type(evaluated) is BoundedResult
+        if isinstance(evaluated, BoundedResult)
         else jnp.any(cast("BoolND", evaluated))
     )
 

@@ -225,19 +225,19 @@ class _PlanBuilder:
     ) -> None:
         self.ir = ir
         self.enabled = enabled
-        self.decisions: list[rules.Decision] = list(decisions)  # noqa: IMM001 - builder: the plan's rules append their decisions
-        self.steps: list[Step] = []  # noqa: IMM001 - builder: the plan's steps, appended one by one
+        self.decisions = decisions
+        self.steps: tuple[Step, ...] = ()
         self.by_factor: frozendict[FactorId, Factor] = frozendict(
             {f.id: f for f in ir.factors}
         )
         self.counter = itertools.count()
-        self.early_notes: list[str] = []  # noqa: IMM001 - builder: each early sum appends its note
+        self.early_notes: tuple[str, ...] = ()
 
     def new_id(self) -> StepId:
         return f"t{next(self.counter)}"
 
     def add(self, step: Step) -> StepId:
-        self.steps.append(step)
+        self.steps = (*self.steps, step)
         return step.id
 
     def step_of(self, step_id: StepId) -> Step:
@@ -267,7 +267,10 @@ class _PlanBuilder:
             detail=detail,
         )
         return infer(
-            ir=self.ir, step=step, inputs=tuple(self.step_of(i) for i in inputs)
+            primitives=PRIMITIVES,
+            ir=self.ir,
+            step=step,
+            inputs=tuple(self.step_of(i) for i in inputs),
         )
 
     def emit(
@@ -382,8 +385,9 @@ class _PlanBuilder:
                 sid = same.id  # the same sum in another target's block: reuse it
             else:
                 self.add(step)
-            self.early_notes.append(
-                f"{d}" + (f" (keeps {','.join(acts)})" if acts else "")
+            self.early_notes = (
+                *self.early_notes,
+                f"{d}" + (f" (keeps {','.join(acts)})" if acts else ""),
             )
             tables = (*(t for t in tables if t not in used), sid)
         if len(tables) != 1:
@@ -411,8 +415,8 @@ class _PlanBuilder:
         a_order = self.action_steps(terms=tuple(terms), action_order=action_order)
         return BellmanPlan(
             ir=ir,
-            steps=tuple(self.steps),
-            decisions=tuple(self.decisions),
+            steps=self.steps,
+            decisions=self.decisions,
             order=(draw_order, a_order),
         )
 
@@ -449,7 +453,7 @@ class _PlanBuilder:
                             reduces=only,
                             note=f"{b}'s own tables, before the targets are mixed",
                         )
-                        self.early_notes.append(",".join(only))
+                        self.early_notes = (*self.early_notes, ",".join(only))
                         xs.append((sid, self.block_inputs(b)[1]))
                     else:
                         xs.append((own[0], self.block_inputs(b)[1]))
@@ -484,11 +488,12 @@ class _PlanBuilder:
                     note="all draws of the block in one contraction",
                 )
             block_tables.append((e, p))
-        self.decisions.append(target_mixing.decide(groups))
+        self.decisions = (*self.decisions, target_mixing.decide(groups))
         if not ir.blocks:
             return ()
-        self.decisions.append(
-            early_expectation.decide(early=early, notes=tuple(self.early_notes))
+        self.decisions = (
+            *self.decisions,
+            early_expectation.decide(early=early, notes=self.early_notes),
         )
         disc = tuple(self.build(f) for f in ir.factors if f.kind == "discount")
         flat = (*(i for e, ps in block_tables for i in (e, *ps)), *disc)
@@ -514,7 +519,7 @@ class _PlanBuilder:
         a_order, decision = elimination_order.choose(
             ir=ir, enabled=self.enabled, action_order=action_order
         )
-        self.decisions.append(decision)
+        self.decisions = (*self.decisions, decision)
         ss_applied: list[stay_switch.SwitchMatch] = []
         ss_refused: list[str] = []
         for group in a_order:
@@ -557,13 +562,14 @@ class _PlanBuilder:
                 )
             terms = (*(t for t in terms if t not in used_t), sid)
             masks = tuple(m for m in masks if m not in used_m)
-        self.decisions.append(
+        self.decisions = (
+            *self.decisions,
             stay_switch.decide(
                 ir=ir,
                 enabled=self.enabled,
                 applied=tuple(ss_applied),
                 refused=tuple(ss_refused),
-            )
+            ),
         )
         if ir.outer and not set(ir.outer) <= set(ir.keep):
             # current shocks are realised before the choice: sum them outside the
@@ -634,7 +640,7 @@ class _PlanBuilder:
         )
         why = early_expectation.refusal(ir)
         for name in (early_expectation.NAME, target_mixing.NAME):
-            self.decisions.append(rules.Decision(name, "refused", why))
+            self.decisions = (*self.decisions, rules.Decision(name, "refused", why))
         return sid
 
     def koopmans_step(self, terms: tuple[StepId, ...]) -> StepId:

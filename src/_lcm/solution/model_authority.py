@@ -10,7 +10,6 @@ applicability.
 import functools
 import itertools
 import math
-from collections.abc import Hashable
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import cast
@@ -1767,10 +1766,9 @@ def _validate_nnbegm_policy_floor_authority(
             f"{label} policy floor inputs differ from fixed-state authority."
         )
     lower_identity = dict(expected.evaluator_identity).get("lower_bound")
-    if type(lower_identity) is not tuple:
+    if not isinstance(lower_identity, tuple) or type(lower_identity) is not tuple:
         raise TypeError(f"{label} policy floor lacks canonical dependency identity.")
-    lower_contexts = cast("tuple[tuple[int | None, Hashable], ...]", lower_identity)  # noqa: IMM008 - checked to be exactly a tuple above; ty narrows that to tuple[object, ...]
-    canonical_contexts = dict(lower_contexts)
+    canonical_contexts = dict(lower_identity)
     lower_spec = replace(
         expected,
         evaluator_targets=(("lower_bound", bound.lower_target),),
@@ -2737,11 +2735,15 @@ def _admit_adaptive_outer_nodes(
             "solved by an adaptive outer mesh."
         )
     label = f"Adaptive outer nodes at ({ref.step}, {ref.regime!r})"
-    if type(coordinates) is not tuple or any(
-        type(node) is not float or not math.isfinite(node) for node in coordinates
-    ):
+    nodes = (
+        tuple(
+            node for node in coordinates if type(node) is float and math.isfinite(node)
+        )
+        if type(coordinates) is tuple
+        else None
+    )
+    if nodes is None or len(nodes) != len(coordinates):
         raise TypeError(f"{label} must be exact finite floats.")
-    nodes = cast("tuple[float, ...]", coordinates)  # noqa: IMM008 - checked above to be exactly a tuple of finite floats
     if not 1 <= len(nodes) <= outer_search.max_nodes:
         raise ValueError(
             f"{label} count {len(nodes)} is outside the search's node budget "

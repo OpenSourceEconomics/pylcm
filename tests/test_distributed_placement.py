@@ -13,7 +13,7 @@ import logging
 import subprocess
 import sys
 import weakref
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping
 from fractions import Fraction
 from pathlib import Path
 from typing import NoReturn, NotRequired, Protocol, Unpack, cast
@@ -154,9 +154,11 @@ class _ResolveArguments(TypedDict, closed=True):
 
 type _ResolveArgumentsResult = tuple[
     frozendict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
-    dict[backward_induction._CoreCandidate, Hashable],
-    dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
-    dict[
+    frozendict[backward_induction._CoreCandidate, Hashable],
+    frozendict[
+        backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
+    ],
+    frozendict[
         backward_induction._CoreCandidate,
         frozendict[
             backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
@@ -165,7 +167,7 @@ type _ResolveArgumentsResult = tuple[
     backward_induction.PlannedInputLiveness[
         backward_induction._InputDispatch, backward_induction.ValueArtifactAddress
     ],
-    dict[
+    frozendict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ],
@@ -238,7 +240,6 @@ class _WaveArguments(TypedDict, closed=True):
 class _CacheArguments(TypedDict, closed=True):
     registry: scheduler.BufferRegistry
     consumer_counts: frozendict[tuple[Hashable, Hashable], int]
-    pending_outputs: NotRequired[Sequence[jax.Array]]
     release_enabled: NotRequired[bool]
     logger: NotRequired[logging.Logger]
     before_delete: NotRequired[scheduler.BeforeArrayDelete | None]
@@ -1359,10 +1360,10 @@ class _RecordingTransferCache(PeriodTransferCache):
             self.log.copies.append(array)
 
     def commit_consumer(
-        self, *, key: tuple[Hashable, Hashable]
+        self, *, key: tuple[Hashable, Hashable], pending_outputs: tuple[jax.Array, ...]
     ) -> tuple[ReleaseRecord, ...]:
         """Commit, then record whether the period's copy is already deleted."""
-        records = super().commit_consumer(key=key)
+        records = super().commit_consumer(key=key, pending_outputs=pending_outputs)
         if self.log.copies:
             self.log.deleted_after_commit.append(self.log.copies[-1].is_deleted())
         return records
@@ -1922,7 +1923,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     )
     triple = ("acting", 0, "main")
     candidate = (triple, frozendict({}))
-    compiled: dict[Hashable, jax.stages.Compiled] = {}
+    cache = backward_induction.ExecutableCache()
     backward_induction._lower_and_compile_wave(
         new_lowerings=(("transferred", candidate),),
         resolved_programs=frozendict({candidate: program}),
@@ -1934,10 +1935,9 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
         log_kernel_memory=False,
         n_workers=1,
         logger=logging.getLogger(__name__),
-        compiled=compiled,
-        labels={},
+        cache=cache,
     )
-    executable = compiled["transferred"]
+    executable = cache.compiled["transferred"]
     assert all(
         value is None for value in executable.input_shardings[1]["values"].values()
     )

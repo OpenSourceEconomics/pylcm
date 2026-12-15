@@ -285,16 +285,16 @@ def _record_blocked_admissions(
                     cell=triple[:2],
                     resident=resident,
                     resident_without_internal=backward_induction._candidate_resident_bytes(
-                        compiled=kwargs["compiled"][kwargs["variant_key"]],
+                        compiled=kwargs["cache"].compiled[kwargs["variant_key"]],
                         program=program,
                         internal_arguments=kwargs["internal_arguments"],
                         inventory=dataclasses.replace(
                             kwargs["resident_inventory"][triple], internal_bytes=0
                         ),
                     ),
-                    reservation=kwargs["memory_by_lowering_key"][
-                        kwargs["variant_key"]
-                    ].reservation_bytes,
+                    reservation=kwargs["cache"]
+                    .memory[kwargs["variant_key"]]
+                    .reservation_bytes,
                 )
             )
         return resident

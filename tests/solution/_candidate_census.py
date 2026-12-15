@@ -57,8 +57,7 @@ class _WaveKwargs(TypedDict):
     log_kernel_memory: bool
     n_workers: int
     logger: logging.Logger
-    compiled: dict[Hashable, jax.stages.Compiled]
-    labels: dict[Hashable, str]
+    cache: backward_induction.ExecutableCache
 
 
 class _ResidencyKwargs(TypedDict):
@@ -250,10 +249,13 @@ class CensusRecorder:
         compile_all = backward_induction._compile_all_functions
         reservation = backward_induction.compiler_memory_reservation
 
-        def observe_wave(**kwargs: Unpack[_WaveKwargs]) -> None:
+        def observe_wave(
+            **kwargs: Unpack[_WaveKwargs],
+        ) -> frozendict[Hashable, BaseException]:
             role = self._open_call(**kwargs)
-            wave(**kwargs)
+            refused = wave(**kwargs)
             self._close_call(role=role, **kwargs)
+            return refused
 
         def observe_reservation(
             **kwargs: Unpack[_ReservationKwargs],
@@ -335,7 +337,7 @@ class CensusRecorder:
         keys = tuple(k for k, _ in kwargs["new_lowerings"])
         candidates = tuple(c for _, c in kwargs["new_lowerings"])
         for key in keys:
-            compiled = kwargs["compiled"][key]
+            compiled = kwargs["cache"].compiled[key]
             self._role_of_compiled.setdefault(id(compiled), role)
             self._key_of_compiled.setdefault(id(compiled), key)
         self._calls.append(

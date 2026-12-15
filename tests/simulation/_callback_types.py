@@ -235,7 +235,7 @@ class DiagnosticInputs(TypedDict, total=False):
     prev_regime_ids: lcm_logging.Int1D
     new_regime_ids: lcm_logging.Int1D
     regime_ids_to_names: lcm_logging.RegimeIdsToNames
-    counts_factory: lcm_logging.Callable[[], list[list[int]]] | None
+    counts_factory: lcm_logging.Callable[[], tuple[tuple[int, ...], ...]] | None
 
 
 class SolutionResolution(TypedDict):
