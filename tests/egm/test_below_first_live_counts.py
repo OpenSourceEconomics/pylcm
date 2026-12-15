@@ -15,7 +15,10 @@ from _lcm.egm.dcegm_query import DCEGMQuery, DCEGMQueryResult
 from _lcm.egm.published_policy import EGMSimPolicy
 from _lcm.egm.query_data import EGMQueryData, QueryNodeKind
 from _lcm.egm.step import _EGMStep
-from _lcm.execution.core_program import CoreBuildContext, materialize_core_program
+from _lcm.execution.core_program import (
+    SolveBuildContext,
+    materialize_core_program,
+)
 from _lcm.solution.dcegm import _DCEGMPeriodKernel
 from _lcm.solution.egm import (
     _EGMCore,
@@ -268,7 +271,7 @@ def _installed_reads(
     assert isinstance(query, DCEGMQuery)
     assert query.model.authority.target_periods == (1,)
     materialized = materialize_core_program(
-        program=program, context=CoreBuildContext(**context)
+        program=program, context=SolveBuildContext(**context)
     )
     arguments = materialized.arguments
     landed = arguments["next_liquid"]

@@ -55,10 +55,12 @@ from lcm.solvers import (
     DeclaredReplay,
     OutputRole,
     SolutionKernels,
+    SolveBuildContext,
     Solver,
     SolverBuildContext,
     StateActionSpace,
     StateAxesLeading,
+    solve_context,
 )
 from lcm.typing import (
     Float1D,
@@ -158,7 +160,7 @@ def _counting_arguments(
     build: CoreBuildContext, /, *, regime_name: RegimeName
 ) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grid and the regime's own published count to the program."""
-    assert build.state_action_space is not None
+    build = solve_context(build)
     return frozendict(
         {
             "wealth": build.state_action_space.states["wealth"],
@@ -207,7 +209,7 @@ class _GraphKernel:
         **_unused: Unpack[_ExtraKernelKwargs],
     ) -> KernelOutput:
         """Build the program's arguments and dispatch its compiled core."""
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,

@@ -758,7 +758,7 @@ def _assert_joint_empty_matches_native_control(
     assert "working" in message
     assert "period 1" in message
     state = ast.literal_eval(
-        message.split("state ", 1)[1].rsplit(" has no feasible", 1)[0]
+        message.split("state frozendict(", 1)[1].rsplit(") has no feasible", 1)[0]
     )
     assert set(state) == {"wealth", "x", "y"}
     np.testing.assert_array_almost_equal(

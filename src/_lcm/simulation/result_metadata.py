@@ -155,8 +155,10 @@ def _get_output_dtypes(
                 )
 
     dtypes["regime_name"] = pd.CategoricalDtype(
-        categories=by_position(
-            items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
+        categories=list(
+            by_position(
+                items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
+            )
         ),
         ordered=False,
     )

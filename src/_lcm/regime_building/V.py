@@ -639,16 +639,18 @@ class _NamedCategoryGuard:
         )
 
     @property
-    def arg_names(self) -> list[str]:
-        """List of the read's name followed by each categorical coordinate name."""
-        return [self.read_name, *(axis.coord_name for axis in self.categorical_axes)]
+    def arg_names(self) -> tuple[str, ...]:
+        """The read's name followed by each categorical coordinate name."""
+        return (self.read_name, *(axis.coord_name for axis in self.categorical_axes))
 
     # The kernel is traced with whatever leaves its caller supplies -- tracers,
     # Python scalars, arrays of either integer width -- so its annotations
     # document the contract and are not enforced at call time.
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=self.arg_names)
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=self.arg_names
+        )
         on_axes = []
         for axis in self.categorical_axes:
             coordinate = kwargs[axis.coord_name]
@@ -682,7 +684,9 @@ class _ProcessCoordinateFinder:
 
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=[self.in_name])
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=(self.in_name,)
+        )
         coordinate = self.grid.get_coordinate(kwargs[self.in_name])
         return jnp.clip(coordinate, 0.0, self.grid.n_points - 1)
 
@@ -704,7 +708,9 @@ class _IdentityCoordinate:
 
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=[self.in_name])
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=(self.in_name,)
+        )
         value = kwargs[self.in_name]
         if jnp.issubdtype(jnp.asarray(value).dtype, jnp.integer):
             # An integer code is a category by construction, and returning it
@@ -746,16 +752,18 @@ class _LookupWrapper:
         )
 
     @property
-    def arg_names(self) -> list[str]:
-        """List of the indexed axis names followed by the array name."""
-        indexed = [
+    def arg_names(self) -> tuple[str, ...]:
+        """The indexed axis names followed by the array name."""
+        indexed = (
             var for var in self.axis_names if var not in self.retained_axis_names
-        ]
-        return [*indexed, self.array_name]
+        )
+        return (*indexed, self.array_name)
 
     @no_type_check
     def __call__(self, *args: FloatND | IntND, **kwargs: FloatND | IntND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=self.arg_names)
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=self.arg_names
+        )
         positions = tuple(
             slice(None) if var in self.retained_axis_names else kwargs[var]
             for var in self.axis_names
@@ -782,7 +790,9 @@ class _EnteredProcessCoordinateFinder:
 
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=[self.in_name])
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=(self.in_name,)
+        )
         value = kwargs[self.in_name]
         coordinate = get_irreg_coordinate(value=value, points=self.gridpoints)
         # The interpolation extrapolates outside the node range rather than
@@ -822,7 +832,9 @@ class _RuntimePointsIrregCoordinateFinder:
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
         kwargs = all_as_kwargs(
-            args=args, kwargs=kwargs, arg_names=[self.in_name, self.points_param]
+            args=args,
+            kwargs=frozendict(kwargs),
+            arg_names=(self.in_name, self.points_param),
         )
         points = kwargs[self.points_param]
         value = kwargs[self.in_name]
@@ -854,7 +866,9 @@ class _FixedPointsIrregCoordinateFinder:
 
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=[self.in_name])
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=(self.in_name,)
+        )
         value = kwargs[self.in_name]
         if self.off_grid in ("clip_lookup", "clip_state"):
             value = _clip_grid_value(value=value, points=self.points)
@@ -884,7 +898,9 @@ class _GridCoordinateFinder:
 
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=[self.in_name])
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=(self.in_name,)
+        )
         value = kwargs[self.in_name]
         if self.clip_points is not None:
             # Clip physical values before a logarithmic coordinate can become NaN.
@@ -912,13 +928,15 @@ class _Interpolator:
         )
 
     @property
-    def arg_names(self) -> list[str]:
-        """List of the values name followed by the axis names."""
-        return [self.name_of_values_on_grid, *self.axis_names]
+    def arg_names(self) -> tuple[str, ...]:
+        """The values name followed by the axis names."""
+        return (self.name_of_values_on_grid, *self.axis_names)
 
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=self.arg_names)
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=self.arg_names
+        )
         coordinates = jnp.array([kwargs[var] for var in self.axis_names])
         return map_coordinates(
             input=kwargs[self.name_of_values_on_grid],

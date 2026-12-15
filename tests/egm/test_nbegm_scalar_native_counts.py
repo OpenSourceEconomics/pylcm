@@ -10,7 +10,10 @@ import numpy as np
 import pytest
 
 from _lcm.egm.carry import EGMCarry
-from _lcm.execution.core_program import CoreBuildContext, materialize_core_program
+from _lcm.execution.core_program import (
+    SolveBuildContext,
+    materialize_core_program,
+)
 from _lcm.solution.egm import _EGMPeriodKernel, _RegimeMassGuardedCore
 from _lcm.solution.feasibility import (
     BoundedResult,
@@ -87,7 +90,7 @@ def test_scalar_nbegm_native_checked_counts_preserve_ordinary_results() -> None:
         atol=10.0**-DECIMAL_PRECISION,
     )
     materialized = materialize_core_program(
-        program=program, context=CoreBuildContext(**context)
+        program=program, context=SolveBuildContext(**context)
     )
     arguments = materialized.arguments
     assert isinstance(arguments["boundary_savings_targets"], jax.Array)

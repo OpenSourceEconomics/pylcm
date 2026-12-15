@@ -57,9 +57,11 @@ from lcm.solvers import (
     DeclaredReplay,
     OutputRole,
     SolutionKernels,
+    SolveBuildContext,
     Solver,
     SolverBuildContext,
     StateAxesLeading,
+    solve_context,
 )
 from lcm.typing import (
     ContinuousState,
@@ -221,7 +223,7 @@ def _terminal_arguments(
     build: CoreBuildContext,
 ) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grids to the terminal program."""
-    assert build.state_action_space is not None
+    build = solve_context(build)
     return frozendict(
         {
             "states": tuple(
@@ -236,11 +238,11 @@ def _reading_arguments(
     build: CoreBuildContext,
 ) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grids and the target's published count to the program."""
+    build = solve_context(build)
     payload = build.next_regime_to_continuation["dead"]
     assert isinstance(payload, _Carry)
     count = payload.count
     _READ_INPUTS.append(count)
-    assert build.state_action_space is not None
     return frozendict(
         {
             "states": tuple(
@@ -256,10 +258,10 @@ def _two_leaf_reading_arguments(
     build: CoreBuildContext,
 ) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grids and both published leaves to the program."""
+    build = solve_context(build)
     payload = build.next_regime_to_continuation["dead"]
     assert isinstance(payload, _TwoLeafCarry)
     _READ_INPUTS.append(payload.count)
-    assert build.state_action_space is not None
     return frozendict(
         {
             "states": tuple(
@@ -412,7 +414,7 @@ class _AliasingKernel:
         **_unused: Ignored,
     ) -> KernelOutput:
         """Dispatch the value program and publish that array on both channels."""
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
@@ -486,7 +488,7 @@ class _SharedLeafKernel:
         **_unused: Ignored,
     ) -> KernelOutput:
         """Dispatch the program and put its second output under both paths."""
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,

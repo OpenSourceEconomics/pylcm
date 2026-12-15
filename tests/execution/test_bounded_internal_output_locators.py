@@ -21,10 +21,12 @@ from _lcm.execution.core_program import (
     InternalInputRef,
     InternalOutputSpec,
     MaterializedCoreProgram,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
     resolve_core_program,
     select_programs,
+    solve_context,
 )
 from _lcm.execution.internal_outputs import (
     internal_input_templates,
@@ -133,7 +135,7 @@ def _consumer(
 def _arguments(
     context: CoreBuildContext,
 ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
-    assert context.state_action_space is not None
+    context = solve_context(context)
     return frozendict({"x": context.state_action_space.states["wealth"]})
 
 
@@ -364,7 +366,7 @@ def test_period_adapter_hands_selected_outputs_to_real_planned_cores(
         assert producer.output_roles is variant.output_roles
     else:
         assert producer is graph["producer"]
-    context = CoreBuildContext(
+    context = SolveBuildContext(
         state_action_space=states,
         next_regime_to_V_arr=frozendict(),
         next_regime_to_continuation=frozendict(),

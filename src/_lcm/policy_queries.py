@@ -4,7 +4,6 @@ import functools
 import inspect
 import logging
 import math
-import threading
 import weakref
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, replace
@@ -37,7 +36,9 @@ from _lcm.execution.core_program import (
     CoreProgram,
     InternalDispatch,
     InternalInputRef,
+    SolveBuildContext,
     ValueRead,
+    solve_context,
 )
 from _lcm.execution.output_layout import VALUE, StateAxesLeading
 from _lcm.execution.pending_work import PendingSolveWork
@@ -97,7 +98,7 @@ from _lcm.typing import (
     QueryLandingCheck,
     ShapeDtypePytree,
 )
-from _lcm.utils.containers import by_position, unique_in_order
+from _lcm.utils.containers import SharedCache, by_position, unique_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap, vary_carry_like_body
 from lcm.exceptions import ExecutionPlanningError, UnsupportedOperationError
@@ -514,10 +515,9 @@ class _LandingReadArguments:
     def __call__(
         self, context: CoreBuildContext
     ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
-        if context.ages is None:
-            raise ValueError("A landing read needs its actual economic age.")
+        context = solve_context(context)
         arguments: dict[str, PytreeValue | ShapeDtypePytree] = {
-            **dict(cast("StateActionSpace", context.state_action_space).actions),
+            **dict(context.state_action_space.actions),
             **dict(regime_kernel_params(context.flat_params, regime_name=self.target)),
             "period": jnp.int32(self.period),
             "age": context.ages.values[self.period],
@@ -547,8 +547,7 @@ class _OutsideReadArguments:
     def __call__(
         self, context: CoreBuildContext
     ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
-        if context.ages is None:
-            raise ValueError("A stored outside read needs its actual economic age.")
+        context = solve_context(context)
         arguments: dict[str, PytreeValue | ShapeDtypePytree] = {
             "period": jnp.int32(self.period),
             "age": context.ages.values[self.period],
@@ -1493,9 +1492,10 @@ class _ChunkArguments:
         self, context: CoreBuildContext
     ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         """Source grids and per-query arguments, built once per dispatch."""
+        context = solve_context(context)
         return frozendict(
             {
-                "states": cast("StateActionSpace", context.state_action_space).states,
+                "states": context.state_action_space.states,
                 _QUERY_ARGUMENTS: cast(
                     "PytreeValue",
                     frozendict(
@@ -1667,9 +1667,7 @@ class _QueryArguments:
     fixed_flat_params: FlatParams = frozendict({})
     information_nodes: frozendict[QueryKey, QueryNode] = frozendict({})
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Build the exact prototype shared by lowering and every real chunk."""
         context = replace(
             context,
@@ -1789,11 +1787,10 @@ def _query_projection_operands(
     *, node: QueryNode, context: CoreBuildContext
 ) -> ProjectionOperands:
     """Bind each producing context's exact current-call transfer parameters."""
+    context = solve_context(context)
     return _projection_operands(
         node=node,
-        source_state_names=frozenset(
-            cast("StateActionSpace", context.state_action_space).state_names
-        ),
+        source_state_names=frozenset(context.state_action_space.state_names),
         flat_params=context.flat_params,
     )
 
@@ -2348,7 +2345,7 @@ def stay_table(
         productmap(
             func=action_point,
             variables=action_names,
-            batch_sizes=dict.fromkeys(action_names, 0),
+            batch_sizes=frozendict.fromkeys(action_names, 0),
         ),
     )
     return evaluate(**{name: arguments[name] for name in action_names})
@@ -2602,7 +2599,7 @@ def _landing_support(
                     enforce=False,
                 ),
                 variables=action_names,
-                batch_sizes=dict.fromkeys(action_names, 0),
+                batch_sizes=frozendict.fromkeys(action_names, 0),
             ),
         )
         return jnp.any(feasible(**actions))
@@ -2947,13 +2944,6 @@ def _evaluate_query_action(
     )
 
 
-_SHARED_EVALUATIONS: weakref.WeakKeyDictionary[  # noqa: IMM001, IMM004 - cache: one traced evaluation per kernel and signature, outlives the call
-    CanonicalActionKernel, dict[Hashable, Callable[..., EvaluatedQAndF]]
-] = weakref.WeakKeyDictionary()
-# Programs traced on several threads at once share one evaluation per signature.
-_SHARED_EVALUATIONS_LOCK = threading.Lock()
-
-
 def _shared_evaluation(
     *, function: CanonicalActionKernel, arguments: QueryArguments
 ) -> EvaluatedQAndF:
@@ -2980,27 +2970,24 @@ def _shared_evaluation(
     except TypeError:
         return _evaluate(function=function)(**arguments)
     key = cast("Hashable", key)
-    with _SHARED_EVALUATIONS_LOCK:
-        variants = _SHARED_EVALUATIONS.setdefault(function, {})
-        evaluation = variants.get(key)
-    if evaluation is None:
-        # A strong reference here would keep the kernel, the weak key, alive.
-        kernel = weakref.ref(function)
+    # A strong reference here would close a cycle through the kernel's own cache.
+    kernel = weakref.ref(function)
 
-        def evaluate(*dynamic: PytreeValue) -> EvaluatedQAndF:
-            supplied = iter(dynamic)
-            return _evaluate(function=cast("CanonicalActionKernel", kernel()))(
-                **jax.tree.unflatten(
-                    treedef,
-                    [
-                        next(supplied) if is_traced else leaf
-                        for leaf, is_traced in zip(fixed, traced, strict=True)
-                    ],
-                )
+    def evaluate(*dynamic: PytreeValue) -> EvaluatedQAndF:
+        supplied = iter(dynamic)
+        return _evaluate(function=cast("CanonicalActionKernel", kernel()))(
+            **jax.tree.unflatten(
+                treedef,
+                [
+                    next(supplied) if is_traced else leaf
+                    for leaf, is_traced in zip(fixed, traced, strict=True)
+                ],
             )
+        )
 
-        with _SHARED_EVALUATIONS_LOCK:
-            evaluation = variants.setdefault(key, jax.jit(evaluate))
+    evaluation = function.shared_evaluations.get_or_build(
+        key=key, build=functools.partial(jax.jit, evaluate)
+    )
     return evaluation(
         *(leaf for leaf, is_traced in zip(leaves, traced, strict=True) if is_traced)
     )
@@ -3059,15 +3046,15 @@ class _PolicyQueryKernel:
     ] = frozendict({})
     """Label of each stored outside read to its destination's bound Raw graph and
     that graph's root."""
-    shared_functions: dict[tuple[str, int, int], Callable[..., PytreeValue]] | None = (  # noqa: IMM001 - ledger shared across periods: a narrowed period adds its widths
-        None
-    )
-    """Program functions by name, chunk width and support rows per step, one dict
+    shared_functions: (
+        SharedCache[tuple[str, int, int], Callable[..., PytreeValue]] | None
+    ) = None
+    """Program functions by name, chunk width and support rows per step, one cache
     per group of periods.
 
-    Periods that trace the same programs hold the same dict and run its
-    functions, so one lowering serves the group. The dict is mutable because a
-    narrowed period adds its widths for the periods narrowed after it.
+    Periods that trace the same programs hold the same cache and run its
+    functions, so one lowering serves the group. A narrowed period adds its
+    widths for the periods narrowed after it.
     """
 
     def core_programs(self) -> frozendict[str, CoreProgram]:
@@ -3081,7 +3068,7 @@ class _PolicyQueryKernel:
     def sharing(
         self,
         *,
-        functions: dict[tuple[str, int, int], Callable[..., PytreeValue]],  # noqa: IMM001 - the shared per-group ledger, filled here by setdefault
+        functions: SharedCache[tuple[str, int, int], Callable[..., PytreeValue]],
     ) -> Self:
         """Run the functions of the first period that entered `functions`."""
         row_batch = _row_batch(chunk_size=self.chunk_size, halvings=self.halvings)
@@ -3092,8 +3079,9 @@ class _PolicyQueryKernel:
                 {
                     name: replace(
                         program,
-                        function=functions.setdefault(
-                            (name, self.chunk_size, row_batch), program.function
+                        function=functions.get_or_build(
+                            key=(name, self.chunk_size, row_batch),
+                            build=functools.partial(_identity, program.function),
                         ),
                     )
                     for name, program in self.programs.items()
@@ -3187,7 +3175,7 @@ class _PolicyQueryKernel:
         chunks have run.
         """
         del logger
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
@@ -3305,3 +3293,8 @@ def _query_schedule(
         )
         for name in order
     )
+
+
+def _identity[T](value: T) -> T:
+    """Return `value`; builds a cache entry that is already at hand."""
+    return value

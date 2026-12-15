@@ -11,7 +11,7 @@ from _lcm.current_iid import (
     CURRENT_IID_OVERRIDES_ARGUMENT,
 )
 from _lcm.engine import Regime, StateActionSpace
-from _lcm.execution.core_program import CoreProgram
+from _lcm.execution.core_program import CoreArguments, CoreProgram
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.shock_overrides import CurrentIIDOverride
 from _lcm.simulation.operand_placement import AgentArgumentNames
@@ -40,15 +40,13 @@ def declares_active_agents(*, program: CoreProgram) -> bool:
 
 def decision_arguments(
     *,
-    current_iid: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree] = frozendict(
-        {}
-    ),
+    current_iid: CoreArguments = frozendict({}),
     states: frozendict[StateName, PytreeValue | ShapeDtypePytree],
-    discrete_actions: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
-    continuous_actions: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    discrete_actions: CoreArguments,
+    continuous_actions: CoreArguments,
     taste_keys: frozendict[ReferenceName, PRNGKeyND | jax.ShapeDtypeStruct],
     next_values: PytreeValue | ShapeDtypePytree,
-    references: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    references: CoreArguments,
     params: frozendict[QualifiedName, PytreeValue | ShapeDtypePytree],
     period: PytreeValue | ShapeDtypePytree,
     age: PytreeValue | ShapeDtypePytree,
@@ -56,7 +54,7 @@ def decision_arguments(
     | np.ndarray[tuple[int], np.dtype[np.bool_]]
     | jax.ShapeDtypeStruct
     | None = None,
-) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+) -> CoreArguments:
     """Preserve the decision call's existing last-writer precedence exactly."""
     return frozendict(
         {
@@ -85,12 +83,12 @@ def current_iid_arguments(
     flat_params: frozendict[str, PytreeValue | ShapeDtypePytree],
     keys: frozendict[str, PRNGKeyND] | frozendict[str, jax.ShapeDtypeStruct],
     overrides: frozendict[str, CurrentIIDOverride] = frozendict({}),
-) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+) -> CoreArguments:
     """Use the same group/key operands for forward profiling and dispatch."""
     plan = regime.simulation.current_iid_draw_plan
     if plan is None:
         return frozendict({})
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree] = frozendict(
+    arguments: CoreArguments = frozendict(
         {
             CURRENT_IID_KEYS_ARGUMENT: keys,
             CURRENT_IID_OVERRIDES_ARGUMENT: overrides,
@@ -130,14 +128,13 @@ def transition_arguments(
     ] = frozendict({}),
     states: frozendict[StateName, PytreeValue | ShapeDtypePytree],
     carried: frozendict[StateName, PytreeValue | ShapeDtypePytree],
-    actions: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
-    keys: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    actions: CoreArguments,
+    keys: CoreArguments,
     period: PytreeValue | ShapeDtypePytree,
     age: PytreeValue | ShapeDtypePytree,
     params: frozendict[QualifiedName, PytreeValue | ShapeDtypePytree],
-    process_nodes: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
-    | None = None,
-) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    process_nodes: CoreArguments | None = None,
+) -> CoreArguments:
     """Preserve the state/route call's existing last-writer parameter precedence."""
     return frozendict(
         {
@@ -162,7 +159,7 @@ def policy_prepare_arguments(
     params: frozendict[QualifiedName, PytreeValue]
     | frozendict[QualifiedName, ShapeDtypePytree],
     age: ScalarFloat | ScalarInt | jax.ShapeDtypeStruct,
-) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+) -> CoreArguments:
     """Bind the dynamic published bank to its declared reconstruction inputs."""
     return frozendict(
         {
@@ -185,8 +182,8 @@ def policy_rank_arguments(
     | frozendict[QualifiedName, ShapeDtypePytree],
     age: PytreeValue | ShapeDtypePytree,
     next_values: PytreeValue | ShapeDtypePytree,
-    references: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
-) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    references: CoreArguments,
+) -> CoreArguments:
     """Bind canonical ranking with the dispatch's final reference precedence."""
     return frozendict(
         {
@@ -208,7 +205,7 @@ def gate_fold_arguments(
     edge_values: PytreeValue | ShapeDtypePytree,
     flat_params: PytreeValue | ShapeDtypePytree,
     fold_age: PytreeValue | ShapeDtypePytree,
-) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+) -> CoreArguments:
     """Bind the raw addressed inputs of a gated-continuation fold."""
     return frozendict(
         {
@@ -229,7 +226,7 @@ def gate_route_arguments(
     own_member: PytreeValue | ShapeDtypePytree,
     new_own_member: PytreeValue | ShapeDtypePytree,
     fold_age: PytreeValue | ShapeDtypePytree,
-) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+) -> CoreArguments:
     """Bind realized-state gate operands and the current carrier."""
     return frozendict(
         {

@@ -132,15 +132,18 @@ from _lcm.egm.upper_envelope.query import ComparisonArithmetic
 from _lcm.engine import StateActionSpace, placed_devices_for_ids
 from _lcm.execution.core_program import (
     CoreArgumentBuilder,
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
     ProgramScope,
     ReducedAxis,
+    SolveBuildContext,
     TiledOutputAxis,
     _CheckedCoreVariant,
     bind_core_program_fixed_params,
+    solve_context,
 )
 from _lcm.execution.output_layout import VALUE, OutputRoleTree, StateAxesLeading
 from _lcm.execution.reductions import (
@@ -151,7 +154,7 @@ from _lcm.grids import ContinuousGrid
 from _lcm.grids.base import Grid
 from _lcm.materialization import DatedGenerationMaterializer
 from _lcm.params.edges import EDGES, flat_namespaces, regime_kernel_params
-from _lcm.params.mapping_leaf import MappingLeaf, UserMappingLeaf, _ConstantKeyMapping
+from _lcm.params.mapping_leaf import MappingLeaf, _ConstantKeyMapping
 from _lcm.post_decision_bound import PostDecisionBoundSpec, grid_origin_bound_spec
 from _lcm.solution.action_reduction import HARD_MAX_REDUCTION
 from _lcm.solution.continuation_arguments import (
@@ -236,7 +239,6 @@ from _lcm.typing import (
     PytreeValue,
     QualifiedName,
     RegimeName,
-    ShapeDtypePytree,
     TransitionFunction,
     TransitionFunctionsMapping,
 )
@@ -255,6 +257,7 @@ from lcm.exceptions import (
 )
 from lcm.fixed_forms import cash_on_hand_with_subsidy
 from lcm.grids import DiscreteGrid
+from lcm.params import UserMappingLeaf
 from lcm.solver_api import (
     EGM_CONTINUATION,
     EGM_ENDOGENOUS_COORDINATE,
@@ -2251,9 +2254,7 @@ class _NBEGMArgumentBuilder(_EGMArgumentBuilder):
     )
     """Pass canonical numeric child carries to the installed NB consumer."""
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Retain the existing law preparation and add only the actual carry channel."""
         arguments = super().__call__(context)
         if not self.owned_child_reads:
@@ -2412,13 +2413,12 @@ class _RideAlongArgumentBuilder:
     n_intervals: int
     """Number of declared continuation intervals, or zero on a smooth route."""
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Return the exact kwargs shared by lowering and the runtime call."""
-        state_action_space = cast("StateActionSpace", context.state_action_space)
+        context = solve_context(context)
+        state_action_space = context.state_action_space
         flat_params = context.flat_params
-        ages = cast("TimeAxis", context.ages)
+        ages = context.ages
         states = state_action_space.states
         interval_arguments = (
             {_INTERVAL_COORDINATE: jnp.arange(self.n_intervals, dtype=jnp.int32)}
@@ -2667,7 +2667,7 @@ class _RideAlongNBEGMPeriodKernel:
         name = "replay" if "replay" in compiled_cores else "main"
         program = self._core_programs[name]
         arguments = program.argument_builder(
-            CoreBuildContext(
+            SolveBuildContext(
                 state_action_space=state_action_space,
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 next_regime_to_continuation=next_regime_to_continuation,
@@ -7411,9 +7411,9 @@ def _cliff_targets_for_pool(
     names = (*(axis for axis in row if isinstance(axis, str)), *extra_draws)
     if not names:
         return targets_at(frozendict({}))
-    axes = {**law_draws, **node_axes}
+    axes = frozendict({**law_draws, **node_axes})
     mesh = jnp.meshgrid(*values_in_order(mapping=axes, names=names), indexing="ij")
-    flat = key_by_names(names=names, values=(grid.ravel() for grid in mesh))
+    flat = key_by_names(names=names, values=tuple(grid.ravel() for grid in mesh))
     return jax.vmap(targets_at)(flat).reshape(-1)
 
 

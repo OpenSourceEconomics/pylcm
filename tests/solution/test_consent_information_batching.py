@@ -18,6 +18,7 @@ import pytest
 
 from _lcm import policy_queries, query_information
 from _lcm.typing import PytreeValue
+from _lcm.utils.containers import SharedCache
 from lcm import (
     CollectiveUtility,
     CompositionAction,
@@ -391,7 +392,7 @@ def _narrowed_step(
     def narrowed(
         self: policy_queries._PolicyQueryKernel,
         *,
-        functions: dict[tuple[str, int, int], Callable[..., PytreeValue]],
+        functions: SharedCache[tuple[str, int, int], Callable[..., PytreeValue]],
     ) -> policy_queries._PolicyQueryKernel:
         kernel = self
         for _ in range(halvings):

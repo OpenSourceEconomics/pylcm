@@ -15,9 +15,9 @@ import _lcm.solution.egm as egm_consumer
 from _lcm.egm import one_asset_egm_step as step_module
 from _lcm.egm.one_asset_egm_step import RetiredEGMResult
 from _lcm.egm.preferences import Preferences
-from _lcm.execution.core_program import CoreBuildContext
+from _lcm.execution.core_program import CoreArguments, CoreBuildContext
 from _lcm.solution.egm import _EGMArgumentBuilder, _EGMPeriodKernel
-from _lcm.typing import PytreeValue, QualifiedName, ReferenceName, ShapeDtypePytree
+from _lcm.typing import PytreeValue, QualifiedName, ReferenceName
 from lcm import (
     AgeGrid,
     AgeSpecializedFunction,
@@ -182,7 +182,7 @@ def _snapshot_call(
     *,
     builder: _EGMArgumentBuilder,
     context: CoreBuildContext,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
 ) -> _ObservedCall:
     """Copy observed numeric leaves before returning their original owners."""
     copied: dict[ReferenceName, NDArray[np.generic] | None] = {}
@@ -331,9 +331,7 @@ def test_plain_literal_dc_transport_binds_target_resources_time_and_params(
     original = _EGMArgumentBuilder.__call__
 
     # keyword-only-exempt: library-callback=_EGMArgumentBuilder.__call__
-    def observe(
-        self: _EGMArgumentBuilder, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def observe(self: _EGMArgumentBuilder, context: CoreBuildContext) -> CoreArguments:
         arguments = original(self, context)
         if (
             self.regime_name == "parent"
@@ -470,9 +468,7 @@ def test_public_plain_parent_uses_last_live_literal_dc_candidate(
     original = _EGMArgumentBuilder.__call__
 
     # keyword-only-exempt: library-callback=_EGMArgumentBuilder.__call__
-    def observe(
-        self: _EGMArgumentBuilder, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def observe(self: _EGMArgumentBuilder, context: CoreBuildContext) -> CoreArguments:
         arguments = original(self, context)
         grid = arguments.get("next_liquid_grid")
         if self.regime_name == "parent" and isinstance(grid, jax.Array):

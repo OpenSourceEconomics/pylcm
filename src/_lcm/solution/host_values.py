@@ -7,8 +7,7 @@ memory. Every reader instead receives a device copy, so results, reads and panel
 are those of device storage.
 """
 
-import weakref
-from collections import deque
+import threading
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -244,12 +243,27 @@ class _RecentDeviceCopies:
         stored: frozendict[int, frozendict[RegimeName, _Stored]],
     ) -> None:
         # A value read from disk early is a future until it is first read.
-        self._copies: dict[int, dict[RegimeName, _OnDevice | Future]] = {}  # noqa: IMM001 - cache: device copies of the most recently read periods
-        self._recency: deque[int] = deque()  # noqa: IMM001 - cache: read order of the cached periods
+        # Writers replace the snapshots under `_lock`; readers take them without.
+        self._copies: frozendict[int, frozendict[RegimeName, _OnDevice | Future]] = (
+            frozendict()
+        )
+        self._recency: tuple[int, ...] = ()
+        """The cached periods, least recently read first."""
+        self._lock = threading.Lock()
         self.stand_in = stand_in
         """The view's values as shapes on their device placement, for planners."""
         self.stored = stored
         """What the view reads from: host-memory arrays or lazy entries."""
+
+    def device_arrays(self) -> tuple[jax.Array, ...]:
+        """Return every device array the kept copies hold."""
+        return tuple(
+            leaf
+            for regime_to_copy in self.held()
+            for copy in regime_to_copy.values()  # noqa: MOR002 - device copies for buffer accounting
+            for leaf in jax.tree.leaves(copy)
+            if isinstance(leaf, jax.Array)
+        )
 
     def held(self) -> tuple[frozendict[RegimeName, _OnDevice], ...]:
         """Return the device copies kept, one mapping per cached period.
@@ -267,6 +281,15 @@ class _RecentDeviceCopies:
             for copies in self._copies.values()  # noqa: MOR002 - retained buffers are counted without positional reads
         )
 
+    def _store(
+        self, *, period: int, regime: RegimeName, copy: _OnDevice | Future
+    ) -> None:
+        """Record one period's copy of one regime."""
+        with self._lock:
+            self._copies = self._copies | {
+                period: self._copies[period] | {regime: copy}
+            }
+
     def read(self, *, period: int, regime: RegimeName, stored: _Stored) -> _OnDevice:
         """Return the device copy of one stored value, copying it on first read.
 
@@ -275,16 +298,17 @@ class _RecentDeviceCopies:
         must outlive one that was merely copied earlier.
         """
         self._open_period(period=period)
-        copies = self._copies[period]
-        if regime not in copies:
-            copies[regime] = (
+        copy = self._copies[period].get(regime)
+        if copy is None:
+            copy = (
                 cast("_OnDevice", stored.materialize())
                 if isinstance(stored, _LazyEntry)
                 else _copy_to_device(stored)
             )
-        copy = copies[regime]
+            self._store(period=period, regime=regime, copy=copy)
         if isinstance(copy, Future):
-            copy = copies[regime] = cast("_OnDevice", copy.result())
+            copy = cast("_OnDevice", copy.result())
+            self._store(period=period, regime=regime, copy=copy)
         return copy
 
     def prefetch(self, *, period: int, regime: RegimeName, stored: _Stored) -> None:
@@ -295,24 +319,29 @@ class _RecentDeviceCopies:
         while the file is read. The next read of the value waits for it.
         """
         self._open_period(period=period)
-        copies = self._copies[period]
-        if regime in copies:
+        if regime in self._copies[period]:
             return
-        copies[regime] = (
-            _DISK_READER.submit(stored.materialize)
-            if isinstance(stored, _LazyEntry)
-            else _copy_to_device(stored)
+        self._store(
+            period=period,
+            regime=regime,
+            copy=(
+                _DISK_READER.submit(stored.materialize)
+                if isinstance(stored, _LazyEntry)
+                else _copy_to_device(stored)
+            ),
         )
 
     def _open_period(self, *, period: int) -> None:
         """Make one period the most recent, dropping the least recent period for it."""
-        if period in self._copies:
-            self._recency.remove(period)
-        else:
-            while len(self._copies) >= _CACHED_PERIODS:
-                del self._copies[self._recency.popleft()]
-            self._copies[period] = {}
-        self._recency.append(period)
+        with self._lock:
+            recency = (*(other for other in self._recency if other != period), period)
+            if period not in self._copies:
+                recency = recency[max(len(recency) - _CACHED_PERIODS, 0) :]
+            copies = self._copies | (
+                {} if period in self._copies else {period: frozendict()}
+            )
+            self._recency = recency
+            self._copies = frozendict({key: copies[key] for key in recency})
 
 
 def _copy_to_device(stored: jax.Array | SimulationPolicy) -> _OnDevice:
@@ -334,7 +363,7 @@ def prefetch_from_view(
 
     Anything that is not a view, or a pair it does not store, is left alone.
     """
-    copies = _copies_of(view_id=id(view))
+    copies = _copies_of(view)
     if copies is None or regime not in copies.stored.get(period, {}):
         return
     copies.prefetch(period=period, regime=regime, stored=copies.stored[period][regime])
@@ -396,7 +425,7 @@ def stored_form(
     (`host_payload`) when it is looked up, so a check walking the periods holds
     one at a time. Anything that is not a view comes back as it is.
     """
-    copies = _copies_of(view_id=id(values))
+    copies = _copies_of(values)
     if copies is None:
         return values
     return frozendict(
@@ -451,7 +480,8 @@ def device_read_view(
         ),
         stored=values,
     )
-    view = _ViewPeriods[jax.Array](
+    # A view of values hands out arrays; `policy_read_view` recasts its own.
+    return _ViewPeriods[jax.Array](
         periods=frozendict(
             {
                 period: _DeviceReadPeriod[jax.Array](
@@ -462,10 +492,6 @@ def device_read_view(
         ),
         copies=copies,
     )
-    # The entry goes with the view, so a later object reusing its id finds nothing.
-    _VIEW_COPIES[id(view)] = view
-    # A view of values hands out arrays; `policy_read_view` recasts its own.
-    return view
 
 
 class _LazyReadMapping[K, V](Mapping[K, V]):
@@ -510,24 +536,7 @@ def lazy_read_view[K, V](
     Nothing read is kept: each lookup reads the entry again, so the view holds
     no device memory.
     """
-    view = _LazyReadMapping[K, V](entries=entries)
-    # The entry goes with the view.
-    _LAZY_VIEWS[id(view)] = view
-    return view
-
-
-def lazy_entries_of_view(
-    *, view_id: int
-) -> tuple[ArtifactPayload | _LazyEntry, ...] | None:
-    """The stored entries behind a lazy read view, by the view's id; else `None`."""
-    lazy = _LAZY_VIEWS.get(view_id)
-    return None if lazy is None else tuple(lazy.entries.values())  # noqa: MOR002 - stored entries for buffer accounting
-
-
-# The mapping behind every live lazy read view, by the view's id.
-_LAZY_VIEWS: weakref.WeakValueDictionary[int, _LazyReadMapping] = (  # noqa: IMM001, IMM004 - cache: weak registry of the live lazy read views
-    weakref.WeakValueDictionary()
-)
+    return _LazyReadMapping[K, V](entries=entries)
 
 
 class _ViewPeriods[V: _OnDevice](Mapping[int, _DeviceReadPeriod[V]]):
@@ -555,21 +564,16 @@ class _ViewPeriods[V: _OnDevice](Mapping[int, _DeviceReadPeriod[V]]):
         return len(self._periods)
 
 
-# The periods of every live read-through view, by the view's id.
-_VIEW_COPIES: weakref.WeakValueDictionary[int, _ViewPeriods] = (  # noqa: IMM001, IMM004 - cache: weak registry of the live read-through views
-    weakref.WeakValueDictionary()
-)
-
-
-def _copies_of(*, view_id: int) -> _RecentDeviceCopies | None:
-    """The copy cache of the live read-through view with `view_id`, else `None`."""
-    periods = _VIEW_COPIES.get(view_id)
-    return None if periods is None else periods.copies
+def _copies_of(
+    values: StoredValues | StoredPolicies,
+) -> _RecentDeviceCopies | None:
+    """The copy cache of a read-through view, else `None`."""
+    return values.copies if isinstance(values, _ViewPeriods) else None
 
 
 def is_device_read_view(values: StoredValues) -> bool:
     """Whether `values` is a read-through view of values kept off the device."""
-    return id(values) in _VIEW_COPIES
+    return isinstance(values, _ViewPeriods)
 
 
 def _device_stand_in(*, stored: _Stored) -> _StandIn:
@@ -599,22 +603,6 @@ def planning_stand_in[T](values: T) -> T:
     policies; reading a view for them would copy each onto the device. A stand-in
     keeps a policy's structure with a `jax.ShapeDtypeStruct` for each array.
     """
-    copies = _copies_of(view_id=id(values))
-    return values if copies is None else cast("T", copies.stand_in)
-
-
-def device_copies_of_view(*, view_id: int) -> tuple[jax.Array, ...] | None:
-    """Return the device copies the read-through view with `view_id` keeps.
-
-    `None` when no live view has that id, so a caller can ask of any object.
-    """
-    copies = _copies_of(view_id=view_id)
-    if copies is None:
-        return None
-    return tuple(
-        leaf
-        for regime_to_copy in copies.held()
-        for copy in regime_to_copy.values()  # noqa: MOR002 - device copies for buffer accounting
-        for leaf in jax.tree.leaves(copy)
-        if isinstance(leaf, jax.Array)
-    )
+    if isinstance(values, _ViewPeriods):
+        return cast("T", values.copies.stand_in)
+    return values

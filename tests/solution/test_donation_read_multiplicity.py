@@ -34,7 +34,9 @@ from _lcm.execution.core_program import (
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     ResolvedCoreProgram,
+    SolveBuildContext,
     ValueRead,
+    solve_context,
 )
 from _lcm.execution.donation import (
     DonatedBuffer,
@@ -145,9 +147,9 @@ def _one_read_arguments(
     build: CoreBuildContext,
 ) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grid and the target's published count to the program."""
+    build = solve_context(build)
     payload = build.next_regime_to_continuation["alive"]
     assert isinstance(payload, _Counter)
-    assert build.state_action_space is not None
     _DISPATCHED.append(payload.count)
     return frozendict(
         {
@@ -161,9 +163,9 @@ def _two_read_arguments(
     build: CoreBuildContext,
 ) -> frozendict[ReferenceName, PytreeValue]:
     """Feed one published count array to two declared arguments of one core."""
+    build = solve_context(build)
     payload = build.next_regime_to_continuation["alive"]
     assert isinstance(payload, _Counter)
-    assert build.state_action_space is not None
     _DISPATCHED.append(payload.count)
     return frozendict(
         {
@@ -178,9 +180,9 @@ def _sibling_arguments(
     build: CoreBuildContext,
 ) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the same published count array to the non-donating sibling core."""
+    build = solve_context(build)
     payload = build.next_regime_to_continuation["alive"]
     assert isinstance(payload, _Counter)
-    assert build.state_action_space is not None
     return frozendict(
         {
             "wealth": build.state_action_space.states["wealth"],
@@ -221,7 +223,7 @@ class _MainKernel:
         **_unused: Mapping[RegimeName, FloatND],
     ) -> KernelOutput:
         """Dispatch every compiled core, publishing the main core's outputs."""
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,

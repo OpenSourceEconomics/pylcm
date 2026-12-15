@@ -115,7 +115,7 @@ def test_values_in_order_requires_names_to_be_exactly_the_keys(
 
 
 def test_key_by_names_pairs_values_with_names_in_order() -> None:
-    result = key_by_names(names=("z", "a"), values=iter((1, 2)))
+    result = key_by_names(names=("z", "a"), values=(1, 2))
 
     assert result == frozendict(z=1, a=2)
     assert isinstance(result, frozendict)

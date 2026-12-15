@@ -10,7 +10,10 @@ import numpy as np
 
 from _lcm.current_iid import CurrentIIDDrawFrame
 from _lcm.engine import Regime
-from _lcm.execution.core_program import CoreArguments, CoreBuildContext
+from _lcm.execution.core_program import (
+    CoreArguments,
+    SolveBuildContext,
+)
 from _lcm.execution.value_transfer import ValueArtifactKind
 from _lcm.policy_queries import _definition_order
 from _lcm.regime_building.collective import role_code
@@ -568,7 +571,7 @@ def _query_arguments(
 ) -> frozendict[QueryKey, QueryArguments]:
     context = queries.definitions[queries.root].context
     rows = queries.arguments(
-        context=CoreBuildContext(
+        context=SolveBuildContext(
             state_action_space=replace(
                 context.state_action_space,
                 states=frozendict(states),

@@ -293,7 +293,7 @@ def test_middle_assets_axis_retains_named_coordinates(
     )
     function = builder(
         Q_and_F=with_member_axis(q),
-        batch_sizes=dict.fromkeys(("pref_type", "assets", "aime"), 0),
+        batch_sizes=frozendict.fromkeys(("pref_type", "assets", "aime"), 0),
         action_names=("decision",),
         state_names=("pref_type", "assets", "aime"),
         cell_width_keyword="cell_width",

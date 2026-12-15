@@ -36,9 +36,9 @@ from _lcm.solution.block_major import _ComponentValueEntry
 from _lcm.solution.generation import CanonicalModelGeneration
 from _lcm.solution.host_values import (
     HostValueEntry,
-    device_copies_of_view,
+    _LazyReadMapping,
+    _ViewPeriods,
     is_host_value,
-    lazy_entries_of_view,
 )
 from _lcm.solution.model_authority import SolutionAuthority
 from _lcm.solution.solver_diagnostics import SolverDiagnostics
@@ -188,13 +188,13 @@ class _RetainedBuffers:
         if type(value) in (ValueStore, ArtifactStore):
             store = cast("ValueStore | ArtifactStore", value)
             self.collect(store._entries)  # noqa: SLF001
-        elif (view_copies := device_copies_of_view(view_id=id(value))) is not None:
+        elif isinstance(value, _ViewPeriods):
             # A read-through view pins only the device copies it keeps; reading
             # every entry to inventory it would copy each period onto a device.
-            self.collect(view_copies)
-        elif (lazy_entries := lazy_entries_of_view(view_id=id(value))) is not None:
+            self.collect(value.copies.device_arrays())
+        elif isinstance(value, _LazyReadMapping):
             # Reading an entry would load it; the stored entries are what it holds.
-            self.collect(lazy_entries)
+            self.collect(tuple(value.entries.values()))  # noqa: MOR002 - stored entries for buffer accounting
         elif type(value) in (dict, frozendict) and isinstance(value, dict | frozendict):
             for child in value.values():
                 self.collect(child)

@@ -13,13 +13,14 @@ from functools import partial
 
 import jax
 
+from _lcm.execution.core_program import CoreArguments
 from _lcm.execution.workspace_planning import CompilerMemoryReservation
 from _lcm.simulation.chunk_planning import SimulationStageProfile
 from _lcm.simulation.host_operations import StaticArgument
 from _lcm.simulation.operand_placement import agent_operand_sharding
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.value_placement import simulation_value_sharding
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import ArgumentTree, PytreeValue, ShapeDtypePytree
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
 
@@ -42,7 +43,7 @@ def _abstract_leaf(
 
 
 def abstract_tree(
-    *, tree: PytreeValue | ShapeDtypePytree, sharding: jax.sharding.Sharding
+    *, tree: ArgumentTree, sharding: jax.sharding.Sharding
 ) -> ShapeDtypePytree:
     """Copy only shape/dtype metadata onto the required ordered layout."""
     return jax.tree.map(partial(_abstract_leaf, sharding=sharding), tree)
@@ -105,7 +106,7 @@ class ChunkProfileInventory:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         agent_arg_names: tuple[ReferenceName, ...] = (),
         static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,

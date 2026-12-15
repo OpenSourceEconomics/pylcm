@@ -11,7 +11,11 @@ import pytest
 
 import _lcm.policy_queries as query_module
 import lcm.model as model_module
-from _lcm.execution.core_program import CoreBuildContext, MaterializedCoreProgram
+from _lcm.execution.core_program import (
+    CoreArguments,
+    CoreBuildContext,
+    MaterializedCoreProgram,
+)
 from _lcm.execution.workspace_planning import compiler_peak_bytes
 from _lcm.simulation.chunk_profile_inventory import abstract_tree
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
@@ -22,10 +26,9 @@ from _lcm.simulation.runtime import (
     _simulation_lowering_key,
 )
 from _lcm.simulation.simulate import _lookup_values_from_indices
-from _lcm.typing import ArgumentTree, PytreeValue, ShapeDtypePytree
+from _lcm.typing import ArgumentTree, PytreeValue
 from lcm import ExecutionConfig, LinSpacedGrid
 from lcm.exceptions import ExecutionPlanningError
-from lcm.typing import ReferenceName
 from lcm_examples import collective_household as household
 from tests.simulation._callback_types import (
     ChunkPreparation,
@@ -274,7 +277,7 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
     # keyword-only-exempt: library-callback=_QueryArguments.__call__
     def observed_arguments(
         self: query_module._QueryArguments, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> CoreArguments:
         arguments = produce_arguments(self, context)
         information = arguments.get("_lcm_query_information")
         if information is not None:

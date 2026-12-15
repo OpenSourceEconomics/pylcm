@@ -167,10 +167,12 @@ def test_process_params_casts_int_array_inside_mapping_leaf_to_int32(key: str) -
         "regime_a": {
             "fun": {
                 "sched": MappingLeaf(
-                    {
-                        "low": jnp.asarray([0, 1], dtype=jnp.int64),
-                        "high": jnp.asarray([10, 20], dtype=jnp.int64),
-                    }
+                    frozendict(
+                        {
+                            "low": jnp.asarray([0, 1], dtype=jnp.int64),
+                            "high": jnp.asarray([10, 20], dtype=jnp.int64),
+                        }
+                    )
                 )
             }
         }
@@ -195,10 +197,10 @@ def test_process_params_casts_int_array_inside_sequence_leaf_to_int32(
         "regime_a": {
             "fun": {
                 "sched": SequenceLeaf(
-                    [
+                    (
                         jnp.asarray([0, 1], dtype=jnp.int64),
                         jnp.asarray([10, 20], dtype=jnp.int64),
-                    ]
+                    )
                 )
             }
         }

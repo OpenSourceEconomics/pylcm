@@ -32,7 +32,7 @@ from _lcm.execution.value_transfer import (
 )
 from _lcm.simulation.agent_groups import AgentGroupingRoute, type_local_transfer
 from _lcm.simulation.value_placement import simulation_value_sharding
-from _lcm.typing import RegimeName
+from _lcm.typing import ReadOnlyHostArray, RegimeName
 from lcm.exceptions import ExecutionPlanningError
 
 type _CopyKey = tuple[Hashable, Hashable]
@@ -102,8 +102,8 @@ class PeriodSimulationReads:
         self._registry = BufferRegistry()
         self._caches: frozendict[_CopyKey, PeriodTransferCache] = frozendict()
         self._units_by_key: frozendict[_CopyKey, frozenset[RegimeName]] = frozendict()
-        self._source_values: frozendict[  # noqa: IMM011 - kept by identity to refuse a changed source; a read-only view would break that check, and the host array is the caller's stored value
-            ValueArtifactAddress, jax.Array | np.ndarray
+        self._source_values: frozendict[
+            ValueArtifactAddress, jax.Array | ReadOnlyHostArray
         ] = frozendict()
         self._copied_values: frozendict[_CopyKey, jax.Array] = frozendict()
         self._host_ledgers: frozendict[
@@ -119,12 +119,17 @@ class PeriodSimulationReads:
         self._pending_outputs: tuple[jax.Array, ...] = ()
 
     def read(
-        self, *, unit: RegimeName, read: ValueRead, value: jax.Array | np.ndarray
+        self,
+        *,
+        unit: RegimeName,
+        read: ValueRead,
+        value: jax.Array | ReadOnlyHostArray,
     ) -> jax.Array:
-        """Place a declared JAX value or NumPy replay leaf on the agent devices.
+        """Place a declared JAX value or read-only NumPy replay leaf on the devices.
 
-        A NumPy original must remain unchanged while its period is open. Its
-        identity is retained without first materializing a default-device array.
+        A NumPy original is read-only, so it stays unchanged while its period is
+        open. Its identity is retained without first materializing a
+        default-device array.
         """
         self._check_open_unit(unit=unit)
         if read not in self._reads_by_unit[unit]:
@@ -272,7 +277,7 @@ class PeriodSimulationReads:
             self._before_transfer = None
 
     def _read_host(
-        self, *, unit: RegimeName, read: ValueRead, value: np.ndarray
+        self, *, unit: RegimeName, read: ValueRead, value: ReadOnlyHostArray
     ) -> jax.Array:
         """Upload one replay leaf without inventing a stored device transfer."""
         if read.target.kind is not ValueArtifactKind.REPLAY_ARTIFACT_LEAF:

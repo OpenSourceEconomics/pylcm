@@ -7,13 +7,13 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.execution.core_program import CoreArguments
 from _lcm.execution.workspace_planning import compiler_memory_reservation
 from _lcm.simulation.diagnostic_operations import DiagnosticBinding
 from _lcm.simulation.forward_program_profiles import AbstractSimulationProfile
 from _lcm.simulation.program_types import SimulationBuildContext
-from _lcm.typing import PytreeValue, ShapeDtypePytree
 
-type _EngineTree = frozendict[str, PytreeValue | ShapeDtypePytree]
+type _EngineTree = CoreArguments
 
 
 def _increment(*, source: jax.Array) -> jax.Array:
@@ -36,12 +36,10 @@ def _abstract_profile() -> AbstractSimulationProfile:
 
 def _build_context() -> SimulationBuildContext:
     return SimulationBuildContext(
-        state_action_space=None,
         next_regime_to_V_arr=frozendict({}),
         next_regime_to_continuation=frozendict({}),
         flat_params=frozendict({}),
         period=0,
-        ages=None,
         call_arguments=frozendict({"state": jnp.zeros(4)}),
     )
 

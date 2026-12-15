@@ -5,7 +5,6 @@ import functools
 import threading
 import types
 import weakref
-from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated
@@ -194,12 +193,14 @@ class CanonicalGenerationCache:
     """
 
     capacity: int
-    _cached: OrderedDict[str, CanonicalModelGeneration] = field(  # noqa: IMM001 - cache: LRU of generations for the process
-        default_factory=OrderedDict,  # noqa: IMM003 - cache: LRU of generations for the process
-        init=False,
+    _cached: frozendict[str, CanonicalModelGeneration] = field(
+        default=frozendict(), init=False
     )
-    _live: weakref.WeakValueDictionary[str, CanonicalModelGeneration] = field(  # noqa: IMM001 - cache: weak custody of evicted generations still in use
-        default_factory=weakref.WeakValueDictionary,  # noqa: IMM003 - cache: weak custody of evicted generations still in use
+    """The retained generations; replaced under `_lock`."""
+    _order: tuple[str, ...] = field(default=(), init=False)
+    """The retained keys, least recently used first."""
+    _live: weakref.WeakValueDictionary[str, CanonicalModelGeneration] = field(  # noqa: IMM001 - weak: custody of evicted generations exactly while a result still holds them
+        default_factory=weakref.WeakValueDictionary,  # noqa: IMM003 - weak: custody of evicted generations exactly while a result still holds them
         init=False,
     )
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
@@ -215,10 +216,11 @@ class CanonicalGenerationCache:
                 if generation.key != key:
                     raise RuntimeError("Canonical generation factory changed its key.")
                 self._live[key] = generation
-            self._cached[key] = generation
-            self._cached.move_to_end(key)
-            while len(self._cached) > self.capacity:
-                self._cached.popitem(last=False)
+            order = (*(other for other in self._order if other != key), key)
+            order = order[max(len(order) - self.capacity, 0) :]
+            cached = self._cached | {key: generation}
+            self._order = order
+            self._cached = frozendict({name: cached[name] for name in order})
             # The source seal is checked after acquisition, including cache hits.
             generation.execution._check_identity_runtime()  # noqa: SLF001 - canonical generation owns this private lifecycle handoff
             return generation

@@ -47,6 +47,7 @@ from _lcm.egm.outer_envelope import build_stacked_outer_carry
 from _lcm.engine import StateActionSpace
 from _lcm.execution.core_program import (
     CoreArgumentBuilder,
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
@@ -54,6 +55,7 @@ from _lcm.execution.core_program import (
     InternalInputRef,
     InternalOutputSpec,
     ReducedAxis,
+    SolveBuildContext,
     _CheckedCoreVariant,
     core_program_graph,
 )
@@ -113,7 +115,6 @@ from _lcm.typing import (
     PytreeValue,
     QualifiedName,
     RegimeName,
-    ShapeDtypePytree,
 )
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.exceptions import (
@@ -1200,7 +1201,7 @@ class _NEGMPeriodKernel:
             return _run_nested_feasibility_kernel(
                 kernel=self,
                 compiled_cores=compiled_cores,
-                context=CoreBuildContext(
+                context=SolveBuildContext(
                     state_action_space=state_action_space,
                     next_regime_to_V_arr=next_regime_to_V_arr,
                     next_regime_to_continuation=next_regime_to_continuation,
@@ -1223,7 +1224,7 @@ class _NEGMPeriodKernel:
         keeper_carry = cast("EGMCarry", keeper_output.continuations[EGM_CONTINUATION])
         arguments = dict(
             self._core_programs["outer_sweep"].argument_builder(
-                CoreBuildContext(
+                SolveBuildContext(
                     state_action_space=state_action_space,
                     next_regime_to_V_arr=next_regime_to_V_arr,
                     next_regime_to_continuation=next_regime_to_continuation,
@@ -1676,9 +1677,7 @@ class _NEGMSweepArgumentBuilder:
     defer_costs: bool = False
     """Evaluate costs inside the sweep after the shared floor and keeper dependency."""
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Return the exact kwargs shared by lowering and the runtime call."""
         flat_params = context.flat_params
         arguments = self.adjuster_builder(
@@ -1801,7 +1800,7 @@ class _NodeSolver[Output]:
 
 def _fail_if_sweep_inputs_collide_with_the_adjusters(
     *,
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
     own: frozendict[ReferenceName, PytreeValue],
     regime_name: RegimeName,
 ) -> None:

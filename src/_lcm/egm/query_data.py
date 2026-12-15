@@ -167,7 +167,7 @@ def _flatten_query_record_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_query_record(
     _aux: None,
-    children: Iterable[PytreeChild | QueryRecord],  # noqa: IMM001 - JAX hands pytree children to this unflatten callback
+    children: Iterable[PytreeChild | QueryRecord],
     *,
     record_type: type[QueryRecord],
 ) -> QueryRecord:

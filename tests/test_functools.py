@@ -46,7 +46,7 @@ def test_get_union_of_args() -> None:
     def g(*, b: int, c: int) -> None:
         pass
 
-    got = get_union_of_args([f, g])
+    got = get_union_of_args(f, g)
     assert got == {"a", "b", "c"}
 
 
@@ -54,7 +54,7 @@ def test_get_union_of_args_no_args() -> None:
     def f() -> None:
         pass
 
-    got = get_union_of_args([f])
+    got = get_union_of_args(f)
     assert got == set()
 
 
@@ -64,14 +64,18 @@ def test_get_union_of_args_returns_a_frozen_set() -> None:
     def f(*, a: int, b: int) -> None:
         pass
 
-    assert isinstance(get_union_of_args([f]), frozenset)
+    assert isinstance(get_union_of_args(f), frozenset)
 
 
 def test_all_as_kwargs() -> None:
     got = all_as_kwargs(
         args=(1, 2),
-        kwargs={"c": 3},
-        arg_names=["a", "b", "c"],
+        kwargs=frozendict({"c": 3}),
+        arg_names=(
+            "a",
+            "b",
+            "c",
+        ),
     )
     assert got == {"a": 1, "b": 2, "c": 3}
 
@@ -79,8 +83,12 @@ def test_all_as_kwargs() -> None:
 def test_all_as_kwargs_empty_args() -> None:
     got = all_as_kwargs(
         args=(),
-        kwargs={"a": 1, "b": 2, "c": 3},
-        arg_names=["a", "b", "c"],
+        kwargs=frozendict({"a": 1, "b": 2, "c": 3}),
+        arg_names=(
+            "a",
+            "b",
+            "c",
+        ),
     )
     assert got == {"a": 1, "b": 2, "c": 3}
 
@@ -88,15 +96,26 @@ def test_all_as_kwargs_empty_args() -> None:
 def test_all_as_kwargs_empty_kwargs() -> None:
     got = all_as_kwargs(
         args=(1, 2, 3),
-        kwargs={},
-        arg_names=["a", "b", "c"],
+        kwargs=frozendict({}),
+        arg_names=(
+            "a",
+            "b",
+            "c",
+        ),
     )
     assert got == {"a": 1, "b": 2, "c": 3}
 
 
 def test_all_as_kwargs_returns_a_read_only_mapping() -> None:
     """The keyword view of the arguments cannot be mutated."""
-    got = all_as_kwargs(args=(1,), kwargs={"b": 2}, arg_names=["a", "b"])
+    got = all_as_kwargs(
+        args=(1,),
+        kwargs=frozendict({"b": 2}),
+        arg_names=(
+            "a",
+            "b",
+        ),
+    )
     assert isinstance(got, frozendict)
 
 

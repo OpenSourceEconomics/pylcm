@@ -40,15 +40,18 @@ from _lcm.egm.carry import EGMCarry, egm_carry_role_tree, egm_query_role_tree
 from _lcm.egm.published_policy import EGMSimPolicy, egm_sim_policy_role_tree
 from _lcm.engine import StateActionSpace
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
     ProgramScope,
     ReducedAxis,
+    SolveBuildContext,
     TiledOutputAxis,
     _CheckedCoreVariant,
     bind_core_program_fixed_params,
+    solve_context,
 )
 from _lcm.execution.output_layout import VALUE, OutputRoleTree, StateAxesLeading
 from _lcm.execution.reductions import WEIGHTED_EXPECTATION_REDUCTION
@@ -101,7 +104,6 @@ from _lcm.typing import (
     FlatParams,
     PytreeValue,
     RegimeName,
-    ShapeDtypePytree,
 )
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.exceptions import (
@@ -125,7 +127,6 @@ from lcm.typing import (
     EGMReplay,
     FloatND,
     FunctionName,
-    ReferenceName,
     StateName,
 )
 lazy from _lcm.egm.step import _EGMStep, build_egm_step_functions
@@ -1332,13 +1333,12 @@ class _DCEGMArgumentBuilder:
     transition_target_names: tuple[RegimeName, ...]
     """Names of the regime's transition targets, whose params are unioned in."""
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Return the exact kwargs shared by lowering and the runtime call."""
-        ages = cast("TimeAxis", context.ages)
+        context = solve_context(context)
+        ages = context.ages
 
-        def clock() -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+        def clock() -> CoreArguments:
             return frozendict(
                 period=jnp.int32(context.period), age=ages.values[context.period]
             )
@@ -1349,10 +1349,11 @@ class _DCEGMArgumentBuilder:
         self,
         *,
         context: CoreBuildContext,
-        clock: Callable[[], frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]],
-    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+        clock: Callable[[], CoreArguments],
+    ) -> CoreArguments:
         """Read original nonclock inputs before the supplied original clock stage."""
-        state_action_space = cast("StateActionSpace", context.state_action_space)
+        context = solve_context(context)
+        state_action_space = context.state_action_space
         flat_params = context.flat_params
         return frozendict(
             {
@@ -1478,7 +1479,7 @@ class _DCEGMPeriodKernel:
         name = "replay" if "replay" in compiled_cores else "main"
         program = self._core_programs[name]
         arguments = program.argument_builder(
-            CoreBuildContext(
+            SolveBuildContext(
                 state_action_space=state_action_space,
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 next_regime_to_continuation=next_regime_to_continuation,

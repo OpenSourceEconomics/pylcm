@@ -55,8 +55,12 @@ whether it is `typing.Set` or `collections.abc.Set`), the mutable ABCs, and the
 abstract ones that admit a mutable value: `Mapping`, `Sequence`,
 `Collection`, `AbstractSet` and `Iterable`. `Iterable` is allowed only as the
 outermost type of a return annotation, where a generator declares what it
-yields; `Iterator`, `Generator` and their async forms are one-shot streams and
-are never refused. Their arguments are checked like any other.
+yields, and as the outermost type of a parameter of a module-level function the
+same module registers as a JAX pytree callback (`register_pytree_node` or
+`register_pytree_with_keys`, the function itself or a `functools.partial` of
+it), whose children JAX hands over as any iterable; `Iterator`, `Generator`
+and their async forms are one-shot streams and are never refused. Their
+arguments are checked like any other.
 
 An annotation is read the way `precise_annotations` reads it: a string is
 parsed as the type it spells, `Annotated` and jaxtyping dtypes contribute only
@@ -114,6 +118,7 @@ _MUTABLE = frozenset(
         "set",
     }
 )
+_PYTREE_REGISTRATIONS = frozenset({"register_pytree_node", "register_pytree_with_keys"})
 _ABSTRACT = frozenset({"AbstractSet", "Collection", "Iterable", "Mapping", "Sequence"})
 _REFUSED = _MUTABLE | _ABSTRACT
 _NO_ARGUMENTS_READ = frozenset({"type", "Type"})
@@ -276,10 +281,38 @@ def _raw_findings(*, tree: ast.Module, names: _Names) -> Iterator[_Finding]:
         kind="module",
         arrays=_array_names(tree=tree, names=names, known=WRITABLE_ARRAY_NAMES),
         receiver=None,
+        callbacks=_pytree_callbacks(tree=tree, names=names),
     )
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and _is_typing_cast(node=node.func, names=names):
             yield from _cast(node=node, names=names)
+
+
+def _pytree_callbacks(*, tree: ast.Module, names: _Names) -> frozenset[str]:
+    """Name the functions this module registers as JAX pytree callbacks.
+
+    A callback is any argument after the registered class of a call to
+    `register_pytree_node` or `register_pytree_with_keys`, given by name or as
+    `functools.partial` of a name.
+    """
+    registered: set[str] = set()
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and _head_name(node=node.func, names=names) in _PYTREE_REGISTRATIONS
+        ):
+            continue
+        for argument in (*node.args[1:], *(keyword.value for keyword in node.keywords)):
+            callback = (
+                argument.args[0]
+                if isinstance(argument, ast.Call)
+                and _head_name(node=argument.func, names=names) == "partial"
+                and argument.args
+                else argument
+            )
+            if isinstance(callback, ast.Name):
+                registered.add(callback.id)
+    return frozenset(registered)
 
 
 def _is_typing_cast(*, node: ast.expr, names: _Names) -> bool:
@@ -351,16 +384,22 @@ def _scope(
     kind: _Scope,
     arrays: frozenset[str],
     receiver: str | None,
+    callbacks: frozenset[str] = frozenset(),
 ) -> Iterator[_Finding]:
     """Walk one module, class or function body.
 
-    `kind` names the scope, `arrays` the names of writable array types, and
-    `receiver` the first parameter of the method whose body this is.
+    `kind` names the scope, `arrays` the names of writable array types,
+    `receiver` the first parameter of the method whose body this is, and
+    `callbacks` the module-level functions registered as JAX pytree callbacks.
     """
     for statement in statements:
         if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
             yield from _function(
-                node=statement, names=names, arrays=arrays, method=kind == "class"
+                node=statement,
+                names=names,
+                arrays=arrays,
+                method=kind == "class",
+                pytree_callback=kind == "module" and statement.name in callbacks,
             )
         elif isinstance(statement, ast.ClassDef):
             yield from _class(node=statement, names=names, arrays=arrays)
@@ -384,6 +423,7 @@ def _scope(
                     kind=kind,
                     arrays=arrays,
                     receiver=receiver,
+                    callbacks=callbacks,
                 )
 
 
@@ -425,8 +465,14 @@ def _function(
     names: _Names,
     arrays: frozenset[str],
     method: bool,
+    pytree_callback: bool = False,
 ) -> Iterator[_Finding]:
-    """Check a function; `method` says whether a class body defines it."""
+    """Check a function.
+
+    `method` says whether a class body defines it, `pytree_callback` whether its
+    module registers it as a JAX pytree callback, whose parameters may then be an
+    outermost `Iterable`.
+    """
     yield from _type_params(params=node.type_params, names=names)
     arguments = node.args
     decorators = frozenset(
@@ -457,7 +503,7 @@ def _function(
             node=argument.annotation,
             names=names,
             what=f"param `{argument.arg}`",
-            outer_iterable=False,
+            outer_iterable=pytree_callback,
         )
     yield from _annotation(
         node=node.returns, names=names, what="return", outer_iterable=True

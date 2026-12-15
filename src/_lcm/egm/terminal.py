@@ -129,7 +129,7 @@ def get_terminal_wealth_carry_producer(
     """
     utility_func = concatenate_felicity(functions=functions, utility_name=utility_name)
     utility_extra_arg_names = tuple(
-        get_union_of_args([utility_func])
+        get_union_of_args(utility_func)
         - {state_name}
         - set(discrete_state_names)
         - set(passive_state_names),

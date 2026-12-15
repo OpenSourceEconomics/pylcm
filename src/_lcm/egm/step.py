@@ -1194,7 +1194,7 @@ def _map_combo_product(
         return productmap(
             func=func,
             variables=combo_var_names,
-            batch_sizes=dict.fromkeys(combo_var_names, 0),
+            batch_sizes=frozendict.fromkeys(combo_var_names, 0),
             bound_summary=bound_summary,
         )(**combo_axis_values)
 
@@ -1203,7 +1203,7 @@ def _map_combo_product(
     inner = productmap(
         func=func,
         variables=vmapped,
-        batch_sizes=dict.fromkeys(vmapped, 0),
+        batch_sizes=frozendict.fromkeys(vmapped, 0),
         bound_summary=bound_summary,
     )
     vmapped_values = frozendict({name: combo_axis_values[name] for name in vmapped})

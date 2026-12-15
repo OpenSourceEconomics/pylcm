@@ -14,7 +14,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.execution.core_program import CoreBuildContext
+from _lcm.execution.core_program import CoreBuildContext, solve_context
 from _lcm.execution.donation import DonatedBuffer, ResolvedDonation
 from _lcm.execution.scheduler import BufferRegistry, DispatchUnit, shard_identities
 from _lcm.execution.value_transfer import ValueArtifactAddress, ValueArtifactKind
@@ -99,7 +99,7 @@ def _counting_arguments(
     build: CoreBuildContext,
 ) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grid and the target's published count to the program."""
-    assert build.state_action_space is not None
+    build = solve_context(build)
     counter = build.next_regime_to_continuation["alive"]
     assert isinstance(counter, _ReadableCounter)
     arguments = frozendict(

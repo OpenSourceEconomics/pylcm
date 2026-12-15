@@ -12,7 +12,8 @@ validators and the coordinate helpers live in `_lcm.grids`.
 """
 
 import dataclasses
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 import jax.numpy as jnp
@@ -25,9 +26,8 @@ from _lcm.dtypes import canonical_float_dtype
 from _lcm.grids import coordinates as grid_coordinates
 from _lcm.grids.base import UserVector, fail_if_not_a_numeric_vector
 from _lcm.grids.categorical import DataclassInstance, categorical
-from _lcm.grids.characteristics import category_with, characteristics
 from _lcm.grids.conditional_action import (
-    UserDiscreteValues,
+    UserDiscreteValue,
     find_inactive_index,
     normalize_conditions,
 )
@@ -45,6 +45,7 @@ from _lcm.grids.piecewise import (
     piecewise_coordinate,
     piecewise_nodes,
 )
+from lcm.characteristics import category_with, characteristics
 from lcm.exceptions import GridInitializationError
 from lcm.typing import (
     ActionName,
@@ -54,6 +55,11 @@ from lcm.typing import (
     Int1D,
     OffGrid,
     ScalarFloat,
+)
+
+# One `active_when` entry: a single value, or several in a tuple, list or set.
+type UserDiscreteValues = (
+    UserDiscreteValue | Sequence[UserDiscreteValue] | AbstractSet[UserDiscreteValue]
 )
 
 __all__ = [
@@ -512,7 +518,16 @@ class ConditionalAction(ContinuousGrid):
         inactive_value: float,
     ) -> None:
         _fail_if_grid_is_not_plain(grid=grid)
-        conditions = normalize_conditions(active_when=frozendict(active_when))
+        conditions = normalize_conditions(
+            active_when=frozendict(
+                {
+                    name: tuple(values)
+                    if isinstance(values, Sequence | AbstractSet)
+                    else (values,)
+                    for name, values in active_when.items()
+                }
+            )
+        )
         inactive_index = find_inactive_index(
             grid=grid, inactive_value=float(inactive_value)
         )

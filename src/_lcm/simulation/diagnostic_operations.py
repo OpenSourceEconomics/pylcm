@@ -7,9 +7,10 @@ import jax
 import jax.numpy as jnp
 from jaxtyping import Integer
 
+from _lcm.execution.core_program import CoreArguments
 from _lcm.simulation.host_operations import StaticArgument
 from _lcm.simulation.memory import SimulationMemory
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue
 from _lcm.utils.logging import LogLevel, _owned_values, non_finite_by_regime
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import BoolND, FloatND, Int1D, ReferenceName
@@ -67,7 +68,7 @@ class DiagnosticBinding:
     """One exact operation with abstract inputs; executable out_info owns its shape."""
 
     function: Callable[..., PytreeValue]
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: CoreArguments
     agent_arg_names: tuple[ReferenceName, ...]
     static_arguments: frozendict[str, StaticArgument] = field(
         default_factory=lambda: frozendict({})

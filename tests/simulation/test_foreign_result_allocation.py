@@ -371,7 +371,7 @@ def test_foreign_copy_owners_release_and_never_enter_the_compiler_cache(
         run()
         assert len(copied) == before
         assert next(iter(foreign._consumed_views.values())) is resolved
-    assert not cache.in_flight
+    assert not cache._in_flight
 
 
 def test_growing_copy_bank_rechecks_the_same_compiled_candidate(

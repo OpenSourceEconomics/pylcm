@@ -499,14 +499,16 @@ class ProgramScope(StrEnum):
 
 @dataclass(frozen=True, kw_only=True)
 class CoreBuildContext:
-    """Immutable inputs from which a core builds its dynamic argument mapping."""
+    """Immutable inputs from which a core builds its dynamic argument mapping.
 
-    state_action_space: StateActionSpace | None
+    A solve binds a `SolveBuildContext`; a forward simulation binds its own
+    context with the population's arguments.
+    """
+
     next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate]
     next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     flat_params: frozendict[RegimeName, FlatRegimeParams | FlatEdgeParams]
     period: int
-    ages: TimeAxis | None
     edge_regime_to_V_arr: frozendict[RegimeName, ValueTemplate] | None = None
     same_period_regime_to_V_arr: frozendict[RegimeName, ValueTemplate] | None = None
 
@@ -517,8 +519,31 @@ class CoreBuildContext:
             raise TypeError(msg)
 
 
+@dataclass(frozen=True, kw_only=True)
+class SolveBuildContext(CoreBuildContext):
+    """The context a solve binds: the regime's state-action space and the ages."""
+
+    state_action_space: StateActionSpace
+    ages: TimeAxis
+
+
+def solve_context(context: CoreBuildContext) -> SolveBuildContext:
+    """Return `context` as a solve context; refuse any other kind.
+
+    A solve program's builder reads the state-action space and the ages, which
+    only a solve binds.
+    """
+    if isinstance(context, SolveBuildContext):
+        return context
+    msg = (
+        f"A solve program binds its arguments from a solve context, not from a "
+        f"{type(context).__name__} (period {context.period})."
+    )
+    raise ExecutionPlanningError(msg)
+
+
 # A core's dynamic argument tree, as a solver's argument builder returns it.
-type CoreArguments = frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
+type CoreArguments = frozendict[ReferenceName, ArgumentTree]
 
 # Builds a core's dynamic argument tree: concrete operands at dispatch, shape
 # descriptors when the engine lowers against abstract inputs.
@@ -650,7 +675,7 @@ class MaterializedCoreProgram:
 
     name: str
     function: Callable[..., PytreeValue]
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: CoreArguments
     requirements: CoreExecutionRequirements
     output_roles: OutputRoleTree
     disposition: CoreExecutionDisposition
@@ -1665,7 +1690,7 @@ def _value_read_argument_leaf(
         msg = f"Value-read argument {root!r} is missing from program arguments."
         raise ValueError(msg)
 
-    value: PytreeValue | ShapeDtypePytree = program.arguments[root]
+    value: ArgumentTree = program.arguments[root]
     traversed: list[str | int] = []
     for segment in read.source.path:
         traversed.append(segment)
@@ -1800,7 +1825,7 @@ def _fail_if_width_policy_invalid(
 def _validate_reduced_axis(
     *,
     axis: ReducedAxis,
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
 ) -> None:
     """Fail closed for product declarations outside the supported contract."""
     _validate_coordinate_declaration(axis=axis)
@@ -1868,7 +1893,7 @@ def _validate_reduction_declaration(*, axis: ReducedAxis) -> None:
 def _validate_axis_width_keyword(
     *,
     axis: ReducedAxis | TiledOutputAxis,
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
 ) -> None:
     """Keep the planner-owned width distinct from dynamic arguments."""
     if not axis.width_keyword:
@@ -1904,7 +1929,7 @@ def _validate_coordinate_argument(
     axis_name: str,
     coordinate_name: ActionName,
     coordinate_extent: int,
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
 ) -> None:
     """Tie one declared coordinate to the exact dynamic lowering grid."""
     if coordinate_name not in arguments:

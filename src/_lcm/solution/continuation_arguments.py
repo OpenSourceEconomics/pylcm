@@ -6,9 +6,14 @@ from typing import cast
 
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.query_data import EGMQueryData
-from _lcm.execution.core_program import CoreArgumentBuilder, CoreBuildContext, ValueRead
-from _lcm.typing import PytreeValue, RegimeName, ShapeDtypePytree
-from lcm.typing import FloatND, ReferenceName
+from _lcm.execution.core_program import (
+    CoreArgumentBuilder,
+    CoreArguments,
+    CoreBuildContext,
+    ValueRead,
+)
+from _lcm.typing import PytreeValue, RegimeName
+from lcm.typing import FloatND
 
 # Reserved core operand containing exactly one original continuation leaf.
 MARGINAL_ARGUMENT = "__lcm_continuation_marginal__"
@@ -21,9 +26,7 @@ class MarginalLeafArguments:
     inner: CoreArgumentBuilder
     target: RegimeName
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         arguments = self.inner(context)
         carries = arguments["next_regime_to_continuation"]
         if not isinstance(carries, frozendict):

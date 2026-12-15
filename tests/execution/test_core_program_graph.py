@@ -47,12 +47,10 @@ def _double(*, value: PytreeValue) -> PytreeValue:
 
 def _context() -> CoreBuildContext:
     return CoreBuildContext(
-        state_action_space=None,
         next_regime_to_V_arr=frozendict({}),
         next_regime_to_continuation=frozendict({}),
         flat_params=frozendict({}),
         period=0,
-        ages=None,
     )
 
 

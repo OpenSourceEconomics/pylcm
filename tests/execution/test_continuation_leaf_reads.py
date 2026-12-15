@@ -72,12 +72,10 @@ def _core[Ignored](**_kwargs: Ignored) -> jax.Array:
 def _context() -> CoreBuildContext:
     """A build context with every channel empty."""
     return CoreBuildContext(
-        state_action_space=None,
         next_regime_to_V_arr=frozendict({}),
         next_regime_to_continuation=frozendict({}),
         flat_params=frozendict({}),
         period=3,
-        ages=None,
     )
 
 

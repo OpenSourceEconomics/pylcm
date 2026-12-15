@@ -117,7 +117,7 @@ def test_function_evaluator(binary_discrete_grid: DiscreteGrid) -> None:
     cont_func = productmap(
         func=lambda x, y: x + y,
         variables=("x", "y"),
-        batch_sizes=dict.fromkeys(("x", "y"), 0),
+        batch_sizes=frozendict.fromkeys(("x", "y"), 0),
     )
     cont_part = cont_func(x=jnp.linspace(100, 1100, 6), y=jnp.linspace(-3, 3, 7))
 
@@ -193,7 +193,7 @@ def test_get_interpolator() -> None:
     prod_utility = productmap(
         func=_utility,
         variables=("wealth", "working"),
-        batch_sizes=dict.fromkeys(("wealth", "working"), 0),
+        batch_sizes=frozendict.fromkeys(("wealth", "working"), 0),
     )
 
     values = prod_utility(
@@ -270,7 +270,7 @@ def test_get_interpolator_illustrative() -> None:
         return a - b
 
     prod_f = productmap(
-        func=f, variables=("a", "b"), batch_sizes=dict.fromkeys(("a", "b"), 0)
+        func=f, variables=("a", "b"), batch_sizes=frozendict.fromkeys(("a", "b"), 0)
     )
 
     values = prod_f(a=jnp.arange(2, dtype=float), b=jnp.arange(3, dtype=float))

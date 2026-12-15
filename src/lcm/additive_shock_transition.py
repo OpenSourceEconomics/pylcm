@@ -1,4 +1,4 @@
-"""The law of motion backing `lcm.AdditiveShockTransition`.
+"""The law of motion exported as `lcm.AdditiveShockTransition`.
 
 A leaf module with no dependency on `Regime`, the validators, or the
 regime-building code, so that the user-facing `lcm` namespace and the
@@ -58,7 +58,7 @@ class AdditiveShockTransition:
         *,
         base: FunctionName,
         shock: FunctionName,
-        conditioners: dict[FunctionName, tuple[int | bool, ...]]  # noqa: IMM001 - public constructor input, frozen on entry
+        conditioners: dict[FunctionName, tuple[int | bool, ...]]
         | frozendict[FunctionName, tuple[int | bool, ...]] = frozendict(),
     ) -> None:
         self.base = base
@@ -82,7 +82,7 @@ class AdditiveShockTransition:
             ],
             return_annotation=ContinuousState,
         )
-        self.__annotations__ = {  # noqa: IMM009 - Python function protocol needs a dict
+        self.__annotations__ = {
             base: FloatND,
             shock: FloatND,
             "return": ContinuousState,

@@ -348,3 +348,9 @@ def test_model_with_integer_ages() -> None:
 
     # Age column should have integer values
     assert set(df["age"].unique()) == {40, 50, 60, 70}
+
+
+def test_exact_values_from_a_one_shot_iterator_keep_every_age() -> None:
+    """A generator is read once, so validation and the grid see the same ages."""
+    ages = AgeGrid(exact_values=(age for age in (18, 25, 35)))
+    assert ages.exact_values == (18, 25, 35)

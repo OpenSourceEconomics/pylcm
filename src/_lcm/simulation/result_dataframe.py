@@ -1,5 +1,6 @@
 """DataFrame assembly for `SimulationResult.to_dataframe`."""
 
+from collections.abc import Iterator
 from functools import partial
 from typing import cast
 
@@ -180,7 +181,8 @@ def _process_regime(
     present) so the regime's `value` column can be split even when `regime`
     itself is `None`.
     """
-    period_dicts = [
+    # Extracted lazily, so one period's device buffers are live at a time.
+    period_data = (
         _extract_period_data(
             result=regime_results[period],
             period=period,
@@ -190,11 +192,11 @@ def _process_regime(
             publishes_role=publishes_role,
         )
         for period in sorted(regime_results)
-    ]
+    )
 
     data: dict[str, np.ndarray | FloatND | IntND | BoolND | tuple[str, ...]] = dict(
         _concatenate_and_filter(
-            period_dicts=period_dicts,
+            period_data=period_data,
             layout=(
                 "agent_id",
                 "period",
@@ -332,7 +334,7 @@ def _extract_period_data(
     regime_actions: tuple[str, ...],
     publishes_nested_policy: bool,
     publishes_role: bool,
-) -> dict[str, FloatND | IntND | BoolND]:  # noqa: IMM001 - lifetime: _concatenate_and_filter empties each period's dict once its leaves reach host, so device buffers are freed one period at a time
+) -> frozendict[str, FloatND | IntND | BoolND]:
     """Extract data from a single period's simulation results."""
     data: dict[str, FloatND | IntND | BoolND] = {
         "agent_id": jnp.arange(len(result.in_regime), dtype=jnp.int32),
@@ -362,53 +364,58 @@ def _extract_period_data(
             data[name] = result.actions[name]
     data.update(result.shocks)
 
-    return data
+    return frozendict(data)
 
 
 def _concatenate_and_filter(
     *,
-    period_dicts: list[dict[str, FloatND | IntND | BoolND]],  # noqa: IMM001 - lifetime: _concatenate_and_filter empties each period's dict once its leaves reach host, so device buffers are freed one period at a time
+    period_data: Iterator[frozendict[str, FloatND | IntND | BoolND]],
     layout: tuple[str, ...],
 ) -> frozendict[str, np.ndarray]:
     """Concatenate period data on host and filter to in-regime agents.
 
-    Walks `period_dicts` one period at a time. For each leaf the
+    Pulls `period_data` one period at a time. For each leaf the
     transfer goes through `_to_host`, which falls back to `np.asarray`
     for single-device arrays and uses shard iteration for sharded ones
     (each shard transfers its local data independently, side-stepping
     the implicit XLA all-gather that a `np.asarray` on a sharded array
-    would trigger). After each period's leaves are on host, that
-    period's dict is cleared so the device buffers become
-    GC-eligible — peak device residency is one per-period dict's
-    leaves, regardless of how many periods the result spans.
-
-    The function mutates `period_dicts` (every dict is emptied on
-    completion). The caller treats the list as consumed.
+    would trigger). Once a period's leaves are on host, its data is
+    dropped before the next period is pulled, so its device buffers
+    become GC-eligible — peak device residency is one period's leaves,
+    regardless of how many periods the result spans.
     """
+    mask_chunks: list[np.ndarray] = []
+    host_chunks: dict[str, dict[int, np.ndarray]] = {}
+    # The period's index is the count of masks so far: `enumerate` caches its
+    # result tuple, which would keep the previous period's data alive while the
+    # next one is pulled.
+    for data in period_data:
+        index = len(mask_chunks)
+        mask_chunks.append(_to_host(data["_in_regime"]).astype(bool))
+        for key in sorted(data):
+            if key != "_in_regime":
+                host_chunks.setdefault(key, {})[index] = _to_host(data[key])
+        del data
+
     # Extra shock columns can vary by period. Give them a stable display
     # order after the common columns and declared state and action layouts.
-    available = {key for data in period_dicts for key in data if key != "_in_regime"}
-    keys = unique_in_order(key for key in layout if key in available) + tuple(
-        sorted(available.difference(layout))
+    keys = unique_in_order(key for key in layout if key in host_chunks) + tuple(
+        sorted(set(host_chunks).difference(layout))
     )
-
-    mask_chunks: list[np.ndarray] = []
-    host_chunks: dict[str, list[np.ndarray]] = {key: [] for key in keys}
-
-    for d in period_dicts:
-        mask_chunks.append(_to_host(d["_in_regime"]).astype(bool))
-        for key in keys:
-            host_chunks[key].append(
-                _to_host(d[key]) if key in d else np.full(len(d["_in_regime"]), np.nan)
-            )
-        d.clear()
-
+    lengths = tuple(len(chunk) for chunk in mask_chunks)
     mask = np.concatenate(mask_chunks)
     del mask_chunks
 
     result: dict[str, np.ndarray] = {}
     for key in keys:
-        column = np.concatenate(host_chunks.pop(key))
+        chunks = host_chunks.pop(key)
+        column = np.concatenate(
+            [
+                chunks[index] if index in chunks else np.full(length, np.nan)
+                for index, length in enumerate(lengths)
+            ]
+        )
+        del chunks
         result[key] = column[mask]
         del column
 

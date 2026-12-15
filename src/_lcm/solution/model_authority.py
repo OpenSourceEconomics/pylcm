@@ -2554,7 +2554,7 @@ def bind_generated_solution_authority(
                 regime=regime_name,
                 key=SIMULATION_POLICY,
             )
-            if not _is_applicable_nested_policy(bound.replay.get(ref)):
+            if not _is_applicable_nested_policy(bound.replay_descriptor(ref)):
                 msg = (
                     "Generated adaptive replay authority has no applicable nested "
                     f"model route at ({period}, {regime_name!r})."
@@ -2767,10 +2767,19 @@ class _AuthorityBinding:
 
     def __init__(self, *, authority: SolutionAuthority) -> None:
         self._authority = authority
-        self.replay = dict(authority.replay)  # noqa: IMM009 - builder: working copy bound fact by fact, then frozen
-        self.artifacts = dict(authority.artifacts)  # noqa: IMM009 - builder: working copy bound fact by fact, then frozen
-        self.artifact_descriptors = dict(authority.artifact_descriptors)  # noqa: IMM009 - builder: working copy bound fact by fact, then frozen
-        self.bound_refs: set[ArtifactRef] = set()  # noqa: IMM001 - builder: refs bound so far, checked when the copy is frozen
+        self._replay = dict(authority.replay)  # noqa: IMM009 - builder: working copy bound fact by fact, then frozen
+        self._artifacts = dict(authority.artifacts)  # noqa: IMM009 - builder: working copy bound fact by fact, then frozen
+        self._artifact_descriptors = dict(authority.artifact_descriptors)  # noqa: IMM009 - builder: working copy bound fact by fact, then frozen
+        self._bound_refs: set[ArtifactRef] = set()  # noqa: IMM001 - builder: refs bound so far, checked when the copy is frozen
+
+    @property
+    def bound_refs(self) -> frozenset[ArtifactRef]:
+        """The refs bound so far."""
+        return frozenset(self._bound_refs)
+
+    def replay_descriptor(self, ref: ArtifactRef) -> ReplayCellDescriptor | None:
+        """The working replay descriptor of `ref`, if it has one."""
+        return self._replay.get(ref)
 
     def bind_adaptive_policy(
         self,
@@ -2781,15 +2790,15 @@ class _AuthorityBinding:
         flat_params: FlatParams,
     ) -> None:
         """Bind one nested policy's candidate axis and numerical leaf schema."""
-        descriptor = self.replay[ref]
+        descriptor = self._replay[ref]
         policy_read = descriptor.route
         if not isinstance(policy_read, NNBEGMPolicyRead):
             raise TypeError("Generated adaptive replay authority has no NNBEGM route.")
-        self.replay[ref] = replace(
+        self._replay[ref] = replace(
             descriptor,
             adaptive_outer_nodes=adaptive_outer_nodes,
         )
-        old_authority = self.artifacts[ref]
+        old_authority = self._artifacts[ref]
         template = _adaptive_policy_template(
             policy_read=policy_read,
             policy_shape=descriptor.shape,
@@ -2833,9 +2842,9 @@ class _AuthorityBinding:
             regime=regime,
             state_action_space=state_action_space,
         )
-        self.artifacts[ref] = bound_authority
-        self.artifact_descriptors[ref] = bound_authority.descriptor
-        self.bound_refs.add(ref)
+        self._artifacts[ref] = bound_authority
+        self._artifact_descriptors[ref] = bound_authority.descriptor
+        self._bound_refs.add(ref)
 
     def bind_diagnostics(
         self,
@@ -2852,7 +2861,7 @@ class _AuthorityBinding:
         the payload and travels with the result as a model-verifiable
         descriptor.
         """
-        if ref in self.artifacts:
+        if ref in self._artifacts:
             raise TypeError(f"Diagnostics at {ref!r} would shadow a declared artifact.")
         authority = _authority_from_template(
             key=SOLVER_DIAGNOSTICS,
@@ -2864,19 +2873,19 @@ class _AuthorityBinding:
             required=False,
             array_copier=array_copier,
         )
-        self.artifacts[ref] = authority
-        self.artifact_descriptors[ref] = authority.descriptor
-        self.bound_refs.add(ref)
+        self._artifacts[ref] = authority
+        self._artifact_descriptors[ref] = authority.descriptor
+        self._bound_refs.add(ref)
 
     def authority_with_bindings(self) -> SolutionAuthority:
         """Return the immutable authority with every binding applied."""
-        if not self.bound_refs:
+        if not self._bound_refs:
             return self._authority
         return replace(
             self._authority,
-            replay=frozendict(self.replay),
-            artifacts=frozendict(self.artifacts),
-            artifact_descriptors=frozendict(self.artifact_descriptors),
+            replay=frozendict(self._replay),
+            artifacts=frozendict(self._artifacts),
+            artifact_descriptors=frozendict(self._artifact_descriptors),
         )
 
 

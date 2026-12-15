@@ -9,7 +9,7 @@ and `dags` see the function they stand in for.
 """
 
 import inspect
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypeIs, TypeVar, cast
 
@@ -296,27 +296,20 @@ def array_result(value: UserFunctionResult) -> ValueND:
     raise TypeError(msg)
 
 
-def get_union_of_args[R](
-    list_of_functions: Sequence[Callable[..., R]],
-) -> frozenset[str]:
-    """Return the union of arguments of a list of functions.
-
-    Args:
-        list_of_functions: A list of functions.
-
-    Returns:
-        The union of arguments of all functions in list_of_functions.
-
-    """
-    arguments = [inspect.signature(f).parameters for f in list_of_functions]
-    return frozenset(set().union(*arguments))
+def get_union_of_args[R](*functions: Callable[..., R]) -> frozenset[str]:
+    """Return the union of the argument names of `functions`."""
+    return frozenset(
+        name
+        for function in functions
+        for name in inspect.signature(function).parameters
+    )
 
 
 def all_as_kwargs[T](
     *,
     args: tuple[T, ...],
-    kwargs: dict[ReferenceName, T],
-    arg_names: list[ReferenceName],
+    kwargs: frozendict[ReferenceName, T],
+    arg_names: tuple[ReferenceName, ...],
 ) -> frozendict[ReferenceName, T]:
     """Return kwargs dictionary containing all arguments.
 

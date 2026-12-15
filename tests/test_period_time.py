@@ -649,7 +649,7 @@ def test_period_inspection_reports_no_age(
         period_replay.replay_period(directory=directory)
         if surface == "logical"
         else period_replay.replay_period_on_recorded_layout(
-            directory=directory, devices=jax.devices()
+            directory=directory, devices=tuple(jax.devices())
         )
     )
     assert replay.period == 1

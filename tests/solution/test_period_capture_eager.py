@@ -74,5 +74,5 @@ def test_replay_period_on_recorded_layout_names_the_cores_it_cannot_reinstate(
     """A layout replay of an eager capture refuses, naming the core it cannot place."""
     with pytest.raises(ValueError, match=r"no device layout for core\(s\) \['main'\]"):
         period_replay.replay_period_on_recorded_layout(
-            directory=eager_capture, devices=jax.devices()
+            directory=eager_capture, devices=tuple(jax.devices())
         )

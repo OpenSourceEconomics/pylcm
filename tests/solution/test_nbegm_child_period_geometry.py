@@ -36,7 +36,7 @@ from numpy.typing import ArrayLike
 import lcm
 from _lcm.egm.carry import EGMCarry
 from _lcm.execution.core_program import (
-    CoreBuildContext,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
 )
@@ -245,7 +245,7 @@ def _build_seam(
     assert isinstance(kernel, _RideAlongNBEGMPeriodKernel)
     replay = core_program_graph(kernel=kernel)["replay"]
     materialized = materialize_core_program(
-        program=replay, context=CoreBuildContext(**context)
+        program=replay, context=SolveBuildContext(**context)
     )
     kwargs = dict(materialized.arguments)
     kwargs.update(getattr(replay.function, "keywords", None) or {})

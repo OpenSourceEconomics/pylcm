@@ -265,7 +265,11 @@ def test_canonical_group_mapping_leaf_schema_is_not_an_object_scalar() -> None:
         return frozendict(
             {
                 "income": frozendict(
-                    {"law": MappingLeaf({"array": jnp.full((size,), value)})}
+                    {
+                        "law": MappingLeaf(
+                            frozendict({"array": jnp.full((size,), value)})
+                        )
+                    }
                 ),
                 "edges": frozendict(
                     {"parent": frozendict({"law__scale": jnp.asarray(1.0)})}

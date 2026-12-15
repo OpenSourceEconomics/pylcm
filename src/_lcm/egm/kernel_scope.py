@@ -346,12 +346,12 @@ def _find_unsupported_function_args(
     arg_requirements: list[tuple[str, frozenset[str], set[str]]] = [
         (
             "the utility function",
-            frozenset(get_union_of_args([utility_func])),
+            frozenset(get_union_of_args(utility_func)),
             {solver.continuous_action} | allowed_combo_inputs | allowed_params,
         ),
         (
             "the regime transition probability function",
-            frozenset(get_union_of_args([compute_regime_transition_probs])),
+            frozenset(get_union_of_args(compute_regime_transition_probs)),
             allowed_savings_stage_inputs | allowed_params,
         ),
     ]
@@ -372,7 +372,7 @@ def _find_unsupported_function_args(
             arg_requirements.append(
                 (
                     f"the transition-weight function '{weight_key}'",
-                    frozenset(get_union_of_args([weight_func])),
+                    frozenset(get_union_of_args(weight_func)),
                     allowed_savings_stage_inputs | allowed_params,
                 )
             )
@@ -399,7 +399,7 @@ def _find_unsupported_function_args(
         arg_requirements.append(
             (
                 f"the constraint '{constraint_name}'",
-                frozenset(get_union_of_args([constraint_func])),
+                frozenset(get_union_of_args(constraint_func)),
                 allowed_combo_inputs
                 | allowed_params
                 | (

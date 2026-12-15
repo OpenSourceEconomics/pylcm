@@ -34,6 +34,7 @@ simulation, which evaluates the projection at the realized point, would route on
 the other number.
 """
 
+import functools
 import inspect
 from collections.abc import Callable, Container
 from dataclasses import dataclass, replace
@@ -76,6 +77,7 @@ from _lcm.typing import (
     FlatParams,
     FunctionName,
     ParamsLeaf,
+    PytreeValue,
     QAndFArg,
     QAndFKwargs,
     QualifiedName,
@@ -84,7 +86,7 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionName,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import SharedCache, unique_in_order
 from _lcm.utils.functools import get_union_of_args
 from lcm.exceptions import ModelInitializationError
 from lcm.typing import (
@@ -94,6 +96,18 @@ from lcm.typing import (
     ScalarFloat,
     UserFunction,
 )
+
+# An edge callable the router maps over a population: a gate evaluator or a
+# fallback-state projector, called with keyword arguments.
+type EdgeCallable = Callable[..., ArrayTree]
+
+# A population call: the per-agent and the shared keyword pools, positionally.
+type PopulationArguments = frozendict[ReferenceName, PytreeValue]
+type PopulationCall = Callable[[PopulationArguments, PopulationArguments], ArrayTree]
+
+# An edge's compiled population calls, keyed by callable, population size and
+# agent width.
+type PopulationCalls = SharedCache[tuple[EdgeCallable, int, int | None], PopulationCall]
 
 # The two parameter namespaces a
 # simulate-side edge callable resolves its arguments against. A REGIME, not a
@@ -215,7 +229,7 @@ def bind_edge_period_context(
     context name cannot be reserved during qualification without being handled
     here by both solve and simulation.
     """
-    accepted = EDGE_PERIOD_CONTEXT_ARGS & set(get_union_of_args([func]))
+    accepted = EDGE_PERIOD_CONTEXT_ARGS & set(get_union_of_args(func))
     if _EDGE_AGE_ARG in accepted and fold_age is None:
         msg = (
             "A gated-edge callable reads 'age', but its caller supplied no age "
@@ -492,6 +506,19 @@ class ResolvedGatedEdge:
     target's grid as well.
     """
 
+    @functools.cached_property
+    def population_calls(
+        self,
+    ) -> PopulationCalls:
+        """The compiled population calls of this edge's callables, built on first use.
+
+        Keyed by callable, population size and agent width. The edge owns the
+        callables, so the compiled calls go with the edge. Two threads reaching a
+        fresh edge at once may each build a table; the losing one is dropped and
+        its calls are compiled once more.
+        """
+        return SharedCache()
+
     @property
     def interpolated_regimes(self) -> tuple[RegimeName, ...]:
         """Every regime whose value the FOLD interpolates, the target included.
@@ -585,7 +612,7 @@ def _projection_seed_args(ref: ResolvedProjectedRegimeValue) -> frozenset[str]:
     """
     leaves: set[str] = set()
     for projection in ref.projection.values():
-        leaves |= set(get_union_of_args([projection]))
+        leaves |= set(get_union_of_args(projection))
     return frozenset(leaves)
 
 
@@ -622,7 +649,7 @@ def _with_qualified_params[R](
     """
     mapper = {
         arg: qname_from_tree_path((*path, arg))
-        for arg in get_union_of_args([func])
+        for arg in get_union_of_args(func)
         if arg not in wired_names and arg not in EDGE_PERIOD_CONTEXT_ARGS
     }
     return rename_arguments(func, mapper=mapper) if mapper else func
@@ -898,7 +925,7 @@ def _compile_edge_gate(
 
     _fence_edge_consumer(
         dag_pool=dag_pool,
-        seed_args=get_union_of_args([edge.gate]),
+        seed_args=get_union_of_args(edge.gate),
         edge_target=edge.target,
         context=fence_contexts.gate,
     )

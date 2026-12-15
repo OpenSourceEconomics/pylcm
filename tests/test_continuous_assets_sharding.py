@@ -42,7 +42,7 @@ from _lcm.simulation import chunk_admission
 from _lcm.simulation.chunk_planning import SimulationChunkProfile
 from _lcm.simulation.operand_placement import _OperandValue
 from _lcm.simulation.residency import DeviceBufferFootprint
-from _lcm.simulation.simulate import AgentChunkInputs, AgentChunkResults
+from _lcm.simulation.simulate import AgentChunkInputs
 from _lcm.typing import ArgumentTree, PytreeValue, ShapeDtypePytree
 from _lcm.variables import from_regime
 from lcm import (
@@ -103,7 +103,7 @@ type _RecordProperty = Callable[[str, bool | int | float], None]
 
 class _MaxQArguments(TypedDict, closed=True):
     Q_and_F: Callable[..., tuple[FloatND, BoolND]]
-    batch_sizes: dict[StateName, int]
+    batch_sizes: frozendict[StateName, int]
     action_names: tuple[ActionName, ...]
     state_names: tuple[StateName, ...]
     cell_width_keyword: str
@@ -515,7 +515,9 @@ def test_trailing_untiled_axis_is_restored_inside_max_q(*, streamed: bool) -> No
 
     kwargs: _MaxQArguments = {
         "Q_and_F": with_member_axis(q),
-        "batch_sizes": dict.fromkeys(("pref_type", "spousal_income", "assets"), 0),
+        "batch_sizes": frozendict(
+            dict.fromkeys(("pref_type", "spousal_income", "assets"), 0)
+        ),
         "action_names": ("decision",),
         "state_names": ("pref_type", "spousal_income", "assets"),
         "cell_width_keyword": "cell_width",
@@ -836,11 +838,11 @@ def _assert_seventeen_rows(
     run_chunk = simulation._simulate_agent_chunk
     padded_calls = []
 
-    def observe_chunk(*, inputs: AgentChunkInputs) -> AgentChunkResults:
+    def observe_chunk(*, inputs: AgentChunkInputs) -> simulation.ChunkOutcome:
         result = run_chunk(inputs=inputs)
         assert inputs.original_n_agents == 17
         assert inputs.n_agents == 24
-        assert result["r0"][0].V_arr.shape[0] == 24
+        assert result[0]["r0"][0].V_arr.shape[0] == 24
         padded_calls.append(24)
         return result
 

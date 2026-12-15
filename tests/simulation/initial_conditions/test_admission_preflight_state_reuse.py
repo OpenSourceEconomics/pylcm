@@ -272,7 +272,7 @@ def test_replaced_canonical_wrapper_is_evaluated_again(
 ) -> None:
     """Replacing a grouped parameter must invalidate any previous validation."""
     arguments = _arguments(function=_mapping_law)
-    wrapper = MappingLeaf({"values": jnp.array([[0.4, 0.6], [0.5, 0.5]])})
+    wrapper = MappingLeaf(frozendict({"values": jnp.array([[0.4, 0.6], [0.5, 0.5]])}))
     arguments["regime_params"] = frozendict({"probability": wrapper})
     summary = checks._ValidationSummary()
     try:
@@ -280,7 +280,7 @@ def test_replaced_canonical_wrapper_is_evaluated_again(
         arguments["regime_params"] = frozendict(
             {
                 "probability": MappingLeaf(
-                    {"values": jnp.array([[0.2, 0.2], [0.5, 0.5]])}
+                    frozendict({"values": jnp.array([[0.2, 0.2], [0.5, 0.5]])})
                 )
             }
         )

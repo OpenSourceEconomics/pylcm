@@ -78,12 +78,10 @@ def _materialized(
             program=_program() if program is None else program, n_agents=n_agents
         ),
         context=SimulationBuildContext(
-            state_action_space=None,
             next_regime_to_V_arr=frozendict(),
             next_regime_to_continuation=frozendict(),
             flat_params=frozendict(),
             period=0,
-            ages=None,
             call_arguments=frozendict(
                 {"state": jnp.zeros(n_agents, dtype=jnp.float32)}
             ),

@@ -399,3 +399,22 @@ def test_query_index_capacity_at_exact_integer_boundaries(
         assert (
             _get_padded_query_bank_size(size=size, chunk_size=chunk_size) == bank_size
         )
+
+
+def _three_channels(*, x: FloatND) -> tuple[FloatND, BoolND, BoolND]:
+    return x, x > 0, jnp.any(x > 1)
+
+
+@pytest.mark.parametrize("current_iid", [False, True])
+def test_counting_refuses_a_reducer_with_the_wrong_channels(
+    *, current_iid: bool
+) -> None:
+    """The count reads exactly the channels its current-law flag declares."""
+    function = _three_channels if not current_iid else _two_channels
+    counted = CountedGridSearch(function=function, current_iid=current_iid)
+    with pytest.raises(TypeError, match="value and feasibility channels"):
+        counted(x=jnp.ones(3))
+
+
+def _two_channels(*, x: FloatND) -> tuple[FloatND, BoolND]:
+    return x, x > 0

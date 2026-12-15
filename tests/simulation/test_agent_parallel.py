@@ -115,7 +115,7 @@ def test_native_action_partition_replicates_active_owner_integrity(
     np.testing.assert_array_equal(feasible, [False, not invalid])
     mapped = get_action_partitioned_max_Q_over_a(
         Q_and_F=kernel,
-        batch_sizes={},
+        batch_sizes=frozendict({}),
         action_names=("consumption",),
         state_names=(),
         mesh=mesh,

@@ -663,7 +663,7 @@ def build_pareto_weights(
             (
                 name,
                 rename_arguments(func=weight, mapper=renamed),
-                values_in_order(mapping=renamed, names=own_args),
+                values_in_order(mapping=frozendict(renamed), names=own_args),
             )
         )
 
@@ -739,7 +739,7 @@ def _reads_a_carried_state(
     carried_imputations: frozendict[StateName, UserFunction],
 ) -> bool:
     """Whether this weight names a carried state among its arguments."""
-    return any(arg in carried_imputations for arg in get_union_of_args([weight]))
+    return any(arg in carried_imputations for arg in get_union_of_args(weight))
 
 
 def _compose_carried_imputations(
@@ -783,7 +783,7 @@ def _compose_carried_imputations(
 
     for name, func in function_pool.items():
         mapper: dict[str, str] = {}
-        for arg in get_union_of_args([func]):
+        for arg in get_union_of_args(func):
             if arg in function_names or arg in state_names or arg in context:
                 mapper[arg] = arg
             else:
@@ -792,7 +792,7 @@ def _compose_carried_imputations(
                 qualified_params.add(qualified)
         qualified_pool[name] = rename_arguments(func=func, mapper=mapper)
 
-    directly_read = frozenset(get_union_of_args([weight])) & frozenset(
+    directly_read = frozenset(get_union_of_args(weight)) & frozenset(
         carried_imputations
     )
     resolved_imputations = {
@@ -809,5 +809,5 @@ def _compose_carried_imputations(
         target: weight,
     }
     composed = concatenate_functions(functions=functions, targets=target)
-    reached = frozenset(get_union_of_args([composed]))
+    reached = frozenset(get_union_of_args(composed))
     return composed, frozenset(qualified_params) & reached

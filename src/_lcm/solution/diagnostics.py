@@ -75,17 +75,16 @@ class FeasibilityWarnings:
     """
 
     def __init__(self) -> None:
-        self._counts: dict[_DiagnosticRow, tuple[int, int]] = {}  # noqa: IMM001 - ledger: this object's own counts, handed out only as a drained snapshot
+        self._counts: frozendict[_DiagnosticRow, tuple[int, int]] = frozendict()
 
     def add(self, *, row: _DiagnosticRow, empty: int, other: int) -> None:
         """Add one row's counts to those of its regime-period."""
         known_empty, known_other = self._counts.get(row, (0, 0))
-        self._counts[row] = known_empty + empty, known_other + other
+        self._counts = self._counts | {row: (known_empty + empty, known_other + other)}
 
     def drain(self) -> frozendict[_DiagnosticRow, tuple[int, int]]:
         """Return the counts combined so far and forget them."""
-        counts = frozendict(self._counts)
-        self._counts.clear()
+        counts, self._counts = self._counts, frozendict()
         return counts
 
 

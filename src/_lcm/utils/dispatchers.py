@@ -222,10 +222,10 @@ def _map_with_bound_summary[InputTree, Output: PytreeValue](
     # refuse abstract leaves; the zero leaves are then put back into its structure.
     structures = []
 
-    def window_leaves(start: jax.Array) -> list[jax.Array]:
+    def window_leaves(start: jax.Array) -> tuple[jax.Array, ...]:
         leaves, structure = jax.tree.flatten(evaluate_window(start)[0])
         structures.append(structure)
-        return leaves
+        return tuple(leaves)
 
     abstract = jax.eval_shape(window_leaves, jnp.asarray(0, dtype=jnp.int32))
     empty = cast(
@@ -365,7 +365,7 @@ def simulation_spacemap(
         productmap(
             func=mappable_func,
             variables=action_names,
-            batch_sizes=dict.fromkeys(action_names, 0),
+            batch_sizes=frozendict.fromkeys(action_names, 0),
             bound_summary=bound_summary,
         )
     )
@@ -514,7 +514,7 @@ def productmap(
     *,
     func: FunctionWithArrayReturn,
     variables: tuple[str, ...],
-    batch_sizes: dict[str, int],
+    batch_sizes: frozendict[str, int],
     bound_summary: bool = False,
 ) -> FunctionWithArrayReturn:
     """Apply jax.lax.map so func can be evaluated on the Cartesian product of variables.
@@ -642,7 +642,7 @@ def tiled_productmap(
         mapped = productmap(
             func=mapped,
             variables=outer_variables,
-            batch_sizes=dict.fromkeys(outer_variables, 0),
+            batch_sizes=frozendict.fromkeys(outer_variables, 0),
             bound_summary=bound_summary,
         )
         mapped_order = (*outer_variables, *cell_variables)
@@ -915,7 +915,7 @@ def _map_whole_product(
     mapped = productmap(
         func=func,
         variables=variables,
-        batch_sizes=dict.fromkeys(variables, 0),
+        batch_sizes=frozendict.fromkeys(variables, 0),
         bound_summary=bound_summary,
     )
     named = dict(zip(variables, coordinates, strict=True))
@@ -1017,7 +1017,7 @@ def _base_productmap_batched(
     *,
     func: FunctionWithArrayReturn,
     product_axes: tuple[str, ...],
-    batch_sizes: dict[str, int],
+    batch_sizes: frozendict[str, int],
     bound_summary: bool = False,
 ) -> FunctionWithArrayReturn:
     """Map func over the Cartesian product of product_axes and execute in batches.
@@ -1136,7 +1136,7 @@ class _MappedOverOneMoreAxis:
             loop_func=self.loop_func,
             axis=self.axis,
             mapped_args=already_mapped_args,
-            mapped_kwargs=already_mapped_kwargs,
+            mapped_kwargs=frozendict(already_mapped_kwargs),
         )
         if self.bound_summary:
             return map_over_leading_axis(
@@ -1165,7 +1165,7 @@ def _evaluate_at_axis_value(
     loop_func: Callable[..., PytreeValue],
     axis: str,
     mapped_args: tuple[ValueND, ...],
-    mapped_kwargs: dict[ReferenceName, ValueND],
+    mapped_kwargs: frozendict[ReferenceName, ValueND],
 ) -> PytreeValue:
     """Evaluate `loop_func` at one value of `axis`, forwarding the other arguments."""
     return loop_func(*mapped_args, **{axis: axis_value}, **mapped_kwargs)

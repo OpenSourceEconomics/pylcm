@@ -11,6 +11,7 @@ import pytest
 
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreProgram,
     _value_read_argument_leaf,
     materialize_core_program,
@@ -29,10 +30,9 @@ from _lcm.simulation.runtime import (
     SimulationRuntime,
     _build_context,
 )
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue
 from lcm import ExecutionConfig, Model
 from lcm.solver_api import SIMULATION_POLICY
-from lcm.typing import ReferenceName
 from tests.test_models import n_nbegm_discrete_toy as discrete_toy
 from tests.test_models import n_nbegm_toy as smooth_toy
 from tests.test_models.initial_nodes import initial_nodes_of
@@ -44,7 +44,7 @@ type RankedBank = tuple[Mapping[str, jax.Array], jax.Array, jax.Array]
 @dataclass(frozen=True, kw_only=True)
 class _Call:
     program: CoreProgram
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: CoreArguments
     result: PytreeValue
     n_agents: int
 
@@ -62,7 +62,7 @@ class _RecordingRuntime(SimulationRuntime):
         self,
         *,
         program: CoreProgram,
-        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         period: int,
         n_agents: int,
         residency: SimulationDispatchContext | None = None,
@@ -251,7 +251,7 @@ def _dispatch_same_executable(
     *,
     case: _ProducedCase,
     call: _Call,
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
 ) -> PytreeValue:
     original = case.runtime.prepare(
         program=call.program,

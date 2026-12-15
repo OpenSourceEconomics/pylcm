@@ -60,10 +60,13 @@ from lcm.solvers import (
     FiniteOuterGrid,
     OutputRole,
     SolutionKernels,
+    SolveBuildContext,
     Solver,
     SolverBuildContext,
     StateActionSpace,
     StateAxesLeading,
+    TimeAxis,
+    solve_context,
 )
 from lcm.typing import (
     ContinuousAction,
@@ -113,10 +116,8 @@ def _wealth_value(*, wealth: Float1D) -> Float2D:
 
 def _wealth_arguments(build: CoreBuildContext) -> frozendict[str, jax.Array]:
     """Bind wealth from the public state-space contract the solver consumes."""
-    state_action_space = build.state_action_space
-    if not isinstance(state_action_space, StateActionSpace):
-        raise TypeError("The wealth solver requires a StateActionSpace.")
-    return frozendict({"wealth": state_action_space.states["wealth"]})
+    build = solve_context(build)
+    return frozendict({"wealth": build.state_action_space.states["wealth"]})
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -136,7 +137,7 @@ class _GraphKernel:
     ) -> _GraphKernel:
         return self
 
-    def __call__[AgeAxis, Unused](
+    def __call__[Unused](
         self,
         *,
         compiled_cores: frozendict[str, Callable[..., object]],  # noqa: PAN001 - Extension programs publish opaque continuation artifacts.
@@ -145,17 +146,17 @@ class _GraphKernel:
         next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,  # noqa: ARG002
         period: int,
-        ages: AgeAxis,  # noqa: ARG002
+        ages: TimeAxis,
         logger: logging.Logger,  # noqa: ARG002
         **_unused: Unused,
     ) -> KernelOutput:
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
             flat_params=frozendict({}),
             period=period,
-            ages=None,
+            ages=ages,
         )
         arguments = self.programs["main"].argument_builder(context)
         out = compiled_cores["main"](**arguments)

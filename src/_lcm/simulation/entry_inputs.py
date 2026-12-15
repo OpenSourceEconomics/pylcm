@@ -13,8 +13,6 @@ import pandas as pd
 
 from _lcm.engine import placed_devices_for_ids
 from _lcm.execution.execution_plan import ResolvedExecution
-from _lcm.params.mapping_leaf import LeafEntry, UserMappingLeaf
-from _lcm.params.sequence_leaf import UserSequenceLeaf
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
     measure_buffer_footprint,
@@ -22,6 +20,7 @@ from _lcm.simulation.residency import (
 )
 from _lcm.solution.retained_buffers import retained_solution_buffers
 from _lcm.typing import SolutionResultBoundary
+from lcm.params import LeafEntry, UserMappingLeaf, UserSequenceLeaf
 from lcm.shocks import (
     BaseInnovations,
     PhysicalValues,

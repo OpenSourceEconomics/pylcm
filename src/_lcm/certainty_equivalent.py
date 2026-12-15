@@ -263,7 +263,7 @@ class QuasiArithmeticMean(CertaintyEquivalent):
     def __post_init__(self) -> None:
         for name in ("transform", "inverse"):
             func = getattr(self, name)
-            if CE_VALUE_ARG not in get_union_of_args([func]):
+            if CE_VALUE_ARG not in get_union_of_args(func):
                 msg = (
                     f"The `{name}` callable of a `QuasiArithmeticMean` must "
                     f"take the value array via an argument named "
@@ -275,7 +275,7 @@ class QuasiArithmeticMean(CertaintyEquivalent):
     def param_names(self) -> frozenset[str]:
         """Names of the runtime parameters of `transform` and `inverse`."""
         return frozenset(
-            get_union_of_args([self.transform, self.inverse]) - {CE_VALUE_ARG}
+            get_union_of_args(self.transform, self.inverse) - {CE_VALUE_ARG}
         )
 
     @beartype(conf=PARAMS_CONF)
@@ -602,7 +602,7 @@ def _args_for(
 ) -> frozendict[str, FloatND]:
     """Pick the entries of `params` that `func`'s signature declares."""
     return frozendict(
-        {name: params[name] for name in get_union_of_args([func]) - {CE_VALUE_ARG}}
+        {name: params[name] for name in get_union_of_args(func) - {CE_VALUE_ARG}}
     )
 
 

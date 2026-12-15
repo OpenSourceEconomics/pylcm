@@ -11,7 +11,7 @@ import numpy as np
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from _lcm.engine import Regime, StateActionSpace
-from _lcm.execution.core_program import CoreProgram
+from _lcm.execution.core_program import CoreArguments, CoreProgram
 from _lcm.execution.workspace_planning import CompilerMemoryReservation
 from _lcm.params.edges import regime_kernel_params
 from _lcm.regime_building.Q_and_F import (
@@ -674,7 +674,7 @@ def _prepare_program(
     *,
     runtime: SimulationRuntime,
     program: CoreProgram,
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
     period: int,
     n_agents: int,
     widths: frozendict[str, int],
@@ -729,7 +729,7 @@ def _profile_program(
     *,
     runtime: SimulationRuntime,
     program: CoreProgram,
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
     period: int,
     n_agents: int,
     widths: frozendict[str, int],
@@ -755,7 +755,7 @@ def _profile_program(
 
 
 def _descriptor_arguments(
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
 ) -> frozendict[ReferenceName, ShapeDtypePytree]:
     """Return prepared arguments whose every leaf is a shape descriptor."""
     if not _has_descriptor_leaves(arguments):
@@ -764,7 +764,7 @@ def _descriptor_arguments(
 
 
 def _has_descriptor_leaves(
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
 ) -> TypeIs[frozendict[ReferenceName, ShapeDtypePytree]]:
     return all(
         isinstance(leaf, jax.ShapeDtypeStruct) for leaf in jax.tree.leaves(arguments)

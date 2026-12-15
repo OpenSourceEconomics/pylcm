@@ -12,7 +12,6 @@ import pytest
 from numpy.testing import assert_array_equal
 
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
@@ -20,6 +19,7 @@ from _lcm.execution.core_program import (
     MaterializedCoreProgram,
     ReducedAxis,
     ResolvedCoreProgram,
+    SolveBuildContext,
     ValueRead,
     core_program_graph,
     materialize_core_program,
@@ -517,7 +517,7 @@ def test_ordinary_singleton_grid_search_declares_action_core_program() -> None:
     next_V = _zero_values(templates=next_V)
     regime = model._regimes["alive"]
     kernel = regime.solution.period_kernels[0]
-    context = CoreBuildContext(
+    context = SolveBuildContext(
         state_action_space=regime.solution.state_action_space(
             regime_params=regime_kernel_params(flat_params, regime_name="alive")
         ),
@@ -525,7 +525,7 @@ def test_ordinary_singleton_grid_search_declares_action_core_program() -> None:
         next_regime_to_continuation=next_continuation,
         flat_params=flat_params,
         period=0,
-        ages=model.ages,
+        ages=model._time,
     )
 
     assert isinstance(kernel, CoreProgramGraphAware)
@@ -589,7 +589,7 @@ def test_ev1_grid_search_plans_cells_with_canonical_action_reduction() -> None:
     next_V = _zero_values(templates=next_V)
     regime = model._regimes["alive"]
     kernel = regime.solution.period_kernels[0]
-    context = CoreBuildContext(
+    context = SolveBuildContext(
         state_action_space=regime.solution.state_action_space(
             regime_params=regime_kernel_params(flat_params, regime_name="alive")
         ),
@@ -597,7 +597,7 @@ def test_ev1_grid_search_plans_cells_with_canonical_action_reduction() -> None:
         next_regime_to_continuation=next_continuation,
         flat_params=flat_params,
         period=0,
-        ages=model.ages,
+        ages=model._time,
     )
 
     assert isinstance(kernel, CoreProgramGraphAware)

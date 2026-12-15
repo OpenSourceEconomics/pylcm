@@ -272,6 +272,9 @@ documented in [Custom solvers](custom_solvers.md).
 | [`lcm.solvers.PeriodKernel`](custom_solvers.md)                                            | One period's execution protocol                   |
 | [`lcm.solvers.CoreProgram`](custom_solvers.md)                                             | One declared compiled program                     |
 | [`lcm.solvers.CoreBuildContext`](custom_solvers.md)                                        | Argument-builder input                            |
+| [`lcm.solvers.SolveBuildContext`](custom_solvers.md)                                       | A solve's argument-builder input                  |
+| [`lcm.solvers.solve_context`](custom_solvers.md)                                           | Narrow a build context to a solve                 |
+| [`lcm.solvers.TimeAxis`](custom_solvers.md)                                                | A solve context's age axis                        |
 | [`lcm.solvers.CoreExecutionRequirements`](custom_solvers.md)                               | Declared execution requirements                   |
 | [`lcm.solvers.CoreExecutionDisposition`](custom_solvers.md)                                | Planned, dense, or host-driven                    |
 | [`lcm.solvers.InternalOutputSpec`](custom_solvers.md#internal-outputs)                     | Output published within one graph                 |

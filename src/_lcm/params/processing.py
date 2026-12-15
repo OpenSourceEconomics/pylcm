@@ -36,9 +36,9 @@ from jax import Array
 
 from _lcm.dtypes import CanonicalArrayWriter, safe_to_float_dtype, safe_to_int_dtype
 from _lcm.params.edges import EDGES, user_path
-from _lcm.params.mapping_leaf import LeafEntry, MappingLeaf, UserMappingLeaf
+from _lcm.params.mapping_leaf import MappingLeaf
 from _lcm.params.numeric_roles import NumericRole
-from _lcm.params.sequence_leaf import SequenceLeaf, UserSequenceLeaf
+from _lcm.params.sequence_leaf import SequenceLeaf
 from _lcm.typing import (
     EdgeParamsTemplate,
     FlatEdgeParams,
@@ -55,6 +55,7 @@ from _lcm.utils.containers import ensure_containers_are_immutable
 from _lcm.utils.error_messages import path_segment_name_errors
 from _lcm.utils.namespace import ParamsQnameDepth, flatten_regime_namespace
 from lcm.exceptions import InvalidNameError, InvalidParamsError
+from lcm.params import LeafEntry, UserMappingLeaf, UserSequenceLeaf
 from lcm.typing import (
     FunctionName,
     IntND,
@@ -431,27 +432,31 @@ def _cast_leaves_to_canonical_dtype(  # noqa: C901, PLR0911
     # variants — recursing always emits a canonical `MappingLeaf`.
     if isinstance(value, UserMappingLeaf):
         return MappingLeaf(
-            {
-                k: _cast_leaves_to_canonical_dtype(
-                    value=v,
-                    name=f"{name}.{k}",
-                    array_writer=array_writer,
-                    to_float=to_float,
-                )
-                for k, v in value.data.items()
-            }
+            frozendict(
+                {
+                    k: _cast_leaves_to_canonical_dtype(
+                        value=v,
+                        name=f"{name}.{k}",
+                        array_writer=array_writer,
+                        to_float=to_float,
+                    )
+                    for k, v in value.data.items()
+                }
+            )
         )
     if isinstance(value, UserSequenceLeaf):
         return SequenceLeaf(
-            [
-                _cast_leaves_to_canonical_dtype(
-                    value=v,
-                    name=f"{name}[{i}]",
-                    array_writer=array_writer,
-                    to_float=to_float,
-                )
-                for i, v in enumerate(value.data)  # noqa: MOR004 - UserSequenceLeaf.data is a sequence
-            ]
+            tuple(
+                [
+                    _cast_leaves_to_canonical_dtype(
+                        value=v,
+                        name=f"{name}[{i}]",
+                        array_writer=array_writer,
+                        to_float=to_float,
+                    )
+                    for i, v in enumerate(value.data)  # noqa: MOR004 - UserSequenceLeaf.data is a sequence
+                ]
+            )
         )
     if isinstance(value, pd.Series):
         msg = (

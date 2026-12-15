@@ -32,9 +32,10 @@ from _lcm.simulation.program_types import (
     DECISION_VALUE,
     FLOW_UTILITY,
 )
-from _lcm.simulation.programs import with_kept_action_parts
+from _lcm.simulation.programs import KeptPartsPrograms, with_kept_action_parts
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.typing import PytreeValue
+from _lcm.utils.containers import SharedCache
 from lcm import (
     AgeGrid,
     DiscreteGrid,
@@ -198,7 +199,7 @@ def test_kept_parts_program_publishes_only_the_kept_parts(solved: Solved) -> Non
     model, _, _ = solved
     program = model._regimes["working_life"].simulation.programs.action_values[0]
     kept = with_kept_action_parts(
-        program=program, roles=frozenset({CONTINUATION_CE}), cache={}
+        program=program, roles=frozenset({CONTINUATION_CE}), cache=SharedCache()
     )
     assert kept.output_roles == (ACTION_INDEX, DECISION_VALUE, CONTINUATION_CE)
 
@@ -1069,7 +1070,7 @@ def lookup_deriving(
 
 def only_derived_entry(*, model: Model, kind: str) -> tuple[CoreProgram, CoreProgram]:
     """The one `(source, derived)` pair the model's `kind` cache holds."""
-    ((key, (source, derived)),) = getattr(model, DERIVED_CACHES[kind]).items()
+    ((key, (source, derived)),) = getattr(model, DERIVED_CACHES[kind]).entries.items()
     assert key[0] == id(source)
     assert derived is not source
     return source, derived
@@ -1132,7 +1133,7 @@ def test_programs_sharing_a_function_derive_distinct_programs() -> None:
     source = model._regimes["working_life"].simulation.programs.action_values[0]
     twin = dataclasses.replace(source, name=f"{source.name}_twin")
     roles = frozenset({ACTION_VALUES, ACTION_FEASIBILITY})
-    cache = {}
+    cache: KeptPartsPrograms = SharedCache()
     derived = with_kept_action_parts(program=source, roles=roles, cache=cache)
     derived_twin = with_kept_action_parts(program=twin, roles=roles, cache=cache)
     assert twin.function is source.function
@@ -1141,14 +1142,14 @@ def test_programs_sharing_a_function_derive_distinct_programs() -> None:
     twin_id = id(twin)
     del twin, derived_twin
     gc.collect()
-    assert id(cache[(twin_id, roles)][0]) == twin_id
+    assert id(cache.entries[(twin_id, roles)][0]) == twin_id
 
 
 def test_each_proper_subset_of_parts_derives_one_program() -> None:
     model, _, _ = solve_small_model()
     source = model._regimes["working_life"].simulation.programs.action_values[0]
     parts = (ACTION_VALUES, ACTION_FEASIBILITY, FLOW_UTILITY, CONTINUATION_CE)
-    cache = {}
+    cache: KeptPartsPrograms = SharedCache()
     for size in (1, 2, 3):
         for subset in itertools.combinations(parts, size):
             roles = frozenset(subset)

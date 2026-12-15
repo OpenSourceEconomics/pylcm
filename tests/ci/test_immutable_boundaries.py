@@ -70,6 +70,38 @@ REFUSED = (
         id="iterable-nested-in-return",
     ),
     pytest.param(
+        "from collections.abc import Iterable\nimport jax\n"
+        "def unflatten(aux: None, children: Iterable[int]) -> int: ...\n"
+        "def other(aux: None, children: Iterable[int]) -> int: ...\n"
+        "jax.tree_util.register_pytree_node(int, flatten, other_unflatten)\n",
+        [(3, "IMM001"), (4, "IMM001")],
+        id="iterable-param-of-unregistered-function",
+    ),
+    pytest.param(
+        "import jax\n"
+        "def unflatten(aux: None, children: list[int]) -> int: ...\n"
+        "jax.tree_util.register_pytree_with_keys(int, keyed, unflatten, flatten)\n",
+        [(2, "IMM001")],
+        id="list-param-of-pytree-callback",
+    ),
+    pytest.param(
+        "from collections.abc import Iterable, Sequence\nimport jax\n"
+        "def unflatten(aux: None, children: Sequence[int]) -> int: ...\n"
+        "def nested(aux: None, children: tuple[Iterable[int], ...]) -> int: ...\n"
+        "jax.tree_util.register_pytree_node(int, flatten, unflatten)\n"
+        "jax.tree_util.register_pytree_node(str, flatten, nested)\n",
+        [(3, "IMM001"), (4, "IMM001")],
+        id="other-abstract-or-nested-iterable-of-pytree-callback",
+    ),
+    pytest.param(
+        "from collections.abc import Iterable\nimport jax\n"
+        "class C:\n"
+        "    def unflatten(self, children: Iterable[int]) -> int: ...\n"
+        "jax.tree_util.register_pytree_node(int, flatten, unflatten)\n",
+        [(4, "IMM001")],
+        id="iterable-param-of-method-named-like-a-callback",
+    ),
+    pytest.param(
         "from collections.abc import Iterator\n"
         "def f() -> Iterator[dict[str, int]]: ...",
         [(2, "IMM001")],
@@ -200,6 +232,20 @@ ALLOWED = (
     pytest.param(
         "from collections.abc import Iterable\ndef f() -> Iterable[int]: ...",
         id="iterable-return",
+    ),
+    pytest.param(
+        "from collections.abc import Iterable\nimport jax\n"
+        "def unflatten(aux: None, children: Iterable[int]) -> int: ...\n"
+        "jax.tree_util.register_pytree_with_keys(int, keyed, unflatten, flatten)\n",
+        id="iterable-param-of-pytree-callback",
+    ),
+    pytest.param(
+        "from collections.abc import Iterable\nfrom functools import partial\n"
+        "from jax.tree_util import register_pytree_node\n"
+        "def unflatten(aux: None, children: Iterable[int], *, kind: str) -> int: ...\n"
+        "def register() -> None:\n"
+        "    register_pytree_node(int, flatten, partial(unflatten, kind='a'))\n",
+        id="iterable-param-of-partial-pytree-callback",
     ),
     pytest.param(
         "from collections.abc import Iterator, Generator\n"

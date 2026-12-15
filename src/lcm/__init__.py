@@ -89,8 +89,8 @@ _beartype_utilfunctest.print = lambda *_args, **_kwargs: None  # ty: ignore[miss
 beartype_package("_lcm", conf=INTERNAL_CONF)
 beartype_package("lcm", conf=PUBLIC_CONF)
 
-from _lcm.additive_shock_transition import AdditiveShockTransition  # noqa: E402
 from _lcm.logsum import EULER_GAMMA  # noqa: E402
+from lcm.additive_shock_transition import AdditiveShockTransition  # noqa: E402
 from lcm.ages import AgeGrid  # noqa: E402
 from lcm.case_piece import (  # noqa: E402
     affine_breakpoint,

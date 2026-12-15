@@ -119,7 +119,7 @@ class _BuildWKwargs:
         """Every name W reads from the cell, directly or through its DAG inputs."""
         if self.dag_func is None:
             return frozenset(self.passthrough)
-        return self.passthrough | get_union_of_args([self.dag_func])
+        return self.passthrough | get_union_of_args(self.dag_func)
 
     # The kernel is traced with whatever leaves its caller supplies -- tracers,
     # Python scalars, arrays of either integer width -- so its annotations
@@ -136,4 +136,4 @@ class _BuildWKwargs:
 
 def _accepted_params(koopmans_aggregator: UserFunction) -> frozenset[FunctionName]:
     """Return W's signature parameters other than the two it is always handed."""
-    return frozenset(get_union_of_args([koopmans_aggregator]) - {"utility", "CE"})
+    return frozenset(get_union_of_args(koopmans_aggregator) - {"utility", "CE"})

@@ -146,12 +146,10 @@ def test_checked_selection_preserves_retention_builder_and_internal_locators(
     materialized = materialize_core_program(
         program=program,
         context=CoreBuildContext(
-            state_action_space=None,
             next_regime_to_V_arr=frozendict(),
             next_regime_to_continuation=frozendict(),
             flat_params=frozendict(),
             period=0,
-            ages=None,
         ),
     )
     assert materialized.function is _checked_core

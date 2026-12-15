@@ -28,7 +28,7 @@ whose state grid is not known at build is not supported.
 import dataclasses
 import logging
 from collections.abc import Callable, Hashable
-from typing import Self, cast
+from typing import Self
 
 import jax
 import jax.numpy as jnp
@@ -45,12 +45,15 @@ from _lcm.bellman_compiler.solver.program import (
 from _lcm.continuation import ContinuationPayload
 from _lcm.engine import StateActionSpace
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
     ProgramScope,
+    SolveBuildContext,
     ValueRead,
+    solve_context,
 )
 from _lcm.execution.output_layout import OutputRole, StateAxesLeading
 from _lcm.execution.value_transfer import (
@@ -67,8 +70,6 @@ from _lcm.time import TimeAxis, period_of_step
 from _lcm.typing import (
     FlatParams,
     PytreeValue,
-    ReferenceName,
-    ShapeDtypePytree,
 )
 from lcm.exceptions import ShockDeclarationError, UnsupportedModelError
 from lcm.solver_api import (
@@ -87,13 +88,12 @@ class _Arguments:
 
     targets: tuple[RegimeName, ...]
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         # pylcm hands every core a solve context: its state space and ages are set
-        sas = cast("StateActionSpace", context.state_action_space)
-        ages = cast("TimeAxis", context.ages)
-        arguments = frozendict(
+        context = solve_context(context)
+        sas = context.state_action_space
+        ages = context.ages
+        arguments: CoreArguments = frozendict(
             {
                 **dict(sas.states),
                 **dict(sas.actions),
@@ -105,9 +105,7 @@ class _Arguments:
                 "age": jnp.asarray(ages.values[context.period]),
             }
         )
-        return cast(  # noqa: IMM008 - built just above as a frozendict; ty infers a wider value union from the state-action space
-            "frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]", arguments
-        )
+        return arguments
 
 
 @dataclasses.dataclass(frozen=True)
@@ -184,7 +182,7 @@ class _Kernel:
             raise UnsupportedModelError(
                 regime=self.lazy.build.regime_name, reason="gated regime edges"
             )
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,

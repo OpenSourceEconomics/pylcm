@@ -17,7 +17,7 @@ and reports `layout`.
 
 import dataclasses
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal, cast
 
@@ -28,9 +28,9 @@ import numpy as np
 from _lcm.engine import Regime, StateActionSpace, _RegimeSharding
 from _lcm.execution.abstract_program_inputs import abstract_program_inputs
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     CoreExecutionDisposition,
     MaterializedCoreProgram,
+    SolveBuildContext,
     _value_read_argument_leaf,
     core_program_graph,
     core_program_order,
@@ -473,7 +473,7 @@ def _compile_cores_for_one_period(
             producer = resolve_producer(program=resolved, templates=templates)
             assert_width_invariant_internal_outputs(candidates=(producer,))
             producers[core_name] = producer
-        state_action_space = cast("StateActionSpace", context.state_action_space)
+        state_action_space = context.state_action_space
         state_order = state_action_space.state_names
         layout = resolve_output_layout(
             core_key=core_name,
@@ -517,7 +517,7 @@ def _core_build_context_for_one_period(
     regime: Regime,
     period: int,
     kernel_kwargs: PeriodCompileInputs,
-) -> CoreBuildContext:
+) -> SolveBuildContext:
     """Build the immutable program context shared by replay and memory analysis."""
     # A source declaring gated edges reads its targets' folded continuation in
     # place of their raw V, so the kernel is compiled against a pytree the raw
@@ -531,7 +531,7 @@ def _core_build_context_for_one_period(
         regime_name=kernel_kwargs.regime_name,
         next_edge_to_V_arr=kernel_kwargs.next_edge_to_V_arr,
     )
-    return CoreBuildContext(
+    return SolveBuildContext(
         state_action_space=kernel_kwargs.state_action_space,
         next_regime_to_V_arr=kernel_kwargs.next_regime_to_V_arr,
         next_regime_to_continuation=kernel_kwargs.next_regime_to_continuation,
@@ -550,7 +550,7 @@ _SUPPORTED_LAYOUT_ROUTES = frozenset(
 def replay_period_on_recorded_layout(
     *,
     directory: Path,
-    devices: Sequence[jax.Device],  # noqa: IMM001 - public entry re-exported by `lcm.persistence`; users pass `jax.devices()`, a list
+    devices: tuple[jax.Device, ...],
 ) -> PeriodReplay:
     """Re-run a captured regime-period on the device layout it was solved on.
 
@@ -592,7 +592,7 @@ def replay_period_on_recorded_layout(
     """
     payload = _load_capture_payload(directory=directory)
     kernel_kwargs, compiled_cores = prepare_recorded_period(
-        payload=payload, directory=directory, devices=tuple(devices)
+        payload=payload, directory=directory, devices=devices
     )
     output = run_recorded_period(
         regime=payload.regime,

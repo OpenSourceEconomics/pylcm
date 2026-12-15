@@ -14,7 +14,7 @@ base call sees both.
 """
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import replace
 from typing import cast
 
@@ -25,18 +25,19 @@ import pytest
 from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     ProgramScope,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
 )
 from _lcm.solution import nnbegm as nnbegm_module
 from _lcm.solution.negm import _with_outer_post_decision
 from _lcm.solution.nnbegm import _NNBEGMPeriodKernel
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue
 from lcm.solver_api import SIMULATION_POLICY
-from lcm.typing import ReferenceName
 from tests.simulation.test_nnbegm_split_workflow_parity import _MESH, _PARAMS
 from tests.solution._nbegm_direct_oracle import OracleContext, ride_along_kernel
 from tests.test_models import n_nbegm_toy as toy
@@ -53,7 +54,7 @@ def _kernel(route: str) -> tuple[_NNBEGMPeriodKernel, OracleContext]:
 
 
 def _build_context(context: OracleContext) -> CoreBuildContext:
-    return CoreBuildContext(
+    return SolveBuildContext(
         state_action_space=context["state_action_space"],
         next_regime_to_V_arr=context["next_regime_to_V_arr"],
         next_regime_to_continuation=context["next_regime_to_continuation"],
@@ -91,8 +92,8 @@ def _core_and_bound_values(
 
 def _assert_same_arguments(
     *,
-    actual: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
-    expected: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    actual: CoreArguments,
+    expected: CoreArguments,
 ) -> None:
     assert set(actual) == set(expected)
     assert jax.tree.structure(dict(actual)) == jax.tree.structure(dict(expected))

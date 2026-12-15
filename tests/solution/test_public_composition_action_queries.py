@@ -1,6 +1,8 @@
 """Composition actions compare the mapped common policies, with independent anchors."""
 
+import gc
 import inspect
+import weakref
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -21,7 +23,7 @@ from _lcm.composition_queries import (
     bind_composition_query_graph,
 )
 from _lcm.current_iid import CurrentIIDDrawPlan
-from _lcm.execution.core_program import CoreBuildContext
+from _lcm.execution.core_program import SolveBuildContext
 from _lcm.policy_queries import (
     PolicyAnswer,
     QueryKind,
@@ -33,7 +35,12 @@ from _lcm.policy_queries import (
     _QueryCore,
     build_policy_query_kernel,
 )
-from _lcm.regime_building.Q_and_F import CanonicalActionKernel, EvaluatedQAndF
+from _lcm.regime_building.Q_and_F import (
+    CanonicalActionKernel,
+    EvaluatedQAndF,
+    _CollectiveQAndF,
+    _TerminalCollectiveQAndF,
+)
 from _lcm.solution.fingerprint import _semantic_fingerprint
 from _lcm.typing import FlatParams, PytreeValue, QueryArguments, QueryKey
 from lcm import (
@@ -573,7 +580,7 @@ def test_scalar_query_prices_hidden_frame_without_hindsight(*, observed: bool) -
         bindings=frozendict({name: binding for name, binding, _ in plan.bindings}),
     )
     arguments = scalar.arguments(
-        context=CoreBuildContext(
+        context=SolveBuildContext(
             state_action_space=kernel.root_context.state_action_space,
             next_regime_to_V_arr=frozendict(),
             next_regime_to_continuation=frozendict(),
@@ -680,7 +687,7 @@ def test_hidden_target_taste_is_priced_at_logsum_then_drawn_when_acting() -> Non
     built = cast(
         "frozendict[QueryKey, QueryArguments]",
         scalar.arguments(
-            context=CoreBuildContext(
+            context=SolveBuildContext(
                 state_action_space=definitions[root].context.state_action_space,
                 next_regime_to_V_arr=frozendict(),
                 next_regime_to_continuation=frozendict(),
@@ -953,7 +960,7 @@ def test_strict_tie_has_empty_participating_policy_and_full_composition_action()
         )
         scalar = ScalarPolicyQueries(definitions=definitions, root=root, period=0)
         arguments = scalar.arguments(
-            context=CoreBuildContext(
+            context=SolveBuildContext(
                 state_action_space=kernel.root_context.state_action_space,
                 next_regime_to_V_arr=frozendict(),
                 next_regime_to_continuation=frozendict(),
@@ -1555,7 +1562,7 @@ def test_own_raw_and_full_evaluate_canonical_problem_once(  # noqa: PLR0915 - ke
     program = kernel.programs["_chunks"]
     builder = cast("_ChunkArguments", program.argument_builder)
     operands = builder.operands(
-        CoreBuildContext(
+        SolveBuildContext(
             state_action_space=kernel.root_context.state_action_space,
             next_regime_to_V_arr=frozendict(),
             next_regime_to_continuation=frozendict(),
@@ -1594,6 +1601,50 @@ def test_own_raw_and_full_evaluate_canonical_problem_once(  # noqa: PLR0915 - ke
     # Two own-state lanes and two distinct lagged-history outside-option lanes.
     assert len(numerical_calls) == 4, numerical_calls
     np.testing.assert_array_equal(sorted(numerical_calls), [5.0, 7.0, 7.0, 7.0])
+
+
+def _run_chunk_program(kernel: _PolicyQueryKernel) -> None:
+    program = kernel.programs["_chunks"]
+    builder = cast("_ChunkArguments", program.argument_builder)
+    operands = builder.operands(
+        SolveBuildContext(
+            state_action_space=kernel.root_context.state_action_space,
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
+            period=0,
+            ages=kernel.root_context.ages,
+        )
+    )
+    jax.block_until_ready(jax.jit(program.function)(bank=jnp.zeros((2, 1)), **operands))
+
+
+def test_the_kernel_owns_its_shared_evaluations_and_releases_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The traced evaluations live on the action kernel and die with it.
+
+    A second trace of the same program reuses them, and dropping the model frees
+    them.
+    """
+    monkeypatch.setattr(composition_queries, "_READ_STORED_OUTSIDE_VALUES", False)
+    model = _household(
+        newlywed=True, enable_jit=True, source_only=True, outside_lag=True
+    )
+    kernel = model._regimes["single_f"].solution.period_kernels[0]
+    assert isinstance(kernel, _PolicyQueryKernel)
+    canonical = kernel.definitions[kernel.root].context.Q_and_F_functions[0]
+    assert isinstance(canonical, _CollectiveQAndF | _TerminalCollectiveQAndF)
+    _run_chunk_program(kernel)
+    built = canonical.shared_evaluations.entries
+    assert built
+    _run_chunk_program(kernel)
+    assert canonical.shared_evaluations.entries == built
+
+    released = [weakref.ref(evaluation) for evaluation in built.values()]
+    del model, kernel, canonical, built
+    gc.collect()
+    assert all(ref() is None for ref in released)
 
 
 def _shifted_single(*, wealth: FloatND, level: FloatND) -> FloatND:
@@ -1659,7 +1710,7 @@ def _sharing_chunk_arguments(
     return cast(
         "Mapping[str, PytreeValue]",
         cast("_ChunkArguments", kernel.programs["_chunks"].argument_builder).operands(
-            CoreBuildContext(
+            SolveBuildContext(
                 state_action_space=kernel.root_context.state_action_space,
                 next_regime_to_V_arr=frozendict(),
                 next_regime_to_continuation=frozendict(),

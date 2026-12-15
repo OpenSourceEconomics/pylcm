@@ -192,7 +192,9 @@ def test_each_period_selects_its_first_admitted_rank(
         triple = kwargs["triple"]
         if triple[0] != "acting":
             return original_measure(**kwargs)
-        kwargs["cache"].memory[kwargs["variant_key"]] = synthetic_memory(1)
+        kwargs["cache"].add(
+            memory=frozendict({kwargs["variant_key"]: synthetic_memory(1)})
+        )
         if not leader:
             leader.append(triple)
         row = 0 if triple == leader[0] else 1

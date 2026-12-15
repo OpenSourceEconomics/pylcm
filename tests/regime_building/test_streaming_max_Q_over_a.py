@@ -16,6 +16,7 @@ from jax.core import ShapedArray
 from jax.extend.core import Jaxpr
 from numpy.testing import assert_allclose, assert_array_equal
 
+import _lcm.regime_building.max_Q_over_a as max_Q_over_a_module
 from _lcm.engine import StateActionSpace
 from _lcm.regime_building.collective import ParetoWeights, build_pareto_weights
 from _lcm.regime_building.max_Q_over_a import (
@@ -24,13 +25,14 @@ from _lcm.regime_building.max_Q_over_a import (
     get_max_Q_over_a,
     get_streaming_max_Q_over_a,
 )
-from _lcm.regime_building.Q_and_F import _expected_continuation_over_nodes
+from _lcm.regime_building.Q_and_F import QAndFParts, _expected_continuation_over_nodes
 from _lcm.solution.action_streaming import build_streaming_collective_max_Q_over_a
 from _lcm.solution.collective_action_reduction import (
     COLLECTIVE_HARD_MAX_REDUCTION,
     CollectiveHardMaxResult,
 )
 from _lcm.solution.contract import SolverBuildContext
+from _lcm.solution.feasibility import BoundedResult
 from _lcm.solution.grid_search import (
     _ActionStreamingDisposition,
     _classify_action_streaming,
@@ -68,7 +70,7 @@ from tests.single_member import SELF, SELF_PARETO_WEIGHTS, with_member_axis
 
 class _KernelKwargs(TypedDict):
     Q_and_F: Callable[..., tuple[FloatND, BoolND]]
-    batch_sizes: dict[StateName, int]
+    batch_sizes: frozendict[StateName, int]
     action_names: tuple[ActionName, ...]
     state_names: tuple[StateName, ...]
     co_map_state_names: NotRequired[tuple[StateName, ...]]
@@ -95,7 +97,7 @@ class _RouteOverrides(TypedDict, total=False):
 def _single(
     *,
     Q_and_F: Callable[..., tuple[FloatND, BoolND]],
-    batch_sizes: dict[StateName, int],
+    batch_sizes: frozendict[StateName, int],
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
     co_map_state_names: tuple[StateName, ...] = (),
@@ -147,7 +149,7 @@ def test_full_V_streaming_matches_dense_over_states_and_partial_action_tail(
 ) -> None:
     action_names = ("first", "second")
     state_names = ("row", "shift")
-    batch_sizes = {"row": 2, "shift": 0}
+    batch_sizes = frozendict({"row": 2, "shift": 0})
     arguments = {
         "first": jnp.array([0, 1]),
         "second": jnp.array([0, 1, 2]),
@@ -202,7 +204,7 @@ def test_feasible_nan_survives_a_large_whole_product_block(*, block_width: int) 
     raw_streamed = get_streaming_max_Q_over_a(
         **_single(
             Q_and_F=_feasible_nan_Q_and_F,
-            batch_sizes={"row": 0},
+            batch_sizes=frozendict({"row": 0}),
             action_names=("first", "second"),
             state_names=("row",),
         )
@@ -243,7 +245,7 @@ def test_full_V_streaming_matches_dense_signed_zero_across_width_one_blocks() ->
     }
     kernel_kwargs = _single(
         Q_and_F=_signed_zero_Q_and_F,
-        batch_sizes={},
+        batch_sizes=frozendict({}),
         action_names=("action",),
         state_names=(),
     )
@@ -295,7 +297,7 @@ def test_collective_full_V_streaming_matches_dense_with_one_household_winner(
 ) -> None:
     action_names = ("first", "second")
     state_names = ("row",)
-    batch_sizes = {"row": 0}
+    batch_sizes = frozendict({"row": 0})
     arguments = {
         "first": jnp.array([0, 1], dtype=jnp.int32),
         "second": jnp.array([0, 1, 2], dtype=jnp.int32),
@@ -375,7 +377,7 @@ def test_tied_household_objective_goes_to_the_first_member_at_every_width(
     shares = jnp.asarray([0.0, 0.25, 0.5, 0.75, 1.0])
     raw_streamed = get_streaming_max_Q_over_a(
         Q_and_F=_tied_shares_Q_and_F,
-        batch_sizes={"row": 0},
+        batch_sizes=frozendict({"row": 0}),
         action_names=action_order,
         state_names=("row",),
         members=("f", "m"),
@@ -401,7 +403,7 @@ _FULL_WIDTH_ROUTES: dict[str, tuple[_KernelKwargs, QAndFKwargs]] = {
     "single": (
         _single(
             Q_and_F=_Q_and_F,
-            batch_sizes={"row": 0, "shift": 0},
+            batch_sizes=frozendict({"row": 0, "shift": 0}),
             action_names=("first", "second"),
             state_names=("row", "shift"),
         ),
@@ -417,7 +419,7 @@ _FULL_WIDTH_ROUTES: dict[str, tuple[_KernelKwargs, QAndFKwargs]] = {
     "household": (
         {
             "Q_and_F": _tied_shares_Q_and_F,
-            "batch_sizes": {"row": 0},
+            "batch_sizes": frozendict({"row": 0}),
             "action_names": ("a", "b"),
             "state_names": ("row",),
             "members": ("f", "m"),
@@ -522,7 +524,7 @@ def _co_map_kernels() -> tuple[
 ]:
     kwargs = _single(
         Q_and_F=_co_mapped_Q_and_F,
-        batch_sizes={"kind": 0, "region": 0, "row": 0},
+        batch_sizes=frozendict({"kind": 0, "region": 0, "row": 0}),
         action_names=("action",),
         state_names=("kind", "region", "row"),
         co_map_state_names=("kind", "region"),
@@ -661,7 +663,7 @@ def test_streaming_co_map_layout_fails_closed(
         get_streaming_max_Q_over_a(
             **_single(
                 Q_and_F=_co_mapped_Q_and_F,
-                batch_sizes={"kind": 0, "region": 0, "row": 0},
+                batch_sizes=frozendict({"kind": 0, "region": 0, "row": 0}),
                 action_names=("action",),
                 state_names=state_names,
                 co_map_state_names=co_map_state_names,
@@ -894,7 +896,7 @@ def test_streaming_width_keyword_collision_fails_closed() -> None:
         get_streaming_max_Q_over_a(
             **_single(
                 Q_and_F=_parameter_width_collision_Q_and_F,
-                batch_sizes={},
+                batch_sizes=frozendict({}),
                 action_names=("action",),
                 state_names=(),
             )
@@ -909,7 +911,7 @@ def test_streaming_width_keyword_stays_separate_from_Q_parameter(
     selected_width_keyword = "_lcm_action_block_width_1"
     kernel_kwargs = _single(
         Q_and_F=_parameter_width_collision_Q_and_F,
-        batch_sizes={},
+        batch_sizes=frozendict({}),
         action_names=("action",),
         state_names=(),
     )
@@ -1142,13 +1144,13 @@ def _interpolated_kernel_kwargs(*, household: bool) -> _KernelKwargs:
     if not household:
         return _single(
             Q_and_F=_interpolated_Q_and_F,
-            batch_sizes={"wealth": 0},
+            batch_sizes=frozendict({"wealth": 0}),
             action_names=("consumption",),
             state_names=("wealth",),
         )
     return {
         "Q_and_F": _interpolated_couple_Q_and_F,
-        "batch_sizes": {"wealth": 0},
+        "batch_sizes": frozendict({"wealth": 0}),
         "action_names": ("consumption",),
         "state_names": ("wealth",),
         "members": _COUPLE,
@@ -1395,3 +1397,18 @@ def test_lottery_expectation_stores_no_integer_per_cell_action_and_node() -> Non
     per_node = n_cells * n_actions * math.prod(_LOTTERY_NODES)
 
     assert per_node not in _materialized_integer_sizes(hlo_text=hlo_text)
+
+
+def test_a_reducer_refuses_a_kernel_output_that_is_not_values_and_feasibility() -> None:
+    """Only a pair of values and feasibility, bare or bounded, reaches a reducer."""
+    Q = jnp.zeros(3)
+    F = jnp.ones(3, dtype=bool)
+    assert max_Q_over_a_module._value_and_feasibility((Q, F)) == (Q, F)
+    assert max_Q_over_a_module._value_and_feasibility(
+        BoundedResult(output=(Q, F), bound_status=())
+    ) == (Q, F)
+    for output in (QAndFParts(U=Q, F=F, CE=Q, Q=Q), (Q, F, jnp.zeros(3, dtype=int))):
+        with pytest.raises(TypeError, match="not its values and feasibility"):
+            max_Q_over_a_module._value_and_feasibility(
+                BoundedResult(output=output, bound_status=())
+            )

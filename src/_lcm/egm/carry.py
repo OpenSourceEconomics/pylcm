@@ -270,7 +270,7 @@ def _flatten_egm_carry_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_egm_carry(
     _aux: None,
-    children: Iterable[PytreeChild | EGMQueryData],  # noqa: IMM001 - JAX hands pytree children to this unflatten callback
+    children: Iterable[PytreeChild | EGMQueryData],
 ) -> EGMCarry:
     return _assemble_egm_carry(children=tuple(children))
 
@@ -347,7 +347,7 @@ def _flatten_owned_row_read_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_owned_row_read(
     _aux: None,
-    children: Iterable[PytreeChild],  # noqa: IMM001 - JAX hands pytree children to this unflatten callback
+    children: Iterable[PytreeChild],
 ) -> OwnedRowRead:
     """Restore temporary query batches and compiler roles without scalar checks."""
     leaves = tuple(children)

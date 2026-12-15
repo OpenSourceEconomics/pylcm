@@ -14,8 +14,8 @@ from _lcm.egm.carry import EGMCarry
 from _lcm.egm.published_policy import NBEGMGridPolicy
 from _lcm.egm.upper_envelope.query import ComparisonArithmetic
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     MaterializedCoreProgram,
+    SolveBuildContext,
     _value_read_argument_leaf,
     core_program_graph,
     materialize_core_program,
@@ -329,7 +329,7 @@ def test_width_changes_the_lowered_computation(axis: str) -> None:
     assert isinstance(kernel, _RideAlongNBEGMPeriodKernel)
     materialized = materialize_core_program(
         program=core_program_graph(kernel=kernel)["replay"],
-        context=CoreBuildContext(**context),
+        context=SolveBuildContext(**context),
     )
     full_widths = frozendict(
         {item.name: item.extent for item in materialized.requirements.axes}
@@ -411,7 +411,7 @@ def test_interval_coordinates_do_not_replace_a_legal_user_state() -> None:
     materialized = materialize_core_program(
         program=core_program_graph(kernel=kernel)["replay"],
         context=replace(
-            CoreBuildContext(**context),
+            SolveBuildContext(**context),
             state_action_space=replace(
                 space, states=frozendict({**space.states, name: points})
             ),
@@ -465,7 +465,7 @@ def test_default_interval_stream_preserves_the_dense_period(
     assert np.isfinite(np.asarray(child.breakpoints)).any()
     materialized = materialize_core_program(
         program=core_program_graph(kernel=kernel)["replay"],
-        context=CoreBuildContext(**context),
+        context=SolveBuildContext(**context),
     )
     resolved = resolve_core_program(
         program=materialized,

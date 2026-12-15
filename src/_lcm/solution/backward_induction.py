@@ -17,6 +17,7 @@ import inspect
 import logging
 import math
 import os
+import threading
 import time
 import uuid
 from collections.abc import (
@@ -53,7 +54,6 @@ from _lcm.execution.compiler_memory import (
     is_device_out_of_memory,
 )
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
@@ -63,6 +63,7 @@ from _lcm.execution.core_program import (
     ProgramScope,
     ReducedAxis,
     ResolvedCoreProgram,
+    SolveBuildContext,
     TiledOutputAxis,
     ValueRead,
     _value_read_argument_leaf,
@@ -346,11 +347,42 @@ class _GatherCheck:
     """Whether the classifier could not read the program completely."""
 
 
-# Fusion verdicts by runtime-executable identity, each held with its executable:
-# the backend's loaded executable, or the compiled stage where JAX exposes none.
-type GatherChecks = dict[  # noqa: IMM002 - cache: fusion verdicts per executable, filled as executables compile
-    int, tuple[xla_client.LoadedExecutable | jax.stages.Compiled, _GatherCheck]
-]
+class GatherChecks:
+    """Fusion verdicts by runtime-executable identity, filled as executables compile.
+
+    Each verdict is held with its executable, the backend's loaded executable or
+    the compiled stage where JAX exposes none, so its id is not reused while
+    cached. Writers replace the snapshot under the lock; readers take it without.
+    """
+
+    __slots__ = ("_checks", "_lock")
+
+    def __init__(self) -> None:
+        self._checks: frozendict[
+            int, tuple[xla_client.LoadedExecutable | jax.stages.Compiled, _GatherCheck]
+        ] = frozendict()
+        self._lock = threading.Lock()
+
+    def __len__(self) -> int:
+        return len(self._checks)
+
+    def get(
+        self, executable: xla_client.LoadedExecutable | jax.stages.Compiled
+    ) -> _GatherCheck | None:
+        """The verdict cached for `executable`, if any."""
+        entry = self._checks.get(id(executable))
+        return None if entry is None else entry[1]
+
+    def add(
+        self,
+        *,
+        executable: xla_client.LoadedExecutable | jax.stages.Compiled,
+        check: _GatherCheck,
+    ) -> None:
+        """Cache the verdict for `executable`."""
+        with self._lock:
+            self._checks = self._checks | {id(executable): (executable, check)}
+
 
 # The age of a gated edge's fold period: a Python time coordinate, a concrete or
 # traced scalar array of any integer or float width, or `None` where no age is known.
@@ -415,16 +447,46 @@ class ExecutableCache:
     hold, which every program reads as an operand.
     """
 
-    compiled: dict[Hashable, jax.stages.Compiled] = dataclasses.field(  # noqa: IMM001 - cache: executables shared across solves
-        default_factory=dict  # noqa: IMM003 - cache: executables shared across solves
+    _compiled: frozendict[Hashable, jax.stages.Compiled] = dataclasses.field(
+        default=frozendict(), init=False
     )
-    """Executable of every lowering key compiled so far."""
-    labels: dict[Hashable, str] = dataclasses.field(default_factory=dict)  # noqa: IMM001, IMM003 - cache: labels of the shared executables
-    """Readable name of every compiled lowering key."""
-    memory: dict[Hashable, CompilerMemoryReservation] = dataclasses.field(  # noqa: IMM001 - cache: compiler reservations of the shared executables
-        default_factory=dict  # noqa: IMM003 - cache: compiler reservations of the shared executables
+    _labels: frozendict[Hashable, str] = dataclasses.field(
+        default=frozendict(), init=False
     )
-    """Compiler memory reservation of every lowering key admitted under a budget."""
+    _memory: frozendict[Hashable, CompilerMemoryReservation] = dataclasses.field(
+        default=frozendict(), init=False
+    )
+    _lock: threading.Lock = dataclasses.field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
+
+    @property
+    def compiled(self) -> frozendict[Hashable, jax.stages.Compiled]:
+        """Executable of every lowering key compiled so far."""
+        return self._compiled
+
+    @property
+    def labels(self) -> frozendict[Hashable, str]:
+        """Readable name of every compiled lowering key."""
+        return self._labels
+
+    @property
+    def memory(self) -> frozendict[Hashable, CompilerMemoryReservation]:
+        """Compiler memory reservation of every lowering key admitted under a budget."""
+        return self._memory
+
+    def add(
+        self,
+        *,
+        compiled: frozendict[Hashable, jax.stages.Compiled] = frozendict(),
+        labels: frozendict[Hashable, str] = frozendict(),
+        memory: frozendict[Hashable, CompilerMemoryReservation] = frozendict(),
+    ) -> None:
+        """Publish entries; readers take the snapshots without the lock."""
+        with self._lock:
+            object.__setattr__(self, "_compiled", self._compiled | compiled)
+            object.__setattr__(self, "_labels", self._labels | labels)
+            object.__setattr__(self, "_memory", self._memory | memory)
 
 
 def solve(  # noqa: C901, PLR0912, PLR0915
@@ -591,7 +653,9 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 ),
                 process_grid_resolver=process_grid_resolver,
                 call_id=call_id,
-                gather_checks={} if gather_checks is None else gather_checks,
+                gather_checks=GatherChecks()
+                if gather_checks is None
+                else gather_checks,
                 executable_cache=executable_cache,
                 structural_blueprints=structural_blueprints,
                 base_state_action_spaces=base_state_action_spaces,
@@ -5613,7 +5677,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         selected_cores: dict[_CoreTriple, PlannedCore] = {}
         selected_fallbacks: dict[_CoreTriple, PlannedCore] = {}
         if gather_checks is None:
-            gather_checks = {}
+            gather_checks = GatherChecks()
         # Budget refusals are collected across every core so the caller narrows
         # them all before one re-plan; any other planning error stays fatal.
         budget_refusals: list[_CellBudgetError] = []
@@ -5985,8 +6049,7 @@ def _checked_gather_fusion(
     it is first read, and is reported unknown, never fused.
     """
     executable = compiled.runtime_executable() or compiled
-    cached = gather_checks.get(id(executable))
-    check = None if cached is None else cached[1]
+    check = gather_checks.get(executable)
     if check is None:
         try:
             check = _GatherCheck(
@@ -6006,8 +6069,7 @@ def _checked_gather_fusion(
                 error,
             )
             check = _GatherCheck(materialised=None, unknown=True)
-        # The entry holds the executable, so its id is not reused while cached.
-        gather_checks[id(executable)] = (executable, check)
+        gather_checks.add(executable=executable, check=check)
     return check
 
 
@@ -6306,7 +6368,8 @@ class _RankedCandidateSource:
 
     def __post_init__(self) -> None:
         """Start with no core queued for the wave after this one."""
-        self._queued: dict[_CoreTriple, int] = {}  # noqa: IMM001 - ledger: the next wave's ranks, one per refusal of this wave
+        self._queued: frozendict[_CoreTriple, int] = frozendict()
+        """The next wave's ranks, one per refusal of this wave."""
 
     def pending(self) -> tuple[_CoreTriple, ...]:
         """Name the cores this wave evaluates, in their established order."""
@@ -6334,7 +6397,7 @@ class _RankedCandidateSource:
                 frontier_lengths=self.frontier.frontier_lengths,
             )
             if position is not None:
-                self._queued[triple] = position
+                self._queued = self._queued | {triple: position}
 
     def note_variants(
         self,
@@ -6348,8 +6411,7 @@ class _RankedCandidateSource:
 
     def advance(self) -> tuple[_CoreTriple, ...]:
         """Open the next wave over the cores a refusal queued for it."""
-        self.positions = frozendict(self._queued)
-        self._queued.clear()
+        self.positions, self._queued = self._queued, frozendict()
         return self.pending()
 
 
@@ -6373,9 +6435,16 @@ class _BoundedCandidateSource:
 
     def __post_init__(self) -> None:
         """Start with no core queued and no single-width core decided."""
-        self._queued: dict[_CoreTriple, frozendict[str, int]] = {}  # noqa: IMM001 - ledger: the next wave's proposals, one per verdict of this wave
-        self._single_admitted: dict[_CoreTriple, frozendict[str, int]] = {}  # noqa: IMM001 - ledger: single-width cores admitted so far
-        self._variants: dict[_CoreTriple, dict[Hashable, bool]] = {}  # noqa: IMM001 - ledger: per core, each key's first verdict over the waves
+        self._queued: frozendict[_CoreTriple, frozendict[str, int]] = frozendict()
+        """The next wave's proposals, one per verdict of this wave."""
+        self._single_admitted: frozendict[_CoreTriple, frozendict[str, int]] = (
+            frozendict()
+        )
+        """The single-width cores admitted so far."""
+        self._variants: frozendict[_CoreTriple, frozendict[Hashable, bool]] = (
+            frozendict()
+        )
+        """Per core, each key's first verdict over the waves."""
 
     def pending(self) -> tuple[_CoreTriple, ...]:
         """Name the cores this wave evaluates, in their established order."""
@@ -6398,7 +6467,9 @@ class _BoundedCandidateSource:
         selector = self.selectors[triple]
         if selector is None:
             if admitted:
-                self._single_admitted[triple] = self.proposals[triple]
+                self._single_admitted = self._single_admitted | {
+                    triple: self.proposals[triple]
+                }
             return
         selector.record(
             widths=self.proposals[triple],
@@ -6409,7 +6480,7 @@ class _BoundedCandidateSource:
         )
         proposal = selector.propose()
         if proposal is not None:
-            self._queued[triple] = proposal
+            self._queued = self._queued | {triple: proposal}
 
     def note_variants(
         self,
@@ -6427,15 +6498,15 @@ class _BoundedCandidateSource:
         neither waited on the other. A key reached again by a later evaluation
         of the same core keeps the verdict of its first appearance.
         """
-        seen = self._variants.setdefault(triple, {})
-        for key in keys:
-            if key not in seen:
-                seen[key] = key not in compiled_before
+        seen = self._variants.get(triple, frozendict())
+        first = frozendict(
+            {key: key not in compiled_before for key in keys if key not in seen}
+        )
+        self._variants = self._variants | {triple: first | seen}
 
     def advance(self) -> tuple[_CoreTriple, ...]:
         """Open the next wave over the cores whose search proposed another width."""
-        self.proposals = frozendict(self._queued)
-        self._queued.clear()
+        self.proposals, self._queued = self._queued, frozendict()
         return self.pending()
 
     def selected(self, *, triple: _CoreTriple) -> frozendict[str, int] | None:
@@ -6551,7 +6622,7 @@ def _measure_variant(
             compiled=cache.compiled[variant_key],
             widths=resolved_program.tile_widths,
         )
-        cache.memory[variant_key] = memory
+        cache.add(memory=frozendict({variant_key: memory}))
         _log_kernel_memory(
             compiled=cache.compiled[variant_key],
             label=cache.labels[variant_key],
@@ -6631,7 +6702,7 @@ def _lower_and_compile_wave(
                     f"({coordinate_kind(ages)} {ages.values[period].item()}, "
                     f"widths={dict(resolved.tile_widths)!r})"
                 )
-                cache.labels[lowering_key] = label
+                cache.add(labels=frozendict({lowering_key: label}))
                 log_module_fanout(
                     label=label,
                     n_triples=n_triples_per_lowering[lowering_key],
@@ -6750,16 +6821,23 @@ class CompilationWave:
         self._cache = cache
         self._compile_phase = compile_phase
         self._refusable = refusable
-        self.out_of_memory: dict[Hashable, BaseException] = {}  # noqa: IMM001 - ledger: compiles that ran out of memory in this wave
-        self._refusable_futures: dict[  # noqa: IMM001 - ledger: the wave's refusable compiles in flight
+        # The wave's ledgers, each replaced as a lowering is submitted or a
+        # compile is refused.
+        self.out_of_memory: frozendict[Hashable, BaseException] = frozendict()
+        """The compiles that ran out of memory in this wave."""
+        self._refusable_futures: frozendict[
             Future[tuple[Hashable, jax.stages.Compiled]], Hashable
-        ] = {}
-        self._futures: dict[Future[tuple[Hashable, jax.stages.Compiled]], str] = {}  # noqa: IMM001 - ledger: the wave's compiles in flight
-        self._futures_by_key: dict[  # noqa: IMM001 - ledger: the wave's compiles in flight, by key
+        ] = frozendict()
+        self._futures: frozendict[Future[tuple[Hashable, jax.stages.Compiled]], str] = (
+            frozendict()
+        )
+        self._futures_by_key: frozendict[
             Hashable, tuple[Future[tuple[Hashable, jax.stages.Compiled]], str]
-        ] = {}
-        self._out_info: dict[Hashable, ShapeDtypePytree] = {}  # noqa: IMM001 - ledger: output templates of the wave's lowerings
-        self._publishers: dict[Hashable, Callable[..., None] | None] = {}  # noqa: IMM001 - ledger: publishers of the wave's lowerings
+        ] = frozendict()
+        self._out_info: frozendict[Hashable, ShapeDtypePytree] = frozendict()
+        self._publishers: frozendict[Hashable, Callable[..., None] | None] = (
+            frozendict()
+        )
 
     def __enter__(self) -> Self:
         return self
@@ -6835,12 +6913,12 @@ class CompilationWave:
         )
         context = contextvars.copy_context()
         future = self._pool.submit(lambda: context.run(compile_one))
-        self._futures[future] = label
+        self._futures = self._futures | {future: label}
         if lowering_key in self._refusable:
-            self._refusable_futures[future] = lowering_key
-        self._futures_by_key[lowering_key] = (future, label)
-        self._out_info[lowering_key] = low.out_info
-        self._publishers[lowering_key] = publish
+            self._refusable_futures = self._refusable_futures | {future: lowering_key}
+        self._futures_by_key = self._futures_by_key | {lowering_key: (future, label)}
+        self._out_info = self._out_info | {lowering_key: low.out_info}
+        self._publishers = self._publishers | {lowering_key: publish}
 
     # keyword-only-exempt: library-callback=contextlib.AbstractContextManager
     def __exit__(
@@ -6864,7 +6942,7 @@ class CompilationWave:
                 raise
             executables[lowering_key] = executable
         self._pool.shutdown()
-        self._cache.compiled.update(executables)
+        self._cache.add(compiled=frozendict(executables))
         for lowering_key, publish in self._publishers.items():
             if publish is not None and lowering_key not in self.out_of_memory:
                 publish(executable=self._cache.compiled[lowering_key])
@@ -6888,7 +6966,7 @@ class CompilationWave:
         lowering_key = self._refusable_futures.get(future)
         if lowering_key is None or not is_device_out_of_memory(error=error):
             return False
-        self.out_of_memory[lowering_key] = error
+        self.out_of_memory = self.out_of_memory | {lowering_key: error}
         return True
 
 
@@ -7658,7 +7736,7 @@ def _build_structural_blueprint(
             regime_name=regime_name,
             next_edge_to_V_arr=next_edge_to_V_arr,
         )
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=(
                 state_action_space
                 if binding is None

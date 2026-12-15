@@ -14,7 +14,7 @@ from _lcm.egm.continuation import ContinuationPlan, bind_continuation
 from _lcm.egm.nbegm_query import NBEGMQuery
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from _lcm.execution.core_program import (
-    CoreBuildContext,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
     select_programs,
@@ -276,7 +276,7 @@ def test_parent_reads_off_grid_finite_nb_value_and_associated_marginal() -> None
     program = kernel.core_programs()["main"]
     plan = _assert_parent_query_authority(model=model, plan=kernel.continuation_plan)
     arguments = materialize_core_program(
-        program=program, context=CoreBuildContext(**context)
+        program=program, context=SolveBuildContext(**context)
     ).arguments
     carries = arguments["next_regime_to_continuation"]
     assert isinstance(carries, Mapping)

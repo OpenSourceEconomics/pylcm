@@ -153,6 +153,7 @@ def reroute_rows_without_feasible_action(
             projector = leg.fallback_state_projector
             projected = _call_vmapped_with_accepted_kwargs(
                 func=projector,
+                calls=edge.population_calls,
                 batched_kwargs=original_target_states,
                 static_kwargs=frozendict(
                     {

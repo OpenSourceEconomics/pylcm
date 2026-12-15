@@ -37,7 +37,6 @@ import numpy as np
 from dags import concatenate_functions, get_free_arguments
 from dags.tree import qname_from_tree_path
 
-from _lcm.additive_shock_transition import AdditiveShockTransition
 from _lcm.probability import is_represented_zero
 from _lcm.regime_building.V import (
     VInterpolationInfo,
@@ -65,6 +64,7 @@ from _lcm.typing import (
 )
 from _lcm.utils.functools import get_union_of_args
 from _lcm.zero_safe import scaled_joint_weight
+from lcm.additive_shock_transition import AdditiveShockTransition
 from lcm.exceptions import ModelInitializationError
 from lcm.grids import IrregSpacedGrid, LinSpacedGrid
 from lcm.typing import Float1D, FloatND, Int1D, IntND, ScalarInt, UserFunction
@@ -286,7 +286,7 @@ def plan_shock_average(
             ),
         )
 
-    shock_args = get_union_of_args([_shock_function(functions=functions, law=law)])
+    shock_args = get_union_of_args(_shock_function(functions=functions, law=law))
     # The averaged value's leading axes follow the order in which the shock's
     # signatures declare its inputs, not the written order of `conditioners`.
     conditioners = tuple(
@@ -508,7 +508,7 @@ def get_shock_average_reader(
     inner = concatenate_functions(
         functions=funcs, targets="__fval__", set_annotations=True
     )
-    inner_args = frozenset(get_union_of_args([inner]))
+    inner_args = frozenset(get_union_of_args(inner))
     points_param = (
         qname_from_tree_path((plan.state_name, "points")) if runtime_points else None
     )
@@ -913,7 +913,7 @@ def _reads_only(
     """Return whether a function reads nothing but parameters and time."""
     if allowed_inputs is None or not callable(func):
         return False
-    return get_union_of_args([func]) <= allowed_inputs | _TIME_NAMES
+    return get_union_of_args(func) <= allowed_inputs | _TIME_NAMES
 
 
 def _support_name(

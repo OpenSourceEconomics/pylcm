@@ -2625,12 +2625,14 @@ class _AdaptiveNodeSolver:
     logger: logging.Logger
     """Logger the adjuster kernel reports through."""
 
-    _cache: dict[float, OuterCandidateResult] = field(default_factory=dict, init=False)  # noqa: IMM001, IMM003 - cache: this solver's own solved outer nodes, handed out only as a `solved` snapshot
-    """Node value to its solved candidate."""
+    _cache: frozendict[float, OuterCandidateResult] = field(
+        default=frozendict(), init=False
+    )
+    """Node value to its solved candidate; replaced as each chunk is solved."""
 
     def solved(self) -> frozendict[float, OuterCandidateResult]:
         """Return the candidates solved so far, by node value."""
-        return frozendict(self._cache)
+        return self._cache
 
     def __call__(self, nodes_arr: Float1D) -> FloatND:
         """Return the candidate values on `nodes_arr`, stacked in request order.
@@ -2661,7 +2663,12 @@ class _AdaptiveNodeSolver:
             jax.block_until_ready(
                 [(result.V_arr, result.carry) for result in chunk_results]
             )
-            self._cache.update(zip(chunk, chunk_results, strict=True))
+            # One solver serves one period on one thread, so no lock is needed.
+            object.__setattr__(
+                self,
+                "_cache",
+                self._cache | frozendict(zip(chunk, chunk_results, strict=True)),
+            )
         return jnp.stack([self._cache[node].V_arr for node in requested])
 
 

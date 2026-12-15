@@ -24,13 +24,14 @@ releases first, so a dropped runtime's entries are gone before any lookup can
 observe them.
 """
 
+import queue
 import threading
 import weakref
-from collections import OrderedDict
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 
 from _lcm.simulation.chunk_planning import SimulationChunkProfile
+from _lcm.utils.containers import without_key
 
 # Capacity policy: documented, fixed bounds shared by every model runtime in
 # this process. Both bounds are enforced together; either one being exceeded
@@ -96,26 +97,33 @@ class ChunkProfileCacheRegistry[ProfileT]:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._entries: OrderedDict[  # noqa: IMM001 - cache: process-wide LRU of chunk profiles, mutated under _lock
+        # Writers replace these snapshots under `_lock`; recency is the explicit
+        # `_order`, least recently used first, never the mapping's own order.
+        self._entries: frozendict[
             tuple[int, Hashable], _ProfileCacheEntry[ProfileT]
-        ] = OrderedDict()
+        ] = frozendict()
+        self._order: tuple[tuple[int, Hashable], ...] = ()
         self._metadata_bytes = 0
-        self._in_flight: dict[tuple[int, Hashable], threading.Event] = {}  # noqa: IMM001 - cache: in-flight profile builds, mutated under _lock
-        self._watched_token_ids: set[int] = set()  # noqa: IMM001 - cache: token ids with a release callback, mutated under _lock
-        self._released_token_ids: list[int] = []  # noqa: IMM001 - ledger: ids a weakref callback appends without the lock, drained under _lock
+        self._in_flight: frozendict[tuple[int, Hashable], threading.Event] = (
+            frozendict()
+        )
+        self._watched_token_ids: frozenset[int] = frozenset()
+        # A weak-reference callback may run while `_lock` is held, so released
+        # ids travel through a reentrant queue it can put to without the lock.
+        self._released_token_ids: queue.SimpleQueue[int] = queue.SimpleQueue()
 
     def clear(self) -> None:
         """Drop every cached profile; used only by tests and explicit resets."""
         with self._lock:
-            self._entries.clear()
+            self._entries = frozendict()
+            self._order = ()
             self._metadata_bytes = 0
-            self._watched_token_ids.clear()
-            self._released_token_ids.clear()
+            self._watched_token_ids = frozenset()
+            self._released_token_ids = queue.SimpleQueue()
 
     def __len__(self) -> int:
         self._release_dropped_runtimes()
-        with self._lock:
-            return len(self._entries)
+        return len(self._entries)
 
     @property
     def metadata_bytes(self) -> int:
@@ -127,23 +135,25 @@ class ChunkProfileCacheRegistry[ProfileT]:
     def _release_dropped_runtimes(self) -> None:
         """Drop the entries of every runtime whose token has become unreachable.
 
-        `list.pop` under the GIL is the only mutation a weak-reference
-        callback performs, so this can take the registry lock safely while a
-        collection is in progress.
+        A weak-reference callback only puts to the reentrant queue, so this can
+        take the registry lock safely while a collection is in progress.
         """
-        pending: list[int] = []
+        dropped: frozenset[int] = frozenset()
         while True:
             try:
-                pending.append(self._released_token_ids.pop())
-            except IndexError:
+                dropped = dropped | {self._released_token_ids.get_nowait()}
+            except queue.Empty:
                 break
-        if not pending:
+        if not dropped:
             return
-        dropped = set(pending)
         with self._lock:
-            self._watched_token_ids -= dropped
-            for full_key in [k for k in self._entries if k[0] in dropped]:
-                self._metadata_bytes -= self._entries.pop(full_key).metadata_bytes
+            self._watched_token_ids = self._watched_token_ids - dropped
+            released = tuple(key for key in self._order if key[0] in dropped)
+            self._metadata_bytes -= sum(
+                self._entries[key].metadata_bytes for key in released
+            )
+            self._order = tuple(key for key in self._order if key[0] not in dropped)
+            self._entries = frozendict({key: self._entries[key] for key in self._order})
 
     def get_or_build(
         self,
@@ -171,12 +181,15 @@ class ChunkProfileCacheRegistry[ProfileT]:
             with self._lock:
                 cached = self._entries.get(full_key)
                 if cached is not None:
-                    self._entries.move_to_end(full_key)
+                    self._order = (
+                        *(other for other in self._order if other != full_key),
+                        full_key,
+                    )
                     return cached.profile
                 event = self._in_flight.get(full_key)
                 if event is None:
                     event = threading.Event()
-                    self._in_flight[full_key] = event
+                    self._in_flight = self._in_flight | {full_key: event}
                     owns_build = True
                 else:
                     owns_build = False
@@ -189,13 +202,13 @@ class ChunkProfileCacheRegistry[ProfileT]:
                 profile = build()
             except BaseException:
                 with self._lock:
-                    del self._in_flight[full_key]
+                    self._in_flight = without_key(mapping=self._in_flight, key=full_key)
                 event.set()
                 raise
             self._watch(runtime_token=runtime_token)
             with self._lock:
                 self._publish(full_key=full_key, profile=profile)
-                del self._in_flight[full_key]
+                self._in_flight = without_key(mapping=self._in_flight, key=full_key)
             event.set()
             return profile
 
@@ -205,23 +218,29 @@ class ChunkProfileCacheRegistry[ProfileT]:
         with self._lock:
             if token_id in self._watched_token_ids:
                 return
-            self._watched_token_ids.add(token_id)
-        weakref.finalize(runtime_token, self._released_token_ids.append, token_id)
+            self._watched_token_ids = self._watched_token_ids | {token_id}
+        weakref.finalize(runtime_token, self._released_token_ids.put, token_id)
 
     def _publish(self, *, full_key: tuple[int, Hashable], profile: ProfileT) -> None:
-        """Insert one entry and evict LRU entries until both bounds hold."""
+        """Insert one entry and evict LRU entries until both bounds hold.
+
+        The caller holds `_lock`.
+        """
         metadata_bytes = _estimate_metadata_bytes(profile=profile)
-        self._entries[full_key] = _ProfileCacheEntry(
-            profile=profile, metadata_bytes=metadata_bytes
-        )
-        self._entries.move_to_end(full_key)
-        self._metadata_bytes += metadata_bytes
-        while self._entries and (
-            len(self._entries) > PROFILE_CACHE_MAX_ENTRIES
-            or self._metadata_bytes > PROFILE_CACHE_MAX_METADATA_BYTES
+        order = (*(other for other in self._order if other != full_key), full_key)
+        entries = self._entries | {
+            full_key: _ProfileCacheEntry(profile=profile, metadata_bytes=metadata_bytes)
+        }
+        total = sum(entries[key].metadata_bytes for key in order)
+        while order and (
+            len(order) > PROFILE_CACHE_MAX_ENTRIES
+            or total > PROFILE_CACHE_MAX_METADATA_BYTES
         ):
-            _, evicted = self._entries.popitem(last=False)
-            self._metadata_bytes -= evicted.metadata_bytes
+            total -= entries[order[0]].metadata_bytes
+            order = order[1:]
+        self._order = order
+        self._entries = frozendict({key: entries[key] for key in order})
+        self._metadata_bytes = total
 
 
 _REGISTRY = ChunkProfileCacheRegistry[SimulationChunkProfile]()

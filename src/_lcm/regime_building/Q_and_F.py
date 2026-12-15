@@ -14,7 +14,7 @@ import dataclasses
 import functools
 import inspect
 import operator
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple, cast, no_type_check
 
@@ -101,7 +101,7 @@ from _lcm.typing import (
     TransitionFunctionName,
     TransitionFunctionsMapping,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import SharedCache, unique_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.functools import get_union_of_args
@@ -281,6 +281,8 @@ class EvaluatedQAndF(NamedTuple):
 
 
 type BoundedActionOutput = QAndFParts | tuple[FloatND, BoolND, *tuple[IntND, ...]]
+# A kernel's traced evaluations, keyed by abstract signature.
+type SharedEvaluations = SharedCache[Hashable, Callable[..., EvaluatedQAndF]]
 type CanonicalActionKernel = _CollectiveQAndF | _TerminalCollectiveQAndF
 
 
@@ -742,6 +744,15 @@ class _TerminalCollectiveQAndF:
     arg_names: tuple[ReferenceName, ...]
     """The published argument names, in order."""
 
+    @functools.cached_property
+    def shared_evaluations(self) -> SharedEvaluations:
+        """This kernel's traced evaluations, one per abstract signature.
+
+        Two threads reaching a fresh kernel at once may each build a table; the
+        losing one is dropped and its evaluations are traced once more.
+        """
+        return SharedCache()
+
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
@@ -1097,7 +1108,7 @@ def _build_same_period_ref_reader(
     # call in `SAME_PERIOD_PARAMS_ARG[ref.regime]` under their qname in the
     # reference regime's OWN namespace.
     interpolator_extra_qnames = _reference_interpolator_param_qnames(
-        extra_args=get_union_of_args([interpolator])
+        extra_args=get_union_of_args(interpolator)
         - coordinate_names
         - {_REF_V_ARR_NAME},
         ref=ref,
@@ -1541,6 +1552,15 @@ class _CollectiveQAndF:
     )
     """Assembles `W_objective`'s further arguments from the cell."""
 
+    @functools.cached_property
+    def shared_evaluations(self) -> SharedEvaluations:
+        """This kernel's traced evaluations, one per abstract signature.
+
+        Two threads reaching a fresh kernel at once may each build a table; the
+        losing one is dropped and its evaluations are traced once more.
+        """
+        return SharedCache()
+
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
@@ -1723,7 +1743,7 @@ class _MemberAggregator:
                     CE=CE[..., member],
                     **{
                         name: kwargs[name]
-                        for name in get_union_of_args([aggregator])
+                        for name in get_union_of_args(aggregator)
                         if name in kwargs
                     },
                 )
@@ -2852,7 +2872,7 @@ def _can_reuse_linear_process_expectations(
         *(row.distance for row in edges.values()),
     ]
     try:
-        return not bool(get_union_of_args(producers) & set(edges))
+        return not bool(get_union_of_args(*producers) & set(edges))
     except TypeError, ValueError:
         return False
 
@@ -3796,7 +3816,7 @@ def _fail_if_a_draw_reads_a_sibling_draw(
         ModelInitializationError: If a draw's weights read a sibling draw.
 
     """
-    read_draws = sorted(get_union_of_args([lottery_weights]) & set(stochastic_names))
+    read_draws = sorted(get_union_of_args(lottery_weights) & set(stochastic_names))
     if not read_draws:
         return
     named = ", ".join(f"'{name}'" for name in read_draws)
@@ -4430,13 +4450,13 @@ def _build_target_continuation(
         next_V=productmap(
             func=mapped_interpolator,
             variables=node_variables,
-            batch_sizes=dict.fromkeys(node_variables, 0),
+            batch_sizes=frozendict.fromkeys(node_variables, 0),
         ),
         # Read off the MAPPED interpolator: a gated target's gate carries free
         # parameters of its own, and naming them here is how they reach the
         # kernel.
         extra_param_names=frozenset(
-            get_union_of_args([mapped_interpolator])
+            get_union_of_args(mapped_interpolator)
             - set(bundle)
             - {V_arr_name}
             - set(averaged_inputs)
@@ -4918,7 +4938,7 @@ def _co_mapped_landing_names(
         declares.
 
     """
-    declared = get_union_of_args([mapped_interpolator])
+    declared = get_union_of_args(mapped_interpolator)
     return frozenset(
         landing
         for name in co_map_state_names
@@ -5161,7 +5181,7 @@ def _get_arg_names_of_Q_and_F(
         exclude.
 
     """
-    return tuple((get_union_of_args(deps) | include) - exclude)
+    return tuple((get_union_of_args(*deps) | include) - exclude)
 
 
 def _get_joint_weights_function(
@@ -5194,7 +5214,7 @@ def _get_joint_weights_function(
     _outer = _OuterJointWeights(arg_names=tuple(arg_names))
     variables = tuple(arg_names)
     return productmap(
-        func=_outer, variables=variables, batch_sizes=dict.fromkeys(variables, 0)
+        func=_outer, variables=variables, batch_sizes=frozendict.fromkeys(variables, 0)
     )
 
 

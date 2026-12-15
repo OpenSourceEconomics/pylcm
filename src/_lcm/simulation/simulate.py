@@ -195,7 +195,7 @@ from _lcm.solution.feasibility import (
 from _lcm.solution.host_values import (
     StoredPolicies,
     StoredValues,
-    device_copies_of_view,
+    _ViewPeriods,
     is_device_read_view,
     prefetch_from_view,
 )
@@ -593,10 +593,8 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
             else None
         )
 
-        chunk_results: list[
-            dict[RegimeName, dict[int, PeriodRegimeSimulationData]]
-        ] = []
-        dissolution_records: list[DissolutionFallback] = []
+        chunk_results: list[AgentChunkResults] = []
+        dissolution_records: tuple[DissolutionFallback, ...] = ()
         completed_setup = (
             None
             if prepared_chunks is None
@@ -624,85 +622,80 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
         with solve_phase(
             name="simulation_chunks_by_period", logger=logger, call_id=call_id
         ):
-            chunk_records: list[list[DissolutionFallback]] = [[] for _ in windows]
-            chunk_results.extend(
-                _simulate_windows_period_by_period(
-                    chunks=tuple(
-                        _agent_chunk_periods(
-                            inputs=AgentChunkInputs(
-                                initial_states=frozendict(
-                                    {
-                                        name: _population_window(
-                                            array=array, window=window, memory=memory
-                                        )
-                                        for name, array in initial_states.items()
-                                    }
-                                ),
-                                initial_regime_ids=_population_window(
-                                    array=initial_conditions["regime_id"],
-                                    window=window,
-                                    memory=memory,
-                                ),
-                                initial_own_member=_population_window(
-                                    array=initial_own_member,
-                                    window=window,
-                                    memory=memory,
-                                ),
-                                starting_periods=_population_window(
-                                    array=starting_periods, window=window, memory=memory
-                                ),
-                                n_agents=n_agents,
-                                agent_slice=window,
-                                original_n_agents=original_n_agents,
-                                regimes=regimes,
-                                regime_names_to_ids=regime_names_to_ids,
-                                regime_ids_to_names=regime_ids_to_names,
-                                period_to_regime_to_V_arr=period_to_regime_to_V_arr,
-                                period_to_regime_to_sim_policy=(
-                                    period_to_regime_to_sim_policy
-                                ),
-                                period_to_regime_to_replay_reader=(
-                                    period_to_regime_to_replay_reader
-                                ),
-                                flat_params=flat_params,
-                                ages=ages,
-                                seed=seed,
-                                taste_shock_seed=taste_shock_seed,
-                                taste_addresses=taste_addresses,
-                                logger=logger,
-                                device_ids=device_ids,
+            windows_results, windows_records = _simulate_windows_period_by_period(
+                chunks=tuple(
+                    _agent_chunk_periods(
+                        inputs=AgentChunkInputs(
+                            initial_states=frozendict(
+                                {
+                                    name: _population_window(
+                                        array=array, window=window, memory=memory
+                                    )
+                                    for name, array in initial_states.items()
+                                }
+                            ),
+                            initial_regime_ids=_population_window(
+                                array=initial_conditions["regime_id"],
+                                window=window,
                                 memory=memory,
-                                call_inputs=call_inputs,
-                                process_grid_resolver=process_grid_resolver,
-                                shock_paths=shock_paths,
-                                current_iid_overrides=current_iid_overrides,
-                                node_axis_inputs=node_axis_inputs,
-                                process_code_reads=process_code_reads,
-                                dissolution_records=records,
-                            )
+                            ),
+                            initial_own_member=_population_window(
+                                array=initial_own_member,
+                                window=window,
+                                memory=memory,
+                            ),
+                            starting_periods=_population_window(
+                                array=starting_periods, window=window, memory=memory
+                            ),
+                            n_agents=n_agents,
+                            agent_slice=window,
+                            original_n_agents=original_n_agents,
+                            regimes=regimes,
+                            regime_names_to_ids=regime_names_to_ids,
+                            regime_ids_to_names=regime_ids_to_names,
+                            period_to_regime_to_V_arr=period_to_regime_to_V_arr,
+                            period_to_regime_to_sim_policy=(
+                                period_to_regime_to_sim_policy
+                            ),
+                            period_to_regime_to_replay_reader=(
+                                period_to_regime_to_replay_reader
+                            ),
+                            flat_params=flat_params,
+                            ages=ages,
+                            seed=seed,
+                            taste_shock_seed=taste_shock_seed,
+                            taste_addresses=taste_addresses,
+                            logger=logger,
+                            device_ids=device_ids,
+                            memory=memory,
+                            call_inputs=call_inputs,
+                            process_grid_resolver=process_grid_resolver,
+                            shock_paths=shock_paths,
+                            current_iid_overrides=current_iid_overrides,
+                            node_axis_inputs=node_axis_inputs,
+                            process_code_reads=process_code_reads,
                         )
-                        for (window, _), records in zip(
-                            windows, chunk_records, strict=True
-                        )
+                    )
+                    for window, _ in windows
+                ),
+                n_steps=step_count(ages),
+                host_device=cast("jax.Device", host_device),
+                memory=memory,
+                prepared_chunks=prepared_chunks,
+                completed_setup=completed_setup,
+                prefetch=functools.partial(
+                    _prefetch_period_reads,
+                    active_by_period=forward_regimes_by_period(
+                        regimes=regimes, n_steps=step_count(ages)
                     ),
-                    n_steps=step_count(ages),
-                    host_device=cast("jax.Device", host_device),
-                    memory=memory,
-                    prepared_chunks=prepared_chunks,
-                    completed_setup=completed_setup,
-                    prefetch=functools.partial(
-                        _prefetch_period_reads,
-                        active_by_period=forward_regimes_by_period(
-                            regimes=regimes, n_steps=step_count(ages)
-                        ),
-                        values=period_to_regime_to_V_arr,
-                        policies=period_to_regime_to_sim_policy or frozendict({}),
-                    ),
-                )
+                    values=period_to_regime_to_V_arr,
+                    policies=period_to_regime_to_sim_policy or frozendict({}),
+                ),
+                regimes=regimes,
             )
+            chunk_results.extend(windows_results)
             # Reported in the order chunk by chunk would report them.
-            for records in chunk_records:
-                dissolution_records.extend(records)
+            dissolution_records = (*dissolution_records, *windows_records)
     for group_code, group_windows in _window_groups(
         windows=() if runs_periods_outside else windows,
         codes=None if component_values is None else component_values.codes,
@@ -731,7 +724,7 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
                     # rows; the trailing pad rows are dropped once, after the loop,
                     # by `trim_pad_from_raw_results`. Grouped, every chunk gathers
                     # `batch_size` original rows of one code.
-                    chunk = _simulate_agent_chunk(
+                    chunk, chunk_records = _simulate_agent_chunk(
                         inputs=AgentChunkInputs(
                             initial_states=frozendict(
                                 {
@@ -787,9 +780,9 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
                             current_iid_overrides=current_iid_overrides,
                             node_axis_inputs=node_axis_inputs,
                             process_code_reads=process_code_reads,
-                            dissolution_records=dissolution_records,
                         )
                     )
+                    dissolution_records = (*dissolution_records, *chunk_records)
                     if host_device is not None:
                         # `block_until_ready` forces the D2H copy to complete
                         # before the loop continues, so the chunk's device buffers
@@ -893,7 +886,7 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
         # `_solution`: never part of the constructor's persisted fields, so it is
         # not written by `SimulationResult.save` and is `None` after `load`.
         result._plan_summary = plan_summary  # noqa: SLF001
-        result._dissolution_fallbacks = tuple(dissolution_records)  # noqa: SLF001
+        result._dissolution_fallbacks = dissolution_records  # noqa: SLF001
         if agent_codes is not None and group_plan is not None:
             result._agent_rows = group_plan.rows  # noqa: SLF001
     return result
@@ -924,17 +917,15 @@ class _Prefetch(Protocol):
 
 def _simulate_windows_period_by_period(
     *,
-    chunks: tuple[
-        Generator[tuple[AgentChunkResults, ArrayTree], None, AgentChunkResults],
-        ...,
-    ],
+    chunks: tuple[_ChunkPeriods, ...],
     n_steps: int,
     host_device: jax.Device,
     memory: SimulationMemory | None = None,
     prepared_chunks: PreparedSimulationChunks | None = None,
     completed_setup: DeviceBufferFootprint | None = None,
     prefetch: _Prefetch | None = None,
-) -> tuple[AgentChunkResults, ...]:
+    regimes: frozendict[RegimeName, Regime],
+) -> tuple[tuple[AgentChunkResults, ...], tuple[DissolutionFallback, ...]]:
     """Run every chunk through a period before any chunk starts the next.
 
     Before a period's chunks run, `prefetch` starts copying what the next period
@@ -949,11 +940,12 @@ def _simulate_windows_period_by_period(
     period, as the chunk-by-chunk loop admits it before it starts.
 
     Returns:
-        Each chunk's results, in chunk order.
+        Each chunk's results, in chunk order, and the dissolution fallbacks of
+        every chunk, chunk after chunk.
 
     """
     carries: list[ArrayTree] = [() for _ in chunks]
-    so_far: list[AgentChunkResults] = [{} for _ in chunks]
+    so_far = [_no_results(regimes=regimes) for _ in chunks]
     # The device copies the read-through views hold, early ones included.
     early: tuple[jax.Array, ...] = ()
     for step in range(n_steps):
@@ -971,19 +963,29 @@ def _simulate_windows_period_by_period(
                     ),
                     early,
                 )
-            so_far[index], carries[index] = next(chunk)
-            for by_period in so_far[index].values():
-                if step in by_period:
-                    by_period[step] = offload_chunk(
-                        tree=by_period[step], host_device=host_device, memory=memory
-                    )
+            period, carries[index] = next(chunk)
+            # Only the host copies are kept; the device results go with `period`.
+            so_far[index] = _with_period(
+                results=so_far[index],
+                step=step,
+                period=frozendict(
+                    {
+                        name: offload_chunk(
+                            tree=period[name], host_device=host_device, memory=memory
+                        )
+                        for name in sorted(period)
+                    }
+                ),
+            )
+            del period
             if memory is not None:
                 memory.close_unit()
                 memory.set_chunk_inputs(tree=())
                 memory.replace_outputs(tree=tuple(so_far))
     if memory is not None:
         memory.parked = ()
-    return tuple(_finish_chunk(chunk=chunk) for chunk in chunks)
+    records = tuple(record for chunk in chunks for record in _finish_chunk(chunk=chunk))
+    return tuple(so_far), records
 
 
 def _prefetch_period_reads(
@@ -1015,15 +1017,13 @@ def _prefetch_period_reads(
     return tuple(
         copy
         for view in (values, policies)
-        for copy in device_copies_of_view(view_id=id(view)) or ()
+        if isinstance(view, _ViewPeriods)
+        for copy in view.copies.device_arrays()
     )
 
 
-def _finish_chunk(
-    *,
-    chunk: Generator[tuple[AgentChunkResults, ArrayTree], None, AgentChunkResults],
-) -> AgentChunkResults:
-    """Return the results of a chunk that has run through every period."""
+def _finish_chunk(*, chunk: _ChunkPeriods) -> tuple[DissolutionFallback, ...]:
+    """Return the dissolution fallbacks of a chunk that has run every period."""
     try:
         next(chunk)
     except StopIteration as finished:
@@ -1115,34 +1115,74 @@ class AgentChunkInputs:
     process_code_reads: frozendict[
         RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
     ] = frozendict({})
-    dissolution_records: list[DissolutionFallback] | None = None  # noqa: IMM001 - ledger: every dissolution fallback of the call is appended as it happens and reported after the last period
 
 
-type AgentChunkResults = dict[RegimeName, dict[int, PeriodRegimeSimulationData]]  # noqa: IMM002 - accumulator: each period's results are added and then offloaded in place while the simulation runs; frozen once at completion
+type AgentChunkResults = frozendict[
+    RegimeName, frozendict[int, PeriodRegimeSimulationData]
+]
+
+# One chunk's results by regime and period, with its dissolution fallbacks.
+type ChunkOutcome = tuple[AgentChunkResults, tuple[DissolutionFallback, ...]]
+
+# One chunk's results of one period, by regime.
+type _PeriodResults = frozendict[RegimeName, PeriodRegimeSimulationData]
+
+# A chunk's period loop: it yields each period's results with the carry it keeps,
+# and returns the chunk's dissolution fallbacks.
+type _ChunkPeriods = Generator[
+    tuple[_PeriodResults, ArrayTree], None, tuple[DissolutionFallback, ...]
+]
 
 
-def _simulate_agent_chunk(*, inputs: AgentChunkInputs) -> AgentChunkResults:
+def _no_results(*, regimes: frozendict[RegimeName, Regime]) -> AgentChunkResults:
+    """Return a chunk's results before its first period: none for every regime."""
+    return frozendict({name: frozendict() for name in regimes})
+
+
+def _with_period(
+    *, results: AgentChunkResults, step: int, period: _PeriodResults
+) -> AgentChunkResults:
+    """Add one period's results of a chunk to those of its earlier periods."""
+    return frozendict(
+        {
+            name: periods | {step: period[name]} if name in period else periods
+            for name, periods in results.items()
+        }
+    )
+
+
+def _simulate_agent_chunk(*, inputs: AgentChunkInputs) -> ChunkOutcome:
     """Run the full period loop for one chunk of agents.
 
     See `_agent_chunk_periods`, which this runs to its end.
+
+    Returns:
+        The chunk's results by regime and period, and its dissolution fallbacks.
+
     """
     periods = _agent_chunk_periods(inputs=inputs)
+    results = _no_results(regimes=inputs.regimes)
+    step = 0
     while True:
         try:
-            next(periods)
+            period, _ = next(periods)
         except StopIteration as finished:
-            return finished.value
+            return results, finished.value
+        results = _with_period(results=results, step=step, period=period)
+        del period
+        step += 1
 
 
 def _agent_chunk_periods(  # noqa: PLR0915
     *, inputs: AgentChunkInputs
-) -> Generator[tuple[AgentChunkResults, ArrayTree], None, AgentChunkResults]:
+) -> Generator[tuple[_PeriodResults, ArrayTree], None, tuple[DissolutionFallback, ...]]:
     """Run the period loop for one chunk of agents, pausing after each period.
 
-    After each period the generator yields the chunk's results so far, the
-    period's included, with the carry it keeps until its next period, and at the
-    end returns the results. No period reads an earlier
-    period's results, so a caller may offload them as they are yielded. Run to
+    After each period the generator yields that period's results, by regime,
+    with the carry it keeps until its next period, and at the end returns the
+    chunk's dissolution fallbacks. No period reads an earlier period's results
+    and the generator keeps none it yielded, so a caller may offload them as
+    they are yielded. Run to
     its end, it is the whole loop for one chunk; a caller holding one generator
     per chunk can instead run every chunk through one period before any starts
     the next.
@@ -1162,7 +1202,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
     `device_ids`: the model's device ids, ascending; empty names every device
     JAX reports.
 
-    Returns the per-(regime, period) results for this chunk's agents.
+    Returns the dissolution fallbacks of this chunk's agents.
     """
     initial_states = inputs.initial_states
     initial_regime_ids = inputs.initial_regime_ids
@@ -1193,7 +1233,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
     current_iid_overrides = inputs.current_iid_overrides
     node_axis_inputs = inputs.node_axis_inputs
     process_code_reads = inputs.process_code_reads
-    dissolution_records = inputs.dissolution_records
+    dissolution_records: tuple[DissolutionFallback, ...] = ()
     chunk_inputs = prepare_simulation_chunk_inputs(
         initial_states=initial_states,
         initial_regime_ids=initial_regime_ids,
@@ -1228,9 +1268,6 @@ def _agent_chunk_periods(  # noqa: PLR0915
         live_inputs=(states, agent_regime_ids, own_member, key),
     )
 
-    simulation_results: dict[RegimeName, dict[int, PeriodRegimeSimulationData]] = {
-        regime_name: {} for regime_name in regimes
-    }
     # Each row's role in the previous period and the source whose gate it
     # passed open into this period: an agent without a feasible action takes
     # the dissolution route of that gate, once.
@@ -1241,6 +1278,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
         forward_regimes_by_period(regimes=regimes, n_steps=step_count(ages))
     ):
         period_start = time.monotonic()
+        step_results: dict[RegimeName, PeriodRegimeSimulationData] = {}
         if memory is not None:
             # The previous period's roles and open-branch entries are read by
             # this period's dissolution routes, so they stay roots until then.
@@ -1389,6 +1427,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
                 own_member,
                 entered_through,
                 new_entered_through,
+                fallbacks,
             ) = _simulate_regime_in_period(
                 regime_name=regime_name,
                 regime=dispatched_regime,
@@ -1460,13 +1499,13 @@ def _agent_chunk_periods(  # noqa: PLR0915
                 entered_through=entered_through,
                 new_entered_through=new_entered_through,
                 process_code_reads=process_code_reads,
-                dissolution_records=dissolution_records,
                 ran_this_period=tuple(ran_this_period),
                 prepared_decision=prepared_composition_actions.get(regime_name),
             )
             ran_this_period.append(regime_name)
             states = new_states
-            simulation_results[regime_name][step] = result
+            step_results[regime_name] = result
+            dissolution_records = (*dissolution_records, *fallbacks)
             if memory is not None:
                 memory.publish(tree=result)
             owner.commit(
@@ -1515,7 +1554,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
             time_kind=coordinate_kind(ages),
             memory=memory,
             period_results=tuple(
-                (regime_name, simulation_results[regime_name][step])
+                (regime_name, step_results[regime_name])
                 for regime_name, _ in active_regimes
             ),
         )
@@ -1550,8 +1589,12 @@ def _agent_chunk_periods(  # noqa: PLR0915
         log_period_timing(logger=logger, elapsed=elapsed)
         # What the chunk keeps on the device until its next period, which a
         # budget charges while other chunks take their turn.
+        # Handed out and not kept: nothing here holds the period's results once
+        # the caller resumes the loop.
+        handed_out = [frozendict(step_results)]
+        del step_results
         yield (
-            simulation_results,
+            handed_out.pop(),
             (
                 states,
                 agent_regime_ids,
@@ -1563,7 +1606,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
             ),
         )
 
-    return simulation_results
+    return dissolution_records
 
 
 def _bind_unit_executor(
@@ -1607,7 +1650,7 @@ def _concatenate_chunk_results(
     A single chunk (the unbatched case) is frozen as it is.
     """
     if len(chunk_results) == 1:
-        return _freeze_chunk_results(chunk_results[0])
+        return chunk_results[0]
 
     combined: dict[RegimeName, dict[int, PeriodRegimeSimulationData]] = {
         regime_name: {} for regime_name in regimes
@@ -1623,18 +1666,8 @@ def _concatenate_chunk_results(
                 for field in fields(PeriodRegimeSimulationData)
             }
             combined[regime_name][period] = replace(per_chunk[0], **merged)
-    return _freeze_chunk_results(combined)
-
-
-def _freeze_chunk_results(
-    results: AgentChunkResults,
-) -> frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]]:
-    """Return a copy of a chunk's working results that no one can change."""
     return frozendict(
-        {
-            regime_name: frozendict(period_results)
-            for regime_name, period_results in results.items()
-        }
+        {regime_name: frozendict(periods) for regime_name, periods in combined.items()}
     )
 
 
@@ -2086,7 +2119,6 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
     process_code_reads: frozendict[
         RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
     ] = frozendict({}),
-    dissolution_records: list[DissolutionFallback] | None = None,  # noqa: IMM001 - ledger: every dissolution fallback of the call is appended as it happens and reported after the last period
     ran_this_period: tuple[RegimeName, ...] = (),
     prepared_decision: PreparedCompositionDecision | None = None,
 ) -> tuple[
@@ -2098,6 +2130,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
     Int1D,
     Int1D | None,
     Int1D | None,
+    tuple[DissolutionFallback, ...],
 ]:
     """Simulate one regime for one period.
 
@@ -2167,8 +2200,6 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             for this regime's rows.
         process_code_reads: Per regime, the process states whose node position
             its readers take.
-        dissolution_records: Collects one record per rerouted agent when
-            runtime checks are on.
         ran_this_period: The regimes that already ran this period. A row whose
             dissolution route leads into one of them cannot act this period.
         prepared_decision: Final actions already selected by the immutable
@@ -2184,8 +2215,10 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         - Current roles, after any dissolution route
         - Current open-branch entries, with every route taken here used up
         - Updated next-period open-branch entries
+        - One record per agent rerouted here, when runtime checks are on
 
     """
+    fallbacks: tuple[DissolutionFallback, ...] = ()
     # Select agents in the current regime
     agent_ids_in_regime = chunk_operations.regime_mask(
         regime_ids=agent_regime_ids,
@@ -2645,6 +2678,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     agent_ids_in_regime,
                     empty_row,
                     redecide,
+                    rerouted,
                 ) = _take_dissolution_routes(
                     regime_name=regime_name,
                     regime=regime,
@@ -2671,8 +2705,8 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     n_real=n_agents if original_n_agents is None else original_n_agents,
                     logger=logger,
                     memory=memory,
-                    records=dissolution_records,
                 )
+                fallbacks = (*fallbacks, *rerouted)
                 # Rows whose route leads back into this regime decide again at
                 # their projected state; their route is used up, so a row still
                 # without a feasible action is refused below.
@@ -3048,6 +3082,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         own_member,
         entered_through,
         new_entered_through,
+        fallbacks,
     )
 
 
@@ -3078,8 +3113,18 @@ def _take_dissolution_routes(
     n_real: int,
     logger: logging.Logger,
     memory: SimulationMemory | None,
-    records: list[DissolutionFallback] | None,  # noqa: IMM001 - ledger: every dissolution fallback of the call is appended as it happens and reported after the last period
-) -> tuple[StatesPerRegime, Int1D, Int1D, Int1D, Int1D, Int1D, Bool1D, int, bool]:
+) -> tuple[
+    StatesPerRegime,
+    Int1D,
+    Int1D,
+    Int1D,
+    Int1D,
+    Int1D,
+    Bool1D,
+    int,
+    bool,
+    tuple[DissolutionFallback, ...],
+]:
     """Send this regime's rows without a feasible action down their gate's route.
 
     A route back into this regime keeps the row here at its projected state.
@@ -3088,9 +3133,10 @@ def _take_dissolution_routes(
     period raises `NoFeasibleActionError`, since the row could not act there.
     Returns the updated carriers, the open-branch entries with every route taken
     here used up, this regime's remaining rows, whether any of them must decide
-    again at a projected state, and the first
+    again at a projected state, the first
     row still without a feasible action (`-1` when none is left), which the
-    caller refuses as before.
+    caller refuses as before, and one record per rerouted agent when validation
+    is enabled.
     """
     empty = in_regime & (indices < 0)
     outcome = reroute_rows_without_feasible_action(
@@ -3153,8 +3199,8 @@ def _take_dissolution_routes(
     remaining = in_regime & ~(outcome.rerouted & ~returned)
     redecide = bool(np.asarray(returned).any())
     rerouted_rows = rows_of(outcome.rerouted & genuine)
+    new_records: tuple[DissolutionFallback, ...] = ()
     if rerouted_rows.size:
-        new_records: tuple[DissolutionFallback, ...] = ()
         if validation_enabled(logger):
             regime_params = frozendict(
                 {
@@ -3176,28 +3222,24 @@ def _take_dissolution_routes(
                     ),
                     period=reported_period,
                     regime=regime_name,
-                    state=frozendict(
-                        physical_state_at_row(
-                            regime=regime,
-                            states=canonical_states,
-                            row=int(row),
-                            regime_params=regime_params,
-                            memory=memory,
-                        )
+                    state=physical_state_at_row(
+                        regime=regime,
+                        states=canonical_states,
+                        row=int(row),
+                        regime_params=regime_params,
+                        memory=memory,
                     ),
                     source=ids_to_names[int(sources[row])],
                     fallback=ids_to_names[int(fallbacks[row])],
                 )
                 for row in rerouted_rows
             )
-            if records is not None:
-                records.extend(new_records)
         log_dissolution_fallbacks(
             logger=logger,
             regime_name=regime_name,
             period=reported_period,
             n_rows=int(rerouted_rows.size),
-            recorded=records is not None and validation_enabled(logger),
+            recorded=validation_enabled(logger),
         )
     return (
         states,
@@ -3213,6 +3255,7 @@ def _take_dissolution_routes(
             )
         ),
         redecide,
+        new_records,
     )
 
 

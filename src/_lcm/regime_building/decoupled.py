@@ -175,7 +175,7 @@ def get_decoupled_Q_over_a(
         if bounded
         else get_Q_and_F_parts(Q_and_F=Q_and_F),
         variables=action_names,
-        batch_sizes=dict.fromkeys(action_names, 0),
+        batch_sizes=frozendict.fromkeys(action_names, 0),
         bound_summary=bounded,
     )
     return with_signature(
@@ -203,7 +203,7 @@ def get_decoupled_Q_over_a(
 def get_decoupled_max_Q_over_a(
     *,
     Q_and_F: Callable[..., tuple[FloatND, BoolND]],
-    batch_sizes: dict[StateName, int],
+    batch_sizes: frozendict[StateName, int],
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
     cell_width_keyword: str | None = None,
@@ -243,7 +243,7 @@ def get_decoupled_max_Q_over_a(
         else productmap(
             func=cell,
             variables=state_names,
-            batch_sizes={name: batch_sizes[name] for name in state_names},
+            batch_sizes=frozendict({name: batch_sizes[name] for name in state_names}),
             bound_summary=bool(runtime_bound_specs(function=Q_and_F)),
         )
     )

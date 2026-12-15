@@ -630,28 +630,25 @@ def test_measuring_a_view_does_not_read_its_periods() -> None:
         )
     )
     assert not measure_buffer_footprint(tree=view).spans
-    assert host_values.device_copies_of_view(view_id=id(view)) == ()
+    assert isinstance(view, host_values._ViewPeriods)
+    assert view.copies.device_arrays() == ()
 
 
-def test_a_read_through_view_leaves_the_registry_with_the_view() -> None:
-    """A period kept beyond its view does not keep the view's id registered.
-
-    A new mapping that gets the id of a view gone is not taken for that view.
-    """
+def test_a_period_kept_beyond_its_view_is_not_a_view() -> None:
+    """A period outlives its view without keeping the view alive or posing as it."""
     view = host_values.device_read_view(
         values=frozendict(
             {0: copy_values_to_host(period=0, values=frozendict({"a": _STORED_VALUE}))}
         )
     )
     period = view[0]
-    view_id = id(view)
-    assert host_values.device_copies_of_view(view_id=view_id) is not None
+    released = weakref.ref(view)
+    assert host_values.planning_stand_in(period) is period
 
     del view
     gc.collect()
 
-    assert host_values.device_copies_of_view(view_id=view_id) is None
-    assert host_values.device_copies_of_view(view_id=id(period)) is None
+    assert released() is None
     assert len(period) == 1
 
 
@@ -2390,16 +2387,15 @@ def test_the_planner_reserves_what_one_period_copies_early(
         values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> None:
-        before = host_values.device_copies_of_view(view_id=id(values))
+        assert isinstance(values, host_values._ViewPeriods)
+        before = values.copies.device_arrays()
         prefetch(
             period=period,
             active_by_period=active_by_period,
             values=values,
             policies=policies,
         )
-        after = host_values.device_copies_of_view(view_id=id(values))
-        assert before is not None
-        assert after is not None
+        after = values.copies.device_arrays()
         known = {id(copy) for copy in before}
         copied_early.append(
             sum(int(copy.nbytes) for copy in after if id(copy) not in known)
@@ -2457,7 +2453,11 @@ def test_the_runtime_ledger_charges_the_early_copies(
             values=values,
             policies=policies,
         )
-        copies = host_values.device_copies_of_view(view_id=id(values)) or ()
+        copies = (
+            values.copies.device_arrays()
+            if isinstance(values, host_values._ViewPeriods)
+            else ()
+        )
         events.append(("early", frozenset(id(copy) for copy in copies)))
         return early
 

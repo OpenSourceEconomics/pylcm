@@ -5,16 +5,15 @@ from collections.abc import Callable
 
 import jax
 
-from _lcm.execution.core_program import CoreProgram
+from _lcm.execution.core_program import CoreArguments, CoreProgram
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
     measure_buffer_footprint,
     union_buffer_footprints,
 )
 from _lcm.simulation.runtime import SimulationDispatchContext, SimulationRuntime
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue
 from lcm.exceptions import ExecutionPlanningError
-from lcm.typing import ReferenceName
 
 
 @dataclasses.dataclass(kw_only=True, eq=False)
@@ -73,7 +72,7 @@ class SimulationUnitExecutor:
         self,
         *,
         program: CoreProgram,
-        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         period: int,
         n_agents: int,
     ) -> PytreeValue:

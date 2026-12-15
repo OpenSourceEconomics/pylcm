@@ -15,7 +15,7 @@ from _lcm.egm import one_asset_egm_step as step_module
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.query_data import EGMQueryData, QueryNodeKind
 from _lcm.egm.scalar_query import ScalarEGMQuery
-from _lcm.execution.core_program import CoreBuildContext
+from _lcm.execution.core_program import SolveBuildContext
 from _lcm.regime_building.processing import _fail_if_a_continuation_demand_is_unmet
 from _lcm.solution.contract import SolutionKernels, SolverBuildContext
 from _lcm.solution.egm import (
@@ -506,7 +506,7 @@ def test_dynamic_egm_large_origin_preserves_offset_arithmetic() -> None:
     )
     _, kernel, context, output = scalar_context_output(floor=1.0, model=model)
     arguments = kernel.core_programs()["main"].argument_builder(
-        CoreBuildContext(**context)
+        SolveBuildContext(**context)
     )
     np.testing.assert_array_equal(arguments["effective_savings_grid"], [1, 5, 9])
     np.testing.assert_array_almost_equal(

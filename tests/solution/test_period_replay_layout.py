@@ -132,7 +132,7 @@ def test_a_layout_replay_validates_every_recorded_compiled_sharding(
 
     period_replay._assert_recorded_sharding = record
     period_replay.replay_period_on_recorded_layout(
-        directory=directory, devices=replay_devices()
+        directory=directory, devices=tuple(replay_devices())
     )
     print("COMPARED", sum("compiled" in label for label in compared))
     """
@@ -167,7 +167,7 @@ def test_a_mismatched_recorded_output_sharding_is_refused_naming_both_values(
     rewrite(break_output_sharding)
     try:
         period_replay.replay_period_on_recorded_layout(
-            directory=directory, devices=replay_devices()
+            directory=directory, devices=tuple(replay_devices())
         )
     except ValueError as error:
         message = str(error)
@@ -189,7 +189,7 @@ def test_a_wrong_device_count_is_refused_naming_recorded_and_given(
     body = """
     try:
         period_replay.replay_period_on_recorded_layout(
-            directory=directory, devices=replay_devices()[:-1]
+            directory=directory, devices=tuple(replay_devices()[:-1])
         )
     except ValueError as error:
         message = str(error)
@@ -225,7 +225,7 @@ def test_a_capture_on_a_device_subset_records_and_replays_only_that_subset(
     with (subset / "alive@1" / period_capture._PAYLOAD_NAME).open("rb") as stream:
         recorded = cloudpickle.load(stream)[period_capture.LAYOUTS_KEY].device_ids
     period_replay.replay_period_on_recorded_layout(
-        directory=subset / "alive@1", devices=jax.devices()[:2]
+        directory=subset / "alive@1", devices=tuple(jax.devices()[:2])
     )
     print("RECORDED", *recorded)
     """
@@ -247,7 +247,7 @@ def test_an_unsupported_route_is_refused_by_name(tmp_path: Path) -> None:
     )
     try:
         period_replay.replay_period_on_recorded_layout(
-            directory=directory, devices=replay_devices()
+            directory=directory, devices=tuple(replay_devices())
         )
     except ValueError as error:
         message = str(error)
@@ -264,7 +264,7 @@ def test_a_capture_without_recorded_layouts_is_refused_by_name(tmp_path: Path) -
     rewrite(lambda payload: payload.pop(period_capture.LAYOUTS_KEY))
     try:
         period_replay.replay_period_on_recorded_layout(
-            directory=directory, devices=jax.devices()
+            directory=directory, devices=tuple(jax.devices())
         )
     except ValueError as error:
         message = str(error)
@@ -329,7 +329,7 @@ def test_a_layout_replay_reproduces_the_value_array_of_the_full_solve(
     """The layout-faithful replay returns exactly the array the solve published."""
     body = """
     replay = period_replay.replay_period_on_recorded_layout(
-        directory=directory, devices=replay_devices()
+        directory=directory, devices=tuple(replay_devices())
     )
     print(
         "VALUE",
@@ -348,7 +348,7 @@ def test_a_layout_replay_reports_scope_layout(tmp_path: Path) -> None:
     """A replay that reinstated and validated the recorded layout says so."""
     body = """
     replay = period_replay.replay_period_on_recorded_layout(
-        directory=directory, devices=replay_devices()
+        directory=directory, devices=tuple(replay_devices())
     )
     print("SCOPE", replay.scope)
     """
@@ -393,7 +393,7 @@ def test_a_recorded_donation_is_reinstated_and_replays_on_its_layout(
 
     rewrite(record_a_donation)
     replay = period_replay.replay_period_on_recorded_layout(
-        directory=directory, devices=replay_devices()
+        directory=directory, devices=tuple(replay_devices())
     )
     print("DONATING", replay.scope)
     """
@@ -424,7 +424,7 @@ def test_a_mismatched_recorded_variant_is_refused_naming_both_values(
     rewrite(claim_a_donation_without_naming_one)
     try:
         period_replay.replay_period_on_recorded_layout(
-            directory=directory, devices=replay_devices()
+            directory=directory, devices=tuple(replay_devices())
         )
     except ValueError as error:
         message = str(error)
@@ -474,7 +474,7 @@ def test_a_recorded_donation_reaches_the_compiled_executable(tmp_path: Path) -> 
 
     rewrite(record_a_donation)
     period_replay.replay_period_on_recorded_layout(
-        directory=directory, devices=replay_devices()
+        directory=directory, devices=tuple(replay_devices())
     )
     print("DONATED", len(seen[0]))
     """
@@ -541,7 +541,7 @@ def test_capture_preserves_consumer_layout_under_device_substitution(
         )
     solution = model.solve(params=toy.build_params(), log_level="off")
     replay = period_replay.replay_period_on_recorded_layout(
-        directory=directory, devices=replay_devices({order!r})
+        directory=directory, devices=tuple(replay_devices({order!r}))
     )
     observed = np.asarray(replay.output.value)
     assert observed.dtype == np.dtype({dtype!r})
@@ -637,7 +637,7 @@ def test_a_capture_spanning_two_named_meshes_replays_under_the_strict_check(
     body = _TWO_MESH_SOLVE + textwrap.dedent(
         """
     replay = period_replay.replay_period_on_recorded_layout(
-        directory=two_mesh_directory, devices=two_mesh_devices
+        directory=two_mesh_directory, devices=tuple(two_mesh_devices)
     )
     np.testing.assert_array_equal(
         np.asarray(replay.output.value),
@@ -680,7 +680,7 @@ def test_a_two_mesh_capture_with_a_different_recorded_input_spec_is_refused(
         cloudpickle.dump(payload, stream)
     try:
         period_replay.replay_period_on_recorded_layout(
-            directory=two_mesh_directory, devices=two_mesh_devices
+            directory=two_mesh_directory, devices=tuple(two_mesh_devices)
         )
     except ValueError as error:
         message = str(error)

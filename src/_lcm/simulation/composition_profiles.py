@@ -8,7 +8,7 @@ import jax
 import numpy as np
 
 from _lcm.engine import Regime
-from _lcm.execution.core_program import CoreBuildContext
+from _lcm.execution.core_program import SolveBuildContext
 from _lcm.regime_building.collective import role_code
 from _lcm.simulation.chunk_operations import _regime_mask
 from _lcm.simulation.chunk_profile_inventory import ChunkProfileInventory, abstract_tree
@@ -194,7 +194,7 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             raise ExecutionPlanningError("An incoming-only actor has no Full program.")
         context = queries.definitions[queries.root].context
         arguments = queries.arguments(
-            context=CoreBuildContext(
+            context=SolveBuildContext(
                 state_action_space=context.state_action_space,
                 next_regime_to_V_arr=frozendict(values.get(period + 1, {})),
                 next_regime_to_continuation=frozendict(),

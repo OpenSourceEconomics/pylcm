@@ -5,11 +5,11 @@ which header bytes produced a previously built or cached native library.
 """
 
 import csv
+import functools
 import hashlib
 import os
 import shutil
 import subprocess
-import threading
 from importlib.metadata import Distribution, distributions
 from pathlib import Path
 from types import ModuleType
@@ -18,18 +18,18 @@ import jax
 
 from _lcm.solution.fingerprint import _semantic_fingerprint
 from _lcm.typing import FrozenJSONValue, JSONValue
+from _lcm.utils.containers import SharedCache
 from lcm.exceptions import ExecutionPlanningError
 
 _PROC_MAPS_FIELD_COUNT = 6
 _NVIDIA_SMI_FIELD_COUNT = 5
 
 #: CUDA package digests per installed inventory of `(name, version, location)`.
-_CUDA_PACKAGE_DIGESTS: dict[  # noqa: IMM001, IMM004 - cache: package digests per installed inventory for the process
+#: Lowering identities captured on several threads at once hash the packages once.
+_CUDA_PACKAGE_DIGESTS: SharedCache[
     tuple[tuple[str, str, str], ...],
     tuple[frozendict[str, tuple[tuple[str, str], ...]], frozenset[Path]],
-] = {}
-# Lowering identities captured on several threads at once hash the packages once.
-_CUDA_PACKAGE_DIGESTS_LOCK = threading.Lock()
+] = SharedCache()
 
 
 def capture_cuda_lowering_identity(
@@ -225,10 +225,9 @@ def _capture_cuda_packages() -> tuple[
         (str(package.metadata["Name"]), package.version, str(package.locate_file("")))
         for package in installed
     )
-    with _CUDA_PACKAGE_DIGESTS_LOCK:
-        if inventory not in _CUDA_PACKAGE_DIGESTS:
-            _CUDA_PACKAGE_DIGESTS[inventory] = _hash_cuda_packages(packages=installed)
-        return _CUDA_PACKAGE_DIGESTS[inventory]
+    return _CUDA_PACKAGE_DIGESTS.get_or_build(
+        key=inventory, build=functools.partial(_hash_cuda_packages, packages=installed)
+    )
 
 
 def _hash_cuda_packages(

@@ -11,7 +11,10 @@ import numpy as np
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.query_data import EGMQueryData
 from _lcm.egm.scalar_query import PreparedScalarEGMQuery, ScalarEGMQuery
-from _lcm.execution.core_program import CoreBuildContext, materialize_core_program
+from _lcm.execution.core_program import (
+    SolveBuildContext,
+    materialize_core_program,
+)
 from _lcm.solution.egm import _EGMCore, _EGMPeriodKernel, _RegimeMassGuardedCore
 from _lcm.solution.feasibility import ContinuationReadCounts
 from _lcm.typing import EconFunctionArg
@@ -71,7 +74,7 @@ def test_scalar_owned_read_counts_actual_first_node_and_rescore_activity() -> No
     query = core.next_query
     assert isinstance(query, ScalarEGMQuery)
     args = materialize_core_program(
-        program=program, context=CoreBuildContext(**context)
+        program=program, context=SolveBuildContext(**context)
     ).arguments
     carries = context["next_regime_to_continuation"]
     carry = carries["child"]

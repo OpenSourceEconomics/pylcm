@@ -28,7 +28,7 @@ def test_frozen_outer_containers_snapshot_mutable_children() -> None:
 
 
 def test_construction_from_dict() -> None:
-    leaf = MappingLeaf({"a": 1, "b": 2})
+    leaf = MappingLeaf(frozendict({"a": 1, "b": 2}))
     assert isinstance(leaf.data, frozendict)
     assert leaf.data == {"a": 1, "b": 2}
 
@@ -40,39 +40,39 @@ def test_construction_from_frozendict() -> None:
 
 
 def test_construction_freezes_nested_dicts() -> None:
-    leaf = MappingLeaf({"outer": {"inner": 1}})
+    leaf = MappingLeaf(frozendict({"outer": {"inner": 1}}))
     assert isinstance(leaf.data["outer"], frozendict)
 
 
 def test_construction_freezes_nested_lists() -> None:
-    leaf = MappingLeaf({"items": [1, 2, 3]})
+    leaf = MappingLeaf(frozendict({"items": [1, 2, 3]}))
     assert isinstance(leaf.data["items"], tuple)
 
 
 def test_repr() -> None:
-    leaf = MappingLeaf({"x": 1})
+    leaf = MappingLeaf(frozendict({"x": 1}))
     assert repr(leaf) == "MappingLeaf({'x': 1})"
 
 
 def test_eq_equal() -> None:
-    a = MappingLeaf({"x": 1})
-    b = MappingLeaf({"x": 1})
+    a = MappingLeaf(frozendict({"x": 1}))
+    b = MappingLeaf(frozendict({"x": 1}))
     assert a == b
 
 
 def test_eq_not_equal() -> None:
-    a = MappingLeaf({"x": 1})
-    b = MappingLeaf({"x": 2})
+    a = MappingLeaf(frozendict({"x": 1}))
+    b = MappingLeaf(frozendict({"x": 2}))
     assert a != b
 
 
 def test_eq_not_mapping_leaf() -> None:
-    leaf = MappingLeaf({"x": 1})
+    leaf = MappingLeaf(frozendict({"x": 1}))
     assert leaf != {"x": 1}
 
 
 def test_jax_tree_leaves() -> None:
-    leaf = MappingLeaf({"b": jnp.array(2.0), "a": jnp.array(1.0)})
+    leaf = MappingLeaf(frozendict({"b": jnp.array(2.0), "a": jnp.array(1.0)}))
     leaves = jax.tree.leaves(leaf)
     assert len(leaves) == 2
     assert {float(value) for value in leaves} == {1.0, 2.0}
@@ -103,7 +103,7 @@ def test_probe_leaf_reconstructs_abstract_children_without_rebinding() -> None:
 
 def test_mapping_leaf_keeps_named_jax_paths() -> None:
     for wrapper in (UserMappingLeaf, MappingLeaf):
-        leaf = wrapper({"b": jnp.array(2.0), "a": jnp.array(1.0)})
+        leaf = wrapper(frozendict({"b": jnp.array(2.0), "a": jnp.array(1.0)}))
         paths = {
             jax.tree_util.keystr(path): float(value)
             for path, value in jax.tree_util.tree_leaves_with_path(leaf)
@@ -122,7 +122,7 @@ def test_sequence_leaf_keeps_named_jax_paths() -> None:
 
 
 def test_jax_tree_map_roundtrip() -> None:
-    leaf = MappingLeaf({"x": jnp.array(1.0), "y": jnp.array(2.0)})
+    leaf = MappingLeaf(frozendict({"x": jnp.array(1.0), "y": jnp.array(2.0)}))
     doubled = jax.tree.map(lambda v: v * 2, leaf)
     assert isinstance(doubled, MappingLeaf)
     assert float(doubled.data["x"]) == 2.0
@@ -130,7 +130,7 @@ def test_jax_tree_map_roundtrip() -> None:
 
 
 def test_immutable_mapping_leaf_already_frozen() -> None:
-    leaf = MappingLeaf({"a": 1})
+    leaf = MappingLeaf(frozendict({"a": 1}))
     result = ensure_containers_are_immutable({"leaf": leaf})
     inner = result["leaf"]
     assert isinstance(inner, MappingLeaf)
@@ -138,7 +138,7 @@ def test_immutable_mapping_leaf_already_frozen() -> None:
 
 
 def test_immutable_nested_dicts_inside_mapping_leaf() -> None:
-    leaf = MappingLeaf({"outer": {"inner": 1}})
+    leaf = MappingLeaf(frozendict({"outer": {"inner": 1}}))
     result = ensure_containers_are_immutable({"leaf": leaf})
     inner = result["leaf"]
     assert isinstance(inner, MappingLeaf)
@@ -149,7 +149,7 @@ def test_immutable_nested_dicts_inside_mapping_leaf() -> None:
 def test_immutable_mapping_leaf_nested_inside_larger_dict() -> None:
     data = {
         "regime": {
-            "param": MappingLeaf({"x": 1}),
+            "param": MappingLeaf(frozendict({"x": 1})),
         },
     }
     result = ensure_containers_are_immutable(data)
@@ -160,12 +160,12 @@ def test_immutable_mapping_leaf_nested_inside_larger_dict() -> None:
 
 
 def test_not_a_mapping() -> None:
-    leaf = MappingLeaf({"a": 1})
+    leaf = MappingLeaf(frozendict({"a": 1}))
     assert not isinstance(leaf, Mapping)
 
 
 def test_flatten_regime_namespace_treats_mapping_leaf_as_leaf() -> None:
-    leaf = MappingLeaf({"x": 1, "y": 2})
+    leaf = MappingLeaf(frozendict({"x": 1, "y": 2}))
     data = {"regime": {"param": leaf, "scalar": 3.0}}
     result = flatten_regime_namespace(data)
     assert result["regime__param"] is leaf
@@ -207,9 +207,9 @@ def test_as_leaf_tuple() -> None:
     "leaf",
     [
         UserMappingLeaf({"x": 1}),
-        MappingLeaf({"x": 1}),
+        MappingLeaf(frozendict({"x": 1})),
         UserSequenceLeaf([1]),
-        SequenceLeaf([1]),
+        SequenceLeaf((1,)),
         _ProbeMappingLeaf(jnp.asarray(1.0)),
     ],
 )

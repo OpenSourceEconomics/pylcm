@@ -46,15 +46,18 @@ from lcm.solvers import (
     ProgramScope,
     ReducedAxis,
     SolutionKernels,
+    SolveBuildContext,
     Solver,
     SolverBuildContext,
     StateActionSpace,
     StateAxesLeading,
+    TimeAxis,
     ValueArtifactAddress,
     ValueArtifactKind,
     ValueConsumerAddress,
     ValueInputChannel,
     ValueRead,
+    solve_context,
 )
 from lcm.typing import ActionName, FlatParams, Float1D, FloatND, RegimeName, StateName
 
@@ -278,7 +281,8 @@ class _ArgumentBuilder:
 
     def __call__(self, context: CoreBuildContext) -> frozendict[str, jax.Array]:
         """Read only public state, action, and continuation views."""
-        state_action_space = cast("StateActionSpace", context.state_action_space)
+        context = solve_context(context)
+        state_action_space = context.state_action_space
         continuation = cast(
             "Counter",  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
             context.next_regime_to_continuation[self.regime_name],
@@ -317,7 +321,7 @@ class _PeriodKernel:
         """Return this parameter-free kernel unchanged."""
         return self
 
-    def __call__[Ignored, AgeAxis, CoreResult](
+    def __call__[Ignored, CoreResult](
         self,
         *,
         compiled_cores: frozendict[str, Callable[..., CoreResult]],
@@ -326,18 +330,18 @@ class _PeriodKernel:
         next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,  # noqa: ARG002
         period: int,
-        ages: AgeAxis,  # noqa: ARG002
+        ages: TimeAxis,
         logger: logging.Logger,  # noqa: ARG002
         **_unused: Ignored,
     ) -> KernelOutput:
         """Execute only the planner-selected retention-scoped core."""
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
             flat_params=frozendict({}),
             period=period,
-            ages=None,
+            ages=ages,
         )
         selected_name = "replay" if "replay" in compiled_cores else "values"
         arguments = self.programs[selected_name].argument_builder(context)
@@ -925,7 +929,8 @@ class _TargetValueArgumentBuilder:
         self, context: CoreBuildContext
     ) -> frozendict[str, jax.Array | frozendict[RegimeName, FloatND]]:
         """Read public states, the counter, and the declared targets' values."""
-        state_action_space = cast("StateActionSpace", context.state_action_space)
+        context = solve_context(context)
+        state_action_space = context.state_action_space
         continuation = cast(
             "Counter",  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
             context.next_regime_to_continuation[self.regime_name],

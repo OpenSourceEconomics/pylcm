@@ -16,8 +16,8 @@ import lcm.shocks as shocks_consumer
 from _lcm import shock_nodes
 from _lcm.dtypes import CanonicalArrayWriter
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     MaterializedCoreProgram,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
 )
@@ -716,7 +716,7 @@ def _scalar_core(*, model: Model, params: UserParams) -> MaterializedCoreProgram
 
     solution = model._regimes["alive"].solution
     flat = model._process_params(params)
-    context = CoreBuildContext(
+    context = SolveBuildContext(
         state_action_space=solution.state_action_space(
             regime_params=regime_kernel_params(flat, regime_name="alive")
         ),

@@ -14,7 +14,6 @@ cursor or admission. Those are built for every solve from the current inputs.
 
 import dataclasses
 import threading
-from collections import OrderedDict
 from collections.abc import Callable, Hashable, Mapping
 from enum import Enum
 
@@ -74,7 +73,10 @@ class StructuralBlueprintCache[Blueprint]:
         self.max_entries = max_entries
         self.hits = 0
         self.misses = 0
-        self._entries: OrderedDict[Hashable, Blueprint] = OrderedDict()  # noqa: IMM001 - cache: LRU of structural blueprints
+        # Writers replace the snapshots under `_lock`; recency is the explicit
+        # `_order`, least recently used first.
+        self._entries: frozendict[Hashable, Blueprint] = frozendict()
+        self._order: tuple[Hashable, ...] = ()
         self._lock = threading.Lock()
 
     def get(
@@ -89,22 +91,23 @@ class StructuralBlueprintCache[Blueprint]:
             if blueprint is None or not accept(blueprint):
                 self.misses += 1
                 return None
-            self._entries.move_to_end(key)
+            self._order = (*(other for other in self._order if other != key), key)
             self.hits += 1
             return blueprint
 
     def put(self, *, key: Hashable, blueprint: Blueprint) -> None:
         """Store `blueprint` under `key`, evicting the least recently used."""
         with self._lock:
-            self._entries[key] = blueprint
-            self._entries.move_to_end(key)
-            while len(self._entries) > self.max_entries:
-                self._entries.popitem(last=False)
+            order = (*(other for other in self._order if other != key), key)
+            order = order[max(len(order) - self.max_entries, 0) :]
+            entries = self._entries | {key: blueprint}
+            self._order = order
+            self._entries = frozendict({name: entries[name] for name in order})
 
     def values(self) -> tuple[Blueprint, ...]:
         """Return the stored blueprints, least recently used first."""
         with self._lock:
-            return tuple(self._entries.values())  # noqa: MOR002 - least-recently-used order is the cache's own order
+            return tuple(self._entries[key] for key in self._order)
 
     def __len__(self) -> int:
         """Return the number of stored blueprints."""

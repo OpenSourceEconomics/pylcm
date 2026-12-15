@@ -674,7 +674,12 @@ def test_probe_fill_prefers_a_real_parameter_over_its_annotated_shape() -> None:
 def test_probe_fill_hands_back_a_grouped_parameter_unchanged() -> None:
     """A declared tax schedule reaches the probe as the model's own schedule."""
     schedule = MappingLeaf(
-        {"brackets_upper": jnp.asarray([10.0, 20.0]), "rates": jnp.asarray([0.1, 0.3])}
+        frozendict(
+            {
+                "brackets_upper": jnp.asarray([10.0, 20.0]),
+                "rates": jnp.asarray([0.1, 0.3]),
+            }
+        )
     )
 
     value = _probe_fill(

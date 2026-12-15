@@ -26,7 +26,7 @@ from dataclasses import dataclass
 
 import jax
 
-from _lcm.solution.host_values import device_copies_of_view
+from _lcm.solution.host_values import _ViewPeriods
 from _lcm.typing import FootprintTree, PytreeByPeriod
 from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ExecutionPlanningError
@@ -73,15 +73,16 @@ def measure_buffer_footprint(*, tree: FootprintTree) -> DeviceBufferFootprint:
     A deleted or partly non-addressable array cannot establish a complete inventory.
     """
     spans_by_device: dict[jax.Device, list[tuple[int, int]]] = {}
-    # The leaf test asks by id, without a typed parameter a runtime check would
+    # The leaf test asks by class, without a typed parameter a runtime check would
     # sample, since sampling a view copies a value onto the device.
     for node in jax.tree.leaves(
-        tree, is_leaf=lambda node: device_copies_of_view(view_id=id(node)) is not None
+        tree, is_leaf=lambda node: isinstance(node, _ViewPeriods)
     ):
         # A read-through view of values kept off the device pins only the copies
         # it keeps; reading every entry would copy each value onto the device.
-        view_copies = device_copies_of_view(view_id=id(node))
-        for leaf in (node,) if view_copies is None else view_copies:
+        for leaf in (
+            node.copies.device_arrays() if isinstance(node, _ViewPeriods) else (node,)
+        ):
             for device, span in _leaf_spans(leaf):
                 spans_by_device.setdefault(device, []).append(span)
     return DeviceBufferFootprint(

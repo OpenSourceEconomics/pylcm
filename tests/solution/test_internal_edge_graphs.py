@@ -38,6 +38,8 @@ from _lcm.execution.core_program import (
     CoreProgram,
     InternalInputRef,
     InternalOutputSpec,
+    SolveBuildContext,
+    solve_context,
 )
 from _lcm.execution.internal_outputs import topological_program_order
 from _lcm.execution.output_layout import (
@@ -166,6 +168,7 @@ class _StateArguments:
         self, context: CoreBuildContext
     ) -> frozendict[ReferenceName, PytreeValue]:
         """Return the wealth row, plus the candidate row for a planned root."""
+        context = solve_context(context)
         state_action_space = context.state_action_space
         assert isinstance(state_action_space, StateActionSpace)
         x = state_action_space.states["wealth"][:, None]
@@ -251,7 +254,7 @@ class _GraphKernel:
     ) -> KernelOutput:
         """Run every program once, handing each producer's labelled subtree on."""
         del unused
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,

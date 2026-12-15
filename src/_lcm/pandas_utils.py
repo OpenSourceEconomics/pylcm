@@ -16,7 +16,6 @@ from jax import Array
 from _lcm.dtypes import CanonicalArrayWriter, canonical_float_dtype
 from _lcm.grids import Grid
 from _lcm.params.edges import EDGES
-from _lcm.params.mapping_leaf import LeafEntry
 from _lcm.params.regime_template import (
     EdgeVocabulary,
     iter_edge_callables,
@@ -61,6 +60,7 @@ from lcm.decoupled import koopmans_aggregator_variants
 from lcm.exceptions import InvalidInitialConditionsError, InvalidParamsError
 from lcm.grids import DiscreteGrid, IrregSpacedGrid
 from lcm.params import (
+    LeafEntry,
     TimeVarying,
     UnlabelledTimeParameterWarning,
     UserMappingLeaf,

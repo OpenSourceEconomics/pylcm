@@ -34,7 +34,6 @@ from dags.tree import qname_from_tree_path, tree_path_from_qname
 from jax import numpy as jnp
 lazy from dags import get_ancestors
 
-from _lcm.additive_shock_transition import AdditiveShockTransition
 from _lcm.certainty_equivalent import (
     CertaintyEquivalent,
     LinearExpectation,
@@ -325,6 +324,7 @@ from _lcm.variables import (
     get_grids,
     simulate_variables_from_regime,
 )
+from lcm.additive_shock_transition import AdditiveShockTransition
 from lcm.collective import ProjectedRegimeValue
 from lcm.exceptions import (
     ExecutionPlanningError,
@@ -3211,7 +3211,7 @@ def _fail_if_a_pareto_weight_reads_an_action(user_regime: UserRegime) -> None:
     for name, weight in objective.weights.items():
         if not is_user_function(weight):
             continue
-        read = sorted(actions & set(get_union_of_args([weight])))
+        read = sorted(actions & set(get_union_of_args(weight)))
         if read:
             msg = (
                 f"The Pareto weight of member {name!r} reads the "
@@ -3526,7 +3526,7 @@ def _fail_if_duplicate_fallback_regimes(
                 if (
                     params := [
                         arg
-                        for arg in get_union_of_args([projection])
+                        for arg in get_union_of_args(projection)
                         if arg not in target_state_names
                         and arg not in EDGE_PERIOD_CONTEXT_ARGS
                     ]
@@ -6786,7 +6786,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
                     )
                 )
                 for step, func in per_agent_decisions.items()
-                if EDGE_REF_V_ARG in get_union_of_args([func])
+                if EDGE_REF_V_ARG in get_union_of_args(func)
             }
         ),
         Q_and_F=pointwise_Q_and_F,
@@ -8242,7 +8242,7 @@ def _with_cell_param_keys(
     target_branch = edge_params_template.get(target_regime_name)
     target_branch = target_branch if isinstance(target_branch, Mapping) else {}
     mapper: dict[ParameterName, str] = {}
-    for arg in get_union_of_args([func]):
+    for arg in get_union_of_args(func):
         if isinstance(target_branch.get(arg), str):
             mapper[arg] = qname_from_tree_path((target_regime_name, arg))
     if not mapper:

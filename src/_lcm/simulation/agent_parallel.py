@@ -14,6 +14,7 @@ from typing import Protocol, runtime_checkable
 import jax
 import jax.numpy as jnp
 
+from _lcm.execution.core_program import CoreArguments
 from _lcm.execution.output_layout import OutputRoleTree, StateAxesLeading
 from _lcm.typing import ArgumentTree, PytreeValue, ShapeDtypePytree
 from lcm.typing import ReferenceName
@@ -170,7 +171,7 @@ def _agent_extent(
 
 # keyword-only-exempt: library-callback=jax.shard_map
 def _evaluate_local_agents(
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
     *,
     function: Callable[..., PytreeValue],
     static_kwargs: frozendict[str, int],
@@ -202,9 +203,7 @@ def _evaluate_local_agents(
 class _KeywordAgentMap:
     """Preserve the existing keyword-only dynamic-argument compiler interface."""
 
-    mapped: Callable[
-        [frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]], PytreeValue
-    ]
+    mapped: Callable[[CoreArguments], PytreeValue]
 
     def __call__(self, **arguments: PytreeValue | ShapeDtypePytree) -> PytreeValue:
         """Dispatch all device partitions together, with no Python device loop."""

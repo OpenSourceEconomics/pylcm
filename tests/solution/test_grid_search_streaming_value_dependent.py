@@ -15,6 +15,7 @@ from _lcm.execution.core_program import (
     CoreProgram,
     MaterializedCoreProgram,
     ReducedAxis,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
     resolve_core_program,
@@ -74,7 +75,7 @@ def _materialize_program(
     kernel = regime.solution.period_kernels[0]
     assert isinstance(kernel, _GridSearchPeriodKernel)
     program = core_program_graph(kernel=kernel)["main"]
-    context = CoreBuildContext(
+    context = SolveBuildContext(
         state_action_space=regime.solution.state_action_space(
             regime_params=regime_kernel_params(flat_params, regime_name=regime_name)
         ),
@@ -82,7 +83,7 @@ def _materialize_program(
         next_regime_to_continuation=next_continuation,
         flat_params=flat_params,
         period=0,
-        ages=model.ages,
+        ages=model._time,
         edge_regime_to_V_arr=edge_kwargs.get("edge_regime_to_V_arr"),
     )
     builder = cast("_GridSearchArgumentBuilder", program.argument_builder)
@@ -224,7 +225,7 @@ def _observable_route() -> tuple[
     """Build a dense oracle and a non-production streamed reference program."""
     dense = get_max_Q_over_a(
         Q_and_F=with_member_axis(_observable_Q_and_F),
-        batch_sizes={},
+        batch_sizes=frozendict({}),
         action_names=("choice",),
         state_names=(),
         members=SELF,
@@ -232,7 +233,7 @@ def _observable_route() -> tuple[
     )
     streamed = get_streaming_max_Q_over_a(
         Q_and_F=with_member_axis(_observable_Q_and_F),
-        batch_sizes={},
+        batch_sizes=frozendict({}),
         action_names=("choice",),
         state_names=(),
         members=SELF,
@@ -284,12 +285,10 @@ def _observable_route() -> tuple[
     program = materialize_core_program(
         program=declaration,
         context=CoreBuildContext(
-            state_action_space=None,
             next_regime_to_V_arr=frozendict(),
             next_regime_to_continuation=frozendict(),
             flat_params=frozendict(),
             period=0,
-            ages=None,
         ),
     )
     return cast("Callable[..., FloatND | tuple[FloatND, BoolND]]", dense), program

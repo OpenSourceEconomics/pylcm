@@ -198,7 +198,7 @@ def _get_child_resources(
         resources = _concatenate_child_resources(
             regime_name=regime_name, user_regime=user_regime, law=law
         )
-        return resources, frozenset(get_union_of_args([resources]))
+        return resources, frozenset(get_union_of_args(resources))
 
     state_name = _get_child_state_name(
         user_regime=user_regime, source_euler_state_name=source_euler_state_name

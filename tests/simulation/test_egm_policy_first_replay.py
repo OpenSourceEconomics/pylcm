@@ -23,6 +23,7 @@ import _lcm.simulation.simulate as simulation
 import lcm_examples.iskhakov_et_al_2017 as iskhakov
 from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.simulation import host_operations
+from _lcm.simulation.dissolution_route import DissolutionFallback
 from _lcm.typing import PytreeValue, StatesPerRegime
 from lcm import (
     AgeGrid,
@@ -111,6 +112,7 @@ def _decision_program_owners(*, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         Int1D,
         Int1D | None,
         Int1D | None,
+        tuple[DissolutionFallback, ...],
     ]:
         running.append(kwargs["regime_name"])
         try:

@@ -20,8 +20,8 @@ Some declarations import this module through `lcm.solvers`. Their runtime
 validators resolve the corresponding classes when the solver receives a value.
 """
 
+import functools
 import logging
-import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, fields
@@ -90,6 +90,7 @@ from _lcm.typing import (
     StateOrActionName,
     TransitionFunctionsMapping,
 )
+from _lcm.utils.containers import SharedCache
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.stores import ArtifactStoreBoundary
@@ -1190,10 +1191,19 @@ class TwoMarginSolver(Solver):
         """Return an immutable solver copy bound to both margins."""
 
 
-_BOUND_TYPES: dict[tuple[type[Solver], type[Solver]], type[Solver]] = {}  # noqa: IMM001, IMM004 - cache: one derived class per solver pair for the process
-# Models built on several threads at once bind roles concurrently; every caller of a
-# key gets the one bound type.
-_BOUND_TYPES_LOCK = threading.Lock()
+# One derived class per solver pair for the process. Models built on several threads
+# at once bind roles concurrently; every caller of a key gets the one bound type.
+_BOUND_TYPES: SharedCache[tuple[type[Solver], type[Solver]], type[Solver]] = (
+    SharedCache()
+)
+
+
+def _derive_bound_type(
+    *, solver_type: type[Solver], role_type: type[Solver]
+) -> type[Solver]:
+    """Derive the frozen class carrying `role_type`'s fields for `solver_type`."""
+    derived = type(f"_Bound{solver_type.__name__}", (solver_type, role_type), {})
+    return dataclass(frozen=True, kw_only=True)(derived)
 
 
 def bind_roles(
@@ -1241,11 +1251,10 @@ def bind_roles(
         bound_type = solver_type
     else:
         key = (solver_type, role_type)
-        with _BOUND_TYPES_LOCK:
-            if key not in _BOUND_TYPES:
-                derived = type(
-                    f"_Bound{solver_type.__name__}", (solver_type, role_type), {}
-                )
-                _BOUND_TYPES[key] = dataclass(frozen=True, kw_only=True)(derived)
-            bound_type = _BOUND_TYPES[key]
+        bound_type = _BOUND_TYPES.get_or_build(
+            key=key,
+            build=functools.partial(
+                _derive_bound_type, solver_type=solver_type, role_type=role_type
+            ),
+        )
     return bound_type(**(values | roles))

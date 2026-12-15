@@ -435,7 +435,10 @@ def _no_feasible_action_message(*, edge_form: EdgeForm) -> str:
     model = build_model(edge_form=edge_form, infeasible_at_low_wealth=True)
     with pytest.raises(
         NoFeasibleActionError,
-        match=r"^Regime 'couple', period 1, state \{.*\} has no feasible action\.$",
+        match=(
+            r"^Regime 'couple', period 1, state frozendict\(\{.*\}\) "
+            r"has no feasible action\.$"
+        ),
     ) as raised:
         _solve_and_simulate(model=model, marriage_rate=1.0)
     return str(raised.value)

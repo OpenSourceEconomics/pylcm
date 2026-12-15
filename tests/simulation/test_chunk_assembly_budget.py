@@ -46,7 +46,10 @@ def test_final_assembly_refuses_before_allocation_and_preserves_every_field(
     first = _record(start=0)
     second = _record(start=2)
     originals = (_leaves(first), _leaves(second))
-    chunks = [{"alive": {0: first}}, {"alive": {0: second}}]
+    chunks = [
+        frozendict({"alive": frozendict({0: first})}),
+        frozendict({"alive": frozendict({0: second})}),
+    ]
     raw = frozendict({"alive": frozendict({0: first})})
     regimes = _stateful_target_model()._regimes
     low = _memory(inputs=originals, budget=1)

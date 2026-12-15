@@ -39,6 +39,7 @@ from _lcm.regime_building.collective import (
 from _lcm.regime_building.Q_and_F import (
     BoundedActionOutput,
     BoundedQAndF,
+    QAndFParts,
     has_action_integrity,
 )
 from _lcm.solution.action_reduction import CollectiveHardMaxResult
@@ -84,6 +85,22 @@ type ActionFunction = Callable[
 type RawActionFunction = Callable[..., tuple[FloatND, BoolND]]
 
 
+def _value_and_feasibility(
+    evaluated: tuple[FloatND, BoolND] | BoundedResult[BoundedActionOutput],
+) -> tuple[FloatND, BoolND]:
+    """Return the action values and feasibility a mapped `Q_and_F` evaluated.
+
+    A bounded evaluation carries them as its output; any other output shape is
+    a kernel these reducers were not built for, and is refused.
+    """
+    output = evaluated.output if isinstance(evaluated, BoundedResult) else evaluated
+    match output:
+        case (Q_arr, F_arr) if not isinstance(output, QAndFParts):
+            return Q_arr, F_arr
+    msg = f"Q_and_F returned {type(output).__name__}, not its values and feasibility."
+    raise TypeError(msg)
+
+
 def _with_bound_summary[Output: PytreeValue](
     *,
     evaluated: PytreeValue,
@@ -121,7 +138,7 @@ def get_max_Q_over_a(
     *,
     current_iid_plan: CurrentIIDPlan | None = None,
     Q_and_F: RawActionFunction,
-    batch_sizes: dict[StateName, int],
+    batch_sizes: frozendict[StateName, int],
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
     n_discrete_action_axes: int = 0,
@@ -228,7 +245,7 @@ def get_max_Q_over_a(
     mapped_action_kernel = productmap(
         func=action_kernel,
         variables=action_names,
-        batch_sizes=dict.fromkeys(action_names, 0),
+        batch_sizes=frozendict.fromkeys(action_names, 0),
         bound_summary=bound_summary,
     )
 
@@ -286,7 +303,9 @@ def get_max_Q_over_a(
         else productmap(
             func=max_Q_over_a,
             variables=inner_state_names,
-            batch_sizes={name: batch_sizes[name] for name in inner_state_names},
+            batch_sizes=frozendict(
+                {name: batch_sizes[name] for name in inner_state_names}
+            ),
             bound_summary=bound_summary,
         )
     )
@@ -355,10 +374,7 @@ class _SmoothedMaxQOverA:
             next_regime_to_V_arr=next_regime_to_V_arr,
             **states_actions_params,
         )
-        Q_arr, F_arr = cast(  # noqa: IMM008 - the kernel's untyped result; `Q_and_F` returns this pair
-            "tuple[FloatND, BoolND]",
-            evaluated.output if type(evaluated) is BoundedResult else evaluated,
-        )
+        Q_arr, F_arr = _value_and_feasibility(evaluated)
         # Q_arr carries a trailing member axis. The member with the positive
         # Pareto weight decides; every member's value is read off its smoothed
         # choice, beside the dissolution flag D.
@@ -423,10 +439,7 @@ class _HardMaxQOverA:
             next_regime_to_V_arr=next_regime_to_V_arr,
             **states_actions_params,
         )
-        Q_arr, F_arr = cast(  # noqa: IMM008 - the kernel's untyped result; `Q_and_F` returns this pair
-            "tuple[FloatND, BoolND]",
-            evaluated.output if type(evaluated) is BoundedResult else evaluated,
-        )
+        Q_arr, F_arr = _value_and_feasibility(evaluated)
         # Q_arr carries a trailing member axis (the action product-map keeps it
         # last); F_arr does not. Split Q_arr per member, take the argmax of
         # the Pareto-weighted sum over the masked action axes, and read off
@@ -461,7 +474,7 @@ def get_streaming_max_Q_over_a(
     *,
     current_iid_plan: CurrentIIDPlan | None = None,
     Q_and_F: RawActionFunction,
-    batch_sizes: dict[StateName, int],
+    batch_sizes: frozendict[StateName, int],
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
     co_map_state_names: tuple[StateName, ...] = (),
@@ -549,7 +562,9 @@ def get_streaming_max_Q_over_a(
         else productmap(
             func=streamed_max_Q_over_a,
             variables=inner_state_names,
-            batch_sizes={name: batch_sizes[name] for name in inner_state_names},
+            batch_sizes=frozendict(
+                {name: batch_sizes[name] for name in inner_state_names}
+            ),
             bound_summary=bound_summary,
         )
     )
@@ -648,7 +663,7 @@ class _StreamedMaxQOverA:
 def get_action_partitioned_max_Q_over_a(
     *,
     Q_and_F: RawActionFunction,
-    batch_sizes: dict[StateName, int],
+    batch_sizes: frozendict[StateName, int],
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
     n_partitions: int,
@@ -735,7 +750,7 @@ def get_action_partitioned_max_Q_over_a(
         else productmap(
             func=partitioned_max_Q_over_a,
             variables=state_names,
-            batch_sizes={name: batch_sizes[name] for name in state_names},
+            batch_sizes=frozendict({name: batch_sizes[name] for name in state_names}),
             bound_summary=bool(has_action_integrity(function=Q_and_F)),
         )
     )
@@ -1043,7 +1058,7 @@ def get_argmax_and_max_Q_over_a(
     mapped_action_kernel = productmap(
         func=action_kernel,
         variables=action_names,
-        batch_sizes=dict.fromkeys(action_names, 0),
+        batch_sizes=frozendict.fromkeys(action_names, 0),
         bound_summary=bound_summary,
     )
 
@@ -1123,10 +1138,7 @@ class _TasteShockArgmaxQOverA:
             next_regime_to_V_arr=next_regime_to_V_arr,
             **states_actions_params,
         )
-        Q_arr, F_arr = cast(  # noqa: IMM008 - the kernel's untyped result; `Q_and_F` returns this pair
-            "tuple[FloatND, BoolND]",
-            evaluated.output if type(evaluated) is BoundedResult else evaluated,
-        )
+        Q_arr, F_arr = _value_and_feasibility(evaluated)
         return _with_bound_summary(
             evaluated=evaluated,
             output=_household_taste_shock_draw(
@@ -1224,10 +1236,7 @@ class _HardMaxArgmaxQOverA:
             next_regime_to_V_arr=next_regime_to_V_arr,
             **states_actions_params,
         )
-        Q_arr, F_arr = cast(  # noqa: IMM008 - the kernel's untyped result; `Q_and_F` returns this pair
-            "tuple[FloatND, BoolND]",
-            evaluated.output if type(evaluated) is BoundedResult else evaluated,
-        )
+        Q_arr, F_arr = _value_and_feasibility(evaluated)
         # Mirrors the solve-side `get_max_Q_over_a` — split the stacked Q by
         # member, argmax the Pareto-weighted sum once over the value-masked
         # feasible action set, and gather each member's OWN value at that shared

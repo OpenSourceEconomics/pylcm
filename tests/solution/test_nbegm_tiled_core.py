@@ -19,9 +19,9 @@ import pytest
 
 from _lcm.execution.compiler_memory import compiler_memory_bytes
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     CoreProgramGraphAware,
     MaterializedCoreProgram,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
     resolve_core_program,
@@ -79,7 +79,7 @@ def _materialize(
 ) -> MaterializedCoreProgram:
     return materialize_core_program(
         program=core_program_graph(kernel=kernel)[name],
-        context=CoreBuildContext(**context),
+        context=SolveBuildContext(**context),
     )
 
 

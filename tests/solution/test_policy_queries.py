@@ -20,7 +20,7 @@ import lcm
 from _lcm import policy_queries as queries
 from _lcm.execution.core_program import (
     CoreArgumentBuilder,
-    CoreBuildContext,
+    SolveBuildContext,
     ValueRead,
 )
 from _lcm.execution.footprint import ResidentBreakdown
@@ -500,7 +500,7 @@ def test_noninformation_native_and_scalar_queries_keep_action_ids() -> None:
         definitions=frozendict({"target": node}), root="target", period=0
     )
     arguments = scalar.arguments(
-        context=CoreBuildContext(
+        context=SolveBuildContext(
             state_action_space=context.state_action_space,
             next_regime_to_V_arr=frozendict(),
             next_regime_to_continuation=frozendict(),
@@ -1097,7 +1097,7 @@ def test_tied_household_query_follows_the_members_not_the_grid(
         period=0,
     )
     arguments = scalar.arguments(
-        context=CoreBuildContext(
+        context=SolveBuildContext(
             state_action_space=context.state_action_space,
             next_regime_to_V_arr=frozendict(),
             next_regime_to_continuation=frozendict(),
@@ -1523,7 +1523,7 @@ def _information_mesh_inputs(
     arguments = queries.ScalarPolicyQueries(
         definitions=frozendict({"target": node}), root="target", period=0
     ).arguments(
-        context=CoreBuildContext(
+        context=SolveBuildContext(
             state_action_space=context.state_action_space,
             next_regime_to_V_arr=frozendict(),
             next_regime_to_continuation=frozendict(),

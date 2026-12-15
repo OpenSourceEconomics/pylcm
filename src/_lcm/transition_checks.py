@@ -218,7 +218,7 @@ def _flatten_current_iid_off_grid_counts_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_current_iid_off_grid_counts(
     _aux: None,
-    children: Iterable[PytreeValue | PytreeChild],  # noqa: IMM001 - jax pytree unflatten callback: children as JAX passes them
+    children: Iterable[PytreeValue | PytreeChild],
 ) -> _CurrentIIDOffGridCounts:
     """Restore JAX transport leaves without widening checked numeric construction."""
     counts, invalid_law = children
@@ -1109,7 +1109,7 @@ def _build_off_grid_cell(
         productmap(
             func=resolution.interpolator,
             variables=lotteries,
-            batch_sizes=dict.fromkeys(lotteries, 0),
+            batch_sizes=frozendict.fromkeys(lotteries, 0),
         )
         if lotteries
         else resolution.interpolator

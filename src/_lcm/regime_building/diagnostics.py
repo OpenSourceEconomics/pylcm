@@ -64,7 +64,7 @@ def _build_compute_intermediates_per_period(
             func=get_intermediates(Q_and_F=kernel),
             action_names=state_action_space.action_names,
             state_names=state_action_space.state_names,
-            state_batch_sizes=dict.fromkeys(state_action_space.state_names, 0),
+            state_batch_sizes=frozendict.fromkeys(state_action_space.state_names, 0),
         )
         fused = _wrap_with_reduction(func=mapped, variable_names=variable_names)
         built[id(kernel)] = jax.jit(fused) if enable_jit else fused
@@ -178,7 +178,7 @@ def _productmap_over_state_action_space(
     func: Callable[..., Intermediates],
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
-    state_batch_sizes: dict[StateName, int],
+    state_batch_sizes: frozendict[StateName, int],
 ) -> Callable[..., Intermediates]:
     """Wrap a scalar state-action function with productmap over actions then states.
 
@@ -203,7 +203,7 @@ def _productmap_over_state_action_space(
     inner = productmap(
         func=func,
         variables=action_names,
-        batch_sizes=dict.fromkeys(action_names, 0),
+        batch_sizes=frozendict.fromkeys(action_names, 0),
     )
     return productmap(
         func=inner,

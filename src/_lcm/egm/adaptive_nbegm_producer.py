@@ -15,7 +15,11 @@ from _lcm.egm.nested_floor import (
 )
 from _lcm.egm.outer_candidates import OuterCandidateResult
 from _lcm.egm.preferences import concatenate_regime_function
-from _lcm.execution.core_program import CoreArgumentBuilder, CoreBuildContext
+from _lcm.execution.core_program import (
+    CoreArgumentBuilder,
+    CoreArguments,
+    CoreBuildContext,
+)
 from _lcm.execution.output_layout import OutputRoleTree, StateAxesLeading
 from _lcm.solution.feasibility import (
     BoundedResult,
@@ -24,7 +28,7 @@ from _lcm.solution.feasibility import (
     QueryInputStatus,
     merge_continuation_read_counts,
 )
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue
 from lcm.solver_api import KernelOutput
 from lcm.typing import BoolND, Float1D, Int1D, StateName
 lazy from _lcm.solution.nbegm import (
@@ -63,9 +67,7 @@ class PreparedFloorArguments:
     inner: CoreArgumentBuilder
     template: PreparedNestedFloor
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Use one signature for lowering and the invocation-local runtime bank."""
         return frozendict({**self.inner(context), NESTED_FLOOR_INPUT: self.template})
 

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import cast
 
 import cloudpickle
+import jax
 
 from _lcm.persistence.io import (
     SNAPSHOT_FORMAT_VERSION,
@@ -21,11 +22,8 @@ from _lcm.persistence.io import (
     _load_h5,
 )
 from _lcm.persistence.solution import load_solution_archive, save_solution_archive
-from _lcm.solution.period_replay import (
-    PeriodReplay,
-    replay_period,
-    replay_period_on_recorded_layout,
-)
+from _lcm.solution import period_replay as _period_replay
+from _lcm.solution.period_replay import PeriodReplay, replay_period
 from _lcm.solution.public_period_capture import load_period_capture
 from _lcm.typing import InitialConditions, PeriodToRegimeToVArr, SolutionResultBoundary
 from lcm.model import Model
@@ -33,6 +31,53 @@ from lcm.period_capture import CapturedPeriodReplay, PeriodCapture, PeriodCaptur
 from lcm.result import SimulationResult
 from lcm.solver_api import SolutionResult
 from lcm.typing import UserParams
+
+
+def replay_period_on_recorded_layout(
+    *, directory: Path, devices: Sequence[jax.Device]
+) -> PeriodReplay:
+    """Re-run a captured regime-period on the device layout it was solved on.
+
+    Every array input is placed back on its recorded sharding before anything is
+    lowered, so the cores are compiled against the production placement rather
+    than the backend's default. The restored placements, the compiled
+    executables' input and output shardings, and the resolved value-transfer
+    plan are each checked against the capture, so the returned `layout` scope is
+    established rather than assumed.
+
+    The cores are lowered with the donation the capture recorded, so a core the
+    solve dispatched as its donating variant donates here too. Donated inputs are
+    consumed by the call and unreadable afterwards: replaying the same directory
+    again needs freshly admitted copies, which means loading the capture again
+    rather than reusing the arrays this call was handed.
+
+    The scope is never `resource`: residency context and donation ownership are
+    not reinstated here, so a run that fits only because the replay owns its
+    inputs outright is not evidence about the solve's admission.
+
+    Args:
+        directory: A capture directory written during a solve.
+        devices: Devices standing in for the recorded ones, in recorded order.
+            Only leaves the solve committed are re-placed through them, because
+            committing a leaf the solve left uncommitted makes the jit call
+            refuse the mix. A leaf the solve left uncommitted stays uncommitted
+            and is lowered, as in the solve, on the source value's mesh,
+            replicated.
+
+    Returns:
+        The captured identity, the kernel's result, and scope `layout`.
+
+    Raises:
+        ValueError: The capture records no layouts, was taken on a route this
+            entry point does not support, the device count differs from the
+            recorded one, or a restored or compiled placement differs from the
+            recorded descriptor.
+
+    """
+    return _period_replay.replay_period_on_recorded_layout(
+        directory=directory, devices=tuple(devices)
+    )
+
 
 __all__ = [
     "CapturedPeriodReplay",

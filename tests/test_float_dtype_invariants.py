@@ -281,10 +281,12 @@ def test_process_params_casts_float_array_inside_mapping_leaf_to_canonical(
         "regime_a": {
             "fun": {
                 "sched": MappingLeaf(
-                    {
-                        "low": np.asarray([0.1, 0.2], dtype=np.float64),
-                        "high": np.asarray([0.5, 0.7], dtype=np.float64),
-                    }
+                    frozendict(
+                        {
+                            "low": np.asarray([0.1, 0.2], dtype=np.float64),
+                            "high": np.asarray([0.5, 0.7], dtype=np.float64),
+                        }
+                    )
                 )
             }
         }
@@ -309,10 +311,10 @@ def test_process_params_casts_float_array_inside_sequence_leaf_to_canonical(
         "regime_a": {
             "fun": {
                 "sched": SequenceLeaf(
-                    [
+                    (
                         np.asarray([0.1, 0.2], dtype=np.float64),
                         np.asarray([0.5, 0.7], dtype=np.float64),
-                    ]
+                    )
                 )
             }
         }

@@ -25,7 +25,9 @@ def test_brute_child_carry_publishes_value_and_ignores_non_array_params() -> Non
     carry = producer(
         V_arr=v_arr,
         liquid=liquid,
-        income_tax_schedule=MappingLeaf({"brackets_upper": jnp.array([1.0, 2.0])}),
+        income_tax_schedule=MappingLeaf(
+            frozendict({"brackets_upper": jnp.array([1.0, 2.0])})
+        ),
         return_rate=jnp.asarray(0.03),
     )
     np.testing.assert_allclose(np.asarray(carry.value), np.asarray(v_arr), atol=1e-12)

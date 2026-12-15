@@ -44,14 +44,17 @@ from _lcm.engine import (
     placed_devices_for_ids,
 )
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
     InvariantBinding,
     ReducedAxis,
+    SolveBuildContext,
     TiledOutputAxis,
     ValueRead,
+    solve_context,
 )
 from _lcm.execution.invariant_blocks import block_state_action_space
 from _lcm.execution.output_layout import (
@@ -92,6 +95,7 @@ from _lcm.solution.feasibility import (
 from _lcm.time import TimeAxis, landing_step
 from _lcm.transition_plans import SupportOrigin
 from _lcm.typing import (
+    ArgumentTree,
     FlatParams,
     LandingCheck,
     PytreeValue,
@@ -99,7 +103,6 @@ from _lcm.typing import (
     QAndFFunction,
     ReferenceName,
     RegimeName,
-    ShapeDtypePytree,
     StateName,
     ValueTemplate,
 )
@@ -380,7 +383,7 @@ class GridSearch(Solver):
                 )
                 common_kwargs = {
                     "Q_and_F": Q_and_F,
-                    "batch_sizes": dict.fromkeys(
+                    "batch_sizes": frozendict.fromkeys(
                         context.state_action_space.state_names, 0
                     ),
                     "action_names": action_names,
@@ -862,17 +865,6 @@ def _value_read(
     )
 
 
-def _value_argument(
-    values: frozendict[RegimeName, ValueTemplate],
-) -> PytreeValue | ShapeDtypePytree:
-    """Pass a per-regime value mapping as one program argument.
-
-    The mapping is concrete when the program is called and abstract when it is
-    lowered, never mixed, which its static type cannot express.
-    """
-    return cast("PytreeValue | ShapeDtypePytree", values)
-
-
 @dataclass(frozen=True, kw_only=True)
 class _GridSearchArgumentBuilder:
     """Build the one GridSearch program's arguments for lowering and execution."""
@@ -885,14 +877,13 @@ class _GridSearchArgumentBuilder:
     edge_reference_regimes: tuple[RegimeName, ...] = ()
     edge_target_regimes: tuple[RegimeName, ...] = ()
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Return the exact kwargs shared by lowering and the runtime call."""
-        state_action_space = cast("StateActionSpace", context.state_action_space)
+        context = solve_context(context)
+        state_action_space = context.state_action_space
         next_regime_to_V_arr = context.next_regime_to_V_arr
         flat_params = context.flat_params
-        ages = cast("TimeAxis", context.ages)
+        ages = context.ages
         raw_next_regime_to_V_arr = next_regime_to_V_arr
         next_regime_to_V_arr = self._with_edge_substitution(
             next_regime_to_V_arr=frozendict(
@@ -900,10 +891,10 @@ class _GridSearchArgumentBuilder:
             ),
             edge_regime_to_V_arr=context.edge_regime_to_V_arr,
         )
-        arguments: dict[ReferenceName, PytreeValue | ShapeDtypePytree] = {
+        arguments: dict[ReferenceName, ArgumentTree] = {
             **state_action_space.states,
             **state_action_space.actions,
-            "next_regime_to_V_arr": _value_argument(next_regime_to_V_arr),
+            "next_regime_to_V_arr": next_regime_to_V_arr,
             **regime_kernel_params(flat_params, regime_name=self.regime_name),
             "period": jnp.int32(context.period),
             "age": ages.values[context.period],
@@ -957,19 +948,17 @@ class _GridSearchArgumentBuilder:
         *,
         next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
         flat_params: FlatParams,
-    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> CoreArguments:
         """Build the edge-reference value and parameter channels."""
         if not self.edge_reference_regimes:
             return frozendict()
         return frozendict(
             {
-                "edge_reference_regime_to_V_arr": _value_argument(
-                    frozendict(
-                        {
-                            name: next_regime_to_V_arr[name]
-                            for name in self.edge_reference_regimes
-                        }
-                    )
+                "edge_reference_regime_to_V_arr": frozendict(
+                    {
+                        name: next_regime_to_V_arr[name]
+                        for name in self.edge_reference_regimes
+                    }
                 ),
                 "edge_reference_regime_to_params": frozendict(
                     {
@@ -1146,7 +1135,7 @@ class _GridSearchPeriodKernel:
             )
         argument_builder = cast("_GridSearchArgumentBuilder", program.argument_builder)
         arguments = program.argument_builder(
-            CoreBuildContext(
+            SolveBuildContext(
                 state_action_space=state_action_space,
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 next_regime_to_continuation=next_regime_to_continuation,

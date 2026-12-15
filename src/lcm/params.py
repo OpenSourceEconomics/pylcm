@@ -1,31 +1,129 @@
 """Public params helpers — the JAX-pytree leaf wrappers.
 
 `as_leaf` wraps a `Mapping` or `Sequence` of parameters as a single JAX-pytree
-leaf. The leaf classes themselves are re-exported here; their definitions and
-the engine-side params machinery live in `_lcm.params`.
+leaf. The user leaf classes are defined here, where a model author's data
+enters; the canonical leaves the engine casts them to (`MappingLeaf`,
+`SequenceLeaf`) live in `_lcm.params` and are re-exported here.
 """
 
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, overload
 
+import jax
 from beartype import beartype
 
 from _lcm.beartype_conf import PARAMS_CONF
-from _lcm.params.mapping_leaf import MappingLeaf, UserMappingLeaf
-from _lcm.params.sequence_leaf import SequenceLeaf, UserSequenceLeaf
 from lcm.temporal import (
     TimeVarying,
     UnlabelledTimeParameterWarning,
     time_varying_params,
 )
+lazy from _lcm.params.mapping_leaf import MappingLeaf
+lazy from _lcm.params.sequence_leaf import SequenceLeaf
+lazy from _lcm.utils.containers import _make_immutable, ensure_containers_are_immutable
 
 if TYPE_CHECKING:
-    from lcm.typing import UserParamsLeaf
+    from _lcm.typing import PytreeChild
+    from lcm.typing import UserParamsLeaf, UserParamsNode
+
+    # One entry of a params leaf as a model author writes it, before
+    # `ensure_containers_are_immutable` freezes it.
+    type LeafEntry = (
+        UserParamsNode
+        | PytreeChild
+        | dict[str, LeafEntry]
+        | frozendict[str, LeafEntry]
+        | Sequence[LeafEntry]
+    )
 else:
     # `lcm.typing` imports this module before it defines `UserParamsLeaf`, and
     # `as_leaf` is decorated at import; the canonical dtype cast refuses an
-    # unsupported entry.
+    # unsupported entry. JAX can reconstruct a leaf with opaque placeholder
+    # children.
     type UserParamsLeaf = object
+    type LeafEntry = object
+
+
+class UserMappingLeaf:
+    """A Mapping wrapper that is a JAX pytree but not itself a Mapping.
+
+    Holds the boundary leaf type — accepts the same wide value union as
+    `Model.solve` / `Model.simulate` parameters (Python scalars, numpy
+    arrays, `pd.Series`, JAX arrays, nested `UserMappingLeaf` /
+    `UserSequenceLeaf`).
+
+    Prevents `flatten_regime_namespace` from recursing into contents while
+    allowing JAX to trace through array values. The `data` attribute is
+    deep-converted to immutable containers (`frozendict`, `tuple`,
+    `frozenset`) on construction; instances themselves are not hashable
+    (`__hash__ = None`), since the data can hold arrays.
+
+    """
+
+    __slots__ = ("_data",)
+    _data: Mapping[str, LeafEntry]
+
+    @property
+    def data(self) -> Mapping[str, LeafEntry]:
+        """Frozen named entries, or the engine's constant probe."""
+        return self._data
+
+    def __init__(self, data: Mapping[str, LeafEntry]) -> None:
+        self._data = ensure_containers_are_immutable(data)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({dict(self.data)!r})"
+
+    __hash__ = None  # the data can hold arrays, which are not hashable
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, UserMappingLeaf):
+            return NotImplemented
+        return self.data == other.data
+
+
+class UserSequenceLeaf:
+    """A Sequence wrapper that is a JAX pytree but not itself a Sequence.
+
+    Holds the boundary leaf type — accepts the same wide value union as
+    `Model.solve` / `Model.simulate` parameters (Python scalars, numpy
+    arrays, `pd.Series`, JAX arrays, nested `UserMappingLeaf` /
+    `UserSequenceLeaf`).
+
+    Prevents `flatten_regime_namespace` from recursing into contents while
+    allowing JAX to trace through array values. Data is frozen to
+    immutable containers on construction.
+
+    """
+
+    __slots__ = ("_data",)
+
+    @property
+    def data(self) -> tuple[LeafEntry, ...]:
+        """The immutable sequence captured at construction."""
+        return self._data
+
+    def __init__(self, data: Sequence[LeafEntry]) -> None:
+        self._data = tuple(_make_immutable(v) for v in data)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({list(self.data)!r})"
+
+    def __hash__(self) -> int:
+        return hash(self.data)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, UserSequenceLeaf):
+            return NotImplemented
+        return self.data == other.data
+
+
+# Keep the entire frozen payload as one child. JAX supplies key paths and
+# reconstructs the native dictionary without a parallel sequence of keys.
+jax.tree_util.register_dataclass(UserMappingLeaf, data_fields=("data",), meta_fields=())
+jax.tree_util.register_dataclass(
+    UserSequenceLeaf, data_fields=("data",), meta_fields=()
+)
 
 
 @overload
@@ -57,6 +155,7 @@ def as_leaf(
 
 
 __all__ = [
+    "LeafEntry",
     "MappingLeaf",
     "SequenceLeaf",
     "TimeVarying",

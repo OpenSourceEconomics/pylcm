@@ -55,8 +55,8 @@ from _lcm.egm.carry import EGMCarry
 from _lcm.egm.continuation import ContinuationPlan, _ChildRead
 from _lcm.engine import StateActionSpace
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     MaterializedCoreProgram,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
 )
@@ -300,7 +300,7 @@ def _materialize_replay(
     """Bind the context into the kernel's replay program, the one publishing policy."""
     return materialize_core_program(
         program=core_program_graph(kernel=kernel)["replay"],
-        context=CoreBuildContext(**context),
+        context=SolveBuildContext(**context),
     )
 
 

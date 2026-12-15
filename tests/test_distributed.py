@@ -17,8 +17,8 @@ from jax.sharding import NamedSharding, PartitionSpec
 from numpy.typing import ArrayLike
 
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     CoreExecutionDisposition,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
 )
@@ -695,7 +695,7 @@ def _compiled_solve_kernel_hlo(
     for core_key, declaration in core_program_graph(kernel=period_kernel).items():
         materialized = materialize_core_program(
             program=declaration,
-            context=CoreBuildContext(
+            context=SolveBuildContext(
                 state_action_space=regime.solution.state_action_space(
                     regime_params=regime_kernel_params(
                         flat_params, regime_name=regime_name
@@ -705,7 +705,7 @@ def _compiled_solve_kernel_hlo(
                 next_regime_to_continuation=frozendict({}),
                 flat_params=flat_params,
                 period=period,
-                ages=model.ages,
+                ages=model._time,
             ),
         )
         resolved = backward_induction._resolve_program_for_execution(

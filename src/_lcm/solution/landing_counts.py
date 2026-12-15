@@ -101,7 +101,7 @@ def landing_checks_of(Q_and_F: QAndFFunction) -> tuple[LandingCheck, ...]:
 def get_landing_counting_max_Q_over_a(
     *,
     Q_and_F: QAndFFunction,
-    batch_sizes: dict[StateName, int],
+    batch_sizes: frozendict[StateName, int],
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
     n_discrete_action_axes: int = 0,
@@ -134,7 +134,7 @@ def get_landing_counting_max_Q_over_a(
     action_mapped = productmap(
         func=BoundedQAndF(function=Q_and_F, landings=True) if bounded else Q_and_F,
         variables=action_names,
-        batch_sizes=dict.fromkeys(action_names, 0),
+        batch_sizes=frozendict.fromkeys(action_names, 0),
         bound_summary=bounded,
     )
     reducer = (
@@ -173,7 +173,9 @@ def get_landing_counting_max_Q_over_a(
         else productmap(
             func=max_Q_over_a,
             variables=inner_state_names,
-            batch_sizes={name: batch_sizes[name] for name in inner_state_names},
+            batch_sizes=frozendict(
+                {name: batch_sizes[name] for name in inner_state_names}
+            ),
             bound_summary=bounded,
         )
     )

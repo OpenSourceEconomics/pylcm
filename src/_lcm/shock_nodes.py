@@ -224,7 +224,9 @@ def _enumerate_categories(
     }
     discrete_names = tuple(name for name in group.order if name in discrete)
     category_rows = tuple(
-        itertools.product(*values_in_order(mapping=discrete, names=discrete_names))
+        itertools.product(
+            *values_in_order(mapping=frozendict(discrete), names=discrete_names)
+        )
     )
     if not category_rows:
         category_rows = ((),)

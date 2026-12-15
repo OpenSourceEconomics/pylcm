@@ -32,6 +32,7 @@ import numpy as np
 
 from _lcm.current_iid import CurrentIIDDrawPlan, CurrentIIDPlan
 from _lcm.engine import Regime, SimulationPhase
+from _lcm.execution.core_program import CoreArguments
 from _lcm.execution.workspace_planning import (
     CompilerMemoryReservation,
     compiler_memory_reservation,
@@ -55,6 +56,7 @@ from _lcm.simulation.value_placement import simulation_value_sharding
 from _lcm.solution.backward_induction import CompilationWave, _lowering_key
 from _lcm.transition_plans import TargetTransitionPlan
 from _lcm.typing import (
+    ArgumentTree,
     ConstraintFunction,
     EconFunction,
     HostArray,
@@ -63,6 +65,7 @@ from _lcm.typing import (
     ShapeDtypePytree,
     TransitionFunction,
 )
+from _lcm.utils.containers import without_key
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName, RegimeName, ValueND
 
@@ -121,20 +124,39 @@ class _ProfiledOperation:
 class ProfiledSimulationOperations:
     """Reuse compiled pure operations while admitting every call independently."""
 
-    cache: dict[Hashable, _ProfiledOperation] = dataclasses.field(  # noqa: IMM001 - cache: compiled operations of the model, mutated under lock
-        default_factory=dict,  # noqa: IMM003 - cache: compiled operations of the model, mutated under lock
-        repr=False,
+    _cache: frozendict[Hashable, _ProfiledOperation] = dataclasses.field(
+        default=frozendict(), init=False, repr=False
     )
-    in_flight: dict[Hashable, Future[_ProfiledOperation]] = dataclasses.field(  # noqa: IMM001 - cache: operations being compiled, mutated under lock
-        default_factory=dict,  # noqa: IMM003 - cache: operations being compiled, mutated under lock
-        repr=False,
+    _in_flight: frozendict[Hashable, Future[_ProfiledOperation]] = dataclasses.field(
+        default=frozendict(), init=False, repr=False
     )
-    builds: dict[Hashable, Callable[..., PytreeValue]] = dataclasses.field(  # noqa: IMM001 - cache: composed builder callables, mutated under lock
-        default_factory=dict,  # noqa: IMM003 - cache: composed builder callables, mutated under lock
-        repr=False,
+    _builds: frozendict[Hashable, Callable[..., PytreeValue]] = dataclasses.field(
+        default=frozendict(), init=False, repr=False
     )
     """Callables composed by `built`, keyed by builder and input identities."""
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock, repr=False)
+    """Writers replace the private snapshots under it; readers take a snapshot."""
+
+    @property
+    def cache(self) -> frozendict[Hashable, _ProfiledOperation]:
+        """The compiled operations published so far."""
+        return self._cache
+
+    def _store(
+        self,
+        *,
+        cache: frozendict[Hashable, _ProfiledOperation] | None = None,
+        in_flight: frozendict[Hashable, Future[_ProfiledOperation]] | None = None,
+        builds: frozendict[Hashable, Callable[..., PytreeValue]] | None = None,
+    ) -> None:
+        """Replace the given snapshots; the caller holds `lock`."""
+        for name, value in (
+            ("_cache", cache),
+            ("_in_flight", in_flight),
+            ("_builds", builds),
+        ):
+            if value is not None:
+                object.__setattr__(self, name, value)
 
     def dispatch(
         self,
@@ -220,7 +242,7 @@ class ProfiledSimulationOperations:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         agent_arg_names: tuple[ReferenceName, ...],
         devices: tuple[jax.Device, ...],
         static_arguments: frozendict[str, StaticArgument] = frozendict({}),
@@ -252,7 +274,7 @@ class ProfiledSimulationOperations:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         agent_arg_names: tuple[ReferenceName, ...],
         devices: tuple[jax.Device, ...],
         wave: CompilationWave,
@@ -273,8 +295,7 @@ class ProfiledSimulationOperations:
             static_arguments=frozendict({}),
             agent_outputs=False,
         )
-        with self.lock:
-            cached = self.cache.get(key)
+        cached = self._cache.get(key)
         if cached is not None:
             return cached.executable.out_info
         return wave.lower(
@@ -372,12 +393,14 @@ class ProfiledSimulationOperations:
                 {name: _bound_identity(value) for name, value in inputs.items()}
             ),
         )
-        with self.lock:
-            if key in self.builds:
-                return cast("T", self.builds[key])
+        built = self._builds.get(key)
+        if built is not None:
+            return cast("T", built)
         composed = builder(**inputs)
         with self.lock:
-            return cast("T", self.builds.setdefault(key, composed))
+            if key not in self._builds:
+                self._store(builds=self._builds | {key: composed})
+            return cast("T", self._builds[key])
 
     def compile_candidate(
         self,
@@ -390,14 +413,14 @@ class ProfiledSimulationOperations:
     ) -> _ProfiledOperation:
         """Compile an abstract signature once, without holding the cache lock."""
         with self.lock:
-            cached = self.cache.get(key)
+            cached = self._cache.get(key)
             if cached is not None:
                 return cached
-            future = self.in_flight.get(key)
+            future = self._in_flight.get(key)
             owns_compilation = future is None
             if future is None:
                 future = Future()
-                self.in_flight[key] = future
+                self._store(in_flight=self._in_flight | {key: future})
         if not owns_compilation:
             return future.result()
         try:
@@ -415,12 +438,14 @@ class ProfiledSimulationOperations:
             )
         except BaseException as error:
             with self.lock:
-                del self.in_flight[key]
+                self._store(in_flight=without_key(mapping=self._in_flight, key=key))
                 future.set_exception(error)
             raise
         with self.lock:
-            self.cache[key] = compiled
-            del self.in_flight[key]
+            self._store(
+                cache=self._cache | {key: compiled},
+                in_flight=without_key(mapping=self._in_flight, key=key),
+            )
             future.set_result(compiled)
         return compiled
 
@@ -433,7 +458,8 @@ class ProfiledSimulationOperations:
             ),
         )
         with self.lock:
-            self.cache.setdefault(key, compiled)
+            if key not in self._cache:
+                self._store(cache=self._cache | {key: compiled})
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -465,7 +491,7 @@ class _OperationCompiler:
 def _abstract_operation(
     *,
     function: Callable[..., PytreeValue],
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
     agent_arg_names: tuple[ReferenceName, ...],
     devices: tuple[jax.Device, ...],
     static_arguments: frozendict[str, StaticArgument],
@@ -577,7 +603,7 @@ def _validated_operation_function(
 def _validated_static_arguments(
     *,
     function: Callable[..., PytreeValue],
-    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
     static_arguments: frozendict[str, StaticArgument],
     agent_outputs: bool,
 ) -> frozendict[ReferenceName, StaticArgument]:
@@ -718,7 +744,7 @@ class _HeldObject:
 
 
 def _abstract_operation_tree(
-    *, tree: PytreeValue | ShapeDtypePytree, required: jax.sharding.Sharding
+    *, tree: ArgumentTree, required: jax.sharding.Sharding
 ) -> ShapeDtypePytree:
     """Mirror placed containers while verifying every abstract leaf's layout."""
     if isinstance(tree, Mapping):

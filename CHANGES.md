@@ -47,10 +47,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   builder returns and `CoreProgram.retained_artifact_payload_types`. The engine no
   longer copies other mappings into one; it refuses them. `PeriodCandidate.widths`
   is a `frozendict` too.
+- A period kernel builds its programs' arguments from a `SolveBuildContext`, which
+  requires the state-action space and the age axis. `CoreBuildContext` no longer has
+  either field; an argument builder reads them through `solve_context(context)`, which
+  refuses a forward-simulation context. `lcm.solvers` exports both and `TimeAxis`.
 - `SOLVER_API_VERSION` is 6. Migration for custom solvers: add `core_program_order()`
   to every kernel with two or more programs, listing them in the order in which the
-  `core_programs()` keys were written before, and build the mappings above as
-  `frozendict`s.
+  `core_programs()` keys were written before, build the mappings above as
+  `frozendict`s, construct a `SolveBuildContext` where a kernel built a
+  `CoreBuildContext`, and read the state-action space and ages in an argument builder
+  through `solve_context`.
 - A `ConditionalAction`'s `active_when` reaches the model fingerprint by name: two
   declarations that list the same conditions in another order have the same
   fingerprint.

@@ -30,10 +30,10 @@ _FLOAT32_MAX = float(np.finfo(np.float32).max)
 
 
 # Model authors can use dictionary literals for the table and each row.
-type _CategoryRow = (  # noqa: IMM002 - user input; authors write each row as a dict literal
+type _CategoryRow = (
     dict[str, CharacteristicValue] | frozendict[str, CharacteristicValue]
 )
-type _CategoryRows = dict[str, _CategoryRow] | frozendict[str, _CategoryRow]  # noqa: IMM002 - user input; authors write the table as a dict literal
+type _CategoryRows = dict[str, _CategoryRow] | frozendict[str, _CategoryRow]
 
 
 @beartype(conf=CATEGORICAL_CONF)

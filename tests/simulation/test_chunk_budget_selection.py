@@ -6,10 +6,8 @@ import jax.numpy as jnp
 import pytest
 
 import _lcm.simulation.simulate as simulation
-from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.simulation.runtime import CompiledSimulationProgram, SimulationRuntime
 from lcm import ExecutionConfig, Model
-from lcm.typing import RegimeName
 from tests.simulation._callback_types import RuntimePreparation
 from tests.simulation.test_budget_lifecycle import (
     _LifecycleRegimeId,
@@ -49,7 +47,7 @@ def test_budgeted_public_chunks_prepare_without_real_prewarm_templates(
     def observe_chunk(
         *,
         inputs: simulation.AgentChunkInputs,
-    ) -> dict[RegimeName, dict[int, PeriodRegimeSimulationData]]:
+    ) -> simulation.ChunkOutcome:
         assert abstract_preparations, (
             "The whole chunk was dispatched before abstract admission"
         )

@@ -11,7 +11,10 @@ import pytest
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.continuation import bind_continuation
 from _lcm.egm.step import _EGMStep
-from _lcm.execution.core_program import CoreBuildContext, materialize_core_program
+from _lcm.execution.core_program import (
+    SolveBuildContext,
+    materialize_core_program,
+)
 from _lcm.solution.dcegm import _DCEGMPeriodKernel
 from _lcm.solution.feasibility import BoundedResult, ContinuationReadCounts
 from _lcm.typing import EconFunctionArg
@@ -99,7 +102,7 @@ def _producer_and_read(
     step = program.function.keywords["core"]
     assert isinstance(step, _EGMStep)
     arguments = materialize_core_program(
-        program=program, context=CoreBuildContext(**context)
+        program=program, context=SolveBuildContext(**context)
     ).arguments
     carries = arguments["next_regime_to_continuation"]
     assert isinstance(carries, Mapping)

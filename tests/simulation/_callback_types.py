@@ -163,9 +163,7 @@ class ChunkPreparation(TypedDict):
     current_iid_override_schema: NotRequired[chunk_admission.CurrentIIDOverrideSchema]
 
 
-type ChunkResults = dict[
-    simulation.RegimeName, dict[int, simulation.PeriodRegimeSimulationData]
-]
+type ChunkResults = simulation.ChunkOutcome
 type EntryCaptureResult = entry_inputs.SimulationEntryInputs | None
 type ChunkPreparationResult = chunk_admission.PreparedSimulationChunks
 

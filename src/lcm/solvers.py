@@ -45,7 +45,8 @@ that paper rather than here.
 
 A solver may also be written outside pylcm. `lcm.solvers` re-exports everything
 such a solver constructs — the execution-contract types (`CoreProgram`,
-`CoreBuildContext`, `CoreExecutionRequirements`, `CoreExecutionDisposition`,
+`CoreBuildContext`, `SolveBuildContext`, `solve_context`, `TimeAxis`,
+`CoreExecutionRequirements`, `CoreExecutionDisposition`,
 `ProgramScope`, `ReducedAxis`, `TiledOutputAxis`, `ReductionDeclaration`,
 `ReductionSemantics`, `ACTION_PRODUCT_AXIS`, `STOCHASTIC_NODE_AXIS`,
 `CELL_AXIS`, `SAVINGS_POINT_AXIS`, `EULER_POINT_AXIS`, `ENVELOPE_CELL_AXIS`,
@@ -88,8 +89,10 @@ from _lcm.execution.core_program import (
     InternalOutputSpec,
     ProgramScope,
     ReducedAxis,
+    SolveBuildContext,
     TiledOutputAxis,
     ValueRead,
+    solve_context,
 )
 from _lcm.execution.output_layout import OutputRole, StateAxesLeading
 from _lcm.execution.reductions import (
@@ -142,6 +145,7 @@ from _lcm.solution.grid_search import ACTION_PRODUCT_AXIS, GridSearch
 from _lcm.solution.nbegm import BRANCH_AXIS, INTERVAL_AXIS, NBEGM
 from _lcm.solution.negm import NEGM, OUTER_CANDIDATE_AXIS
 from _lcm.solution.nnbegm import NNBEGM
+from _lcm.time import TimeAxis
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.branch_aggregation import (
     BranchAggregateResult,
@@ -294,6 +298,7 @@ __all__ = [
     "SolutionMetadata",
     "SolutionResult",
     "SolutionSource",
+    "SolveBuildContext",
     "Solver",
     "SolverBuildContext",
     "SolverExecutionCapabilities",
@@ -301,6 +306,7 @@ __all__ = [
     "StateActionSpace",
     "StateAxesLeading",
     "TiledOutputAxis",
+    "TimeAxis",
     "TransferCost",
     "TransferOperationClass",
     "TreePath",
@@ -316,6 +322,7 @@ __all__ = [
     "ValueTransferKind",
     "WeightedExpectationReduction",
     "period_to_continuation_target",
+    "solve_context",
     "target_period_grid",
     "union_fixed_params",
     "union_free_params",

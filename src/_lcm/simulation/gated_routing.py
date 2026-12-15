@@ -73,7 +73,6 @@ from collections.abc import Callable
 from functools import partial
 from inspect import signature
 from typing import TypeIs, cast
-from weakref import WeakKeyDictionary
 
 import jax
 import jax.numpy as jnp
@@ -91,6 +90,10 @@ from _lcm.regime_building.gated_edges import (
     SOURCE_PARAMS,
     TARGET_PARAMS,
     EdgeArgProvenance,
+    EdgeCallable,
+    PopulationArguments,
+    PopulationCall,
+    PopulationCalls,
     ResolvedMemberRoute,
     bind_edge_period_context,
     build_reference_params_mapping_for_fold,
@@ -147,16 +150,9 @@ type DerivedResidency = frozendict[
     | frozendict[RegimeName, frozendict[RegimeName, FloatND]],
 ]
 
-# An edge callable the router maps over a population: a gate evaluator or a
-# fallback-state projector, called with keyword arguments.
-type _EdgeCallable = Callable[..., ArrayTree]
-
-# A population call: the per-agent and the shared keyword pools, positionally.
-type _PopulationArguments = frozendict[ReferenceName, PytreeValue]
-type _PopulationCall = Callable[
-    [_PopulationArguments, _PopulationArguments],
-    ArrayTree,
-]
+type _EdgeCallable = EdgeCallable
+type _PopulationArguments = PopulationArguments
+type _PopulationCall = PopulationCall
 
 
 def simulation_gate_fold(
@@ -660,6 +656,7 @@ def route_gated_edges(
         gate_bool = jnp.asarray(
             _call_vmapped_with_accepted_kwargs(
                 func=simulate_gate_evaluator,
+                calls=edge.population_calls,
                 batched_kwargs=candidate_target_states,
                 static_kwargs=frozendict(
                     {
@@ -742,6 +739,7 @@ def route_gated_edges(
             fallback_states = mapping_of(
                 _call_vmapped_with_accepted_kwargs(
                     func=projector,
+                    calls=edge.population_calls,
                     batched_kwargs=candidate_target_states,
                     static_kwargs=frozendict(
                         {
@@ -879,6 +877,7 @@ def bind_provenance_params(
 def _call_vmapped_with_accepted_kwargs(
     *,
     func: _EdgeCallable,
+    calls: PopulationCalls,
     batched_kwargs: _PopulationArguments,
     static_kwargs: _PopulationArguments,
     axis_size: int,
@@ -948,9 +947,9 @@ def _call_vmapped_with_accepted_kwargs(
                 for name, value in static.items()
             }
         )
-    return population_call(func=func, axis_size=axis_size, agent_width=agent_width)(
-        batched, static
-    )
+    return population_call(
+        func=func, calls=calls, axis_size=axis_size, agent_width=agent_width
+    )(batched, static)
 
 
 def split_population_call_args(
@@ -964,7 +963,7 @@ def split_population_call_args(
     JAX distinguishes a dict from a frozendict. Pass two frozen tables to
     the compiled function whether or not we move arrays to another device.
     """
-    accepted = _accepted_arg_names(func)
+    accepted = frozenset(signature(func).parameters)
     static = frozendict(
         {name: value for name, value in static_kwargs.items() if name in accepted}
     )
@@ -978,29 +977,6 @@ def split_population_call_args(
     return batched, static
 
 
-# What each edge callable was built once and for all with. Weakly keyed, so a
-# model's compiled artifacts are released together with the model.
-_ACCEPTED_ARG_NAMES: WeakKeyDictionary[_EdgeCallable, frozenset[str]] = (  # noqa: IMM001, IMM004 - cache: process-wide signature memo, filled once per edge callable without a lock
-    WeakKeyDictionary()
-)
-_POPULATION_CALLS: WeakKeyDictionary[  # noqa: IMM001, IMM004 - cache: process-wide compiled population calls, filled with setdefault without a lock
-    _EdgeCallable, dict[tuple[int, int | None], _PopulationCall]
-] = WeakKeyDictionary()
-
-
-def _accepted_arg_names(func: _EdgeCallable) -> frozenset[str]:
-    """Return the argument names `func` accepts, read off its signature once.
-
-    An edge callable's signature is fixed at model build, while the router asks
-    for it once per edge per period per agent chunk.
-    """
-    accepted = _ACCEPTED_ARG_NAMES.get(func)
-    if accepted is None:
-        accepted = frozenset(signature(func).parameters)
-        _ACCEPTED_ARG_NAMES[func] = accepted
-    return accepted
-
-
 def _role_code(*, name: str | None, role_ids: frozendict[str, int]) -> int:
     """Return the role code of a member name; `NO_ROLE` for a role-less leg.
 
@@ -1010,7 +986,11 @@ def _role_code(*, name: str | None, role_ids: frozendict[str, int]) -> int:
 
 
 def population_call(
-    *, func: _EdgeCallable, axis_size: int, agent_width: int | None = None
+    *,
+    func: _EdgeCallable,
+    calls: PopulationCalls,
+    axis_size: int,
+    agent_width: int | None = None,
 ) -> _PopulationCall:
     """Return `func` mapped over a population of `axis_size` agents, compiled.
 
@@ -1034,26 +1014,35 @@ def population_call(
     shapes, dtypes and pytree structure, all of which are properties of the
     model rather than of the period or chunk, so the compilation is paid once.
     """
-    per_axis_size = _POPULATION_CALLS.setdefault(func, {})
-    key = (axis_size, agent_width)
-    call = per_axis_size.get(key)
-    if call is None:
-        if agent_width is None:
-            mapped = jax.vmap(
-                partial(_call_one_agent, func=func),
-                in_axes=(0, None),
-                axis_size=axis_size,
-            )
-        else:
-            mapped = partial(
-                _map_agent_tiles,
-                func=func,
-                agent_width=agent_width,
-                axis_size=axis_size,
-            )
-        call = jax.jit(mapped)
-        per_axis_size[key] = call
-    return call
+    return calls.get_or_build(
+        key=(func, axis_size, agent_width),
+        build=partial(
+            _build_population_call,
+            func=func,
+            axis_size=axis_size,
+            agent_width=agent_width,
+        ),
+    )
+
+
+def _build_population_call(
+    *, func: _EdgeCallable, axis_size: int, agent_width: int | None
+) -> _PopulationCall:
+    """Compile `func` mapped over `axis_size` agents, tiled by `agent_width`."""
+    if agent_width is None:
+        mapped = jax.vmap(
+            partial(_call_one_agent, func=func),
+            in_axes=(0, None),
+            axis_size=axis_size,
+        )
+    else:
+        mapped = partial(
+            _map_agent_tiles,
+            func=func,
+            agent_width=agent_width,
+            axis_size=axis_size,
+        )
+    return jax.jit(mapped)
 
 
 # keyword-only-exempt: library-callback=jax.jit

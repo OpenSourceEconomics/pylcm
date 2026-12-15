@@ -477,7 +477,7 @@ def _same_period_wbar(
             reader=productmap(
                 func=reader.reader,
                 variables=reader.state_args,
-                batch_sizes=dict.fromkeys(reader.state_args, 0),
+                batch_sizes=frozendict.fromkeys(reader.state_args, 0),
             ),
         )
         for reader in edge_fold.projected_readers
@@ -503,7 +503,7 @@ def _same_period_wbar(
         **projected,
         **{
             name: supplied[name]
-            for name in get_union_of_args([combine])
+            for name in get_union_of_args(combine)
             if name != EDGE_CHANNELS_ARG and name not in projected
         },
     )[..., 0]
@@ -682,7 +682,7 @@ def test_leg_fallback_reader_reads_the_fallback_regimes_own_runtime_grid() -> No
 
     prefixed = f"{_REF_STATE_PREFIX}z__points"
     fold = regimes["src"].gated_edges["target"].fold_at(period=1)
-    assert prefixed not in get_union_of_args([fold.surfaces])
+    assert prefixed not in get_union_of_args(fold.surfaces)
 
     wbar = np.asarray(
         _same_period_wbar(regimes=regimes, flat_params=flat_params, solution=solution)

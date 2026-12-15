@@ -188,4 +188,4 @@ def transitive_arg_names(
         enforce_signature=False,
         set_annotations=True,
     )
-    return frozenset(get_union_of_args([composed]))
+    return frozenset(get_union_of_args(composed))

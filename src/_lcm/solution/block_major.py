@@ -84,6 +84,7 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import without_key
 from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.identity import LoadState
 from lcm._solver_api.stores import ArtifactStoreBoundary, ValueStore, ValueStoreBoundary
@@ -439,7 +440,10 @@ class RetainedComponentValues:
         self._budget_bytes = budget_bytes
         # A block is a NumPy array, or a pinned host array when the solve kept
         # its values with host storage.
-        self._blocks: dict[int, frozendict[_Coordinate, _RetainedBlock]] = {}  # noqa: IMM001 - ledger: one entry per retained code, filled across retain calls
+        # One entry per retained code, replaced across retain calls.
+        self._blocks: frozendict[int, frozendict[_Coordinate, _RetainedBlock]] = (
+            frozendict()
+        )
         self._device_to_host_bytes = 0
         self._host_to_device_bytes = 0
         self._archive = archive
@@ -630,7 +634,7 @@ class RetainedComponentValues:
             # Every reader of the retention shares the block.
             block.flags.writeable = False
             kept[coordinate] = block
-        self._blocks[code] = frozendict(kept)
+        self._blocks = self._blocks | {code: frozendict(kept)}
         self._coverage = coverage
 
     def assemble_host_value(self, *, period: int, regime: RegimeName) -> np.ndarray:
@@ -955,7 +959,8 @@ class ComponentSchedule:
         self._cache = ExecutableCache()
         self._logger = logger
         self._feasibility_warnings = FeasibilityWarnings()
-        self._unflushed_codes: list[int] = []  # noqa: IMM001 - ledger: codes solved since the last flush, cleared by each flush
+        self._unflushed_codes: tuple[int, ...] = ()
+        """The codes solved since the last flush, cleared by each flush."""
         self._retained = RetainedComponentValues(
             regime_names=regime_names,
             n_steps=n_steps,
@@ -1006,7 +1011,7 @@ class ComponentSchedule:
                 regimes=component_regimes(regimes=self._regimes, component=component),
                 executable_cache=self._cache,
             )
-        self._unflushed_codes.append(code)
+        self._unflushed_codes = (*self._unflushed_codes, code)
         values = result.value_functions
         # A component solves under device or host value storage, never disk.
         assert values_not_on_disk(values)  # noqa: S101
@@ -1055,8 +1060,7 @@ class ComponentSchedule:
         selection of the codes, or a run refused before it solved every
         component — label each message with the blocked-state codes they cover.
         """
-        codes = tuple(self._unflushed_codes)
-        self._unflushed_codes.clear()
+        codes, self._unflushed_codes = self._unflushed_codes, ()
         every_code = tuple(component.code for component in self._components)
         emit_component_feasibility_warnings(
             logger=self._logger,
@@ -1104,9 +1108,11 @@ class SolvingComponentValues:
     def __init__(self, *, schedule: ComponentSchedule) -> None:
         """Wrap a schedule whose components have not been solved."""
         self._schedule = schedule
-        self._live: dict[int, StoredValues] = {}  # noqa: IMM001 - ledger: device values of codes acquired and not yet released
+        # Device values of codes acquired and not yet released.
+        self._live: frozendict[int, StoredValues] = frozendict()
         # Codes retained at acquisition, whose live values are uploaded copies.
-        self._read_back: set[int] = set()  # noqa: IMM001 - ledger: codes acquired from the retention, until released
+        # Codes acquired from the retention, until released.
+        self._read_back: frozenset[int] = frozenset()
 
     @property
     def codes(self) -> tuple[int, ...]:
@@ -1136,18 +1142,20 @@ class SolvingComponentValues:
             for block in regimes.values()
         ):
             self._schedule.retain_component(code=code, blocks=values)
-            self._read_back.add(code)
+            self._read_back = self._read_back | {code}
             values = self._schedule.retained.upload(code=code)
-        self._live[code] = values
+        self._live = self._live | {code: values}
         return values
 
     def release(self, *, code: int) -> None:
         """Retain the code's values on the host and delete them on the device."""
+        live = self._live[code]
+        self._live = without_key(mapping=self._live, key=code)
         if code in self._read_back:
-            self._read_back.discard(code)
-            delete_blocks(blocks=self._live.pop(code))
+            self._read_back = self._read_back - {code}
+            delete_blocks(blocks=live)
             return
-        self._schedule.retain_component(code=code, blocks=self._live.pop(code))
+        self._schedule.retain_component(code=code, blocks=live)
 
     def abandon(self, *, code: int) -> None:
         """Delete the code's device values without retaining them.
@@ -1156,8 +1164,9 @@ class SolvingComponentValues:
         components solved so far are logged here: they explain a refused empty
         action set.
         """
-        live = self._live.pop(code, None)
+        live = self._live.get(code)
         if live is not None:
+            self._live = without_key(mapping=self._live, key=code)
             delete_blocks(blocks=live)
         self.flush_feasibility_warnings()
 
@@ -1180,7 +1189,8 @@ class UploadedComponentValues:
         retained.coverage.fail_if_incomplete()
         self._retained = retained
         self._store = store
-        self._live: dict[int, StoredValues] = {}  # noqa: IMM001 - ledger: device values of codes acquired and not yet released
+        # Device values of codes acquired and not yet released.
+        self._live: frozendict[int, StoredValues] = frozendict()
 
     @property
     def codes(self) -> tuple[int, ...]:
@@ -1195,7 +1205,7 @@ class UploadedComponentValues:
     def acquire(self, *, code: int) -> StoredValues:
         """Upload the code's retained values onto their solve layout."""
         values = self._retained.upload(code=code)
-        self._live[code] = values
+        self._live = self._live | {code: values}
         return values
 
     def release(self, *, code: int) -> None:
@@ -1204,8 +1214,9 @@ class UploadedComponentValues:
 
     def abandon(self, *, code: int) -> None:
         """Delete the uploaded values."""
-        live = self._live.pop(code, None)
+        live = self._live.get(code)
         if live is not None:
+            self._live = without_key(mapping=self._live, key=code)
             delete_blocks(blocks=live)
 
     def values(self) -> ValueStoreBoundary:

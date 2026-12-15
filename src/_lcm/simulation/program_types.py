@@ -14,10 +14,15 @@ import dataclasses
 from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
-from _lcm.execution.core_program import CoreBuildContext, CoreProgram, TiledOutputAxis
+from _lcm.execution.core_program import (
+    CoreArguments,
+    CoreBuildContext,
+    CoreProgram,
+    TiledOutputAxis,
+)
 from _lcm.execution.output_layout import OutputRoleTree
 from _lcm.simulation.agent_groups import AgentGroupingRoute
-from _lcm.typing import PytreeValue, RegimeName, ShapeDtypePytree, StateOrActionName
+from _lcm.typing import PytreeValue, RegimeName, StateOrActionName
 from lcm.typing import ReferenceName
 
 # Planner name of the per-agent axis every simulation program tiles.
@@ -72,7 +77,7 @@ UNRESOLVED_AGENT_EXTENT = 1
 class SimulationBuildContext(CoreBuildContext):
     """Complete dynamic arguments for one forward program invocation."""
 
-    call_arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
+    call_arguments: CoreArguments
     """Agent states, action operands, parameters, keys and addressed value reads."""
 
 
@@ -84,7 +89,7 @@ class SimulationProgramExecutor(Protocol):
         self,
         *,
         program: CoreProgram,
-        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         period: int,
         n_agents: int,
     ) -> PytreeValue:

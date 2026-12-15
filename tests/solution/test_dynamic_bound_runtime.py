@@ -614,7 +614,7 @@ def test_household_action_owner_keeps_integrity_outside_pareto_weights(
     builder = get_streaming_max_Q_over_a if streamed else get_max_Q_over_a
     mapped = builder(
         Q_and_F=kernel,
-        batch_sizes={"income": 1},
+        batch_sizes=frozendict({"income": 1}),
         action_names=("consumption",),
         state_names=("income",),
         members=("a", "b"),
@@ -663,7 +663,7 @@ def test_ev1_dense_owner_retains_invalid_infeasible_floor() -> None:
     )
     mapped = get_max_Q_over_a(
         Q_and_F=kernel,
-        batch_sizes={"income": 1},
+        batch_sizes=frozendict({"income": 1}),
         action_names=("consumption",),
         state_names=("income",),
         has_taste_shocks=True,
@@ -718,7 +718,7 @@ def test_action_free_owner_preserves_mandatory_integrity(*, streamed: bool) -> N
     )
     mapped = (get_streaming_max_Q_over_a if streamed else get_max_Q_over_a)(
         Q_and_F=kernel,
-        batch_sizes={"income": 1},
+        batch_sizes=frozendict({"income": 1}),
         action_names=(),
         state_names=("income",),
         members=SELF,
@@ -959,7 +959,7 @@ def test_state_axis_owners_keep_integrity_independent_of_quadrature(
     }
     mapped = builder(
         Q_and_F=kernel,
-        batch_sizes={"income": 1},
+        batch_sizes=frozendict({"income": 1}),
         action_names=("consumption",),
         state_names=("income",),
         members=SELF,
@@ -1017,7 +1017,7 @@ def test_actual_action_owners_preserve_invalid_infeasible_floor(
     builder = get_streaming_max_Q_over_a if streamed else get_max_Q_over_a
     mapped = builder(
         Q_and_F=kernel,
-        batch_sizes={"consumption": 1},
+        batch_sizes=frozendict({"consumption": 1}),
         action_names=("income",),
         state_names=("consumption",),
         members=SELF,

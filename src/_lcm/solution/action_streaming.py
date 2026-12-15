@@ -946,7 +946,7 @@ def _reduce_collective_whole_product(
     member_values, feasible = productmap(
         func=Q_and_F,
         variables=action_names,
-        batch_sizes=dict.fromkeys(action_names, 0),
+        batch_sizes=frozendict.fromkeys(action_names, 0),
     )(**kwargs)
     member_values, feasible = (
         jnp.reshape(array, (n_actions, *array.shape[len(action_names) :]))

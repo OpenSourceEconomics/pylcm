@@ -13,6 +13,7 @@ import pytest
 
 import _lcm.simulation.runtime as runtime_module
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
@@ -27,7 +28,7 @@ from _lcm.simulation.program_types import (
 )
 from _lcm.simulation.programs import _AgentTiled, _ArgumentsBoundAtDispatch
 from _lcm.simulation.runtime import CompiledSimulationProgram, SimulationRuntime
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue
 from benchmarks.asv._simulation_witnesses import WITNESSES
 from lcm import (
     AgeGrid,
@@ -420,15 +421,13 @@ class _RecordingArguments:
     mutable_on_repeat: bool = False
     agent_arg_names: tuple[ReferenceName, ...] = ("state",)
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         if not isinstance(context, SimulationBuildContext):
             raise TypeError("This test builder requires simulation arguments.")
         self.calls.append(context.period)
         if self.mutable_on_repeat and len(self.calls) > 1:
             return cast(
-                "frozendict[str, PytreeValue | ShapeDtypePytree]",
+                "CoreArguments",
                 dict(context.call_arguments),
             )
         return context.call_arguments
@@ -654,7 +653,7 @@ def test_a_failed_candidate_can_be_retried(
         period=0,
         n_agents=7,
     )
-    assert (runtime.in_flight, np.asarray(output).tolist()) == ({}, list(range(1, 8)))
+    assert (runtime._in_flight, np.asarray(output).tolist()) == ({}, list(range(1, 8)))
 
 
 def test_simulation_budget_refuses_unaccounted_forward_residency() -> None:

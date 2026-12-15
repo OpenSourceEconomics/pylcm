@@ -4,9 +4,6 @@ A conditional action is a continuous action that is active only under some value
 discrete actions; these helpers normalize its conditions and locate its inactive node.
 """
 
-from collections.abc import Sequence
-from collections.abc import Set as AbstractSet
-
 import numpy as np
 
 from _lcm.grids.continuous import ContinuousGrid
@@ -16,15 +13,10 @@ from lcm.typing import ActionName, DiscreteGridValue, ScalarFloat, ScalarInt
 # A discrete-action value as a user writes it, e.g. the category code `Labor.yes`.
 type UserDiscreteValue = DiscreteGridValue | ScalarInt | ScalarFloat
 
-# One `active_when` entry: a single value, or several in a tuple, list or set.
-type UserDiscreteValues = (  # noqa: IMM002 - user input; `active_when` admits a list or a set
-    UserDiscreteValue | Sequence[UserDiscreteValue] | AbstractSet[UserDiscreteValue]
-)
-
 
 def normalize_conditions(
     *,
-    active_when: frozendict[ActionName, UserDiscreteValues],
+    active_when: frozendict[ActionName, tuple[UserDiscreteValue, ...]],
 ) -> frozendict[ActionName, frozenset[DiscreteGridValue]]:
     """Return each condition's admitted values as a frozenset of Python numbers.
 
@@ -38,8 +30,7 @@ def normalize_conditions(
         )
     conditions: dict[ActionName, frozenset[DiscreteGridValue]] = {}
     for name, values in active_when.items():
-        listed = values if isinstance(values, Sequence | AbstractSet) else (values,)
-        numbers = tuple(_as_python_number(value) for value in listed)
+        numbers = tuple(_as_python_number(value) for value in values)
         normalized = (
             frozenset(float(value) for value in numbers)
             if any(isinstance(value, float) for value in numbers)

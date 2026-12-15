@@ -19,7 +19,6 @@ The adapter keeps the `shocks=` contract at the model boundary:
 """
 
 import dataclasses
-import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
 from typing import ClassVar, cast
@@ -52,7 +51,7 @@ from _lcm.typing import (
     frozen_host_array,
     read_only_host_array,
 )
-from _lcm.utils.containers import by_position
+from _lcm.utils.containers import SharedCache, by_position
 from lcm._solver_api.contract import ValueArraySchema
 from lcm._solver_api.identity import AxisDescriptor, AxisRole
 from lcm._solver_api.result import SolutionResult
@@ -958,7 +957,8 @@ def _realise_group_paths(
 # Realisation programs by shock group and override kinds. A model's groups are
 # few and live as long as the model, so entries are never evicted.
 # ponytail: unbounded per-process cache; key by a weak reference if models churn.
-_CELL_PROGRAMS: dict[  # noqa: IMM001, IMM004 - cache: one compiled program per group and override kinds
+# Simulations running on several threads at once share one program per key.
+_CELL_PROGRAMS: SharedCache[
     tuple[
         ShockGroupName,
         int,
@@ -968,9 +968,7 @@ _CELL_PROGRAMS: dict[  # noqa: IMM001, IMM004 - cache: one compiled program per 
     tuple[
         ShockGroup, Callable[..., tuple[frozendict[ShockName, FloatND | IntND], BoolND]]
     ],
-] = {}
-# Simulations running on several threads at once share one program per key.
-_CELL_PROGRAMS_LOCK = threading.Lock()
+] = SharedCache()
 
 
 def _cell_program(
@@ -986,20 +984,29 @@ def _cell_program(
     traced program instead of wrapping a fresh closure in `jax.jit`.
     """
     cache_key = (group_name, id(group), kinds, flattened)
-    with _CELL_PROGRAMS_LOCK:
-        cached = _CELL_PROGRAMS.get(cache_key)
-        if cached is None or cached[0] is not group:
-            cached = (
-                group,
-                _build_cell_program(
-                    group_name=group_name,
-                    group=group,
-                    kinds=kinds,
-                    flattened=flattened,
-                ),
-            )
-            _CELL_PROGRAMS[cache_key] = cached
-    return cached[1]
+
+    def built_for_this_group(
+        entry: tuple[
+            ShockGroup,
+            Callable[..., tuple[frozendict[ShockName, FloatND | IntND], BoolND]],
+        ],
+    ) -> bool:
+        return entry[0] is group
+
+    def build() -> tuple[
+        ShockGroup,
+        Callable[..., tuple[frozendict[ShockName, FloatND | IntND], BoolND]],
+    ]:
+        return (
+            group,
+            _build_cell_program(
+                group_name=group_name, group=group, kinds=kinds, flattened=flattened
+            ),
+        )
+
+    return _CELL_PROGRAMS.get_or_build(
+        key=cache_key, build=build, accept=built_for_this_group
+    )[1]
 
 
 def _build_cell_program(

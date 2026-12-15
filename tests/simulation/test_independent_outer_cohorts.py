@@ -41,7 +41,6 @@ from lcm.typing import (
     DiscreteState,
     FloatND,
     IntND,
-    RegimeName,
     ScalarInt,
 )
 from tests.simulation._callback_types import (
@@ -344,7 +343,7 @@ def _observe_execution(
     def record_chunk(
         *,
         inputs: simulation.AgentChunkInputs,
-    ) -> dict[RegimeName, dict[int, simulation.PeriodRegimeSimulationData]]:
+    ) -> simulation.ChunkOutcome:
         assert isinstance(inputs.agent_slice, slice)
         assert inputs.original_n_agents is not None
         chunks.append((inputs.agent_slice, inputs.n_agents, inputs.original_n_agents))
@@ -359,7 +358,7 @@ def _observe_execution(
             # Preserve the observed real-alignment witness separately from the
             # general contract, which does not prescribe every V output layout.
             _assert_agent_rows(
-                value=result["working"][0].V_arr, device_count=device_count
+                value=result[0]["working"][0].V_arr, device_count=device_count
             )
         return result
 

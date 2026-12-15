@@ -34,7 +34,7 @@ from _lcm.current_iid import (
     NodeOperands,
 )
 from _lcm.engine import StateActionSpace
-from _lcm.execution.core_program import CoreBuildContext
+from _lcm.execution.core_program import CoreBuildContext, SolveBuildContext
 from _lcm.outside_values import outside_value_program
 from _lcm.policy_queries import PolicyAnswer, QueryKind
 from _lcm.query_information import InformationQueryCell, QueryArguments
@@ -524,7 +524,7 @@ def _solve_with_table(
         edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,
     ) -> KernelOutput:
         if self.root_context.regime_name == reader and self.period == 0:
-            context = CoreBuildContext(
+            context = SolveBuildContext(
                 state_action_space=state_action_space,
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 next_regime_to_continuation=next_regime_to_continuation,

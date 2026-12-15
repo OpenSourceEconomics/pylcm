@@ -15,7 +15,10 @@ population's whole state column instead. An elementwise projection cannot tell
 those two evaluations apart, so only a non-elementwise one pins the contract.
 """
 
+import gc
+import weakref
 from dataclasses import replace
+from functools import partial
 
 import jax.numpy as jnp
 import numpy as np
@@ -322,7 +325,7 @@ def _fold_output(
             reader=productmap(
                 func=reader.reader,
                 variables=reader.state_args,
-                batch_sizes=dict.fromkeys(reader.state_args, 0),
+                batch_sizes=frozendict.fromkeys(reader.state_args, 0),
             ),
         )
         for reader in edge_fold.projected_readers
@@ -347,7 +350,7 @@ def _fold_output(
         **projected,
         **{
             name: supplied[name]
-            for name in get_union_of_args([combine])
+            for name in get_union_of_args(combine)
             if name != EDGE_CHANNELS_ARG and name not in projected
         },
     )
@@ -456,3 +459,67 @@ def test_router_sends_every_dissolving_household_to_the_fallback_regime() -> Non
         np.asarray(routed_ids),
         np.full((2,), int(regime_names_to_ids["fallback"])),
     )
+
+
+def _route_both_households(
+    *,
+    regimes: frozendict[RegimeName, EngineRegime],
+    regime_names_to_ids: RegimeNamesToIds,
+    flat_params: frozendict[RegimeName, frozendict[QualifiedName, FloatND]],
+    mappings: frozendict[RegimeName, frozendict[RegimeName, FloatND]],
+) -> None:
+    next_states = frozendict(
+        {
+            "target": frozendict(
+                {"health": jnp.array([Health.frail, Health.robust], dtype=jnp.int32)}
+            ),
+            "fallback": frozendict({"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}),
+        }
+    )
+    route_gated_edges(
+        fold_period=1,
+        regime=regimes["src"],
+        same_period_mappings=mappings,
+        next_states=next_states,
+        regime_names_to_ids=regime_names_to_ids,
+        new_agent_regime_ids=jnp.full(
+            (2,), regime_names_to_ids["target"], dtype=jnp.int32
+        ),
+        agents_in_regime=jnp.array([True, True]),
+        flat_params=flat_params,
+        own_member=jnp.full((2,), NO_ROLE, dtype=jnp.int32),
+        new_own_member=jnp.full((2,), NO_ROLE, dtype=jnp.int32),
+    )
+
+
+def test_the_edge_owns_its_population_calls_and_releases_them() -> None:
+    """The gate's and the leg's compiled calls live on the edge and die with it.
+
+    A second routing over the same population reuses both calls instead of
+    compiling them again, and dropping the edge frees them.
+    """
+    regimes, regime_names_to_ids, flat_params, solution = _solve_fixture()
+    _wbar, mappings = _fold_output(
+        regimes=regimes, flat_params=flat_params, solution=solution
+    )
+    edge = regimes["src"].gated_edges["target"]
+    route = partial(
+        _route_both_households,
+        regimes=regimes,
+        regime_names_to_ids=regime_names_to_ids,
+        flat_params=flat_params,
+        mappings=mappings,
+    )
+    route()
+    built = edge.population_calls.entries
+    assert {key[0] for key in built} == {
+        edge.simulate_gate_evaluator_at(period=1),
+        edge.legs[0].fallback_state_projector,
+    }
+    route()
+    assert edge.population_calls.entries == built
+
+    released = [weakref.ref(call) for call in built.values()]
+    del regimes, edge, route, built, mappings, solution
+    gc.collect()
+    assert all(ref() is None for ref in released)

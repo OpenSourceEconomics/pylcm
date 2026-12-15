@@ -89,7 +89,7 @@ def _flatten_bound_status_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_bound_status(
     _aux: None,
-    children: Iterable[PytreeChild],  # noqa: IMM001 - jax pytree callback: `register_pytree_with_keys` declares children an Iterable
+    children: Iterable[PytreeChild],
 ) -> BoundInputStatus:
     """Restore temporary batch axes and role placeholders without scalar checks."""
     leaves = tuple(children)
@@ -144,7 +144,7 @@ def _flatten_query_input_status_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_query_input_status(
     _aux: None,
-    children: Iterable[PytreeChild],  # noqa: IMM001 - jax pytree callback: `register_pytree_with_keys` declares children an Iterable
+    children: Iterable[PytreeChild],
 ) -> QueryInputStatus:
     """Restore temporary lane axes and output-role placeholders losslessly."""
     leaves = tuple(children)
@@ -203,7 +203,7 @@ def _flatten_continuation_read_counts_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_continuation_read_counts(
     _aux: None,
-    children: Iterable[PytreeChild | DataclassInstance],  # noqa: IMM001 - jax pytree callback: `register_pytree_with_keys` declares children an Iterable
+    children: Iterable[PytreeChild | DataclassInstance],
 ) -> ContinuationReadCounts:
     """Restore arrays or declared dataclass roles without allocating numeric leaves."""
     leaves = tuple(children)
@@ -328,7 +328,7 @@ def _flatten_bounded_result_with_keys[Output: _BoundedPayload](
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_bounded_result(
     _aux: _BoundedResultAux,
-    children: Iterable[_BoundedPayload | ShapeDtypeTree | ShardingTree | PytreeChild],  # noqa: IMM001 - jax pytree callback: `register_pytree_with_keys` declares children an Iterable
+    children: Iterable[_BoundedPayload | ShapeDtypeTree | ShardingTree | PytreeChild],
 ) -> BoundedResult[_BoundedPayload]:
     """Restore numeric, abstract and role trees before their owning trust seam."""
     leaves = tuple(children)
@@ -735,17 +735,23 @@ class CountedGridSearch:
     ) -> CountedGridSearchOutput | BoundedResult[CountedGridSearchOutput]:
         """Count state cells; a collective regime's members make one decision."""
         evaluated = self.function(**kwargs)
-        bounded = evaluated if type(evaluated) is BoundedResult else None
-        if bounded is not None:
-            evaluated = bounded.output
+        bounded = evaluated if isinstance(evaluated, BoundedResult) else None
+        channels = (
+            evaluated.output if isinstance(evaluated, BoundedResult) else evaluated
+        )
         current_iid_invalid = None
-        if self.current_iid:
-            value, empty, invalid = cast(  # noqa: IMM008 - jit result: the wrapped function's value, empty and invalid channels
-                "tuple[FloatND, BoolND, ScalarBool]", evaluated
-            )
-            current_iid_invalid = jnp.any(invalid)
-            evaluated = (value, empty)
-        value, empty = cast("tuple[FloatND, BoolND]", evaluated)  # noqa: IMM008 - jit result: the wrapped function's value and empty channels
+        match channels:
+            case (value, empty, invalid) if self.current_iid:
+                current_iid_invalid = jnp.any(invalid)
+            case (value, empty) if not self.current_iid:
+                pass
+            case _:
+                msg = (
+                    "A grid-search reducer returned other than its value and "
+                    "feasibility channels"
+                    + (" and current-law integrity." if self.current_iid else ".")
+                )
+                raise TypeError(msg)
         _fail_if_feasibility_count_exceeds_capacity(n_states=math.prod(empty.shape))
         count_dtype = get_feasibility_count_dtype()
         infinite = jnp.any(jnp.isinf(value), axis=-1)

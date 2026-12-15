@@ -2,7 +2,7 @@
 
 import dataclasses
 import inspect
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable
 from typing import cast
 
 import jax
@@ -87,7 +87,7 @@ def _flatten_payload(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
 def _unflatten_payload(
     structure: jax.tree_util.PyTreeDef,
-    arrays: Sequence[PytreeChild],  # noqa: IMM001 - jax pytree unflatten callback: JAX passes the children as a sequence
+    arrays: Iterable[PytreeChild],
 ) -> ReplayPayload:
     result = object.__new__(ReplayPayload)
     object.__setattr__(result, "arrays", tuple(arrays))

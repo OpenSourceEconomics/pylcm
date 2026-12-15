@@ -8,13 +8,13 @@ remaining helpers â€” `find_duplicates`, `invert_regime_ids`, `first_non_none` â
 are the small lookups several build stages share.
 """
 
+import threading
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from typing import Protocol, TypeVar, cast, overload, runtime_checkable
 
-from _lcm.params.mapping_leaf import LeafEntry
 from _lcm.typing import FrozenJSONValue, JSONValue
-from lcm.params import UserMappingLeaf, UserSequenceLeaf
+from lcm.params import LeafEntry, UserMappingLeaf, UserSequenceLeaf
 from lcm.phased import Phased
 from lcm.typing import ScalarInt
 
@@ -53,9 +53,12 @@ def ensure_containers_are_immutable[K, V](
         converted to their immutable equivalents.
 
     """
-    if isinstance(value, frozendict):
-        return cast("frozendict[K, V]", _make_immutable(value))
-    return frozendict((k, cast("V", _make_immutable(v))) for k, v in value.items())
+    frozen = frozendict((k, cast("V", _make_immutable(v))) for k, v in value.items())
+    if isinstance(value, frozendict) and all(
+        child is value[key] for key, child in frozen.items()
+    ):
+        return value
+    return frozen
 
 
 def freeze_json(value: _Items[str, JSONValue]) -> frozendict[str, FrozenJSONValue]:
@@ -88,7 +91,7 @@ def by_position[Item](
     *,
     items: Iterable[Item],
     position: Callable[[Item], int | ScalarInt | tuple[int, ...]],
-) -> list[Item]:
+) -> tuple[Item, ...]:
     """Collect items by a unique position such as a regime ID.
 
     Ties would make a stable sort depend on the input traversal.
@@ -104,7 +107,7 @@ def by_position[Item](
             msg = f"Position {index} is assigned more than once."
             raise ValueError(msg)
         indexed[index] = item
-    return [indexed[index] for index in sorted(indexed)]
+    return tuple(indexed[index] for index in sorted(indexed))
 
 
 def unique_in_order[Item: Hashable](items: Iterable[Item]) -> tuple[Item, ...]:
@@ -119,7 +122,7 @@ def unique_in_order[Item: Hashable](items: Iterable[Item]) -> tuple[Item, ...]:
 
 
 def values_in_order[K, V](
-    *, mapping: dict[K, V] | frozendict[K, V], names: tuple[K, ...]
+    *, mapping: frozendict[K, V], names: tuple[K, ...]
 ) -> tuple[V, ...]:
     """Return the values of `mapping` in the order of `names`.
 
@@ -146,7 +149,7 @@ def values_in_order[K, V](
 
 
 def key_by_names[K, V](
-    *, names: tuple[K, ...], values: Iterable[V]
+    *, names: tuple[K, ...], values: tuple[V, ...]
 ) -> frozendict[K, V]:
     """Key positional `values` by the name at the same position of `names`.
 
@@ -157,10 +160,59 @@ def key_by_names[K, V](
     return frozendict(zip(names, values, strict=True))
 
 
-def find_duplicates(*containers: Iterable[T]) -> set[T]:
+class SharedCache[K, V]:
+    """A process-wide cache whose entries are a snapshot replaced under a lock.
+
+    Readers take the snapshot without the lock. `get_or_build` builds a missing
+    or rejected entry under the lock, so concurrent callers of one key share
+    one value.
+    """
+
+    __slots__ = ("_entries", "_lock")
+
+    def __init__(self) -> None:
+        self._entries: frozendict[K, V] = frozendict()
+        self._lock = threading.Lock()
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    @property
+    def entries(self) -> frozendict[K, V]:
+        """The entries built so far."""
+        return self._entries
+
+    def get(self, key: K) -> V | None:
+        """Return the entry for `key`, or `None`."""
+        return self._entries.get(key)
+
+    def get_or_build(
+        self,
+        *,
+        key: K,
+        build: Callable[[], V],
+        accept: Callable[[V], bool] | None = None,
+    ) -> V:
+        """Return the entry for `key`, building it if missing or not accepted."""
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None or (accept is not None and not accept(entry)):
+                entry = build()
+                self._entries = self._entries | {key: entry}
+            return entry
+
+
+def without_key[K, V](*, mapping: frozendict[K, V], key: K) -> frozendict[K, V]:
+    """Return `mapping` without `key`, which it must hold."""
+    if key not in mapping:
+        raise KeyError(key)
+    return frozendict({name: value for name, value in mapping.items() if name != key})
+
+
+def find_duplicates(*containers: Iterable[T]) -> frozenset[T]:
     """Return elements that appear more than once across all containers."""
     counts = Counter(*container for container in containers)
-    return {v for v, count in counts.items() if count > 1}
+    return frozenset(v for v, count in counts.items() if count > 1)
 
 
 def invert_regime_ids[K](

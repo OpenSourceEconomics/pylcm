@@ -1783,7 +1783,7 @@ def _pareto_objective_params(
                     arg: TemplateAnnotation(
                         "float", role=roles.get(arg, NumericRole.AS_GIVEN)
                     )
-                    for arg in get_union_of_args([weight])
+                    for arg in get_union_of_args(weight)
                     if arg not in wired
                 }
             ),

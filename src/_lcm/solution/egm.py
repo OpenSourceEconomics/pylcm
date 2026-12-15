@@ -48,12 +48,15 @@ from _lcm.egm.scalar_query import (
 )
 from _lcm.engine import StateActionSpace
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
+    SolveBuildContext,
     _CheckedCoreVariant,
     bind_core_program_fixed_params,
+    solve_context,
 )
 from _lcm.execution.output_layout import VALUE, OutputRoleLeaf, StateAxesLeading
 from _lcm.grids import ContinuousGrid
@@ -117,7 +120,6 @@ from _lcm.typing import (
     QualifiedName,
     RegimeName,
     RegimeTransitionFunction,
-    ShapeDtypePytree,
 )
 from _lcm.zero_safe import zero_safe_weighted_term
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
@@ -1256,11 +1258,10 @@ class _EGMArgumentBuilder:
     augment_plain_savings: bool = False
     """Whether nonempty child boundary banks carry plain-row support provenance."""
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Return the exact kwargs shared by lowering and the runtime call."""
-        state_action_space = cast("StateActionSpace", context.state_action_space)
+        context = solve_context(context)
+        state_action_space = context.state_action_space
         flat_params = context.flat_params
         next_carry = context.next_regime_to_continuation[self.continuation_target]
         next_carry = cast("EGMCarry", next_carry)
@@ -1278,7 +1279,7 @@ class _EGMArgumentBuilder:
             flat_params=flat_params,
             next_breakpoints=leaves.get(("breakpoints",)),
             period=context.period,
-            age=cast("TimeAxis", context.ages).values[context.period],
+            age=context.ages.values[context.period],
         )
         pool = frozendict(
             {
@@ -1299,9 +1300,7 @@ class _EGMArgumentBuilder:
                 next_liquid=next_liquid,
                 marginal_return=marginal_return,
                 params=pool,
-                age=cast("TimeAxis", context.ages).values[
-                    self.literal_dc_resources.target_period
-                ],
+                age=context.ages.values[self.literal_dc_resources.target_period],
             )
         child_args: dict[ReferenceName, PytreeValue] = {}
         if self.has_child_query:
@@ -1315,14 +1314,12 @@ class _EGMArgumentBuilder:
                             if name.startswith(prefix)
                         },
                         "period": jnp.int32(context.period + 1),
-                        "age": cast("TimeAxis", context.ages).values[
-                            context.period + 1
-                        ],
+                        "age": context.ages.values[context.period + 1],
                     }
                 )
             }
         if self.literal_dc_resources is not None:
-            child_args["next_resource_age"] = cast("TimeAxis", context.ages).values[
+            child_args["next_resource_age"] = context.ages.values[
                 self.literal_dc_resources.target_period
             ]
         return frozendict(
@@ -1352,7 +1349,7 @@ class _EGMArgumentBuilder:
                     liquid=state_action_space.states[self.liquid_state],
                     flat_params=flat_params,
                     period=context.period,
-                    ages=cast("TimeAxis", context.ages),
+                    ages=context.ages,
                 ),
                 **union_free_params(
                     flat_params=flat_params,
@@ -1360,7 +1357,7 @@ class _EGMArgumentBuilder:
                     transition_target_names=self.transition_target_names,
                 ),
                 "period": jnp.int32(context.period),
-                "age": cast("TimeAxis", context.ages).values[context.period],
+                "age": context.ages.values[context.period],
             }
         )
 
@@ -1657,7 +1654,7 @@ class _EGMPeriodKernel:
         self._validate_query_period(period=period)
         program = self._core_programs["main"]
         arguments = program.argument_builder(
-            CoreBuildContext(
+            SolveBuildContext(
                 state_action_space=state_action_space,
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 next_regime_to_continuation=next_regime_to_continuation,

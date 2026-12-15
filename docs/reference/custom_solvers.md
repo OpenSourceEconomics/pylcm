@@ -82,10 +82,13 @@ the following questions.
 The solver below publishes one dense program whose value is the regime's own wealth
 grid, for its one member `"self"`. It is the shape every custom solver starts from:
 declare the program, build its arguments from the build context, return a
-`KernelOutput`. Use `frozendict` for every mapping a solver hands to the engine,
-including constructor arguments. This applies to `SolutionKernels`, `core_programs()`,
-argument builders, `retained_artifact_payload_types`, and all four artifact channels of
-`KernelOutput`. For example, publish a continuation with
+`KernelOutput`. A period kernel hands its programs a `SolveBuildContext`, which carries
+the regime's state-action space and the age axis; an argument builder receives the
+general `CoreBuildContext` and reads those two through `solve_context`, which refuses a
+context that is not a solve's. Use `frozendict` for every mapping a solver hands to the
+engine, including constructor arguments. This applies to `SolutionKernels`,
+`core_programs()`, argument builders, `retained_artifact_payload_types`, and all four
+artifact channels of `KernelOutput`. For example, publish a continuation with
 `continuations=frozendict({key: carry})` and return a replay decision with
 `ActionOutput(actions=frozendict({"consumption": values}))`. Use tuples for ordered axis
 names and frozensets for unordered artifact requirements.
@@ -102,10 +105,12 @@ from lcm.solvers import (
     KernelOutput,
     OutputRole,
     SolutionKernels,
+    SolveBuildContext,
     Solver,
     SolverBuildContext,
     SolverExecutionCapabilities,
     SolverIdentity,
+    solve_context,
 )
 from lcm.typing import Float1D, Float2D
 
@@ -115,9 +120,10 @@ def wealth_value(*, wealth: Float1D) -> Float2D:
     return wealth[:, None]
 
 
-def wealth_arguments(build: object) -> frozendict[str, object]:
-    """Bind the regime's wealth grid from the build context."""
-    return frozendict({"wealth": build.state_action_space.states["wealth"]})
+def wealth_arguments(build: CoreBuildContext) -> frozendict[str, object]:
+    """Bind the regime's wealth grid from the solve context."""
+    space = solve_context(build).state_action_space
+    return frozendict({"wealth": space.states["wealth"]})
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -144,7 +150,7 @@ class WealthKernel:
         ages: object,
         **_unused: object,
     ) -> KernelOutput:
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,

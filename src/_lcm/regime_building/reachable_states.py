@@ -247,7 +247,10 @@ class _SuccessorEvaluator:
         self._regimes = regimes
         self._members = members
         self._ages = ages
-        self._programs: dict[tuple[str, RegimeName, RegimeName, int], _Program] = {}  # noqa: IMM001 - cache of compiled programs that outlives the call
+        # Compiled programs that outlive the call, replaced as each is built.
+        self._programs: frozendict[
+            tuple[str, RegimeName, RegimeName, int], _Program
+        ] = frozendict()
 
     @property
     def skipped(
@@ -298,10 +301,11 @@ class _SuccessorEvaluator:
         self, *, phase_name: str, source: RegimeName, target: RegimeName, period: int
     ) -> _Program:
         key = (phase_name, source, target, period)
-        if key not in self._programs:
+        program = self._programs.get(key)
+        if program is None:
             regime = self._regimes[source]
             phase: Phase = getattr(regime, phase_name)
-            self._programs[key] = _build_program(
+            program = _build_program(
                 regime_name=source,
                 phase=phase,
                 target=target,
@@ -315,7 +319,8 @@ class _SuccessorEvaluator:
                 ),
                 members=self._members,
             )
-        return self._programs[key]
+            self._programs = self._programs | {key: program}
+        return program
 
 
 @dataclass(frozen=True, kw_only=True)

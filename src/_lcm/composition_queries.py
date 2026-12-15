@@ -50,7 +50,7 @@ from _lcm.solution.contract import SolverBuildContext
 from _lcm.solution.grid_search import GridSearch
 from _lcm.time import landing_step, period_of_step
 from _lcm.typing import PytreeValue, QualifiedName, QueryKey
-from _lcm.utils.containers import by_position, unique_in_order
+from _lcm.utils.containers import SharedCache, by_position, unique_in_order
 from _lcm.utils.functools import (
     ComposedProjection,
     NamedOperand,
@@ -2367,7 +2367,9 @@ def install_composition_policy_queries(
         # a hashable digest if a regime ever carries more than a handful.
         groups: list[
             tuple[
-                _Structure, int, dict[tuple[str, int, int], Callable[..., PytreeValue]]
+                _Structure,
+                int,
+                SharedCache[tuple[str, int, int], Callable[..., PytreeValue]],
             ]
         ] = []
         traced_at: dict[int, int] = {}
@@ -2407,7 +2409,7 @@ def install_composition_policy_queries(
                         for known, first, functions in groups
                         if _is_same_structure(left=known, right=structure)
                     ),
-                    (period, {}),
+                    (period, SharedCache()),
                 )
                 if first == period:
                     groups.append((structure, period, functions))

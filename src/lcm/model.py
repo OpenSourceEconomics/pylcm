@@ -76,7 +76,6 @@ from _lcm.pandas_utils import (
     initial_conditions_from_dataframe,
 )
 from _lcm.params.edges import regime_kernel_params
-from _lcm.params.mapping_leaf import UserMappingLeaf
 from _lcm.params.numeric_roles import NumericRole, template_roles
 from _lcm.params.processing import (
     broadcast_to_template,
@@ -84,7 +83,6 @@ from _lcm.params.processing import (
     materialize_granular_transition_params,
 )
 from _lcm.params.regime_template import EdgeVocabulary, create_edge_vocabulary
-from _lcm.params.sequence_leaf import UserSequenceLeaf
 from _lcm.persistence.solution import (
     BlockedSolutionArchive,
     StreamedSolutionArchive,
@@ -309,6 +307,7 @@ from _lcm.solution.structural_blueprints import StructuralBlueprintCache
 from _lcm.time import (
     ModelTime,
     Stages,
+    coordinate_kind,
     describe_step,
     period_of_step,
     stage_of_step,
@@ -344,6 +343,7 @@ from _lcm.user_regime_validation import (
     validate_regimes,
 )
 from _lcm.utils.containers import (
+    SharedCache,
     by_position,
     ensure_containers_are_immutable,
     key_by_names,
@@ -386,9 +386,10 @@ from lcm.grids import (
     PiecewiseLinSpacedGrid,
     PiecewiseLogSpacedGrid,
 )
-from lcm.initial_nodes import InitialNodes, UserInitialNodes
+from lcm.initial_nodes import InitialNodes, UserInitialNodes, initial_node_entries
 from lcm.koopmans_aggregation import LinearAggregator
 from lcm.lowering import LoweredPeriodCandidate, PeriodCandidate
+from lcm.params import UserMappingLeaf, UserSequenceLeaf
 from lcm.period_capture import CapturedPeriodReplay, PeriodCapture
 from lcm.phased import Phased
 from lcm.processes import (
@@ -1526,8 +1527,8 @@ class Model:
         self._shock_path_runtime_regimes = {}
         self._simulate_entry_operations = ProfiledSimulationOperations()
         self._simulate_compile_lock = threading.Lock()
-        self._kept_parts_programs = {}
-        self._action_extent_programs = {}
+        self._kept_parts_programs = SharedCache()
+        self._action_extent_programs = SharedCache()
         # In-memory result provenance. Kept in pickle state so a model and a
         # result round-tripped together remain compatible, but deliberately not
         # presented as a durable model-content fingerprint.
@@ -1544,7 +1545,7 @@ class Model:
         self._validated_selection_params: set[str] = set()
         # Fusion verdicts read off compiled solve programs; warm solves reuse the
         # executables, so they reuse the verdicts instead of re-reading the HLO.
-        self._gather_checks: GatherChecks = {}
+        self._gather_checks = GatherChecks()
         # Lowering keys contain specialization and layouts, never call operands.
         self._solve_executable_cache = ExecutableCache()
         # Immutable structural blueprints of earlier solves, keyed by abstract
@@ -1558,7 +1559,9 @@ class Model:
         # through pruning, validation and model-structure preparation; only
         # demanded laws are lowered to the engine's period-independent form.
         resolved_initial_nodes = resolve_initial_nodes(
-            initial_nodes=initial_nodes,
+            entries=initial_node_entries(
+                initial_nodes=initial_nodes, kind=coordinate_kind(self._time)
+            ),
             regime_names=frozenset(regimes),
             ages=self._time,
         )
@@ -2477,14 +2480,14 @@ class Model:
         self._shock_path_runtime_regimes = {}
         self._simulate_entry_operations = ProfiledSimulationOperations()
         self._simulate_compile_lock = threading.Lock()
-        self._kept_parts_programs = {}
-        self._action_extent_programs = {}
+        self._kept_parts_programs = SharedCache()
+        self._action_extent_programs = SharedCache()
         self._generation_cache = CanonicalGenerationCache(
             capacity=_DECLARED_AUTHORITY_CACHE_SIZE
         )
         self._active_generation = None
         self._initial_generation_key = state.get("_initial_generation_key")
-        self._gather_checks = {}
+        self._gather_checks = GatherChecks()
         self._solve_executable_cache = ExecutableCache()
         self._structural_blueprints = StructuralBlueprintCache()
         self._validated_selection_params = set()
@@ -6916,7 +6919,7 @@ def _fail_if_invalid_intermediates(
 
 # Derived programs keyed by the source program's identity and extents. The source
 # is held alongside so its identity cannot be reused while the entry lives.
-type _ActionExtentPrograms = dict[
+type _ActionExtentPrograms = SharedCache[
     tuple[int, tuple[int, ...]], tuple[CoreProgram, CoreProgram]
 ]
 
@@ -6938,9 +6941,10 @@ def _with_action_extents(
     if not reduced or reduced[0].coordinate_extents == extents:
         return program
     key = (id(program), extents)
-    if key not in cache:
+
+    def derive() -> tuple[CoreProgram, CoreProgram]:
         axis = dataclasses.replace(reduced[0], coordinate_extents=extents)
-        cache[key] = (
+        return (
             program,
             dataclasses.replace(
                 program,
@@ -6949,7 +6953,8 @@ def _with_action_extents(
                 ),
             ),
         )
-    return cache[key][1]
+
+    return cache.get_or_build(key=key, build=derive)[1]
 
 
 def _fail_if_policy_lookup_unsupported(

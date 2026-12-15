@@ -171,7 +171,7 @@ def _replay(*, route: str, directory: Path) -> np.ndarray:
     if route == "layout":
         return np.asarray(
             period_replay.replay_period_on_recorded_layout(
-                directory=directory, devices=jax.devices()[:1]
+                directory=directory, devices=tuple(jax.devices()[:1])
             ).output.value
         )
     return np.asarray(

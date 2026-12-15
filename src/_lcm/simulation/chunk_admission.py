@@ -1043,4 +1043,4 @@ def _common_axes(
                             alignment=math.lcm(previous.alignment, axis.alignment),
                         )
                     axes[axis.name] = axis
-    return values_in_order(mapping=axes, names=(*reduced, *tiled))
+    return values_in_order(mapping=frozendict(axes), names=(*reduced, *tiled))

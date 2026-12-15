@@ -1,7 +1,6 @@
 """Internal helpers and constants backing `lcm.ages.AgeGrid`."""
 
 import re
-from collections.abc import Iterable
 from fractions import Fraction
 
 from _lcm.utils.error_messages import format_messages
@@ -44,7 +43,7 @@ def _validate_age_grid(
     start: UserAge | None,
     inclusive_stop: UserAge | None,
     step: AgeStep | None,
-    exact_values: Iterable[UserAge] | None,  # noqa: IMM001 - public AgeGrid input, any user iterable
+    exact_values: tuple[UserAge, ...] | None,
 ) -> None:
     error_messages: list[str] = []
 
@@ -109,15 +108,8 @@ def _validate_range(
     return tuple(errors)
 
 
-def _validate_values(
-    values: Iterable[UserAge],  # noqa: IMM001 - public AgeGrid input, any user iterable
-) -> tuple[str, ...]:
+def _validate_values(vals: tuple[UserAge, ...]) -> tuple[str, ...]:
     errors: list[str] = []
-
-    try:
-        vals = tuple(values)
-    except TypeError:
-        return ("'values' must be iterable.",)
 
     if not vals:
         return ("'values' cannot be empty.",)

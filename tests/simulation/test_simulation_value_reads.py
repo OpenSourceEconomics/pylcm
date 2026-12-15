@@ -10,6 +10,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from beartype.roar import BeartypeCallHintViolation
 
 from _lcm.execution.core_program import ValueRead
 from _lcm.execution.scheduler import shares_a_buffer
@@ -22,7 +23,7 @@ from _lcm.execution.value_transfer import (
     apply_value_transfer,
 )
 from _lcm.simulation.value_reads import PeriodSimulationReads
-from _lcm.typing import ArgumentTree, PytreeValue
+from _lcm.typing import ArgumentTree, PytreeValue, frozen_host_array
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import SIMULATION_POLICY, ArtifactKey
 
@@ -586,7 +587,7 @@ def test_host_replay_counts_distinct_units_and_keeps_originals_readable(
     *, unused_first: bool
 ) -> None:
     """Repeated occurrences count once and unused units close their real count."""
-    original = np.array([1, 4, 7], dtype=np.int32)
+    original = frozen_host_array(np.array([1, 4, 7], dtype=np.int32))
     first = _host_replay_read(unit="first")
     another = _host_replay_read(unit="first", core="transition")
     second = _host_replay_read(unit="second")
@@ -630,7 +631,7 @@ def test_published_or_eager_host_replay_copies_remain_readable(
     *, release_enabled: bool, published: bool
 ) -> None:
     """Passing the upload through a result, or eager mode, forbids deletion."""
-    original = np.array([True, False, True])
+    original = frozen_host_array(np.array([True, False, True]))
     read = _host_replay_read(unit="alive")
     owner = PeriodSimulationReads(
         period=0,
@@ -651,7 +652,7 @@ def test_finish_drops_host_originals_and_uploads_even_on_incomplete_exit(
     *, complete: bool
 ) -> None:
     """No host source or device wrapper survives solely through a closed owner."""
-    original = np.array([1, 4, 7], dtype=np.int32)
+    original = frozen_host_array(np.array([1, 4, 7], dtype=np.int32))
     read = _host_replay_read(unit="alive")
     owner = PeriodSimulationReads(
         period=0,
@@ -676,7 +677,7 @@ def test_finish_drops_host_originals_and_uploads_even_on_incomplete_exit(
 
 def test_host_replay_rejects_a_replaced_original_at_the_same_artifact_address() -> None:
     """Equal contents do not permit a different source to reuse an addressed upload."""
-    original = np.array([1, 4, 7], dtype=np.int32)
+    original = frozen_host_array(np.array([1, 4, 7], dtype=np.int32))
     read = _host_replay_read(unit="alive")
     owner = PeriodSimulationReads(
         period=0,
@@ -686,9 +687,22 @@ def test_host_replay_rejects_a_replaced_original_at_the_same_artifact_address() 
     )
     copied = owner.read(unit="alive", read=read, value=original)
     with pytest.raises(ExecutionPlanningError, match="source array changed"):
-        owner.read(unit="alive", read=read, value=original.copy())
+        owner.read(unit="alive", read=read, value=frozen_host_array(original.copy()))
     owner.commit(unit="alive", outputs=copied + 1)
     owner.finish()
+
+
+def test_host_replay_refuses_a_writable_original() -> None:
+    """A host source the caller could still write is refused before any upload."""
+    read = _host_replay_read(unit="alive")
+    owner = PeriodSimulationReads(
+        period=0,
+        devices=(jax.devices()[0],),
+        reads_by_unit=frozendict({"alive": (read,)}),
+        release_enabled=True,
+    )
+    with pytest.raises(BeartypeCallHintViolation):
+        owner.read(unit="alive", read=read, value=np.array([1, 4, 7], dtype=np.int32))
 
 
 def test_a_device_transfer_budget_callback_cannot_admit_a_host_upload(
@@ -715,7 +729,7 @@ def test_a_device_transfer_budget_callback_cannot_admit_a_host_upload(
             f"{src!r}, {donate!r}, {may_alias!r}"
         )
 
-    original = np.array([1, 4, 7], dtype=np.int32)
+    original = frozen_host_array(np.array([1, 4, 7], dtype=np.int32))
     read = _host_replay_read(unit="alive")
     owner = PeriodSimulationReads(
         period=0,
@@ -734,7 +748,7 @@ def test_a_device_transfer_budget_callback_cannot_admit_a_host_upload(
 
 def test_host_replay_preserves_distinct_artifact_keys_for_one_numpy_original() -> None:
     """Publishing one key must not keep another key's temporary copy alive."""
-    original = np.array([True, False, True])
+    original = frozen_host_array(np.array([True, False, True]))
     policy = _host_replay_read(unit="alive")
     flags = replace(policy, target=replace(policy.target, artifact_key=_FLAGS))
     owner = PeriodSimulationReads(
@@ -764,6 +778,7 @@ def test_host_replay_copy_lifetimes_are_independent_of_numpy_alignment(
     start = (-storage.ctypes.data % 64) + offset
     original = storage[start : start + 3 * np.dtype(dtype).itemsize].view(dtype)
     original[:] = [1, 0, 1]
+    original.flags.writeable = False
     assert original.ctypes.data % 64 == offset
     policy = _host_replay_read(unit="alive")
     flags = replace(policy, target=replace(policy.target, artifact_key=_FLAGS))

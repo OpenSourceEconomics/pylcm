@@ -42,6 +42,7 @@ _SCHEDULES_FILES = (
     '4c54020709d30dd2844645294cb0241a0136e41b1916f7f6b6406615fca7f0d7',
     '1aee557f3bccce99b503c019fe3a33a337b6e094cbfc3924a7bdfdd79539aaac',
     '3c08c1c74bd5f6f61fb1d9d4507dc68006e1fed19b5132ab5d8cdac9891a7d37',
+    '5d426d8fa08163bc76ffaf1de0765890c863adf5694bef13a75d1916f3f6f483',
 )
 _AUTHORITIES = frozendict({
     '_lcm.regime_building.schedules._PeriodDispatch': (
@@ -50,7 +51,8 @@ _AUTHORITIES = frozendict({
         ('7342ffcf01253290e261e7b4e19cd1dab5194b70b526ab28f08f47159a62dc71',
          _SCHEDULES_FILES),
         ('2729d4d1fa92d4a54c267e22684fe5da35c887002eebedac5cb53b3078165eb9',
-         ('3c08c1c74bd5f6f61fb1d9d4507dc68006e1fed19b5132ab5d8cdac9891a7d37',)),
+         ('3c08c1c74bd5f6f61fb1d9d4507dc68006e1fed19b5132ab5d8cdac9891a7d37',
+          '5d426d8fa08163bc76ffaf1de0765890c863adf5694bef13a75d1916f3f6f483')),
     ),
     '_lcm.regime_building.schedules._Constant': (
         'fe6981c389240bef8b46ba9708461d971ccae11c7196c488181ae7327eeb09f3',
@@ -131,6 +133,8 @@ _SCHEDULE_CALLS = frozendict({
         *((file, 'eafb6be26a9b656e4b328b329e5f477d0583afe6e0868504616bedd39692d843')
           for file in _SCHEDULES_FILES),
         ('3c08c1c74bd5f6f61fb1d9d4507dc68006e1fed19b5132ab5d8cdac9891a7d37',
+         '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
+        ('5d426d8fa08163bc76ffaf1de0765890c863adf5694bef13a75d1916f3f6f483',
          '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
     }),
     '_lcm.regime_building.schedules._Constant': frozenset({

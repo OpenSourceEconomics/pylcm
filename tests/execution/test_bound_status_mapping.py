@@ -186,7 +186,7 @@ def test_nested_product_maps_fold_validity_at_each_owning_axis(
     mapped = productmap(
         func=_conditional_cell,
         variables=("x", "y"),
-        batch_sizes={"x": 1, "y": 2} if batched else {"x": 0, "y": 0},
+        batch_sizes=frozendict({"x": 1, "y": 2} if batched else {"x": 0, "y": 0}),
         bound_summary=True,
     )
     result = jax.jit(mapped)(

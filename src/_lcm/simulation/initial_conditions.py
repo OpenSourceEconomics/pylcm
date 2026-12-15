@@ -2152,7 +2152,7 @@ def physical_state_at_row(
     row: int,
     regime_params: frozendict[QualifiedName, ParamsLeaf],
     memory: SimulationMemory | None,
-) -> dict[StateName, float | str]:  # noqa: IMM001 - I/O boundary: its dict repr is the state printed in user-facing NoFeasibleActionError messages
+) -> frozendict[StateName, float | str]:
     """Name one agent's state in the coordinates the user declared.
 
     Discrete codes become category labels. Each joint-normal group's internal
@@ -2186,7 +2186,7 @@ def physical_state_at_row(
             if name in regime.simulation.discrete_grids
             else values.iloc[0].item()
         )
-    return state
+    return frozendict(state)
 
 
 def _regime_feasibility_mask(  # noqa: C901, PLR0912
@@ -2227,7 +2227,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
 
     """
     feasibility_func = _regime_feasibility_function(regime=regime, memory=memory)
-    accepted = get_union_of_args([feasibility_func])
+    accepted = get_union_of_args(feasibility_func)
 
     action_names = tuple(regime.solution.action_names)
 
@@ -2675,7 +2675,7 @@ def _per_constraint_feasibility(
                 constraint_order=(name,),
             ),
         )
-        accepted = get_union_of_args([single_feasibility])
+        accepted = get_union_of_args(single_feasibility)
         single_states = {k: v for k, v in infeasible_states.items() if k in accepted}
         single_actions = {k: v for k, v in flat_actions.items() if k in accepted}
         single_params = {k: v for k, v in regime_params.items() if k in accepted}

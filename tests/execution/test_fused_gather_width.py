@@ -434,4 +434,4 @@ def test_default_or_off_skips_halving_on_cold_warm_and_parameter_calls(
             for value in by_regime.values():
                 value.block_until_ready()
         del solution
-        assert model._gather_checks == {}
+        assert not model._gather_checks

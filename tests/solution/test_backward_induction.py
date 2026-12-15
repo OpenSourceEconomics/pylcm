@@ -360,7 +360,7 @@ def test_backward_induction() -> None:
         Q_and_F=with_member_axis(_Q_and_F),
         action_names=("consumption", "labor_supply"),
         state_names=("lazy", "wealth"),
-        batch_sizes={"lazy": 0, "wealth": 0},
+        batch_sizes=frozendict({"lazy": 0, "wealth": 0}),
         members=SELF,
         pareto_weights=SELF_PARETO_WEIGHTS,
     )
@@ -368,7 +368,7 @@ def test_backward_induction() -> None:
         Q_and_F=with_member_axis(_terminal_Q_and_F),
         action_names=("consumption", "labor_supply"),
         state_names=("lazy", "wealth"),
-        batch_sizes={"lazy": 0, "wealth": 0},
+        batch_sizes=frozendict({"lazy": 0, "wealth": 0}),
         members=SELF,
         pareto_weights=SELF_PARETO_WEIGHTS,
     )
@@ -444,7 +444,7 @@ def test_backward_induction_single_period_Qc_arr() -> None:
         Q_and_F=with_member_axis(_Q_and_F),
         action_names=("d",),
         state_names=("a", "b", "c"),
-        batch_sizes={"a": 0, "b": 0, "c": 0},
+        batch_sizes=frozendict({"a": 0, "b": 0, "c": 0}),
         members=SELF,
         pareto_weights=SELF_PARETO_WEIGHTS,
     )

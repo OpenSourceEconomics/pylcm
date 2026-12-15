@@ -32,7 +32,6 @@ from beartype import beartype as _beartype_decorator
 from beartype.vale import Is
 from jax import Array
 
-import _lcm.additive_shock_transition as additive_shock_declarations
 import _lcm.certainty_equivalent as certainty_equivalent_declarations
 import _lcm.constraints.ir as constraint_ir
 import _lcm.egm.interp as interp_declarations
@@ -42,6 +41,7 @@ import _lcm.power_mean as power_mean_declarations
 import _lcm.probability as probability_declarations
 import _lcm.utils.functools as functools_declarations
 import _lcm.zero_safe as zero_safe_declarations
+import lcm.additive_shock_transition as additive_shock_declarations
 import lcm.exceptions as lcm_exceptions
 import lcm.grids as grid_declarations
 import lcm.koopmans_aggregation as koopmans_declarations
@@ -68,6 +68,7 @@ from _lcm.typing import (
     RegimeNamesToIds,
     StateName,
 )
+from _lcm.utils.containers import without_key
 from lcm.case_piece import (
     AffineBreakpoint,
     CaseBoundary,
@@ -458,9 +459,9 @@ type SolutionParamProjection = frozendict[RegimeName, frozenset[str]]
 
 # The rank, shape and dtype of one parameter leaf, nested like the data of a
 # mapping or sequence leaf.
-type _ParamShapeSignature = (  # noqa: IMM002 - tuning stores repr(shapes) of this dict form in a persisted settings key
+type _ParamShapeSignature = (
     tuple[tuple[int, ...], str]
-    | dict[str, _ParamShapeSignature]
+    | frozendict[str, _ParamShapeSignature]
     | tuple[_ParamShapeSignature, ...]
 )
 
@@ -594,7 +595,9 @@ def _param_shape_signature(value: ParamsLeaf) -> _ParamShapeSignature:
     """Return the rank, shape, and dtype of one parameter leaf, never its bytes."""
     data = getattr(value, "data", None)
     if isinstance(data, Mapping):
-        return {key: _param_shape_signature(child) for key, child in data.items()}
+        return frozendict(
+            {key: _param_shape_signature(child) for key, child in data.items()}
+        )
     if isinstance(data, tuple | list):
         return tuple(_param_shape_signature(child) for child in data)
     array = np.asarray(value)
@@ -1271,15 +1274,19 @@ class _SemanticHasher:
         self._digest = hashlib.sha256()
         # A keyed visit cannot stand in for an executable one. A receiver can
         # store its own bound method in the namespace that method iterates.
-        self._active: dict[tuple[int, bool], int] = {}  # noqa: IMM001 - ledger: identities on the walk's path, entered and left per visit
-        self._active_bound_methods: dict[tuple[int, int], int] = {}  # noqa: IMM001 - ledger: bound methods on the walk's path, entered and left per visit
+        # The identities and bound methods on the walk's path, each with its
+        # depth; replaced as each visit enters and leaves.
+        self._active: frozendict[tuple[int, bool], int] = frozendict()
+        self._active_bound_methods: frozendict[tuple[int, int], int] = frozendict()
         self._binding_recorder = binding_recorder
         self._array_recorder = array_recorder
         # Events of the function visits in progress, those visits, and the
         # completed replayable visits by function identity and guard mode.
         self._log: list[tuple[str, bytes] | SealedBinding | Array] = []  # noqa: IMM001 - builder: events of the visits in progress, one per frame
-        self._open_visits: list[_OpenVisit] = []  # noqa: IMM001 - ledger: stack of the function visits in progress
-        self._function_visits: dict[tuple[int, bool], _FunctionVisit] = {}  # noqa: IMM001 - cache: completed replayable visits for the hasher's lifetime
+        self._open_visits: tuple[_OpenVisit, ...] = ()
+        self._function_visits: frozendict[tuple[int, bool], _FunctionVisit] = (
+            frozendict()
+        )
 
     def hexdigest(self) -> str:
         return self._digest.hexdigest()
@@ -1321,12 +1328,14 @@ class _SemanticHasher:
         self.frame(label=label, payload=payload)
 
     def _enter(self, identity: tuple[int, bool]) -> None:
-        self._active[identity] = len(self._active)
+        self._active = self._active | {identity: len(self._active)}
         if self._open_visits:
             self._open_visits[-1].entered.add(identity)
 
     def _enter_bound_method(self, identity: tuple[int, int]) -> None:
-        self._active_bound_methods[identity] = len(self._active_bound_methods)
+        self._active_bound_methods = self._active_bound_methods | {
+            identity: len(self._active_bound_methods)
+        }
         if self._open_visits:
             self._open_visits[-1].entered_bound_methods.add(identity)
 
@@ -1364,7 +1373,7 @@ class _SemanticHasher:
         ):
             self._replay(done)
             return
-        self._open_visits.append(_OpenVisit(start=len(self._log)))
+        self._open_visit()
         try:
             self._visit_value(
                 value=value, _ignore_beartype_guards=_ignore_beartype_guards
@@ -1372,18 +1381,25 @@ class _SemanticHasher:
         finally:
             open_visit = self._close_visit()
         if open_visit.replayable:
-            self._function_visits[key] = _FunctionVisit(
-                function=value,
-                events=tuple(self._log[open_visit.start :]),
-                entered=frozenset(open_visit.entered),
-                entered_bound_methods=frozenset(open_visit.entered_bound_methods),
-            )
+            self._function_visits = self._function_visits | {
+                key: _FunctionVisit(
+                    function=value,
+                    events=tuple(self._log[open_visit.start :]),
+                    entered=frozenset(open_visit.entered),
+                    entered_bound_methods=frozenset(open_visit.entered_bound_methods),
+                )
+            }
         if not self._open_visits:
             self._log.clear()
 
+    def _open_visit(self) -> None:
+        """Start a function visit whose events begin at the end of the log."""
+        self._open_visits = (*self._open_visits, _OpenVisit(start=len(self._log)))
+
     def _close_visit(self) -> _OpenVisit:
         """Finish the innermost visit; its enclosing visit saw all it saw."""
-        open_visit = self._open_visits.pop()
+        open_visit = self._open_visits[-1]
+        self._open_visits = self._open_visits[:-1]
         if self._open_visits:
             enclosing = self._open_visits[-1]
             enclosing.replayable &= open_visit.replayable
@@ -1748,7 +1764,7 @@ class _SemanticHasher:
             )
             raise TypeError(msg)
         finally:
-            del self._active[identity]
+            self._active = without_key(mapping=self._active, key=identity)
 
     def _visit_code(self, code: types.CodeType) -> None:
         """Hash executable code without source paths or line-table noise."""
@@ -1935,7 +1951,7 @@ class _SemanticHasher:
                 raise TypeError("A JAX custom_jvp has invalid symbolic_zeros state.")
             self.visit(value=(function, jvp, nondiff_argnums, symbolic_zeros))
         finally:
-            del self._active[identity]
+            self._active = without_key(mapping=self._active, key=identity)
 
     def _visit_native_python_function_seal(self, function: types.FunctionType) -> None:
         """Hash one captured library function without following private globals."""
@@ -2404,7 +2420,9 @@ class _SemanticHasher:
                 )
             self.frame(label="referenced-bound-method-end")
         finally:
-            del self._active_bound_methods[identity]
+            self._active_bound_methods = without_key(
+                mapping=self._active_bound_methods, key=identity
+            )
 
     def _visit_receiver_class_fields(
         self, *, receiver: _Reachable, names: frozenset[str]

@@ -10,12 +10,10 @@ import jax.numpy as jnp
 import pytest
 
 import _lcm.simulation.simulate as simulation
-from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.params.edges import regime_kernel_params
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.typing import PytreeValue
-from lcm.typing import RegimeName
 from tests.simulation._callback_types import (
     HostDispatch,
     RuntimeDispatch,
@@ -54,7 +52,7 @@ def test_complete_profile_covers_actual_stages_and_retained_records_without_allo
     def observe_chunk(
         *,
         inputs: simulation.AgentChunkInputs,
-    ) -> dict[RegimeName, dict[int, PeriodRegimeSimulationData]]:
+    ) -> simulation.ChunkOutcome:
         inside_chunk[0] = True
         try:
             return chunk_dispatch(inputs=inputs)

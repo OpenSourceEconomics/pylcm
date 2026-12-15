@@ -44,6 +44,7 @@ from _lcm.current_iid import CURRENT_IID_KEYS_ARGUMENT, CURRENT_IID_OVERRIDES_AR
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.engine import Regime
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
@@ -133,11 +134,10 @@ from _lcm.typing import (
     QAndFFunction,
     RegimeName,
     RegimeNamesToIds,
-    ShapeDtypePytree,
     StateOrActionName,
     StatesPerRegime,
 )
-from _lcm.utils.containers import by_position, unique_in_order
+from _lcm.utils.containers import SharedCache, by_position, unique_in_order
 from _lcm.utils.dispatchers import map_over_leading_axis, productmap
 from lcm.exceptions import ExecutionPlanningError
 from lcm.shocks import Discrete
@@ -670,7 +670,9 @@ def order_targets_before_fallbacks(
                 fallback = leg.realized_fallback.regime
                 if target in active and fallback in active and fallback != target:
                     must_follow[fallback].add(target)
-    waiting = by_position(items=active, position=lambda name: active[name].regime_id)
+    waiting = list(
+        by_position(items=active, position=lambda name: active[name].regime_id)
+    )
     ordered: list[tuple[RegimeName, Regime]] = []
     completed: set[RegimeName] = set()
     while waiting:
@@ -1023,7 +1025,7 @@ def _lookup_body_and_roles(
 
 # Derived programs keyed by the source program's identity and the kept parts. The
 # source is held alongside so its identity cannot be reused while the entry lives.
-type KeptPartsPrograms = dict[  # noqa: IMM002 - cache: the Model's derived lookup programs, filled under its _simulate_compile_lock
+type KeptPartsPrograms = SharedCache[
     tuple[int, frozenset[str]], tuple[CoreProgram, CoreProgram]
 ]
 
@@ -1052,11 +1054,12 @@ def with_kept_action_parts(
     if roles >= {role for role in published if role in LOOKUP_PART_ROLES}:
         return program
     key = (id(program), roles)
-    if key not in cache:
+
+    def derive() -> tuple[CoreProgram, CoreProgram]:
         kept = tuple(
             role for role in published if role not in LOOKUP_PART_ROLES or role in roles
         )
-        cache[key] = (
+        return (
             program,
             dataclasses.replace(
                 program,
@@ -1074,7 +1077,8 @@ def with_kept_action_parts(
                 ),
             ),
         )
-    return cache[key][1]
+
+    return cache.get_or_build(key=key, build=derive)[1]
 
 
 def _select_cell_outputs(
@@ -1158,7 +1162,7 @@ def _decision_with_action_parts(
         if bounded
         else get_Q_and_F_parts(Q_and_F=Q_and_F),
         variables=action_names,
-        batch_sizes=dict.fromkeys(action_names, 0),
+        batch_sizes=frozendict.fromkeys(action_names, 0),
         bound_summary=bounded,
     )
     return with_signature(
@@ -1514,9 +1518,7 @@ class _ArgumentsBoundAtDispatch:
     agent_arg_names: tuple[ReferenceName, ...] = ()
     """Arguments partitioned across agents; every other operand is shared."""
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Bind complete forward arguments, refusing a model-build context."""
         if isinstance(context, SimulationBuildContext):
             return context.call_arguments

@@ -62,11 +62,13 @@ class AgeGrid:
         step: AgeStep | None = None,
         exact_values: Iterable[UserAge] | None = None,
     ) -> None:
+        # Read once: a one-shot iterator would otherwise be spent by validation.
+        frozen_values = None if exact_values is None else tuple(exact_values)
         _validate_age_grid(
             start=start,
             inclusive_stop=inclusive_stop,
             step=step,
-            exact_values=exact_values,
+            exact_values=frozen_values,
         )
 
         if start is not None and inclusive_stop is not None and step is not None:
@@ -76,8 +78,8 @@ class AgeGrid:
             self._exact_values = tuple(
                 start + i * self._exact_step_size for i in range(n_steps)
             )
-        elif exact_values is not None:
-            self._exact_values = tuple(exact_values)
+        elif frozen_values is not None:
+            self._exact_values = frozen_values
             self._step_size = None
             self._exact_step_size = None
         else:

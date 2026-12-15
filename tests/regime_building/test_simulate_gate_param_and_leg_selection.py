@@ -44,6 +44,7 @@ from _lcm.simulation.simulate import _initial_own_member
 from _lcm.solution.backward_induction import solve
 from _lcm.solution.contract import values_not_on_disk
 from _lcm.typing import FlatRegimeParams, PeriodToRegimeToVArr, RegimeNamesToIds
+from _lcm.utils.containers import SharedCache
 from _lcm.utils.logging import get_logger
 from lcm import (
     AgeRange,
@@ -293,6 +294,7 @@ def test_vmap_without_axis_size_fails_for_a_stateless_target() -> None:
     # And the production body, on the identical inputs, does not raise.
     result = _call_vmapped_with_accepted_kwargs(
         func=evaluator,
+        calls=SharedCache(),
         batched_kwargs=frozendict(),
         static_kwargs=frozendict(static),
         axis_size=4,
