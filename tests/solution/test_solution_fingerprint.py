@@ -9,7 +9,7 @@ from enum import Enum
 from fractions import Fraction
 from functools import partial, singledispatch
 from types import CodeType, FunctionType, ModuleType, SimpleNamespace
-from typing import ClassVar, NotRequired, TypeAliasType, TypedDict, Unpack, cast
+from typing import ClassVar, TypeAliasType, TypedDict, Unpack, cast
 
 import dags.exceptions as dags_exceptions
 import jax
@@ -2139,7 +2139,6 @@ class _ModelStructureKwargs(TypedDict):
     user_regimes: UserRegimesMapping
     laws: RegimeLaws
     regime_names_to_ids: RegimeNamesToIds
-    binding_recorder: NotRequired[fingerprints.BindingRecorder | None]
 
 
 def test_the_model_structure_is_digested_once_across_many_parameter_vectors(
@@ -2149,7 +2148,9 @@ def test_the_model_structure_is_digested_once_across_many_parameter_vectors(
     calls = []
     original = fingerprints.fingerprint_model_structure
 
-    def counting(**kwargs: Unpack[_ModelStructureKwargs]) -> str:
+    def counting(
+        **kwargs: Unpack[_ModelStructureKwargs],
+    ) -> fingerprints.ModelStructureFingerprint:
         calls.append(1)
         return original(**kwargs)
 

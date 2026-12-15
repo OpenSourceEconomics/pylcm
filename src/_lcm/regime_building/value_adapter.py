@@ -36,6 +36,7 @@ from _lcm.regime_building.schedules import RegimeTransitionLaw
 from _lcm.regime_law import RegimeLaw, RegimeLaws
 from _lcm.typing import AgeValue, EconFunctionArg, FunctionName, RegimeName
 from _lcm.utils.ast_inspection import value_indexed_arrays
+from _lcm.utils.containers import SharedCache
 from _lcm.utils.functools import is_user_function
 from lcm.collective import CollectiveUtility, ProjectedRegimeValue
 from lcm.condition import Condition
@@ -122,7 +123,7 @@ type DeclaredDerivedCategoricals = frozendict[FunctionName, DiscreteGrid]
 # means equal constructor inputs, so a shared adapter binds exactly as a fresh one.
 # An age-specialized marker is keyed by itself, its encoding grid and every grid
 # it binds; its adapted twin adapts each built function afresh.
-type AdapterMemo = dict[  # noqa: IMM002 - per-model memo of adapters that outlives each call
+type AdapterMemo = SharedCache[
     tuple[
         int,
         int,
@@ -310,7 +311,7 @@ def process_code_reads(
     # An age-specialized marker's built functions read no position.
     read = {
         id(process)
-        for _, adapter in adapters.values()
+        for _, adapter in adapters.entries.values()
         if isinstance(adapter, ValueAdapter)
         for process in adapter.positions.values()
     }
@@ -607,8 +608,9 @@ def adapt_user_function(
         frozendict({name: id(grid) for name, grid in positions.items()}),
         clock,
     )
-    if adapters is not None and key in adapters:
-        return adapters[key][1]
+    known = None if adapters is None else adapters.get(key)
+    if known is not None:
+        return known[1]
     _fail_if_an_array_is_indexed_by_a_value(func=func, decoded=decoded)
     adapter = ValueAdapter(
         func=func,
@@ -627,7 +629,7 @@ def adapt_user_function(
     if adapters is not None:
         # The adapter holds the function and every keyed grid, so no keyed id
         # can be reused while the memo lives.
-        adapters[key] = (func, adapter)
+        return adapters.get_or_build(key=key, build=lambda: (func, adapter))[1]
     return adapter
 
 
@@ -646,7 +648,7 @@ def adapt_regime_laws(
     transition reads the source regime's states; a gated edge's gate and
     fallbacks read the states of the target it lands in.
     """
-    adapters = {} if adapters is None else adapters
+    adapters = SharedCache() if adapters is None else adapters
     return frozendict(
         {
             name: law
@@ -862,7 +864,7 @@ def adapt_entry(  # noqa: PLR0911
         | None,
     ):
         return entry
-    adapters = {} if adapters is None else adapters
+    adapters = SharedCache() if adapters is None else adapters
     if isinstance(entry, AgeSpecializedFunction):
         return _adapt_age_specialized(
             entry=entry, value_grids=value_grids, encode=encode, adapters=adapters
@@ -945,8 +947,9 @@ def _adapt_age_specialized(
         id(encode),
         frozendict({name: id(grid) for name, grid in value_grids.items()}),
     )
-    if key in adapters:
-        return cast("AgeSpecializedFunction", adapters[key][1])
+    known = adapters.get(key)
+    if known is not None:
+        return cast("AgeSpecializedFunction", known[1])
     adapted = dataclasses.replace(
         entry,
         build=AdaptedBuild(
@@ -957,7 +960,7 @@ def _adapt_age_specialized(
     )
     # The marker is kept with its adapted twin, which holds every keyed grid, so
     # no keyed id can be reused while the memo lives.
-    adapters[key] = (entry, adapted)
+    adapters.get_or_build(key=key, build=lambda: (entry, adapted))
     return adapted
 
 

@@ -606,6 +606,15 @@ type _DeclaredCallable = tuple[Callable[..., PytreeValue], Hashable]
 
 
 @dataclass(frozen=True, kw_only=True)
+class _BoundGraph:
+    """A finished query graph: its nodes, bound callables and outside reads."""
+
+    nodes: frozendict[QueryKey, QueryNode]
+    declared: frozendict[int, _DeclaredCallable]
+    outside_reads: frozendict[str, tuple[RegimeName, str]]
+
+
+@dataclass(frozen=True, kw_only=True)
 class _QueryGraphBuilder:
     """Expand one call-local public policy graph into canonical typed nodes."""
 
@@ -621,20 +630,31 @@ class _QueryGraphBuilder:
     """Collision-safe native names for source-owned parameter paths."""
     operand_paths: frozendict[ReferenceName, tuple[RegimeName, QualifiedName]]
     """Inverse address map consumed by canonical argument builders."""
-    nodes: dict[QueryKey, QueryNode] = field(default_factory=dict)  # noqa: IMM001, IMM003 - builder: filled step by step while the graph is bound
-    """Transient graph under construction; frozen by the caller on completion."""
-    keys: list[str] = field(default_factory=list)  # noqa: IMM001, IMM003 - builder: filled step by step while the graph is bound
+    _nodes: dict[QueryKey, QueryNode] = field(default_factory=dict, init=False)  # noqa: IMM001, IMM003 - builder: filled step by step while the graph is bound
+    """Transient graph under construction; `finished` returns it frozen."""
+    _keys: list[str] = field(default_factory=list, init=False)  # noqa: IMM001, IMM003 - builder: filled step by step while the graph is bound
     """Construction-local identities reserved before recursive descent."""
-    outside_reads: dict[str, tuple[RegimeName, str]] = field(default_factory=dict)  # noqa: IMM001, IMM003 - builder: filled step by step while the graph is bound
+    _outside_reads: dict[str, tuple[RegimeName, str]] = field(  # noqa: IMM001 - builder: filled step by step while the graph is bound
+        default_factory=dict,  # noqa: IMM003 - the same builder field
+        init=False,
+    )
     """Reads of a destination's problem: the deciding source and the member priced.
 
     The destinations of every composition action that needs no consent, at any
     depth, and the counterparty of a formation by consent. A consent destination and
     the reads of the source's own problem are not outside reads.
     """
-    declared: dict[int, _DeclaredCallable] = field(default_factory=dict)  # noqa: IMM001, IMM003 - builder: filled step by step while the graph is bound
+    _declared: dict[int, _DeclaredCallable] = field(default_factory=dict, init=False)  # noqa: IMM001, IMM003 - builder: filled step by step while the graph is bound
     """Each bound callable, by its id, with what identifies it: the owner, the
     model's own function and the parameters it reads (see `_projection_identity`)."""
+
+    def finished(self) -> _BoundGraph:
+        """The graph bound so far, frozen: its nodes, callables and outside reads."""
+        return _BoundGraph(
+            nodes=frozendict(self._nodes),
+            declared=frozendict(self._declared),
+            outside_reads=frozendict(self._outside_reads),
+        )
 
     def bound(
         self,
@@ -670,7 +690,7 @@ class _QueryGraphBuilder:
             if (owner, name) in self.aliases
         }
         result = rename_arguments(combined, mapper=mapper) if mapper else combined
-        self.declared[id(result)] = (result, (owner, function, frozenset(mapper)))
+        self._declared[id(result)] = (result, (owner, function, frozenset(mapper)))
         return result
 
     def _ordered_helpers(
@@ -741,9 +761,9 @@ class _QueryGraphBuilder:
                 f"Destination {owner!r} has no active policy at period "
                 f"{period_of_step(ages=context.ages, step=self.period)}."
             )
-        ordinal = len(self.keys)
+        ordinal = len(self._keys)
         key = f"query_{ordinal}"
-        self.keys.append(key)
+        self._keys.append(key)
         axes = self.canonical_regimes[owner].solution.period_state_axes
         grid_rules = (
             ()
@@ -778,7 +798,7 @@ class _QueryGraphBuilder:
                     {} if plan is None else {occurrence: plan}
                 ),
             )
-            self.nodes[key] = QueryNode(
+            self._nodes[key] = QueryNode(
                 ordinal=ordinal,
                 read=QueryRead(
                     kind=kind,
@@ -951,7 +971,7 @@ class _QueryGraphBuilder:
         )
         keep, decide = bind_composition_reducer(reducer=reducer, operand_names=names)
         actions = frozendict() if declaration is None else reducer.composition_actions()
-        self.nodes[key] = QueryNode(
+        self._nodes[key] = QueryNode(
             ordinal=ordinal,
             read=QueryRead(
                 kind=kind,
@@ -1258,9 +1278,9 @@ class _QueryGraphBuilder:
             inputs[operand] = producer
             if (
                 not isinstance(declaration.rule, Consent)
-                and self.nodes[producer].landing is None
+                and self._nodes[producer].landing is None
             ):
-                self.outside_reads[producer] = (owner, f"member {member!r}")
+                self._outside_reads[producer] = (owner, f"member {member!r}")
             targets[member] = (
                 operand,
                 landing_member_index(
@@ -1329,9 +1349,12 @@ class _QueryGraphBuilder:
                 ),
                 composition_action_source=owner,
             )
-            self.outside_reads[inputs["counterparty_raw"]] = (owner, "the counterparty")
+            self._outside_reads[inputs["counterparty_raw"]] = (
+                owner,
+                "the counterparty",
+            )
             couple_operand = targets["self"][0]
-            participating = self.nodes[inputs[couple_operand]]
+            participating = self._nodes[inputs[couple_operand]]
             hidden = participating.read.policy_information - (
                 policy_information | frozenset(declaration.observes)
             )
@@ -1568,9 +1591,10 @@ def bind_composition_query_graph(
     root_key = builder.make(
         kind=kind, owner=root, projection=projection, guards=(), ancestry=()
     )
-    declared = frozendict(builder.declared)
+    graph = builder.finished()
+    declared = graph.declared
     nodes = _bind_observation_sources(
-        nodes=frozendict(builder.nodes), period=period, declared=declared
+        nodes=graph.nodes, period=period, declared=declared
     )
     _validate_query_projection_bindings(nodes=nodes, period=period, declared=declared)
     nodes |= {root_key: _bind_sample(nodes=nodes, root=root_key)}
@@ -1579,7 +1603,7 @@ def bind_composition_query_graph(
     if stored_outside_reads:
         nodes = _bind_outside_reads(
             nodes=nodes,
-            outside_reads=frozendict(builder.outside_reads),
+            outside_reads=graph.outside_reads,
             canonical_regimes=canonical_regimes,
             value_periods_by_regime=frozendict(
                 {

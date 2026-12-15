@@ -38,6 +38,7 @@ from _lcm.regime_building.value_adapter import (
     adapt_entry,
     adapt_user_function,
 )
+from _lcm.utils.containers import SharedCache
 from lcm import (
     AgeGrid,
     AgeSpecializedFunction,
@@ -188,7 +189,7 @@ def test_shared_adapter_memo_distinguishes_stage_clocks() -> None:
     def read_period(*, period: ScalarInt) -> ScalarInt:
         return period
 
-    adapters: AdapterMemo = {}
+    adapters: AdapterMemo = SharedCache()
     for stages, expected in ((2, 3), (3, 2)):
         adapted = adapt_user_function(
             func=read_period,
@@ -204,7 +205,7 @@ def test_one_callable_reads_a_code_only_where_its_variable_is_discrete() -> None
 
     Both readings decode `x` through one grid and share one adapter memo.
     """
-    adapters = {}
+    adapters: AdapterMemo = SharedCache()
     adapt_user_function(
         func=_level_plus_ten_codes,
         value_grids=frozendict(
@@ -225,7 +226,7 @@ def test_one_callable_reads_a_code_only_where_its_variable_is_discrete() -> None
 
 def test_one_law_returns_the_code_on_each_encoding_grid() -> None:
     """Value 2 is code 1 on (1, 2) and code 0 on (2, 5) for one law and input."""
-    adapters = {}
+    adapters: AdapterMemo = SharedCache()
     value_grids = {"x": _LEVEL, "low": _LOW_TARGET, "high": _HIGH_TARGET}
     adapt_user_function(
         func=_level,
@@ -245,7 +246,7 @@ def test_one_law_returns_the_code_on_each_encoding_grid() -> None:
 def test_one_age_specialized_marker_reads_each_binding_s_value_grid() -> None:
     """A marker read through values (1, 2) and then (10, 20) decodes code 1 as 20."""
     marker = AgeSpecializedFunction(build=_build_level, signature=_one_signature)
-    adapters = {}
+    adapters: AdapterMemo = SharedCache()
     adapt_entry(
         entry=marker,
         value_grids=frozendict({"x": _LEVEL}),

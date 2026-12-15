@@ -8967,7 +8967,8 @@ def _log_kernel_memory(
         return
     try:
         stats = compiled.memory_analysis()
-    except Exception as exc:  # noqa: BLE001 - backend may not support analysis
+    except (NotImplementedError, jax.errors.JaxRuntimeError) as exc:
+        # The backend offers no analysis, or its runtime refused the query.
         logger.log(level, "  [mem] %s: memory_analysis unavailable (%s)", label, exc)
         return
     if stats is None:
@@ -9010,7 +9011,9 @@ def _log_core_plan_record(
         peak_bytes = memory.peak_bytes
     try:
         hlo_text = executable.as_text()
-    except Exception:  # noqa: BLE001 - optimized text is an optional report
+    except jax.errors.JaxRuntimeError:
+        # The runtime refused the optional text report; `as_text` itself returns
+        # `None` where the backend offers none.
         hlo_text = None
     record = build_core_plan_record(
         triple=triple,

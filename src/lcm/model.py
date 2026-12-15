@@ -278,7 +278,7 @@ from _lcm.solution.model_authority import (
     bind_generated_solution_authority,
     snapshot_solution_authority,
 )
-from _lcm.solution.model_seal import BindingRecorder, SealedBindings
+from _lcm.solution.model_seal import SealedBindings
 from _lcm.solution.native_values import NativeValueMaterializer
 from _lcm.solution.preconditions import (
     check_pareto_weights,
@@ -1809,7 +1809,7 @@ class Model:
             ),
             regimes=pruned_regimes,
         )
-        adapters: AdapterMemo = {}
+        adapters: AdapterMemo = SharedCache()
         laws = adapt_regime_laws(
             laws=laws, value_grids_by_regime=value_grids_by_regime, adapters=adapters
         )
@@ -2296,16 +2296,14 @@ class Model:
             self._sealed_bindings = SealedBindings(bindings=())
             self._sealed_numeric_roots = ()
             return
-        recorder = BindingRecorder()
         numeric_roots: list[jax.Array] = []
         try:
-            self._model_structure_fingerprint: str = fingerprint_model_structure(
+            structure = fingerprint_model_structure(
                 ages=self._time,
                 regimes=self._regimes,
                 user_regimes=self._user_regimes,
                 laws=self._graph.laws,
                 regime_names_to_ids=self.regime_names_to_ids,
-                binding_recorder=recorder,
                 array_recorder=numeric_roots.append,
                 shock_groups=self.shocks,
                 shock_fixed_params=_float_role_identity(
@@ -2324,7 +2322,10 @@ class Model:
                 f"with different semantics. {error}"
             )
             raise ModelInitializationError(msg) from error
-        self._sealed_bindings: SealedBindings = recorder.sealed()
+        self._model_structure_fingerprint: str = structure.digest
+        self._sealed_bindings: SealedBindings = SealedBindings(
+            bindings=structure.bindings
+        )
         self._sealed_numeric_roots = tuple(numeric_roots)
 
     def _check_identity_runtime(self) -> None:

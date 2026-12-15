@@ -23,6 +23,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Literal, cast
 
+import jax
 import numpy as np
 import pandas as pd
 from beartype.roar import BeartypeException
@@ -57,7 +58,7 @@ from _lcm.typing import (
 )
 from _lcm.utils.functools import is_user_function
 from _lcm.utils.namespace import flatten_regime_namespace
-from lcm.exceptions import ExecutionPlanningError, InvalidNameError
+from lcm.exceptions import InvalidNameError, PyLCMError, RegimeInitializationError
 from lcm.phased import Phased
 from lcm.regime import Regime as UserRegime
 from lcm.regime import StateTransitionEntry
@@ -553,14 +554,20 @@ def _evaluate_fixed_function(
                 function=func, arguments=frozendict(arguments)
             )
         )
-    except BeartypeException:
+    except BeartypeException, PyLCMError:
         raise
-    except Exception as error:
-        if materializer is not None and isinstance(error, ExecutionPlanningError):
-            raise
-        # The ordinary compilation/evaluation route owns errors in a user law.
-        # Failed evaluation proves no structural zero.
+    except jax.errors.JAXTypeError, jax.errors.JAXIndexError:
+        # JAX refuses to evaluate the function on its fixed arguments outside a
+        # traced program: nothing is proved, so no structural zero is.
         return None
+    except Exception as error:
+        msg = (
+            f"Evaluating {getattr(func, '__name__', func)!r} at its fixed "
+            f"parameters (path {qname_from_tree_path(path)!r}) failed when the "
+            "model was built, while checking for a structurally zero transition "
+            f"probability ({type(error).__name__}: {error})."
+        )
+        raise RegimeInitializationError(msg) from error
     if not isinstance(value, Array | np.ndarray | np.generic | float | int):
         # Only a numeric value can prove a structural zero.
         return None

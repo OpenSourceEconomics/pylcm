@@ -84,6 +84,7 @@ def callable_param_roles(
 
     String annotations are resolved against the callable's module and the public
     `lcm.typing` aliases; one that does not resolve keeps the value's kind.
+    An annotation that resolves but fails to evaluate raises its error.
     """
     try:
         signature = inspect.signature(func, annotation_format=Format.FORWARDREF)
@@ -224,6 +225,9 @@ def _resolve(
     if isinstance(annotation, ForwardRef):
         try:
             return annotation.evaluate(globals=dict(namespace))
-        except Exception:  # noqa: BLE001 - an unresolvable annotation types nothing
+        except NameError, AttributeError:
+            # A name the namespace does not define, or does not carry, does not
+            # resolve: such an annotation types nothing. Any other failure of a
+            # resolved annotation propagates.
             return inspect.Parameter.empty
     return annotation

@@ -332,6 +332,54 @@ def test_effectful_projection_is_not_an_identity_proof() -> None:
         )
 
 
+def _failing_projection(state: FloatND) -> FloatND:
+    del state
+    raise RuntimeError("projection bug")
+
+
+def test_a_failing_projection_names_its_error_instead_of_an_unproved_identity() -> None:
+    """A projection that fails for a reason other than tracing surfaces the cause."""
+    binding = _binding()
+    with pytest.raises(
+        ShockDeclarationError,
+        match=r"'_failing_projection'.*RuntimeError: projection bug",
+    ):
+        _validator()(
+            source="home",
+            target="alive",
+            physical_inputs=frozenset({"eps"}),
+            source_physical_inputs=frozenset({"eps"}),
+            projection=frozendict({"state": _failing_projection}),
+            source_bindings=frozendict({"innovation": binding}),
+            target_bindings=frozendict({"innovation": binding}),
+            source_domains=binding.state_domains,
+            target_domains=binding.state_domains,
+        )
+
+
+def _branching_identity(state: FloatND) -> FloatND:
+    if state > 2:  # A Python branch refuses abstract tracing.
+        return state + 1
+    return state
+
+
+def test_an_untraceable_projection_is_an_unproved_identity() -> None:
+    """A projection JAX refuses to trace proves nothing and is refused as such."""
+    binding = _binding()
+    with pytest.raises(ShockDeclarationError, match=r"'eps'.*'alive'.*state 'state'"):
+        _validator()(
+            source="home",
+            target="alive",
+            physical_inputs=frozenset({"eps"}),
+            source_physical_inputs=frozenset({"eps"}),
+            projection=frozendict({"state": _branching_identity}),
+            source_bindings=frozendict({"innovation": binding}),
+            target_bindings=frozendict({"innovation": binding}),
+            source_domains=binding.state_domains,
+            target_domains=binding.state_domains,
+        )
+
+
 def _wide_probabilities(state: ScalarInt) -> FloatND:
     high = jnp.where(state == 0, 0.25, 0.5)
     return jnp.stack((1 - high, high))

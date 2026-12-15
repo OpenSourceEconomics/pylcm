@@ -786,7 +786,7 @@ def fingerprint_model_programs(
             user_regimes=user_regimes,
             laws=laws,
             regime_names_to_ids=regime_names_to_ids,
-        )
+        ).digest
     record = (
         ("pylcm-model-programs", 1),
         structure_digest,
@@ -842,7 +842,14 @@ class _Missing(Enum):
 
 _MISSING: Final = _Missing.MISSING
 
-type BindingRecorder = Callable[[SealedBinding], None]
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ModelStructureFingerprint:
+    """A model's structure digest and the bindings the walk read to compute it."""
+
+    digest: str
+    bindings: tuple[SealedBinding, ...]
+    """Every global and closure binding read, once each, in the order read."""
 
 
 def _clock_record(
@@ -893,11 +900,10 @@ def fingerprint_model_structure(
     user_regimes: UserRegimesMapping,
     laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
-    binding_recorder: BindingRecorder | None = None,
     array_recorder: Callable[[Array], None] | None = None,
     shock_groups: frozendict[ShockGroupName, ShockGroup] = frozendict({}),
     shock_fixed_params: UserParams = frozendict({}),
-) -> str:
+) -> ModelStructureFingerprint:
     """Hash the mathematical facts a model fixes at build.
 
     No parameter vector reaches this record: it carries period and regime
@@ -908,9 +914,9 @@ def fingerprint_model_structure(
     Concrete grid support and canonical solution parameters belong to
     `fingerprint_model`, which reads them from the parameter vector.
 
-    `binding_recorder`, when given, receives every global and closure binding
-    the walk reads, so the caller can later detect a rebinding that would make
-    the digest describe code the model no longer runs.
+    The result also carries every global and closure binding the walk read, so
+    the caller can later detect a rebinding that would make the digest describe
+    code the model no longer runs.
     """
     projected_fixed_params = project_solution_params(
         flat_params=frozendict(
@@ -1015,9 +1021,7 @@ def fingerprint_model_structure(
             for name, regime in regimes.items()
         },
     )
-    hasher = _SemanticHasher(
-        binding_recorder=binding_recorder, array_recorder=array_recorder
-    )
+    hasher = _SemanticHasher(array_recorder=array_recorder)
     hasher.visit(value=record)
     if shock_groups:
         hasher.visit(
@@ -1037,7 +1041,9 @@ def fingerprint_model_structure(
         )
     if shock_fixed_params:
         hasher.visit(value=("current-iid-fixed-params", 1, shock_fixed_params))
-    return hasher.hexdigest()
+    return ModelStructureFingerprint(
+        digest=hasher.hexdigest(), bindings=hasher.bindings
+    )
 
 
 def _dated_continuation_identity(*, spec: ContinuationSpec) -> _Reachable:
@@ -1268,7 +1274,6 @@ class _SemanticHasher:
     def __init__(
         self,
         *,
-        binding_recorder: BindingRecorder | None = None,
         array_recorder: Callable[[Array], None] | None = None,
     ) -> None:
         self._digest = hashlib.sha256()
@@ -1278,7 +1283,11 @@ class _SemanticHasher:
         # depth; replaced as each visit enters and leaves.
         self._active: frozendict[tuple[int, bool], int] = frozendict()
         self._active_bound_methods: frozendict[tuple[int, int], int] = frozendict()
-        self._binding_recorder = binding_recorder
+        # The bindings read so far, once per (container, name). A model's
+        # callables read a few hundred distinct globals and cells, so each new one
+        # rebuilds both at little cost.
+        self._bindings: tuple[SealedBinding, ...] = ()
+        self._binding_keys: frozenset[tuple[int, str]] = frozenset()
         self._array_recorder = array_recorder
         # Events of the function visits in progress, those visits, and the
         # completed replayable visits by function identity and guard mode.
@@ -1300,9 +1309,7 @@ class _SemanticHasher:
         namespace: dict[str, _Reachable] | None = None,  # noqa: IMM001 - Python: the function's live `__globals__` a binding records
         cell: types.CellType | None = None,
     ) -> None:
-        """Report one read binding to the recorder, when one listens."""
-        if self._binding_recorder is None:
-            return
+        """Record one read binding."""
         binding = SealedBinding(
             owner=f"{owner.__module__}.{owner.__qualname__}",
             name=name,
@@ -1312,7 +1319,19 @@ class _SemanticHasher:
         )
         if self._open_visits:
             self._log.append(binding)
-        self._binding_recorder(binding)
+        self._keep_binding(binding)
+
+    @property
+    def bindings(self) -> tuple[SealedBinding, ...]:
+        """Every binding read so far, once each, in the order read."""
+        return self._bindings
+
+    def _keep_binding(self, binding: SealedBinding) -> None:
+        container = binding.cell if binding.cell is not None else binding.namespace
+        key = (id(container), binding.name)
+        if key not in self._binding_keys:
+            self._binding_keys |= {key}
+            self._bindings = (*self._bindings, binding)
 
     def frame(self, *, label: str, payload: bytes = b"") -> None:
         if self._open_visits:
@@ -1420,8 +1439,7 @@ class _SemanticHasher:
             elif isinstance(event, SealedBinding):
                 if self._open_visits:
                     self._log.append(event)
-                if self._binding_recorder is not None:
-                    self._binding_recorder(event)
+                self._keep_binding(event)
             else:
                 self._record_array(event)
 
@@ -4190,6 +4208,7 @@ def _semantic_sort_key(value: _Reachable) -> tuple[str, str]:
 
 
 __all__ = [
+    "ModelStructureFingerprint",
     "SealedBinding",
     "fingerprint_model",
     "fingerprint_model_programs",

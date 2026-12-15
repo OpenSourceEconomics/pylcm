@@ -79,16 +79,19 @@ def compiler_memory_bytes(
     report rather than changing compilation or replay behavior:
 
     - a core without `memory_analysis`;
-    - an analysis that raises or returns `None`;
+    - an analysis that raises `NotImplementedError`, JAX's signal that it is
+      unavailable, or returns `None`;
     - a report that is not a complete `CompilerMemoryReport`.
 
     A counter the backend leaves unset yields `None`.
+    Any other failure of the analysis propagates.
     """
     if not isinstance(compiled, MemoryAnalyzable):
         return None
     try:
         stats = compiled.memory_analysis()
-    except Exception:  # noqa: BLE001 - analysis is optional across JAX backends
+    except NotImplementedError:
+        # JAX's signal that the backend, compiler or runtime offers no analysis.
         return None
     if not isinstance(stats, CompilerMemoryReport):
         return None

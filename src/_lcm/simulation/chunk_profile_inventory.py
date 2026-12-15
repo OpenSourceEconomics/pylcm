@@ -91,16 +91,14 @@ class ChunkProfileInventory:
     runtime: SimulationRuntime
     unit: frozendict[jax.Device, int] = frozendict()
     maximum_unit: frozendict[jax.Device, int] = frozendict()
-    _stages: list[SimulationStageProfile] = field(  # noqa: IMM001 - builder owned by the inventory, never handed out (`stages` is a snapshot); one append per profiled operation, rebuilding would be quadratic
-        default_factory=list,  # noqa: IMM003 - builder owned by the inventory, never handed out
-        init=False,
-        repr=False,
+    _stages: tuple[SimulationStageProfile, ...] = field(
+        default=(), init=False, repr=False
     )
 
     @property
     def stages(self) -> tuple[SimulationStageProfile, ...]:
-        """Return a snapshot of the stages profiled so far."""
-        return tuple(self._stages)
+        """Return the stages profiled so far."""
+        return self._stages
 
     def operation(
         self,
@@ -150,13 +148,14 @@ class ChunkProfileInventory:
         devices: tuple[jax.Device, ...] | None = None,
     ) -> ShapeDtypePytree:
         """Adopt the caller's already-read compiler report; never reread it here."""
-        self._stages.append(
+        self._stages = (
+            *self._stages,
             SimulationStageProfile(
                 name=name,
                 executable=executable,
                 memory=memory,
                 devices=self.runtime.agent_devices if devices is None else devices,
-            )
+            ),
         )
         # An operation may copy every argument and keep every returned leaf alive
         # through the unit. DCE and abstract pointer equality cannot erase owners.

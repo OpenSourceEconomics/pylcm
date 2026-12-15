@@ -476,7 +476,7 @@ def _structure_fingerprint(model: Model) -> str:
         user_regimes=model.user_regimes,
         laws=model._graph.laws,
         regime_names_to_ids=model.regime_names_to_ids,
-    )
+    ).digest
 
 
 @pytest.mark.parametrize("change", ["coordinate", "interval", "outer", "source"])

@@ -410,7 +410,7 @@ class _ResidentWalk:
     ) -> None:
         self._ledger = ledger
         self._footprints = footprints
-        self._counts: dict[Hashable, int] = dict(ledger.remaining_counts)  # noqa: IMM001 - counts owned by the walk, never handed out; stepped at every dispatch, rebuilding is quadratic
+        self._counts: frozendict[Hashable, int] = frozendict(ledger.remaining_counts)
         self._live: frozendict[
             frozenset[Hashable], frozendict[Hashable, ArtifactFootprint]
         ] = frozendict()
@@ -470,8 +470,13 @@ class _ResidentWalk:
 
     def _release_after_dispatch(self, *, dispatch: Hashable) -> None:
         """Decrement one dispatch's accesses and drop what the ledger would release."""
-        for artifact in self._ledger.accesses_of(dispatch=dispatch):
-            self._counts[artifact] -= 1
+        accesses = self._ledger.accesses_of(dispatch=dispatch)
+        if accesses:
+            # One dispatch may read an artifact more than once.
+            stepped = dict(self._counts)
+            for artifact in accesses:
+                stepped[artifact] -= 1
+            self._counts = frozendict(stepped)
         self._live = frozendict(
             {
                 group: members

@@ -8,8 +8,11 @@ not masked. So the dump emits at a level that always clears the logger's thresho
 
 import logging
 
+import jax
+import jax.numpy as jnp
 import pytest
 
+from _lcm.solution.backward_induction import _log_kernel_memory
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 from tests.solution.test_egm_discrete import (
     _get_skill_model,
@@ -55,3 +58,47 @@ def test_kernel_memory_dump_silent_without_env_var(
         model.solve(params=params, log_level="debug")
 
     assert not [r for r in caplog.records if "[mem]" in r.getMessage()]
+
+
+def _plus_one(values: jax.Array) -> jax.Array:
+    return values + 1
+
+
+def _compiled() -> jax.stages.Compiled:
+    return jax.jit(_plus_one).lower(jnp.ones(2)).compile()
+
+
+def _unavailable_analysis(self: jax.stages.Compiled) -> None:
+    del self
+    raise jax.errors.JaxRuntimeError("INTERNAL: memory analysis unavailable")
+
+
+def _broken_analysis(self: jax.stages.Compiled) -> None:
+    del self
+    raise RuntimeError("analysis bug")
+
+
+def test_kernel_memory_dump_logs_an_unavailable_analysis(
+    *, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A runtime refusal of the analysis is logged as unavailable."""
+    monkeypatch.setenv("LCM_LOG_KERNEL_MEMORY", "1")
+    monkeypatch.setattr(jax.stages.Compiled, "memory_analysis", _unavailable_analysis)
+    logger = logging.getLogger("lcm.test_kernel_memory")
+    with caplog.at_level(logging.INFO, logger=logger.name):
+        _log_kernel_memory(compiled=_compiled(), label="core", logger=logger)
+    assert any("unavailable" in r.getMessage() for r in caplog.records)
+
+
+def test_kernel_memory_dump_propagates_an_unexpected_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A programming error in the analysis is not swallowed by the diagnostic."""
+    monkeypatch.setenv("LCM_LOG_KERNEL_MEMORY", "1")
+    monkeypatch.setattr(jax.stages.Compiled, "memory_analysis", _broken_analysis)
+    with pytest.raises(RuntimeError, match="analysis bug"):
+        _log_kernel_memory(
+            compiled=_compiled(),
+            label="core",
+            logger=logging.getLogger("lcm.test_kernel_memory"),
+        )

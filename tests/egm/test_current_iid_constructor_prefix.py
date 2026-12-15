@@ -15,6 +15,7 @@ from _lcm.typing import PytreeValue
 from lcm import ExecutionConfig, Regime
 from lcm.exceptions import (
     ExecutionPlanningError,
+    RegimeInitializationError,
 )
 from lcm.typing import FloatND
 from tests.egm.test_current_iid_generation_materialization import _owner
@@ -35,10 +36,13 @@ def test_passive_canonical_jit_does_not_admit_executable_validator_early_stage(
     def must_not_trace(**_: PytreeValue) -> Never:
         raise AssertionError("Canonical EARLY validator traced before refusal.")
 
-    monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
+    # The consumer binds the recipe builder by a lazy import. Patching it first
+    # reifies that binding to the real builder, which the undo then restores;
+    # patched second, it would reify to the stand-in and keep it after the test.
     monkeypatch.setattr(
         entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
     )
+    monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
     value = jnp.asarray(0.25)
     owner = _owner(roots=(value,))
     try:
@@ -59,19 +63,22 @@ def _unsupported_fixed_probability(*, value: FloatND) -> FloatND:
 
 def _invalid_fixed_probability(*, value: FloatND) -> FloatND:
     del value
-    raise ValueError("An ordinary invalid fixed law proves no structural zero.")
+    raise ValueError("An ordinary invalid fixed law is a model error.")
+
+
+_ORDINARY_ERROR = r"'_invalid_fixed_probability'.*ValueError: An ordinary invalid"
 
 
 def _terminal_utility() -> float:
     return 0.0
 
 
-def test_fixed_zero_pruning_preserves_ordinary_error_but_propagates_admission() -> None:
+def test_fixed_zero_pruning_raises_an_ordinary_error_and_propagates_admission() -> None:
     regime = Regime(functions={"utility": _terminal_utility})
     fixed = frozendict({"r__law__value": np.asarray(0.5)})
     owner = _owner()
     try:
-        assert (
+        with pytest.raises(RegimeInitializationError, match=_ORDINARY_ERROR):
             _evaluate_fixed_function(
                 func=_invalid_fixed_probability,
                 path=("r", "law"),
@@ -80,9 +87,7 @@ def test_fixed_zero_pruning_preserves_ordinary_error_but_propagates_admission() 
                 fixed_flat=fixed,
                 ancestors=(),
             )
-            is None
-        )
-        assert (
+        with pytest.raises(RegimeInitializationError, match=_ORDINARY_ERROR):
             _evaluate_fixed_function(
                 func=_invalid_fixed_probability,
                 materializer=owner,
@@ -92,8 +97,6 @@ def test_fixed_zero_pruning_preserves_ordinary_error_but_propagates_admission() 
                 fixed_flat=fixed,
                 ancestors=(),
             )
-            is None
-        )
         with pytest.raises(ExecutionPlanningError, match="JAX_EARLY"):
             _evaluate_fixed_function(
                 func=_unsupported_fixed_probability,

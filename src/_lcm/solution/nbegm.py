@@ -11595,9 +11595,13 @@ def _scalar_conditional_nbegm_carry(
     )
 
 
-@dataclass(frozen=True, kw_only=True)
+@dataclass(kw_only=True, eq=False)
 class _NBEGMScalarChildReads:
-    """Share prepared child geometry and reduce each actual scalar read window."""
+    """Share prepared child geometry and reduce each actual scalar read window.
+
+    One owning call's reader: `records` gains one summary per traced read, a
+    handful per call.
+    """
 
     continuation: Callable[[ScalarFloat], _NBEGMReadResult]
     """The once-bound reader on actual source saving nodes."""
@@ -11607,7 +11611,7 @@ class _NBEGMScalarChildReads:
     """Canonical child slot declarations, in their original order."""
     savings_grid: Float1D
     """The effective source nodes and safe inactive read operand."""
-    records: list[BoundedResult[None]]  # noqa: IMM001 - builder: each traced read appends its reduced summary for the owning call
+    records: tuple[BoundedResult[None], ...] = ()
     """The existing owning call's scalar summaries, with no per-node history."""
 
     def read_rows(
@@ -11636,13 +11640,14 @@ class _NBEGMScalarChildReads:
             counts=rows.continuation_read_counts,
             active=active.reshape(-1),
         )
-        self.records.append(
+        self.records = (
+            *self.records,
             BoundedResult(
                 output=None,
                 bound_status=(),
                 query_status=statuses,
                 continuation_read_counts=counts,
-            )
+            ),
         )
 
         value, marginal = rows.output
@@ -11715,7 +11720,6 @@ def _prepare_nbegm_scalar_child_reads(
         offnode=offnode_continuation,
         plan=plan,
         savings_grid=effective_savings_grid,
-        records=[],
     )
 
 
@@ -11875,7 +11879,7 @@ class _NBEGMOwnedSingleAxisCore:
         read_counts = None
         if continuation_read is not None:
             child_status, read_counts = _fold_nbegm_scalar_read_records(
-                records=tuple(continuation_read.records),
+                records=continuation_read.records,
                 n_slots=len(self.continuation_plan.query_targets),
                 collect_counts=self.collect_continuation_read_counts,
             )

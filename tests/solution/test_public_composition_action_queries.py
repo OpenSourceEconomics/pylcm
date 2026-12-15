@@ -1399,7 +1399,7 @@ def test_leaf_composition_action_projection_does_not_capture_a_dag() -> None:
                 )
             },
             aliases={},
-            declared={},
+            _declared={},
         ),
     )
     bound = _QueryGraphBuilder.bound(
@@ -1428,7 +1428,7 @@ def test_destination_projection_keeps_computed_inputs_and_parameter_aliases() ->
                 )
             },
             aliases={("owner", "wealth"): "cash"},
-            declared={},
+            _declared={},
         ),
     )
     bound = _QueryGraphBuilder.bound(
@@ -1450,7 +1450,7 @@ def test_callable_composition_action_projection_keeps_fingerprint_admission() ->
                 )
             },
             aliases={},
-            declared={},
+            _declared={},
         ),
     )
     bound = _QueryGraphBuilder.bound(
@@ -1630,7 +1630,7 @@ def _owner_identity(
         user_regimes=model._user_regimes,
         laws=model._graph.laws,
         regime_names_to_ids=model.regime_names_to_ids,
-    )
+    ).digest
     return structure, _semantic_fingerprint(owner), hash(owner)
 
 

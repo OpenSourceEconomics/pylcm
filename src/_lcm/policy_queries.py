@@ -9,7 +9,7 @@ from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from graphlib import CycleError, TopologicalSorter
-from typing import Literal, Self, cast
+from typing import Literal, Self, TypeIs, cast
 
 import jax
 import jax.numpy as jnp
@@ -1914,9 +1914,8 @@ class _QueryCore:
                 period=self.period,
                 fixed=fixed,
                 projection_operands=projection_operands,
-                information_arguments=cast(  # noqa: IMM008 - a PytreeValue kwarg; the engine passes a frozendict
-                    "frozendict[QueryKey, QueryArguments]",
-                    arguments.get(_INFORMATION, frozendict({})),
+                information_arguments=_information_arguments(
+                    arguments.get(_INFORMATION, frozendict({}))
                 ),
                 row_batch=self.row_batch,
                 outside=table,
@@ -2294,11 +2293,7 @@ def query_arguments(
     mapped = _mapped_query_states(node=node, available=available, guard=guard)
     arguments = {**fixed, **projection_operands, **mapped}
     if node.gated_channels:
-        values = dict(
-            cast(  # noqa: IMM008 - a PytreeValue entry; the engine stores a frozendict
-                "frozendict[RegimeName, FloatND]", arguments["next_regime_to_V_arr"]
-            )
-        )
+        values = dict(_value_arrays(arguments["next_regime_to_V_arr"]))
         for target, indices in node.gated_channels.items():
             value = values[target]
             values[target] = jnp.stack(
@@ -2539,9 +2534,7 @@ def _landing_answer(
     interpolate = get_V_interpolator(
         v_interpolation_info=info, state_prefix="", V_arr_name="V_arr"
     )
-    stored = cast(  # noqa: IMM008 - a PytreeValue entry; the engine stores a frozendict
-        "frozendict[RegimeName, FloatND]", arguments["next_regime_to_V_arr"]
-    )[target]
+    stored = _value_arrays(arguments["next_regime_to_V_arr"])[target]
     value = jnp.stack(
         tuple(
             interpolate(
@@ -3250,9 +3243,7 @@ class _PolicyQueryKernel:
             arguments = program.argument_builder(context)
             devices = _devices(tree=arguments)
             owner.before(devices=devices)
-            output = cast(  # noqa: IMM008 - a compiled program's output, the answer triple
-                "tuple[FloatND, BoolND, IntND]", compiled_cores[name](**arguments)
-            )
+            output = _answer_triple(compiled_cores[name](**arguments))
             owner.record(outputs=output, devices=devices)
             _check_query_answer(
                 name=name, node=definitions[key], status=True, totals=output[2]
@@ -3297,4 +3288,58 @@ def _query_schedule(
 
 def _identity[T](value: T) -> T:
     """Return `value`; builds a cache entry that is already at hand."""
+    return value
+
+
+def _is_value_arrays(value: PytreeValue) -> TypeIs[frozendict[RegimeName, FloatND]]:
+    return isinstance(value, frozendict) and all(
+        isinstance(name, str) and isinstance(array, jax.Array)
+        for name, array in value.items()
+    )
+
+
+def _value_arrays(value: PytreeValue) -> frozendict[RegimeName, FloatND]:
+    """The stored next-period value arrays by regime, as the engine passes them."""
+    if not _is_value_arrays(value):
+        msg = "A query's next-period values must be a frozendict of arrays by regime."
+        raise TypeError(msg)
+    return value
+
+
+def _is_information_arguments(
+    value: PytreeValue,
+) -> TypeIs[frozendict[QueryKey, QueryArguments]]:
+    return isinstance(value, frozendict) and all(
+        isinstance(key, str) and isinstance(entry, frozendict)
+        for key, entry in value.items()
+    )
+
+
+def _information_arguments(value: PytreeValue) -> frozendict[QueryKey, QueryArguments]:
+    """The arguments of each information query, as the engine passes them."""
+    if not _is_information_arguments(value):
+        msg = "A query's information arguments must be a frozendict by query."
+        raise TypeError(msg)
+    return value
+
+
+# An outside-table answer: values, support and landing counts.
+_ANSWER_PARTS = 3
+
+
+def _is_answer_triple(
+    value: PytreeValue,
+) -> TypeIs[tuple[FloatND, BoolND, IntND]]:
+    return (
+        isinstance(value, tuple)
+        and len(value) == _ANSWER_PARTS
+        and all(isinstance(item, jax.Array) for item in value)
+    )
+
+
+def _answer_triple(value: PytreeValue) -> tuple[FloatND, BoolND, IntND]:
+    """An outside-table program's answer: its values, support and landing counts."""
+    if not _is_answer_triple(value):
+        msg = "An outside-table program must return its values, support and counts."
+        raise TypeError(msg)
     return value

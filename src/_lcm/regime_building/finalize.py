@@ -49,7 +49,7 @@ from _lcm.user_regime_validation import (
     _validate_completeness,
     inherits_shipped_form,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import SharedCache, unique_in_order
 from _lcm.utils.error_messages import format_messages
 from lcm.case_piece import CaseBoundary
 from lcm.collective import CollectiveUtility
@@ -211,7 +211,7 @@ def finalize_regimes(
             ),
             regimes=user_regimes,
         )
-    adapters = {} if adapters is None else adapters
+    adapters = SharedCache() if adapters is None else adapters
     result: dict[RegimeName, FinalizedUserRegime] = {}
     for regime_name, user_regime in user_regimes.items():
         # Every slot of a regime reads that regime's own states.

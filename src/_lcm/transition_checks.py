@@ -362,11 +362,12 @@ class _ValidationSummary:
     producers: ProfiledSimulationOperations | None = None
     """Model-owned owner of unbudgeted off-grid counts; `None` keeps them per call."""
     process_grid_resolver: ProcessGridResolver | None = None
-    _flags: list[jax.Array] = field(default_factory=list)  # noqa: IMM001, IMM003 - summary-owned accumulator of one validation; read only through its methods
-    _spaces: dict[_SpaceKey, StateActionSpace] = field(default_factory=dict, repr=False)  # noqa: IMM001, IMM003 - summary-owned cache of one validation; read only through its methods
-    _probabilities: dict[_StateProbabilityKey, _StateProbabilitySummary] = field(  # noqa: IMM001 - summary-owned cache of one validation; read only through its methods
-        default_factory=dict,  # noqa: IMM003 - the same summary-owned cache
-        repr=False,
+    _flags: tuple[jax.Array, ...] = ()
+    _spaces: frozendict[_SpaceKey, StateActionSpace] = field(
+        default=frozendict(), repr=False
+    )
+    _probabilities: frozendict[_StateProbabilityKey, _StateProbabilitySummary] = field(
+        default=frozendict(), repr=False
     )
 
     def state_action_space(
@@ -381,7 +382,7 @@ class _ValidationSummary:
             space = regime.solution.state_action_space(
                 regime_params=params, process_grid_resolver=self.process_grid_resolver
             )
-            self._spaces[key] = space
+            self._spaces = self._spaces | {key: space}
             if self.memory is not None:
                 self.memory.hold(tree=(space.states, space.actions))
         return self._spaces[key]
@@ -394,13 +395,14 @@ class _ValidationSummary:
         static_arguments: frozendict[str, StaticArgument] = frozendict({}),
     ) -> None:
         """Admit and retain only one check's reduced output."""
-        self._flags.append(
+        self._flags = (
+            *self._flags,
             run_simulation_operation(
                 memory=self.memory,
                 function=function,
                 arguments=arguments,
                 static_arguments=static_arguments,
-            )
+            ),
         )
 
     def reuse_state_probability(
@@ -409,7 +411,7 @@ class _ValidationSummary:
         """Append the flag of a retained reduction for `key` and return it."""
         cached = self._probabilities.get(key)
         if cached is not None:
-            self._flags.append(cached.flag)
+            self._flags = (*self._flags, cached.flag)
         return cached
 
     def remember_state_probability(
@@ -420,9 +422,11 @@ class _ValidationSummary:
         bound_inputs: _BoundInputs,
     ) -> None:
         """Retain the latest flag as the reduction of `key`, not its probabilities."""
-        self._probabilities[key] = _StateProbabilitySummary(
-            shape=shape, flag=self._flags[-1], bound_inputs=bound_inputs
-        )
+        self._probabilities = self._probabilities | {
+            key: _StateProbabilitySummary(
+                shape=shape, flag=self._flags[-1], bound_inputs=bound_inputs
+            )
+        }
 
     def valid(self) -> bool:
         """Read the packed reduced flags once on the valid numerical path."""
@@ -431,16 +435,16 @@ class _ValidationSummary:
         packed = run_simulation_operation(
             memory=self.memory,
             function=_pack_validation_flags,
-            arguments=frozendict({"flags": tuple(self._flags)}),
+            arguments=frozendict({"flags": self._flags}),
         )
         return not np.asarray(packed).any()
 
     def close(self) -> None:
         """Release all concrete temporary roots after validation completes."""
         jax.block_until_ready(self._flags)
-        self._flags.clear()
-        self._spaces.clear()
-        self._probabilities.clear()
+        self._flags = ()
+        self._spaces = frozendict()
+        self._probabilities = frozendict()
         if self.memory is not None:
             self.memory.close_unit()
 

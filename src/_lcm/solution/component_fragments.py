@@ -476,8 +476,12 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
             )
             raise SolutionIntegrityError(msg)
         listed_coordinates[code].append(coordinate)
+        name = str(entry["dataset"])
+        if name in listed:
+            raise _listed_twice(path=path, name=name)
+        listed.add(name)
         blocks[code][coordinate] = _read_leaf(
-            path=path, file=file, entry=entry, listed=listed
+            path=path, file=file, name=name, entry=entry
         )
     for code in codes:
         if tuple(listed_coordinates[code]) != coordinates:
@@ -488,16 +492,15 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
             )
             raise SolutionIntegrityError(msg)
     panel_entry = manifest["panel"]
-    panel = (
-        None
-        if panel_entry is None
-        else _read_panel(
+    panel = None
+    if panel_entry is not None:
+        panel, panel_names = _read_panel(
             path=path,
             file=file,
             entry=_require_exact_dict(value=panel_entry, label="fragment panel"),
-            listed=listed,
+            listed=frozenset(listed),
         )
-    )
+        listed |= panel_names
     stored = _dataset_names(file=file) - {_MANIFEST}
     if stored != listed:
         msg = (
@@ -588,15 +591,10 @@ def _read_leaf(
     *,
     path: Path,
     file: h5py.File,
+    name: str,
     entry: frozendict[str, JSONValue],
-    listed: set[str],  # noqa: IMM001 - ledger: gains one dataset name per leaf; a frozenset per leaf would be quadratic
 ) -> ReadOnlyHostArray:
-    """Read one listed array and verify its shape, dtype and checksum."""
-    name = str(entry["dataset"])
-    if name in listed:
-        msg = f"Fragment {path.name} references dataset {name!r} twice."
-        raise SolutionIntegrityError(msg)
-    listed.add(name)
+    """Read the listed array `name` and verify its shape, dtype and checksum."""
     dataset = file[name]
     if not isinstance(dataset, h5py.Dataset):
         msg = f"Fragment {path.name} lists {name!r}, which is not a dataset."
@@ -629,20 +627,26 @@ def _read_leaf(
     return array
 
 
+def _listed_twice(*, path: Path, name: str) -> SolutionIntegrityError:
+    """The error for a dataset two entries of one fragment list."""
+    msg = f"Fragment {path.name} references dataset {name!r} twice."
+    return SolutionIntegrityError(msg)
+
+
 def _read_panel(
     *,
     path: Path,
     file: h5py.File,
     entry: frozendict[str, JSONValue],
-    listed: set[str],  # noqa: IMM001 - ledger: gains one dataset name per leaf; a frozenset per leaf would be quadratic
-) -> FragmentPanel:
-    """Read and verify a fragment's simulated rows."""
-    stored_rows = _read_leaf(
-        path=path,
-        file=file,
-        entry=_require_exact_dict(value=entry["rows"], label="raw rows"),
-        listed=listed,
-    )
+    listed: frozenset[str],
+) -> tuple[FragmentPanel, frozenset[str]]:
+    """Read and verify a fragment's simulated rows and the datasets they use."""
+    rows_entry = _require_exact_dict(value=entry["rows"], label="raw rows")
+    name = str(rows_entry["dataset"])
+    if name in listed:
+        raise _listed_twice(path=path, name=name)
+    claimed = {name}
+    stored_rows = _read_leaf(path=path, file=file, name=name, entry=rows_entry)
     if stored_rows.ndim != 1 or stored_rows.dtype != np.dtype(np.int64):
         msg = f"Fragment {path.name} requires one-dimensional int64 original rows."
         raise SolutionIntegrityError(msg)
@@ -670,11 +674,15 @@ def _read_panel(
         if address in leaves:
             msg = f"Fragment {path.name} publishes duplicate panel address {address!r}."
             raise SolutionIntegrityError(msg)
-        leaves[address] = _read_leaf(path=path, file=file, entry=leaf, listed=listed)
+        name = str(leaf["dataset"])
+        if name in listed or name in claimed:
+            raise _listed_twice(path=path, name=name)
+        claimed.add(name)
+        leaves[address] = _read_leaf(path=path, file=file, name=name, entry=leaf)
         layouts[address] = frozendict(
             _require_exact_dict(value=leaf["layout"], label="raw leaf layout")
         )
-    return FragmentPanel(
+    panel = FragmentPanel(
         n_agents=_require_nonnegative_exact_int(
             value=entry["n_agents"], label="raw population count"
         ),
@@ -702,6 +710,7 @@ def _read_panel(
         leaves=frozendict(leaves),
         layouts=frozendict(layouts),
     )
+    return panel, frozenset(claimed)
 
 
 def _dataset_names(*, file: h5py.File) -> frozenset[str]:

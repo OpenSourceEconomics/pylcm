@@ -36,24 +36,3 @@ class SealedBindings:
                     "build a new Model to run against the new binding."
                 )
                 raise ModelSealError(msg)
-
-
-class BindingRecorder:
-    """Collect the bindings one identity walk reports."""
-
-    def __init__(self) -> None:
-        self._bindings: list[SealedBinding] = []  # noqa: IMM001 - builder: bindings recorded one by one during an identity walk
-        self._seen: set[tuple[int, str]] = set()  # noqa: IMM001 - builder: keys recorded so far, one per binding
-
-    def __call__(self, binding: SealedBinding) -> None:
-        """Record one binding, once per (container, name)."""
-        container = binding.cell if binding.cell is not None else binding.namespace
-        key = (id(container), binding.name)
-        if key in self._seen:
-            return
-        self._seen.add(key)
-        self._bindings.append(binding)
-
-    def sealed(self) -> SealedBindings:
-        """Return the recorded bindings as an immutable seal."""
-        return SealedBindings(bindings=tuple(self._bindings))

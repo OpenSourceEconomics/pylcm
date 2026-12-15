@@ -408,6 +408,8 @@ def _replicate_onto_agent_mesh(
     return jax.tree.map(place, arguments)
 
 
+# Goes when jax#42433 is fixed, or when the model places its own long-lived
+# operands once, so no call copies them again.
 _REPLICAS: dict[  # noqa: IMM001, IMM004 - cache: process-wide replicas keyed by source buffer, dropped with it by a weakref callback; no lock
     tuple[int, jax.NamedSharding], tuple[weakref.ref[jax.Array], jax.Array]
 ] = {}

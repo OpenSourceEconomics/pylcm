@@ -21,7 +21,7 @@ from _lcm.grids import Grid
 from _lcm.shock_registry import ShockBinding
 from _lcm.typing import PytreeValue, QualifiedName, read_only_host_array
 from _lcm.utils.containers import values_in_order
-from lcm.exceptions import ShockDeclarationError
+from lcm.exceptions import PyLCMError, ShockDeclarationError
 from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
 from lcm.regime import StateEntry
@@ -171,6 +171,10 @@ def _law_record(  # noqa: C901 - walk bound law/helper dependencies and operand 
     return _fingerprint((law, helpers, paths)), frozenset(states)
 
 
+class TracedEffectsError(ValueError):
+    """A traced projection has effects, so its trace proves nothing about it."""
+
+
 def _grid(value: StateEntry | None) -> Grid | None:
     # A carried state's public domain is its simulate grid in both phases; its
     # solve imputation remains part of the transitive law/helper identity.
@@ -192,7 +196,8 @@ def returned_input(
     value; None otherwise.
 
     Raises:
-        ValueError: The trace has effects, so nothing about `func` is proved.
+        TracedEffectsError: The trace has effects, so nothing about `func` is
+            proved.
 
     An error raised while tracing propagates: such a callable proves nothing either.
     """
@@ -201,7 +206,7 @@ def returned_input(
     )(*(jax.ShapeDtypeStruct((), dtypes[name]) for name in names))
     jaxpr = closed.jaxpr
     if jaxpr.effects:
-        raise ValueError("A traced projection has effects.")
+        raise TracedEffectsError("A traced projection has effects.")
     if jaxpr.eqns or jaxpr.constvars or len(jaxpr.outvars) != 1:
         return None
     (output,) = jaxpr.outvars
@@ -298,7 +303,21 @@ def _preserves_input(
             and actual == inputs[state]
             for inputs, actual in outputs
         )
-    except BeartypeException:
+    except BeartypeException, PyLCMError:
         raise
-    except Exception:  # noqa: BLE001 - untraceable user projection is an unproved identity
+    except (
+        jax.errors.JAXTypeError,
+        jax.errors.JAXIndexError,
+        TracedEffectsError,
+    ):
+        # JAX refuses to trace the projection over abstract scalars, or its trace
+        # has effects: nothing about it is proved, so it is not a proved identity.
         return False
+    except Exception as error:
+        msg = (
+            f"The projection {getattr(func, '__name__', func)!r} of state {state!r} "
+            "failed when the model was built, while checking that it keeps the "
+            f"state ({type(error).__name__}: {error}). Make the projection evaluate "
+            "on scalar inputs of the states it reads."
+        )
+        raise ShockDeclarationError(msg) from error

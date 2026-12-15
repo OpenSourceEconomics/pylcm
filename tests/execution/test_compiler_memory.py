@@ -29,16 +29,30 @@ def test_compiler_memory_bytes_normalizes_real_and_unsupported_backends() -> Non
             value is None or isinstance(value, int) for value in asdict(report).values()
         )
 
-    class UnsupportedExecutable:
-        def __init__(self, *, raises: bool) -> None:
-            self.raises = raises
+    assert compiler_memory_bytes(compiled=_UnsupportedExecutable(raises=False)) is None
+    assert compiler_memory_bytes(compiled=_UnsupportedExecutable(raises=True)) is None
 
-        def memory_analysis(self) -> None:
-            if self.raises:
-                raise RuntimeError("backend has no memory analysis")
 
-    assert compiler_memory_bytes(compiled=UnsupportedExecutable(raises=False)) is None
-    assert compiler_memory_bytes(compiled=UnsupportedExecutable(raises=True)) is None
+class _UnsupportedExecutable:
+    def __init__(self, *, raises: bool) -> None:
+        self.raises = raises
+
+    def memory_analysis(self) -> None:
+        """Report no analysis, or refuse it the way JAX's backends refuse it."""
+        if self.raises:
+            raise NotImplementedError("backend has no memory analysis")
+
+
+class _BrokenExecutable:
+    def memory_analysis(self) -> None:
+        """Fail for a reason other than an unsupported analysis."""
+        raise RuntimeError("analysis bug")
+
+
+def test_compiler_memory_bytes_propagates_an_unexpected_failure() -> None:
+    """Only an unsupported analysis yields no report; any other failure raises."""
+    with pytest.raises(RuntimeError, match="analysis bug"):
+        compiler_memory_bytes(compiled=_BrokenExecutable())
 
 
 class _ReportingExecutable[Report]:
