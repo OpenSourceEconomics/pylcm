@@ -105,7 +105,8 @@ def _joint_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     if (
         "memory.set_derived(_transition_owner_tree(outputs))" not in setter_source
         or "if isinstance(tree, Mapping):" not in normalizer_source
-        or "return {key: _transition_owner_tree(value) for key, value in tree.items()}"
+        or "return frozendict({key: _transition_owner_tree(value) for key, value in "
+        "tree.items()})"
         not in normalizer_source
     ):
         errors.append("joint mapping owners must expose every array leaf")

@@ -55,7 +55,7 @@ def test_map_over_leading_axis_selects_the_declared_execution_window(
     assert selected == [(expected, batch_size if expected == "lax" else None)]
 
 
-def _scan_body(row: dict[str, jax.Array]) -> dict[str, jax.Array]:
+def _scan_body(row: frozendict[str, jax.Array]) -> frozendict[str, jax.Array]:
     """Row body with a scan inside, so the trace is not a single primitive."""
 
     # keyword-only-exempt: library-callback=jax.lax.scan
@@ -64,16 +64,18 @@ def _scan_body(row: dict[str, jax.Array]) -> dict[str, jax.Array]:
         return carry, carry
 
     total, path = jax.lax.scan(step, jnp.float32(0.0), row["values"])
-    return {"total": total, "path": path, "index": row["index"] * 2}
+    return frozendict({"total": total, "path": path, "index": row["index"] * 2})
 
 
-def _scan_tree(n_rows: int) -> dict[str, jax.Array]:
+def _scan_tree(n_rows: int) -> frozendict[str, jax.Array]:
     key = jax.random.key(n_rows)
-    return {
-        "values": jax.random.normal(key, (n_rows, 3), dtype=jnp.float32),
-        "scale": jnp.linspace(0.5, 1.5, n_rows, dtype=jnp.float32),
-        "index": jnp.arange(n_rows, dtype=jnp.int32),
-    }
+    return frozendict(
+        {
+            "values": jax.random.normal(key, (n_rows, 3), dtype=jnp.float32),
+            "scale": jnp.linspace(0.5, 1.5, n_rows, dtype=jnp.float32),
+            "index": jnp.arange(n_rows, dtype=jnp.int32),
+        }
+    )
 
 
 @pytest.mark.parametrize(("n_rows", "batch_size"), [(1016, 64), (1000, 64), (5, 4)])
@@ -103,7 +105,9 @@ def test_map_over_leading_axis_traces_the_body_once_when_padding_is_cheap(
     """
     traces: list[int] = []
 
-    def counting_body(row: dict[str, jax.Array]) -> dict[str, jax.Array]:
+    def counting_body(
+        row: frozendict[str, jax.Array],
+    ) -> frozendict[str, jax.Array]:
         traces.append(1)
         return _scan_body(row)
 

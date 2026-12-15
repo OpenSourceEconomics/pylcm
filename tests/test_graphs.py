@@ -58,6 +58,12 @@ def _sentinel() -> FloatND:
     raise AssertionError("A graph view must not evaluate an economic callback.")
 
 
+def _law_sentinel(*, weight: float) -> FloatND:
+    # A parameter keeps the law out of the build's fixed-support evaluation.
+    del weight
+    raise AssertionError("A graph view must not evaluate a transition law.")
+
+
 def _other_sentinel(*, coefficient: float) -> FloatND:
     del coefficient
     raise AssertionError("A graph view must not evaluate phased utility.")
@@ -334,7 +340,7 @@ def test_digraph_retains_distinct_bound_laws_with_the_same_topology() -> None:
             solve={
                 "alive": Transition(
                     targets={"final": Periods(values=(0,))},
-                    law={"final": StochasticTransition(func=_sentinel)},
+                    law={"final": StochasticTransition(func=_law_sentinel)},
                 )
             },
             simulate={

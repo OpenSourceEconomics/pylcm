@@ -85,9 +85,13 @@ def test_abstract_read_preserves_required_ordered_device_identity(
         program,
         arguments=frozendict(
             {
-                "next_regime_to_V_arr": {
-                    "future": jax.ShapeDtypeStruct((3,), jnp.float32, sharding=observed)
-                },
+                "next_regime_to_V_arr": frozendict(
+                    {
+                        "future": jax.ShapeDtypeStruct(
+                            (3,), jnp.float32, sharding=observed
+                        )
+                    }
+                ),
                 "extra": program.arguments["extra"],
             }
         ),

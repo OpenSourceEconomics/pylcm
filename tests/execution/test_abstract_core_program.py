@@ -111,7 +111,7 @@ def test_abstract_copy_uses_destination_layout_and_keeps_source_cost(
         program,
         arguments=frozendict(
             {
-                "next_regime_to_V_arr": {"future": descriptor},
+                "next_regime_to_V_arr": frozendict({"future": descriptor}),
                 "extra": program.arguments["extra"],
             }
         ),
@@ -184,7 +184,7 @@ def test_abstract_read_requires_exact_destination_metadata(mismatch: str) -> Non
                 program,
                 arguments=frozendict(
                     {
-                        "next_regime_to_V_arr": {"future": wrong},
+                        "next_regime_to_V_arr": frozendict({"future": wrong}),
                         "extra": program.arguments["extra"],
                     }
                 ),

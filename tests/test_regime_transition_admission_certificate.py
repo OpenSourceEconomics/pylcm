@@ -188,7 +188,8 @@ def _regime_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     if (
         "memory.set_derived(_transition_owner_tree(outputs))" not in setter_source
         or "if isinstance(tree, Mapping):" not in normalizer_source
-        or "return {key: _transition_owner_tree(value) for key, value in tree.items()}"
+        or "return frozendict({key: _transition_owner_tree(value) for key, value in "
+        "tree.items()})"
         not in normalizer_source
     ):
         errors.append("regime mapping owners must expose every array leaf")
@@ -220,7 +221,7 @@ def _regime_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     if (
         len(shared_evaluations) != 1
         or _keyword(call=shared_evaluations[0], name="grid_names")
-        != "unique_in_order((name for function in (law, feasibility) for name in inspect.signature(function).parameters if name in grids))"
+        != "unique_in_order(tuple((name for function in (law, feasibility) for name in inspect.signature(function).parameters if name in grids)))"
     ):
         errors.append("feasibility axes must follow law and constraint signatures")
     feasible_outputs = {
