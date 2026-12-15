@@ -85,7 +85,7 @@ def test_a_single_reader_releases_its_copy_but_preserves_the_original(
         release_enabled=True,
     )
     copied = owner.read(unit="alive", read=read, value=stored)
-    owner.commit(unit="alive", outputs={"actions": copied + 2})
+    owner.commit(unit="alive", outputs=frozendict({"actions": copied + 2}))
     owner.finish()
 
     assert copied.is_deleted()
@@ -159,7 +159,7 @@ def test_a_copy_returned_in_the_complete_output_tree_stays_readable(
         release_enabled=True,
     )
     copied = owner.read(unit="alive", read=read, value=stored)
-    output = {retained_role: {"nested": (copied,)}}
+    output = frozendict({retained_role: frozendict({"nested": (copied,)})})
     owner.commit(unit="alive", outputs=output)
     owner.finish()
 
@@ -200,7 +200,7 @@ def test_finish_keeps_no_concrete_array_references(
     copied = owner.read(unit="alive", read=read, value=stored)
     output = copied + 1
     references = (weakref.ref(stored), weakref.ref(copied), weakref.ref(output))
-    owner.commit(unit="alive", outputs={"carry": (output,)})
+    owner.commit(unit="alive", outputs=frozendict({"carry": (output,)}))
     owner.finish()
     del copied, stored, output
     gc.collect()
@@ -370,12 +370,14 @@ def test_every_output_is_ready_before_a_copy_can_be_released(
         release_enabled=True,
     )
     copied = owner.read(unit="alive", read=read, value=_stored_value())
-    outputs = {
-        "value": copied + 1,
-        "actions": copied + 2,
-        "next_states": {"state": copied + 3},
-        "carry": (copied + 4,),
-    }
+    outputs = frozendict(
+        {
+            "value": copied + 1,
+            "actions": copied + 2,
+            "next_states": frozendict({"state": copied + 3}),
+            "carry": (copied + 4,),
+        }
+    )
     observed: list[tuple[int, ...]] = []
     original = jax.block_until_ready
 
@@ -500,7 +502,7 @@ def test_the_next_copy_sees_pending_copies_and_retained_outputs(
     )
     copied = owner.read(unit="first", read=first, value=stored)
     output = copied + 1
-    owner.commit(unit="first", outputs={"carry": output})
+    owner.commit(unit="first", outputs=frozendict({"carry": output}))
     assert owner.read(unit="second", read=second, value=stored) is copied
     another = owner.read(unit="second", read=neighbor, value=other)
 
@@ -640,7 +642,7 @@ def test_published_or_eager_host_replay_copies_remain_readable(
         release_enabled=release_enabled,
     )
     copied = owner.read(unit="alive", read=read, value=original)
-    outputs = {"carry": (copied,)} if published else {"carry": (~copied,)}
+    outputs = frozendict({"carry": (copied,) if published else (~copied,)})
     owner.commit(unit="alive", outputs=outputs)
     owner.finish()
     np.testing.assert_array_equal(copied, [True, False, True])
@@ -761,7 +763,7 @@ def test_host_replay_preserves_distinct_artifact_keys_for_one_numpy_original() -
     copied_flags = owner.read(unit="alive", read=flags, value=original)
     assert copied_policy is not copied_flags
     assert not shares_a_buffer(first=copied_policy, second=copied_flags)
-    owner.commit(unit="alive", outputs={"policy": copied_policy})
+    owner.commit(unit="alive", outputs=frozendict({"policy": copied_policy}))
     owner.finish()
     assert copied_flags.is_deleted()
     np.testing.assert_array_equal(copied_policy, [True, False, True])
@@ -792,7 +794,7 @@ def test_host_replay_copy_lifetimes_are_independent_of_numpy_alignment(
     second = owner.read(unit="alive", read=flags, value=original)
     assert not np.shares_memory(np.asarray(first), original)
     assert not shares_a_buffer(first=first, second=second)
-    owner.commit(unit="alive", outputs={"flags": second})
+    owner.commit(unit="alive", outputs=frozendict({"flags": second}))
     owner.finish()
     assert first.is_deleted()
     np.testing.assert_array_equal(original, [1, 0, 1])

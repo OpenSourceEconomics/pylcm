@@ -291,6 +291,29 @@ type ArgumentTree = (
     | None
 )
 
+# A concrete argument tree after simulation operand placement: every numeric
+# leaf is a device array; params leaves and `None` pass through, and a dataclass
+# node is rebuilt around its placed fields. The beartype claw checks only the
+# outer levels of a recursive alias.
+type DeviceTree = (
+    jax.Array
+    | MappingLeaf
+    | SequenceLeaf
+    | DataclassInstance
+    | tuple[DeviceTree, ...]
+    | frozendict[str, DeviceTree]
+    | None
+)
+
+# Any argument tree after simulation operand placement: a `DeviceTree` whose
+# leaves may also be `jax.ShapeDtypeStruct` templates, which pass through.
+type PlacedTree = (
+    DeviceTree
+    | jax.ShapeDtypeStruct
+    | tuple[PlacedTree, ...]
+    | frozendict[str, PlacedTree]
+)
+
 
 if TYPE_CHECKING:
     # ty keeps mapping keys invariant, so `frozendict[Hashable, ...]` admits no mapping

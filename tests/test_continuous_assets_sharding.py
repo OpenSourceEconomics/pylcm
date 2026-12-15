@@ -43,7 +43,7 @@ from _lcm.simulation.chunk_planning import SimulationChunkProfile
 from _lcm.simulation.operand_placement import _OperandValue
 from _lcm.simulation.residency import DeviceBufferFootprint
 from _lcm.simulation.simulate import AgentChunkInputs
-from _lcm.typing import ArgumentTree, PytreeValue, ShapeDtypePytree
+from _lcm.typing import ArgumentTree, PlacedTree, PytreeValue, ShapeDtypePytree
 from _lcm.variables import from_regime
 from lcm import (
     AgeGrid,
@@ -767,7 +767,7 @@ def _observe_agent_programs(*, monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
     def observe_place(
         **call: Unpack[_PlacementArguments],
-    ) -> frozendict[str, _OperandValue]:
+    ) -> frozendict[str, PlacedTree]:
         placed = place(**call)
         for name in call["agent_arg_names"]:
             for value in jax.tree.leaves(placed.get(name, ())):

@@ -65,8 +65,8 @@ class WorkspacePlanning[Compiled](TypedDict):
     covered_axes: NotRequired[frozenset[str]]
 
 
-class OperandPlacement[Operand: _OperandValue](TypedDict):
-    arguments: frozendict[ReferenceName, Operand]
+class OperandPlacement(TypedDict):
+    arguments: frozendict[ReferenceName, _OperandValue]
     agent_arg_names: tuple[ReferenceName, ...]
     value_reads: tuple[ValueRead, ...]
     devices: tuple[jax.Device, ...]

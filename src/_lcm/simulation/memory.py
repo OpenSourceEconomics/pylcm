@@ -24,7 +24,10 @@ from _lcm.simulation.host_operations import (
     ProfiledSimulationOperations,
     StaticArgument,
 )
-from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.operand_placement import (
+    place_simulation_arguments,
+    placed_concrete_arguments,
+)
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
     OwnerLedger,
@@ -333,16 +336,19 @@ def run_simulation_producer[T: PytreeValue](
     """
     if memory is None:
         return function(**_replicate_onto_agent_mesh(arguments=arguments))
-    placed = place_simulation_arguments(
-        arguments=arguments,
-        # Validation cohorts may have any size, including fewer rows than devices.
-        # Replicate them like the preflight gather, whose output is unpadded.
-        agent_arg_names=(),
-        value_reads=(),
-        devices=memory.agent_devices,
-        budget_bytes=memory.budget_bytes,
-        live_footprint=memory.snapshot(),
-        budget_devices=memory.devices,
+    placed = placed_concrete_arguments(
+        placed=place_simulation_arguments(
+            arguments=arguments,
+            # Validation cohorts may have any size, including fewer rows than
+            # devices. Replicate them like the preflight gather, whose output is
+            # unpadded.
+            agent_arg_names=(),
+            value_reads=(),
+            devices=memory.agent_devices,
+            budget_bytes=memory.budget_bytes,
+            live_footprint=memory.snapshot(),
+            budget_devices=memory.devices,
+        )
     )
     argument_buffers = measure_buffer_footprint(tree=placed)
     live = memory.snapshot(additional=(arguments, placed))

@@ -31,7 +31,7 @@ from _lcm.simulation.residency import (
     measure_buffer_footprint,
     resident_bytes_by_device,
 )
-from _lcm.typing import PytreeByPeriod, PytreeValue, StatesPerRegime
+from _lcm.typing import PlacedTree, PytreeByPeriod, PytreeValue, StatesPerRegime
 from lcm import DiscreteGrid, Model, categorical
 from lcm.execution import ExecutionConfig
 from lcm.typing import (
@@ -40,7 +40,6 @@ from lcm.typing import (
     Float1D,
     FloatND,
     Int1D,
-    ReferenceName,
     RegimeName,
     ScalarInt,
     StateName,
@@ -256,12 +255,12 @@ def _capture_initial_state_roots(
     return result
 
 
-def _capture_placed_age[Result: Mapping[ReferenceName, PytreeValue]](
+def _capture_placed_age(
     *,
-    original: Callable[..., Result],
+    original: Callable[..., frozendict[str, PlacedTree]],
     observed: _ObservedMembershipRoots,
-    **kwargs: Unpack[OperandPlacement[PytreeValue]],
-) -> Result:
+    **kwargs: Unpack[OperandPlacement],
+) -> frozendict[str, PlacedTree]:
     result = original(**kwargs)
     if set(kwargs["arguments"]) == {"age"}:
         age = result["age"]

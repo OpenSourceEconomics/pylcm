@@ -13,6 +13,7 @@ from _lcm.execution.value_transfer import (
     ValueInputChannel,
 )
 from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.output_types import mapping_of
 from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.typing import ArgumentTree, PytreeChild
 from lcm.exceptions import InvalidSimulationInputError
@@ -194,8 +195,8 @@ class PreparedReplayReader:
         )
         context = dataclasses.replace(
             self.context,
-            state_nodes=nodes["state_nodes"],
-            action_nodes=nodes["action_nodes"],
+            state_nodes=mapping_of(nodes["state_nodes"], leaf=jax.Array),
+            action_nodes=mapping_of(nodes["action_nodes"], leaf=jax.Array),
         )
         snapshot = dataclasses.replace(self.snapshot, artifacts=frozendict(payloads))
         try:

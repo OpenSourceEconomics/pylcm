@@ -16,7 +16,10 @@ import pytest
 from _lcm.current_iid_node_adapter import _addressed_cell_keys, _cell_program
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.memory import SimulationMemory, run_simulation_producer
-from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.operand_placement import (
+    place_simulation_arguments,
+    placed_concrete_arguments,
+)
 from _lcm.simulation.random_address import RandomAddress
 from _lcm.simulation.residency import measure_buffer_footprint
 from _lcm.typing import PytreeValue
@@ -603,11 +606,13 @@ def test_cached_shock_producer_rechecks_budget_and_live_residency(
     """Cached real key/law code cannot dispatch after either budget becomes tight."""
     function, raw_arguments = _shock_producer_case(name=producer)
     devices = (jax.devices()[0],)
-    arguments = place_simulation_arguments(
-        arguments=frozendict(raw_arguments),
-        agent_arg_names=(),
-        value_reads=(),
-        devices=devices,
+    arguments = placed_concrete_arguments(
+        placed=place_simulation_arguments(
+            arguments=frozendict(raw_arguments),
+            agent_arg_names=(),
+            value_reads=(),
+            devices=devices,
+        )
     )
     owner = ProfiledSimulationOperations()
 

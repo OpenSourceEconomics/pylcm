@@ -2543,7 +2543,7 @@ def bind_generated_solution_authority(
         raise ExecutionPlanningError(
             "Budgeted adaptive replay templates require producer admission."
         )
-    bound = _AuthorityBinding(authority=authority)
+    bound = authority
     for (
         period,
         regime_to_authority,
@@ -2554,18 +2554,26 @@ def bind_generated_solution_authority(
                 regime=regime_name,
                 key=SIMULATION_POLICY,
             )
-            if not _is_applicable_nested_policy(bound.replay_descriptor(ref)):
+            if not _is_applicable_nested_policy(bound.replay.get(ref)):
                 msg = (
                     "Generated adaptive replay authority has no applicable nested "
                     f"model route at ({period}, {regime_name!r})."
                 )
                 raise TypeError(msg)
-            bound.bind_adaptive_policy(
+            bound = _bind_adaptive_policy(
+                authority=bound,
                 ref=ref,
                 adaptive_outer_nodes=generated.adaptive_outer_nodes,
                 regime=regimes[regime_name],
                 flat_params=flat_params,
             )
+    bound_refs = frozenset(
+        ArtifactRef(step=period, regime=regime_name, key=SIMULATION_POLICY)
+        for period, regime_to_authority in (
+            internal_result.generated_replay_authorities.items()
+        )
+        for regime_name in regime_to_authority
+    )
     expected_refs = {
         ArtifactRef(step=period, regime=regime_name, key=SIMULATION_POLICY)
         for period, regime_to_policy in internal_result.simulation_policies.items()
@@ -2579,9 +2587,9 @@ def bind_generated_solution_authority(
         ].consumer_route
         == _NNBEGM_NESTED_ROUTE
     }
-    if bound.bound_refs != expected_refs:
-        missing = tuple(sorted(expected_refs - bound.bound_refs))
-        unexpected = tuple(sorted(bound.bound_refs - expected_refs))
+    if bound_refs != expected_refs:
+        missing = tuple(sorted(expected_refs - bound_refs))
+        unexpected = tuple(sorted(bound_refs - expected_refs))
         msg = (
             "Generated adaptive replay authority coverage differs from published "
             f"nested policies: missing={missing}, unexpected={unexpected}."
@@ -2589,7 +2597,8 @@ def bind_generated_solution_authority(
         raise TypeError(msg)
     for period, regime_to_diagnostics in internal_result.diagnostics.items():
         for regime_name, diagnostics in regime_to_diagnostics.items():
-            bound.bind_diagnostics(
+            bound = _bind_diagnostics(
+                authority=bound,
                 ref=ArtifactRef(
                     step=period,
                     regime=regime_name,
@@ -2598,7 +2607,7 @@ def bind_generated_solution_authority(
                 template=diagnostics,
                 array_copier=array_copier,
             )
-    return bound.authority_with_bindings()
+    return bound
 
 
 def bind_declared_solution_authority(
@@ -2626,27 +2635,26 @@ def bind_declared_solution_authority(
         raise ExecutionPlanningError(
             "Budgeted adaptive/diagnostics templates require producer admission."
         )
-    bound = _AuthorityBinding(
-        authority=bind_declared_adaptive_authority(
-            authority=authority,
-            artifact_descriptors=artifact_descriptors,
-            regimes=regimes,
-            flat_params=flat_params,
-        )
+    bound = bind_declared_adaptive_authority(
+        authority=authority,
+        artifact_descriptors=artifact_descriptors,
+        regimes=regimes,
+        flat_params=flat_params,
     )
     for ref, descriptor in artifact_descriptors.items():
         if type(descriptor) is not ArtifactDescriptor or not (
             _same_exact_artifact_contract(actual=ref.key, expected=SOLVER_DIAGNOSTICS)
         ):
             continue
-        bound.bind_diagnostics(
+        bound = _bind_diagnostics(
+            authority=bound,
             ref=ref,
             template=diagnostics_template_from_descriptor(
                 descriptor=descriptor,
                 label=f"Solver diagnostics at ({ref.step}, {ref.regime!r})",
             ),
         )
-    return bound.authority_with_bindings()
+    return bound
 
 
 def bind_declared_adaptive_authority(
@@ -2672,7 +2680,7 @@ def bind_declared_adaptive_authority(
     only; such a result never published the policy, or is malformed, and the
     consumer's descriptor comparison decides which.
     """
-    bound = _AuthorityBinding(authority=authority)
+    bound = authority
     for ref, replay_descriptor in authority.replay.items():
         if not _is_applicable_nested_policy(replay_descriptor):
             continue
@@ -2699,13 +2707,14 @@ def bind_declared_adaptive_authority(
             policy_read=policy_read,
             ref=ref,
         )
-        bound.bind_adaptive_policy(
+        bound = _bind_adaptive_policy(
+            authority=bound,
             ref=ref,
             adaptive_outer_nodes=adaptive_outer_nodes,
             regime=regime,
             flat_params=flat_params,
         )
-    return bound.authority_with_bindings()
+    return bound
 
 
 def _is_applicable_nested_policy(descriptor: ReplayCellDescriptor | None) -> bool:
@@ -2762,131 +2771,106 @@ def _admit_adaptive_outer_nodes(
     return nodes
 
 
-class _AuthorityBinding:
-    """Mutable working copy of one authority while solve-generated facts bind."""
+def _bind_adaptive_policy(
+    *,
+    authority: SolutionAuthority,
+    ref: ArtifactRef,
+    adaptive_outer_nodes: tuple[float, ...],
+    regime: Regime,
+    flat_params: FlatParams,
+) -> SolutionAuthority:
+    """Return `authority` with one nested policy's candidate axis and schema bound."""
+    descriptor = authority.replay[ref]
+    policy_read = descriptor.route
+    if not isinstance(policy_read, NNBEGMPolicyRead):
+        raise TypeError("Generated adaptive replay authority has no NNBEGM route.")
+    old_authority = authority.artifacts[ref]
+    template = _adaptive_policy_template(
+        policy_read=policy_read,
+        policy_shape=descriptor.shape,
+        expected_replay_capability=descriptor.expected_replay_capability,
+        adaptive_outer_nodes=adaptive_outer_nodes,
+    )
+    template_snapshot, template_containers = _snapshot_artifact_template_once(
+        template=template,
+        payload_runtime_type=old_authority.payload_runtime_type,
+    )
+    policy_layout = _nested_policy_artifact_layout(
+        policy_read=policy_read,
+        template_snapshot=template_snapshot,
+        period=ref.step,
+        adaptive_outer_nodes=adaptive_outer_nodes,
+    )
+    generated_authority = _authority_from_observed_template(
+        key=old_authority.descriptor.key,
+        channel=old_authority.descriptor.channel,
+        persistence=old_authority.descriptor.persistence,
+        payload_runtime_type=old_authority.payload_runtime_type,
+        template_snapshot=template_snapshot,
+        container_runtime_types=template_containers,
+        leaf_axis_names=policy_layout.leaf_axis_names,
+        axes=policy_layout.axes,
+        state_roles=policy_layout.state_roles,
+        action_roles=policy_layout.action_roles,
+        consumer_route=old_authority.consumer_route,
+        applicable=old_authority.applicable,
+        required=old_authority.required,
+    )
+    state_action_space = _state_action_space_for_period(
+        regime=regime,
+        base=regime.solution.state_action_space(
+            regime_params=regime_kernel_params(flat_params, regime_name=ref.regime),
+        ),
+        period=ref.step,
+    )
+    bound_authority = _bind_model_owned_artifact_facts(
+        authority=generated_authority,
+        regime=regime,
+        state_action_space=state_action_space,
+    )
+    return replace(
+        authority,
+        replay=authority.replay
+        | {ref: replace(descriptor, adaptive_outer_nodes=adaptive_outer_nodes)},
+        artifacts=authority.artifacts | {ref: bound_authority},
+        artifact_descriptors=authority.artifact_descriptors
+        | {ref: bound_authority.descriptor},
+    )
 
-    def __init__(self, *, authority: SolutionAuthority) -> None:
-        self._authority = authority
-        self._replay = dict(authority.replay)  # noqa: IMM009 - builder: working copy bound fact by fact, then frozen
-        self._artifacts = dict(authority.artifacts)  # noqa: IMM009 - builder: working copy bound fact by fact, then frozen
-        self._artifact_descriptors = dict(authority.artifact_descriptors)  # noqa: IMM009 - builder: working copy bound fact by fact, then frozen
-        self._bound_refs: set[ArtifactRef] = set()  # noqa: IMM001 - builder: refs bound so far, checked when the copy is frozen
 
-    @property
-    def bound_refs(self) -> frozenset[ArtifactRef]:
-        """The refs bound so far."""
-        return frozenset(self._bound_refs)
+def _bind_diagnostics(
+    *,
+    authority: SolutionAuthority,
+    ref: ArtifactRef,
+    template: SolverDiagnostics,
+    array_copier: _ArrayCopier | None = None,
+) -> SolutionAuthority:
+    """Return `authority` with one retained diagnostics payload described.
 
-    def replay_descriptor(self, ref: ArtifactRef) -> ReplayCellDescriptor | None:
-        """The working replay descriptor of `ref`, if it has one."""
-        return self._replay.get(ref)
-
-    def bind_adaptive_policy(
-        self,
-        *,
-        ref: ArtifactRef,
-        adaptive_outer_nodes: tuple[float, ...],
-        regime: Regime,
-        flat_params: FlatParams,
-    ) -> None:
-        """Bind one nested policy's candidate axis and numerical leaf schema."""
-        descriptor = self._replay[ref]
-        policy_read = descriptor.route
-        if not isinstance(policy_read, NNBEGMPolicyRead):
-            raise TypeError("Generated adaptive replay authority has no NNBEGM route.")
-        self._replay[ref] = replace(
-            descriptor,
-            adaptive_outer_nodes=adaptive_outer_nodes,
-        )
-        old_authority = self._artifacts[ref]
-        template = _adaptive_policy_template(
-            policy_read=policy_read,
-            policy_shape=descriptor.shape,
-            expected_replay_capability=descriptor.expected_replay_capability,
-            adaptive_outer_nodes=adaptive_outer_nodes,
-        )
-        template_snapshot, template_containers = _snapshot_artifact_template_once(
-            template=template,
-            payload_runtime_type=old_authority.payload_runtime_type,
-        )
-        policy_layout = _nested_policy_artifact_layout(
-            policy_read=policy_read,
-            template_snapshot=template_snapshot,
-            period=ref.step,
-            adaptive_outer_nodes=adaptive_outer_nodes,
-        )
-        generated_authority = _authority_from_observed_template(
-            key=old_authority.descriptor.key,
-            channel=old_authority.descriptor.channel,
-            persistence=old_authority.descriptor.persistence,
-            payload_runtime_type=old_authority.payload_runtime_type,
-            template_snapshot=template_snapshot,
-            container_runtime_types=template_containers,
-            leaf_axis_names=policy_layout.leaf_axis_names,
-            axes=policy_layout.axes,
-            state_roles=policy_layout.state_roles,
-            action_roles=policy_layout.action_roles,
-            consumer_route=old_authority.consumer_route,
-            applicable=old_authority.applicable,
-            required=old_authority.required,
-        )
-        state_action_space = _state_action_space_for_period(
-            regime=regime,
-            base=regime.solution.state_action_space(
-                regime_params=regime_kernel_params(flat_params, regime_name=ref.regime),
-            ),
-            period=ref.step,
-        )
-        bound_authority = _bind_model_owned_artifact_facts(
-            authority=generated_authority,
-            regime=regime,
-            state_action_space=state_action_space,
-        )
-        self._artifacts[ref] = bound_authority
-        self._artifact_descriptors[ref] = bound_authority.descriptor
-        self._bound_refs.add(ref)
-
-    def bind_diagnostics(
-        self,
-        *,
-        ref: ArtifactRef,
-        template: SolverDiagnostics,
-        array_copier: _ArrayCopier | None = None,
-    ) -> None:
-        """Describe one retained diagnostics payload from the payload itself.
-
-        Diagnostics are the solve's own measurements: their shapes follow the
-        solver's diagnostic level and their fields follow its configuration, so
-        no declaration exists before the solve. The authority is generated from
-        the payload and travels with the result as a model-verifiable
-        descriptor.
-        """
-        if ref in self._artifacts:
-            raise TypeError(f"Diagnostics at {ref!r} would shadow a declared artifact.")
-        authority = _authority_from_template(
-            key=SOLVER_DIAGNOSTICS,
-            channel=ArtifactChannel.DIAGNOSTIC,
-            persistence=PersistencePolicy.MODEL_VERIFIABLE,
-            payload_runtime_type=SolverDiagnostics,
-            template=template,
-            applicable=True,
-            required=False,
-            array_copier=array_copier,
-        )
-        self._artifacts[ref] = authority
-        self._artifact_descriptors[ref] = authority.descriptor
-        self._bound_refs.add(ref)
-
-    def authority_with_bindings(self) -> SolutionAuthority:
-        """Return the immutable authority with every binding applied."""
-        if not self._bound_refs:
-            return self._authority
-        return replace(
-            self._authority,
-            replay=frozendict(self._replay),
-            artifacts=frozendict(self._artifacts),
-            artifact_descriptors=frozendict(self._artifact_descriptors),
-        )
+    Diagnostics are the solve's own measurements: their shapes follow the
+    solver's diagnostic level and their fields follow its configuration, so
+    no declaration exists before the solve. The authority is generated from
+    the payload and travels with the result as a model-verifiable
+    descriptor.
+    """
+    if ref in authority.artifacts:
+        raise TypeError(f"Diagnostics at {ref!r} would shadow a declared artifact.")
+    diagnostics_authority = _authority_from_template(
+        key=SOLVER_DIAGNOSTICS,
+        channel=ArtifactChannel.DIAGNOSTIC,
+        persistence=PersistencePolicy.MODEL_VERIFIABLE,
+        payload_runtime_type=SolverDiagnostics,
+        template=template,
+        applicable=True,
+        required=False,
+        array_copier=array_copier,
+    )
+    return replace(
+        authority,
+        artifacts=authority.artifacts | {ref: diagnostics_authority},
+        artifact_descriptors=authority.artifact_descriptors
+        | {ref: diagnostics_authority.descriptor},
+    )
 
 
 def _policy_shape_and_node_count(

@@ -17,10 +17,9 @@ from pandas.testing import assert_frame_equal
 from _lcm.simulation import entry_allocations as entry_allocations_module
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.simulation.entry_inputs import SimulationEntryInputs
-from _lcm.simulation.operand_placement import _OperandValue
 from _lcm.simulation.residency import measure_buffer_footprint, resident_bytes_by_device
 from _lcm.simulation.runtime import SimulationRuntime
-from _lcm.typing import PytreeValue
+from _lcm.typing import PlacedTree, PytreeValue
 from lcm import (
     CompositionAction,
     Destination,
@@ -42,7 +41,7 @@ from lcm.shocks import (
     Product,
     ShockGroup,
 )
-from lcm.typing import FloatND, ReferenceName, ScalarInt
+from lcm.typing import FloatND, ScalarInt
 from tests.simulation._callback_types import OperandPlacement, RuntimeDispatch
 from tests.simulation.test_aot_collective_and_gated import _capture_compiled_dispatches
 from tests.simulation.test_current_composition_actions import (
@@ -423,9 +422,9 @@ def test_query_parameter_copies_keep_sources_and_completed_views(
     copies = []
     native_place = entry_allocations_module.place_simulation_arguments
 
-    def observe[Operand: _OperandValue](
-        **kwargs: Unpack[OperandPlacement[Operand]],
-    ) -> frozendict[ReferenceName, Operand]:
+    def observe(
+        **kwargs: Unpack[OperandPlacement],
+    ) -> frozendict[str, PlacedTree]:
         live = kwargs["live_footprint"]
         assert live is not None
         missing = resident_bytes_by_device(

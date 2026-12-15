@@ -33,7 +33,11 @@ from _lcm.policy_queries import query_parameter_namespaces
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.simulation.entry_inputs import SimulationEntryInputs
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
-from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.operand_placement import (
+    place_simulation_arguments,
+    placed_array,
+    placed_flat_regime_params,
+)
 from _lcm.simulation.process_grids import SimulationProcessGrids
 from _lcm.simulation.replay_inputs import PreparedReplayReader
 from _lcm.simulation.residency import (
@@ -275,7 +279,7 @@ class SimulationEntryAllocations:
                 live_footprint=live,
                 budget_devices=unique_in_order((*self.devices, *live.devices)),
             )
-            on_devices = arguments["solve_params"]
+            on_devices = placed_flat_regime_params(arguments["solve_params"])
             if path[0] == EDGES:
                 # Recorded at once, so each placed source counts toward the next
                 # placement's footprint.
@@ -330,15 +334,17 @@ class SimulationEntryAllocations:
                 if path[-1] not in namespaces:
                     continue
                 live = self.snapshot()
-                copied = place_simulation_arguments(
-                    arguments=frozendict({"query_solve_params": values}),
-                    agent_arg_names=(),
-                    value_reads=(),
-                    devices=devices,
-                    budget_bytes=self.budget_bytes,
-                    live_footprint=live,
-                    budget_devices=unique_in_order((*self.devices, *live.devices)),
-                )["query_solve_params"]
+                copied = placed_flat_regime_params(
+                    place_simulation_arguments(
+                        arguments=frozendict({"query_solve_params": values}),
+                        agent_arg_names=(),
+                        value_reads=(),
+                        devices=devices,
+                        budget_bytes=self.budget_bytes,
+                        live_footprint=live,
+                        budget_devices=unique_in_order((*self.devices, *live.devices)),
+                    )["query_solve_params"]
+                )
                 if path[0] == EDGES:
                     edges[path[-1]] = copied
                 else:
@@ -406,7 +412,7 @@ class SimulationEntryAllocations:
             live_footprint=live,
             budget_devices=budget_devices,
         )
-        result = cast("jax.Array", placed[name])
+        result = placed_array(placed[name])
         self._pending = (*self._pending, result)
         return result
 

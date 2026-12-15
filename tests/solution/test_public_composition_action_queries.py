@@ -19,7 +19,9 @@ import pytest
 import lcm
 from _lcm import composition_queries, policy_queries
 from _lcm.composition_queries import (
+    _BoundGraph,
     _compose,
+    _projection_identity,
     _QueryGraphBuilder,
     bind_composition_query_graph,
 )
@@ -1399,10 +1401,9 @@ def test_leaf_composition_action_projection_does_not_capture_a_dag() -> None:
                 )
             },
             aliases={},
-            _declared={},
         ),
     )
-    bound = _QueryGraphBuilder.bound(
+    bound, _ = _QueryGraphBuilder.bound(
         builder, owner="owner", path=("projection",), function=_wealth
     )
     assert bound is _wealth
@@ -1428,10 +1429,9 @@ def test_destination_projection_keeps_computed_inputs_and_parameter_aliases() ->
                 )
             },
             aliases={("owner", "wealth"): "cash"},
-            _declared={},
         ),
     )
-    bound = _QueryGraphBuilder.bound(
+    bound, _ = _QueryGraphBuilder.bound(
         builder, owner="owner", path=("projection",), function=projection
     )
     np.testing.assert_array_equal(bound(cash=jnp.asarray(3.0)), 7.0)
@@ -1450,10 +1450,9 @@ def test_callable_composition_action_projection_keeps_fingerprint_admission() ->
                 )
             },
             aliases={},
-            _declared={},
         ),
     )
-    bound = _QueryGraphBuilder.bound(
+    bound, _ = _QueryGraphBuilder.bound(
         builder,
         owner="owner",
         path=("projection",),
@@ -1463,6 +1462,80 @@ def test_callable_composition_action_projection_keeps_fingerprint_admission() ->
     composed = _compose(projection=frozendict(), function=bound, source="owner")
     np.testing.assert_array_equal(composed(wealth=jnp.asarray(3.0)), 3.0)
     assert _semantic_fingerprint(composed)
+
+
+def _two_owner_builder(
+    aliases: frozendict[tuple[str, str], str] = frozendict(),
+) -> _QueryGraphBuilder:
+    return cast(
+        "_QueryGraphBuilder",
+        SimpleNamespace(
+            contexts={
+                owner: SimpleNamespace(functions={}) for owner in ("first", "second")
+            },
+            canonical_regimes={
+                owner: SimpleNamespace(
+                    regime_params_template=frozendict({"projection": frozendict({})})
+                )
+                for owner in ("first", "second")
+            },
+            aliases=aliases,
+        ),
+    )
+
+
+def test_leaf_projection_identity_does_not_depend_on_another_owners_binding() -> None:
+    """One model function bound unchanged for two owners keeps one identity.
+
+    It reads nothing of either owner, so it identifies itself; binding it for a
+    second owner must not relabel the first owner's binding.
+    """
+    builder = _two_owner_builder()
+    first, first_part = _QueryGraphBuilder.bound(
+        builder, owner="first", path=("projection",), function=_wealth
+    )
+    second, second_part = _QueryGraphBuilder.bound(
+        builder, owner="second", path=("projection",), function=_wealth
+    )
+    assert first is second is _wealth
+    both = first_part.joined(second_part)
+    alone = _projection_identity(function=first, declared=first_part.declared)
+    assert _projection_identity(function=first, declared=both.declared) == alone
+    assert _projection_identity(function=second, declared=both.declared) == alone
+
+
+def test_owner_reading_projection_keeps_each_owners_identity() -> None:
+    """A function that reads an owner's parameters is identified by that owner."""
+    builder = _two_owner_builder(
+        frozendict({("first", "wealth"): "cash_a", ("second", "wealth"): "cash_b"})
+    )
+    first, first_part = _QueryGraphBuilder.bound(
+        builder, owner="first", path=("projection",), function=_wealth
+    )
+    second, second_part = _QueryGraphBuilder.bound(
+        builder, owner="second", path=("projection",), function=_wealth
+    )
+    both = first_part.joined(second_part)
+    identities = (
+        _projection_identity(function=first, declared=both.declared),
+        _projection_identity(function=second, declared=both.declared),
+    )
+    assert identities == (
+        ("first", _wealth, frozenset({"wealth"})),
+        ("second", _wealth, frozenset({"wealth"})),
+    )
+
+
+def test_bound_graph_refuses_a_callable_declared_twice() -> None:
+    """Joining two parts that declare the same callable raises, never overwrites."""
+    builder = _two_owner_builder(frozendict({("first", "wealth"): "cash"}))
+    _, part = _QueryGraphBuilder.bound(
+        builder, owner="first", path=("projection",), function=_wealth
+    )
+    assert len(part.declared) == 1
+    with pytest.raises(ValueError, match="bind the same entry"):
+        part.joined(part)
+    assert _BoundGraph().joined(part) == part
 
 
 @pytest.mark.coverage(

@@ -9,7 +9,11 @@ from _lcm.params.edges import regime_kernel_params
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.simulation.agent_devices import simulation_agent_devices
 from _lcm.simulation.memory import SimulationMemory
-from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.operand_placement import (
+    place_simulation_arguments,
+    placed_array,
+    placed_flat_params,
+)
 from _lcm.typing import FlatParams, RegimeName, StateName, StateOrActionName
 from lcm.typing import (
     ActionName,
@@ -78,7 +82,7 @@ def prepare_simulation_call_inputs(
         live_footprint=None if memory is None else memory.snapshot(),
         budget_devices=() if memory is None else memory.devices,
     )
-    flat_params = shared["params"]
+    flat_params = placed_flat_params(shared["params"])
     if memory is not None:
         memory.hold(tree=flat_params)
     spaces = {}
@@ -164,9 +168,9 @@ def prepare_simulation_chunk_inputs(
         live_footprint=None if memory is None else memory.snapshot(),
         budget_devices=() if memory is None else memory.devices,
     )
-    initial_regime_ids = agent_inputs["regime_ids"]
-    initial_own_member = agent_inputs["roles"]
-    starting_periods = agent_inputs["starting_periods"]
+    initial_regime_ids = placed_array(agent_inputs["regime_ids"])
+    initial_own_member = placed_array(agent_inputs["roles"])
+    starting_periods = placed_array(agent_inputs["starting_periods"])
     base_state_action_spaces = call_inputs.base_state_action_spaces
     if memory is not None:
         memory.set_chunk_inputs(

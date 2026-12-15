@@ -4,7 +4,7 @@ import hashlib
 import inspect
 import math
 from collections.abc import Callable, Hashable, Mapping
-from dataclasses import dataclass, field, fields, is_dataclass, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
 from itertools import product
 from typing import cast
 
@@ -611,11 +611,45 @@ type _DeclaredCallable = tuple[Callable[..., PytreeValue], Hashable]
 
 @dataclass(frozen=True, kw_only=True)
 class _BoundGraph:
-    """A finished query graph: its nodes, bound callables and outside reads."""
+    """A bound part of a query graph: its nodes, bound callables and outside reads.
 
-    nodes: frozendict[QueryKey, QueryNode]
-    declared: frozendict[int, _DeclaredCallable]
-    outside_reads: frozendict[str, tuple[RegimeName, str]]
+    Each binding method returns the part it binds, and its caller joins the parts in
+    the order it binds them. A read reserves its ordinal before it binds its own reads,
+    which take the following ordinals; `n_keys` counts the ordinals a part reserves.
+    """
+
+    nodes: frozendict[QueryKey, QueryNode] = frozendict()
+    """The nodes in the order they are finished: each after the reads it consumes."""
+    declared: frozendict[int, _DeclaredCallable] = frozendict()
+    """Each callable the binding created, by its id, with what identifies it: the
+    owner, the model's own function and the parameters it reads (see
+    `_projection_identity`). A model function bound unchanged is not declared: it
+    reads nothing of its owner and identifies itself, so one function bound for two
+    owners has one identity, and each id here belongs to exactly one binding."""
+    outside_reads: frozendict[str, tuple[RegimeName, str]] = frozendict()
+    """Reads of a destination's problem: the deciding source and the member priced.
+
+    The destinations of every composition action that needs no consent, at any
+    depth, and the counterparty of a formation by consent. A consent destination and
+    the reads of the source's own problem are not outside reads.
+    """
+    n_keys: int = 0
+    """The number of ordinals reserved, including those of landing reads."""
+
+    def joined(self, other: _BoundGraph) -> _BoundGraph:
+        """This part followed by `other`, which must reserve the following ordinals."""
+        if (
+            (self.nodes.keys() & other.nodes.keys())
+            or (self.declared.keys() & other.declared.keys())
+            or (self.outside_reads.keys() & other.outside_reads.keys())
+        ):
+            raise ValueError("Two parts of a query graph bind the same entry.")
+        return _BoundGraph(
+            nodes=self.nodes | other.nodes,
+            declared=self.declared | other.declared,
+            outside_reads=self.outside_reads | other.outside_reads,
+            n_keys=self.n_keys + other.n_keys,
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -634,31 +668,6 @@ class _QueryGraphBuilder:
     """Collision-safe native names for source-owned parameter paths."""
     operand_paths: frozendict[ReferenceName, tuple[RegimeName, QualifiedName]]
     """Inverse address map consumed by canonical argument builders."""
-    _nodes: dict[QueryKey, QueryNode] = field(default_factory=dict, init=False)  # noqa: IMM001, IMM003 - builder: filled step by step while the graph is bound
-    """Transient graph under construction; `finished` returns it frozen."""
-    _keys: list[str] = field(default_factory=list, init=False)  # noqa: IMM001, IMM003 - builder: filled step by step while the graph is bound
-    """Construction-local identities reserved before recursive descent."""
-    _outside_reads: dict[str, tuple[RegimeName, str]] = field(  # noqa: IMM001 - builder: filled step by step while the graph is bound
-        default_factory=dict,  # noqa: IMM003 - the same builder field
-        init=False,
-    )
-    """Reads of a destination's problem: the deciding source and the member priced.
-
-    The destinations of every composition action that needs no consent, at any
-    depth, and the counterparty of a formation by consent. A consent destination and
-    the reads of the source's own problem are not outside reads.
-    """
-    _declared: dict[int, _DeclaredCallable] = field(default_factory=dict, init=False)  # noqa: IMM001, IMM003 - builder: filled step by step while the graph is bound
-    """Each bound callable, by its id, with what identifies it: the owner, the
-    model's own function and the parameters it reads (see `_projection_identity`)."""
-
-    def finished(self) -> _BoundGraph:
-        """The graph bound so far, frozen: its nodes, callables and outside reads."""
-        return _BoundGraph(
-            nodes=frozendict(self._nodes),
-            declared=frozendict(self._declared),
-            outside_reads=frozendict(self._outside_reads),
-        )
 
     def bound(
         self,
@@ -666,8 +675,12 @@ class _QueryGraphBuilder:
         owner: RegimeName,
         path: tuple[str, ...],
         function: Callable[..., PytreeValue],
-    ) -> Callable[..., PytreeValue]:
-        """Reuse the phase helper DAG and its exact public parameter namespace."""
+    ) -> tuple[Callable[..., PytreeValue], _BoundGraph]:
+        """Reuse the phase helper DAG and its exact public parameter namespace.
+
+        Returns the bound callable and the part of the graph that declares it, empty
+        when the model's function is bound unchanged (see `_BoundGraph.declared`).
+        """
         context = self.contexts[owner]
         # A projection returns one state value. Preserve the identity of a
         # leaf function so that it does not capture an unrelated helper DAG.
@@ -694,8 +707,13 @@ class _QueryGraphBuilder:
             if (owner, name) in self.aliases
         }
         result = rename_arguments(combined, mapper=mapper) if mapper else combined
-        self._declared[id(result)] = (result, (owner, function, frozenset(mapper)))
-        return result
+        if result is function:
+            return result, _BoundGraph()
+        return result, _BoundGraph(
+            declared=frozendict(
+                {id(result): (result, (owner, function, frozenset(mapper)))}
+            )
+        )
 
     def _ordered_helpers(
         self,
@@ -744,8 +762,13 @@ class _QueryGraphBuilder:
         source_projection: frozendict[StateName, Callable[..., PytreeValue]]
         | None = None,
         composition_action_source: RegimeName | None = None,
-    ) -> str:
+        ordinal: int,
+    ) -> tuple[str, _BoundGraph]:
         """Bind a demanded typed read and reject genuine recursive policy cycles.
+
+        The read takes `ordinal`, and the reads it consumes take the following ones.
+        Returns its key and the part of the graph it binds: the nodes of the reads it
+        consumes, then its own.
 
         With `composition_action_source`, the read is the landing of that regime's
         composition action, and each projected state follows its destination grid's
@@ -765,9 +788,7 @@ class _QueryGraphBuilder:
                 f"Destination {owner!r} has no active policy at period "
                 f"{period_of_step(ages=context.ages, step=self.period)}."
             )
-        ordinal = len(self._keys)
         key = f"query_{ordinal}"
-        self._keys.append(key)
         axes = self.canonical_regimes[owner].solution.period_state_axes
         grid_rules = (
             ()
@@ -802,7 +823,7 @@ class _QueryGraphBuilder:
                     {} if plan is None else {occurrence: plan}
                 ),
             )
-            self._nodes[key] = QueryNode(
+            node = QueryNode(
                 ordinal=ordinal,
                 read=QueryRead(
                     kind=kind,
@@ -833,7 +854,7 @@ class _QueryGraphBuilder:
                 grid_rules=grid_rules,
                 landing=occurrence,
             )
-            return key
+            return key, _BoundGraph(nodes=frozendict({key: node}), n_keys=1)
         declaration = composition_action_for_phase(
             declaration=context.user_regimes_at(period=self.period)[
                 owner
@@ -862,7 +883,7 @@ class _QueryGraphBuilder:
             and self.phase == "solve"
             else None
         )
-        functions = frozendict(
+        bindings = frozendict(
             {
                 path: self.bound(owner=owner, path=path, function=function)
                 for path, function in composition_action_functions(
@@ -871,6 +892,12 @@ class _QueryGraphBuilder:
                 if not inactive or path[-1] == "available"
             }
         )
+        functions = frozendict(
+            {path: function for path, (function, _) in bindings.items()}
+        )
+        own = _BoundGraph(n_keys=1)
+        for _, part in bindings.values():
+            own = own.joined(part)
         physical_names = {
             shock
             for candidate in self.contexts.values()
@@ -917,7 +944,7 @@ class _QueryGraphBuilder:
             context = replace(
                 context, current_iid_plans=frozendict({self.period: plan})
             )
-        inputs, reducer = self._expand_composition_action(
+        inputs, reducer, consumed = self._expand_composition_action(
             kind=kind,
             owner=owner,
             projection=projection,
@@ -928,6 +955,7 @@ class _QueryGraphBuilder:
             source_key=key,
             ancestors=(*ancestors, key),
             policy_information=policy_information,
+            ordinal=ordinal + 1,
         )
         helpers = (
             *(
@@ -977,7 +1005,7 @@ class _QueryGraphBuilder:
         )
         keep, decide = bind_composition_reducer(reducer=reducer, operand_names=names)
         actions = frozendict() if declaration is None else reducer.composition_actions()
-        self._nodes[key] = QueryNode(
+        node = QueryNode(
             ordinal=ordinal,
             read=QueryRead(
                 kind=kind,
@@ -1056,7 +1084,9 @@ class _QueryGraphBuilder:
             composition_action_availability=reducer.available,
             grid_rules=grid_rules,
         )
-        return key
+        return key, own.joined(consumed).joined(
+            _BoundGraph(nodes=frozendict({key: node}))
+        )
 
     def _expand_composition_action(
         self,
@@ -1071,8 +1101,13 @@ class _QueryGraphBuilder:
         source_key: str,
         ancestors: tuple[str, ...],
         policy_information: frozenset[str],
-    ) -> tuple[frozendict[str, str], _CompositionReducer]:
-        """Expand only declared benchmarks and consent Raw reads."""
+        ordinal: int,
+    ) -> tuple[frozendict[str, str], _CompositionReducer, _BoundGraph]:
+        """Expand only declared benchmarks and consent Raw reads.
+
+        The reads take ordinals from `ordinal` on; returns the part of the graph they
+        bind as the last item.
+        """
         context = self.contexts[owner]
         current_plan = context.current_iid_plans.get(self.period)
         physical_names = (
@@ -1085,6 +1120,7 @@ class _QueryGraphBuilder:
         predicate = None
         renegotiation = None
         transfer_queries = None
+        consumed = _BoundGraph()
         if declaration is not None:
             predicate = functions.get(("composition_action", "available"))
             child_guards = guards + (
@@ -1116,7 +1152,7 @@ class _QueryGraphBuilder:
                         transfer=transfer, declaration=declaration, functions=functions
                     )
                 )
-                inputs, targets, adjustments, consent_read = (
+                inputs, targets, adjustments, consent_read, consumed = (
                     self._composition_action_reads(
                         owner=owner,
                         declaration=declaration,
@@ -1138,27 +1174,32 @@ class _QueryGraphBuilder:
                         ancestors=ancestors,
                         policy_information=policy_information,
                         physical_names=physical_names,
+                        ordinal=ordinal,
                     )
                 )
                 if transfer is not None and default is not None:
-                    settled, adjustments, transfer_queries = self._transfer_reads(
-                        transfer=transfer,
-                        favoured=context.members.index(transfer.increasing_favours),
-                        default=default,
-                        targets=targets,
-                        adjustments=adjustments,
-                        owner=owner,
-                        declaration=declaration,
-                        projection=projection,
-                        guards=child_guards,
-                        ancestry=ancestry,
-                        functions=functions,
-                        source_key=source_key,
-                        ancestors=ancestors,
-                        policy_information=policy_information,
-                        physical_names=physical_names,
+                    settled, adjustments, transfer_queries, transferred = (
+                        self._transfer_reads(
+                            transfer=transfer,
+                            favoured=context.members.index(transfer.increasing_favours),
+                            default=default,
+                            targets=targets,
+                            adjustments=adjustments,
+                            owner=owner,
+                            declaration=declaration,
+                            projection=projection,
+                            guards=child_guards,
+                            ancestry=ancestry,
+                            functions=functions,
+                            source_key=source_key,
+                            ancestors=ancestors,
+                            policy_information=policy_information,
+                            physical_names=physical_names,
+                            ordinal=ordinal + consumed.n_keys,
+                        )
                     )
                     inputs |= settled
+                    consumed = consumed.joined(transferred)
                 if (
                     isinstance(declaration.rule, PCOnWeight)
                     and declaration.rule.state is not None
@@ -1168,8 +1209,8 @@ class _QueryGraphBuilder:
                     names = tuple(
                         f"_lcm_renegotiate_{index}" for index in range(nodes.size)
                     )
-                    inputs |= {
-                        operand: self.make(
+                    for index, operand in enumerate(names):
+                        read, part = self.make(
                             kind=QueryKind.RAW,
                             owner=owner,
                             projection=projection | {state: FixedNode(value=index)},
@@ -1177,9 +1218,10 @@ class _QueryGraphBuilder:
                             ancestry=ancestry,
                             ancestors=ancestors,
                             price_information=policy_information,
+                            ordinal=ordinal + consumed.n_keys,
                         )
-                        for index, operand in enumerate(names)
-                    }
+                        inputs |= {operand: read}
+                        consumed = consumed.joined(part)
                     renegotiation = RenegotiationQueries(
                         state=state,
                         n_nodes=nodes.size,
@@ -1204,7 +1246,7 @@ class _QueryGraphBuilder:
                 value.size for value in context.state_action_space.actions.values()
             ),
         )
-        return inputs, reducer
+        return inputs, reducer, consumed
 
     def _composition_action_reads(
         self,
@@ -1219,19 +1261,26 @@ class _QueryGraphBuilder:
         ancestors: tuple[str, ...],
         policy_information: frozenset[str],
         physical_names: frozenset[str],
+        ordinal: int,
     ) -> tuple[
         frozendict[str, str],
         frozendict[MemberName, tuple[str, int]],
         frozendict[MemberName, Callable[..., PytreeValue]],
         tuple[str, str, str, int, int, int] | None,
+        _BoundGraph,
     ]:
-        """Expand an available decision's benchmarks and, for consent, its Raw reads."""
+        """Expand an available decision's benchmarks and, for consent, its Raw reads.
+
+        The reads take ordinals from `ordinal` on; returns the part of the graph they
+        bind as the last item.
+        """
         context = self.contexts[owner]
         prefix = ("composition_action",)
         inputs = {}
         targets = {}
         adjustments = {}
         consent_read = None
+        consumed = _BoundGraph()
         for member in context.members:
             if member not in declaration.destinations:
                 continue
@@ -1260,7 +1309,7 @@ class _QueryGraphBuilder:
             # a later stage is read at its occurrence, including its own. A formed
             # couple keeps its rule for staying. The values of its outside options
             # are again problems.
-            producer = self.make(
+            producer, part = self.make(
                 kind=QueryKind.PARTICIPATING
                 if isinstance(declaration.rule, Consent)
                 else QueryKind.RAW,
@@ -1280,13 +1329,21 @@ class _QueryGraphBuilder:
                     }
                 ),
                 composition_action_source=owner,
+                ordinal=ordinal + consumed.n_keys,
             )
+            consumed = consumed.joined(part)
             inputs[operand] = producer
             if (
                 not isinstance(declaration.rule, Consent)
-                and self._nodes[producer].landing is None
+                and part.nodes[producer].landing is None
             ):
-                self._outside_reads[producer] = (owner, f"member {member!r}")
+                consumed = consumed.joined(
+                    _BoundGraph(
+                        outside_reads=frozendict(
+                            {producer: (owner, f"member {member!r}")}
+                        )
+                    )
+                )
             targets[member] = (
                 operand,
                 landing_member_index(
@@ -1308,7 +1365,7 @@ class _QueryGraphBuilder:
                 raise TypeError(
                     "Counterparty query requires a phase-resolved projection."
                 )
-            inputs["own_raw"] = self.make(
+            inputs["own_raw"], part = self.make(
                 kind=QueryKind.RAW,
                 owner=owner,
                 projection=projection,
@@ -1326,8 +1383,10 @@ class _QueryGraphBuilder:
                         for state in context.state_action_space.state_names
                     }
                 ),
+                ordinal=ordinal + consumed.n_keys,
             )
-            inputs["counterparty_raw"] = self.make(
+            consumed = consumed.joined(part)
+            inputs["counterparty_raw"], part = self.make(
                 kind=QueryKind.RAW,
                 owner=counterparty.regime,
                 projection=frozendict(
@@ -1354,13 +1413,17 @@ class _QueryGraphBuilder:
                     }
                 ),
                 composition_action_source=owner,
+                ordinal=ordinal + consumed.n_keys,
             )
-            self._outside_reads[inputs["counterparty_raw"]] = (
-                owner,
-                "the counterparty",
+            consumed = consumed.joined(part).joined(
+                _BoundGraph(
+                    outside_reads=frozendict(
+                        {inputs["counterparty_raw"]: (owner, "the counterparty")}
+                    )
+                )
             )
             couple_operand = targets["self"][0]
-            participating = self._nodes[inputs[couple_operand]]
+            participating = consumed.nodes[inputs[couple_operand]]
             hidden = participating.read.policy_information - (
                 policy_information | frozenset(declaration.observes)
             )
@@ -1387,6 +1450,7 @@ class _QueryGraphBuilder:
             frozendict(targets),
             frozendict(adjustments),
             consent_read,
+            consumed,
         )
 
     def _transfer_default(
@@ -1434,16 +1498,19 @@ class _QueryGraphBuilder:
         ancestors: tuple[str, ...],
         policy_information: frozenset[str],
         physical_names: frozenset[str],
+        ordinal: int,
     ) -> tuple[
         frozendict[str, str],
         frozendict[MemberName, Callable[..., PytreeValue]],
         TransferQueries,
+        _BoundGraph,
     ]:
         """Read each member's value of the outside option at every candidate transfer.
 
         A member whose projection does not read the transfer keeps its read at
         the default; only its adjustment changes with the candidate. Returns the
-        candidate reads, the adjustments at the default and the candidates' rule.
+        candidate reads, the adjustments at the default, the candidates' rule and the
+        part of the graph the reads bind, which take ordinals from `ordinal` on.
         """
         moving = {
             member: target
@@ -1465,12 +1532,13 @@ class _QueryGraphBuilder:
         inputs = {}
         node_targets = []
         node_adjustments = []
+        consumed = _BoundGraph()
         points = _transfer_points(transfer)
         for index, point in enumerate(points):
             fixed = with_signature(FixedTransfer(value=point), args=[], enforce=False)
             node = dict(targets)
             if moving:
-                reads, moved, _, _ = self._composition_action_reads(
+                reads, moved, _, _, part = self._composition_action_reads(
                     owner=owner,
                     declaration=replace(declaration, destinations=moving),
                     projection=projection | {transfer.name: fixed},
@@ -1481,7 +1549,9 @@ class _QueryGraphBuilder:
                     ancestors=ancestors,
                     policy_information=policy_information,
                     physical_names=physical_names,
+                    ordinal=ordinal + consumed.n_keys,
                 )
+                consumed = consumed.joined(part)
                 for member in self.contexts[owner].members:
                     if member not in moved:
                         continue
@@ -1524,6 +1594,7 @@ class _QueryGraphBuilder:
                 adjustments=tuple(node_adjustments),
                 tie=cast("MutualConsent", declaration.rule).tie,
             ),
+            consumed,
         )
 
 
@@ -1594,10 +1665,9 @@ def bind_composition_query_graph(
             for name in contexts[root].state_action_space.state_names
         }
     )
-    root_key = builder.make(
-        kind=kind, owner=root, projection=projection, guards=(), ancestry=()
+    root_key, graph = builder.make(
+        kind=kind, owner=root, projection=projection, guards=(), ancestry=(), ordinal=0
     )
-    graph = builder.finished()
     declared = graph.declared
     nodes = _bind_observation_sources(
         nodes=graph.nodes, period=period, declared=declared
@@ -2187,8 +2257,9 @@ def _projection_identity(
 ) -> Hashable:
     """Identify a projection by the model's own functions it is built from.
 
-    A callable bound by `_QueryGraphBuilder.bound` is identified by its owner, the
-    model's own function and the parameters it reads. A pylcm adapter such as a
+    A callable `_QueryGraphBuilder.bound` creates is identified by its owner, the
+    model's own function and the parameters it reads; a model function it binds
+    unchanged identifies itself, whichever owner binds it. A pylcm adapter such as a
     `ComposedProjection`, which `with_signature` wraps (its public `__wrapped__`),
     is identified by its type and fields, each callable among them in turn. Any
     other callable identifies itself. The fingerprint stops at a dependency's

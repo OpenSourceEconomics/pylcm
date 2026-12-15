@@ -120,7 +120,10 @@ from _lcm.simulation.memory import (
     run_simulation_operation,
     run_simulation_producer,
 )
-from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.operand_placement import (
+    place_simulation_arguments,
+    placed_array,
+)
 from _lcm.simulation.output_types import mapping_of, tree_tuple, tuple_of
 from _lcm.simulation.period_inputs import (
     GATE_FOLD,
@@ -1295,15 +1298,17 @@ def _agent_chunk_periods(  # noqa: PLR0915
         original_age = chunk_operations.period_age(
             values=ages.values, period=step, memory=memory
         )
-        age = place_simulation_arguments(
-            arguments=frozendict({"age": original_age}),
-            agent_arg_names=(),
-            value_reads=(),
-            devices=devices,
-            budget_bytes=None if memory is None else memory.budget_bytes,
-            live_footprint=None if memory is None else memory.budget_snapshot(),
-            budget_devices=() if memory is None else memory.devices,
-        )["age"]
+        age = placed_array(
+            place_simulation_arguments(
+                arguments=frozendict({"age": original_age}),
+                agent_arg_names=(),
+                value_reads=(),
+                devices=devices,
+                budget_bytes=None if memory is None else memory.budget_bytes,
+                live_footprint=None if memory is None else memory.budget_snapshot(),
+                budget_devices=() if memory is None else memory.devices,
+            )["age"]
+        )
         if memory is not None:
             memory.hold(tree=age)
 

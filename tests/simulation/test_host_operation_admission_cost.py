@@ -51,7 +51,7 @@ from _lcm.simulation.residency import (
     union_buffer_footprints,
 )
 from _lcm.simulation.simulate import _first_empty_action_row
-from _lcm.typing import FootprintTree, PytreeValue
+from _lcm.typing import FootprintTree, PlacedTree, PytreeValue
 from benchmarks.asv._simulation_witnesses import dissolution
 from lcm.exceptions import ExecutionPlanningError
 from lcm.execution import ExecutionConfig
@@ -577,7 +577,7 @@ def _place(
     budget_bytes: int,
     live: DeviceBufferFootprint,
     argument_footprint: DeviceBufferFootprint | None = None,
-) -> frozendict[str, PytreeValue]:
+) -> frozendict[str, PlacedTree]:
     """Place the same operands under the two spellings of the live inventory."""
     return place_simulation_arguments(
         arguments=arguments,

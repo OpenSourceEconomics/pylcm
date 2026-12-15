@@ -17,11 +17,15 @@ import _lcm.simulation.runtime as simulation_runtime
 import _lcm.simulation.simulate as simulation
 from _lcm.simulation import chunk_admission
 from _lcm.simulation.chunk_planning import SimulationChunkPlan, SimulationChunkProfile
-from _lcm.simulation.operand_placement import _OperandValue
 from _lcm.simulation.random import _generate_windowed_simulation_keys
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.taste_stream import prepare_decision_taste_keys
-from _lcm.typing import DataclassInstance, PytreeValue, ShapeDtypePytree
+from _lcm.typing import (
+    DataclassInstance,
+    PlacedTree,
+    PytreeValue,
+    ShapeDtypePytree,
+)
 from lcm import (
     AgeGrid,
     DeterministicTransition,
@@ -329,9 +333,9 @@ def _observe_execution(
         _assert_output_shardings(result=result, expected=profile_layouts[key])
         return result
 
-    def record_placement[Operand: _OperandValue](
-        **call: Unpack[OperandPlacement[Operand]],
-    ) -> frozendict[str, Operand]:
+    def record_placement(
+        **call: Unpack[OperandPlacement],
+    ) -> frozendict[str, PlacedTree]:
         placed = place(**call)
         for name in call["agent_arg_names"]:
             for value in jax.tree.leaves(placed.get(name, ())):

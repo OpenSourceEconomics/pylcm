@@ -25,16 +25,14 @@ from _lcm.simulation.entry_inputs import (
     SimulationEntryInputs,
     capture_simulation_entry_inputs,
 )
-from _lcm.simulation.operand_placement import _OperandValue
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
     measure_buffer_footprint,
     resident_bytes_by_device,
 )
-from _lcm.typing import FlatParams, FootprintTree, PytreeValue
+from _lcm.typing import FlatParams, FootprintTree, PlacedTree, PytreeValue
 from lcm import ExecutionConfig, Model
 from lcm.exceptions import ExecutionPlanningError, InvalidParamsError
-from lcm.typing import ReferenceName
 from tests.simulation._callback_types import (
     InputValidation,
     OperandPlacement,
@@ -84,14 +82,14 @@ class _ResolvedCopies:
 
 
 @dataclass(frozen=True, kw_only=True)
-class _ModelUploadInventory[Operand: _OperandValue]:
+class _ModelUploadInventory:
     expected: DeviceBufferFootprint
-    original: Callable[..., frozendict[ReferenceName, Operand]]
+    original: Callable[..., frozendict[str, PlacedTree]]
     calls: list[bool]
 
     def __call__(
-        self, **arguments: Unpack[OperandPlacement[Operand]]
-    ) -> frozendict[ReferenceName, Operand]:
+        self, **arguments: Unpack[OperandPlacement]
+    ) -> frozendict[str, PlacedTree]:
         live = arguments["live_footprint"]
         assert isinstance(live, DeviceBufferFootprint)
         missing = resident_bytes_by_device(

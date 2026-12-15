@@ -101,7 +101,10 @@ from _lcm.regime_building.gated_edges import (
     edge_may_fold_at_period,
 )
 from _lcm.regime_building.Q_and_F import SAME_PERIOD_V_ARG
-from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.operand_placement import (
+    place_simulation_arguments,
+    placed_concrete_arguments,
+)
 from _lcm.simulation.output_types import (
     is_nested_mapping_of,
     mapping_of,
@@ -921,22 +924,24 @@ def _call_vmapped_with_accepted_kwargs(
         func=func, batched_kwargs=batched_kwargs, static_kwargs=static_kwargs
     )
     if agent_devices:
-        placed = place_simulation_arguments(
-            arguments=frozendict(
-                {
-                    **batched,
-                    **{
-                        name: value
-                        for name, value in static.items()
-                        if name != SAME_PERIOD_V_ARG
-                    },
-                }
-            ),
-            agent_arg_names=tuple(
-                name for name in signature(func).parameters if name in batched
-            ),
-            value_reads=(),
-            devices=agent_devices,
+        placed = placed_concrete_arguments(
+            placed=place_simulation_arguments(
+                arguments=frozendict(
+                    {
+                        **batched,
+                        **{
+                            name: value
+                            for name, value in static.items()
+                            if name != SAME_PERIOD_V_ARG
+                        },
+                    }
+                ),
+                agent_arg_names=tuple(
+                    name for name in signature(func).parameters if name in batched
+                ),
+                value_reads=(),
+                devices=agent_devices,
+            )
         )
         # Value arrays were acquired by the period owner; preserve those exact
         # copies even when their mesh has a different named-axis structure.

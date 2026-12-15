@@ -13,7 +13,6 @@ from typing import Protocol, runtime_checkable
 
 import jax
 import numpy as np
-from jaxtyping import PyTree
 
 from _lcm.execution.core_program import ValueRead
 from _lcm.execution.liveness import PlannedInputLiveness
@@ -32,7 +31,7 @@ from _lcm.execution.value_transfer import (
 )
 from _lcm.simulation.agent_groups import AgentGroupingRoute, type_local_transfer
 from _lcm.simulation.value_placement import simulation_value_sharding
-from _lcm.typing import ReadOnlyHostArray, RegimeName
+from _lcm.typing import FootprintTree, ReadOnlyHostArray, RegimeName
 from lcm.exceptions import ExecutionPlanningError
 
 type _CopyKey = tuple[Hashable, Hashable]
@@ -191,7 +190,7 @@ class PeriodSimulationReads:
         self._add_input(unit=unit, copied=copied)
         return copied
 
-    def commit(self, *, unit: RegimeName, outputs: PyTree) -> None:
+    def commit(self, *, unit: RegimeName, outputs: FootprintTree) -> None:
         """Retain the whole result/carry tree before closing this regime's reads."""
         self._check_open_unit(unit=unit)
         self._registry.declare_passed_through(
