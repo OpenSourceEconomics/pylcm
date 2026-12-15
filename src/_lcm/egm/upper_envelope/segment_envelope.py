@@ -96,7 +96,7 @@ class OwnedEnvelope(NamedTuple):
 
     def __reduce__(
         self,
-    ) -> tuple[
+    ) -> tuple[  # noqa: IMM001 - pickle hook returns the JAX unflatten callback's type
         Callable[[None, Iterable[PytreeChild]], OwnedEnvelope],
         tuple[None, tuple[PytreeChild, ...]],
     ]:
@@ -1057,7 +1057,7 @@ def _flatten_owned_envelope_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_owned_envelope(
     metadata: None,
-    children: Iterable[PytreeChild],
+    children: Iterable[PytreeChild],  # noqa: IMM001 - JAX hands pytree children to this unflatten callback
 ) -> OwnedEnvelope:
     """Restore the unchanged candidate schema for abstract and role contexts."""
     del metadata

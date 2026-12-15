@@ -48,9 +48,9 @@ def _selector_model_utility(*, action: ContinuousAction) -> FloatND:
     return action
 
 
-def _selector_weights(*, _lcm_action_block_width_2: float) -> dict[str, FloatND]:
+def _selector_weights(*, _lcm_action_block_width_2: float) -> frozendict[str, FloatND]:
     """Expose a Pareto parameter name without evaluating the weights."""
-    return {"f": jnp.asarray(_lcm_action_block_width_2)}
+    return frozendict({"f": jnp.asarray(_lcm_action_block_width_2)})
 
 
 def _terminal_utility() -> FloatND:

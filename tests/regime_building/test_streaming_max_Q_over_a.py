@@ -273,9 +273,11 @@ def _collective_Q_and_F(
     return jnp.stack((member_f, member_m)), row != 0
 
 
-def _collective_weights(*, row: IntND, base_weight: FloatND) -> dict[str, FloatND]:
+def _collective_weights(
+    *, row: IntND, base_weight: FloatND
+) -> frozendict[str, FloatND]:
     weight_f = base_weight + 0.5 * (row == 2)
-    return {"f": weight_f, "m": 1.0 - weight_f}
+    return frozendict({"f": weight_f, "m": 1.0 - weight_f})
 
 
 _PARETO_WEIGHTS = ParetoWeights(
@@ -345,8 +347,8 @@ def _tied_shares_Q_and_F(
     return jnp.stack((a, b)), a + b == 1.0
 
 
-def _equal_weights() -> dict[str, FloatND]:
-    return {"f": jnp.asarray(0.5), "m": jnp.asarray(0.5)}
+def _equal_weights() -> frozendict[str, FloatND]:
+    return frozendict({"f": jnp.asarray(0.5), "m": jnp.asarray(0.5)})
 
 
 _EQUAL_PARETO_WEIGHTS = ParetoWeights(

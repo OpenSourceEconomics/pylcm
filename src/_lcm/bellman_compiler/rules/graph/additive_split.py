@@ -57,12 +57,12 @@ def _a_sum(*, target: GraphTarget) -> str:
     return ""
 
 
-def _off(*, target: GraphTarget) -> list[Decision]:
+def _off(*, target: GraphTarget) -> tuple[Decision, ...]:
     target.ir.factor("u0")  # the utility term must exist
-    return [Decision("additive_split", "disabled", "utility stays one term")]
+    return (Decision("additive_split", "disabled", "utility stays one term"),)
 
 
-def _rewrite(*, target: GraphTarget) -> list[Decision]:
+def _rewrite(*, target: GraphTarget) -> tuple[Decision, ...]:
     ir = target.ir
     hooks = hooks_of(ir)
     utility = hooks.utility
@@ -100,7 +100,7 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
             names.append(("- " if p.sign < 0 else "+ ") + label)
         labels += names
         fid = f"u{i}"
-        described: list[str] = []
+        described: tuple[str, ...] = ()
         select = None
         if len(group) == 1 and group[0].term is None:
             body = ir.bodies[group[0].function]
@@ -114,7 +114,7 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
                 " ".join(names).lstrip("+ "),
                 ir.order(scope),
                 fn=SignedSum(functions=tuple(functions)),
-                facts=tuple(described),
+                facts=described,
                 select=select,
                 bodies=tuple(p.function for p in group),
             )
@@ -123,13 +123,13 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
         ir.declared_scopes[fid] = tuple(scope)
     ir.factors[:] = new_factors + [f for f in ir.factors if f.id != "u0"]
     expr = " ".join(labels).lstrip("+ ")
-    return [
+    return (
         Decision(
             "additive_split",
             "applied",
             f"utility = {expr}  ->  {len(new_factors)} terms",
-        )
-    ]
+        ),
+    )
 
 
 ADDITIVE_SPLIT = GraphRule(
@@ -179,18 +179,18 @@ class SignedSum:
         return functools.reduce(operator.add, signed)
 
 
-def _expand(*, ir: BellmanIR, name: FunctionName, sign: int) -> list[_Piece]:
+def _expand(*, ir: BellmanIR, name: FunctionName, sign: int) -> tuple[_Piece, ...]:
     facts = ir.bodies[name]
     funcs = hooks_of(ir).funcs
     if facts.opaque or facts.terms is None or len(facts.terms) <= 1:
-        return [_Piece(name, None, sign)]
+        return (_Piece(name, None, sign),)
     out = []
     for t in facts.terms:
         if t.origin is not None and t.origin in funcs and not t.coefs:
             out += _expand(ir=ir, name=t.origin, sign=sign * t.sign)
         else:
             out.append(_Piece(name, t, sign * t.sign))
-    return out
+    return tuple(out)
 
 
 def _piece_scope(*, ir: BellmanIR, piece: _Piece) -> frozenset[VarName]:

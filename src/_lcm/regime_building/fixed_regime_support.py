@@ -25,6 +25,7 @@ from typing import Annotated, Literal, cast
 
 import numpy as np
 import pandas as pd
+from beartype.roar import BeartypeException
 from beartype.vale import IsInstance
 from dags.tree import qname_from_tree_path
 from jax import Array
@@ -62,6 +63,7 @@ from lcm.regime import Regime as UserRegime
 from lcm.regime import StateTransitionEntry
 from lcm.temporal import TimeVarying
 from lcm.transition import (
+    AgeCaseLaw,
     ByAge,
     JointTransition,
     StochasticTransition,
@@ -84,6 +86,27 @@ type _JointDeclarations = Annotated[
 # returns, including host NumPy scalars and arrays. Host values keep their own dtype
 # until the exact-zero decision, so a positive value is never rounded to zero first.
 type _FixedValue = EconFunctionArg | HostArray | np.generic
+
+
+@dataclass(frozen=True, kw_only=True)
+class _RemovedDeclarations:
+    """Fixed keys and runtime reads of declarations omitted with their zero edges."""
+
+    consumed: frozenset[str] = frozenset()
+    """Supplied flat keys the omitted declarations resolve."""
+
+    reads: frozendict[RegimeName, frozenset[ReferenceName]] = frozendict()
+    """Per target, the runtime arguments the omitted declarations read."""
+
+    def __or__(self, other: _RemovedDeclarations) -> _RemovedDeclarations:
+        return _RemovedDeclarations(
+            consumed=self.consumed | other.consumed,
+            reads=self.reads
+            | {
+                target: self.reads.get(target, frozenset()) | names
+                for target, names in other.reads.items()
+            },
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -131,28 +154,25 @@ def prune_fixed_regime_support(
         )
         consumed.update(law_keys)
         removed_in_both = removed["solve"] & removed["simulate"]
-        reads: dict[RegimeName, set[str]] = {}
-        joint_transitions = _trim_joint_transitions(
+        joint_transitions, omitted = _trim_joint_transitions(
             removed=removed_in_both,
             regime_name=name,
             regime=regime,
             fixed_flat=fixed_flat,
-            consumed=consumed,
-            reads=reads,
         )
-        state_transitions = {
-            state: _trim_state_law(
+        state_transitions: dict[StateName, StateTransitionEntry] = {}
+        for state, law in regime.state_transitions.items():
+            state_transitions[state], omitted_by_law = _trim_state_law(
                 law=law,
                 removed=removed,
                 regime_name=name,
                 state=state,
                 regime=regime,
                 fixed_flat=fixed_flat,
-                consumed=consumed,
-                reads=reads,
             )
-            for state, law in regime.state_transitions.items()
-        }
+            omitted |= omitted_by_law
+        consumed.update(omitted.consumed)
+        reads = omitted.reads
         # The pruned model equals the edge-free model, in which the author
         # declares these states' laws as empty per-target mappings.
         state_transitions |= dict.fromkeys(
@@ -207,13 +227,11 @@ def _prune_regime_transition(
     """
     protected: frozenset[str] = frozenset()
     while True:
-        consumed: set[str] = set()
-        transition = _prune_law(
+        transition, consumed = _prune_law(
             law=law.transition,
             regime_name=regime_name,
             regime=regime,
             fixed_flat=fixed_flat,
-            consumed=consumed,
             protected=protected,
         )
         removed: frozendict[Side, frozenset[str]] = frozendict(
@@ -227,7 +245,7 @@ def _prune_regime_transition(
             removed["solve"] ^ removed["simulate"]
         )
         if not one_phase_joint - protected:
-            return transition, removed, frozenset(consumed)
+            return transition, removed, consumed
         protected |= one_phase_joint
 
 
@@ -285,15 +303,19 @@ def _trim_joint_transitions(
     regime_name: RegimeName,
     regime: UserRegime,
     fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
-    consumed: set[str],
-    reads: dict[RegimeName, set[str]],
-) -> _JointDeclarations:
-    """Omit joint kernels toward targets removed in both phases at every age."""
+) -> tuple[_JointDeclarations, _RemovedDeclarations]:
+    """Omit joint kernels toward targets removed in both phases at every age.
+
+    Returns:
+        The retained joint declarations, and the fixed keys and runtime reads of
+        the omitted kernels.
+    """
     node_names = frozenset(
         kernel_name
         for kernels in regime.joint_transitions.values()
         for kernel_name in kernels
     )
+    omitted = _RemovedDeclarations()
     for target in removed & regime.joint_transitions.keys():
         for kernel_name, raw in regime.joint_transitions[target].items():
             for side, kernel in _joint_kernels(raw):
@@ -307,17 +329,17 @@ def _trim_joint_transitions(
                 if is_user_function(kernel.support):
                     roles.append(((target, kernel_name, "support"), kernel.support))
                 for path, func in roles:
-                    consumed.update(
-                        _get_declared_fixed_keys(
-                            func=func,
-                            path=(regime_name, *path),
-                            side=side,
-                            regime=regime,
-                            fixed_flat=fixed_flat,
-                            ancestors=(),
-                            non_params=node_names,
-                            reads=reads.setdefault(target, set()),
-                        )
+                    keys, reads = _get_declared_fixed_keys(
+                        func=func,
+                        path=(regime_name, *path),
+                        side=side,
+                        regime=regime,
+                        fixed_flat=fixed_flat,
+                        ancestors=(),
+                        non_params=node_names,
+                    )
+                    omitted |= _RemovedDeclarations(
+                        consumed=keys, reads=frozendict({target: reads})
                     )
     return frozendict(
         {
@@ -325,7 +347,7 @@ def _trim_joint_transitions(
             for target, kernels in regime.joint_transitions.items()
             if target not in removed
         }
-    )
+    ), omitted
 
 
 def _prune_law(
@@ -334,29 +356,32 @@ def _prune_law(
     regime_name: RegimeName,
     regime: UserRegime,
     fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
-    consumed: set[str],
     protected: frozenset[str],
-) -> RegimeTransitionLaw:
+) -> tuple[RegimeTransitionLaw, frozenset[str]]:
     if isinstance(law, ByAge):
-        return law.with_mapped_laws(
-            func=lambda case: _prune_case(
+        consumed: set[str] = set()
+
+        def prune(case: AgeCaseLaw) -> AgeCaseLaw:
+            pruned, keys = _prune_case(
                 # `ByAge` freezes its cases, so each is a case law.
                 law=cast("CaseLaw", case),
                 regime_name=regime_name,
                 regime=regime,
                 fixed_flat=fixed_flat,
-                consumed=consumed,
                 protected=protected,
             )
-        )
+            consumed.update(keys)
+            return pruned
+
+        mapped = law.with_mapped_laws(func=prune)
+        return mapped, frozenset(consumed)
     if law is None:
-        return None
+        return None, frozenset()
     return _prune_case(
         law=law,
         regime_name=regime_name,
         regime=regime,
         fixed_flat=fixed_flat,
-        consumed=consumed,
         protected=protected,
     )
 
@@ -367,55 +392,51 @@ def _prune_case(
     regime_name: RegimeName,
     regime: UserRegime,
     fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
-    consumed: set[str],
     protected: frozenset[str],
-) -> CaseLaw:
+) -> tuple[CaseLaw, frozenset[str]]:
     if isinstance(law, Phased):
-        return Phased(
-            solve=_prune_phase(
-                law=law.solve,
-                side="solve",
-                regime_name=regime_name,
-                regime=regime,
-                fixed_flat=fixed_flat,
-                consumed=consumed,
-                protected=protected,
-            ),
-            simulate=_prune_phase(
-                law=law.simulate,
-                side="simulate",
-                regime_name=regime_name,
-                regime=regime,
-                fixed_flat=fixed_flat,
-                consumed=consumed,
-                protected=protected,
-            ),
+        solve_law, solve_keys = _prune_phase(
+            law=law.solve,
+            side="solve",
+            regime_name=regime_name,
+            regime=regime,
+            fixed_flat=fixed_flat,
+            protected=protected,
+        )
+        simulate_law, simulate_keys = _prune_phase(
+            law=law.simulate,
+            side="simulate",
+            regime_name=regime_name,
+            regime=regime,
+            fixed_flat=fixed_flat,
+            protected=protected,
+        )
+        return Phased(solve=solve_law, simulate=simulate_law), (
+            solve_keys | simulate_keys
         )
     if not isinstance(law, frozendict):
-        return law
+        return law, frozenset()
     # A shared law can read phase-specific helpers, so its structural zeros
     # must be proved independently in each phase.
-    solve = _prune_cells(
+    solve, solve_keys = _prune_cells(
         law=law,
         side="solve",
         regime_name=regime_name,
         regime=regime,
         fixed_flat=fixed_flat,
-        consumed=consumed,
         protected=protected,
     )
-    simulate = _prune_cells(
+    simulate, simulate_keys = _prune_cells(
         law=law,
         side="simulate",
         regime_name=regime_name,
         regime=regime,
         fixed_flat=fixed_flat,
-        consumed=consumed,
         protected=protected,
     )
     return (
         solve if set(solve) == set(simulate) else Phased(solve=solve, simulate=simulate)
-    )
+    ), solve_keys | simulate_keys
 
 
 def _prune_phase(
@@ -425,18 +446,16 @@ def _prune_phase(
     regime_name: RegimeName,
     regime: UserRegime,
     fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
-    consumed: set[str],
     protected: frozenset[str],
-) -> PhaseLaw:
+) -> tuple[PhaseLaw, frozenset[str]]:
     if not isinstance(law, frozendict):
-        return law
+        return law, frozenset()
     return _prune_cells(
         law=law,
         side=side,
         regime_name=regime_name,
         regime=regime,
         fixed_flat=fixed_flat,
-        consumed=consumed,
         protected=protected,
     )
 
@@ -448,9 +467,9 @@ def _prune_cells(
     regime_name: RegimeName,
     regime: UserRegime,
     fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
-    consumed: set[str],
     protected: frozenset[str],
-) -> frozendict[RegimeName, ProbabilityCell]:
+) -> tuple[frozendict[RegimeName, ProbabilityCell], frozenset[str]]:
+    """Remove the cells proved exactly zero, and return the keys that proved them."""
     retained: dict[RegimeName, ProbabilityCell] = {}
     removed_keys: set[str] = set()
     for target, cell in law.items():
@@ -486,9 +505,8 @@ def _prune_cells(
     if not retained:
         # Keep an invalid zero-mass row available to the ordinary probability
         # validator; it must not become an empty law or a terminal regime.
-        return law
-    consumed.update(removed_keys)
-    return frozendict(retained)
+        return law, frozenset()
+    return frozendict(retained), frozenset(removed_keys)
 
 
 def _evaluate_fixed_function(
@@ -535,6 +553,8 @@ def _evaluate_fixed_function(
                 function=func, arguments=frozendict(arguments)
             )
         )
+    except BeartypeException:
+        raise
     except Exception as error:
         if materializer is not None and isinstance(error, ExecutionPlanningError):
             raise
@@ -665,46 +685,40 @@ def _trim_state_law(
     state: StateName,
     regime: UserRegime,
     fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
-    consumed: set[str],
-    reads: dict[RegimeName, set[str]],
-) -> StateTransitionEntry:
-    """Omit explicit laws toward targets removed from the relevant phase."""
-    if isinstance(law, Phased):
-        for side, variant in (("solve", law.solve), ("simulate", law.simulate)):
-            _record_removed_state_keys(
-                law=variant,
-                removed=removed[side],
-                regime_name=regime_name,
-                state=state,
-                side=side,
-                regime=regime,
-                fixed_flat=fixed_flat,
-                consumed=consumed,
-                reads=reads,
-            )
-        return Phased(
-            solve=_trim_state_side(law=law.solve, removed=removed["solve"]),
-            simulate=_trim_state_side(law=law.simulate, removed=removed["simulate"]),
-        )
-    for side in ("solve", "simulate"):
-        _record_removed_state_keys(
-            law=law,
+) -> tuple[StateTransitionEntry, _RemovedDeclarations]:
+    """Omit explicit laws toward targets removed from the relevant phase.
+
+    Returns:
+        The trimmed law, and the fixed keys and runtime reads of the omitted cells.
+    """
+    variants = (
+        (("solve", law.solve), ("simulate", law.simulate))
+        if isinstance(law, Phased)
+        else (("solve", law), ("simulate", law))
+    )
+    omitted = _RemovedDeclarations()
+    for side, variant in variants:
+        omitted |= _record_removed_state_keys(
+            law=variant,
             removed=removed[side],
             regime_name=regime_name,
             state=state,
             side=side,
             regime=regime,
             fixed_flat=fixed_flat,
-            consumed=consumed,
-            reads=reads,
         )
+    if isinstance(law, Phased):
+        return Phased(
+            solve=_trim_state_side(law=law.solve, removed=removed["solve"]),
+            simulate=_trim_state_side(law=law.simulate, removed=removed["simulate"]),
+        ), omitted
     solve = _trim_state_side(law=law, removed=removed["solve"])
     simulate = _trim_state_side(law=law, removed=removed["simulate"])
     return (
         solve
         if removed["solve"] == removed["simulate"]
         else Phased(solve=solve, simulate=simulate)
-    )
+    ), omitted
 
 
 def _trim_state_side(
@@ -727,26 +741,26 @@ def _record_removed_state_keys(
     side: Side,
     regime: UserRegime,
     fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
-    consumed: set[str],
-    reads: dict[RegimeName, set[str]],
-) -> None:
-    """Keep fixed keys and reads of handoff cells omitted with their zero edges."""
+) -> _RemovedDeclarations:
+    """Return fixed keys and reads of handoff cells omitted with their zero edges."""
+    omitted = _RemovedDeclarations()
     if not isinstance(law, Mapping):
-        return
+        return omitted
     for target in removed & law.keys():
         cell = law[target]
         if is_user_function(cell):
-            consumed.update(
-                _get_declared_fixed_keys(
-                    func=cell,
-                    path=(regime_name, target, f"next_{state}"),
-                    side=side,
-                    regime=regime,
-                    fixed_flat=fixed_flat,
-                    ancestors=(),
-                    reads=reads.setdefault(target, set()),
-                )
+            keys, reads = _get_declared_fixed_keys(
+                func=cell,
+                path=(regime_name, target, f"next_{state}"),
+                side=side,
+                regime=regime,
+                fixed_flat=fixed_flat,
+                ancestors=(),
             )
+            omitted |= _RemovedDeclarations(
+                consumed=keys, reads=frozendict({target: reads})
+            )
+    return omitted
 
 
 def _get_declared_fixed_keys(
@@ -758,14 +772,16 @@ def _get_declared_fixed_keys(
     fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     ancestors: tuple[str, ...],
     non_params: frozenset[str] = frozenset(),
-    reads: set[str],
     materializer: DatedGenerationMaterializer | None = None,
-) -> frozenset[str]:
+) -> tuple[frozenset[str], frozenset[ReferenceName]]:
     """Resolve supplied fixed leaves without evaluating an omitted handoff law.
 
-    Runtime arguments the law or its helpers read are added to `reads`.
+    Returns:
+        The supplied fixed keys, and the runtime arguments the law or its helpers
+        read.
     """
     result: set[str] = set()
+    reads: set[ReferenceName] = set()
     roles = callable_param_roles(func)
     for arg_name in inspect.signature(func).parameters:
         if arg_name in non_params:
@@ -777,19 +793,18 @@ def _get_declared_fixed_keys(
         if isinstance(helper, Phased):
             helper = helper.solve if side == "solve" else helper.simulate
         if is_user_function(helper) and arg_name not in ancestors:
-            result.update(
-                _get_declared_fixed_keys(
-                    func=helper,
-                    path=(path[0], arg_name),
-                    side=side,
-                    regime=regime,
-                    fixed_flat=fixed_flat,
-                    ancestors=(*ancestors, arg_name),
-                    non_params=non_params,
-                    reads=reads,
-                    materializer=materializer,
-                )
+            helper_keys, helper_reads = _get_declared_fixed_keys(
+                func=helper,
+                path=(path[0], arg_name),
+                side=side,
+                regime=regime,
+                fixed_flat=fixed_flat,
+                ancestors=(*ancestors, arg_name),
+                non_params=non_params,
+                materializer=materializer,
             )
+            result.update(helper_keys)
+            reads.update(helper_reads)
         elif helper is None:
             qname = qname_from_tree_path((*path, arg_name))
             candidates = find_param_candidates(qname=qname, params_flat=fixed_flat)
@@ -808,4 +823,4 @@ def _get_declared_fixed_keys(
                         materializer=materializer,
                     )
             result.update(candidates)
-    return frozenset(result)
+    return frozenset(result), frozenset(reads)

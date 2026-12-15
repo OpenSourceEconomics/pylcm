@@ -60,6 +60,7 @@ from lcm.typing import (
     StateName,
     UserFunction,
     UserParams,
+    UserParamsNode,
 )
 
 
@@ -219,14 +220,14 @@ def law_input_validity(
 
 def bind_fixed_shock_params(
     *, registry: ShockRegistry, fixed_params: UserParams
-) -> tuple[UserParams, frozenset[ParameterName]]:
+) -> tuple[frozendict[str, UserParamsNode], frozenset[ParameterName]]:
     """Bind model-level fixed callable leaves without discarding shared broadcasts."""
     dependencies: dict[ShockGroupName, frozenset[ParameterName]] = {}
     for (_, _, name), binding in registry.bindings.items():
         dependencies[name] = dependencies.get(name, frozenset()) | (
             binding.callable_parameters
         )
-    bound = dict(fixed_params)
+    bound: dict[str, UserParamsNode] = {}
     consumed: set[ParameterName] = set()
     for name, leaves in dependencies.items():
         selected = (leaves & fixed_params.keys()) - registry.groups.keys()
@@ -242,12 +243,14 @@ def bind_fixed_shock_params(
                 f"Ambiguous fixed shock parameters for {name!r}: "
                 f"{sorted(duplicate)!r} supplied at model and group levels."
             )
-        bound[name] = {
-            **group_fixed,
-            **{parameter: fixed_params[parameter] for parameter in selected},
-        }
+        bound[name] = frozendict(
+            {
+                **group_fixed,
+                **{parameter: fixed_params[parameter] for parameter in selected},
+            }
+        )
         consumed.update(selected)
-    return bound, frozenset(consumed)
+    return frozendict({**fixed_params, **bound}), frozenset(consumed)
 
 
 def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific law domains

@@ -263,10 +263,12 @@ def test_drain_V_arr_shards_flattens_immutable_return_mappings(
     )
 
     _drain_V_arr_shards(
-        solution={
-            0: frozendict({"working": V_0}),
-            1: frozendict({"retired": V_1}),
-        },
+        solution=frozendict(
+            {
+                0: frozendict({"working": V_0}),
+                1: frozendict({"retired": V_1}),
+            }
+        ),
     )
 
     assert [id(array) for array in drained] == [
@@ -521,7 +523,7 @@ def _program(*, transfer: ResolvedValueTransfer) -> ResolvedCoreProgram:
     )
 
 
-def _marks(*, marked: dict[_CoreCandidate, ResolvedCoreProgram]) -> list[bool]:
+def _marks(*, marked: frozendict[_CoreCandidate, ResolvedCoreProgram]) -> list[bool]:
     """The reuse mark of every transfer in a marked program set, in plan order."""
     return [
         transfer.reused_by_several_consumers
@@ -531,8 +533,8 @@ def _marks(*, marked: dict[_CoreCandidate, ResolvedCoreProgram]) -> list[bool]:
 
 
 def _mark_reused_transfers(
-    *, resolved_programs: dict[_CoreCandidate, ResolvedCoreProgram]
-) -> dict[_CoreCandidate, ResolvedCoreProgram]:
+    *, resolved_programs: frozendict[_CoreCandidate, ResolvedCoreProgram]
+) -> frozendict[_CoreCandidate, ResolvedCoreProgram]:
     """Mark every transfer whose result more than one source core of a period reads.
 
     The two steps the solve loop runs over its resolved programs.
@@ -549,10 +551,12 @@ def test_two_width_candidates_of_one_core_are_one_consumer() -> None:
     triple = ("working", 3, "main")
 
     marked = _mark_reused_transfers(
-        resolved_programs={
-            (triple, frozendict({"consumption": 1})): program,
-            (triple, frozendict({"consumption": 2})): program,
-        }
+        resolved_programs=frozendict(
+            {
+                (triple, frozendict({"consumption": 1})): program,
+                (triple, frozendict({"consumption": 2})): program,
+            }
+        )
     )
 
     assert _marks(marked=marked) == [False, False]
@@ -564,10 +568,12 @@ def test_two_source_cores_of_one_period_share_one_transfer() -> None:
     widths = frozendict({"consumption": 1})
 
     marked = _mark_reused_transfers(
-        resolved_programs={
-            (("working", 3, "main"), widths): program,
-            (("working_b", 3, "main"), widths): program,
-        }
+        resolved_programs=frozendict(
+            {
+                (("working", 3, "main"), widths): program,
+                (("working_b", 3, "main"), widths): program,
+            }
+        )
     )
 
     assert _marks(marked=marked) == [True, True]
@@ -594,11 +600,13 @@ def _never_called() -> jax.Array:
 
 def _grouped_cores() -> Mapping[tuple[str, int], Mapping[str, PlannedCore]]:
     return _group_cores_by_regime_period(
-        {
-            ("working", 0, "main"): _planned_core(name="main"),
-            ("working", 0, "aux"): _planned_core(name="aux"),
-            ("retired", 0, "main"): _planned_core(name="main"),
-        }
+        frozendict(
+            {
+                ("working", 0, "main"): _planned_core(name="main"),
+                ("working", 0, "aux"): _planned_core(name="aux"),
+                ("retired", 0, "main"): _planned_core(name="main"),
+            }
+        )
     )
 
 
@@ -608,7 +616,9 @@ _NARROW = (("working", 0, "main"), frozendict({"consumption": 1}))
 
 def test_uncompiled_uses_the_planned_representative_for_shared_keys() -> None:
     """The first planned core supplies a shared executable even after rekeying."""
-    keys: dict[_CoreCandidate, Hashable] = {_WIDE: "shared", _NARROW: "shared"}
+    keys: frozendict[_CoreCandidate, Hashable] = frozendict(
+        {_WIDE: "shared", _NARROW: "shared"}
+    )
     wave = _uncompiled(keys=keys, order=(_NARROW, _WIDE), compiled={})
     assert wave == (("shared", _NARROW),)
 
@@ -618,7 +628,7 @@ def test_uncompiled_uses_the_planned_representative_for_shared_keys() -> None:
 
 def _triples_per_lowering() -> frozendict[Hashable, int]:
     return _count_triples_per_lowering_key(
-        lowering_keys={_WIDE: "shared", _NARROW: "shared"}
+        lowering_keys=frozendict({_WIDE: "shared", _NARROW: "shared"})
     )
 
 

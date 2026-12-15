@@ -20,7 +20,7 @@ from _lcm.execution.core_program import ValueRead
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.simulation import chunk_profile_inventory, operand_placement, process_grids
 from _lcm.simulation.residency import DeviceBufferFootprint, measure_buffer_footprint
-from _lcm.typing import HostArray, PytreeValue, ShapeDtypePytree
+from _lcm.typing import HostArray, PytreeValue, ShapeDtypePytree, read_only_host_array
 from lcm import Model
 from lcm.exceptions import ExecutionPlanningError
 from lcm.result import SimulationResult
@@ -118,7 +118,7 @@ def _observe_preparation(*, monkeypatch: pytest.MonkeyPatch) -> Generator[Counte
             counts["attached_identity_traces"] += 1
         return make_jaxpr(function, static_argnums, axis_env, return_shape)
 
-    def declared_payload(*, tree: ShapeDtypePytree) -> dict[jax.Device, int]:
+    def declared_payload(*, tree: ShapeDtypePytree) -> frozendict[jax.Device, int]:
         counts["payload_reads"] += 1
         return payload(tree=tree)
 
@@ -191,7 +191,9 @@ def test_operand_low_budget_refuses_before_placement(
     monkeypatch.setattr(operand_placement, "_place_operand_leaf", forbidden_placement)
     with pytest.raises(ExecutionPlanningError, match="before allocation"):
         operand_placement.place_simulation_arguments(
-            arguments=frozendict({"state": np.ones(8, dtype=np.float64)}),
+            arguments=frozendict(
+                {"state": read_only_host_array(value=np.ones(8, dtype=np.float64))}
+            ),
             agent_arg_names=("state",),
             value_reads=(),
             devices=(device,),
@@ -436,7 +438,7 @@ def test_operand_admission_rechecks_growing_live_inventory(
 ) -> None:
     """Same argument metadata is admissible first, but not with a new live owner."""
     device = jax.devices()[0]
-    value = np.arange(8, dtype=np.float64)
+    value = read_only_host_array(value=np.arange(8, dtype=np.float64))
     original = operand_placement._place_operand_leaf
     attempts = []
 
@@ -476,7 +478,7 @@ def test_operand_admission_rechecks_growing_live_inventory(
 def test_operand_admission_exact_boundary_and_occurrences(delta: int) -> None:
     """Destination plus scratch charges both future occurrences of a host leaf."""
     device = jax.devices()[0]
-    value = np.arange(3, dtype=canonical_float_dtype())
+    value = read_only_host_array(value=np.arange(3, dtype=canonical_float_dtype()))
     required = 4 * value.nbytes  # two copies, each destination plus scratch
     kwargs: _LivePlacementArguments = {
         "arguments": frozendict({"a": value, "b": value}),

@@ -90,7 +90,7 @@ def current_iid_arguments(
     plan = regime.simulation.current_iid_draw_plan
     if plan is None:
         return frozendict({})
-    return cast(
+    return cast(  # noqa: IMM008 - a frozendict display of key, override and parameter mappings; ty cannot widen their value types to the pytree union
         "frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]",
         frozendict(
             {

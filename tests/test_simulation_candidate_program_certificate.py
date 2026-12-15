@@ -62,12 +62,14 @@ _RANDOM_HELPER_MUTATIONS = {
     ),
     "simulation_random:declared_population_mode_ignored": (
         (
-            "with jax.threefry_partitionable(partitionable):\n        return {\n"
-            '            f"key_{name}": draw_window_keys('
+            "with jax.threefry_partitionable(partitionable):\n"
+            "        return frozendict(\n            {\n"
+            '                f"key_{name}": draw_window_keys('
         ),
         (
-            "with jax.threefry_partitionable(False):\n        return {\n"
-            '            f"key_{name}": draw_window_keys('
+            "with jax.threefry_partitionable(False):\n"
+            "        return frozendict(\n            {\n"
+            '                f"key_{name}": draw_window_keys('
         ),
     ),
 }
@@ -412,7 +414,11 @@ _PROFILED_HELPER_MUTATIONS = {
     ),
     "simulation_taste_stream:dynamic_address_ignored": (
         "src/_lcm/simulation/taste_stream.py",
-        '"address_words": np.asarray(address_words, dtype=np.uint32),',
+        (
+            '"address_words": read_only_host_array(\n'
+            "                    value=address_words, dtype=np.uint32\n"
+            "                ),"
+        ),
         '"address_words": np.zeros(8, dtype=np.uint32),',
     ),
     "simulation_taste_stream:chunk_start_ignored": (
@@ -750,7 +756,7 @@ _COMBINED_INPUT_MUTATIONS = {
     "chunk_profiles:publication_slots_omitted": (
         "src/_lcm/simulation/chunk_profiles.py",
         "add_bytes(target=published, source=payload_bytes(tree=record))",
-        "add_bytes(target=published, source={})",
+        "add_bytes(target=published, source=frozendict())",
     ),
     "chunk_profiles:whole_population_rng_changed": (
         "src/_lcm/simulation/chunk_profiles.py",
@@ -799,7 +805,7 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "chunk_dispatch:published_chunks_not_owned": (
         "src/_lcm/simulation/simulate.py",
-        "memory.replace_outputs(tree=chunk_results)",
+        "memory.replace_outputs(tree=tuple(chunk_results))",
         "memory.replace_outputs(tree=())",
     ),
     "chunk_diagnostics:live_carry_dropped": (

@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from _lcm.typing import PytreeChild
     from lcm.typing import UserParamsNode
 
-    type LeafEntry = (
+    type LeafEntry = (  # noqa: IMM002 - user params input before `ensure_containers_are_immutable`
         UserParamsNode
         | PytreeChild
         | dict[str, LeafEntry]
@@ -69,7 +69,7 @@ class UserMappingLeaf:
         """Frozen named entries or the solver's constant probe."""
         return self._data
 
-    def __init__(self, data: dict[str, LeafEntry] | frozendict[str, LeafEntry]) -> None:
+    def __init__(self, data: dict[str, LeafEntry] | frozendict[str, LeafEntry]) -> None:  # noqa: IMM001 - user params input, frozen right here
         self._data = ensure_containers_are_immutable(data)
 
     def __repr__(self) -> str:

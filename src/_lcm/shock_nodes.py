@@ -60,7 +60,7 @@ def resolve_nodes(
             )
         points, weights = np.asarray(rule.nodes), np.asarray(rule.weights)
     elif isinstance(rule, Product):
-        axes = [_scalar_rule(rule=rule.rules[name]) for name in continuous]
+        axes = tuple(_scalar_rule(rule=rule.rules[name]) for name in continuous)
         points, weights = _tensor(axes)
     elif isinstance(rule, MonteCarlo | QuasiMonteCarlo):
         encoded = json.dumps(
@@ -196,7 +196,9 @@ def _scalar_rule(*, rule: ScalarRule) -> tuple[HostArray, HostArray]:
     raise ShockDeclarationError("Unsupported scalar rule.")
 
 
-def _tensor(axes: list[tuple[HostArray, HostArray]]) -> tuple[HostArray, HostArray]:
+def _tensor(
+    axes: tuple[tuple[HostArray, HostArray], ...],
+) -> tuple[HostArray, HostArray]:
     if not axes:
         return np.zeros((1, 0)), np.ones(1)
     nodes = np.stack(
@@ -214,7 +216,7 @@ def _enumerate_categories(
     points: HostArray,
     weights: HostArray,
     continuous: tuple[ShockName, ...],
-) -> tuple[HostArray, HostArray, dict[ShockName, HostArray]]:
+) -> tuple[HostArray, HostArray, frozendict[ShockName, HostArray]]:
     discrete = {
         name: DiscreteGrid(law.categories).codes
         for name, law in _ordered_laws(group=group)
@@ -228,10 +230,14 @@ def _enumerate_categories(
         category_rows = ((),)
     repeats = len(category_rows)
     base = np.zeros((len(points) * repeats, len(group.shocks)))
-    codes = {
-        name: np.tile(np.asarray([row[column] for row in category_rows]), len(points))
-        for column, name in enumerate(discrete_names)
-    }
+    codes = frozendict(
+        {
+            name: np.tile(
+                np.asarray([row[column] for row in category_rows]), len(points)
+            )
+            for column, name in enumerate(discrete_names)
+        }
+    )
     for column, name in enumerate(group.order):
         if name in continuous:
             base[:, column] = np.repeat(points[:, continuous.index(name)], repeats)

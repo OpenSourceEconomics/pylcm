@@ -914,7 +914,9 @@ def _assert_the_even_lottery_wins(
             PowerMean().aggregate(
                 values=jnp.asarray(values, dtype=dtype),
                 weights=jnp.asarray(weights, dtype=dtype),
-                params={"risk_aversion": jnp.asarray(risk_aversion, dtype=dtype)},
+                params=frozendict(
+                    {"risk_aversion": jnp.asarray(risk_aversion, dtype=dtype)}
+                ),
             )
         )
 
@@ -1309,7 +1311,7 @@ def test_a_joint_lottery_reads_its_arms_against_their_own_scales() -> None:
             return frozenset()
 
         def aggregate(
-            self, *, values: FloatND, weights: FloatND, params: dict[str, FloatND]
+            self, *, values: FloatND, weights: FloatND, params: frozendict[str, FloatND]
         ) -> FloatND:
             del params
             return jnp.sum(weights * values) / jnp.sum(weights)
@@ -1320,7 +1322,7 @@ def test_a_joint_lottery_reads_its_arms_against_their_own_scales() -> None:
             values: FloatND,
             coefficients: FloatND,
             shifts: IntND,
-            params: dict[str, FloatND],
+            params: frozendict[str, FloatND],
         ) -> FloatND:
             # A plain expectation, so the shipped one states the same quantity;
             # declaring it is what says this mean can read per-node scales.
@@ -1335,15 +1337,15 @@ def test_a_joint_lottery_reads_its_arms_against_their_own_scales() -> None:
     # first arm's second entry carries outright.
     got = _aggregate_joint_lottery(
         certainty_equivalent=_Linear(),
-        lottery_values=[
+        lottery_values=(
             jnp.asarray([1.0, 5.0], dtype=dtype),
             jnp.asarray([5.0], dtype=dtype),
-        ],
-        lottery_weights=[
+        ),
+        lottery_weights=(
             jnp.asarray([1.0, dtype.type(2.0**-40)], dtype=dtype),
             jnp.asarray([1.0], dtype=dtype),
-        ],
-        lottery_shifts=[jnp.zeros((), jnp.int32), jnp.asarray(40, jnp.int32)],
+        ),
+        lottery_shifts=(jnp.zeros((), jnp.int32), jnp.asarray(40, jnp.int32)),
         ce_flat_param_names=frozendict(),
         states_actions_params={},
     )

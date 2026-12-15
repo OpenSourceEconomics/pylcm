@@ -44,7 +44,7 @@ def _validate_age_grid(
     start: UserAge | None,
     inclusive_stop: UserAge | None,
     step: AgeStep | None,
-    exact_values: Iterable[UserAge] | None,
+    exact_values: Iterable[UserAge] | None,  # noqa: IMM001 - public AgeGrid input, any user iterable
 ) -> None:
     error_messages: list[str] = []
 
@@ -76,7 +76,7 @@ def _validate_age_grid(
 
 def _validate_range(
     *, start: UserAge, inclusive_stop: UserAge, step: AgeStep
-) -> list[str]:
+) -> tuple[str, ...]:
     errors: list[str] = []
 
     if start >= inclusive_stop:
@@ -91,7 +91,7 @@ def _validate_range(
         exact_step_size = _parse_step(step)
     except GridInitializationError as e:
         errors.append(str(e))
-        return errors
+        return tuple(errors)
 
     step_fraction = (
         Fraction(exact_step_size)
@@ -106,22 +106,24 @@ def _validate_range(
             f"({float(range_fraction)}). Number of steps would be {float(n_steps)}."
         )
 
-    return errors
+    return tuple(errors)
 
 
-def _validate_values(values: Iterable[UserAge]) -> list[str]:
+def _validate_values(
+    values: Iterable[UserAge],  # noqa: IMM001 - public AgeGrid input, any user iterable
+) -> tuple[str, ...]:
     errors: list[str] = []
 
     try:
         vals = tuple(values)
     except TypeError:
-        return ["'values' must be iterable."]
+        return ("'values' must be iterable.",)
 
     if not vals:
-        return ["'values' cannot be empty."]
+        return ("'values' cannot be empty.",)
 
     if any(not isinstance(v, (int, Fraction)) for v in vals):
-        return ["All values must be integers or fractions."]
+        return ("All values must be integers or fractions.",)
 
     if any(v < 0 for v in vals):
         errors.append("All values must be non-negative.")
@@ -134,4 +136,4 @@ def _validate_values(values: Iterable[UserAge]) -> list[str]:
             )
             break
 
-    return errors
+    return tuple(errors)

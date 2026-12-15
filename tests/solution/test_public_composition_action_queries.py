@@ -1452,7 +1452,7 @@ def test_callable_composition_action_projection_keeps_fingerprint_admission() ->
         function=fixed_transition("wealth"),
     )
     assert inspect.isfunction(bound)
-    composed = _compose(projection={}, function=bound, source="owner")
+    composed = _compose(projection=frozendict(), function=bound, source="owner")
     np.testing.assert_array_equal(composed(wealth=jnp.asarray(3.0)), 3.0)
     assert _semantic_fingerprint(composed)
 
@@ -1531,7 +1531,7 @@ def test_own_raw_and_full_evaluate_canonical_problem_once(  # noqa: PLR0915 - ke
         self: composition_queries._CompositionReducer,
         *,
         operands: dict[str, PytreeValue],
-        payoffs: dict[str, FloatND],
+        payoffs: frozendict[str, FloatND],
         active: BoolND,
     ) -> tuple[BoolND, BoolND]:
         result = eligible(self, operands=operands, payoffs=payoffs, active=active)

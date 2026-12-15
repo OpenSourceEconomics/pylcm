@@ -44,7 +44,7 @@ class _IdentityTransition:
             ),
         )
         if annotation is not None:
-            self.__annotations__ = {state_name: annotation, "return": annotation}
+            self.__annotations__ = {state_name: annotation, "return": annotation}  # noqa: IMM009 - Python function protocol needs a dict
 
     @overload
     def __call__(self, **kwargs: DiscreteState) -> DiscreteState: ...

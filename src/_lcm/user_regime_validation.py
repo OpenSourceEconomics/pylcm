@@ -227,22 +227,24 @@ def _validate_composition_action_is_common_to_both_phases(
     declaration = regime.composition_action
     if declaration is None:
         return
-    pool: dict[str, _TransitionValue] = {
-        **{f"next_{name}": law for name, law in regime.state_transitions.items()},
-        **{
-            name: grid
-            for name, grid in regime.states.items()
-            if isinstance(grid, Phased)
-            and not isinstance(grid.solve, _ContinuousStochasticProcess)
-        },
-        **regime.decomposed_constraints,
-        **regime.decomposed_functions,
-    }
-    differing = {
+    pool: frozendict[str, _TransitionValue] = frozendict(
+        {
+            **{f"next_{name}": law for name, law in regime.state_transitions.items()},
+            **{
+                name: grid
+                for name, grid in regime.states.items()
+                if isinstance(grid, Phased)
+                and not isinstance(grid.solve, _ContinuousStochasticProcess)
+            },
+            **regime.decomposed_constraints,
+            **regime.decomposed_functions,
+        }
+    )
+    differing = frozenset(
         name
         for name, value in pool.items()
         if isinstance(value, Phased) and value.solve is not value.simulate
-    }
+    )
     callbacks = [
         (
             (
@@ -280,7 +282,7 @@ def _validate_composition_action_is_common_to_both_phases(
                 and _first_reached(
                     start=_transition_node_arg_names(projection),
                     pool=pool,
-                    wanted={transfer},
+                    wanted=frozenset({transfer}),
                 )
             ):
                 raise RegimeInitializationError(
@@ -431,7 +433,7 @@ def _validate_transfer(
         for member in sorted(declaration.destinations)
         for target in (declaration.destinations[member],)
         for function in (
-            *cast("frozendict[str, UserFunction]", target.projection).values(),
+            *cast("frozendict[str, UserFunction]", target.projection).values(),  # noqa: IMM008 - public field typed Mapping, frozen in __post_init__, phase resolved
             *(
                 ()
                 if target.utility_adjustment is None
@@ -1011,7 +1013,7 @@ def _validate_law_consistency(
     if terminal and regime.joint_transitions:
         error_messages.append(
             _terminal_regime_message(
-                slot="joint_transitions", names=sorted(regime.joint_transitions)
+                slot="joint_transitions", names=tuple(sorted(regime.joint_transitions))
             )
         )
     error_messages.extend(_regime_transition_grammar_errors(transition))
@@ -1029,11 +1031,11 @@ def _validate_law_consistency(
         raise RegimeInitializationError(msg)
 
 
-def _terminal_regime_message(*, slot: str, names: list[str]) -> str:
+def _terminal_regime_message(*, slot: str, names: tuple[str, ...]) -> str:
     """Explain why a regime is terminal and how to give it a next period."""
     return (
         "This regime is terminal: it has no outgoing edge in `Model(edges=...)`, "
-        f"so no next period reads its `{slot}` {names}. Declare an edge from it "
+        f"so no next period reads its `{slot}` {list(names)}. Declare an edge from it "
         f"in `Model(edges=...)`, or drop its `{slot}` (or the regime)."
     )
 
@@ -1092,18 +1094,20 @@ def _first_age_specialized_ancestor_of_transition(
     specialized function name reached, or `None` when the transition's dependency
     graph is policy-free.
     """
-    pool: dict[str, _TransitionValue] = {
-        **functions,
-        **constraints,
-    }
-    specialized_names = {
+    pool: frozendict[str, _TransitionValue] = frozendict(
+        {
+            **functions,
+            **constraints,
+        }
+    )
+    specialized_names = frozenset(
         name
         for name, value in pool.items()
         if any(
             isinstance(node, AgeSpecializedFunction)
             for node in _iter_transition_nodes(value)
         )
-    }
+    )
     if transition is None or not specialized_names:
         return None
 
@@ -1117,8 +1121,8 @@ def _first_age_specialized_ancestor_of_transition(
 def _first_reached(
     *,
     start: tuple[str, ...],
-    pool: dict[str, _TransitionValue],
-    wanted: set[str],
+    pool: frozendict[str, _TransitionValue],
+    wanted: frozenset[str],
 ) -> str | None:
     """Return a name in `wanted` that `start` reads, directly or through `pool`."""
     seen: set[str] = set()
@@ -1586,15 +1590,19 @@ def _validate_function_output_grid_indexing(
     if it ever produces false positives, prefer deleting it over hardening
     it to chase every way the pattern can hide.
     """
-    function_output_names = set(regime.decomposed_functions)
+    function_output_names = frozenset(regime.decomposed_functions)
     discrete_grid_names = (
-        {name for name, grid in regime.states.items() if isinstance(grid, DiscreteGrid)}
-        | {
+        frozenset(
+            name
+            for name, grid in regime.states.items()
+            if isinstance(grid, DiscreteGrid)
+        )
+        | frozenset(
             name
             for name, grid in regime.actions.items()
             if isinstance(grid, DiscreteGrid)
-        }
-        | set(regime.derived_categoricals)
+        )
+        | frozenset(regime.derived_categoricals)
     )
     if not function_output_names or not discrete_grid_names:
         return ()
@@ -1701,8 +1709,8 @@ def _function_variants(
 def _find_function_output_grid_indexing(
     *,
     func: ConstraintLike,
-    function_output_names: set[str],
-    discrete_grid_names: set[str],
+    function_output_names: frozenset[str],
+    discrete_grid_names: frozenset[str],
 ) -> tuple[tuple[str, str], ...]:
     """Return `(function_output_name, grid_name)` clashes inside `func`'s body."""
     try:
@@ -1861,7 +1869,8 @@ def _state_transition_coverage_errors(
         if regime.state_transitions:
             error_messages.append(
                 _terminal_regime_message(
-                    slot="state_transitions", names=sorted(regime.state_transitions)
+                    slot="state_transitions",
+                    names=tuple(sorted(regime.state_transitions)),
                 )
             )
         return tuple(error_messages)

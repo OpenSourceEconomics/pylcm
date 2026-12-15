@@ -869,17 +869,19 @@ class _EGMStep:
             # every action's value at once. Outputs come back with the combo
             # axes in `combo_var_names` order, preserving whole discrete axes
             # for the carry.
-            combo_axis_values = {
-                **{
-                    name: jnp.asarray(kwargs[name])
-                    for name in self.own_discrete_state_names
-                    + self.own_passive_state_names
-                },
-                **{
-                    name: jnp.asarray(values)
-                    for name, values in self.own_discrete_action_values
-                },
-            }
+            combo_axis_values = frozendict(
+                {
+                    **{
+                        name: jnp.asarray(kwargs[name])
+                        for name in self.own_discrete_state_names
+                        + self.own_passive_state_names
+                    },
+                    **{
+                        name: jnp.asarray(values)
+                        for name, values in self.own_discrete_action_values
+                    },
+                }
+            )
             mapped = _map_combo_product(
                 func=solve_one_combo_over_axes,
                 combo_var_names=combo_var_names,
@@ -1165,7 +1167,7 @@ def _map_combo_product(
     *,
     func: Callable[..., _ComboRows | BoundedResult[_ConditionalComboRows]],
     combo_var_names: tuple[StateOrActionName, ...],
-    combo_axis_values: dict[StateOrActionName, FloatND | IntND],
+    combo_axis_values: frozendict[StateOrActionName, FloatND | IntND],
     state_names: tuple[StateName, ...],
     cell_width: int | None,
     bound_summary: bool = False,
@@ -1204,7 +1206,7 @@ def _map_combo_product(
         batch_sizes=dict.fromkeys(vmapped, 0),
         bound_summary=bound_summary,
     )
-    vmapped_values = {name: combo_axis_values[name] for name in vmapped}
+    vmapped_values = frozendict({name: combo_axis_values[name] for name in vmapped})
     splayed_dims = tuple(int(combo_axis_values[name].shape[0]) for name in splayed)
     mesh = jnp.meshgrid(*(combo_axis_values[name] for name in splayed), indexing="ij")
     flat_splayed = tuple(grid.ravel() for grid in mesh)
@@ -1262,7 +1264,7 @@ def _at_one_splayed_combo(
         ..., tuple[FloatND | BoolND, ...] | BoundedResult[_MappedConditionalRows]
     ],
     splayed: tuple[StateOrActionName, ...],
-    vmapped_values: dict[StateOrActionName, FloatND | IntND],
+    vmapped_values: frozendict[StateOrActionName, FloatND | IntND],
 ) -> tuple[FloatND | BoolND, ...] | BoundedResult[_MappedConditionalRows]:
     """Run the vmapped inner product at one flattened splayed combo."""
     return inner(**dict(zip(splayed, splayed_values, strict=True)), **vmapped_values)

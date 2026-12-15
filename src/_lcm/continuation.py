@@ -9,7 +9,7 @@ adds every layout property a reading parent needs.
 from collections.abc import Hashable
 from dataclasses import dataclass, fields
 from dataclasses import field as dataclass_field
-from typing import Literal, cast
+from typing import Literal
 
 import jax.numpy as jnp
 from dags import get_ancestors
@@ -244,8 +244,7 @@ def _same_bound_identity(*, left: Hashable, right: Hashable) -> bool:
     """Compare inert keys recursively and executable dependencies by identity."""
     if type(left) is not type(right):
         return False
-    if type(left) is tuple:
-        right = cast("tuple[Hashable, ...]", right)
+    if type(left) is tuple and type(right) is tuple:
         return len(left) == len(right) and all(
             _same_bound_identity(left=a, right=b)
             for a, b in zip(left, right, strict=True)

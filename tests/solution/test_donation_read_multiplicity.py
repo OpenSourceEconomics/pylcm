@@ -646,7 +646,7 @@ def _decide(
     for program in programs:
         by_dispatch.setdefault((_PERIOD, _REGIME), []).append(program)
     readers_by_dispatch = {
-        dispatch: unit_input_readers(programs=group)
+        dispatch: unit_input_readers(programs=tuple(group))
         for dispatch, group in by_dispatch.items()
     }
     return withhold_shared_donations(

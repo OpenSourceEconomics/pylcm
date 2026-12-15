@@ -8,7 +8,7 @@ from _lcm.simulation.random_address import (
     draw_window_keys,
     encode_agent_row,
 )
-from _lcm.typing import PRNGKeyND
+from _lcm.typing import PRNGKeyND, read_only_host_array
 from lcm.shocks import ShockName
 
 
@@ -30,8 +30,9 @@ def prepare_current_iid_keys(
             arguments=frozendict(
                 {
                     "key": key,
-                    "address_words": np.asarray(
-                        RandomAddress(kind="shock", name=name).words(), dtype=np.uint32
+                    "address_words": read_only_host_array(
+                        value=RandomAddress(kind="shock", name=name).words(),
+                        dtype=np.uint32,
                     ),
                     "agent_start": encode_agent_row(row=agent_slice.start),
                     "last_real_agent": encode_agent_row(row=original_n_agents - 1),

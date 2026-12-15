@@ -109,7 +109,8 @@ def canonical_generation_roots(
     return tuple(arrays)
 
 
-type _GenerationState = tuple[
+# The pickled state keeps the derived authority in a list of at most one entry.
+type _GenerationState = tuple[  # noqa: IMM002 - pickle: the persisted generation state keeps its list form
     str, str, Model, tuple[PytreeValue, ...], list[SolutionAuthority]
 ]
 
@@ -122,7 +123,7 @@ class CanonicalModelGeneration:
     declaration_fingerprint: str
     execution: Model
     roots: tuple[PytreeValue, ...]
-    _authority: list[SolutionAuthority] = field(default_factory=list, repr=False)
+    _authority: SolutionAuthority | None = field(default=None, repr=False)
     _authority_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def __getstate__(self) -> _GenerationState:
@@ -132,7 +133,7 @@ class CanonicalModelGeneration:
             self.declaration_fingerprint,
             self.execution,
             self.roots,
-            self._authority,
+            [] if self._authority is None else [self._authority],
         )
 
     def __setstate__(self, state: _GenerationState) -> None:
@@ -142,14 +143,15 @@ class CanonicalModelGeneration:
         object.__setattr__(self, "declaration_fingerprint", declaration_fingerprint)
         object.__setattr__(self, "execution", execution)
         object.__setattr__(self, "roots", roots)
-        object.__setattr__(self, "_authority", authority)
+        object.__setattr__(self, "_authority", authority[0] if authority else None)
         object.__setattr__(self, "_authority_lock", threading.Lock())
 
     def live_roots(self) -> tuple[PytreeValue, ...]:
         """Borrow original roots and already-published authority template storage."""
-        # Completed authorities are append-only. Do not take the authority lock:
-        # its producer may observe live roots while already holding that lock.
-        authorities = tuple(self._authority)
+        # A derived authority is set once. Do not take the authority lock: its
+        # producer may observe live roots while already holding that lock.
+        authority = self._authority
+        authorities = () if authority is None else (authority,)
         return (
             *self.roots,
             *(
@@ -169,18 +171,18 @@ class CanonicalModelGeneration:
     ) -> SolutionAuthority:
         """Derive authority at its original validation frontier, single-flight."""
         with self._authority_lock:
-            if not self._authority:
-                self._authority.append(
-                    build_solution_authority(
-                        regimes=self.execution._regimes,  # noqa: SLF001 - canonical generation owns this private lifecycle handoff
-                        flat_params=flat_params,
-                        ages=self.execution._time,  # noqa: SLF001 - canonical generation owns this private lifecycle handoff
-                        process_grid_resolver=process_grid_resolver,
-                        materializer=materializer,
-                        array_copier=array_copier,
-                    )
+            authority = self._authority
+            if authority is None:
+                authority = build_solution_authority(
+                    regimes=self.execution._regimes,  # noqa: SLF001 - canonical generation owns this private lifecycle handoff
+                    flat_params=flat_params,
+                    ages=self.execution._time,  # noqa: SLF001 - canonical generation owns this private lifecycle handoff
+                    process_grid_resolver=process_grid_resolver,
+                    materializer=materializer,
+                    array_copier=array_copier,
                 )
-            return self._authority[0]
+                object.__setattr__(self, "_authority", authority)
+            return authority
 
 
 @dataclass(kw_only=True)
@@ -192,11 +194,13 @@ class CanonicalGenerationCache:
     """
 
     capacity: int
-    _cached: OrderedDict[str, CanonicalModelGeneration] = field(
-        default_factory=OrderedDict, init=False
+    _cached: OrderedDict[str, CanonicalModelGeneration] = field(  # noqa: IMM001 - cache: LRU of generations for the process
+        default_factory=OrderedDict,  # noqa: IMM003 - cache: LRU of generations for the process
+        init=False,
     )
-    _live: weakref.WeakValueDictionary[str, CanonicalModelGeneration] = field(
-        default_factory=weakref.WeakValueDictionary, init=False
+    _live: weakref.WeakValueDictionary[str, CanonicalModelGeneration] = field(  # noqa: IMM001 - cache: weak custody of evicted generations still in use
+        default_factory=weakref.WeakValueDictionary,  # noqa: IMM003 - cache: weak custody of evicted generations still in use
+        init=False,
     )
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
 

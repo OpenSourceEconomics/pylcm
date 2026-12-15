@@ -350,14 +350,15 @@ def plan_resident_inventory(
     resident: dict[tuple[int, RegimeName], ResidentInventory] = {}
     for period in sorted(waves_by_period, reverse=True):
         for wave in waves_by_period[period]:
-            _walk_wave(
-                period=period,
-                wave=wave,
-                ledger=ledger,
-                footprints=footprints,
-                counts=counts,
-                live=live,
-                resident=resident,
+            resident.update(
+                _walk_wave(
+                    period=period,
+                    wave=wave,
+                    ledger=ledger,
+                    footprints=footprints,
+                    counts=counts,
+                    live=live,
+                )
             )
         _walk_period_folds(
             period=period,
@@ -416,11 +417,10 @@ def _walk_wave(
     wave: tuple[ScheduledUnit, ...],
     ledger: PlannedInputLiveness,
     footprints: frozendict[Hashable, ArtifactFootprint],
-    counts: dict[Hashable, int],
-    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],
-    resident: dict[tuple[int, RegimeName], ResidentInventory],
-) -> None:
-    """Record what one wave's units find resident, then commit the whole wave.
+    counts: dict[Hashable, int],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
+    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
+) -> frozendict[tuple[int, RegimeName], ResidentInventory]:
+    """Return what one wave's units find resident, then commit the whole wave.
 
     The three passes are ordered as the runtime dispatches them: every unit is
     measured against the state it starts from, all outputs land together, and
@@ -431,9 +431,14 @@ def _walk_wave(
     )
     for unit in wave:
         _fail_if_period_disagrees(unit=unit, period=period)
-        resident[(period, unit.regime)] = _resident_inventory(
-            unit=unit, wave=wave, live=snapshot
-        )
+    resident = frozendict(
+        {
+            (period, unit.regime): _resident_inventory(
+                unit=unit, wave=wave, live=snapshot
+            )
+            for unit in wave
+        }
+    )
     for unit in wave:
         _register_outputs(
             produces=unit.produces, footprints=footprints, ledger=ledger, live=live
@@ -442,6 +447,7 @@ def _walk_wave(
         _release_after_dispatch(
             dispatch=(period, unit.regime), ledger=ledger, counts=counts, live=live
         )
+    return resident
 
 
 def _walk_period_folds(
@@ -450,8 +456,8 @@ def _walk_period_folds(
     fold_dispatches: frozendict[tuple[int, RegimeName, RegimeName], Hashable],
     ledger: PlannedInputLiveness,
     footprints: frozendict[Hashable, ArtifactFootprint],
-    counts: dict[Hashable, int],
-    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],
+    counts: dict[Hashable, int],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
+    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
 ) -> None:
     """Register and commit the gated-edge folds that run after a period's waves."""
     for dispatch, produced in fold_dispatches.items():
@@ -470,7 +476,7 @@ def _register_outputs(
     produces: tuple[Hashable, ...],
     footprints: frozendict[Hashable, ArtifactFootprint],
     ledger: PlannedInputLiveness,
-    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],
+    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
 ) -> None:
     """Make the sized outputs of one dispatch resident, one entry per buffer.
 
@@ -564,8 +570,8 @@ def _release_after_dispatch(
     *,
     dispatch: Hashable,
     ledger: PlannedInputLiveness,
-    counts: dict[Hashable, int],
-    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],
+    counts: dict[Hashable, int],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
+    live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],  # noqa: IMM001 - footprint ledger stepped over every dispatch; rebuilding is quadratic
 ) -> None:
     """Decrement one dispatch's accesses and drop what the ledger would release."""
     for artifact in ledger.accesses_of(dispatch=dispatch):

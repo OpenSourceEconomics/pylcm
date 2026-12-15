@@ -750,7 +750,7 @@ class _FingerprintCertaintyEquivalent(CertaintyEquivalent):
         *,
         values: FloatND,
         weights: FloatND,
-        params: dict[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         del weights, params
         return jnp.asarray(values) + _CE_OFFSET
@@ -761,7 +761,7 @@ class _FingerprintCertaintyEquivalent(CertaintyEquivalent):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: dict[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         return LinearExpectation().aggregate_scaled(
             values=values, coefficients=coefficients, shifts=shifts, params=params
@@ -789,7 +789,7 @@ class _EqualitySpoofedCertaintyEquivalent(
         *,
         values: FloatND,
         weights: FloatND,
-        params: dict[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         del weights, params
         return jnp.asarray(values) + _SPOOFED_CE_OFFSET
@@ -800,7 +800,7 @@ class _EqualitySpoofedCertaintyEquivalent(
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: dict[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         return LinearExpectation().aggregate_scaled(
             values=values, coefficients=coefficients, shifts=shifts, params=params

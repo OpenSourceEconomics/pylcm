@@ -63,11 +63,11 @@ def make_eager_core(
     return _EagerCore(
         function=functools.partial(program.function, **program.static_kwargs),
         # Both trees were checked above to hold only shape descriptors.
-        arguments=cast(
+        arguments=cast(  # noqa: IMM008 - frozendict built here; narrows leaves checked above to shapes
             "frozendict[ReferenceName, ShapeDtypePytree]",
             frozendict(program.arguments),
         ),
-        internal_input_templates=cast(
+        internal_input_templates=cast(  # noqa: IMM008 - frozendict built here; narrows leaves checked above to shapes
             "frozendict[ReferenceName, ShapeDtypePytree]",
             frozendict(internal_input_templates),
         ),
@@ -184,8 +184,8 @@ class _EagerPlacement:
 
     core: _EagerCore
     """Immutable numerical callable and layout metadata for this invocation."""
-    results: dict[tuple[int, jax.ShapeDtypeStruct], jax.Array] = field(
-        default_factory=dict
+    results: dict[tuple[int, jax.ShapeDtypeStruct], jax.Array] = field(  # noqa: IMM001 - per-call placement memo, cleared at every call exit
+        default_factory=dict  # noqa: IMM003 - per-call placement memo, cleared at every call exit
     )
     """One placement per original identity and complete destination descriptor."""
 

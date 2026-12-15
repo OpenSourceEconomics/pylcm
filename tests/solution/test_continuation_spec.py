@@ -86,7 +86,7 @@ def test_only_reachable_targets_of_continuation_readers_publish_carries() -> Non
                 "value_only": frozendict({0: ("unused",)}),
             }
         ),
-        terminal_regimes=("needed", "unused"),
+        terminal_regimes=frozenset({"needed", "unused"}),
     )
     continuation_reader = EGM(
         savings_grid=LinSpacedGrid(start=0.0, stop=1.0, n_points=4)

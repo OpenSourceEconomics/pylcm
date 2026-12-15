@@ -471,7 +471,7 @@ def get_shock_average_reader(
     funcs: dict[str, Callable[..., FloatND]] = {
         "__interpolation_data__": _get_lookup_function(
             array_name=V_arr_name,
-            axis_names=[
+            axis_names=(
                 *condition_index_names,
                 *(
                     name
@@ -484,7 +484,7 @@ def get_shock_average_reader(
                     for name in array_state_names
                     if name in v_interpolation_info.discrete_states
                 ),
-            ],
+            ),
         )
     }
     continuous_coordinates = []
@@ -503,7 +503,7 @@ def get_shock_average_reader(
             continuous_coordinates.append(f"__{name}_coord__")
     funcs["__fval__"] = _get_interpolator(
         name_of_values_on_grid="__interpolation_data__",
-        axis_names=continuous_coordinates,
+        axis_names=tuple(continuous_coordinates),
     )
     inner = concatenate_functions(
         functions=funcs, targets="__fval__", set_annotations=True
@@ -662,7 +662,7 @@ class _ShockAverageReader:
 
     @no_type_check
     def __call__(self, **kwargs: EconFunctionArg) -> FloatND:
-        averaged, knots = self._average(kwargs)
+        averaged, knots = self._average(frozendict(kwargs))
         condition_index = []
         known = jnp.ones((), dtype=bool)
         for name, support in self.conditioners:
@@ -685,7 +685,7 @@ class _ShockAverageReader:
 
     @no_type_check
     def _average(
-        self, kwargs: dict[ReferenceName, EconFunctionArg]
+        self, kwargs: frozendict[ReferenceName, EconFunctionArg]
     ) -> tuple[FloatND, FloatND]:
         """Return the averaged value and its merged points for every combination.
 
@@ -743,11 +743,13 @@ class _ShockAverageReader:
             coefficients = jnp.ones(1, dtype=values.dtype)
             shifts = jnp.zeros(1, dtype=jnp.int32)
 
-        def shock_at(index: dict[str, ScalarInt]) -> FloatND:
+        def shock_at(
+            *, combo: ScalarInt, kept_combo: ScalarInt, node: ScalarInt
+        ) -> FloatND:
             return self.shock(
-                **{name: v[index["c"]] for name, v in condition_values.items()},
-                **{name: v[index["j"]] for name, v in kept_values.items()},
-                **{name: v[index["k"]] for name, v in draw_values.items()},
+                **{name: v[combo] for name, v in condition_values.items()},
+                **{name: v[kept_combo] for name, v in kept_values.items()},
+                **{name: v[node] for name, v in draw_values.items()},
                 **fixed,
             )
 
@@ -756,8 +758,10 @@ class _ShockAverageReader:
         grid = jnp.meshgrid(
             *(jnp.arange(n, dtype=jnp.int32) for n in shape), indexing="ij"
         )
+        combo_axis, kept_axis, node_axis = (axis.ravel() for axis in grid)
+        # `vmap` maps every keyword argument over its leading axis.
         shocks = jax.vmap(shock_at)(
-            {key: axis.ravel() for key, axis in zip("cjk", grid, strict=True)}
+            combo=combo_axis, kept_combo=kept_axis, node=node_axis
         ).reshape(shape)
         points = (
             kwargs[self.points_param]

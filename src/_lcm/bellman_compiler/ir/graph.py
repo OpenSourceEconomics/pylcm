@@ -16,7 +16,7 @@ Each factor keeps the bodies it came from, so the rules can read their facts.
 """
 
 import math
-from collections.abc import Callable, Hashable, Iterable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
@@ -25,7 +25,12 @@ import numpy as np
 from _lcm.bellman_compiler.ir.algebra import EXPECTATION, MAX_PLUS, Semiring
 from _lcm.bellman_compiler.ir.facts import Facts
 from _lcm.certainty_equivalent import CertaintyEquivalent
-from _lcm.typing import ArgumentTree, HostArray, QualifiedName
+from _lcm.typing import (
+    ArgumentTree,
+    HostArraySource,
+    QualifiedName,
+    ReadOnlyHostArray,
+)
 from lcm.typing import (
     FunctionName,
     ParameterName,
@@ -46,7 +51,7 @@ type VarKind = Literal["state", "action", "draw", "member"]
 MEMBER: VarName = "member~"
 
 
-def carries_member_axis(members: Iterable[str]) -> bool:
+def carries_member_axis(members: tuple[str, ...]) -> bool:
     """Return whether a regime's tables carry the `MEMBER` axis.
 
     pylcm gives every value a trailing members axis, of size 1 for a single. The
@@ -54,7 +59,7 @@ def carries_member_axis(members: Iterable[str]) -> bool:
     out, so a single's plan is the plain one-agent plan with no axis that no step
     reduces. This is the compiler's one condition on how many members a regime has.
     """
-    return len(tuple(members)) > 1
+    return len(members) > 1
 
 
 type FactorKind = Literal[
@@ -69,7 +74,15 @@ type FactorKind = Literal[
 ]
 
 # A variable's grid: its node values (codes for a discrete grid).
-type GridValues = HostArray | ValueND
+type GridValues = ReadOnlyHostArray | ValueND
+
+
+def read_only_grid(values: HostArraySource) -> ReadOnlyHostArray:
+    """Return a copy of a grid's node values on the host that refuses writes."""
+    arr = np.array(values)
+    arr.flags.writeable = False
+    return arr
+
 
 # What a factor was built from (a function, a law, a read), as printed.
 type FactorSource = str
@@ -269,7 +282,7 @@ class LoweringHooks:
     scope_mode: Literal["exact", "declared", "full"] = "exact"
     """Which scopes the scopes rule applied: exact, declared, or the full product."""
 
-    chunk_workspace: dict[str, int] = field(default_factory=dict)
+    chunk_workspace: dict[str, int] = field(default_factory=dict)  # noqa: IMM001, IMM003 - cache filled after lowering by `codegen.attach_chunk_workspace`
     """Each step's chunk workspace in bytes, measured by the code generator."""
 
 
@@ -283,10 +296,10 @@ class BellmanIR:
     periods: tuple[int, ...]
     """The periods the IR serves."""
 
-    vars: dict[VarName, Var]
+    vars: dict[VarName, Var]  # noqa: IMM001 - builder: lowering adds members and draws after the IR exists
     """Every variable, in canonical order: states, actions, draws."""
 
-    factors: list[Factor]
+    factors: list[Factor]  # noqa: IMM001 - builder: lowering appends, graph rules rewrite in place
     """Every factor."""
 
     states: tuple[VarName, ...]
@@ -301,25 +314,25 @@ class BellmanIR:
     target_order: tuple[RegimeName, ...]
     """Blocks in the order of the reachable targets."""
 
-    blocks: dict[RegimeName, tuple[VarName, ...]]
+    blocks: dict[RegimeName, tuple[VarName, ...]]  # noqa: IMM001 - builder: lowering adds each target's block
     """Each target regime's draws."""
 
     semiring: Semiring = MAX_PLUS
     """The default reduction over actions."""
 
-    bodies: dict[str, Facts] = field(default_factory=dict)
+    bodies: frozendict[str, Facts] = frozendict()
     """The facts of every regime function's body."""
 
-    exact_scopes: dict[FactorId, tuple[VarName, ...]] = field(default_factory=dict)
+    exact_scopes: dict[FactorId, tuple[VarName, ...]] = field(default_factory=dict)  # noqa: IMM001, IMM003 - builder: lowering and graph rules set scopes
     """Each factor's scope from the facts: what its bodies read."""
 
-    declared_scopes: dict[FactorId, tuple[VarName, ...]] = field(default_factory=dict)
+    declared_scopes: dict[FactorId, tuple[VarName, ...]] = field(default_factory=dict)  # noqa: IMM001, IMM003 - builder: lowering and graph rules set scopes
     """Each factor's scope from the declared arguments: what its bodies may read."""
 
     hooks: LoweringHooks | None = None
     """The front end's callbacks."""
 
-    action_semiring: dict[VarName, Semiring] = field(default_factory=dict)
+    action_semiring: frozendict[VarName, Semiring] = frozendict()
     """Actions reduced with another semiring than the default."""
 
     eliminate_first: tuple[VarName, ...] = ()
@@ -334,7 +347,7 @@ class BellmanIR:
     lottery: Lottery | None = None
     """A nonlinear certainty equivalent; None for expectations."""
 
-    notes: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)  # noqa: IMM001, IMM003 - builder: lowering and rules append notes
     """What the lowering and the rules decided, for printing."""
 
     members: tuple[str, ...] = ("self",)
@@ -374,7 +387,7 @@ class BellmanIR:
         """Return the semiring that reduces `var` (a draw's: the expectation)."""
         return EXPECTATION if var in self.draws else self.semiring_of(var)
 
-    def size(self, scope: Iterable[VarName]) -> int:
+    def size(self, scope: tuple[VarName, ...]) -> int:
         """Return the number of cells of a scope."""
         return math.prod(self.vars[v].size for v in scope)
 
@@ -387,7 +400,9 @@ class BellmanIR:
         """Return every target's draws."""
         return tuple(d for target in self.target_order for d in self.blocks[target])
 
-    def order(self, scope: Iterable[VarName]) -> tuple[VarName, ...]:
+    def order(
+        self, scope: frozenset[VarName] | tuple[VarName, ...]
+    ) -> tuple[VarName, ...]:
         """Return a scope in canonical axis order: states, actions, draws."""
         rank = {v: i for i, v in enumerate(self.axis_order)}
         return tuple(sorted(set(scope), key=rank.__getitem__))

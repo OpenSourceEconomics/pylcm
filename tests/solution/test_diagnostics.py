@@ -1,17 +1,21 @@
 """Runtime validation and verbosity remain independent in solve and simulate."""
 
+import json
 import logging
 import pickle
 from copy import copy, deepcopy
 from pathlib import Path
+from typing import Unpack
 from unittest.mock import Mock
 
 import jax.numpy as jnp
 import pytest
+from beartype.roar import BeartypeCallHintViolation
 from numpy.testing import assert_array_equal
 from pandas.testing import assert_frame_equal
 
 import _lcm.solution.validate_V as value_validation
+from _lcm.typing import read_only_host_array
 from _lcm.utils.logging import (
     LogLevel,
     get_logger,
@@ -34,6 +38,7 @@ from lcm.exceptions import (
 )
 from lcm.regime import Regime as UserRegime
 from lcm.typing import ContinuousAction, ContinuousState, FloatND, ScalarInt
+from tests.simulation._callback_types import DiagnosticEnrichment
 
 
 @categorical(ordered=False)
@@ -441,3 +446,26 @@ def test_runtime_checks_enrichment_failure_respects_output_policy(
         if log_level == "warning"
         else []
     )
+
+
+def _enrichment_through_a_refusing_engine_call(
+    **_: Unpack[DiagnosticEnrichment],
+) -> None:
+    """Stand in for the enrichment by an engine call that breaks its hints."""
+    read_only_host_array(value=json.loads('"not an array"'))
+
+
+def test_an_engine_hint_violation_in_the_enrichment_surfaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An engine bug in the NaN enrichment is raised, not logged as a warning."""
+    model = _make_model()
+    params = {**_HEALTHY_PARAMS, "discount_factor": float("nan")}
+    monkeypatch.setattr(
+        value_validation,
+        "_enrich_with_diagnostics",
+        _enrichment_through_a_refusing_engine_call,
+    )
+
+    with pytest.raises(BeartypeCallHintViolation, match="read_only_host_array"):
+        model.solve(params=params, log_level="warning")

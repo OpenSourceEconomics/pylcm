@@ -162,18 +162,20 @@ class SimulationRuntime:
     )
     """Pure host-operation executable profiles, without call-owned arrays."""
 
-    cache: dict[Hashable, CompiledSimulationProgram] = dataclasses.field(
-        default_factory=dict, repr=False
+    cache: dict[Hashable, CompiledSimulationProgram] = dataclasses.field(  # noqa: IMM001 - cache: compiled programs of the runtime, mutated under lock
+        default_factory=dict,  # noqa: IMM003 - cache: compiled programs of the runtime, mutated under lock
+        repr=False,
     )
     """Executable identities containing abstract metadata only."""
 
-    prepared: dict[tuple[int, str, Hashable], CompiledSimulationProgram] = (
-        dataclasses.field(default_factory=dict, repr=False)
+    prepared: dict[tuple[int, str, Hashable], CompiledSimulationProgram] = (  # noqa: IMM001 - cache: selected executable per period and program, mutated under lock
+        dataclasses.field(default_factory=dict, repr=False)  # noqa: IMM003 - cache: selected executable per period and program, mutated under lock
     )
     """Selected executable for each period and declared program identity."""
 
-    routes: dict[Hashable, _PreparedRoute] = dataclasses.field(
-        default_factory=dict, repr=False
+    routes: dict[Hashable, _PreparedRoute] = dataclasses.field(  # noqa: IMM001 - cache: prepared routes per abstract signature, mutated under lock
+        default_factory=dict,  # noqa: IMM003 - cache: prepared routes per abstract signature, mutated under lock
+        repr=False,
     )
     """Static preparation an exact repeat of one abstract signature reuses.
 
@@ -188,8 +190,9 @@ class SimulationRuntime:
     its own empty `routes`.
     """
 
-    in_flight: dict[Hashable, Future[CompiledSimulationProgram]] = dataclasses.field(
-        default_factory=dict, repr=False
+    in_flight: dict[Hashable, Future[CompiledSimulationProgram]] = dataclasses.field(  # noqa: IMM001 - cache: programs being compiled, mutated under lock
+        default_factory=dict,  # noqa: IMM003 - cache: programs being compiled, mutated under lock
+        repr=False,
     )
     """Transient shared results for keys whose candidates are being compiled."""
 

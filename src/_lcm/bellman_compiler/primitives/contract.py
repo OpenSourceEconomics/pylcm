@@ -19,7 +19,7 @@ from _lcm.bellman_compiler.primitives.registry import (
 
 def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     ins = [env[i] for i in step.inputs]
-    ws = [x for x in ins if isinstance(x, tb.Weight)]
+    ws = tuple(x for x in ins if isinstance(x, tb.Weight))
     ets = [x for x in ins if isinstance(x, tb.ETable)]
     out_axes = tuple(
         a for a in tb.union(*(t.axes for t in ins), order=ctx.order) if a in step.axes

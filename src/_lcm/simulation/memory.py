@@ -13,13 +13,12 @@ re-measured conservatively on every snapshot.
 """
 
 import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import cast
 
 import jax
 
-from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.execution.value_transfer import ResolvedValueTransfer
 from _lcm.simulation.host_operations import (
     ProfiledSimulationOperations,
@@ -35,7 +34,12 @@ from _lcm.simulation.residency import (
     union_buffer_footprints,
 )
 from _lcm.simulation.value_reads import PeriodSimulationReads
-from _lcm.typing import ArrayTree, PytreeByPeriod, PytreeValue, RegimeName
+from _lcm.typing import (
+    ArrayTree,
+    FootprintTree,
+    PytreeByPeriod,
+    PytreeValue,
+)
 from lcm.typing import ReferenceName
 
 # Fields already holding measured spans; the ledger binds them without a walk.
@@ -90,11 +94,11 @@ class SimulationMemory:
 
     def __post_init__(self) -> None:
         """Start the call's held, period and snapshot bookkeeping empty."""
-        self._held: list[PytreeByPeriod] = []
+        self._held: list[PytreeByPeriod] = []  # noqa: IMM001 - ledger: host intermediates the unit holds until its commit
         self._period_generation: int | None = None
         self._period_footprint = _EMPTY_FOOTPRINT
         self._period_stable = True
-        self._snapshots: dict[
+        self._snapshots: dict[  # noqa: IMM001 - cache: footprint snapshots per device set for the call
             tuple[jax.Device, ...] | None, tuple[tuple[int, int | None], _Footprint]
         ] = {}
         # The dataclass assigned the owner fields before `ledger` existed, so bind
@@ -120,7 +124,7 @@ class SimulationMemory:
             if name == "unit_inputs":
                 # Rebinding the unit roots has always discarded the temporaries
                 # held since the previous rebinding; release their owners too.
-                self._held = []
+                self._held = []  # noqa: IMM009 - ledger: rebinding the unit roots starts a new held list
                 self.ledger.release_prefix(prefix=_HELD_PREFIX)
             if _is_empty(tree=tree):
                 # Releasing an owner set needs no measurement, only an epoch.
@@ -181,11 +185,9 @@ class SimulationMemory:
             footprints=(self.outputs, measure_buffer_footprint(tree=tree))
         )
 
-    def replace_outputs(
-        self, *, tree: Sequence[dict[RegimeName, dict[int, PeriodRegimeSimulationData]]]
-    ) -> None:
+    def replace_outputs(self, *, tree: FootprintTree) -> None:
         """Reset publication metadata after offload and release of the old owners."""
-        self.outputs = measure_buffer_footprint(tree=tuple(tree))
+        self.outputs = measure_buffer_footprint(tree=tree)
 
     def set_derived(self, tree: PytreeValue) -> None:
         """Replace the current host adapter's live derived-input snapshot."""
@@ -406,7 +408,7 @@ def _replicate_onto_agent_mesh(
     return jax.tree.map(place, arguments)
 
 
-_REPLICAS: dict[
+_REPLICAS: dict[  # noqa: IMM001, IMM004 - cache: process-wide replicas keyed by source buffer, dropped with it by a weakref callback; no lock
     tuple[int, jax.NamedSharding], tuple[weakref.ref[jax.Array], jax.Array]
 ] = {}
 

@@ -198,11 +198,11 @@ def get_V_interpolator(
         Callable[..., ScalarFloat] | Callable[..., FloatND],
     ] = {}
 
-    _discrete_axes = [
+    _discrete_axes = tuple(
         state_prefix + var
         for var in v_interpolation_info.state_names
         if var in v_interpolation_info.discrete_states and var not in co_map_state_names
-    ]
+    )
 
     _out_name = "__interpolation_data__" if _need_interpolation else "__fval__"
     funcs[_out_name] = _get_lookup_function(
@@ -228,12 +228,12 @@ def get_V_interpolator(
         # An entered process keeps its axis in the array, and the lookup removes
         # every indexed axis ahead of it, so the axes left to interpolate are the
         # entered processes in state order followed by the continuous states.
-        _continuous_axes = [
+        _continuous_axes = tuple(
             f"__{var}_coord__"
             for var in v_interpolation_info.state_names
             if var in entered_process_names
             or var in v_interpolation_info.continuous_states
-        ]
+        )
         funcs["__fval__"] = _get_interpolator(
             name_of_values_on_grid="__interpolation_data__",
             axis_names=_continuous_axes,
@@ -330,7 +330,7 @@ def _get_V_interpolator_process_aware(
     if axis_coord_names:
         funcs[read_name] = _get_interpolator(
             name_of_values_on_grid=V_arr_name,
-            axis_names=axis_coord_names,
+            axis_names=tuple(axis_coord_names),
             pinned_axis_names=frozenset(axis.coord_name for axis in categorical_axes),
         )
     else:
@@ -338,7 +338,7 @@ def _get_V_interpolator_process_aware(
         # Use the ordinary reader's lookup rather than a zero-dimensional stencil.
         funcs[read_name] = _get_lookup_function(
             array_name=V_arr_name,
-            axis_names=[],
+            axis_names=(),
         )
     if categorical_axes:
         funcs["__fval__"] = _get_named_category_guard(
@@ -497,14 +497,14 @@ def _get_identity_coordinate(*, in_name: str) -> Callable[..., FloatND]:
 def _get_lookup_function(
     *,
     array_name: str,
-    axis_names: list[str],
+    axis_names: tuple[str, ...],
     retained_axis_names: frozenset[str] = frozenset(),
 ) -> Callable[..., FloatND]:
     """Create a function that emulates indexing into an array via named axes.
 
     Args:
         array_name: The name of the array into which the function indexes.
-        axis_names: List of strings with names for each axis in the array.
+        axis_names: Tuple of strings with names for each axis in the array.
         retained_axis_names: Names among `axis_names` to keep rather than index —
             an axis to be interpolated afterwards. It takes a full slice, so the
             axes left over are the retained ones in their own order followed by
@@ -517,7 +517,7 @@ def _get_lookup_function(
     """
     return _LookupWrapper(
         array_name=array_name,
-        axis_names=tuple(axis_names),
+        axis_names=axis_names,
         retained_axis_names=retained_axis_names,
     )
 
@@ -594,7 +594,7 @@ def _get_coordinate_finder(
 def _get_interpolator(
     *,
     name_of_values_on_grid: str,
-    axis_names: list[str],
+    axis_names: tuple[str, ...],
     pinned_axis_names: frozenset[str] = frozenset(),
 ) -> Callable[..., FloatND]:
     """Create a function interpolator via named axes.
@@ -614,7 +614,7 @@ def _get_interpolator(
     """
     return _Interpolator(
         name_of_values_on_grid=name_of_values_on_grid,
-        axis_names=tuple(axis_names),
+        axis_names=axis_names,
         pinned_axes=tuple(
             axis for axis, var in enumerate(axis_names) if var in pinned_axis_names
         ),

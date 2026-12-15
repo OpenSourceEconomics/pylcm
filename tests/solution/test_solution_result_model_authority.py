@@ -231,7 +231,7 @@ def test_published_generation_live_roots_include_lazy_authority_templates() -> N
     authority = generation.declared_authority(
         flat_params=flat, process_grid_resolver=None
     )
-    assert generation._authority[0] is authority
+    assert generation._authority is authority
     policy = authority.artifacts[
         ArtifactRef(step=0, regime="alive", key=SIMULATION_POLICY)
     ]

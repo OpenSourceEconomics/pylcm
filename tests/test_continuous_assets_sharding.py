@@ -9,7 +9,7 @@ CPU tests establish semantics and ownership only, never GPU performance.
 
 import dataclasses
 import logging
-from collections.abc import Callable, Hashable, Iterable, Sequence
+from collections.abc import Callable, Hashable
 from fractions import Fraction
 from functools import cache, partial
 from typing import Literal, Never, NotRequired, Unpack
@@ -42,7 +42,7 @@ from _lcm.simulation import chunk_admission
 from _lcm.simulation.chunk_planning import SimulationChunkProfile
 from _lcm.simulation.operand_placement import _OperandValue
 from _lcm.simulation.residency import DeviceBufferFootprint
-from _lcm.simulation.simulate import AgentChunkKwargs, AgentChunkResults
+from _lcm.simulation.simulate import AgentChunkInputs, AgentChunkResults
 from _lcm.typing import ArgumentTree, PytreeValue, ShapeDtypePytree
 from _lcm.variables import from_regime
 from lcm import (
@@ -161,9 +161,9 @@ class _CacheCommitArguments(TypedDict, closed=True):
 class _ReleaseArguments(TypedDict, closed=True):
     ledger: PlannedInputLiveness[Hashable, Hashable]
     registry: scheduler.BufferRegistry
-    artifacts: Iterable[Hashable]
+    artifacts: tuple[Hashable, ...] | frozenset[Hashable]
     arrays_by_artifact: frozendict[Hashable, jax.Array]
-    pending_outputs: Sequence[jax.Array]
+    pending_outputs: tuple[jax.Array, ...]
     closing_dispatch: Hashable
     logger: logging.Logger
     before_delete: NotRequired[BeforeArrayDelete | None]
@@ -835,10 +835,10 @@ def _assert_seventeen_rows(
     run_chunk = simulation._simulate_agent_chunk
     padded_calls = []
 
-    def observe_chunk(**call: Unpack[AgentChunkKwargs]) -> AgentChunkResults:
-        result = run_chunk(**call)
-        assert call["original_n_agents"] == 17
-        assert call["n_agents"] == 24
+    def observe_chunk(*, inputs: AgentChunkInputs) -> AgentChunkResults:
+        result = run_chunk(inputs=inputs)
+        assert inputs.original_n_agents == 17
+        assert inputs.n_agents == 24
         assert result["r0"][0].V_arr.shape[0] == 24
         padded_calls.append(24)
         return result

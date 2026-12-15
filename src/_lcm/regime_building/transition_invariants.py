@@ -87,15 +87,15 @@ def fail_if_transition_namespaces_are_mixed(
             bundle=bundle,
             plan=plan,
             processed_functions=processed_functions,
-            target_state_names=set(all_grids.get(target, frozendict({}))),
+            target_state_names=frozenset(all_grids.get(target, frozendict({}))),
         )
 
 
 def _functions_feeding(
     *,
-    roots: dict[str, UserFunction],
+    roots: frozendict[str, UserFunction],
     candidates: frozendict[str, UserFunction],
-) -> dict[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Return the unqualified functions the roots read, directly or through others.
 
     Args:
@@ -105,7 +105,7 @@ def _functions_feeding(
             another target's bundle, not to this regime's plain namespace.
 
     Returns:
-        Dictionary of the reachable candidate functions, excluding the roots.
+        Immutable mapping of the reachable candidate functions, excluding the roots.
 
     """
     found: dict[str, UserFunction] = {}
@@ -119,7 +119,7 @@ def _functions_feeding(
                 continue
             found[arg] = candidates[arg]
             frontier.append(candidates[arg])
-    return found
+    return frozendict(found)
 
 
 def _fail_if_joint_node_scopes_are_crossed(
@@ -157,7 +157,9 @@ def _fail_if_joint_node_scopes_are_crossed(
             for name in weight_names
             if name in processed_functions
         }
-        consumers |= _functions_feeding(roots=consumers, candidates=processed_functions)
+        consumers |= _functions_feeding(
+            roots=frozendict(consumers), candidates=processed_functions
+        )
 
         for consumer_name, consumer in consumers.items():
             foreign = sorted(
@@ -262,7 +264,7 @@ def _fail_if_a_read_next_state_has_no_value(
     bundle: frozendict[TransitionFunctionName, UserFunction],
     plan: TargetTransitionPlan,
     processed_functions: frozendict[str, UserFunction],
-    target_state_names: set[StateOrActionName],
+    target_state_names: frozenset[StateOrActionName],
 ) -> None:
     """Check that every `next_<state>` a law reads is produced and not a draw."""
     consumers: dict[str, UserFunction] = dict(bundle)
@@ -281,7 +283,9 @@ def _fail_if_a_read_next_state_has_no_value(
     # law consumes, `utility` above all, names an ordinary parameter: utility is
     # evaluated at this period's states, where no next-period value exists to
     # confuse it with.
-    consumers |= _functions_feeding(roots=consumers, candidates=processed_functions)
+    consumers |= _functions_feeding(
+        roots=frozendict(consumers), candidates=processed_functions
+    )
 
     for consumer_name, consumer in consumers.items():
         for arg in get_annotations(consumer):

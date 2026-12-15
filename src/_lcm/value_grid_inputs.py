@@ -251,7 +251,7 @@ def _is_categorical(values: UserGridValues) -> bool:
     )
 
 
-def _sample(array: np.ndarray) -> list[float | int | str | bool]:
+def _sample(array: np.ndarray) -> list[float | int | str | bool]:  # noqa: IMM001 - rendered by its list repr in fixed error messages
     """Return up to eight distinct offending values, in order of appearance."""
     items: list[float | int | str | bool] = np.asarray(array).ravel().tolist()
     return list(unique_in_order(items)[:8])

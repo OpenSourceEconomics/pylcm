@@ -88,7 +88,7 @@ def test_native_action_partition_replicates_active_owner_integrity(
         n_partitions=2,
         axis_name=ACTION_PARTITION_AXIS,
         members=SELF,
-        weights={"self": 1.0},
+        weights=frozendict({"self": 1.0}),
     )
 
     def local_flags() -> tuple[jax.Array, jax.Array]:

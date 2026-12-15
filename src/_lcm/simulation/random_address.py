@@ -14,6 +14,7 @@ from jax._src.dtypes import ExtendedDType
 from jaxtyping import Key, UInt32
 
 from _lcm.dtypes import canonical_float_dtype
+from _lcm.typing import frozen_host_array
 from lcm.typing import Float1D, FloatND, IntND, LoopIndex, ScalarInt
 
 RANDOM_ADDRESS_VERSION = "pylcm.random.v1"
@@ -60,7 +61,9 @@ def encode_agent_row(row: int) -> RowWords:
     """Encode an original row without narrowing its high bits in float32 mode."""
     if type(row) is not int or not 0 <= row < 2**64:
         raise ValueError(f"A random row must fit an unsigned 64-bit integer: {row!r}.")
-    return np.asarray((row // _WORD_BASE, row % _WORD_BASE), dtype=np.uint32)
+    return frozen_host_array(
+        np.asarray((row // _WORD_BASE, row % _WORD_BASE), dtype=np.uint32)
+    )
 
 
 def draw_window_keys(

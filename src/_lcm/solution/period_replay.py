@@ -107,7 +107,7 @@ type _KernelKwargsLeaf = (
 
 # Width per execution axis of every core: the plain dicts a capture pickles, or
 # the frozendicts they are validated into, or the capture metadata's JSON dicts.
-type CoreTileWidths = frozendict[str, frozendict[str, int]] | dict[str, dict[str, int]]
+type CoreTileWidths = frozendict[str, frozendict[str, int]] | dict[str, dict[str, int]]  # noqa: IMM002 - pickle and JSON: the plain dicts a capture stores, before validation
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -255,7 +255,7 @@ def _load_capture_payload(*, directory: Path) -> PeriodCapturePayload:
 
 
 def _fail_if_capture_entries_are_malformed(
-    obj: dict[str, object],  # noqa: PAN001 - an unpickled payload holds any object until narrowed
+    obj: dict[str, object],  # noqa: PAN001, IMM001 - pickle: an unpickled payload holds any object until narrowed
     /,
 ) -> None:
     """Refuse a capture lacking a required entry or holding one at the wrong type.
@@ -520,7 +520,9 @@ _SUPPORTED_LAYOUT_ROUTES = frozenset(
 
 
 def replay_period_on_recorded_layout(
-    *, directory: Path, devices: Sequence[jax.Device]
+    *,
+    directory: Path,
+    devices: Sequence[jax.Device],  # noqa: IMM001 - public entry re-exported by `lcm.persistence`; users pass `jax.devices()`, a list
 ) -> PeriodReplay:
     """Re-run a captured regime-period on the device layout it was solved on.
 

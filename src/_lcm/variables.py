@@ -48,7 +48,7 @@ def from_regime(
         action_order=user_regime.action_order,
         sharded_state_names=sharded_state_names,
     )
-    return Variables(info=frozendict(raw_info), order=tuple(ordered_names))
+    return Variables(info=raw_info, order=ordered_names)
 
 
 def get_grids(
@@ -106,7 +106,7 @@ def simulate_variables_from_regime(
     )
 
 
-def carried_state_grids(user_regime: UserRegime) -> dict[StateName, Grid]:
+def carried_state_grids(user_regime: UserRegime) -> frozendict[StateName, Grid]:
     """Return the simulate-phase grids of the regime's carried states.
 
     Carried states — declared via `Phased(solve=..., simulate=Grid)` — are
@@ -114,34 +114,38 @@ def carried_state_grids(user_regime: UserRegime) -> dict[StateName, Grid]:
     is the simulate-phase domain used to seed, classify, and validate the
     carried-forward value.
     """
-    return {
-        name: cast("Grid", spec.simulate)
-        for name, spec in user_regime.states.items()
-        if isinstance(spec, Phased) and callable(spec.solve)
-    }
+    return frozendict(
+        {
+            name: cast("Grid", spec.simulate)
+            for name, spec in user_regime.states.items()
+            if isinstance(spec, Phased) and callable(spec.solve)
+        }
+    )
 
 
-def _grid_states(user_regime: UserRegime) -> dict[StateName, Grid]:
+def _grid_states(user_regime: UserRegime) -> frozendict[StateName, Grid]:
     """Return the regime's states that are plain grids, excluding carried states.
 
     A carried state (declared via `Phased(solve=..., simulate=Grid)`) is a
     derived function in the solve phase, not a grid dimension, so it is
     omitted from the solve-phase state grids and variable info.
     """
-    return {
-        name: spec.solve if isinstance(spec, Phased) else spec
-        for name, spec in user_regime.states.items()
-        if isinstance(spec, Grid)
-        or (
-            isinstance(spec, Phased)
-            and isinstance(spec.solve, _ContinuousStochasticProcess)
-        )
-    }
+    return frozendict(
+        {
+            name: spec.solve if isinstance(spec, Phased) else spec
+            for name, spec in user_regime.states.items()
+            if isinstance(spec, Grid)
+            or (
+                isinstance(spec, Phased)
+                and isinstance(spec.solve, _ContinuousStochasticProcess)
+            )
+        }
+    )
 
 
 def _raw_variable_info(
     user_regime: UserRegime,
-) -> dict[StateOrActionName, VariableInfo]:
+) -> frozendict[StateOrActionName, VariableInfo]:
     """Derive `VariableInfo` for every state and action variable."""
     variables = _grid_states(user_regime) | dict(user_regime.actions)
     info: dict[StateOrActionName, VariableInfo] = {}
@@ -154,16 +158,16 @@ def _raw_variable_info(
             topology="continuous" if is_continuous else "discrete",
             is_process=is_process,
         )
-    return info
+    return frozendict(info)
 
 
 def _ordered_state_action_names(
     *,
-    info: dict[StateOrActionName, VariableInfo],
+    info: frozendict[StateOrActionName, VariableInfo],
     state_order: tuple[StateName, ...],
     action_order: tuple[ActionName, ...],
     sharded_state_names: frozenset[StateName],
-) -> list[StateOrActionName]:
+) -> tuple[StateOrActionName, ...]:
     """Order variables: discrete states, continuous states, actions.
 
     Each state topology group puts explicitly sharded states first and keeps
@@ -190,7 +194,7 @@ def _ordered_state_action_names(
         key=state_sort_key,
     )
 
-    ordered = [*discrete_states, *continuous_states, *action_order]
+    ordered = (*discrete_states, *continuous_states, *action_order)
     if len(ordered) != len(info) or set(ordered) != set(info):
         raise ValueError("Order and index do not match.")
     return ordered

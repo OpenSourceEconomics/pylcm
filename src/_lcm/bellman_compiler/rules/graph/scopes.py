@@ -20,7 +20,7 @@ from _lcm.bellman_compiler.rules.base import (
 )
 
 
-def _rewrite(*, target: GraphTarget) -> list[Decision]:
+def _rewrite(*, target: GraphTarget) -> tuple[Decision, ...]:
     ir = target.ir
     hooks_of(ir).scope_mode = "exact"
     outside = []
@@ -35,17 +35,17 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
                 # both, and say so (a fact-analysis bug)
                 outside.append(f"{f.id} reads {sorted(extra)}")
                 exact |= set(ir.declared_scopes[f.id])
-        f.scope = ir.order(exact)
+        f.scope = ir.order(frozenset(exact))
     narrowed = [
         f"{f.id}({len(f.scope)})" for f in ir.factors if f.id in ir.exact_scopes
     ]
     detail = "exact scopes from the bodies: " + ", ".join(narrowed)
     if outside:
         detail += "; NOT within the declared scopes: " + "; ".join(outside)
-    return [Decision("scopes", "applied", detail)]
+    return (Decision("scopes", "applied", detail),)
 
 
-def _off(*, target: GraphTarget) -> list[Decision]:
+def _off(*, target: GraphTarget) -> tuple[Decision, ...]:
     ir = target.ir
     mode = "declared" if "declared_scopes" in target.enabled else "full"
     hooks_of(ir).scope_mode = mode
@@ -59,7 +59,7 @@ def _off(*, target: GraphTarget) -> list[Decision]:
             # already reduced it
             acts = set() if f.kind == "outer_weight" else set(ir.actions)
             f.scope = ir.order(
-                set(ir.states)
+                frozenset(ir.states)
                 | acts
                 | declared_draws(ir=ir, names=ir.declared_scopes[f.id], out=f.out_var)
                 | ({MEMBER} & set(ir.declared_scopes[f.id]))
@@ -70,14 +70,14 @@ def _off(*, target: GraphTarget) -> list[Decision]:
         else "every factor spans all states and actions (the current shocks' weight: "
         "the states), plus the draws it reads"
     )
-    return [
+    return (
         Decision("scopes", "disabled", what),
         Decision(
             "declared_scopes",
             "applied" if mode == "declared" else "disabled",
             what,
         ),
-    ]
+    )
 
 
 SCOPES = GraphRule(
@@ -90,6 +90,8 @@ SCOPES = GraphRule(
 
 def declared_draws(
     *, ir: BellmanIR, names: tuple[VarName, ...], out: VarName | None
-) -> set[VarName]:
+) -> frozenset[VarName]:
     """Return the draws among `names` (but `out`)."""
-    return {v for v in names if v in ir.vars and ir.vars[v].kind == "draw" and v != out}
+    return frozenset(
+        v for v in names if v in ir.vars and ir.vars[v].kind == "draw" and v != out
+    )

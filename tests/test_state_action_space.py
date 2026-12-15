@@ -124,7 +124,7 @@ def test_state_action_space_replace_method() -> None:
     space = create_state_action_space(
         variables=variables,
         grids=grids,
-        states={"wealth": jnp.array([10.0, 20.0])},
+        states=frozendict({"wealth": jnp.array([10.0, 20.0])}),
     )
 
     new_space = space.replace(states=frozendict({"wealth": jnp.array([30.0, 40.0])}))

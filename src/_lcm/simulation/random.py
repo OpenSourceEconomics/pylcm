@@ -18,7 +18,7 @@ from _lcm.simulation.random_address import (
     draw_window_keys,
     encode_agent_row,
 )
-from _lcm.typing import PRNGKeyND
+from _lcm.typing import PRNGKeyND, frozen_host_array
 from lcm.exceptions import ExecutionPlanningError, InvalidSimulationInputError
 from lcm.typing import PRNGKey, UserSeed
 
@@ -109,7 +109,7 @@ def generate_simulation_keys(
     memory: SimulationMemory | None = None,
     period: int = 0,
     addresses: frozendict[str, RandomAddress] = frozendict({}),
-) -> tuple[PRNGKeyND, dict[str, PRNGKeyND]]:
+) -> tuple[PRNGKeyND, frozendict[str, PRNGKeyND]]:
     """Address each named innovation by original row and computational period.
 
     Return the root unchanged. Binding names remain the consumer's DAG names;
@@ -139,15 +139,18 @@ def generate_simulation_keys(
         if (
             original_rows.ndim != 1
             or original_rows.dtype.kind not in "iu"
-            or np.any(original_rows < 0)
-            or int(original_rows.max(initial=0)) >= n_initial_states
+            or np.any(np.less(original_rows, 0))
+            or int(np.asarray(original_rows, dtype=np.uint64).max(initial=0))
+            >= n_initial_states
         ):
             raise ExecutionPlanningError(
                 "Grouped random rows must belong to the population."
             )
         rows = np.asarray(original_rows, dtype=np.uint64)
         rows = np.minimum(rows, np.uint64(real - 1))
-        words = np.stack((rows >> np.uint64(32), rows), axis=-1).astype(np.uint32)
+        words = frozen_host_array(
+            np.stack((rows >> np.uint64(32), rows), axis=-1).astype(np.uint32)
+        )
         return key, run_simulation_operation(
             memory=memory,
             function=_generate_rowed_simulation_keys,
@@ -213,27 +216,29 @@ def _generate_windowed_simulation_keys(
     width: int,
     period: int | np.uint32 | Word = _INITIAL_PERIOD,
     addresses: tuple[tuple[int, ...], ...] | None = None,
-) -> dict[str, PRNGKeyND]:
+) -> frozendict[str, PRNGKeyND]:
     """Construct addressed keys directly for a dynamic original-row window."""
     real = n_initial_states if original_n_agents is None else original_n_agents
     last = encode_agent_row(real - 1)
     with jax.threefry_partitionable(partitionable):
-        return {
-            f"key_{name}": draw_window_keys(
-                key=key,
-                address_words=np.asarray(
-                    RandomAddress(kind="state", name=name).words()
-                    if addresses is None
-                    else addresses[index],
-                    dtype=np.uint32,
-                ),
-                agent_start=start,
-                last_real_agent=last,
-                agent_count=width,
-                period=period,
-            )
-            for index, name in enumerate(names)
-        }
+        return frozendict(
+            {
+                f"key_{name}": draw_window_keys(
+                    key=key,
+                    address_words=np.asarray(
+                        RandomAddress(kind="state", name=name).words()
+                        if addresses is None
+                        else addresses[index],
+                        dtype=np.uint32,
+                    ),
+                    agent_start=start,
+                    last_real_agent=last,
+                    agent_count=width,
+                    period=period,
+                )
+                for index, name in enumerate(names)
+            }
+        )
 
 
 def _generate_rowed_simulation_keys(
@@ -244,24 +249,26 @@ def _generate_rowed_simulation_keys(
     partitionable: bool,
     period: int | np.uint32 | Word = _INITIAL_PERIOD,
     addresses: tuple[tuple[int, ...], ...] | None = None,
-) -> dict[str, PRNGKeyND]:
+) -> frozendict[str, PRNGKeyND]:
     """Address grouped agents by their encoded original rows."""
     with jax.threefry_partitionable(partitionable):
-        return {
-            f"key_{name}": draw_row_keys(
-                key=key,
-                address_words=np.asarray(
-                    RandomAddress(kind="state", name=name).words()
-                    if addresses is None
-                    else addresses[index],
-                    dtype=np.uint32,
-                ),
-                row_high=rows[:, 0],
-                row_low=rows[:, 1],
-                period=period,
-            )
-            for index, name in enumerate(names)
-        }
+        return frozendict(
+            {
+                f"key_{name}": draw_row_keys(
+                    key=key,
+                    address_words=np.asarray(
+                        RandomAddress(kind="state", name=name).words()
+                        if addresses is None
+                        else addresses[index],
+                        dtype=np.uint32,
+                    ),
+                    row_high=rows[:, 0],
+                    row_low=rows[:, 1],
+                    period=period,
+                )
+                for index, name in enumerate(names)
+            }
+        )
 
 
 def draw_random_seed() -> int:

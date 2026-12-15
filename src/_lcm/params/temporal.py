@@ -1,7 +1,6 @@
 """Static time alignment and declared temporal-consumer metadata."""
 
 import inspect
-from typing import cast
 
 import jax.numpy as jnp
 import numpy as np
@@ -109,11 +108,8 @@ def align_time_varying(
     A NumPy table stays NumPy with its own dtype, so the canonical cast range-checks
     the supplied values rather than values JAX already narrowed.
     """
-    labels = (
-        value.periods
-        if value.periods is not None
-        else cast("tuple[TimeLabel, ...]", value.ages)
-    )
+    # Exactly one of the two is set; `TimeVarying` refuses anything else.
+    labels = value.periods if value.periods is not None else (value.ages or ())
     indices = time_gather_indices(
         labels=labels,
         kind="period" if value.periods is not None else "age",

@@ -330,11 +330,14 @@ from _lcm.typing import (
     PytreeByPeriod,
     PytreeValue,
     QualifiedName,
+    ReadOnlyHostArray,
     RegimeName,
     RegimeNamesToIds,
     RegimeParamsTemplateNode,
     SolutionResultBoundary,
     StateName,
+    frozen_host_array,
+    read_only_host_array,
 )
 from _lcm.user_regime_validation import (
     validate_composition_action_targets,
@@ -409,6 +412,7 @@ from lcm.shocks import (
     ShockGroup,
     ShockGroupName,
     ShockName,
+    ShockOverride,
     ShockPathsInput,
     SimulationInitialConditionsInput,
 )
@@ -2010,14 +2014,14 @@ class Model:
         # this is the first point at which the declaration can be checked at all.
         # Each phase contributes one collection of programs.
         fail_if_axis_widths_name_undeclared_axes(
-            axis_widths=prepared.execution_config.axis_widths,
+            axis_widths=tuple(prepared.execution_config.axis_widths),
             program_collections=(
                 _solve_programs(regimes=self._regimes),
                 _simulation_programs(regimes=self._regimes),
             ),
         )
         fail_if_axis_widths_name_undeclared_axes(
-            axis_widths=prepared.execution_config.axis_width_ceilings,
+            axis_widths=tuple(prepared.execution_config.axis_width_ceilings),
             program_collections=(
                 _solve_programs(regimes=self._regimes),
                 _simulation_programs(regimes=self._regimes),
@@ -4759,6 +4763,12 @@ class Model:
         taste_shock_seed = canonicalize_simulation_seed(
             seed=taste_shock_seed, name="taste_shock_seed"
         )
+        # The caller's NumPy arrays stay the caller's: the call holds read-only
+        # copies, so neither side can write the other's values.
+        if not isinstance(initial_conditions, pd.DataFrame):
+            initial_conditions = _read_only_host_inputs(inputs=initial_conditions)
+        if shock_paths is not None:
+            shock_paths = _read_only_host_inputs(inputs=shock_paths)
         published_solution = solution
         node_axis_inputs = None
         if self._node_axis_adapter is not None:
@@ -4955,6 +4965,12 @@ class Model:
                         array_writer=entry_allocations,
                         ages=self._time,
                         use_categorical_codes=use_categorical_codes,
+                    )
+                if not isinstance(initial_conditions, pd.DataFrame):
+                    # The lowerings above build host arrays of their own; the
+                    # call holds every one read-only from here on.
+                    initial_conditions = _read_only_host_inputs(
+                        inputs=initial_conditions
                     )
                 if entry_allocations is not None:
                     entry_allocations.publish(stage="initial", tree=initial_conditions)
@@ -5906,7 +5922,9 @@ class Model:
                         period=period,
                         n_agents=n_rows,
                         arguments=decision_arguments(
-                            active_agents=np.ones(n_rows, dtype=np.bool_),
+                            active_agents=frozen_host_array(
+                                np.ones(n_rows, dtype=np.bool_)
+                            ),
                             states=space.states,
                             discrete_actions=frozendict(
                                 {n: grids[n] for n in space.discrete_actions}
@@ -6674,6 +6692,9 @@ class Model:
             template=self._params_template,
             required=True,
         )
+        # The caller's NumPy leaves stay the caller's: the call holds read-only
+        # copies from here on.
+        flat_params = _read_only_host_leaves(flat_params)
         flat_params = convert_series_in_params(
             flat_params=flat_params,
             ages=self._time,
@@ -6716,10 +6737,12 @@ class Model:
         )
         flat_params = materialize_granular_transition_params(
             flat_params=flat_params,
-            expansions={
-                regime_name: regime.granular_param_expansions
-                for regime_name, regime in self._regimes.items()
-            },
+            expansions=frozendict(
+                {
+                    regime_name: regime.granular_param_expansions
+                    for regime_name, regime in self._regimes.items()
+                }
+            ),
         )
         ordinary_flat_params = flat_params
         if self.shocks:
@@ -7674,4 +7697,39 @@ def _exact_envelope_capacity_hint(*, solver: Solver | None) -> str:
         f"covers one resource cell with more than {dcegm.envelope.max_runs} runs, so "
         "NaN values (often all of them) can mean that capacity was exceeded. If the "
         "causes above do not apply, raise `ExactEnvelope(max_runs=...)`."
+    )
+
+
+def _read_only_host_leaves[Tree](tree: Tree) -> Tree:
+    """`tree` with each caller NumPy leaf replaced by a read-only copy.
+
+    One array object in several slots becomes one copy in all of them, so the
+    engine still sees the slots share a leaf. Any other leaf is unchanged.
+    """
+    copies: dict[int, ReadOnlyHostArray] = {}
+
+    def read_only[Leaf](leaf: Leaf) -> Leaf | ReadOnlyHostArray:
+        if not isinstance(leaf, np.ndarray):
+            return leaf
+        if id(leaf) not in copies:
+            copies[id(leaf)] = read_only_host_array(value=leaf)
+        return copies[id(leaf)]
+
+    return jax.tree.map(read_only, tree)
+
+
+def _read_only_host_inputs[
+    Value: (
+        jax.Array | np.ndarray | pd.Series | pd.Categorical | ShockOverride,
+        jax.Array | np.ndarray | ShockOverride,
+        jax.Array | np.ndarray,
+    )
+](*, inputs: Mapping[StateName, Value]) -> frozendict[StateName, Value]:
+    """Replace each caller NumPy array in `inputs` by a read-only copy.
+
+    A tagged shock value carries its array as a pytree leaf, so it is copied
+    the same way; device arrays and pandas objects pass unchanged.
+    """
+    return frozendict(
+        {name: _read_only_host_leaves(value) for name, value in inputs.items()}
     )

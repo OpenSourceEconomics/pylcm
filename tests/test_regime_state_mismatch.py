@@ -630,10 +630,10 @@ def test_both_ordered_different_categories_ambiguous_raises() -> None:
     """Both ordered with ambiguous merge should raise."""
     # p < r and q < r — p vs q ordering is undetermined
     result = _merge_ordered_categories(
-        [
+        (
             ("regime_a", ("p", "r")),
             ("regime_b", ("q", "r")),
-        ]
+        )
     )
     assert result is None
 
@@ -642,10 +642,10 @@ def test_both_ordered_different_categories_unique_merge() -> None:
     """Both ordered with unique topological merge should succeed."""
     # p < q from regime_a, q < r from regime_b → p < q < r
     result = _merge_ordered_categories(
-        [
+        (
             ("regime_a", ("p", "q")),
             ("regime_b", ("q", "r")),
-        ]
+        )
     )
     assert result == ("p", "q", "r")
 
@@ -654,10 +654,10 @@ def test_both_ordered_contradictory_raises() -> None:
     """Contradictory orderings (cycle) should fail merge."""
     # a < b from regime_a, b < a from regime_b → cycle
     result = _merge_ordered_categories(
-        [
+        (
             ("regime_a", ("a", "b")),
             ("regime_b", ("b", "a")),
-        ]
+        )
     )
     assert result is None
 

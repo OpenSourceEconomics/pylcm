@@ -9,12 +9,13 @@ import contextlib
 import dataclasses
 import functools
 import logging
-from collections.abc import Callable, Mapping, Sequence
-from typing import NoReturn, NotRequired, TypedDict, cast
+from collections.abc import Callable, Mapping
+from typing import NoReturn, cast
 
 import jax
 import numpy as np
 import pandas as pd
+from beartype.roar import BeartypeException
 from dags import get_ancestors
 from jax import numpy as jnp
 from jaxtyping import Int32
@@ -28,7 +29,6 @@ from _lcm.dtypes import (
 from _lcm.engine import PeriodRegimeSimulationData, Regime, placed_devices_for_ids
 from _lcm.execution.execution_plan import ResolvedExecution
 from _lcm.params.edges import regime_kernel_params
-from _lcm.post_decision_bound import PostDecisionBoundSpec
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.processes.joint_normal_lowering import (
     coordinate_names,
@@ -41,9 +41,10 @@ from _lcm.regime_building.Q_and_F import _BoundFeasibility, _get_feasibility
 from _lcm.simulation import population_operations
 from _lcm.simulation.action_grids import PreflightActionGrids
 from _lcm.simulation.agent_devices import simulation_agent_devices
+from _lcm.simulation.agent_groups import read_only
 from _lcm.simulation.assembly import slice_array
 from _lcm.simulation.current_iid_entry import SuppliedEntryFrames
-from _lcm.simulation.host_operations import ProfiledSimulationOperations, _BuilderInput
+from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.memory import (
     SimulationMemory,
     run_simulation_operation,
@@ -78,19 +79,20 @@ from _lcm.transition_checks import (
 from _lcm.typing import (
     ActionName,
     ConstraintFunction,
-    ConstraintFunctionsMapping,
-    EconFunctionsMapping,
     FlatParams,
     HostArray,
     InitialConditions,
     ParamsLeaf,
     PytreeValue,
     QualifiedName,
+    ReadOnlyHostArray,
     RegimeIdsToNames,
     RegimeName,
     RegimeNamesToIds,
     StateName,
     StatesPerRegime,
+    frozen_host_array,
+    read_only_host_array,
 )
 from _lcm.utils.containers import by_position, invert_regime_ids, values_in_order
 from _lcm.utils.dispatchers import map_over_leading_axis
@@ -138,16 +140,6 @@ _PREFLIGHT_OPERATIONS = ProfiledSimulationOperations()
 type _HostIntArray = Int32[np.ndarray, "..."]
 
 
-class _FeasibilityInputs(TypedDict):
-    """Named canonical inputs of the combined-feasibility builder."""
-
-    functions: EconFunctionsMapping
-    constraints: ConstraintFunctionsMapping
-    constraint_order: tuple[str, ...]
-    bound_specs: NotRequired[tuple[PostDecisionBoundSpec, ...]]
-    bound_periods: NotRequired[tuple[int, ...]]
-
-
 type _DiscreteInitialSpec = tuple[str, tuple[int, ...], tuple[int, ...]]
 
 
@@ -159,7 +151,7 @@ class _InitialCohorts:
     periods: tuple[int, ...]
 
 
-def validate_simulation_inputs(  # noqa: C901
+def validate_simulation_inputs(  # noqa: C901, PLR0912, PLR0915
     *,
     initial_conditions: InitialConditions,
     regimes: frozendict[RegimeName, Regime],
@@ -249,6 +241,7 @@ def validate_simulation_inputs(  # noqa: C901
             producers=producers,
             process_grid_resolver=process_grid_resolver,
         )
+        speculative_error: Exception | None = None
         try:
             try:
                 cohorts = _read_initial_cohorts(
@@ -304,55 +297,72 @@ def validate_simulation_inputs(  # noqa: C901
                 raise
             except ExecutionPlanningError, MemoryError, jax.errors.JaxRuntimeError:
                 raise
-            # Re-evaluate user-law failures in legacy order; resource failures and
-            # unsupported checks above must never enter this diagnostic retry.
-            except Exception:  # noqa: BLE001
+            # Re-evaluate user-law failures in legacy order; resource failures,
+            # unsupported checks and hint violations never enter this diagnostic
+            # retry, and the retry never ends quietly: below, a failure it does
+            # not reproduce is raised as it was.
+            except BeartypeException:
+                raise
+            # The summary declined a check it cannot run reduced: the serial
+            # route runs it, and nothing failed.
+            except _SerialValidationRequired:
+                accepted = False
+            except Exception as error:  # noqa: BLE001 - raised after the serial pass
+                speculative_error = error
                 accepted = False
         finally:
             summary.close()
         if accepted:
             return
+        # The speculative error's traceback holds this frame, so the name is
+        # cleared on every exit: a reference cycle would keep the pass's
+        # arrays alive until the cyclic collector runs.
         try:
-            validate_initial_conditions(
-                original_n_agents=original_n_agents,
-                initial_conditions=initial_conditions,
-                regimes=regimes,
-                regime_names_to_ids=regime_names_to_ids,
-                flat_params=flat_params,
-                ages=ages,
-                process_grid_resolver=process_grid_resolver,
-                action_grid_resolver=action_grid_resolver,
-                memory=memory,
-                supplied_frames=supplied_frames,
-            )
-        except InvalidInitialConditionsError as error:
-            raise_or_warn(logger=logger, error=error)
-        _validate_transition_sequence(
-            regimes=regimes,
-            flat_params=flat_params,
-            ages=ages,
-            logger=logger,
-            summary=None,
-            process_grid_resolver=process_grid_resolver,
-            simulation_memory=memory,
-            simulation_producers=producers,
-        )
-        with contextlib.closing(
-            _ValidationSummary(
-                memory=memory,
-                producers=producers,
-                process_grid_resolver=process_grid_resolver,
-            )
-        ) as summary:
-            validate_off_grid_transitions(
+            try:
+                validate_initial_conditions(
+                    original_n_agents=original_n_agents,
+                    initial_conditions=initial_conditions,
+                    regimes=regimes,
+                    regime_names_to_ids=regime_names_to_ids,
+                    flat_params=flat_params,
+                    ages=ages,
+                    process_grid_resolver=process_grid_resolver,
+                    action_grid_resolver=action_grid_resolver,
+                    memory=memory,
+                    supplied_frames=supplied_frames,
+                )
+            except InvalidInitialConditionsError as error:
+                raise_or_warn(logger=logger, error=error)
+            _validate_transition_sequence(
                 regimes=regimes,
                 flat_params=flat_params,
                 ages=ages,
                 logger=logger,
-                mandatory_only=True,
-                summary=summary,
+                summary=None,
                 process_grid_resolver=process_grid_resolver,
+                simulation_memory=memory,
+                simulation_producers=producers,
             )
+            with contextlib.closing(
+                _ValidationSummary(
+                    memory=memory,
+                    producers=producers,
+                    process_grid_resolver=process_grid_resolver,
+                )
+            ) as summary:
+                validate_off_grid_transitions(
+                    regimes=regimes,
+                    flat_params=flat_params,
+                    ages=ages,
+                    logger=logger,
+                    mandatory_only=True,
+                    summary=summary,
+                    process_grid_resolver=process_grid_resolver,
+                )
+            if speculative_error is not None:
+                raise speculative_error
+        finally:
+            speculative_error = None
 
 
 def transition_preflight_memory(
@@ -781,7 +791,9 @@ class _CarrierWriter:
         del name
         return self.memory.run(
             function=_cast_carrier,
-            arguments=frozendict({"value": np.asarray(value, dtype=dtype)}),
+            arguments=frozendict(
+                {"value": read_only_host_array(value=value, dtype=dtype)}
+            ),
             agent_arg_names=("value",),
             static_arguments=frozendict({"dtype": dtype.str}),
             agent_outputs=True,
@@ -1480,7 +1492,9 @@ def _merged_regime_params(
     )
 
 
-def _format_missing_states_message(*, missing: set[str], required: set[str]) -> str:
+def _format_missing_states_message(
+    *, missing: frozenset[str], required: frozenset[str]
+) -> str:
     """Format an error message for missing initial states.
 
     Provides a specific hint when 'age' is missing, since users often omit it.
@@ -1513,8 +1527,8 @@ def _collect_state_name_errors(
     regime_id_arr: Int1D,
     regime_ids_to_names: RegimeIdsToNames,
     regimes: frozendict[RegimeName, Regime],
-    valid_regime_names: set[RegimeName],
-) -> list[str]:
+    valid_regime_names: frozenset[RegimeName],
+) -> tuple[str, ...]:
     """Collect errors about missing or unknown state names.
 
     Only states from regimes that appear in `regime_id_arr` are required. States
@@ -1530,7 +1544,7 @@ def _collect_state_name_errors(
         valid_regime_names: Set of valid regime names.
 
     Returns:
-        List of error message strings (empty if everything is valid).
+        Error message strings (empty if everything is valid).
 
     """
     errors: list[str] = []
@@ -1554,7 +1568,9 @@ def _collect_state_name_errors(
     missing = required_states - provided_states
     if missing:
         errors.append(
-            _format_missing_states_message(missing=missing, required=required_states)
+            _format_missing_states_message(
+                missing=frozenset(missing), required=frozenset(required_states)
+            )
         )
 
     extra = provided_states - all_known_states
@@ -1564,7 +1580,7 @@ def _collect_state_name_errors(
             f"Valid states are: {sorted(all_known_states)}"
         )
 
-    return errors
+    return tuple(errors)
 
 
 def _collect_structural_errors(
@@ -1575,7 +1591,7 @@ def _collect_structural_errors(
     regime_names_to_ids: RegimeNamesToIds,
     regimes: frozendict[RegimeName, Regime],
     ages: TimeAxis,
-) -> list[str]:
+) -> tuple[str, ...]:
     """Collect errors about regime names, state names, age values, and array shapes.
 
     Args:
@@ -1596,7 +1612,7 @@ def _collect_structural_errors(
     if regime_id_arr.size == 0:
         errors.append("initial_nodes must not be empty.")
 
-    valid_regime_names = set(regimes.keys())
+    valid_regime_names = frozenset(regimes)
 
     errors.extend(
         _collect_state_name_errors(
@@ -1619,7 +1635,7 @@ def _collect_structural_errors(
 
     # Early exit before value-level checks if names/shapes are wrong
     if errors:
-        return errors
+        return tuple(errors)
 
     # Validate that all age values are grid points in the active precision.
     age_values = initial_states["age"]
@@ -1658,7 +1674,7 @@ def _collect_structural_errors(
                 f"at their starting age:\n{details}"
             )
 
-    return errors
+    return tuple(errors)
 
 
 def _collect_feasibility_errors(
@@ -1676,7 +1692,7 @@ def _collect_feasibility_errors(
     memory: SimulationMemory | None = None,
     supplied_frames: SuppliedEntryFrames | None = None,
     original_n_agents: int | None = None,
-) -> list[str]:
+) -> tuple[str, ...]:
     """Collect errors about action feasibility for each agent.
 
     Args:
@@ -1689,7 +1705,7 @@ def _collect_feasibility_errors(
         ages: TimeAxis for the model.
 
     Returns:
-        List of error message strings (empty if everything is feasible).
+        Error message strings (empty if everything is feasible).
 
     """
     if original_n_agents is not None and (
@@ -1742,7 +1758,7 @@ def _collect_feasibility_errors(
             if msg is not None:
                 errors.append(msg)
 
-    return errors
+    return tuple(errors)
 
 
 def _validate_discrete_state_values(
@@ -1908,20 +1924,40 @@ def _regime_feasibility_function(
     *, regime: Regime, memory: SimulationMemory | None
 ) -> ConstraintFunction | _BoundFeasibility:
     """Compose the regime's feasibility, reusing the budgeted owner's composition."""
-    inputs: _FeasibilityInputs = {
-        "functions": regime.simulation.functions,
-        "constraints": regime.simulation.constraints,
-        "constraint_order": regime.simulation.constraint_order,
-    }
-    if any(bound.kind == "dag" for bound in regime.simulation.post_decision_bounds):
-        inputs.update(
-            bound_specs=regime.simulation.post_decision_bounds,
-            bound_periods=regime.active_periods,
+    functions = regime.simulation.functions
+    constraints = regime.simulation.constraints
+    simulation = regime.simulation
+    dag_bounds = any(bound.kind == "dag" for bound in simulation.post_decision_bounds)
+    if not dag_bounds:
+        # Named without bounds, the composition is shared with the transition
+        # checks' identical request.
+        if memory is None:
+            return _get_feasibility(
+                functions=functions,
+                constraints=constraints,
+                constraint_order=simulation.constraint_order,
+            )
+        return memory.producers.built(
+            builder=_get_feasibility,
+            functions=functions,
+            constraints=constraints,
+            constraint_order=simulation.constraint_order,
         )
     if memory is None:
-        return _get_feasibility(**inputs)
+        return _get_feasibility(
+            functions=functions,
+            constraints=constraints,
+            constraint_order=simulation.constraint_order,
+            bound_specs=simulation.post_decision_bounds,
+            bound_periods=regime.active_periods,
+        )
     return memory.producers.built(
-        builder=_get_feasibility, **cast("dict[str, _BuilderInput]", inputs)
+        builder=_get_feasibility,
+        functions=functions,
+        constraints=constraints,
+        constraint_order=simulation.constraint_order,
+        bound_specs=simulation.post_decision_bounds,
+        bound_periods=regime.active_periods,
     )
 
 
@@ -2016,7 +2052,7 @@ class _RegimeFeasibility:
     """Per-agent state arrays read by the regime's feasibility function."""
     flat_actions: frozendict[ActionName, FloatND | IntND]
     """Flat action grid the verdict was evaluated on; empty without actions."""
-    idx_arr: Int1D | _HostIntArray
+    idx_arr: Int1D | ReadOnlyHostArray
     """Agent indices of the regime, in verdict order."""
     state_names: tuple[StateName, ...]
     """State names of the regime's simulation phase."""
@@ -2078,7 +2114,7 @@ def _check_regime_feasibility(
     if verdict is None:
         return None
     infeasible_mask = np.logical_not(np.asarray(verdict.feasible))
-    infeasible_indices = np.asarray(verdict.idx_arr)[infeasible_mask].tolist()
+    infeasible_indices = tuple(np.asarray(verdict.idx_arr)[infeasible_mask].tolist())
     if not infeasible_indices:
         return None
 
@@ -2116,7 +2152,7 @@ def physical_state_at_row(
     row: int,
     regime_params: frozendict[QualifiedName, ParamsLeaf],
     memory: SimulationMemory | None,
-) -> dict[StateName, float | str]:
+) -> dict[StateName, float | str]:  # noqa: IMM001 - I/O boundary: its dict repr is the state printed in user-facing NoFeasibleActionError messages
     """Name one agent's state in the coordinates the user declared.
 
     Discrete codes become category labels. Each joint-normal group's internal
@@ -2193,7 +2229,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
     feasibility_func = _regime_feasibility_function(regime=regime, memory=memory)
     accepted = get_union_of_args([feasibility_func])
 
-    action_names = list(regime.solution.action_names)
+    action_names = tuple(regime.solution.action_names)
 
     # Build the state-action space with runtime-supplied grid points
     # substituted. The base grid's `to_jax()` raises for runtime-supplied
@@ -2215,14 +2251,14 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
     # An action-free regime has exactly one (empty) action combination, so its
     # constraints are evaluated on states and parameters alone.
     if not action_names:
-        flat_actions: dict[ActionName, FloatND | IntND] = {}
+        flat_actions: frozendict[ActionName, FloatND | IntND] = frozendict()
     elif action_grid_resolver is None:
         flat_actions = _build_flat_action_grid(
             action_names=action_names, grids=frozendict(action_grids)
         )
     else:
         flat_actions = action_grid_resolver.resolve(
-            action_names=tuple(action_names),
+            action_names=action_names,
             grids=frozendict(action_grids),
             retained_arrays=(state_action_space.states, state_action_space.actions),
         )
@@ -2248,25 +2284,31 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
                     "states": frozendict(
                         {name: initial_states[name] for name in selected_names}
                     ),
-                    "indices": np.array(agent_indices, dtype=np.int32),
-                    "periods": np.array(
-                        (
-                            cohorts.periods
-                            if cohorts is not None
-                            else resolve_initial_periods(
-                                ages=ages, initial_ages=initial_states["age"]
-                            )[0]
+                    "indices": frozen_host_array(
+                        np.array(agent_indices, dtype=np.int32)
+                    ),
+                    "periods": frozen_host_array(
+                        np.array(
+                            (
+                                cohorts.periods
+                                if cohorts is not None
+                                else resolve_initial_periods(
+                                    ages=ages, initial_ages=initial_states["age"]
+                                )[0]
+                            )
+                            if needs_period
+                            else (),
+                            dtype=np.int32,
                         )
-                        if needs_period
-                        else (),
-                        dtype=np.int32,
                     ),
                 }
             ),
             static_arguments=frozendict({"needs_period": needs_period}),
         )
         idx_arr = (
-            None if summary is not None else np.array(agent_indices, dtype=np.int32)
+            None
+            if summary is not None
+            else read_only(np.array(agent_indices, dtype=np.int32))
         )
     else:
         idx_arr = jnp.array(agent_indices, dtype=jnp.int32)
@@ -2316,7 +2358,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
                 agent_states=frozendict(agent_states),
                 action_kwargs=frozendict(action_kwargs),
                 filtered_params=frozendict(filtered_params),
-                flat_actions=frozendict(flat_actions),
+                flat_actions=flat_actions,
                 memory=memory,
             )
         except TypeError as exc:
@@ -2324,7 +2366,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
                 exc=exc,
                 regime_name=regime_name,
                 regime=regime,
-                agent_states=agent_states,
+                agent_states=frozendict(agent_states),
             )
         any_feasible = _validate_initial_bound_status(
             any_feasible=any_feasible, regime=regime, regime_name=regime_name
@@ -2364,8 +2406,8 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
             ages=ages,
         ),
         agent_states=frozendict(agent_states),
-        flat_actions=frozendict(flat_actions),
-        idx_arr=cast("Int1D | _HostIntArray", idx_arr),
+        flat_actions=flat_actions,
+        idx_arr=cast("Int1D | ReadOnlyHostArray", idx_arr),
         state_names=tuple(state_names),
     )
 
@@ -2441,12 +2483,12 @@ def _gather_feasibility_inputs(
     indices: Int1D | _HostIntArray,
     periods: Int1D | _HostIntArray,
     needs_period: bool,
-) -> dict[str, jax.Array]:
+) -> frozendict[str, jax.Array]:
     """Gather the host-selected cohort without dynamic-size device reads."""
     selected = {name: values[indices] for name, values in states.items()}
     if needs_period:
         selected["period"] = jnp.asarray(periods)[indices]
-    return selected
+    return frozendict(selected)
 
 
 @jax.jit
@@ -2585,10 +2627,10 @@ def _per_constraint_feasibility(
     agent_states: frozendict[str, FloatND | IntND],
     regime_params: frozendict[QualifiedName, ParamsLeaf],
     flat_actions: frozendict[ActionName, FloatND | IntND],
-    idx_arr: Int1D | _HostIntArray,
-    infeasible_indices: Sequence[int],
+    idx_arr: Int1D | ReadOnlyHostArray,
+    infeasible_indices: tuple[int, ...],
     memory: SimulationMemory | None = None,
-) -> dict[str, np.ndarray]:
+) -> frozendict[str, np.ndarray]:
     """Per-constraint feasibility for the infeasible agents.
 
     For each constraint, returns a boolean array (one entry per infeasible
@@ -2605,7 +2647,7 @@ def _per_constraint_feasibility(
     constraints = regime.simulation.constraints
     functions = regime.simulation.functions
     if not constraints or not agent_states:
-        return {}
+        return frozendict()
 
     infeasible_positions = np.flatnonzero(
         np.isin(np.asarray(idx_arr), np.asarray(infeasible_indices))
@@ -2616,8 +2658,8 @@ def _per_constraint_feasibility(
         arguments=frozendict(
             {
                 "states": agent_states,
-                "indices": infeasible_positions.astype(np.int32),
-                "periods": np.empty(0, dtype=np.int32),
+                "indices": frozen_host_array(infeasible_positions.astype(np.int32)),
+                "periods": frozen_host_array(np.empty(0, dtype=np.int32)),
             }
         ),
         static_arguments=frozendict({"needs_period": False}),
@@ -2657,7 +2699,7 @@ def _per_constraint_feasibility(
             memory=memory,
         )
         out[name] = np.asarray(any_feasible)
-    return out
+    return frozendict(out)
 
 
 def _raise_feasibility_type_error(
@@ -2665,7 +2707,7 @@ def _raise_feasibility_type_error(
     exc: TypeError,
     regime_name: RegimeName,
     regime: Regime,
-    agent_states: dict[StateName, FloatND | IntND],
+    agent_states: frozendict[StateName, FloatND | IntND],
 ) -> NoReturn:
     """Re-raise a TypeError from feasibility checking with diagnostic context.
 
@@ -2765,12 +2807,12 @@ def _replace_joint_coordinates(
 
 def _format_infeasibility_message(
     *,
-    infeasible_indices: Sequence[int],
+    infeasible_indices: tuple[int, ...],
     regime: Regime,
     regime_name: RegimeName,
     initial_states: frozendict[StateName, FloatND | IntND],
-    state_names: Sequence[StateName],
-    per_constraint_admits_any: dict[str, np.ndarray],
+    state_names: tuple[StateName, ...],
+    per_constraint_admits_any: frozendict[str, np.ndarray],
     period: int,
     regime_params: frozendict[QualifiedName, ParamsLeaf],
     memory: SimulationMemory | None,
@@ -2785,7 +2827,7 @@ def _format_infeasibility_message(
         regime_params: Current merged fixed and runtime regime parameters.
         memory: Admission owner for diagnostic physical projection.
         initial_states: Mapping of state names to arrays.
-        state_names: List of state variable names.
+        state_names: State variable names.
         per_constraint_admits_any: Mapping from constraint name to a boolean
             array (one entry per infeasible agent) — True where that
             constraint *individually* admits at least one action. False
@@ -2851,13 +2893,13 @@ def _format_infeasibility_message(
 
 def _build_flat_action_grid(
     *,
-    action_names: Sequence[ActionName],
+    action_names: tuple[ActionName, ...],
     grids: frozendict[str, FloatND | IntND],
-) -> dict[str, FloatND | IntND]:
+) -> frozendict[str, FloatND | IntND]:
     """Build a flat array of all action combinations from action grids.
 
     Args:
-        action_names: Ordered sequence of action variable names.
+        action_names: Ordered action variable names.
         grids: Immutable mapping of variable names to grid arrays.
 
     Returns:
@@ -2867,5 +2909,7 @@ def _build_flat_action_grid(
     action_grids = [grids[name] for name in action_names]
     if len(action_grids) > 1:
         mesh = jnp.meshgrid(*action_grids, indexing="ij")
-        return {name: m.ravel() for name, m in zip(action_names, mesh, strict=True)}
-    return {action_names[0]: action_grids[0]}
+        return frozendict(
+            {name: m.ravel() for name, m in zip(action_names, mesh, strict=True)}
+        )
+    return frozendict({action_names[0]: action_grids[0]})

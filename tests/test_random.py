@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from _lcm.simulation import random as simulation_random
-from _lcm.simulation.agent_groups import AgentRows
+from _lcm.simulation.agent_groups import AgentRows, read_only
 from _lcm.simulation.random import generate_simulation_keys
 from _lcm.simulation.random_address import (
     KeyBank,
@@ -96,7 +96,7 @@ def test_grouped_keys_follow_original_rows_on_both_sides_of_uint32() -> None:
         names=("wage",),
         n_initial_states=start + 4,
         agent_slice=AgentRows(
-            rows=np.asarray([start + 3, start, start + 2], dtype=np.uint64)
+            rows=read_only(np.asarray([start + 3, start, start + 2], dtype=np.uint64))
         ),
         period=2,
     )

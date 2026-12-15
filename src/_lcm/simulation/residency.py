@@ -82,7 +82,8 @@ def measure_buffer_footprint(*, tree: FootprintTree) -> DeviceBufferFootprint:
         # it keeps; reading every entry would copy each value onto the device.
         view_copies = device_copies_of_view(view_id=id(node))
         for leaf in (node,) if view_copies is None else view_copies:
-            _add_spans(leaf=leaf, spans_by_device=spans_by_device)
+            for device, span in _leaf_spans(leaf):
+                spans_by_device.setdefault(device, []).append(span)
     return DeviceBufferFootprint(
         spans=frozendict(
             {device: tuple(spans) for device, spans in spans_by_device.items()}
@@ -90,25 +91,22 @@ def measure_buffer_footprint(*, tree: FootprintTree) -> DeviceBufferFootprint:
     )
 
 
-def _add_spans(
-    *,
-    leaf: FootprintTree,
-    spans_by_device: dict[jax.Device, list[tuple[int, int]]],
-) -> None:
-    """Add one leaf's live device spans; anything but a JAX array has none."""
+def _leaf_spans(leaf: FootprintTree) -> tuple[tuple[jax.Device, tuple[int, int]], ...]:
+    """Return one leaf's live device spans; anything but a JAX array has none."""
     if not isinstance(leaf, jax.Array):
-        return
+        return ()
     if leaf.is_deleted():
         raise ExecutionPlanningError("A deleted array has no live payload footprint.")
     if not leaf.is_fully_addressable:
         raise ExecutionPlanningError(
             "Simulation residency requires every stored shard to be addressable."
         )
-    for shard in leaf.addressable_shards:
-        size = int(shard.data.nbytes)
-        if size:
-            start = shard.data.unsafe_buffer_pointer()
-            spans_by_device.setdefault(shard.device, []).append((start, start + size))
+    return tuple(
+        (shard.device, (start, start + size))
+        for shard in leaf.addressable_shards
+        if (size := int(shard.data.nbytes))
+        for start in (shard.data.unsafe_buffer_pointer(),)
+    )
 
 
 def union_buffer_footprints(
@@ -282,11 +280,11 @@ class OwnerLedger:
     epoch: int = 0
     """Advances on every ownership mutation; a cached union is valid for one value."""
 
-    _bindings: dict[str, DeviceBufferFootprint] = field(default_factory=dict)
+    _bindings: dict[str, DeviceBufferFootprint] = field(default_factory=dict)  # noqa: IMM001, IMM003 - ledger: measured spans per owner, rebound on every ownership change of the call
     """Measured spans per owner name, in binding order."""
 
-    _unions: dict[tuple[jax.Device, ...] | None, DeviceBufferFootprint] = field(
-        default_factory=dict
+    _unions: dict[tuple[jax.Device, ...] | None, DeviceBufferFootprint] = field(  # noqa: IMM001 - cache: merged projections valid for one epoch
+        default_factory=dict  # noqa: IMM003 - cache: merged projections valid for one epoch
     )
     """Merged projections of the current epoch, one per requested device set."""
 
@@ -359,7 +357,7 @@ class OwnerLedger:
         addition and no cached admission verdict survives it.
         """
         self.epoch += 1
-        self._unions = {
+        self._unions = {  # noqa: IMM009 - cache: the epoch's merged projections, rebuilt on each binding
             devices: union_buffer_footprints(
                 footprints=(cached, footprint), devices=devices
             )

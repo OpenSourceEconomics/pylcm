@@ -38,7 +38,7 @@ type _OperandValue = (
 
 if TYPE_CHECKING:
     # An operand tree as the placement walk descends and rebuilds it.
-    type _Operand = (
+    type _Operand = (  # noqa: IMM002 - describes the pytree nodes the generic placement walk meets and rebuilds, list nodes of caller trees included
         _OperandValue
         | tuple[_Operand, ...]
         | list[_Operand]
@@ -139,7 +139,7 @@ def place_simulation_arguments[T: _OperandValue](
         # outstanding scratch from these operand copies.
         jax.block_until_ready(placed)
     # Rebuilding a container keeps its structure and places its leaves.
-    return cast("frozendict[str, T]", placed)
+    return cast("frozendict[str, T]", placed)  # noqa: IMM008 - the generic placement walk rebuilds each container with its own class, so a frozendict stays a frozendict
 
 
 def _require_operand_headroom(
@@ -297,7 +297,7 @@ def _place_operand_tree(
         if isinstance(tree, ReplayPayload):
             placed_tree = _unflatten_payload(
                 structure=tree.structure,
-                arrays=cast(
+                arrays=cast(  # noqa: IMM008 - the generic placement walk rebuilds the payload's array tuple as a tuple
                     "tuple[PytreeChild, ...]",
                     _place_operand_tree(
                         tree=tree.arrays,

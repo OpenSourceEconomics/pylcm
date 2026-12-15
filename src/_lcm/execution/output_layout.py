@@ -520,9 +520,10 @@ class PlannedCore:
 
     def __call__(self, *args: PytreeValue, **kwargs: PytreeValue) -> PytreeValue:
         """Execute and enforce the layout contract at the compiled-core seam."""
+        arguments = frozendict(kwargs)
         if self.internal_input_templates:
             assert_internal_inputs(
-                arguments=kwargs,
+                arguments=arguments,
                 templates=self.internal_input_templates,
                 label=self.name,
             )
@@ -542,7 +543,7 @@ class PlannedCore:
             output = execute_with_pending_work(
                 owner=self.pending_work,
                 compiled=self.compiled,
-                arguments=kwargs,
+                arguments=arguments,
                 transfers=self.input_transfer_plan,
                 cache=self.transfer_cache,
                 donates=bool(self.donated_arguments),
@@ -551,12 +552,12 @@ class PlannedCore:
             return output
         planned_kwargs = (
             apply_value_transfer_plan(
-                arguments=kwargs,
+                arguments=arguments,
                 plan=self.input_transfer_plan,
                 cache=self.transfer_cache,
             )
             if self.input_transfer_plan
-            else kwargs
+            else arguments
         )
         output = self.compiled(*args, **planned_kwargs)
         assert_output_layout(output=output, layout=self.layout)

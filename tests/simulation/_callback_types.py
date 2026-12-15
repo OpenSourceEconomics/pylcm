@@ -76,44 +76,6 @@ class OperandPlacement[Operand: _OperandValue](TypedDict):
     budget_devices: NotRequired[tuple[jax.Device, ...]]
 
 
-class SimulationChunkInputs(TypedDict):
-    initial_states: frozendict[
-        simulation.StateOrActionName, simulation.Float1D | simulation.IntND
-    ]
-    initial_regime_ids: simulation.Int1D
-    starting_periods: simulation.Int1D
-    n_agents: int
-    agent_slice: slice | simulation.AgentRows
-    code: NotRequired[int | None]
-    stored_codes: NotRequired[tuple[int, ...] | None]
-    original_n_agents: NotRequired[int | None]
-    regimes: frozendict[simulation.RegimeName, simulation.Regime]
-    regime_names_to_ids: simulation.RegimeNamesToIds
-    regime_ids_to_names: simulation.RegimeIdsToNames
-    period_to_regime_to_V_arr: frozendict[
-        int, frozendict[simulation.RegimeName, simulation.FloatND]
-    ]
-    flat_params: simulation.FlatParams
-    ages: simulation.TimeAxis
-    seed: int
-    logger: simulation.logging.Logger
-    initial_own_member: simulation.Int1D
-    period_to_regime_to_sim_policy: NotRequired[
-        simulation.PeriodToRegimeToSimulationPolicy | None
-    ]
-    period_to_regime_to_replay_reader: NotRequired[
-        simulation._PeriodToRegimeToReplayReader
-    ]
-    device_ids: NotRequired[tuple[int, ...]]
-    memory: NotRequired[simulation.SimulationMemory | None]
-    call_inputs: NotRequired[simulation.SimulationCallInputs | None]
-    taste_shock_seed: NotRequired[int | None]
-    taste_addresses: NotRequired[
-        frozendict[tuple[int, simulation.RegimeName], tuple[int, ...]]
-    ]
-    process_grid_resolver: NotRequired[simulation.ProcessGridResolver | None]
-
-
 class ChunkProfileInputs(TypedDict):
     runtime: chunk_profiles.SimulationRuntime
     regimes: frozendict[chunk_profiles.RegimeName, chunk_profiles.Regime]

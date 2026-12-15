@@ -42,7 +42,7 @@ from _lcm.persistence.solution import (
     _require_nonnegative_exact_int,
     _require_positive_exact_int,
 )
-from _lcm.typing import JSONValue, RegimeName
+from _lcm.typing import FrozenJSONValue, JSONValue, ReadOnlyHostArray, RegimeName
 from _lcm.utils.containers import freeze_json
 from lcm.exceptions import SolutionIntegrityError
 
@@ -112,7 +112,7 @@ class Fragment:
     plan_id: str
     """Identifier of the plan the job ran."""
 
-    identity: frozendict[str, JSONValue]
+    identity: frozendict[str, FrozenJSONValue]
     """The model, parameter and build identity the job reproduced."""
 
     execution: frozendict[str, JSONValue]
@@ -121,7 +121,7 @@ class Fragment:
     coordinates: tuple[Coordinate, ...]
     """Every solved `(period, regime)`, in the order the solve published them."""
 
-    values: frozendict[int, frozendict[Coordinate, np.ndarray]]
+    values: frozendict[int, frozendict[Coordinate, ReadOnlyHostArray]]
     """Per code, its value blocks indexed by solved coordinate."""
 
     panel: FragmentPanel | None
@@ -226,7 +226,7 @@ class _FragmentWriter:
 
     header: frozendict[str, JSONValue]
     coordinates: tuple[Coordinate, ...]
-    values: frozendict[int, frozendict[Coordinate, np.ndarray]]
+    values: frozendict[int, frozendict[Coordinate, ReadOnlyHostArray]]
     panel: FragmentPanel | None
 
     def __call__(self, path: Path) -> None:
@@ -245,7 +245,7 @@ def write_fragment(
     path: Path,
     header: frozendict[str, JSONValue],
     coordinates: tuple[Coordinate, ...],
-    values: frozendict[int, frozendict[Coordinate, np.ndarray]],
+    values: frozendict[int, frozendict[Coordinate, ReadOnlyHostArray]],
     panel: FragmentPanel | None,
 ) -> None:
     """Publish one job's fragment at `path` through an atomic rename.
@@ -302,7 +302,7 @@ def _write_fragment_file(
     path: Path,
     header: frozendict[str, JSONValue],
     coordinates: tuple[Coordinate, ...],
-    values: frozendict[int, frozendict[Coordinate, np.ndarray]],
+    values: frozendict[int, frozendict[Coordinate, ReadOnlyHostArray]],
     panel: FragmentPanel | None,
 ) -> None:
     """Write the complete fragment to a path that is not yet public."""
@@ -331,12 +331,14 @@ def _write_fragment_file(
             for period, regime in coordinates:
                 block = blocks[period, regime]
                 address = f"{len(value_entries):06d}"
-                identity: dict[str, JSONValue] = {
-                    "kind": "value",
-                    "code": int(code),
-                    "step": int(period),
-                    "regime": str(regime),
-                }
+                identity = frozendict(
+                    {
+                        "kind": "value",
+                        "code": int(code),
+                        "step": int(period),
+                        "regime": str(regime),
+                    }
+                )
                 value_entries.append(
                     _write_leaf(
                         group=value_group,
@@ -356,7 +358,7 @@ def _write_fragment_file(
                 "rows": _write_leaf(
                     group=panel_group,
                     address="rows",
-                    identity={"kind": "rows"},
+                    identity=frozendict({"kind": "rows"}),
                     array=panel.rows,
                 ),
                 "leaves": [
@@ -364,13 +366,15 @@ def _write_fragment_file(
                         **_write_leaf(
                             group=panel_group,
                             address=f"{index:06d}",
-                            identity={
-                                "kind": "panel",
-                                "regime": regime,
-                                "step": period,
-                                "field": field_name,
-                                "key": key,
-                            },
+                            identity=frozendict(
+                                {
+                                    "kind": "panel",
+                                    "regime": regime,
+                                    "step": period,
+                                    "field": field_name,
+                                    "key": key,
+                                }
+                            ),
                             array=array,
                         ),
                         "layout": dict(
@@ -394,19 +398,21 @@ def _write_leaf(
     *,
     group: h5py.Group,
     address: str,
-    identity: dict[str, JSONValue],
+    identity: frozendict[str, JSONValue],
     array: np.ndarray,
-) -> dict[str, JSONValue]:
+) -> frozendict[str, JSONValue]:
     """Write one array and return its manifest entry."""
     contiguous = np.ascontiguousarray(array)
     group.create_dataset(address, data=contiguous)
-    return {
-        "dataset": f"{group.name.lstrip('/')}/{address}",
-        "identity": dict(identity),
-        "shape": list(contiguous.shape),
-        "dtype": contiguous.dtype.str,
-        "sha256": array_checksum(identity=identity, array=contiguous),
-    }
+    return frozendict(
+        {
+            "dataset": f"{group.name.lstrip('/')}/{address}",
+            "identity": dict(identity),
+            "shape": list(contiguous.shape),
+            "dtype": contiguous.dtype.str,
+            "sha256": _array_checksum(identity=freeze_json(identity), array=contiguous),
+        }
+    )
 
 
 def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
@@ -426,7 +432,9 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
         )
     )
     codes = _fragment_codes(manifest["codes"])
-    blocks: dict[int, dict[Coordinate, np.ndarray]] = {code: {} for code in codes}
+    blocks: dict[int, dict[Coordinate, ReadOnlyHostArray]] = {
+        code: {} for code in codes
+    }
     listed_coordinates: dict[int, list[Coordinate]] = {code: [] for code in codes}
     for entry in cast("list[dict[str, JSONValue]]", manifest["values"]):
         identity = _require_exact_dict(
@@ -497,7 +505,7 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
         codes=codes,
         plan_sha256=str(manifest["plan_sha256"]),
         plan_id=str(manifest["plan_id"]),
-        identity=frozendict(cast("dict[str, JSONValue]", manifest["identity"])),
+        identity=freeze_json(cast("dict[str, JSONValue]", manifest["identity"])),
         execution=frozendict(cast("dict[str, JSONValue]", manifest["execution"])),
         coordinates=coordinates,
         values=frozendict(
@@ -524,7 +532,7 @@ _MANIFEST_KEYS: Final = frozenset(
 )
 
 
-def _read_manifest(*, path: Path, file: h5py.File) -> dict[str, JSONValue]:
+def _read_manifest(*, path: Path, file: h5py.File) -> dict[str, JSONValue]:  # noqa: IMM001 - JSON: the decoded manifest, whose exact list types the readers check
     """Verify and parse a fragment's manifest."""
     dataset = file[_MANIFEST]
     if not isinstance(dataset, h5py.Dataset):
@@ -556,8 +564,12 @@ def _read_manifest(*, path: Path, file: h5py.File) -> dict[str, JSONValue]:
 
 
 def _read_leaf(
-    *, path: Path, file: h5py.File, entry: dict[str, JSONValue], listed: set[str]
-) -> np.ndarray:
+    *,
+    path: Path,
+    file: h5py.File,
+    entry: dict[str, JSONValue],  # noqa: IMM001 - JSON: a decoded manifest entry, whose exact list types are checked
+    listed: set[str],  # noqa: IMM001 - ledger: gains one dataset name per leaf; a frozenset per leaf would be quadratic
+) -> ReadOnlyHostArray:
     """Read one listed array and verify its shape, dtype and checksum."""
     name = str(entry["dataset"])
     if name in listed:
@@ -594,7 +606,11 @@ def _read_leaf(
 
 
 def _read_panel(
-    *, path: Path, file: h5py.File, entry: dict[str, JSONValue], listed: set[str]
+    *,
+    path: Path,
+    file: h5py.File,
+    entry: dict[str, JSONValue],  # noqa: IMM001 - JSON: a decoded manifest entry, whose exact list types are checked
+    listed: set[str],  # noqa: IMM001 - ledger: gains one dataset name per leaf; a frozenset per leaf would be quadratic
 ) -> FragmentPanel:
     """Read and verify a fragment's simulated rows."""
     rows = _read_leaf(
@@ -657,18 +673,18 @@ def _read_panel(
     )
 
 
-def _dataset_names(*, file: h5py.File) -> set[str]:
+def _dataset_names(*, file: h5py.File) -> frozenset[str]:
     """Return the path of every dataset in the file."""
     collector = _DatasetNames(names=set())
     file.visititems(collector)
-    return collector.names
+    return frozenset(collector.names)
 
 
 @dataclass(frozen=True, kw_only=True)
 class _DatasetNames:
     """Collect dataset addresses during one HDF5 traversal."""
 
-    names: set[str]
+    names: set[str]  # noqa: IMM001 - builder: filled by the h5py visititems callback during one traversal
 
     # keyword-only-exempt: library-callback=h5py.Group.visititems
     def __call__(

@@ -806,7 +806,7 @@ def _with_batch_axis(
 # keyword-only-exempt: library-callback=jax.custom_batching.custom_vmap.def_vmap
 def _shared_segment_winner_vmap(
     axis_size: int,
-    in_batched: list[bool],
+    in_batched: list[bool],  # noqa: IMM001 - jax custom_vmap rule receives in_batched as a list
     left_grid: FloatND,
     right_grid: FloatND,
     left_value: FloatND,

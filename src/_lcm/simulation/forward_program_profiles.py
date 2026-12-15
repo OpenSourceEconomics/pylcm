@@ -252,7 +252,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             feeds_forward=True,
         )
         next_values = frozendict(
-            {**next_values, **cast("frozendict[RegimeName, ShapeDtypePytree]", folded)}
+            {**next_values, **cast("frozendict[RegimeName, ShapeDtypePytree]", folded)}  # noqa: IMM008 - output descriptors of a compiled or lowered program, typed only as a pytree
         )
     references = frozendict()
     edge_references = regime.simulation.edge_reference_regimes_by_period.get(period)
@@ -408,7 +408,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             wave=wave,
             feeds_forward=regime.simulation.current_iid_draw_plan is not None,
         )
-        indices = cast("tuple[jax.ShapeDtypeStruct, ...]", prepared_outputs)[0]
+        indices = cast("tuple[jax.ShapeDtypeStruct, ...]", prepared_outputs)[0]  # noqa: IMM008 - output descriptors of a compiled or lowered program, typed only as a pytree
         if wave is None and _reads_egm_policy_first(
             regime=regime, sim_policy=policy, action_names=base.action_names
         ):
@@ -458,7 +458,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 arguments=frozendict(policy_first_arguments),
             )
         if regime.simulation.current_iid_draw_plan is not None:
-            current_shocks = cast(
+            current_shocks = cast(  # noqa: IMM008 - output descriptors of a compiled or lowered program, typed only as a pytree
                 "tuple[frozendict[str, jax.ShapeDtypeStruct], ...]", prepared_outputs
             )[2]
         if not states and indices.ndim == 0:
@@ -502,7 +502,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             )
         actions = key_by_names(
             names=base.action_names,
-            values=cast("tuple[ShapeDtypePytree, ...]", decoded_info),
+            values=cast("tuple[ShapeDtypePytree, ...]", decoded_info),  # noqa: IMM008 - output descriptors of a compiled or lowered program, typed only as a pytree
         )
     for family in ("transition", "route"):
         program = getattr(regime.simulation.programs, family).get(period)
@@ -581,7 +581,7 @@ def _profile_finite_decision(
     runtime: SimulationRuntime,
     regime: Regime,
     name: str,
-    profiles: dict[str, ForwardProgramProfile],
+    profiles: dict[str, ForwardProgramProfile],  # noqa: IMM001 - builder: each program of the unit records its compiled profile here as it is compiled
     wave: CompilationWave | None,
     period: int,
     n_agents: int,
@@ -681,7 +681,7 @@ def _prepare_program(
     widths: frozendict[str, int],
     family: str,
     regime_name: RegimeName,
-    profiles: dict[str, ForwardProgramProfile],
+    profiles: dict[str, ForwardProgramProfile],  # noqa: IMM001 - builder: each program of the unit records its compiled profile here as it is compiled
     wave: CompilationWave | None,
     feeds_forward: bool = False,
 ) -> ShapeDtypePytree:
@@ -751,7 +751,7 @@ def _profile_program(
     return ForwardProgramProfile(
         executable=cast("jax.stages.Compiled", compiled.executable),
         # Preparation refused any argument leaf that is not a shape descriptor.
-        arguments=cast("frozendict[ReferenceName, ShapeDtypePytree]", arguments),
+        arguments=cast("frozendict[ReferenceName, ShapeDtypePytree]", arguments),  # noqa: IMM008 - the prepared arguments mapping is a frozendict whose leaves preparation already checked are shape descriptors
         memory=compiled.memory,
     )
 

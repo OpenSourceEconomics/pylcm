@@ -289,7 +289,7 @@ def log_regime_transition_counts(
     prev_regime_ids: Int1D,
     new_regime_ids: Int1D,
     regime_ids_to_names: RegimeIdsToNames,
-    counts_factory: Callable[[], list[list[int]]] | None = None,
+    counts_factory: Callable[[], list[list[int]]] | None = None,  # noqa: IMM001 - nested lists from NumPy's `tolist()`
 ) -> None:
     """Log regime transition counts at debug level.
 

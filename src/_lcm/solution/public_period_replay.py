@@ -128,7 +128,7 @@ def replay_public_period(
         submesh_device_ids=layouts.device_ids, visible_device_ids=execution.device_ids
     )
     kernel_kwargs = _restore_public_inputs(
-        arrays=arrays,
+        arrays=frozendict(arrays),
         regimes=regimes,
         flat_params=flat_params,
         execution=execution,
@@ -211,7 +211,7 @@ def replay_public_period(
 
 def _restore_public_inputs(
     *,
-    arrays: dict[str, np.ndarray],
+    arrays: frozendict[str, np.ndarray],
     regimes: frozendict[str, Regime],
     flat_params: FlatParams,
     execution: ResolvedExecution,
@@ -712,7 +712,7 @@ def _partition_entry(raw: JSONValue, /) -> str | tuple[str, ...] | _Malformed | 
 
 def _entry[Parsed](
     *,
-    raw: dict[str, JSONValue],
+    raw: dict[str, JSONValue],  # noqa: IMM001 - JSON: a decoded capture record, parsed straight into a dataclass
     record: str,
     key: str,
     parse: _Parse[Parsed],

@@ -198,8 +198,8 @@ def test_internal_reservation_uses_producer_identity_and_candidate_maximum() -> 
         duplicate: frozendict({"first": large, "second": small}),
     }
     actual = backward_induction._internal_reservations_by_cell(
-        programs={narrow: program, wide: program, duplicate: program},
-        templates=templates,
+        programs=frozendict({narrow: program, wide: program, duplicate: program}),
+        templates=frozendict(templates),
         value_templates=frozendict({}),
         value_axis_names=frozendict({}),
     )

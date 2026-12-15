@@ -469,7 +469,7 @@ def fail_if_declared_lower_bound_disagrees_with_the_grid(
     # `None` mask is resolved at finalization, so every value here is a
     # declaration normalization accepts.
     normalized = normalize_constraints(
-        constraints=cast(
+        constraints=cast(  # noqa: IMM008 - value is already a frozendict; cast narrows its value type
             "frozendict[FunctionName, ConstraintLike]",
             user_regime.decomposed_constraints,
         )
@@ -663,7 +663,7 @@ def fail_if_off_node_process_enters_utility(
         return
     functions = _without(
         functions=_resolve_solve_functions(user_regime=user_regime),
-        names={resources},
+        names=frozenset({resources}),
     )
     readers = sorted(
         off_node_states
@@ -761,7 +761,8 @@ def _fail_if_passive_state_invalid(
         if name != solver.continuous_state
     ]
     opaque_functions = _without(
-        functions=functions, names={solver.post_decision_function, solver.resources}
+        functions=functions,
+        names=frozenset({solver.post_decision_function, solver.resources}),
     )
     forbidden = {
         solver.continuous_action,
@@ -862,7 +863,8 @@ def _fail_if_euler_transition_bypasses_post_decision(
         raise ModelInitializationError(msg)
 
     opaque_functions = _without(
-        functions=functions, names={solver.post_decision_function, solver.resources}
+        functions=functions,
+        names=frozenset({solver.post_decision_function, solver.resources}),
     )
     forbidden = {
         solver.continuous_action,
@@ -903,7 +905,8 @@ def _fail_if_savings_stage_function_depends_on_decision(
     by `_fail_if_savings_stage_function_jumps_in_euler_state`.
     """
     opaque_functions = _without(
-        functions=functions, names={solver.post_decision_function, solver.resources}
+        functions=functions,
+        names=frozenset({solver.post_decision_function, solver.resources}),
     )
     forbidden = {
         solver.continuous_action,
@@ -1016,7 +1019,8 @@ def _savings_stage_euler_state_readers(
 
     """
     opaque_functions = _without(
-        functions=functions, names={solver.post_decision_function, solver.resources}
+        functions=functions,
+        names=frozenset({solver.post_decision_function, solver.resources}),
     )
     return tuple(
         (role, label, func)
@@ -1154,10 +1158,9 @@ def _fail_if_numeric_spot_checks_fail(
     atol = 1e-8 if x64_enabled else 1e-4
     rtol = 1e-6 if x64_enabled else 1e-3
 
-    grids: dict[StateOrActionName, Grid] = {
-        **_solve_grids(slot=frozendict(user_regime.states)),
-        **_solve_grids(slot=frozendict(user_regime.actions)),
-    }
+    grids = _solve_grids(slot=frozendict(user_regime.states)) | _solve_grids(
+        slot=frozendict(user_regime.actions)
+    )
     euler_sample = _grid_sample(grid=grids[solver.continuous_state])
     action_sample = _grid_sample(grid=grids[solver.continuous_action])
     n_sample = min(euler_sample.shape[0], action_sample.shape[0])
@@ -1168,7 +1171,7 @@ def _fail_if_numeric_spot_checks_fail(
     resources_kwargs = _fixed_kwargs(
         func=resources_func,
         grids=grids,
-        varied={solver.continuous_state},
+        varied=frozenset({solver.continuous_state}),
     )
     if resources_kwargs is not None:
         resources_at = [
@@ -1223,7 +1226,7 @@ def _fail_if_numeric_spot_checks_fail(
         post_kwargs = _fixed_kwargs(
             func=post_func,
             grids=grids,
-            varied={solver.continuous_state, solver.continuous_action},
+            varied=frozenset({solver.continuous_state, solver.continuous_action}),
         )
         if post_kwargs is not None:
             for w, c in zip(
@@ -1282,7 +1285,7 @@ def _fail_if_inverse_marginal_utility_inconsistent(
     functions: frozendict[FunctionName, UserFunction],
     utility_name: FunctionName,
     solver: _BoundDCEGM,
-    grids: dict[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     action_sample: Float1D,
     rtol: float,
     atol: float,
@@ -1318,12 +1321,12 @@ def _fail_if_inverse_marginal_utility_inconsistent(
     utility_contexts = _combo_contexts(
         func=utility_func,
         grids=grids,
-        varied={solver.continuous_action},
+        varied=frozenset({solver.continuous_action}),
     )
     inverse_contexts = _combo_contexts(
         func=inverse_func,
         grids=grids,
-        varied={"marginal_continuation"},
+        varied=frozenset({"marginal_continuation"}),
     )
     if not utility_contexts or not inverse_contexts:
         return
@@ -1417,17 +1420,16 @@ def _fail_if_savings_stage_function_jumps_in_euler_state(
     x64_enabled = bool(jax.config.read("jax_enable_x64"))
     base_atol = 1e-8 if x64_enabled else 1e-4
 
-    grids: dict[StateOrActionName, Grid] = {
-        **_solve_grids(slot=frozendict(user_regime.states)),
-        **_solve_grids(slot=frozendict(user_regime.actions)),
-    }
+    grids = _solve_grids(slot=frozendict(user_regime.states)) | _solve_grids(
+        slot=frozendict(user_regime.actions)
+    )
     euler_points = jnp.sort(a=grids[solver.continuous_state].to_jax())
     euler_sample = _node_resolution_sample(grid_points=euler_points)
     savings_points = solver.savings_grid.to_jax()
     savings_value = savings_points[savings_points.shape[0] // 2]
 
     functions_without_post = _without(
-        functions=functions, names={solver.post_decision_function}
+        functions=functions, names=frozenset({solver.post_decision_function})
     )
     for role, label, func in _savings_stage_euler_state_readers(
         user_regime=user_regime, law=law, functions=functions, solver=solver
@@ -1437,7 +1439,7 @@ def _fail_if_savings_stage_function_jumps_in_euler_state(
             functions={**functions_without_post, target_name: func},
             targets=target_name,
         )
-        varied = {solver.continuous_state, solver.post_decision_function}
+        varied = frozenset({solver.continuous_state, solver.post_decision_function})
         for context in _combo_contexts(func=law_func, grids=grids, varied=varied):
             law_values = _law_values_on_sample(
                 law_func=law_func,
@@ -1626,8 +1628,8 @@ def _violates_monotonicity(
 def _combo_contexts(
     *,
     func: UserFunction,
-    grids: dict[StateOrActionName, Grid],
-    varied: set[str],
+    grids: frozendict[StateOrActionName, Grid],
+    varied: frozenset[str],
     n_contexts: int = 3,
 ) -> tuple[frozendict[ReferenceName, ScalarFloat | ScalarInt], ...]:
     """A few fixed-input contexts for every non-varied argument of `func`.
@@ -1748,7 +1750,7 @@ def _declared_transition_variants(
 def _without(
     *,
     functions: frozendict[FunctionName, UserFunction],
-    names: set[FunctionName],
+    names: frozenset[FunctionName],
 ) -> frozendict[FunctionName, UserFunction]:
     """Return `functions` with `names` removed, so they become DAG leaves."""
     return frozendict(
@@ -1795,8 +1797,8 @@ def _grid_sample(
 def _fixed_kwargs(
     *,
     func: UserFunction,
-    grids: dict[StateOrActionName, Grid],
-    varied: set[str],
+    grids: frozendict[StateOrActionName, Grid],
+    varied: frozenset[str],
 ) -> frozendict[ReferenceName, ScalarFloat | ScalarInt] | None:
     """Fixed inputs (first grid point) for every non-varied argument of `func`.
 

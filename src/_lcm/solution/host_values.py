@@ -244,24 +244,26 @@ class _RecentDeviceCopies:
         stored: frozendict[int, frozendict[RegimeName, _Stored]],
     ) -> None:
         # A value read from disk early is a future until it is first read.
-        self._copies: dict[int, dict[RegimeName, _OnDevice | Future]] = {}
-        self._recency: deque[int] = deque()
+        self._copies: dict[int, dict[RegimeName, _OnDevice | Future]] = {}  # noqa: IMM001 - cache: device copies of the most recently read periods
+        self._recency: deque[int] = deque()  # noqa: IMM001 - cache: read order of the cached periods
         self.stand_in = stand_in
         """The view's values as shapes on their device placement, for planners."""
         self.stored = stored
         """What the view reads from: host-memory arrays or lazy entries."""
 
-    def held(self) -> tuple[dict[RegimeName, _OnDevice], ...]:
+    def held(self) -> tuple[frozendict[RegimeName, _OnDevice], ...]:
         """Return the device copies kept, one mapping per cached period.
 
         A copy still being read from disk is not held yet and is left out.
         """
         return tuple(
-            {
-                regime: copy
-                for regime, copy in copies.items()
-                if not isinstance(copy, Future)
-            }
+            frozendict(
+                {
+                    regime: copy
+                    for regime, copy in copies.items()
+                    if not isinstance(copy, Future)
+                }
+            )
             for copies in self._copies.values()  # noqa: MOR002 - retained buffers are counted without positional reads
         )
 
@@ -300,7 +302,7 @@ class _RecentDeviceCopies:
             else _copy_to_device(stored)
         )
 
-    def _period(self, *, period: int) -> dict[RegimeName, _OnDevice | Future]:
+    def _period(self, *, period: int) -> dict[RegimeName, _OnDevice | Future]:  # noqa: IMM001 - cache: the period's own entry, filled in place by its readers
         """Return one period's copies, dropping the least recent period for it."""
         if period in self._copies:
             self._recency.remove(period)
@@ -400,7 +402,7 @@ def stored_form(
         {
             period: _LazyReadMapping[RegimeName, SimulationPolicy](
                 # The view stores what it was built from, policies or lazy entries.
-                entries=cast(
+                entries=cast(  # noqa: IMM008 - already a frozendict; a policy view stores policies or lazy entries
                     "frozendict[RegimeName, SimulationPolicy | _LazyEntry]",
                     regime_to_stored,
                 ),
@@ -513,7 +515,7 @@ def lazy_entries_of_view(
 
 
 # The mapping behind every live lazy read view, by the view's id.
-_LAZY_VIEWS: weakref.WeakValueDictionary[int, _LazyReadMapping] = (
+_LAZY_VIEWS: weakref.WeakValueDictionary[int, _LazyReadMapping] = (  # noqa: IMM001, IMM004 - cache: weak registry of the live lazy read views
     weakref.WeakValueDictionary()
 )
 
@@ -544,7 +546,7 @@ class _ViewPeriods[V: _OnDevice](Mapping[int, _DeviceReadPeriod[V]]):
 
 
 # The periods of every live read-through view, by the view's id.
-_VIEW_COPIES: weakref.WeakValueDictionary[int, _ViewPeriods] = (
+_VIEW_COPIES: weakref.WeakValueDictionary[int, _ViewPeriods] = (  # noqa: IMM001, IMM004 - cache: weak registry of the live read-through views
     weakref.WeakValueDictionary()
 )
 

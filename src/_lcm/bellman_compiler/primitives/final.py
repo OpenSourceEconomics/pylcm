@@ -19,7 +19,7 @@ from _lcm.bellman_compiler.primitives.registry import (
 
 
 def _added(*, ctx: EvalContext, step: Step, env: Env) -> tb.Table:
-    tables = [as_table(env[i]) for i in step.inputs]
+    tables = tuple(as_table(env[i]) for i in step.inputs)
     return (
         tb.add(tables=tables, order=ctx.order)
         if tables

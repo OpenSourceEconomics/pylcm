@@ -164,13 +164,13 @@ def test_native_carrier_forwards_exact_counts_to_host_diagnostics(dtype: str) ->
         output=output, continuation_key=None, regime_name="alive", period=0
     )
     assert consumed.feasibility_counts is counts
-    rows = [
+    rows = (
         _DiagnosticRow(
             regime_name="alive", period=0, age=0.0, feasibility_counts=counts
-        )
-    ]
+        ),
+    )
 
-    _materialize_period_feasibility_counts(diagnostic_rows=rows, period=0, enabled=True)
+    rows = _materialize_period_feasibility_counts(period_rows=rows, enabled=True)
 
     host_counts = rows[0].feasibility_counts
     assert isinstance(host_counts, tuple)

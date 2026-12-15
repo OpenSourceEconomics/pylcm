@@ -13,7 +13,7 @@ import math
 import operator
 import os
 import re
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
@@ -579,7 +579,7 @@ def fail_if_per_regime_widths_name_non_solve_axes(
 
 def fail_if_axis_widths_name_undeclared_axes(
     *,
-    axis_widths: Collection[str],
+    axis_widths: frozendict[str, AxisWidth] | frozendict[str, int] | tuple[str, ...],
     program_collections: tuple[Iterator[CoreProgram], ...],
     label: str = "axis_widths",
 ) -> None:
@@ -637,7 +637,7 @@ class SupportsMemoryStats(Protocol):
     def id(self) -> int:
         """Return the device id."""
 
-    def memory_stats(self) -> dict[str, int] | None:
+    def memory_stats(self) -> dict[str, int] | None:  # noqa: IMM001 - mirrors JAX's `Device.memory_stats`, which returns a dict
         """Return the backend's allocator counters, or `None`."""
 
 

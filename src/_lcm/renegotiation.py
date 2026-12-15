@@ -41,7 +41,7 @@ class RenegotiationQueries:
     def select(
         self,
         *,
-        arguments: dict[ReferenceName, PytreeValue],
+        arguments: dict[ReferenceName, PytreeValue],  # noqa: IMM001 - the **operands kwargs dict of the composition reducer call
         outside: Float1D,
         undefined: Bool1D,
         active: BoolND,

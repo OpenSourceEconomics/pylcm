@@ -22,7 +22,7 @@ not call an activity predicate, inspect a declared transition's raw mapping keys
 derive continuation targets from state-law-bundle keys.
 """
 
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Literal
@@ -139,7 +139,7 @@ def candidate_targets_from_transition[Cell](
     | StochasticTransition
     | frozendict[RegimeName, Cell]
     | None,
-    all_regime_names: Collection[RegimeName],
+    all_regime_names: frozenset[RegimeName],
 ) -> frozenset[RegimeName]:
     """Return the static candidate universe declared by one transition.
 
@@ -171,7 +171,7 @@ def build_phase_reachability(
     regime_names_by_id: tuple[RegimeName, ...],
     active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
     support_by_period: frozendict[RegimeName, frozendict[int, tuple[RegimeName, ...]]],
-    terminal_regimes: Collection[RegimeName] = (),
+    terminal_regimes: frozenset[RegimeName] = frozenset(),
     ages: TimeAxis | None = None,
 ) -> PhaseReachability:
     """Build one static graph; every retained edge is `CONDITIONAL`.
@@ -221,7 +221,7 @@ def build_phase_reachability(
             f"(source, period, target) = {uncovered}"
         )
 
-    terminal = frozenset(terminal_regimes)
+    terminal = terminal_regimes
     candidates = frozendict(
         {
             source: tuple(
@@ -270,7 +270,7 @@ def build_model_reachability(
     support_by_phase: frozendict[
         str, frozendict[RegimeName, frozendict[int, tuple[RegimeName, ...]]]
     ],
-    terminal_regimes: Collection[RegimeName] = (),
+    terminal_regimes: frozenset[RegimeName] = frozenset(),
     visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     ages: TimeAxis | None = None,
 ) -> ModelReachability:

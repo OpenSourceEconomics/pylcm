@@ -107,7 +107,7 @@ def test_map_coordinates_linear() -> None:
     )
 
     # Perform the linear interpolation
-    interpolated_value = map_coordinates(input=values, coordinates=[coordinate])
+    interpolated_value = map_coordinates(input=values, coordinates=(coordinate,))
     assert np.allclose(interpolated_value, 0.5)
 
 
@@ -136,7 +136,7 @@ def test_map_coordinates_logarithmic() -> None:
     )
 
     # Perform the linear interpolation
-    interpolated_value = map_coordinates(input=values, coordinates=[coordinate])
+    interpolated_value = map_coordinates(input=values, coordinates=(coordinate,))
     assert np.allclose(interpolated_value, (2.0 + 2.82842712474619) / 2)
 
 
@@ -165,7 +165,7 @@ def test_map_coordinates_linear_outside_grid() -> None:
         ]
     )
 
-    interpolated_value = map_coordinates(input=values, coordinates=[coordinates])
+    interpolated_value = map_coordinates(input=values, coordinates=(coordinates,))
 
     aaae(interpolated_value, [-2, 0, 6], decimal=DECIMAL_PRECISION)
 

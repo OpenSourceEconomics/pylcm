@@ -320,7 +320,7 @@ def _fail_if_outer_margin_euler_coupled(
     inner = solver.inner
     opaque_functions = _without(
         functions=functions,
-        names={inner.post_decision_function, inner.resources},
+        names=frozenset({inner.post_decision_function, inner.resources}),
     )
     # Two names carry the same value: the post-decision function, and the
     # durable's own next-period value that its law of motion publishes. A
@@ -407,7 +407,9 @@ def _fail_if_outer_law_reads_the_inner_margin(
         return
     inner = solver.inner
     inner_margin_names = {inner.continuous_action, inner.post_decision_function}
-    opaque_functions = _without(functions=functions, names={solver.outer_post_decision})
+    opaque_functions = _without(
+        functions=functions, names=frozenset({solver.outer_post_decision})
+    )
     sibling_laws = frozendict(
         {
             f"next_{state_name}": value
@@ -498,20 +500,19 @@ def _fail_if_utility_couples_action_and_outer_margin(
     """
     inner = solver.inner
     functions_without_outer = _without(
-        functions=functions, names={solver.outer_post_decision}
+        functions=functions, names=frozenset({solver.outer_post_decision})
     )
     utility_func = concatenate_felicity(
         functions=functions_without_outer,
         utility_name=one_member_utility_name(members=user_regime.members),
     )
-    varied = {inner.continuous_action, solver.outer_post_decision}
+    varied = frozenset({inner.continuous_action, solver.outer_post_decision})
     if not varied <= set(inspect.signature(utility_func).parameters):
         return
 
-    grids = {
-        **_solve_grids(slot=frozendict(user_regime.states)),
-        **_solve_grids(slot=frozendict(user_regime.actions)),
-    }
+    grids = _solve_grids(slot=frozendict(user_regime.states)) | _solve_grids(
+        slot=frozendict(user_regime.actions)
+    )
     fixed = _fixed_kwargs(func=utility_func, grids=grids, varied=varied)
     if fixed is None:
         return
@@ -678,7 +679,9 @@ def _fail_if_outer_cost_contract_violated(
     # outer-grid node, so the states and actions it is *computed from* are not
     # dependencies of the cost. Only what the cost reads beside it counts.
     cost_ancestors = _dag_ancestors(
-        functions=_without(functions=functions, names={solver.outer_post_decision}),
+        functions=_without(
+            functions=functions, names=frozenset({solver.outer_post_decision})
+        ),
         target_func=cost_func,
     )
     state_and_action_names = set(user_regime.states) | set(user_regime.actions)

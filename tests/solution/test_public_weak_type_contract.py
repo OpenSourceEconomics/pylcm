@@ -349,7 +349,7 @@ def _solve(*, convention: str) -> SolutionResult:
 
 
 type _PlanningResult = tuple[
-    dict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
+    frozendict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
     dict[backward_induction._CoreCandidate, Hashable],
     dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
     dict[

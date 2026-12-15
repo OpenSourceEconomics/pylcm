@@ -7,11 +7,6 @@ name = "visit_Match"
 reason = "ast.NodeVisitor dispatches visit_<NodeClass> by name from checker.visit(tree); vulture's visitor whitelist lacks ast.Match."
 
 [[allow]]
-path = "src/_lcm/simulation/programs.py"
-name = "_Gate*Arguments"
-reason = "TypedDicts used only as quoted cast() type expressions; ruff TC006 requires the quotes, so vulture sees no load."
-
-[[allow]]
 path = "src/_lcm/*"
 name = "exactness"
 reason = "Member of the runtime_checkable ReductionDeclaration protocol; core_program.py `isinstance(axis.reduction, ReductionDeclaration)` requires it on every reduction, and lcm.solvers documents it for custom reductions."

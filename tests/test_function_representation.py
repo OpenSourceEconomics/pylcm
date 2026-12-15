@@ -164,7 +164,7 @@ def test_function_evaluator(binary_discrete_grid: DiscreteGrid) -> None:
 
 def test_get_lookup_function() -> None:
     array = jnp.arange(6).reshape(3, 2)
-    func = _get_lookup_function(array_name="my_array", axis_names=["a", "b"])
+    func = _get_lookup_function(array_name="my_array", axis_names=("a", "b"))
 
     pure_lookup_func = partial(func, my_array=array)
     calculated = pure_lookup_func(a=2, b=0)
@@ -184,7 +184,7 @@ def test_get_coordinate_finder() -> None:
 def test_get_interpolator() -> None:
     interpolate = _get_interpolator(
         name_of_values_on_grid="vf",
-        axis_names=["wealth", "working"],
+        axis_names=("wealth", "working"),
     )
 
     def _utility(*, wealth: ContinuousState, working: DiscreteState) -> FloatND:
@@ -241,7 +241,7 @@ def test_get_function_evaluator_illustrative() -> None:
 @pytest.mark.illustrative
 def test_get_lookup_function_illustrative() -> None:
     values = jnp.array([0, 1, 4])
-    func = _get_lookup_function(array_name="xyz", axis_names=["a"])
+    func = _get_lookup_function(array_name="xyz", axis_names=("a",))
     pure_lookup_func = partial(func, xyz=values)
 
     assert pure_lookup_func(a=2) == 4
@@ -263,7 +263,7 @@ def test_get_coordinate_finder_illustrative() -> None:
 def test_get_interpolator_illustrative() -> None:
     interpolate = _get_interpolator(
         name_of_values_on_grid="test_name",
-        axis_names=["a", "b"],
+        axis_names=("a", "b"),
     )
 
     def f(*, a: FloatND, b: FloatND) -> FloatND:

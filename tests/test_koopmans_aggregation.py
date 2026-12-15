@@ -219,7 +219,7 @@ def test_CESAggregator_is_the_power_mean_of_utility_and_continuation(
     as_power_mean = PowerMean().aggregate(
         values=jnp.array([utility, ce]),
         weights=jnp.array([1.0 - beta, beta]),
-        params={"risk_aversion": jnp.asarray(1.0 / ies)},
+        params=frozendict({"risk_aversion": jnp.asarray(1.0 / ies)}),
     )
     np.testing.assert_allclose(float(aggregated), float(as_power_mean), rtol=1e-12)
 

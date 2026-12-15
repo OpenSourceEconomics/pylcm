@@ -113,7 +113,9 @@ from tests.simulation._profile_comparison import (
 
 
 class _ResolveArguments(TypedDict, closed=True):
-    all_programs: dict[backward_induction._CoreTriple, backward_induction.CoreProgram]
+    all_programs: frozendict[
+        backward_induction._CoreTriple, backward_induction.CoreProgram
+    ]
     regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
@@ -151,7 +153,7 @@ class _ResolveArguments(TypedDict, closed=True):
 
 
 type _ResolveArgumentsResult = tuple[
-    dict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
+    frozendict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
     dict[backward_induction._CoreCandidate, Hashable],
     dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
     dict[
@@ -1923,10 +1925,10 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     compiled: dict[Hashable, jax.stages.Compiled] = {}
     backward_induction._lower_and_compile_wave(
         new_lowerings=(("transferred", candidate),),
-        resolved_programs={candidate: program},
-        all_layouts={triple: layout},
-        internal_templates={candidate: frozendict({})},
-        donations={candidate: ()},
+        resolved_programs=frozendict({candidate: program}),
+        all_layouts=frozendict({triple: layout}),
+        internal_templates=frozendict({candidate: frozendict({})}),
+        donations=frozendict({candidate: ()}),
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         n_triples_per_lowering=frozendict({"transferred": 1}),
         log_kernel_memory=False,

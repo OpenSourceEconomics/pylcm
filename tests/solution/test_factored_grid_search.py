@@ -9,7 +9,7 @@ import contextlib
 import dataclasses
 import functools
 import pickle
-from collections.abc import Callable, Generator, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Hashable, Mapping
 from pathlib import Path
 from typing import Concatenate, Literal, cast
 
@@ -979,8 +979,8 @@ def test_only_a_construct_the_lowering_does_not_represent_reads_as_a_refusal(
         *,
         ctx: ModelContext,  # noqa: ARG001
         regime: RegimeName,  # noqa: ARG001
-        periods: Sequence[int],  # noqa: ARG001
-        targets: Sequence[RegimeName],  # noqa: ARG001
+        periods: tuple[int, ...],  # noqa: ARG001
+        targets: tuple[RegimeName, ...],  # noqa: ARG001
         opts: PlanOptions,  # noqa: ARG001
         log: Callable[[str], None] | None = None,  # noqa: ARG001
     ) -> CompiledGroup:
@@ -1135,7 +1135,7 @@ def test_split_terms_sum_to_the_utility(body: str) -> None:
     f = facts.analyze(
         name=body,
         fn=fn,
-        inputs={"c", "w", "x"},
+        inputs=frozenset({"c", "w", "x"}),
         dtypes=frozendict(
             {
                 "c": jnp.result_type(float),
@@ -1225,8 +1225,8 @@ def _term_irs(
         *,
         ctx: ModelContext,
         regime: RegimeName,
-        periods: Sequence[int],
-        targets: Sequence[RegimeName],
+        periods: tuple[int, ...],
+        targets: tuple[RegimeName, ...],
         opts: PlanOptions,
         log: Callable[[str], None] | None = None,
     ) -> CompiledGroup:
@@ -1294,7 +1294,10 @@ def test_the_brute_force_plan_keeps_the_actions_a_composition_rule_reads(
 
     # keyword-only-exempt: primary-argument=self
     def refuse_factored(
-        self: admission._Admission, *, plan: BellmanPlan, schedules: list[Schedule]
+        self: admission._Admission,
+        *,
+        plan: BellmanPlan,
+        schedules: tuple[Schedule, ...],
     ) -> BellmanPlan | None:
         if set(self.opts.disable_rules) != set(rules.ALL_RULES):
             return None
@@ -1579,8 +1582,8 @@ def _stream_unread_max(
         *,
         ctx: ModelContext,
         regime: RegimeName,
-        periods: Sequence[int],
-        targets: Sequence[RegimeName],
+        periods: tuple[int, ...],
+        targets: tuple[RegimeName, ...],
         opts: PlanOptions,
         log: Callable[[str], None] | None = None,
     ) -> CompiledGroup:
@@ -1621,8 +1624,8 @@ def _record_admitted(monkeypatch: pytest.MonkeyPatch) -> list[CompiledGroup]:
         *,
         ctx: ModelContext,
         regime: RegimeName,
-        periods: Sequence[int],
-        targets: Sequence[RegimeName],
+        periods: tuple[int, ...],
+        targets: tuple[RegimeName, ...],
         opts: PlanOptions,
         log: Callable[[str], None] | None = None,
     ) -> CompiledGroup:
@@ -1648,7 +1651,7 @@ def _looped(*, depth: LoopDepth) -> Callable[..., list[Schedule]]:
     """
 
     def schedules(
-        *, plan: BellmanPlan, budget: int, store: Iterable[StepId] = ()
+        *, plan: BellmanPlan, budget: int, store: tuple[StepId, ...] = ()
     ) -> list[Schedule]:
         every = list(_AUTO_SCHEDULES(plan=plan, budget=budget, store=store))
         looped = [s for s in every if s.loops]
@@ -1661,7 +1664,7 @@ def _looped(*, depth: LoopDepth) -> Callable[..., list[Schedule]]:
 
 def _rotated(
     *, rotation: int, sizes: list[int]
-) -> Callable[..., tuple[list[BellmanPlan], BellmanIR]]:
+) -> Callable[..., tuple[tuple[BellmanPlan, ...], BellmanIR]]:
     """Return the candidate plans rotated, so candidate `rotation` comes first.
 
     Admission tries the candidates in order. `sizes` collects every list's length.
@@ -1671,16 +1674,16 @@ def _rotated(
         *,
         ctx: ModelContext,
         regime: RegimeName,
-        periods: Sequence[int],
-        targets: Sequence[RegimeName],
+        periods: tuple[int, ...],
+        targets: tuple[RegimeName, ...],
         opts: PlanOptions,
-    ) -> tuple[list[BellmanPlan], BellmanIR]:
+    ) -> tuple[tuple[BellmanPlan, ...], BellmanIR]:
         plans, ir = _CANDIDATES(
             ctx=ctx, regime=regime, periods=periods, targets=targets, opts=opts
         )
         sizes.append(len(plans))
         first = rotation % len(plans)
-        return [*plans[first:], *plans[:first]], ir
+        return (*plans[first:], *plans[:first]), ir
 
     return candidates
 
@@ -1758,9 +1761,9 @@ def test_a_draw_whose_mixed_weight_underflows_still_reads_minus_inf() -> None:
     read = tables.Weight(
         w=None, axes=("d", "n"), interp=True, coord=jnp.array([0.0, tiny]), n=2
     )
-    mixed = tables.mix_weights(weights=[draw, read], out_axes=("n",))
+    mixed = tables.mix_weights(weights=(draw, read), out_axes=("n",))
     assert mixed.dense()[1] == 0.0
     expectation = tables.finalize(
-        tables.contract(weights=[mixed], x=values, out_axes=())
+        tables.contract(weights=(mixed,), x=values, out_axes=())
     )
     assert expectation.value == -jnp.inf

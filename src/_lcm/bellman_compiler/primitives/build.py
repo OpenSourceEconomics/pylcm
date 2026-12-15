@@ -54,7 +54,7 @@ def _build(  # noqa: C901, PLR0911 - one branch per factor kind
             axes=f.read_axes,
             coords=coords,
             out_axes=have,
-            pinned=[c[0] for c in f.coords if c[3]],
+            pinned=tuple(c[0] for c in f.coords if c[3]),
         )
         return tb.etable(v=out, axes=have)
     if f.fn is None:

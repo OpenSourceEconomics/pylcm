@@ -29,7 +29,6 @@ recorded layout from these descriptors and reports `layout`.
 
 import logging
 import os
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
@@ -57,7 +56,7 @@ type PeriodCaptureTarget = tuple[RegimeName, int]
 
 # Shardings laid out like a compiled executable's inputs or outputs, whose nodes
 # may be registered dataclasses such as `EGMCarry`.
-type CompiledShardingTree = (
+type CompiledShardingTree = (  # noqa: IMM002 - jax: compiled executables report their shardings as lists and dicts
     ShardingTree
     | DataclassInstance
     | tuple[CompiledShardingTree, ...]
@@ -498,22 +497,24 @@ def _period_layouts(
     leaves = describe_array_leaves(
         tree=kernel_kwargs, next_value_templates=next_value_templates
     )
-    cores = {
-        core_name: describe_core(name=core_name, core=core)
-        for core_name, core in compiled_cores.items()
-    }
+    cores = frozendict(
+        {
+            core_name: describe_core(name=core_name, core=core)
+            for core_name, core in compiled_cores.items()
+        }
+    )
     return PeriodLayouts(
         route=f"{kernel_type.__module__}.{kernel_type.__qualname__}",
         device_ids=_layout_device_ids(leaves=leaves, cores=cores),
         leaves=leaves,
-        cores=frozendict(cores),
+        cores=cores,
     )
 
 
 def _layout_device_ids(
     *,
     leaves: tuple[LeafLayoutDescriptor, ...],
-    cores: dict[str, CoreLayoutDescriptor | None],
+    cores: frozendict[str, CoreLayoutDescriptor | None],
 ) -> tuple[int, ...]:
     """Return the ids of the devices the recorded placements use, in host order.
 
@@ -612,6 +613,8 @@ def rebuild_sharding(
     raise ValueError(msg)
 
 
-def _device_grid(*, devices: Sequence[jax.Device], sizes: Sequence[int]) -> np.ndarray:
+def _device_grid(
+    *, devices: tuple[jax.Device, ...], sizes: tuple[int, ...]
+) -> np.ndarray:
     """Arrange devices into the recorded mesh shape, row-major."""
     return np.array(devices, dtype=object).reshape(tuple(sizes))

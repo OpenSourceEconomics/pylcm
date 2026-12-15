@@ -207,7 +207,7 @@ class LandingCountedGridSearch:
     ):
         """Return the feasibility summary's outputs, then the landing totals."""
         evaluated = self.counted.function(**kwargs)
-        value, empty, landing_counts = cast(
+        value, empty, landing_counts = cast(  # noqa: IMM008 - jit result: the kernel's value, feasibility and landing channels
             "tuple[FloatND, BoolND, IntND]",
             evaluated.output if isinstance(evaluated, BoundedResult) else evaluated,
         )
@@ -297,11 +297,11 @@ class _LandingCountingReduction:
         evaluated = self.reducer.Q_and_F(
             next_regime_to_V_arr=next_regime_to_V_arr, **states_actions_params
         )
-        Q_arr, F_arr, landing_counts = cast(
+        Q_arr, F_arr, landing_counts = cast(  # noqa: IMM008 - jit result: the kernel's value, feasibility and landing channels
             "tuple[FloatND, BoolND, IntND]",
             evaluated.output if isinstance(evaluated, BoundedResult) else evaluated,
         )
-        value, feasibility = cast(
+        value, feasibility = cast(  # noqa: IMM008 - jit result: the kernel's value, feasibility and landing channels
             "tuple[FloatND, BoolND]",
             dataclasses.replace(
                 self.reducer, Q_and_F=_Evaluated(outputs=(Q_arr, F_arr))

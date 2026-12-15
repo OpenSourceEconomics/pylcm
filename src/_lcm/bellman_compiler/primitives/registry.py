@@ -105,7 +105,7 @@ def entries(*, ir: BellmanIR, step: Step) -> int:
 
 def joint_axes(*, ir: BellmanIR, inputs: tuple[Step, ...]) -> tuple[VarName, ...]:
     """Return the union of the inputs' axes, in the IR's order."""
-    return ir.order(set[VarName]().union(*(s.axes for s in inputs)))
+    return ir.order(frozenset[VarName]().union(*(s.axes for s in inputs)))
 
 
 def reduced_axes(
@@ -153,7 +153,7 @@ class Primitive:
     doc: str = field(default="", repr=False)
 
 
-PRIMITIVES: dict[StepKind, Primitive] = {}
+PRIMITIVES: dict[StepKind, Primitive] = {}  # noqa: IMM001, IMM004 - registry: each primitive module registers its rules on import
 
 
 def register(primitive: Primitive) -> Primitive:

@@ -378,7 +378,9 @@ def test_budgeted_real_donor_and_template_fallback_leave_no_stale_witness(
     ) -> PytreeValue:
         count = kwargs.get("count")
         if isinstance(count, jax.Array):
-            kept = compiler_input_paths(compiled=executable, arguments=kwargs)
+            kept = compiler_input_paths(
+                compiled=executable, arguments=frozendict(kwargs)
+            )
             assert (jax.tree_util.DictKey("count"),) in kept
             assert not count.is_deleted()
         output = call(executable, *args, **kwargs)

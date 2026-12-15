@@ -14,7 +14,7 @@ import dataclasses
 import functools
 import inspect
 import operator
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple, cast, no_type_check
 
@@ -407,9 +407,7 @@ def _bitonic_value_order_network(
     n_items: int,
 ) -> tuple[tuple[int, int, bool], ...]:
     """Return a static O(K log² K) compare-swap network for arbitrary ``K``."""
-    comparisons: list[tuple[int, int, bool]] = []
-    _bitonic_sort(comparisons=comparisons, lo=0, n=n_items, ascending=True)
-    return tuple(comparisons)
+    return _bitonic_sort(lo=0, n=n_items, ascending=True)
 
 
 def _greatest_power_of_two_less_than(n: int) -> int:
@@ -421,35 +419,35 @@ def _greatest_power_of_two_less_than(n: int) -> int:
 
 
 def _bitonic_merge(
-    *, comparisons: list[tuple[int, int, bool]], lo: int, n: int, ascending: bool
-) -> None:
-    """Append the compare-swaps merging the bitonic run `[lo, lo + n)`."""
+    *, lo: int, n: int, ascending: bool
+) -> tuple[tuple[int, int, bool], ...]:
+    """Return the compare-swaps merging the bitonic run `[lo, lo + n)`."""
     if n <= 1:
-        return
+        return ()
     split = _greatest_power_of_two_less_than(n)
-    comparisons.extend((i, i + split, ascending) for i in range(lo, lo + n - split))
-    _bitonic_merge(comparisons=comparisons, lo=lo, n=split, ascending=ascending)
-    _bitonic_merge(
-        comparisons=comparisons, lo=lo + split, n=n - split, ascending=ascending
+    return (
+        *((i, i + split, ascending) for i in range(lo, lo + n - split)),
+        *_bitonic_merge(lo=lo, n=split, ascending=ascending),
+        *_bitonic_merge(lo=lo + split, n=n - split, ascending=ascending),
     )
 
 
 def _bitonic_sort(
-    *, comparisons: list[tuple[int, int, bool]], lo: int, n: int, ascending: bool
-) -> None:
-    """Append the compare-swaps sorting `[lo, lo + n)` in the given direction."""
+    *, lo: int, n: int, ascending: bool
+) -> tuple[tuple[int, int, bool], ...]:
+    """Return the compare-swaps sorting `[lo, lo + n)` in the given direction."""
     if n <= 1:
-        return
+        return ()
     split = n // 2
-    _bitonic_sort(comparisons=comparisons, lo=lo, n=split, ascending=not ascending)
-    _bitonic_sort(
-        comparisons=comparisons, lo=lo + split, n=n - split, ascending=ascending
+    return (
+        *_bitonic_sort(lo=lo, n=split, ascending=not ascending),
+        *_bitonic_sort(lo=lo + split, n=n - split, ascending=ascending),
+        *_bitonic_merge(lo=lo, n=n, ascending=ascending),
     )
-    _bitonic_merge(comparisons=comparisons, lo=lo, n=n, ascending=ascending)
 
 
 def _sum_regime_mixture(
-    *, mixture_terms: list[tuple[RegimeName, FloatND, FloatND]], like: FloatND
+    *, mixture_terms: tuple[tuple[RegimeName, FloatND, FloatND], ...], like: FloatND
 ) -> FloatND:
     """Reduce ``E[V'] = Σ p_r V_r`` without a materialized target axis.
 
@@ -725,7 +723,7 @@ def get_Q_and_F_terminal_collective(
     )
 
     arg_names_of_Q_and_F = _get_arg_names_of_Q_and_F(
-        deps=[utilities_and_F],
+        deps=(utilities_and_F,),
         include=frozenset({"next_regime_to_V_arr", "period", "age"} | flat_param_names),
     )
 
@@ -1162,7 +1160,7 @@ class _SamePeriodReferenceReader:
 
     @no_type_check
     def __call__(self, **kwargs: ParamsLeaf) -> FloatND:
-        regime_to_V = cast(
+        regime_to_V = cast(  # noqa: IMM008 - `**kwargs` slot; the fold binds the frozendict of values
             "frozendict[RegimeName, FloatND]", kwargs[self.v_mapping_arg]
         )
         # Read the declared member's slice of the reference V (state axes only
@@ -1183,18 +1181,22 @@ class _SamePeriodReferenceReader:
         )
 
     @no_type_check
-    def coordinates(self, **kwargs: ParamsLeaf) -> dict[StateName, FloatND | IntND]:
+    def coordinates(
+        self, **kwargs: ParamsLeaf
+    ) -> frozendict[StateName, FloatND | IntND]:
         """Project the cell onto the reference regime's states, unclipped.
 
         Each coordinate is already in its state's role. A process axis is read by
         value, not by node code.
         """
-        return {
-            state: self.projection_funcs[state](
-                **{arg: kwargs[arg] for arg in self.projection_args[state]}
-            )
-            for state in self.v_interpolation_info.state_names
-        }
+        return frozendict(
+            {
+                state: self.projection_funcs[state](
+                    **{arg: kwargs[arg] for arg in self.projection_args[state]}
+                )
+                for state in self.v_interpolation_info.state_names
+            }
+        )
 
 
 def _reference_interpolator_param_qnames(
@@ -1475,7 +1477,7 @@ def get_Q_and_F_collective(
     )
 
     arg_names_of_Q_and_F = _get_arg_names_of_Q_and_F(
-        deps=[utilities_and_F, *continuation_deps],
+        deps=(utilities_and_F, *continuation_deps),
         include=frozenset(
             {"next_regime_to_V_arr", "period", "age"}
             | flat_param_names
@@ -1659,7 +1661,7 @@ class _CollectiveQAndF:
             CE=CE,
             Q=jnp.asarray(Q_arr),
             Q_objective=Q_objective,
-        ), cast("tuple[IntND, ...]", tuple(landing_counts))
+        ), tuple(cast("IntND", count) for count in landing_counts)
 
 
 def get_member_aggregator(*, aggregators: tuple[EconFunction, ...]) -> EconFunction:
@@ -1843,7 +1845,7 @@ class _MemberSlicedInterpolator:
 def evaluate_projected_readers(
     *,
     readers: tuple[ProjectedLandingReader, ...],
-    landing_states: dict[StateName, ContinuousState | DiscreteState],
+    landing_states: frozendict[StateName, ContinuousState | DiscreteState],
     other_values: QAndFKwargs,
 ) -> frozendict[str, FloatND]:
     """Read each projected reference at one landing point.
@@ -2132,8 +2134,8 @@ class _PointwiseGatedInterpolator:
         self,
         *,
         name: str,
-        landing: dict[str, FloatND],
-        kwargs: dict[str, ParamsLeaf],
+        landing: frozendict[str, FloatND],
+        kwargs: frozendict[str, ParamsLeaf],
     ) -> ParamsLeaf | None:
         """Return what a gate or projection reads under one argument name.
 
@@ -2149,7 +2151,9 @@ class _PointwiseGatedInterpolator:
 
     @no_type_check
     def __call__(self, **kwargs: ParamsLeaf) -> FloatND | tuple[FloatND, IntND]:
-        combine_kwargs, landing_states, other_values = self._combine_kwargs(kwargs)
+        combine_kwargs, landing_states, other_values = self._combine_kwargs(
+            frozendict(kwargs)
+        )
         if self.landing_counter is None and not self.fallback_checks:
             return self.combine(**combine_kwargs)
         # The gate decides which branch the source pays, so it also decides
@@ -2195,11 +2199,11 @@ class _PointwiseGatedInterpolator:
 
     @no_type_check
     def _combine_kwargs(
-        self, kwargs: dict[str, ParamsLeaf]
+        self, kwargs: frozendict[str, ParamsLeaf]
     ) -> tuple[
-        dict[str, FloatND],
-        dict[str, ContinuousState | DiscreteState],
-        dict[str, FloatND],
+        frozendict[str, FloatND],
+        frozendict[str, ContinuousState | DiscreteState],
+        frozendict[str, FloatND],
     ]:
         """Assemble the gate's arguments and the readers' inputs at the landing."""
         stacked = cast("FloatND", kwargs[self.V_arr_name])
@@ -2220,9 +2224,9 @@ class _PointwiseGatedInterpolator:
         # Resolved on the same node the channels were just interpolated on, from
         # the same pure laws, so a reference and the channel it is gated against
         # cannot land on two different coordinates.
-        landing: dict[str, FloatND] = {}
+        landing: frozendict[str, FloatND] = frozendict()
         if self.resolve_at_node is not None and self.resolved_landing:
-            landing = dict(
+            landing = frozendict(
                 self.resolve_at_node(
                     **{name: kwargs[name] for name in self.resolver_arg_names}
                 )
@@ -2241,41 +2245,47 @@ class _PointwiseGatedInterpolator:
         # projection declaring `period` or `age` means the TARGET fold's, the
         # same context it would have been handed inside the fold — never the
         # source's own.
-        landing_states = {
-            arg: cast(
-                "ContinuousState | DiscreteState",
-                self._read_landing(
-                    name=self.landing_names[arg], landing=landing, kwargs=kwargs
-                ),
-            )
-            for reader in self.projected_readers
-            for arg in reader.state_args
-        }
-        other_values = {
-            arg: context[arg] if arg in self.context_args else kwargs[arg]
-            for reader in self.projected_readers
-            for arg in reader.other_args
-        }
+        landing_states = frozendict(
+            {
+                arg: cast(
+                    "ContinuousState | DiscreteState",
+                    self._read_landing(
+                        name=self.landing_names[arg], landing=landing, kwargs=kwargs
+                    ),
+                )
+                for reader in self.projected_readers
+                for arg in reader.state_args
+            }
+        )
+        other_values = frozendict(
+            {
+                arg: context[arg] if arg in self.context_args else kwargs[arg]
+                for reader in self.projected_readers
+                for arg in reader.other_args
+            }
+        )
         projected_values = evaluate_projected_readers(
             readers=self.projected_readers,
             landing_states=landing_states,
             other_values=other_values,
         )
-        combine_kwargs = {
-            EDGE_CHANNELS_ARG: channels,
-            **projected_values,
-            **{
-                name: context[name]
-                if name in self.context_args
-                else self._read_landing(
-                    name=self.landing_names.get(name, name),
-                    landing=landing,
-                    kwargs=kwargs,
-                )
-                for name in self.combine_args
-                if name != EDGE_CHANNELS_ARG and name not in self.reader_names
-            },
-        }
+        combine_kwargs = frozendict(
+            {
+                EDGE_CHANNELS_ARG: channels,
+                **projected_values,
+                **{
+                    name: context[name]
+                    if name in self.context_args
+                    else self._read_landing(
+                        name=self.landing_names.get(name, name),
+                        landing=landing,
+                        kwargs=kwargs,
+                    )
+                    for name in self.combine_args
+                    if name != EDGE_CHANNELS_ARG and name not in self.reader_names
+                },
+            }
+        )
         return combine_kwargs, landing_states, other_values
 
 
@@ -2805,7 +2815,7 @@ class _LinearProcessEdgeExtension(_ProcessEdgeExtension):
                     )
                 terms.append((name, probability, selected_value))
             mixture = _sum_regime_mixture(
-                mixture_terms=terms,
+                mixture_terms=tuple(terms),
                 like=_value_shaped_zero(zero=zero, n_members=edge.n_members),
             )
             return _normalized_regime_mixture(
@@ -3159,16 +3169,16 @@ class _ComputeCE:
         # The accumulators are seeded with the stateless targets, which carry no
         # node axis of their own but do carry mass, a sign, and — under a
         # nonlinear certainty equivalent — one lottery node each.
-        gated_scalar_values, landing_counts = self._read_gated_scalar_targets(
+        gated_scalar_values, gated_landing_counts = self._read_gated_scalar_targets(
             next_regime_to_V_arr=next_regime_to_V_arr,
             active_regime_probs=active_regime_probs,
             states_actions_params=states_actions_params,
         )
         (
-            mixture_terms,
-            lottery_values,
-            lottery_weights,
-            lottery_shifts,
+            scalar_mixture_terms,
+            scalar_lottery_values,
+            scalar_lottery_weights,
+            scalar_lottery_shifts,
             probability_mass,
             has_negative_probability,
         ) = _scalar_target_contribution(
@@ -3181,6 +3191,12 @@ class _ComputeCE:
             zero=zero,
             n_members=self.n_members,
         )
+        # The per-target loop below extends what the stateless targets seeded.
+        mixture_terms = [*scalar_mixture_terms]
+        lottery_values = [*scalar_lottery_values]
+        lottery_weights = [*scalar_lottery_weights]
+        lottery_shifts = [*scalar_lottery_shifts]
+        landing_counts = [*gated_landing_counts]
         for target_regime_name in self.period_targets:
             continuation = self.continuations[target_regime_name]
             joint_next_stochastic_states_weights = target_node_weights[
@@ -3279,7 +3295,7 @@ class _ComputeCE:
         # `like` is the shape of a VALUE, so collectively it carries the trailing
         # member axis the mass-shaped `zero` does not.
         CE = _sum_regime_mixture(
-            mixture_terms=mixture_terms,
+            mixture_terms=tuple(mixture_terms),
             like=_value_shaped_zero(zero=zero, n_members=self.n_members),
         )
 
@@ -3307,9 +3323,9 @@ class _ComputeCE:
                 (
                     _aggregate_joint_lottery(
                         certainty_equivalent=self.certainty_equivalent,
-                        lottery_values=lottery_values,
-                        lottery_weights=lottery_weights,
-                        lottery_shifts=lottery_shifts,
+                        lottery_values=tuple(lottery_values),
+                        lottery_weights=tuple(lottery_weights),
+                        lottery_shifts=tuple(lottery_shifts),
                         ce_flat_param_names=self.ce_flat_param_names,
                         states_actions_params=states_actions_params,
                     )
@@ -3318,11 +3334,11 @@ class _ComputeCE:
                         [
                             _aggregate_joint_lottery(
                                 certainty_equivalent=member,
-                                lottery_values=[
+                                lottery_values=tuple(
                                     values[:, index] for values in lottery_values
-                                ],
-                                lottery_weights=lottery_weights,
-                                lottery_shifts=lottery_shifts,
+                                ),
+                                lottery_weights=tuple(lottery_weights),
+                                lottery_shifts=tuple(lottery_shifts),
                                 ce_flat_param_names=flat_names,
                                 states_actions_params=states_actions_params,
                             )
@@ -3339,7 +3355,7 @@ class _ComputeCE:
             )
 
         return _ContinuationValues(
-            aggregate=(CE, active_regime_probs, *_concatenated(landing_counts)),
+            aggregate=(CE, active_regime_probs, *_concatenated(tuple(landing_counts))),
             mixture_terms=tuple(mixture_terms),
             probability_mass=probability_mass,
             has_negative_probability=has_negative_probability,
@@ -3352,7 +3368,7 @@ class _ComputeCE:
         next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         active_regime_probs: frozendict[RegimeName, FloatND],
         states_actions_params: QAndFKwargs,
-    ) -> tuple[dict[RegimeName, FloatND], list[IntND]]:
+    ) -> tuple[frozendict[RegimeName, FloatND], tuple[IntND, ...]]:
         """Read each gated stateless target, and count its fallbacks' landings.
 
         A fallback's landing counts only where the target's regime probability
@@ -3377,9 +3393,9 @@ class _ComputeCE:
                 landing_counts[target_regime_name] = jnp.where(
                     is_live(active_regime_probs[target_regime_name]), counts, 0
                 )
-        return values, [
+        return frozendict(values), tuple(
             landing_counts[target] for target, _ in self.gated_scalar_landing_checks
-        ]
+        )
 
 
 def prepare_contracted_values(
@@ -4413,7 +4429,7 @@ def _build_target_continuation(
         fixed_value_axes=fixed_value_axes,
         original_node_axes=original_axes if reader_does_arithmetic else (),
         original_value_axes=() if reader_does_arithmetic else original_axes,
-        next_V=cast(
+        next_V=cast(  # noqa: IMM008 - `productmap` returns an untyped callable; the reader returns this pair
             "Callable[..., FloatND | tuple[FloatND, IntND]]",
             productmap(
                 func=cast("Callable[..., ArrayTree]", mapped_interpolator),
@@ -4863,7 +4879,7 @@ class _WithLandingCounts:
         )
 
 
-def _concatenated(landing_counts: list[IntND]) -> tuple[IntND, ...]:
+def _concatenated(landing_counts: tuple[IntND, ...]) -> tuple[IntND, ...]:
     """Concatenate the counted landings into one output, or none without any."""
     return (jnp.concatenate(landing_counts),) if landing_counts else ()
 
@@ -4924,10 +4940,10 @@ def _scalar_target_contribution(
     zero: FloatND,
     n_members: int,
 ) -> tuple[
-    list[tuple[RegimeName, FloatND, FloatND]],
-    list[FloatND],
-    list[FloatND],
-    list[IntND],
+    tuple[tuple[RegimeName, FloatND, FloatND], ...],
+    tuple[FloatND, ...],
+    tuple[FloatND, ...],
+    tuple[IntND, ...],
     FloatND,
     BoolND,
 ]:
@@ -5006,10 +5022,10 @@ def _scalar_target_contribution(
             # stateless target and bypass the canonical reduction.
             mixture_terms.append((target_regime_name, prob, scalar_V))
     return (
-        mixture_terms,
-        values,
-        weights,
-        shifts,
+        tuple(mixture_terms),
+        tuple(values),
+        tuple(weights),
+        tuple(shifts),
         probability_mass,
         has_negative_probability,
     )
@@ -5134,14 +5150,14 @@ def _as_lottery(
 
 def _get_arg_names_of_Q_and_F(
     *,
-    deps: list[Callable[..., ArrayTree]],
+    deps: tuple[Callable[..., ArrayTree], ...],
     include: frozenset[str] = frozenset(),
     exclude: frozenset[str] = frozenset(),
 ) -> tuple[str, ...]:
     """Get the argument names of the dependencies.
 
     Args:
-        deps: List of dependencies.
+        deps: Tuple of dependencies.
         include: Set of argument names to include.
         exclude: Set of argument names to exclude.
 
@@ -5414,9 +5430,9 @@ class _AlwaysFeasible:
 def _aggregate_joint_lottery(
     *,
     certainty_equivalent: CertaintyEquivalent,
-    lottery_values: Sequence[FloatND],
-    lottery_weights: Sequence[FloatND],
-    lottery_shifts: Sequence[IntND],
+    lottery_values: tuple[FloatND, ...],
+    lottery_weights: tuple[FloatND, ...],
+    lottery_shifts: tuple[IntND, ...],
     ce_flat_param_names: frozendict[str, str],
     states_actions_params: QAndFKwargs,
 ) -> FloatND:
@@ -5424,8 +5440,8 @@ def _aggregate_joint_lottery(
 
     Args:
         certainty_equivalent: The regime's certainty equivalent.
-        lottery_values: Sequence of per-target continuation values.
-        lottery_weights: Sequence of per-target node weights, already scaled by
+        lottery_values: Tuple of per-target continuation values.
+        lottery_weights: Tuple of per-target node weights, already scaled by
             the target's regime-transition probability.
         lottery_shifts: Each target's own base-two scale, so the arms can be
             read against one another.
@@ -5438,14 +5454,14 @@ def _aggregate_joint_lottery(
         The aggregated continuation value.
 
     """
-    values = jnp.concatenate(list(lottery_values))
+    values = jnp.concatenate(lottery_values)
     # Every node arrives as a coefficient and a scale that together state its
     # probability exactly, and the arms are read as one lottery by laying them
     # end to end in both. Bringing them onto a shared scale first is what the
     # pair exists to avoid: the shared scale can only be the one the widest
     # spread fits into, and no scale fits a lottery whose rarest node is
     # further below its likeliest than the format is wide.
-    coefficients = jnp.concatenate(list(lottery_weights))
+    coefficients = jnp.concatenate(lottery_weights)
     shifts = jnp.concatenate(
         [
             jnp.broadcast_to(jnp.asarray(s), jnp.asarray(w).shape).astype(jnp.int32)
@@ -5457,13 +5473,12 @@ def _aggregate_joint_lottery(
         coefficients=coefficients,
         shifts=shifts,
         # The params template types every certainty-equivalent parameter as a
-        # float, so its runtime values are float arrays.
-        params=cast(
-            "dict[str, FloatND]",
+        # float, so its runtime values are already float arrays.
+        params=frozendict(
             {
-                arg: states_actions_params[flat_name]
+                arg: jnp.asarray(states_actions_params[flat_name])
                 for arg, flat_name in ce_flat_param_names.items()
-            },
+            }
         ),
     )
 

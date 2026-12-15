@@ -226,7 +226,7 @@ type ShapeDtypeTree = (
 type PytreeValue = (
     ArrayTree
     | ValueND
-    | HostArray
+    | ReadOnlyHostArray
     | np.generic
     | bool
     | int
@@ -262,7 +262,7 @@ type PytreeByPeriod = (
     _PytreeValueForTy
     | ArrayTree
     | ValueND
-    | HostArray
+    | ReadOnlyHostArray
     | np.generic
     | bool
     | int
@@ -309,7 +309,7 @@ type ArgumentTree = (
     | ArrayTree
     | ShapeDtypeTree
     | ValueND
-    | HostArray
+    | ReadOnlyHostArray
     | jax.ShapeDtypeStruct
     | np.generic
     | bool
@@ -357,7 +357,7 @@ type FootprintTree = (
     | ArrayTree
     | ShapeDtypeTree
     | ValueND
-    | HostArray
+    | ReadOnlyHostArray
     | jax.ShapeDtypeStruct
     | np.generic
     | bool
@@ -379,7 +379,7 @@ type FootprintTree = (
 # A record or tuple can contain an absent child.
 type ArtifactPayload = (
     jax.Array
-    | HostArray
+    | ReadOnlyHostArray
     | np.generic
     | bool
     | int
@@ -406,7 +406,7 @@ if TYPE_CHECKING:
     # - `None` for an absent leaf.
     type PytreeChild = (
         ValueND
-        | HostArray
+        | ReadOnlyHostArray
         | np.generic
         | jax.ShapeDtypeStruct
         | jax.stages.ArgInfo
@@ -469,6 +469,49 @@ def _is_read_only(array: npt.NDArray[np.generic]) -> bool:
 
 # A host NumPy array that refuses writes, for an array stored in an object or a cache.
 type ReadOnlyHostArray = Annotated[npt.NDArray[np.generic], Is[_is_read_only]]
+
+
+# What `read_only_host_array` accepts: a host or device array, a scalar, or a
+# tuple of them, such as a random address's words.
+type HostArraySource = (
+    npt.NDArray[np.generic]
+    | jax.Array
+    | np.generic
+    | bool
+    | int
+    | float
+    | tuple[HostArraySource, ...]
+)
+
+
+def read_only_host_array(
+    *, value: HostArraySource, dtype: np.dtype | type[np.generic] | None = None
+) -> ReadOnlyHostArray:
+    """Return `value` as a host array that refuses writes, never flipping a caller's.
+
+    An array built here (from a scalar, a sequence, a JAX array or by a dtype
+    conversion) is marked read-only in place. A writable array that shares memory
+    with a caller's NumPy array is copied first, so the caller's array keeps its
+    flag and later writes to it cannot reach the engine's value.
+    """
+    array = np.asarray(value, dtype=dtype)
+    if not array.flags.writeable:
+        return array
+    if isinstance(value, np.ndarray) and np.may_share_memory(array, value):
+        array = array.copy()
+    array.flags.writeable = False
+    return array
+
+
+def frozen_host_array[Array: np.ndarray](array: Array) -> Array:
+    """Mark an array the engine has just built read-only, and return it.
+
+    Only for an array no one else holds: a fresh result of `np.empty`, `astype`,
+    fancy indexing or arithmetic. A value that may be a caller's array goes
+    through `read_only_host_array` instead.
+    """
+    array.flags.writeable = False
+    return array
 
 
 type Params = frozendict[

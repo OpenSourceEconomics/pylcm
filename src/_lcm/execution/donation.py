@@ -31,7 +31,7 @@ things and the planner owes a different answer to each:
 """
 
 import dataclasses
-from collections.abc import Hashable, Iterable
+from collections.abc import Hashable
 from enum import StrEnum
 
 from _lcm.execution.core_program import ResolvedCoreProgram
@@ -75,7 +75,7 @@ class ResolvedDonation:
 
 
 def unit_input_readers(
-    *, programs: Iterable[ResolvedCoreProgram]
+    *, programs: tuple[ResolvedCoreProgram, ...]
 ) -> frozendict[ValueArtifactAddress, frozenset[ValueConsumerAddress]]:
     """Census the distinct declared input locators one unit aims at each artifact.
 

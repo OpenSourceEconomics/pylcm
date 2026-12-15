@@ -212,7 +212,7 @@ def _validate_continuous_grid(
         raise GridInitializationError(msg)
 
 
-def _validate_irreg_spaced_grid(points: list[float]) -> None:
+def _validate_irreg_spaced_grid(points: tuple[float, ...]) -> None:
     """Validate the irregular spaced grid parameters.
 
     Args:
@@ -277,7 +277,7 @@ def fail_if_invalid_supplied_points(
         )
         raise InvalidParamsError(msg)
     try:
-        _validate_irreg_spaced_grid(values.tolist())
+        _validate_irreg_spaced_grid(tuple(values.tolist()))
     except GridInitializationError as error:
         msg = f"{path}: {error}"
         raise InvalidParamsError(msg) from error

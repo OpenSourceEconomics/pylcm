@@ -1415,7 +1415,7 @@ def test_off_grid_count_workspace_is_bounded_by_one_block() -> None:
                 func=_exterior_sum_point,
             )
         )
-        .lower(grid_args=frozendict(axes), scalar_kwargs={"limit": 1.0})
+        .lower(grid_args=frozendict(axes), scalar_kwargs=frozendict({"limit": 1.0}))
         .compile()
     )
     product_bytes = n_points * n_points * axes["x"].dtype.itemsize
@@ -1562,7 +1562,7 @@ def test_off_grid_count_loop_hides_its_trip_count_from_the_compiler(
                 func=_exterior_sum_point_xy,
             )
         )
-        .lower(grid_args=frozendict(axes), scalar_kwargs={"limit": 1.0})
+        .lower(grid_args=frozendict(axes), scalar_kwargs=frozendict({"limit": 1.0}))
         .compile()
         .as_text()
     )

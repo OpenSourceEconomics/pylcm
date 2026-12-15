@@ -96,22 +96,22 @@ class PeriodSimulationReads:
                     )
                     raise ExecutionPlanningError(msg)
         self._finished = False
-        self._pending_units = set(reads_by_unit)
+        self._pending_units = set(reads_by_unit)  # noqa: IMM009 - ledger: units still to read this period, removed as each finishes
         self._release_enabled = release_enabled
         self._before_transfer = before_transfer
         self._registry = BufferRegistry()
-        self._caches: dict[_CopyKey, PeriodTransferCache] = {}
-        self._units_by_key: dict[_CopyKey, frozenset[RegimeName]] = {}
-        self._source_values: dict[ValueArtifactAddress, jax.Array | np.ndarray] = {}
-        self._copied_values: dict[_CopyKey, jax.Array] = {}
-        self._host_ledgers: dict[
+        self._caches: dict[_CopyKey, PeriodTransferCache] = {}  # noqa: IMM001 - ledger: the period's reads, copies and owners, filled as units read and released when the period finishes
+        self._units_by_key: dict[_CopyKey, frozenset[RegimeName]] = {}  # noqa: IMM001 - ledger: the period's reads, copies and owners, filled as units read and released when the period finishes
+        self._source_values: dict[ValueArtifactAddress, jax.Array | np.ndarray] = {}  # noqa: IMM001, IMM011 - ledger: source arrays kept by identity to refuse a changed source; a read-only view would break that identity check, and the host array belongs to the caller's stored values
+        self._copied_values: dict[_CopyKey, jax.Array] = {}  # noqa: IMM001 - ledger: the period's reads, copies and owners, filled as units read and released when the period finishes
+        self._host_ledgers: dict[  # noqa: IMM001 - ledger: the period's reads, copies and owners, filled as units read and released when the period finishes
             _CopyKey, PlannedInputLiveness[RegimeName, _CopyKey]
         ] = {}
-        self._inputs_by_unit: dict[RegimeName, list[jax.Array]] = {}
+        self._inputs_by_unit: dict[RegimeName, list[jax.Array]] = {}  # noqa: IMM001 - ledger: the period's reads, copies and owners, filled as units read and released when the period finishes
         # Advances on every ownership mutation below so that a call-local
         # residency ledger can reuse this owner's measured spans.
         self.generation = 0
-        self._pending_outputs: list[jax.Array] = []
+        self._pending_outputs: list[jax.Array] = []  # noqa: IMM001 - ledger: the period's reads, copies and owners, filled as units read and released when the period finishes
 
     def read(
         self, *, unit: RegimeName, read: ValueRead, value: jax.Array | np.ndarray
@@ -205,7 +205,7 @@ class PeriodSimulationReads:
                         registry=self._registry,
                         artifacts=closed,
                         arrays_by_artifact=frozendict({key: self._copied_values[key]}),
-                        pending_outputs=self._pending_outputs,
+                        pending_outputs=tuple(self._pending_outputs),
                         closing_dispatch=unit,
                         logger=_logger,
                     )

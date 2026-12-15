@@ -70,7 +70,7 @@ class Check[T](Protocol):
 class Rewrite(Protocol):
     """Rewrite the IR in place and say what changed."""
 
-    def __call__(self, *, target: GraphTarget) -> list[Decision]: ...
+    def __call__(self, *, target: GraphTarget) -> tuple[Decision, ...]: ...
 
 
 @dataclass(frozen=True)
@@ -108,13 +108,13 @@ class GraphRule:
 
     conditions: tuple[Condition[GraphTarget], ...] = ()
 
-    def run(self, *, target: GraphTarget) -> list[Decision]:
+    def run(self, *, target: GraphTarget) -> tuple[Decision, ...]:
         """Apply the rule, or its baseline, to `target`; return the decisions."""
         if self.name not in target.enabled:
             return self.off(target=target)
         reason = first_failure(conditions=self.conditions, target=target)
         if reason:
-            return [Decision(self.name, "refused", reason)]
+            return (Decision(self.name, "refused", reason),)
         return self.rewrite(target=target)
 
 

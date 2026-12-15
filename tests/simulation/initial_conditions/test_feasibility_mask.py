@@ -8,6 +8,7 @@ from _lcm.simulation.initial_conditions import (
     initial_conditions_feasibility_mask,
     validate_initial_conditions,
 )
+from _lcm.transition_checks import _ValidationSummary
 from lcm import IrregSpacedGrid, LinSpacedGrid
 from lcm.exceptions import InvalidInitialConditionsError
 from tests.params._process_params import process_params
@@ -359,3 +360,32 @@ def test_feasibility_mask_scatters_regime_verdicts_into_interleaved_rows() -> No
     )
 
     assert mask.tolist() == [False, False, True, True]
+
+
+def test_a_fast_route_failure_the_serial_route_does_not_reproduce_surfaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed summary pass is raised when the serial diagnostics find nothing."""
+    original = _ValidationSummary.valid
+    calls: list[None] = []
+
+    def fails_once(self: _ValidationSummary) -> bool:
+        if not calls:
+            calls.append(None)
+            raise RuntimeError("speculative sentinel")
+        return original(self)
+
+    monkeypatch.setattr(_ValidationSummary, "valid", fails_once)
+    model = make_state_only_constraint_model(device_memory_bytes=2**24)
+    _dead = model.regime_names_to_ids["dead"]
+
+    with pytest.raises(RuntimeError, match="speculative sentinel"):
+        model.simulate(
+            log_level="debug",
+            params={"discount_factor": 0.95},
+            initial_conditions={
+                "age": jnp.array([2.0, 2.0]),
+                "wealth": jnp.array([1.0, 5.0]),
+                "regime_id": jnp.array([_dead, _dead]),
+            },
+        )

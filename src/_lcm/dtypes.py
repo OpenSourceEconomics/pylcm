@@ -30,6 +30,7 @@ _INT32_MIN = int(np.iinfo(np.int32).min)
 _INT32_MAX = int(np.iinfo(np.int32).max)
 _FLOAT32_MAX = float(np.finfo(np.float32).max)
 
+
 # A numeric value crossing the boundary: a Python or NumPy scalar, or a host or
 # device array.
 type _NumericValue = int | float | np.integer | np.floating | np.ndarray | ValueND
@@ -83,6 +84,9 @@ def safe_to_int_dtype(
 
     """
     np_value = np.asarray(value)
+    if np_value is not value:
+        # Built here (from a scalar or a non-NumPy array): nobody else holds it.
+        np_value.flags.writeable = False
     if np_value.dtype.kind == "f":
         fractional = np_value != np.trunc(np_value)
         if fractional.any():
@@ -135,6 +139,9 @@ def safe_to_float_dtype(
     """
     target_dtype = canonical_float_dtype()
     np_value = np.asarray(value)
+    if np_value is not value:
+        # Built here (from a scalar or a non-NumPy array): nobody else holds it.
+        np_value.flags.writeable = False
     if target_dtype == jnp.float32 and np_value.size > 0:
         max_mag = float(np.max(np.abs(np_value)))
         if max_mag > _FLOAT32_MAX:

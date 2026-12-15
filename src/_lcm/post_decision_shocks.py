@@ -79,12 +79,14 @@ def lower_post_decision_shocks(
     which `split_post_decision_states` integrates out per solver.
 
     """
-    post_decision_groups = {
-        name: _post_decision_groups(
-            regime_name=name, regime=regime, laws=laws, groups=groups
-        )
-        for name, regime in regimes.items()
-    }
+    post_decision_groups = frozendict(
+        {
+            name: _post_decision_groups(
+                regime_name=name, regime=regime, laws=laws, groups=groups
+            )
+            for name, regime in regimes.items()
+        }
+    )
     _fail_if_groups_are_unusable(
         regimes=regimes, groups=groups, post_decision_groups=post_decision_groups
     )
@@ -130,7 +132,7 @@ def _without(
     *, declared: tuple[ShockGroupName, ...], removed: tuple[ShockGroupName, ...]
 ) -> tuple[ShockGroupName, ...]:
     if isinstance(declared, Phased):
-        return cast(
+        return cast(  # noqa: IMM008 - Regime.shocks is typed a tuple but also holds a Phased pair
             "tuple[ShockGroupName, ...]",
             Phased(
                 solve=_without(declared=declared.solve, removed=removed),
@@ -197,7 +199,7 @@ def _post_decision_groups(
 
 def _law_roots(
     *, regime: Regime, phase: Literal["solve", "simulate"]
-) -> dict[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Key every law of motion the regime declares, toward any target."""
     roots: dict[str, UserFunction] = {}
     for state, raw in regime.state_transitions.items():
@@ -215,7 +217,7 @@ def _law_roots(
             )
             if callable(law):
                 roots[f"__law_{state}_{target}"] = cast("UserFunction", law)
-    return roots
+    return frozendict(roots)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -261,7 +263,7 @@ def _fail_if_groups_are_unusable(
     *,
     regimes: frozendict[RegimeName, Regime],
     groups: frozendict[ShockGroupName, ShockGroup],
-    post_decision_groups: dict[RegimeName, tuple[ShockGroupName, ...]],
+    post_decision_groups: frozendict[RegimeName, tuple[ShockGroupName, ...]],
 ) -> None:
     """Refuse a post-decision group read as a value in another regime, or without a
     fixed node set."""
@@ -334,7 +336,7 @@ def _unlowerable(group: ShockGroup) -> str | None:
 
 def _lower_group(
     *, group_name: ShockGroupName, group: ShockGroup
-) -> dict[ShockName, PostDecisionShock]:
+) -> frozendict[ShockName, PostDecisionShock]:
     """Realise each shock of an independent group on its own one-dimensional rule."""
     lowered: dict[ShockName, PostDecisionShock] = {}
     for shock, law in _ordered_laws(group=group):
@@ -357,29 +359,31 @@ def _lower_group(
             nodes=tuple(float(v) for v in realised.values[shock]),
             weights=weights,
         )
-    return lowered
+    return frozendict(lowered)
 
 
 def _phase_functions(
     *, regime: Regime, phase: Literal["solve", "simulate"]
-) -> dict[FunctionName, UserFunction]:
-    return {
-        name: cast(
-            "UserFunction",
-            (func.solve if phase == "solve" else func.simulate)
-            if isinstance(func, Phased)
-            else func,
-        )
-        for name, func in regime.decomposed_functions.items()
-    }
+) -> frozendict[FunctionName, UserFunction]:
+    return frozendict(
+        {
+            name: cast(
+                "UserFunction",
+                (func.solve if phase == "solve" else func.simulate)
+                if isinstance(func, Phased)
+                else func,
+            )
+            for name, func in regime.decomposed_functions.items()
+        }
+    )
 
 
 def _reads(
     *,
     root_name: str,
     root: UserFunction,
-    functions: dict[FunctionName, UserFunction],
-) -> set[str]:
+    functions: frozendict[FunctionName, UserFunction],
+) -> frozenset[str]:
     """Collect every argument name `root`'s closure through regime functions reads."""
     found: set[str] = set()
     frontier: list[UserFunction] = [root]
@@ -390,4 +394,4 @@ def _reads(
             if arg in functions and arg not in visited:
                 visited.add(arg)
                 frontier.append(functions[arg])
-    return found
+    return frozenset(found)

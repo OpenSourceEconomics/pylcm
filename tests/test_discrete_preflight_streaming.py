@@ -430,11 +430,11 @@ def test_infeasible_wider_witness_is_released_before_next_law_admission(
         feasibility: Callable[..., BoolND],
         name: str,
         target_size: int,
-        grids: dict[str, FloatND | IntND],
-        scalar_kwargs: dict[str, EconFunctionArg],
+        grids: frozendict[str, FloatND | IntND],
+        scalar_kwargs: frozendict[str, EconFunctionArg],
         memory: SimulationMemory | None,
         owner: ProfiledSimulationOperations | None,
-    ) -> tuple[BoolND, dict[str, FloatND | IntND]]:
+    ) -> tuple[BoolND, frozendict[str, FloatND | IntND]]:
         if name == "next_kind" and references:
             gc.collect()
             assert all(reference() is None for reference in references)
@@ -479,11 +479,11 @@ def test_unbudgeted_simulation_serial_retry_keeps_model_producer_owner(
         feasibility: Callable[..., BoolND],
         name: str,
         target_size: int,
-        grids: dict[str, FloatND | IntND],
-        scalar_kwargs: dict[str, EconFunctionArg],
+        grids: frozendict[str, FloatND | IntND],
+        scalar_kwargs: frozendict[str, EconFunctionArg],
         memory: SimulationMemory | None,
         owner: ProfiledSimulationOperations | None,
-    ) -> tuple[BoolND, dict[str, FloatND | IntND]]:
+    ) -> tuple[BoolND, frozendict[str, FloatND | IntND]]:
         assert memory is None
         assert owner is model._simulate_entry_operations
         observed.append(owner)

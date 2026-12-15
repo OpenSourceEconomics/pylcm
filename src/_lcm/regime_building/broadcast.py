@@ -1186,10 +1186,10 @@ def _is_markov_law(law: StateTransitionEntry) -> bool:
 
 def _resolved_at_representative_age(
     *,
-    mapping: dict[str, UserFunction],
+    mapping: frozendict[str, UserFunction],
     ages: TimeAxis | None,
     active_periods: tuple[int, ...] | None,
-) -> dict[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Resolve `AgeSpecializedFunction` markers in `mapping` at a representative age.
 
     The dependency structure `get_ancestors` needs is age-invariant, so any active
@@ -1206,10 +1206,12 @@ def _resolved_at_representative_age(
     ):
         return mapping
     representative_age = specialization_coordinate_at(ages=ages, step=active_periods[0])
-    return {
-        name: resolve_node(node=value, age=representative_age)
-        for name, value in mapping.items()
-    }
+    return frozendict(
+        {
+            name: resolve_node(node=value, age=representative_age)
+            for name, value in mapping.items()
+        }
+    )
 
 
 def _needed_names(
@@ -1247,8 +1249,8 @@ def _needed_names(
     """
     pool: dict[str, UserFunction] = dict(phase_slice.functions)
 
-    pool |= _composed_resources_edge(user_regime=user_regime, pool=pool)
-    pool |= _code_edges(discrete_names=discrete_names, pool=pool)
+    pool |= _composed_resources_edge(user_regime=user_regime, pool=frozendict(pool))
+    pool |= _code_edges(discrete_names=discrete_names, pool=frozendict(pool))
 
     roots = dict(
         root_functions(
@@ -1268,7 +1270,7 @@ def _needed_names(
         return frozenset()
     while True:
         resolved_pool = _resolved_at_representative_age(
-            mapping=pool, ages=ages, active_periods=active_periods
+            mapping=frozendict(pool), ages=ages, active_periods=active_periods
         )
         needed = get_ancestors(
             resolved_pool,
@@ -1286,7 +1288,7 @@ def _needed_names(
 
 
 def _draw_law_roots(
-    *, phase_slice: RegimePhaseSpec, regime: UserRegime, reads: Collection[str]
+    *, phase_slice: RegimePhaseSpec, regime: UserRegime, reads: frozenset[str]
 ) -> frozendict[str, UserFunction]:
     """Key the Markov laws whose draws `reads` contains as pruning roots.
 
@@ -1307,7 +1309,7 @@ def _draw_law_roots(
 
 
 def _code_edges(
-    *, discrete_names: frozenset[str], pool: dict[str, UserFunction]
+    *, discrete_names: frozenset[str], pool: frozendict[str, UserFunction]
 ) -> frozendict[str, UserFunction]:
     """Supply the edge from each discrete variable's code `<name>_code` to `<name>`.
 
@@ -1328,7 +1330,7 @@ def _code_edges(
 
 
 def _composed_resources_edge(
-    *, user_regime: UserRegime, pool: dict[str, UserFunction]
+    *, user_regime: UserRegime, pool: frozendict[str, UserFunction]
 ) -> frozendict[str, UserFunction]:
     """Supply the resources node a `NetOfAdjustmentCost` regime composes later.
 
@@ -1471,7 +1473,7 @@ def _merged_slot[V: SlotEntry](
     regime_slot: frozendict[str, V],
     model_slot: frozendict[str, V],
     dropped: frozenset[str] = frozenset(),
-) -> tuple[dict[str, V], tuple[str, ...]]:
+) -> tuple[frozendict[str, V], tuple[str, ...]]:
     """Merge one slot of one regime under the exactly-one-level rule.
 
     Args:
@@ -1494,11 +1496,13 @@ def _merged_slot[V: SlotEntry](
         model_slot=model_slot,
     )
     merged = {**model_slot, **regime_slot}
-    return {
-        name: value
-        for name, value in merged.items()
-        if value is not None and name not in dropped
-    }, errors
+    return frozendict(
+        {
+            name: value
+            for name, value in merged.items()
+            if value is not None and name not in dropped
+        }
+    ), errors
 
 
 def _merge_one_slot(

@@ -1052,7 +1052,7 @@ def test_a_refusal_says_when_host_storage_does_not_make_the_cell_fit() -> None:
 def _refused_cell(
     *,
     reservation_bytes: int | None = None,
-    reservations_by_width: dict[frozendict[str, int], int] | None = None,
+    reservations_by_width: frozendict[frozendict[str, int], int] | None = None,
     core: str = "core",
     host_fits: bool = False,
 ) -> backward_induction._CellBudgetError:
@@ -1093,7 +1093,7 @@ def _planning_passes(
         errors = refusal(chunk)
         if not errors:
             return compile_all_functions(**kwargs)
-        raise backward_induction._CellBudgetRefusalsError(errors)
+        raise backward_induction._CellBudgetRefusalsError(tuple(errors))
 
     monkeypatch.setattr(backward_induction, "_compile_all_functions", _refuse)
     household.get_model(
@@ -1176,10 +1176,12 @@ def test_narrowing_reads_each_compiled_width_on_its_own(
             return []
         return [
             _refused_cell(
-                reservations_by_width={
-                    frozendict({"lane": 2}): 80,
-                    frozendict({"lane": 1}): 40 * chunk,
-                }
+                reservations_by_width=frozendict(
+                    {
+                        frozendict({"lane": 2}): 80,
+                        frozendict({"lane": 1}): 40 * chunk,
+                    }
+                )
             )
         ]
 
@@ -1747,12 +1749,12 @@ def test_a_period_barrier_fetches_its_diagnostics_in_one_transfer(
         return device_get(x)
 
     def _barrier(
-        *, diagnostic_rows: list[diagnostics._DiagnosticRow], period: int, enabled: bool
-    ) -> None:
+        *, period_rows: tuple[diagnostics._DiagnosticRow, ...], enabled: bool
+    ) -> tuple[diagnostics._DiagnosticRow, ...]:
         transfers.append(0)
         inside[0] = True
         try:
-            materialize(diagnostic_rows=diagnostic_rows, period=period, enabled=enabled)
+            return materialize(period_rows=period_rows, enabled=enabled)
         finally:
             inside[0] = False
 

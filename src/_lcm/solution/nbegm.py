@@ -28,10 +28,8 @@ from typing import (
     Annotated,
     Literal,
     NamedTuple,
-    NotRequired,
     Protocol,
     TypeAliasType,
-    TypedDict,
     cast,
     overload,
     runtime_checkable,
@@ -40,6 +38,7 @@ from typing import (
 import jax
 import jax.numpy as jnp
 from beartype import beartype
+from beartype.roar import BeartypeException
 from beartype.vale import Is
 from dags import concatenate_functions
 from jax.typing import DTypeLike
@@ -249,6 +248,7 @@ from lcm.case_piece import CaseBoundary, EqualityOwner, PiecewiseAffineMeta
 from lcm.condition import Ref
 from lcm.exceptions import (
     ExecutionPlanningError,
+    PyLCMError,
     RegimeInitializationError,
     UnsupportedOperationError,
 )
@@ -1185,12 +1185,12 @@ class NBEGM(OneMarginSolver):
         )
         for period, target in period_to_target.items():
             plan = plans.get(period)
-            child_slots = _record_nbegm_scalar_child_slots(
-                plan=plan,
-                period=period,
-                query_slots_by_period=query_slots_by_period,
-                reader_capabilities=reader_capabilities,
+            child_slots, child_capabilities = _record_nbegm_scalar_child_slots(
+                plan=plan, period=period
             )
+            if child_slots:
+                query_slots_by_period[period] = child_slots
+                reader_capabilities[period] = child_capabilities
             group_key = period_group_keys[period]
             if group_key not in cores:
                 resolved = restrict_solver_build_context_to_period_group(
@@ -2726,7 +2726,7 @@ class _RideAlongNBEGMPeriodKernel:
                 "NB integrity records require model-owned diagnostic slots."
             )
         if name == "main":
-            V_arr, carry = cast("tuple[FloatND, EGMCarry]", outputs)
+            V_arr, carry = cast("tuple[FloatND, EGMCarry]", outputs)  # noqa: IMM008 - jit result: the compiled NBEGM program's output channels
             if summary is not None:
                 return _bounded_nbegm_kernel_output(
                     value=V_arr,
@@ -2740,14 +2740,14 @@ class _RideAlongNBEGMPeriodKernel:
                 value=V_arr, continuations=frozendict({EGM_CONTINUATION: carry})
             )
         if self.statics.n_action_branches:
-            V_arr, carry, inner_action, branch_value, branch_inner_action = cast(
+            V_arr, carry, inner_action, branch_value, branch_inner_action = cast(  # noqa: IMM008 - jit result: the compiled NBEGM program's output channels
                 "tuple[FloatND, EGMCarry, FloatND, FloatND, FloatND]", outputs
             )
             branch_discrete_actions = jnp.asarray(
                 self.statics.discrete_action_codes, dtype=jnp.int32
             )
         else:
-            V_arr, carry, inner_action = cast(
+            V_arr, carry, inner_action = cast(  # noqa: IMM008 - jit result: the compiled NBEGM program's output channels
                 "tuple[FloatND, EGMCarry, FloatND]", outputs
             )
             branch_value = None
@@ -3541,11 +3541,13 @@ def _fail_if_discrete_action_feeds_continuation(
         )
 
     regime = context.user_regimes[context.regime_name]
-    funcs: dict[FunctionName, UserFunction] = {
-        name: func
-        for name, func in regime.decomposed_functions.items()
-        if is_user_function(func)
-    }
+    funcs: frozendict[FunctionName, UserFunction] = frozendict(
+        {
+            name: func
+            for name, func in regime.decomposed_functions.items()
+            if is_user_function(func)
+        }
+    )
     budget_nodes = frozenset({budget_target, post_decision_function})
 
     # The branch-indexed continuation reads each branch's own next-state
@@ -3590,7 +3592,7 @@ def _law_reads_action(
     *,
     law: Callable[..., FloatND | IntND],
     cut_budget: bool,
-    funcs: dict[FunctionName, UserFunction],
+    funcs: frozendict[FunctionName, UserFunction],
     budget_nodes: frozenset[str | None],
     action_name: ActionName,
 ) -> bool:
@@ -3609,8 +3611,17 @@ def _law_reads_action(
             {**pool, "__continuation_target__": law},
             targets="__continuation_target__",
         )
-    except Exception:  # noqa: BLE001  # unanalysable law: leave to other gates
-        return False
+    except PyLCMError:
+        raise
+    except Exception as error:
+        msg = (
+            f"NBEGM could not compose a law of motion with the regime's functions to "
+            f"check whether it reads the discrete action {action_name!r} "
+            f"({type(error).__name__}: {error}). NBEGM's shared continuation is "
+            "exact only if no law reads the action, so the regime is not built "
+            "unchecked. Fix the function graph the law depends on."
+        )
+        raise RegimeInitializationError(msg) from error
     return action_name in inspect.signature(combined).parameters
 
 
@@ -3853,7 +3864,7 @@ def _budget_affinity_check(
     )
 
 
-def _fail_if_budget_nonaffine_in_liquid(
+def _fail_if_budget_nonaffine_in_liquid(  # noqa: C901 - two probes, each with its refusals
     *,
     coh_dag: Callable[..., FloatND],
     liquid_name: str,
@@ -3918,6 +3929,8 @@ def _fail_if_budget_nonaffine_in_liquid(
             ),
             materializer=materializer,
         )
+    except BeartypeException:
+        raise
     except Exception as probe_error:
         if materializer is not None and isinstance(probe_error, ExecutionPlanningError):
             raise
@@ -3942,6 +3955,8 @@ def _fail_if_budget_nonaffine_in_liquid(
                 evaluate=functools.partial(_liquid_slopes, probe=probe),
                 materializer=materializer,
             )
+        except BeartypeException:
+            raise
         except Exception as probe_error:
             if materializer is not None and isinstance(
                 probe_error, ExecutionPlanningError
@@ -4034,6 +4049,8 @@ def _fail_if_flow_not_single_power(
         flows = list(readings.flows)
         marginals = list(readings.marginals)
         elasticities = list(readings.elasticities)
+    except BeartypeException:
+        raise
     except Exception as probe_error:
         msg = (
             f"NBEGM could not verify that regime {regime_name!r}'s period flow "
@@ -5063,7 +5080,7 @@ def _probe_fill(
 
 
 def _bind_all_but_liquid(
-    *, positional: _PositionalCall, liquid_pos: int, bound: list[ParamsLeaf]
+    *, positional: _PositionalCall, liquid_pos: int, bound: tuple[ParamsLeaf, ...]
 ) -> _LiquidBoundLaw:
     """Return the law as a function of the liquid argument alone.
 
@@ -5071,9 +5088,7 @@ def _bind_all_but_liquid(
     them here leaves one differentiable scalar argument and lets a whole rung's
     probe points go through a single vectorized call.
     """
-    return _LiquidBoundLaw(
-        positional=positional, liquid_pos=liquid_pos, bound=tuple(bound)
-    )
+    return _LiquidBoundLaw(positional=positional, liquid_pos=liquid_pos, bound=bound)
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)
@@ -5150,6 +5165,8 @@ def _evaluate_probe_fill_rungs[T](
                 array_rank=array_rank,
                 leaf_rank=leaf_rank,
             )
+        except BeartypeException:
+            raise
         except Exception as rung_error:
             if materializer is not None and isinstance(
                 rung_error, ExecutionPlanningError
@@ -5587,6 +5604,8 @@ def _max_abs_first_liquid_derivative(
             ),
             materializer=materializer,
         )
+    except BeartypeException:
+        raise
     except Exception as probe_error:
         if materializer is not None and isinstance(probe_error, ExecutionPlanningError):
             raise
@@ -5665,7 +5684,7 @@ def _worst_liquid_jacobian(
     )
     for fills in _fill_assignments(len(arg_names)):
         for overrides in sweeps:
-            args: list[ParamsLeaf] = [
+            args: tuple[ParamsLeaf, ...] = tuple(
                 probe_arguments.fill(
                     name=name,
                     fill=fill,
@@ -5681,7 +5700,7 @@ def _worst_liquid_jacobian(
                     materializer=materializer,
                 )
                 for name, fill in zip(arg_names, fills, strict=True)
-            ]
+            )
             # Every argument but the liquid one is constant for this rung,
             # so all probe points go through one compiled, vectorized call.
             jac = (
@@ -7669,7 +7688,7 @@ def _with_ride_marginal_reads(
     kernel: PeriodKernel,
     context: SolverBuildContext,
     period: int,
-    adapted: dict[tuple[int, int], tuple[CoreArgumentBuilder, MarginalLeafCore]],
+    adapted: dict[tuple[int, int], tuple[CoreArgumentBuilder, MarginalLeafCore]],  # noqa: IMM001 - cache: one adapter per core across the periods, so grouped periods share it
 ) -> PeriodKernel:
     """Install the adapter and its complete reads together on the top-level route.
 
@@ -8272,12 +8291,15 @@ def _solve_nbegm_cell(  # noqa: C901
                 interval_continuation=rows,
             )
         else:
+            channels = _nbegm_continuation_channels(
+                rows=rows, cliff_candidates=cliff_candidates
+            )
             output = solve_one_cell(
                 ride_values=(*comap_values, *inner_values),
                 prepared_savings_grid=continuation.savings_grid,
-                **_nbegm_continuation_channels(
-                    rows=rows, cliff_candidates=cliff_candidates
-                ),
+                cont_value=channels.cont_value,
+                cont_marginal=channels.cont_marginal,
+                cliff_savings=channels.cliff_savings,
             )
         if isinstance(output, BoundedResult):
             if output.bound_status or query_status is not None:
@@ -8301,11 +8323,14 @@ def _solve_nbegm_cell(  # noqa: C901
             raise TypeError(
                 "A child NB read must expose integrity through its query slots."
             )
+        channels = _nbegm_continuation_channels(
+            rows=continuation.output, cliff_candidates=cliff_candidates
+        )
         output = solve_one_cell(
             ride_values=(*comap_values, *inner_values),
-            **_nbegm_continuation_channels(
-                rows=continuation.output, cliff_candidates=cliff_candidates
-            ),
+            cont_value=channels.cont_value,
+            cont_marginal=channels.cont_marginal,
+            cliff_savings=channels.cliff_savings,
         )
         if isinstance(output, BoundedResult):
             raise TypeError(
@@ -8323,20 +8348,25 @@ def _solve_nbegm_cell(  # noqa: C901
             ride_values=(*comap_values, *inner_values),
             interval_continuation=continuation,
         )
+    channels = _nbegm_continuation_channels(
+        rows=continuation, cliff_candidates=cliff_candidates
+    )
     return solve_one_cell(
         ride_values=(*comap_values, *inner_values),
-        **_nbegm_continuation_channels(
-            rows=continuation, cliff_candidates=cliff_candidates
-        ),
+        cont_value=channels.cont_value,
+        cont_marginal=channels.cont_marginal,
+        cliff_savings=channels.cliff_savings,
     )
 
 
-class _NBEGMContinuationChannels(TypedDict):
+@dataclass(frozen=True, kw_only=True)
+class _NBEGMContinuationChannels:
     """The exact numeric keyword roles of an already read continuation."""
 
     cont_value: FloatND
     cont_marginal: FloatND
-    cliff_savings: NotRequired[FloatND]
+    cliff_savings: FloatND | None
+    """The cliff candidates' savings rows; `None` without cliff candidates."""
 
 
 def _nbegm_continuation_channels(
@@ -8345,13 +8375,15 @@ def _nbegm_continuation_channels(
     """Name one cell's continuation rows as the envelope solve's channels."""
     if cliff_candidates:
         cont_value, cont_marginal, cliff_savings = rows
-        return {
-            "cont_value": cont_value,
-            "cont_marginal": cont_marginal,
-            "cliff_savings": cliff_savings,
-        }
+        return _NBEGMContinuationChannels(
+            cont_value=cont_value,
+            cont_marginal=cont_marginal,
+            cliff_savings=cliff_savings,
+        )
     cont_value, cont_marginal = rows
-    return {"cont_value": cont_value, "cont_marginal": cont_marginal}
+    return _NBEGMContinuationChannels(
+        cont_value=cont_value, cont_marginal=cont_marginal, cliff_savings=None
+    )
 
 
 def _nbegm_inner_ride_cells(
@@ -9199,7 +9231,7 @@ def _nbegm_cell_publication_grid(
             liquid=liquid,
             schedule_breakpoints=cell_breakpoints,
             schedule_kinds=binder.schedule_kinds,
-            params=cast("frozendict[str, ValueND]", kwargs),
+            params=cast("frozendict[str, ValueND]", kwargs),  # noqa: IMM008 - already the frozendict EconFunctionKwargs; narrows its value type
         )
         query_grid, unsort = _augment_liquid_for_feasibility(
             liquid=liquid,
@@ -11539,7 +11571,7 @@ class _NBEGMScalarChildReads:
     """Canonical child slot declarations, in their original order."""
     savings_grid: Float1D
     """The effective source nodes and safe inactive read operand."""
-    records: list[BoundedResult[None]]
+    records: list[BoundedResult[None]]  # noqa: IMM001 - builder: each traced read appends its reduced summary for the owning call
     """The existing owning call's scalar summaries, with no per-node history."""
 
     def read_rows(
@@ -11594,7 +11626,7 @@ def _prepare_nbegm_scalar_child_reads(
     dtype: DTypeLike,
     effective_savings_grid: Float1D,
     next_liquid: Float1D,
-    records: list[BoundedResult[None]],
+    records: list[BoundedResult[None]],  # noqa: IMM001 - builder: the owning call's summaries, appended to by each traced read
     collect_continuation_read_counts: bool = False,
 ) -> _NBEGMScalarChildReads:
     """Bind original node and off-node laws to one prepared child geometry."""
@@ -11834,12 +11866,11 @@ def _record_nbegm_scalar_child_slots(
     *,
     plan: ContinuationPlan | None,
     period: int,
-    query_slots_by_period: dict[
-        int, tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...]
-    ],
-    reader_capabilities: dict[int, frozendict[RegimeName, ContinuationCapabilities]],
-) -> tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...]:
-    """Keep canonical child slots and installed read capabilities in plan order."""
+) -> tuple[
+    tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...],
+    frozendict[RegimeName, ContinuationCapabilities],
+]:
+    """Return canonical child slots and installed read capabilities in plan order."""
     child_slots = (
         ()
         if plan is None
@@ -11854,17 +11885,16 @@ def _record_nbegm_scalar_child_slots(
             for child in plan.query_targets
         )
     )
-    if child_slots:
-        query_slots_by_period[period] = child_slots
-        reader_capabilities[period] = frozendict(
-            {
-                child: _required_nbegm_child_query(
-                    plan=_required_nbegm_plan(plan=plan), target=child
-                ).capabilities
-                for child in _required_nbegm_plan(plan=plan).query_targets
-            }
-        )
-    return child_slots
+    if not child_slots:
+        return child_slots, frozendict({})
+    return child_slots, frozendict(
+        {
+            child: _required_nbegm_child_query(
+                plan=_required_nbegm_plan(plan=plan), target=child
+            ).capabilities
+            for child in _required_nbegm_plan(plan=plan).query_targets
+        }
+    )
 
 
 def _nbegm_cell_continuation_columns(
@@ -11891,7 +11921,10 @@ def _nbegm_cell_continuation_columns(
 
 
 def _fold_nbegm_scalar_read_records(
-    *, records: list[BoundedResult[None]], n_slots: int, collect_counts: bool
+    *,
+    records: list[BoundedResult[None]],  # noqa: IMM001 - builder: the summaries the traced reads appended, folded once
+    n_slots: int,
+    collect_counts: bool,
 ) -> tuple[tuple[QueryInputStatus, ...] | None, ContinuationReadCounts | None]:
     """Fold only executed scalar child reads, preserving their slots and counts."""
     child_status = None
@@ -12127,15 +12160,17 @@ class _NBEGMTabulatedEulerLaw:
     next_state_key: str
     """The canonical target Euler-state law's output key."""
 
-    def __call__(self, **pool: ValueND) -> dict[str, FloatND]:
+    def __call__(self, **pool: ValueND) -> frozendict[str, FloatND]:
         """Preserve interpolation and endpoint clipping before the target query."""
-        return {
-            self.next_state_key: _law_at_savings(
-                savings=pool[self.post_decision_name],
-                savings_grid=self.savings_grid,
-                next_liquid=self.next_liquid,
-            )
-        }
+        return frozendict(
+            {
+                self.next_state_key: _law_at_savings(
+                    savings=pool[self.post_decision_name],
+                    savings_grid=self.savings_grid,
+                    next_liquid=self.next_liquid,
+                )
+            }
+        )
 
 
 def _nbegm_child_koopmans(

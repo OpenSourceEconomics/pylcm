@@ -336,7 +336,7 @@ def _read_average(
     coordinate = get_irreg_coordinate(value=jnp.asarray(at), points=jnp.asarray(knots))
     return np.asarray(
         jax.vmap(
-            lambda c: map_coordinates(input=jnp.asarray(averaged), coordinates=[c])
+            lambda c: map_coordinates(input=jnp.asarray(averaged), coordinates=(c,))
         )(coordinate)
     )
 
@@ -593,7 +593,9 @@ class _HarmonicLinearSubclass(LinearExpectation):
         params: Mapping[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         return PowerMean().aggregate(
-            values=values, weights=weights, params={"risk_aversion": jnp.asarray(2.0)}
+            values=values,
+            weights=weights,
+            params=frozendict({"risk_aversion": jnp.asarray(2.0)}),
         )
 
     def aggregate_scaled(
@@ -608,7 +610,7 @@ class _HarmonicLinearSubclass(LinearExpectation):
             values=values,
             coefficients=coefficients,
             shifts=shifts,
-            params={"risk_aversion": jnp.asarray(2.0)},
+            params=frozendict({"risk_aversion": jnp.asarray(2.0)}),
         )
 
 

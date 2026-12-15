@@ -56,7 +56,7 @@ from _lcm.bellman_compiler.solver.admission import (
 )
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import TimeAxis, stage_position
-from _lcm.typing import ArgumentTree, HostArray, ParamsLeaf, QualifiedName
+from _lcm.typing import ArgumentTree, ParamsLeaf, QualifiedName, ReadOnlyHostArray
 from _lcm.utils.containers import unique_in_order
 from lcm.composition_actions import (
     CompositionAction,
@@ -76,12 +76,14 @@ SOURCE = "source__"
 # The solve's grids of the root regime, while its composition is answered: a grid
 # whose points are runtime parameters is known only then.
 _SOLVE_GRIDS: contextvars.ContextVar[
-    tuple[RegimeName, dict[VarName, ValueND]] | None
+    tuple[RegimeName, frozendict[VarName, ValueND]] | None
 ] = contextvars.ContextVar("composition_solve_grids", default=None)
 
 
 @contextlib.contextmanager
-def solving_on(*, regime: RegimeName, grids: dict[VarName, ValueND]) -> Generator[None]:
+def solving_on(
+    *, regime: RegimeName, grids: frozendict[VarName, ValueND]
+) -> Generator[None]:
     """Answer the composition of `regime` on the grids the solve hands its program."""
     token = _SOLVE_GRIDS.set((regime, grids))
     try:
@@ -241,7 +243,7 @@ def _substituted(
     *,
     ctx: ModelContext,
     projection: frozendict[StateName, Function],
-    source_grids: frozendict[VarName, HostArray],
+    source_grids: frozendict[VarName, ReadOnlyHostArray],
     source_names: tuple[VarName, ...],
 ) -> ModelContext:
     """Return a destination's context with its states functions of the source's."""
@@ -276,7 +278,7 @@ class _Sub:
     program: codegen.Program
     targets: tuple[RegimeName, ...]
     v_rank: frozendict[RegimeName, int]
-    inputs: frozendict[VarName, HostArray]
+    inputs: frozendict[VarName, ReadOnlyHostArray]
     """The grids the program reads, by variable name."""
 
     @property
@@ -371,9 +373,7 @@ def compile_sub(
                 for t, spec in codegen.v_specs(ctx=ctx, targets=targets).items()
             }
         ),
-        inputs=frozendict(
-            {v: np.asarray(ctx.grids[v]) for v in (*ir.states, *ir.actions)}
-        ),
+        inputs=frozendict({v: ctx.grids[v] for v in (*ir.states, *ir.actions)}),
     )
 
 
@@ -523,8 +523,11 @@ class Answer:
     ) -> tuple[FloatND, BoolND]:
         """Formation by consent: both prefer the couple, strictly; else stay."""
         evaluate = {"period": period, "v_next": v_next, "flat_params": flat_params}
-        formed, own, other = cast("tuple[Answer, int, int]", self.formed)
-        counterparty, slot = cast("tuple[Answer, int]", self.counterparty)
+        if self.formed is None or self.counterparty is None:
+            msg = "a consent rule needs the formed couple and the counterparty"
+            raise TypeError(msg)
+        formed, own, other = self.formed
+        counterparty, slot = self.counterparty
         couple, couple_defined = formed(**evaluate)
         single, _ = counterparty(**evaluate)
         n = len(lead)
@@ -636,7 +639,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         return out
 
     source_grids = frozendict(
-        {SOURCE + s: np.asarray(root_ctx.grids[s]) for s in root_ctx.state_names}
+        {SOURCE + s: root_ctx.grids[s] for s in root_ctx.state_names}
     )
     through_root: frozendict[StateName, Function] = frozendict(
         {s: _Source(SOURCE + s) for s in root_ctx.state_names}
@@ -730,7 +733,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             prefix = f"composition_action__destinations__{member}"
             answer = raw(
                 regime=d.regime,
-                projection=cast("frozendict[StateName, Function]", d.projection),
+                projection=cast("frozendict[StateName, Function]", d.projection),  # noqa: IMM008 - frozen by the declaration's `__post_init__`; its public field is typed `Mapping`
                 owner_ctx=ctx,
                 prefix=prefix,
                 through=through,
@@ -778,7 +781,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         couple_ctx = context(d.regime)
         sub_ctx, couple_states = projected(
             regime=d.regime,
-            projection=cast("frozendict[StateName, Function]", d.projection),
+            projection=cast("frozendict[StateName, Function]", d.projection),  # noqa: IMM008 - frozen by the declaration's `__post_init__`; its public field is typed `Mapping`
             owner_ctx=root_ctx,
             prefix="composition_action__destinations__self",
             through=through_root,
@@ -809,7 +812,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         counterparty = rule.counterparty
         other = raw(
             regime=counterparty.regime,
-            projection=cast("frozendict[StateName, Function]", counterparty.projection),
+            projection=cast("frozendict[StateName, Function]", counterparty.projection),  # noqa: IMM008 - frozen by the declaration's `__post_init__`; its public field is typed `Mapping`
             owner_ctx=root_ctx,
             prefix="composition_action__counterparty",
             through=through_root,

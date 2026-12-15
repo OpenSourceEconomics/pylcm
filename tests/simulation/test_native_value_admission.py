@@ -59,7 +59,7 @@ class _NativeReadInputs(TypedDict):
     label: str
     address: str
     identity: frozendict[str, archive.FrozenJSONValue]
-    leaves: tuple[frozendict[str, archive.FrozenJSONValue], ...]
+    leaves: tuple[archive._LeafRecord, ...]
 
 
 class _NativeLoaderInputs(TypedDict):
@@ -361,7 +361,7 @@ def test_native_checksum_failure_leaves_no_uploaded_cache(
     loaded = load_solution(path=path)
     first = next(iter(_native_entries(loaded).values()))
     with h5py.File(path, "r+") as handle:
-        dataset = handle[first.leaves[0]["dataset"]]
+        dataset = handle[first.leaves[0].dataset]
         dataset[...] = np.asarray(dataset[()]) + 1
     original_write = SimulationEntryAllocations.__call__
 

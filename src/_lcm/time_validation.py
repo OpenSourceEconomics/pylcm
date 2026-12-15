@@ -2,7 +2,7 @@
 
 import functools
 import inspect
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from typing import cast
 
 from _lcm.model_graph import GraphEdges
@@ -157,7 +157,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
     if not time.stages:
         return frozendict({}), frozenset()
     stage_of = time.stage_of
-    names = [name for name, _ in time.stages]
+    names = tuple(name for name, _ in time.stages)
     problems: list[str] = []
     linked: dict[RegimeName, frozenset[int]] = {}
     # By age: each source's targets within the period, and the sources whose edges
@@ -460,27 +460,27 @@ _OWN_ADDITIVE = (
 
 def _drawn(
     *, regime: Regime, shocks: frozendict[ShockGroupName, ShockGroup]
-) -> set[str]:
+) -> frozenset[str]:
     """Return the shocks of the groups `regime` draws."""
-    return {
+    return frozenset(
         shock
         for group in regime.shocks
         if group in shocks
         for shock in shocks[group].shocks
-    }
+    )
 
 
-def _reads(*, regime: Regime) -> set[str]:
+def _reads(*, regime: Regime) -> frozenset[str]:
     """Return what the regime's declarations read and its composition action observes.
 
     The regime's law is left out: the engine draws a shock for a departure only where
     the destination's problem reads it, and a read in the law alone does not.
     """
-    return {
+    return frozenset(
         name
         for func in _iter_declared_callables(regime)
         for name in inspect.signature(func).parameters
-    } | set(
+    ) | frozenset(
         () if regime.composition_action is None else regime.composition_action.observes
     )
 
@@ -490,14 +490,14 @@ def _aggregator_name(func: UserFunction) -> str:
     return getattr(func, "__name__", type(func).__name__)
 
 
-def _sat_out(*, names: Sequence[str], stage: int, landing: int) -> list[str]:
+def _sat_out(*, names: tuple[str, ...], stage: int, landing: int) -> tuple[str, ...]:
     """Return the stages an edge from `stage` skips before it lands in `landing`."""
     if landing <= stage:
-        return [*names[stage + 1 :], *names[:landing]]
-    return list(names[stage + 1 : landing])
+        return (*names[stage + 1 :], *names[:landing])
+    return names[stage + 1 : landing]
 
 
-def _pass_through(*, regime: RegimeName, stages: Sequence[str]) -> str:
+def _pass_through(*, regime: RegimeName, stages: tuple[str, ...]) -> str:
     """Advise declaring the pass-through of a regime that sits out `stages`."""
     if not stages:
         return ""

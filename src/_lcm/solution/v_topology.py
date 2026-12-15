@@ -93,7 +93,7 @@ def _get_regime_V_shapes_and_shardings(
     phase: Literal["solve", "simulate"] = "solve",
     device_ids: tuple[int, ...] = (),
     process_grid_resolver: ProcessGridResolver | None = None,
-) -> dict[RegimeName, _RegimeVTopology]:
+) -> frozendict[RegimeName, _RegimeVTopology]:
     """Compute V-array shapes and shardings for every regime.
 
     The V-array has one dimension per state variable, sized by that state's
@@ -113,7 +113,8 @@ def _get_regime_V_shapes_and_shardings(
             device JAX reports.
 
     Returns:
-        Dict of regime names to `_RegimeVTopology` (shape and sharding).
+        Immutable mapping of regime names to `_RegimeVTopology` (shape and
+        sharding).
 
     """
     topology: dict[RegimeName, _RegimeVTopology] = {}
@@ -160,7 +161,7 @@ def _get_regime_V_shapes_and_shardings(
             shape=shape,
             sharding=sharding,
         )
-    return topology
+    return frozendict(topology)
 
 
 def _build_V_arr_template(*, topology: _RegimeVTopology) -> jax.ShapeDtypeStruct:

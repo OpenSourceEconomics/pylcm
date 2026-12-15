@@ -30,7 +30,7 @@ from _lcm.solution.backward_induction import (
     _abstract_arguments_key,
     _abstract_value_key,
 )
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue, ShapeDtypePytree, frozen_host_array
 from tests.test_dropped_models_release_nested_functions import _live_nested_functions
 
 
@@ -172,7 +172,8 @@ def test_canonical_array_and_descriptor_metadata_requires_no_new_trace(
 
 
 @pytest.mark.parametrize(
-    "value", [3, 3.0, np.int64(3), np.asarray([3.0], dtype=np.float64)]
+    "value",
+    [3, 3.0, np.int64(3), frozen_host_array(np.asarray([3.0], dtype=np.float64))],
 )
 def test_host_metadata_keeps_jax_dtype_and_weak_type_without_upload(
     *, monkeypatch: pytest.MonkeyPatch, value: PytreeValue

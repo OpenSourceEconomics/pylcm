@@ -409,7 +409,7 @@ def test_a_cell_the_budget_cannot_host_never_enters_a_compilation_wave(
     original = backward_induction._count_triples_per_lowering_key
 
     def record(
-        *, lowering_keys: dict[backward_induction._CoreCandidate, Hashable]
+        *, lowering_keys: frozendict[backward_induction._CoreCandidate, Hashable]
     ) -> frozendict[Hashable, int]:
         lowered.update((triple[0], triple[1]) for triple, _width in lowering_keys)
         return original(lowering_keys=lowering_keys)
@@ -507,7 +507,7 @@ def test_a_cell_the_budget_can_host_enters_a_compilation_wave(
     original = backward_induction._count_triples_per_lowering_key
 
     def record(
-        *, lowering_keys: dict[backward_induction._CoreCandidate, Hashable]
+        *, lowering_keys: frozendict[backward_induction._CoreCandidate, Hashable]
     ) -> frozendict[Hashable, int]:
         lowered.update((triple[0], triple[1]) for triple, _width in lowering_keys)
         return original(lowering_keys=lowering_keys)

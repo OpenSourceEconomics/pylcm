@@ -13,7 +13,6 @@ equation's own nesting by swapping adjacent commuting reductions: the orders tha
 every pair of non-commuting reductions in the nesting's order (`order_conflict`).
 """
 
-from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -75,7 +74,7 @@ def commutes(*, a: Semiring, b: Semiring) -> bool:
 
 
 def order_conflict(
-    *, nesting: Sequence[tuple[str, Semiring]], order: Iterable[str]
+    *, nesting: tuple[tuple[str, Semiring], ...], order: tuple[str, ...]
 ) -> tuple[str, str] | None:
     """Return the first pair `order` reduces against the nesting, if any.
 
@@ -100,7 +99,7 @@ def order_conflict(
 
 
 def commuting_runs(
-    nesting: Sequence[tuple[str, Semiring]],
+    nesting: tuple[tuple[str, Semiring], ...],
 ) -> tuple[tuple[str, ...], ...]:
     """Return the nesting split into maximal runs of one semiring, innermost first.
 

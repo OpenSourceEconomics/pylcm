@@ -67,7 +67,7 @@ def test_candidate_bank_preserves_each_nodes_typed_channels(
                 ),
             )
         )
-    bank = build_outer_candidate_bank(outer_nodes=nodes, results=results)
+    bank = build_outer_candidate_bank(outer_nodes=nodes, results=tuple(results))
     assert bank.n_candidates == 2
     np.testing.assert_array_equal(bank.outer_nodes, [0.25, 0.75])
     np.testing.assert_array_equal(bank.V_arr, [[3.0, 7.0], [13.0, 17.0]])

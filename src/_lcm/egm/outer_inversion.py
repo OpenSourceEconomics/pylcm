@@ -21,7 +21,7 @@ accumulates more than one target ULP while remaining inside the represented
 domain. The optional stricter rule therefore remains outside this merge repair.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -92,7 +92,7 @@ def certify_declared_outer_inverse(
     *,
     func: Callable[..., frozendict[str, FloatND]],
     arg_names: tuple[ReferenceName, ...],
-    abstract_args: Iterable[jax.ShapeDtypeStruct],
+    abstract_args: tuple[jax.ShapeDtypeStruct, ...],
     outer_action_name: ActionName,
     outer_post_decision_name: str,
     outer_state_domain: tuple[float, float],
@@ -226,7 +226,7 @@ def invert_declared_outer_target(
 
 
 def abstract_like(
-    values: Iterable[EconFunctionArg],
+    values: tuple[EconFunctionArg, ...],
 ) -> tuple[jax.ShapeDtypeStruct, ...]:
     """Return shape/dtype stand-ins for values, so tracing never runs the map.
 

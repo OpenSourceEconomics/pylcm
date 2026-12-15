@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Literal
 
 import jax.numpy as jnp
+from beartype.roar import BeartypeException
 
 from _lcm.engine import StateActionSpace
 from _lcm.time import format_age
@@ -132,6 +133,8 @@ def validate_V[PartialSolution: PeriodToRegimeToVArr](
                 period=period,
                 time_kind=time_kind,
             )
+        except BeartypeException:
+            raise
         except Exception:
             diagnostic_logger = (
                 logger if logger is not None else logging.getLogger("lcm")

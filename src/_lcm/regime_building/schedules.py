@@ -35,7 +35,7 @@ created.
 import dataclasses
 import inspect
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, NoReturn, cast, no_type_check
@@ -293,7 +293,7 @@ def declaration_view(transition: RegimeTransitionLaw) -> EngineLaw | None:
     """
     if isinstance(transition, ByAge):
         return _union_law(
-            laws=cast("tuple[CaseLaw, ...]", transition.laws),
+            laws=tuple(cast("CaseLaw", law) for law in transition.laws),
             code_by_name=None,
             mask=None,
         )
@@ -344,12 +344,9 @@ def resolve_regime_schedules(
             continue
         if isinstance(transition, ByAge):
             # A schedule's cases are case laws; `ByAge` itself refuses any other.
-            resolved = cast(
-                "frozendict[int, CaseLaw]", transition.resolve(ages=ages).law_by_period
-            )
             law_by_period = {
-                step: law
-                for step, law in resolved.items()
+                step: cast("CaseLaw", law)
+                for step, law in transition.resolve(ages=ages).law_by_period.items()
                 if step < step_count(ages) - 1
             }
         else:
@@ -566,7 +563,7 @@ def _fail_if_conflicting_annotations(
 ) -> None:
     """Refuse one argument name annotated differently by two required laws."""
     annotations: dict[str, AnnotationForm] = {}
-    for func in _distinct(func for law in laws for func in _law_functions(law)):
+    for func in _distinct(tuple(func for law in laws for func in _law_functions(law))):
         for name, parameter in inspect.signature(func).parameters.items():
             annotation = parameter.annotation
             if annotation is inspect.Parameter.empty:
@@ -890,11 +887,13 @@ def resolve_demand(  # noqa: C901, PLR0915 - shared fixed point for occupancy, v
             {
                 "solution": _restricted(
                     by_regime=support["solution"],
-                    keep=valued
-                    | {(p, n) for nodes in queried.values() for p, n, _ in nodes},
+                    keep=frozenset(
+                        valued
+                        | {(p, n) for nodes in queried.values() for p, n, _ in nodes}
+                    ),
                 ),
                 "simulation": _restricted(
-                    by_regime=support["simulation"], keep=visited | acting
+                    by_regime=support["simulation"], keep=frozenset(visited | acting)
                 ),
             }
         ),
@@ -934,7 +933,7 @@ def gated_source_periods(
 def _restricted(
     *,
     by_regime: frozendict[RegimeName, frozendict[int, tuple[str, ...]]],
-    keep: set[tuple[int, RegimeName]],
+    keep: frozenset[tuple[int, RegimeName]],
 ) -> frozendict[RegimeName, frozendict[int, tuple[str, ...]]]:
     """Keep each regime's per-period entries only at the pairs in `keep`."""
     return frozendict(
@@ -952,16 +951,18 @@ def _read_kinds(
     targets: tuple[RegimeName, ...],
     pair: str,
     here: str,
-) -> dict[RegimeName, str]:
+) -> frozendict[RegimeName, str]:
     """Name what each stored value read of one pair is, for a missing-law error."""
-    return {
-        **dict.fromkeys(reads, f"a value read of {pair}"),
-        **dict.fromkeys(
-            _fallbacks(gated_edges=gated, targets=targets, side="solve"),
-            f"a fallback of {pair}",
-        ),
-        **dict.fromkeys(targets, here),
-    }
+    return frozendict(
+        {
+            **dict.fromkeys(reads, f"a value read of {pair}"),
+            **dict.fromkeys(
+                _fallbacks(gated_edges=gated, targets=targets, side="solve"),
+                f"a fallback of {pair}",
+            ),
+            **dict.fromkeys(targets, here),
+        }
+    )
 
 
 def _unavailable_message(
@@ -1045,7 +1046,7 @@ _INITIAL_NODE_ARITY = 2
 
 def _initial_node_entries(
     *, initial_nodes: UserInitialNodes, kind: str = "age"
-) -> tuple[tuple[_InitialSelector, RegimeName | Sequence[RegimeName]], ...]:
+) -> tuple[tuple[_InitialSelector, RegimeName | Sequence[RegimeName]], ...]:  # noqa: IMM001 - user input from `initial_nodes`, before validation
     """Normalize exact-pair or selector-mapping entries before grid selection."""
     if isinstance(initial_nodes, InitialNodes):
         selected = initial_nodes.by_age if kind == "age" else initial_nodes.by_period
@@ -1103,7 +1104,7 @@ def _initial_node_pair(pair: _InitialPair) -> tuple[_InitialSelector, RegimeName
     return age, name
 
 
-def _entry_names(value: str | Sequence[str]) -> tuple[str, ...]:
+def _entry_names(value: str | Sequence[str]) -> tuple[str, ...]:  # noqa: IMM001 - user input from `initial_nodes`, validated here
     if isinstance(value, str):
         return (value,)
     if (
@@ -1276,7 +1277,7 @@ class _Indicator:
                 "A declaration view is for construction-time checks only and is "
                 "never evaluated."
             )
-        selected = self.selector(**_read(kwargs=kwargs, names=self.names))
+        selected = self.selector(**_read(kwargs=frozendict(kwargs), names=self.names))
         return jnp.asarray(selected == self.code, dtype=float)
 
 
@@ -1312,15 +1313,15 @@ class _PeriodMasked:
 
     @no_type_check
     def __call__(self, **kwargs: EconFunctionArg) -> FloatND:
-        value = self.cell(**_read(kwargs=kwargs, names=self.names))
+        value = self.cell(**_read(kwargs=frozendict(kwargs), names=self.names))
         selected = jnp.isin(kwargs["period"], jnp.asarray(self.periods))
         return jnp.where(selected, value, jnp.zeros_like(value))
 
 
 def _read(
-    *, kwargs: dict[str, EconFunctionArg], names: tuple[str, ...]
-) -> dict[str, EconFunctionArg]:
-    return {name: kwargs[name] for name in names}
+    *, kwargs: frozendict[str, EconFunctionArg], names: tuple[str, ...]
+) -> frozendict[str, EconFunctionArg]:
+    return frozendict({name: kwargs[name] for name in names})
 
 
 def _period_dispatch(
@@ -1363,7 +1364,7 @@ class _PeriodDispatch:
         # wraps it): selecting among them would promote a wrong kind onto a right
         # one.
         values = [
-            case(**_read(kwargs=kwargs, names=names))
+            case(**_read(kwargs=frozendict(kwargs), names=names))
             for case, names in zip(self.cases, self.case_names, strict=True)
         ]
         index = jnp.asarray(self.case_by_period)[kwargs["period"]]
@@ -1450,7 +1451,7 @@ def _lower_side(
 
     `periods` are the keys of `law_by_period` in time order.
     """
-    distinct = _distinct(law_by_period[period] for period in periods)
+    distinct = _distinct(tuple(law_by_period[period] for period in periods))
     if len(distinct) == 1:
         return _plain_law(law=distinct[0], code_by_name=code_by_name)
     return _union_phase_law(
@@ -1494,12 +1495,12 @@ def _union_law(
     if len(phase_laws) == len(laws):
         return _union_phase_law(laws=phase_laws, code_by_name=code_by_name, mask=mask)
     solve = _union_phase_law(
-        laws=_distinct(_phase_side(law=law, side="solve") for law in laws),
+        laws=_distinct(tuple(_phase_side(law=law, side="solve") for law in laws)),
         code_by_name=code_by_name,
         mask=None,
     )
     simulate = _union_phase_law(
-        laws=_distinct(_phase_side(law=law, side="simulate") for law in laws),
+        laws=_distinct(tuple(_phase_side(law=law, side="simulate") for law in laws)),
         code_by_name=code_by_name,
         mask=None,
     )
@@ -1540,7 +1541,7 @@ def _deterministic_dispatch(
     # A deterministic law lowers to a callable: a regime name to a constant code,
     # a `DeterministicTransition` to its function.
     return _dispatch(
-        cases=cast("tuple[UserFunction, ...]", cases),
+        cases=tuple(cast("UserFunction", case) for case in cases),
         laws=laws,
         law_by_period=law_by_period,
         role=OutputRole.CODE,
@@ -1636,7 +1637,7 @@ def _mapping_union(
         else tuple(sorted(period for law in laws for period in mask[id(law)]))
     )
     for target, entries in cells_by_target.items():
-        distinct_cells = _distinct(cell for _, cell in entries)
+        distinct_cells = _distinct(tuple(cell for _, cell in entries))
         if len(distinct_cells) > 1:
             if mask is None:
                 merged[target] = distinct_cells[0]
@@ -1776,7 +1777,7 @@ def _code(*, name: str, code_by_name: frozendict[str, int]) -> int:
     return code_by_name[name]
 
 
-def _distinct[T](values: Iterable[T]) -> tuple[T, ...]:
+def _distinct[T](values: tuple[T, ...]) -> tuple[T, ...]:
     """Distinct objects by identity, in first-seen order."""
     seen: set[int] = set()
     result: list[T] = []

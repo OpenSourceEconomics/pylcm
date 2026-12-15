@@ -6,6 +6,7 @@ Enabled runtime checks raise independently of console verbosity.
 """
 
 import inspect
+import json
 import logging
 import math
 from collections.abc import Callable, Mapping
@@ -16,6 +17,7 @@ from unittest.mock import Mock
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from beartype.roar import BeartypeCallHintViolation
 from typing_extensions import TypedDict
 
 from _lcm import transition_checks as transition_checks_module
@@ -40,6 +42,7 @@ from _lcm.typing import (
     InitialConditions,
     RegimeNamesToIds,
     StateOrActionName,
+    read_only_host_array,
 )
 from _lcm.utils.logging import LogLevel
 from lcm import (
@@ -1667,3 +1670,54 @@ def test_validate_transitions_leaves_the_shared_logger_level() -> None:
         params={"discount_factor": 0.95}
     )
     assert shared.level == logging.WARNING
+
+
+def test_an_engine_hint_violation_in_the_speculative_pass_surfaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An engine bug in the summarised pass is raised, not retried serially.
+
+    The serial retry exists to report a user law's first failure in order. A
+    pylcm function refusing its own hints is not a user law's failure.
+    """
+
+    def refusing_summary_read(
+        self: transition_checks_module._ValidationSummary,
+    ) -> bool:
+        del self
+        read_only_host_array(value=json.loads('"not an array"'))
+        return True
+
+    def valid_probs(health: DiscreteState) -> FloatND:  # noqa: ARG001
+        return jnp.array([0.4, 0.6])
+
+    monkeypatch.setattr(
+        transition_checks_module._ValidationSummary, "valid", refusing_summary_read
+    )
+    model = _model_with_state_probs(valid_probs)
+
+    with pytest.raises(BeartypeCallHintViolation, match="read_only_host_array"):
+        model.validate_transitions(params={"discount_factor": 0.95})
+
+
+def test_a_speculative_failure_the_serial_pass_does_not_reproduce_surfaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed summarised pass is raised when the serial pass finds nothing."""
+
+    def failing_summary_read(
+        self: transition_checks_module._ValidationSummary,
+    ) -> bool:
+        del self
+        raise RuntimeError("speculative sentinel")
+
+    def valid_probs(health: DiscreteState) -> FloatND:  # noqa: ARG001
+        return jnp.array([0.4, 0.6])
+
+    monkeypatch.setattr(
+        transition_checks_module._ValidationSummary, "valid", failing_summary_read
+    )
+    model = _model_with_state_probs(valid_probs)
+
+    with pytest.raises(RuntimeError, match="speculative sentinel"):
+        model.validate_transitions(params={"discount_factor": 0.95})

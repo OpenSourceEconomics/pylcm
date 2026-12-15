@@ -28,7 +28,7 @@ from _lcm.execution.value_transfer import (
     classify_value_transfer,
     resolve_value_transfer,
 )
-from _lcm.typing import PeriodToRegimeToVArr, RegimeName, StateName
+from _lcm.typing import PeriodToRegimeToVArr, ReadOnlyHostArray, RegimeName, StateName
 from lcm.typing import ValueND
 
 # Program family named by the binding a grouped read's view selects with.
@@ -89,11 +89,18 @@ class ComponentValueSource(Protocol):
         ...
 
 
+def read_only(array: np.ndarray) -> ReadOnlyHostArray:
+    """Return a view of `array` that refuses writes, leaving `array` writable."""
+    view = array.view()
+    view.flags.writeable = False
+    return view
+
+
 @dataclass(frozen=True, kw_only=True, eq=False)
 class AgentRows:
     """The original population rows one chunk simulates, in chunk order."""
 
-    rows: np.ndarray
+    rows: ReadOnlyHostArray
     """Original row of each chunk row; a short tail repeats its last real row."""
 
 
@@ -104,7 +111,7 @@ class AgentChunk:
     code: int
     """The code every agent of the chunk holds."""
 
-    rows: np.ndarray
+    rows: ReadOnlyHostArray
     """Original rows simulated by the chunk."""
 
 
@@ -115,10 +122,10 @@ class AgentGroupPlan:
     chunks: tuple[AgentChunk, ...]
     """Chunks in dispatch order: by code, then by original row."""
 
-    positions: np.ndarray
+    positions: ReadOnlyHostArray
     """For each returned real row, its row in the chunks' concatenated outputs."""
 
-    rows: np.ndarray | None
+    rows: ReadOnlyHostArray | None
     """Selected original rows, ascending; `None` denotes the whole population."""
 
 
@@ -200,13 +207,17 @@ def plan_agent_groups(
             positions[part] = offset + np.arange(len(part), dtype=np.int32)
             if len(part) < width:
                 part = np.concatenate([part, np.repeat(part[-1:], width - len(part))])
-            chunks.append(AgentChunk(code=int(code), rows=part))
+            chunks.append(AgentChunk(code=int(code), rows=read_only(part)))
             offset += width
     if selected is None:
-        return AgentGroupPlan(chunks=tuple(chunks), positions=positions, rows=None)
+        return AgentGroupPlan(
+            chunks=tuple(chunks), positions=read_only(positions), rows=None
+        )
     planned = np.flatnonzero(np.isin(keys, selected)).astype(np.int32)
     return AgentGroupPlan(
-        chunks=tuple(chunks), positions=positions[planned], rows=planned
+        chunks=tuple(chunks),
+        positions=read_only(positions[planned]),
+        rows=read_only(planned),
     )
 
 

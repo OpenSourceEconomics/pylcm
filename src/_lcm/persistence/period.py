@@ -26,7 +26,10 @@ PERIOD_ARCHIVE_SCHEMA = 2
 
 
 def write_period_archive[Meta: JSONValue, Payload: np.ndarray](
-    *, path: Path, metadata: dict[str, Meta], arrays: dict[str, Payload]
+    *,
+    path: Path,
+    metadata: dict[str, Meta],  # noqa: IMM001 - metadata is serialised by `json.dumps`
+    arrays: frozendict[str, Payload],
 ) -> str:
     """Publish one complete archive atomically and return its manifest identity."""
     descriptor, filename = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
@@ -39,7 +42,9 @@ def write_period_archive[Meta: JSONValue, Payload: np.ndarray](
             # The manifest is serialised, so payload addresses follow the names in
             # a canonical order rather than the order the arrays were written in.
             for index, name in enumerate(sorted(arrays)):
-                array = arrays[name]
+                # Payloads are stored read-only; a view leaves the caller's flag alone.
+                leaf = np.asarray(arrays[name]).view()
+                leaf.flags.writeable = False
                 entries[name] = _write_payload_entry(
                     payloads=payloads,
                     address=f"{index:08d}",
@@ -47,7 +52,7 @@ def write_period_archive[Meta: JSONValue, Payload: np.ndarray](
                         identity=frozendict({"name": name}),
                         payload_kind="array",
                         leaf_paths=((),),
-                        leaves=(np.asarray(array),),
+                        leaves=(leaf,),
                     ),
                 )
             encoded = json.dumps(
@@ -83,7 +88,7 @@ def write_period_archive[Meta: JSONValue, Payload: np.ndarray](
 
 def read_period_archive(
     *, path: Path
-) -> tuple[dict[str, JSONValue], dict[str, np.ndarray], str]:
+) -> tuple[dict[str, JSONValue], frozendict[str, np.ndarray], str]:  # noqa: IMM001 - metadata is the parsed JSON manifest object
     """Verify metadata and native payload checksums before returning host arrays."""
     with h5py.File(path, "r") as archive:
         dataset = _require_local_dataset(
@@ -111,18 +116,22 @@ def read_period_archive(
     ):
         raise ValueError("Unsupported period archive schema.")
     entries = {
-        name: _lazy_entry(path=path, entry=entry, label=name, identity={"name": name})
+        name: _lazy_entry(
+            path=path, entry=entry, label=name, identity=frozendict({"name": name})
+        )
         for name, entry in manifest["arrays"].items()
     }
     _validate_archive_structure(path=path, entries=tuple(entries.values()))  # noqa: MOR002 - validated as a set of addresses
-    arrays = {
-        name: _read_and_verify_leaves(
-            path=path,
-            label=name,
-            address=entry.address,
-            identity=entry.identity,
-            leaves=entry.leaves,
-        )[0]
-        for name, entry in entries.items()
-    }
+    arrays = frozendict(
+        {
+            name: _read_and_verify_leaves(
+                path=path,
+                label=name,
+                address=entry.address,
+                identity=entry.identity,
+                leaves=entry.leaves,
+            )[0]
+            for name, entry in entries.items()
+        }
+    )
     return manifest["metadata"], arrays, digest

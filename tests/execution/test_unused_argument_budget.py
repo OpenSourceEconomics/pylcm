@@ -225,17 +225,19 @@ def _compile_solve_read(
     compiled: dict[Hashable, jax.stages.Compiled] = {}
     backward_induction._lower_and_compile_wave(
         new_lowerings=(("shape-only", candidate),),
-        resolved_programs={candidate: resolved},
-        all_layouts={
-            triple: resolve_output_layout(
-                core_key="main",
-                value_template=source,
-                state_order=("wealth",),
-                output_roles=VALUE,
-            )
-        },
-        internal_templates={candidate: frozendict({})},
-        donations={candidate: ()},
+        resolved_programs=frozendict({candidate: resolved}),
+        all_layouts=frozendict(
+            {
+                triple: resolve_output_layout(
+                    core_key="main",
+                    value_template=source,
+                    state_order=("wealth",),
+                    output_roles=VALUE,
+                )
+            }
+        ),
+        internal_templates=frozendict({candidate: frozendict({})}),
+        donations=frozendict({candidate: ()}),
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         n_triples_per_lowering=frozendict({"shape-only": 1}),
         log_kernel_memory=False,

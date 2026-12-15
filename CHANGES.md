@@ -31,6 +31,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   direct reads such as `self.weights` or `type(self).weights`. If PyLCM cannot
   establish what a receiver contributes, for example through dynamic
   `getattr(self, name)`, it raises an error during model construction.
+- `CertaintyEquivalent.aggregate` and `aggregate_scaled` now receive `params` as a
+  `frozendict`. A subclass that overrides either method annotates `params` as
+  `frozendict[str, FloatND]` (or `Mapping[str, FloatND]`) and must not modify it.
 
 ### A kernel names the order of its programs; solvers hand over frozendicts
 

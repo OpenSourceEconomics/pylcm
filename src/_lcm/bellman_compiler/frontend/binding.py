@@ -82,7 +82,7 @@ class Pick:
         self.__signature__ = probabilities.__signature__
 
     def __call__(self, **kwargs: ArgumentTree) -> ArgumentTree:
-        probabilities = cast(
+        probabilities = cast(  # noqa: IMM008 - pylcm's regime transition probabilities, by regime, returned through a user function typed ArgumentTree
             "frozendict[RegimeName, ArgumentTree]", self.probabilities(**kwargs)
         )
         return probabilities[self.target]
@@ -191,7 +191,7 @@ def regime_probabilities(ctx: ModelContext) -> frozendict[RegimeName, Pick]:
         runtime=frozendict(runtime),
         free=free,
     )
-    probe = cast(
+    probe = cast(  # noqa: IMM008 - pylcm's regime transition probabilities, by regime, returned through a user function typed ArgumentTree
         "frozendict[RegimeName, FloatND]",
         bound(
             **{

@@ -177,7 +177,7 @@ def _check_one_regimes_weights(
 def _fail_if_not_a_pareto_weighting(
     *,
     regime_name: RegimeName,
-    declared: dict[str, FloatND],
+    declared: frozendict[str, FloatND],
     period: int,
 ) -> None:
     """Judge one period's declared weights.
@@ -221,7 +221,7 @@ def _fail_if_not_a_pareto_weighting(
 def _fail_if_not_one_decider(
     *,
     regime_name: RegimeName,
-    declared: dict[str, FloatND],
+    declared: frozendict[str, FloatND],
     period: int,
 ) -> None:
     """Require one positive Pareto weight per cell of a collective taste-shock regime.

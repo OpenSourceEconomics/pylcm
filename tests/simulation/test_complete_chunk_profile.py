@@ -19,7 +19,6 @@ from lcm.typing import RegimeName
 from tests.simulation._callback_types import (
     HostDispatch,
     RuntimeDispatch,
-    SimulationChunkInputs,
 )
 from tests.simulation.test_abstract_simulation_profiles import (
     _ConcreteAllocationError,
@@ -53,11 +52,12 @@ def test_complete_profile_covers_actual_stages_and_retained_records_without_allo
     inside_chunk = [False]
 
     def observe_chunk(
-        **call: Unpack[SimulationChunkInputs],
+        *,
+        inputs: simulation.AgentChunkInputs,
     ) -> dict[RegimeName, dict[int, PeriodRegimeSimulationData]]:
         inside_chunk[0] = True
         try:
-            return chunk_dispatch(**call)
+            return chunk_dispatch(inputs=inputs)
         finally:
             inside_chunk[0] = False
 

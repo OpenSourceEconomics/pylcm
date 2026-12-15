@@ -45,9 +45,9 @@ _INT32_MAX = 2_147_483_647
 _COLLECTIVE_BLOCK_NDIM = 2
 # A block is (values, feasible, ids); a collective block puts its objectives before
 # the member values.
-# The Pareto weight of each member: the dict the regime's weights evaluate to
+# The Pareto weight of each member: the mapping the regime's weights evaluate to
 # inside the trace, or plain floats.
-type _MemberWeights = dict[str, FloatND] | dict[str, float]
+type _MemberWeights = frozendict[str, FloatND] | frozendict[str, float]
 type _Block = tuple[jax.Array, ...]
 
 type _BoundedBlock = BoundedResult[_Block]
@@ -273,7 +273,7 @@ def _bounded_hard_max(
     Q_and_F: Callable[..., tuple[FloatND, BoolND]],
     action_names: tuple[ActionName, ...],
     block_width: int,
-    kwargs: dict[ReferenceName, QAndFArg],
+    kwargs: frozendict[ReferenceName, QAndFArg],
     members: tuple[str, ...],
     weights: _MemberWeights,
     reduction: CollectiveHardMaxReduction,
@@ -430,7 +430,7 @@ class _PartitionedStreamingHardMax:
         """Reduce the blocks one partition owns into an unfinalized accumulator."""
         action_grids, fixed_kwargs, action_sizes, n_actions = _prepare_action_call(
             action_names=self.action_names,
-            kwargs=kwargs,
+            kwargs=frozendict(kwargs),
         )
         layout = ActionPartitionLayout(
             n_actions=n_actions,
@@ -524,7 +524,7 @@ class _StreamingCollectiveHardMax:
                 Q_and_F=self.Q_and_F,
                 action_names=self.action_names,
                 block_width=self.block_width,
-                kwargs=kwargs,
+                kwargs=frozendict(kwargs),
                 members=self.members,
                 weights=self.weights,
                 reduction=self.reduction,
@@ -534,13 +534,13 @@ class _StreamingCollectiveHardMax:
                 Q_and_F=self.Q_and_F,
                 members=self.members,
                 weights=self.weights,
-                kwargs=kwargs,
+                kwargs=frozendict(kwargs),
                 reduction=self.reduction,
             )
 
         action_grids, fixed_kwargs, action_sizes, n_actions = _prepare_action_call(
             action_names=self.action_names,
-            kwargs=kwargs,
+            kwargs=frozendict(kwargs),
         )
         if self.block_width >= n_actions:
             return _reduce_collective_whole_product(
@@ -549,7 +549,7 @@ class _StreamingCollectiveHardMax:
                 n_actions=n_actions,
                 members=self.members,
                 weights=self.weights,
-                kwargs=kwargs,
+                kwargs=frozendict(kwargs),
                 reduction=self.reduction,
             )
         n_blocks = (n_actions + self.block_width - 1) // self.block_width
@@ -582,7 +582,7 @@ class _StreamingCollectiveHardMax:
 def _prepare_action_call(
     *,
     action_names: tuple[ActionName, ...],
-    kwargs: dict[ReferenceName, QAndFArg],
+    kwargs: frozendict[ReferenceName, QAndFArg],
 ) -> tuple[
     tuple[jax.Array, ...], frozendict[ReferenceName, QAndFArg], tuple[int, ...], int
 ]:
@@ -742,9 +742,9 @@ def _household_objectives(
     """Return the collective objective of each action's trailing member values."""
     return _weighted_sum(
         members=members,
-        member_Q={
-            name: member_values[..., index] for index, name in enumerate(members)
-        },
+        member_Q=frozendict(
+            {name: member_values[..., index] for index, name in enumerate(members)}
+        ),
         weights=weights,
     )
 
@@ -934,7 +934,7 @@ def _reduce_collective_whole_product(
     n_actions: int,
     members: tuple[str, ...],
     weights: _MemberWeights,
-    kwargs: dict[ReferenceName, QAndFArg],
+    kwargs: frozendict[ReferenceName, QAndFArg],
     reduction: CollectiveHardMaxReduction,
 ) -> CollectiveHardMaxResult:
     """Reduce a collective block covering the action product, mapping the named grids.
@@ -990,7 +990,7 @@ def _reduce_collective_no_action(
     Q_and_F: Callable[..., tuple[FloatND, BoolND]],
     members: tuple[str, ...],
     weights: _MemberWeights,
-    kwargs: dict[ReferenceName, QAndFArg],
+    kwargs: frozendict[ReferenceName, QAndFArg],
     reduction: CollectiveHardMaxReduction,
 ) -> CollectiveHardMaxResult:
     """Treat a collective empty action product as one shared identity cell."""
@@ -1004,7 +1004,9 @@ def _reduce_collective_no_action(
     )
     objective = _weighted_sum(
         members=members,
-        member_Q={name: member_values[index] for index, name in enumerate(members)},
+        member_Q=frozendict(
+            {name: member_values[index] for index, name in enumerate(members)}
+        ),
         weights=weights,
     )
     block = (

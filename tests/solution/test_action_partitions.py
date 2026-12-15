@@ -46,7 +46,7 @@ from tests.solution.test_action_streaming import (
 )
 
 _AXIS = "participants"
-_SELF_WEIGHTS = {"self": 1.0}
+_SELF_WEIGHTS = frozendict({"self": 1.0})
 
 # Values chosen to collide: repeated finite values make ties, both zeros make
 # signed-zero ties, and the non-finite values cover every IEEE special case.
@@ -496,7 +496,7 @@ def test_partitioned_reduction_scans_only_its_own_run(
 
 
 _MEMBERS = ("f", "m")
-_HOUSEHOLD_WEIGHTS = {"f": 0.25, "m": 0.75}
+_HOUSEHOLD_WEIGHTS = frozendict({"f": 0.25, "m": 0.75})
 
 
 def _member_table_Q_and_F(

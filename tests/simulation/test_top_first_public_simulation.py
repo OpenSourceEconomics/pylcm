@@ -12,7 +12,6 @@ from _lcm.simulation.chunk_planning import SimulationChunkProfile
 from lcm import ExecutionConfig, Model
 from tests.simulation._callback_types import (
     ChunkResults,
-    SimulationChunkInputs,
     WidthProfileInputs,
 )
 from tests.simulation.test_budget_lifecycle import (
@@ -51,11 +50,11 @@ def test_full_cohort_is_profiled_once_before_dispatch_on_each_public_call(
         profiles.append(kwargs["n_agents"])
         return profile_widths(self, **kwargs)
 
-    def observe_chunk(**kwargs: Unpack[SimulationChunkInputs]) -> ChunkResults:
+    def observe_chunk(*, inputs: simulation.AgentChunkInputs) -> ChunkResults:
         # A whole-shape profile must finish before this numerical execution starts.
         assert len(profiles) == len(chunks) + 1
-        chunks.append(int(kwargs["initial_regime_ids"].shape[0]))
-        return run_chunk(**kwargs)
+        chunks.append(int(inputs.initial_regime_ids.shape[0]))
+        return run_chunk(inputs=inputs)
 
     monkeypatch.setattr(admission._ChunkProfiler, "profile_widths", observe_profile)
     monkeypatch.setattr(simulation, "_simulate_agent_chunk", observe_chunk)

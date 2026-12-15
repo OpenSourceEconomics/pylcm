@@ -42,8 +42,8 @@ class BindingRecorder:
     """Collect the bindings one identity walk reports."""
 
     def __init__(self) -> None:
-        self._bindings: list[SealedBinding] = []
-        self._seen: set[tuple[int, str]] = set()
+        self._bindings: list[SealedBinding] = []  # noqa: IMM001 - builder: bindings recorded one by one during an identity walk
+        self._seen: set[tuple[int, str]] = set()  # noqa: IMM001 - builder: keys recorded so far, one per binding
 
     def __call__(self, binding: SealedBinding) -> None:
         """Record one binding, once per (container, name)."""

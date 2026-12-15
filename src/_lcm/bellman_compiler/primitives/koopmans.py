@@ -20,7 +20,7 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     if not isinstance(detail, Koopmans) or aggregator is None:
         msg = f"koopmans step {step.id} needs its parts and the IR's aggregator"
         raise TypeError(msg)
-    u = tb.add(tables=[as_table(env[i]) for i in detail.utility], order=ctx.order)
+    u = tb.add(tables=tuple(as_table(env[i]) for i in detail.utility), order=ctx.order)
     ce = as_table(env[detail.continuation])
     axes = step.axes
     kw: dict[ParameterName, ValueND] = {}

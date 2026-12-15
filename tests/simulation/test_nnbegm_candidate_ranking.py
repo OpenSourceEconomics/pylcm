@@ -843,7 +843,7 @@ def test_public_nnbegm_factory_publishes_immutable_forward_inputs(
         self: simulation_module._NNBEGMOuterForward,
         *,
         outer_action: FloatND,
-    ) -> dict[str, EconFunctionArg]:
+    ) -> frozendict[str, EconFunctionArg]:
         state_frozen = type(self.state_inputs) is frozendict
         discrete_frozen = type(self.discrete_inputs) is frozendict
         observed.append(

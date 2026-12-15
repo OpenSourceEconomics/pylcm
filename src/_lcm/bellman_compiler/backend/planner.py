@@ -27,11 +27,11 @@ import dataclasses
 import inspect
 import itertools
 import math
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from _lcm.bellman_compiler import rules
-from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, VarName
+from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, FactorId, VarName
 from _lcm.bellman_compiler.ir.steps import (
     Combination,
     Koopmans,
@@ -99,7 +99,7 @@ class BellmanPlan:
         """Return the bytes of a step's table, by its primitive's rule."""
         return PRIMITIVES[step.kind].table_bytes(ir=self.ir, step=step)
 
-    def placement(self) -> dict[StepId, int]:
+    def placement(self) -> frozendict[StepId, int]:
         """Return every step's loop depth: 0 = outside every loop."""
         by_id = {s.id: s for s in self.steps}
         forced = set(self.schedule.store)
@@ -122,15 +122,15 @@ class BellmanPlan:
                         break
                     d += 1
             depth[s.id] = d
-        return depth
+        return frozendict(depth)
 
-    def run_order(self) -> list[Step]:
+    def run_order(self) -> tuple[Step, ...]:
         """Return the steps in the order the emitted code runs them."""
         depth = self.placement()
-        return sorted(self.steps, key=lambda s: depth[s.id])  # stable
+        return tuple(sorted(self.steps, key=lambda s: depth[s.id]))  # stable
 
     def temp_bytes(
-        self, *, step: Step, depth: int, place: dict[StepId, int] | None = None
+        self, *, step: Step, depth: int, place: frozendict[StepId, int] | None = None
     ) -> int:
         """Return the bytes a step needs while it runs, beyond its inputs and output.
 
@@ -203,12 +203,12 @@ def build_plan(
     *,
     ir: BellmanIR,
     enabled: frozenset[rules.RuleName],
-    decisions: Iterable[rules.Decision],
+    decisions: tuple[rules.Decision, ...],
     action_order: tuple[VarName, ...] | None = None,
     draw_order: tuple[VarName, ...] | None = None,
 ) -> BellmanPlan:
     """Return the plan that eliminates the IR's variables in the given orders."""
-    return _PlanBuilder(ir=ir, enabled=enabled, decisions=list(decisions)).build_plan(
+    return _PlanBuilder(ir=ir, enabled=enabled, decisions=decisions).build_plan(
         action_order=action_order, draw_order=draw_order or ()
     )
 
@@ -221,15 +221,17 @@ class _PlanBuilder:
         *,
         ir: BellmanIR,
         enabled: frozenset[rules.RuleName],
-        decisions: list[rules.Decision],
+        decisions: tuple[rules.Decision, ...],
     ) -> None:
         self.ir = ir
         self.enabled = enabled
-        self.decisions = decisions
-        self.steps: list[Step] = []
-        self.by_factor = {f.id: f for f in ir.factors}
+        self.decisions: list[rules.Decision] = list(decisions)  # noqa: IMM001 - builder: the plan's rules append their decisions
+        self.steps: list[Step] = []  # noqa: IMM001 - builder: the plan's steps, appended one by one
+        self.by_factor: frozendict[FactorId, Factor] = frozendict(
+            {f.id: f for f in ir.factors}
+        )
         self.counter = itertools.count()
-        self.early_notes: list[str] = []
+        self.early_notes: list[str] = []  # noqa: IMM001 - builder: each early sum appends its note
 
     def new_id(self) -> StepId:
         return f"t{next(self.counter)}"
@@ -248,20 +250,19 @@ class _PlanBuilder:
         self,
         *,
         kind: StepKind,
-        inputs: Iterable[StepId],
+        inputs: tuple[StepId, ...],
         sid: StepId | None = None,
-        reduces: Iterable[VarName] = (),
+        reduces: tuple[VarName, ...] = (),
         note: str = "",
         detail: StepDetail | None = None,
     ) -> Step:
         """Return a step, its axes and work inferred by its primitive's rules."""
-        inputs = tuple(inputs)
         step = Step(
             id=self.new_id() if sid is None else sid,
             kind=kind,
             inputs=inputs,
             axes=(),
-            reduces=tuple(reduces),
+            reduces=reduces,
             note=note,
             detail=detail,
         )
@@ -273,9 +274,9 @@ class _PlanBuilder:
         self,
         *,
         kind: StepKind,
-        inputs: Iterable[StepId],
+        inputs: tuple[StepId, ...],
         sid: StepId | None = None,
-        reduces: Iterable[VarName] = (),
+        reduces: tuple[VarName, ...] = (),
         note: str = "",
         detail: StepDetail | None = None,
     ) -> StepId:
@@ -291,8 +292,10 @@ class _PlanBuilder:
             )
         )
 
-    def union(self, ids: Iterable[StepId]) -> tuple[VarName, ...]:
-        return self.ir.order(set[VarName]().union(*(self.axes_of(i) for i in ids)))
+    def union(self, ids: tuple[StepId, ...]) -> tuple[VarName, ...]:
+        return self.ir.order(
+            frozenset[VarName]().union(*(self.axes_of(i) for i in ids))
+        )
 
     def build(self, factor: Factor) -> StepId:
         """Add the step that evaluates a factor, once; return its id."""
@@ -308,13 +311,13 @@ class _PlanBuilder:
 
     def block_inputs(
         self, target: RegimeName
-    ) -> tuple[list[StepId], tuple[StepId, ...]]:
+    ) -> tuple[tuple[StepId, ...], tuple[StepId, ...]]:
         """Build a target's weights and read, and its regime weights."""
-        tables = [
+        tables = tuple(
             self.build(f)
             for f in self.ir.factors
             if f.block == target and f.kind in ("weight", "read")
-        ]
+        )
         p = tuple(
             self.build(f)
             for f in self.ir.factors
@@ -325,8 +328,8 @@ class _PlanBuilder:
     def eliminate(
         self,
         *,
-        tables: list[StepId],
-        draws: Iterable[VarName],
+        tables: tuple[StepId, ...],
+        draws: tuple[VarName, ...],
         draw_order: tuple[VarName, ...],
     ) -> StepId:
         """Sum the draws out of `tables` one at a time (the cheapest next)."""
@@ -340,12 +343,17 @@ class _PlanBuilder:
                 d = min(
                     todo,
                     key=lambda d: ir.size(
-                        set(self.union([t for t in tables if d in self.axes_of(t)]))
-                        - {d}
+                        tuple(
+                            a
+                            for a in self.union(
+                                tuple(t for t in tables if d in self.axes_of(t))
+                            )
+                            if a != d
+                        )
                     ),
                 )
             todo.remove(d)
-            used = [t for t in tables if d in self.axes_of(t)]
+            used = tuple(t for t in tables if d in self.axes_of(t))
             read = [t for t in used if t in self.by_factor and self.by_factor[t].interp]
             step = self.infer(
                 kind="sum",
@@ -377,7 +385,7 @@ class _PlanBuilder:
             self.early_notes.append(
                 f"{d}" + (f" (keeps {','.join(acts)})" if acts else "")
             )
-            tables = [t for t in tables if t not in used] + [sid]
+            tables = (*(t for t in tables if t not in used), sid)
         if len(tables) != 1:
             msg = f"eliminating the draws left {len(tables)} tables: {tables}"
             raise RuntimeError(msg)
@@ -396,11 +404,11 @@ class _PlanBuilder:
             # sums, no mixing)
             terms = [self.lottery_step()]
         else:
-            terms = self.expectation_steps(draw_order=draw_order)
+            terms = list(self.expectation_steps(draw_order=draw_order))
         terms += [self.build(f) for f in ir.factors if f.kind == "term"]
         if ir.aggregator is not None:
-            terms = [self.koopmans_step(terms)]
-        a_order = self.action_steps(terms=terms, action_order=action_order)
+            terms = [self.koopmans_step(tuple(terms))]
+        a_order = self.action_steps(terms=tuple(terms), action_order=action_order)
         return BellmanPlan(
             ir=ir,
             steps=tuple(self.steps),
@@ -408,7 +416,9 @@ class _PlanBuilder:
             order=(draw_order, a_order),
         )
 
-    def expectation_steps(self, *, draw_order: tuple[VarName, ...]) -> list[StepId]:
+    def expectation_steps(
+        self, *, draw_order: tuple[VarName, ...]
+    ) -> tuple[StepId, ...]:
         """Add the expectation, one block per target regime; return its terms."""
         ir = self.ir
         early = early_expectation.applies(ir=ir, enabled=self.enabled)
@@ -443,17 +453,17 @@ class _PlanBuilder:
                         xs.append((sid, self.block_inputs(b)[1]))
                     else:
                         xs.append((own[0], self.block_inputs(b)[1]))
-                ids = [i for x, ps in xs for i in (x, *ps)]
+                ids = tuple(i for x, ps in xs for i in (x, *ps))
                 mid = self.emit(
                     kind="mix",
                     inputs=ids,
                     note="sum_r P_r x_r over targets with the same draws",
                     detail=Mixing(parts=tuple(xs)),
                 )
-                rest = tuple(d for d in draws if d in self.union([mid, *common]))
+                rest = tuple(d for d in draws if d in self.union((mid, *common)))
                 e = (
                     self.eliminate(
-                        tables=[mid, *common], draws=rest, draw_order=draw_order
+                        tables=(mid, *common), draws=rest, draw_order=draw_order
                     )
                     if rest
                     else mid
@@ -476,13 +486,13 @@ class _PlanBuilder:
             block_tables.append((e, p))
         self.decisions.append(target_mixing.decide(groups))
         if not ir.blocks:
-            return []
+            return ()
         self.decisions.append(
-            early_expectation.decide(early=early, notes=self.early_notes)
+            early_expectation.decide(early=early, notes=tuple(self.early_notes))
         )
         disc = tuple(self.build(f) for f in ir.factors if f.kind == "discount")
-        flat = [i for e, ps in block_tables for i in (e, *ps)] + list(disc)
-        return [
+        flat = (*(i for e, ps in block_tables for i in (e, *ps)), *disc)
+        return (
             self.emit(
                 kind="combine",
                 inputs=flat,
@@ -492,15 +502,15 @@ class _PlanBuilder:
                     discount=disc,
                     mixed=frozendict(mixed),
                 ),
-            )
-        ]
+            ),
+        )
 
     def action_steps(
-        self, *, terms: list[StepId], action_order: tuple[VarName, ...] | None
+        self, *, terms: tuple[StepId, ...], action_order: tuple[VarName, ...] | None
     ) -> ActionOrder:
         """Add the max steps, the outer sum and the final step; return the order."""
         ir = self.ir
-        masks = [self.build(f) for f in ir.factors if f.kind == "mask"]
+        masks = tuple(self.build(f) for f in ir.factors if f.kind == "mask")
         a_order, decision = elimination_order.choose(
             ir=ir, enabled=self.enabled, action_order=action_order
         )
@@ -516,12 +526,13 @@ class _PlanBuilder:
             )
             if not acts:
                 continue
-            used_t = [t for t in terms if set(acts) & set(self.axes_of(t))]
-            used_m = [m for m in masks if set(acts) & set(self.axes_of(m))]
+            used_t = tuple(t for t in terms if set(acts) & set(self.axes_of(t)))
+            used_m = tuple(m for m in masks if set(acts) & set(self.axes_of(m)))
             sel = None
             if len(acts) == 1:
                 site = stay_switch.Site(
-                    action=acts[0], terms=[(t, self.by_factor.get(t)) for t in used_t]
+                    action=acts[0],
+                    terms=tuple((t, self.by_factor.get(t)) for t in used_t),
                 )
                 offered, refused = stay_switch.alternatives(
                     ir=ir, site=site, enabled=self.enabled
@@ -544,30 +555,33 @@ class _PlanBuilder:
                 sid = self.emit(
                     kind="max", inputs=used_t + used_m, reduces=acts, note=note
                 )
-            terms = [t for t in terms if t not in used_t] + [sid]
-            masks = [m for m in masks if m not in used_m]
+            terms = (*(t for t in terms if t not in used_t), sid)
+            masks = tuple(m for m in masks if m not in used_m)
         self.decisions.append(
             stay_switch.decide(
-                ir=ir, enabled=self.enabled, applied=ss_applied, refused=ss_refused
+                ir=ir,
+                enabled=self.enabled,
+                applied=tuple(ss_applied),
+                refused=tuple(ss_refused),
             )
         )
         if ir.outer and not set(ir.outer) <= set(ir.keep):
             # current shocks are realised before the choice: sum them outside the
             # actions (unless the output keeps their rows)
-            ow = [self.build(f) for f in ir.factors if f.kind == "outer_weight"]
+            ow = tuple(self.build(f) for f in ir.factors if f.kind == "outer_weight")
             sid = self.emit(
                 kind="outer_sum",
                 inputs=terms + masks + ow,
                 reduces=ir.outer,
                 note="sum over the current shocks' rows, outside the actions",
-                detail=OuterSum(weight=ow[0], parts=tuple(terms + masks)),
+                detail=OuterSum(weight=ow[0], parts=terms + masks),
             )
-            terms, masks = [sid], []
+            terms, masks = (sid,), ()
         self.emit(kind="final", inputs=terms + masks, sid="V")
         return a_order
 
     def stay_switch_step(
-        self, *, factor: Factor, action: VarName, used: list[StepId]
+        self, *, factor: Factor, action: VarName, used: tuple[StepId, ...]
     ) -> StepId:
         """Add the stay/switch split of the max over `action` on `factor`."""
         select = factor.select
@@ -584,16 +598,14 @@ class _PlanBuilder:
                 fn=rules.SignedSum(functions=((select.value, select.sign),)),
             )
         )
-        values = [t for t in used if t != factor.id]
+        values = tuple(t for t in used if t != factor.id)
         return self.emit(
             kind="stay_switch",
             inputs=(*values, switch_cost),
             reduces=(action,),
             note=f"stay/switch on {factor.id}: {', '.join(select.value_scope)} "
             "leaves the inner max",
-            detail=StaySwitchParts(
-                values=tuple(values), switch_cost=switch_cost, state=state
-            ),
+            detail=StaySwitchParts(values=values, switch_cost=switch_cost, state=state),
         )
 
     def lottery_step(self) -> StepId:
@@ -625,7 +637,7 @@ class _PlanBuilder:
             self.decisions.append(rules.Decision(name, "refused", why))
         return sid
 
-    def koopmans_step(self, terms: list[StepId]) -> StepId:
+    def koopmans_step(self, terms: tuple[StepId, ...]) -> StepId:
         """Add W(utility, CE, args): the terms and the continuation meet in W."""
         ir = self.ir
         if ir.aggregator is None:
@@ -645,7 +657,7 @@ class _PlanBuilder:
                     ins.append(step)
         return self.emit(
             kind="koopmans",
-            inputs=ins,
+            inputs=tuple(ins),
             note=f"W = {type(ir.aggregator.fn).__name__}(utility, CE)",
             detail=Koopmans(
                 utility=tuple(utility), continuation=cont[0], args=frozendict(args)
@@ -660,13 +672,12 @@ def candidate_plans(
     *,
     ir: BellmanIR,
     enabled: frozenset[rules.RuleName],
-    decisions: Iterable[rules.Decision],
+    decisions: tuple[rules.Decision, ...],
     force: frozenset[rules.RuleName] = frozenset(),
     action_order: tuple[VarName, ...] | None = None,
     draw_order: tuple[VarName, ...] | None = None,
-) -> list[BellmanPlan]:
+) -> tuple[BellmanPlan, ...]:
     """Return every legal elimination order's plan, cheapest work first."""
-    decisions = tuple(decisions)
     # the plan rules that offer more than one plan: the search builds each
     orders = elimination_order.alternatives(
         ir=ir, enabled=enabled, action_order=action_order
@@ -683,15 +694,14 @@ def candidate_plans(
         for en in variants
         for o in orders
     ]
-    plans.sort(key=lambda p: (p.work, p.peak_bytes()))
-    return plans
+    return tuple(sorted(plans, key=lambda p: (p.work, p.peak_bytes())))
 
 
 def auto_schedules(
     *,
     plan: BellmanPlan,
     budget: int,
-    store: Iterable[StepId] = (),
+    store: tuple[StepId, ...] = (),
     max_loops: int = MAX_LOOPS,
 ) -> Iterator[Schedule]:
     """Yield memory-driven schedules, from no loops to ever tighter loop nests.
@@ -703,12 +713,12 @@ def auto_schedules(
     than estimated.
     """
     ir = plan.ir
-    store = frozenset(store)
+    store_ids = frozenset(store)
 
     def iterations(s: Schedule) -> int:
         return math.prod(ir.vars[a].size // w for a, w in s.loops)
 
-    cur = Schedule(store=store)
+    cur = Schedule(store=store_ids)
     yield cur
     while True:
         cands: list[Schedule] = []
@@ -719,14 +729,14 @@ def auto_schedules(
                 if a in looped or n == 1:
                     continue
                 cands += [
-                    Schedule(loops=(*cur.loops, (a, w)), store=store)
+                    Schedule(loops=(*cur.loops, (a, w)), store=store_ids)
                     for w in _divisors(n)
                     if w < n
                 ]
         if cur.loops:
             a, w = cur.loops[-1]
             cands += [
-                Schedule(loops=(*cur.loops[:-1], (a, v)), store=store)
+                Schedule(loops=(*cur.loops[:-1], (a, v)), store=store_ids)
                 for v in _divisors(ir.vars[a].size)
                 if v < w
             ]
@@ -743,5 +753,5 @@ def auto_schedules(
         yield cur
 
 
-def _divisors(n: int) -> list[int]:
-    return [d for d in range(1, n + 1) if n % d == 0]
+def _divisors(n: int) -> tuple[int, ...]:
+    return tuple(d for d in range(1, n + 1) if n % d == 0)

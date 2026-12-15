@@ -120,8 +120,10 @@ def _materialize_entry(
             raise TypeError("Supply a template or a template snapshot, not both.")
         if template_snapshot is not None:
             if array_writer is None and array_copier is None:
-                return entry.materialize_from_template_snapshot(
-                    template_snapshot=template_snapshot
+                return _frozen_host_leaves(
+                    entry.materialize_from_template_snapshot(
+                        template_snapshot=template_snapshot
+                    )
                 )
             if type(entry) not in {_CanonicalArtifactEntry, _LazyHdf5Entry}:
                 raise ExecutionPlanningError(
@@ -136,8 +138,28 @@ def _materialize_entry(
             raise ExecutionPlanningError(
                 "Owned artifact loading requires its original template snapshot."
             )
-        return entry.materialize(template=template)
+        return _frozen_host_leaves(entry.materialize(template=template))
     return entry
+
+
+def _frozen_host_leaves(payload: UncheckedArtifact) -> ArtifactPayload:
+    """Replace a writable host array a lazy entry returned by a read-only copy.
+
+    A lazy entry may hand back an array it still holds or shares with a user, so
+    the engine never flips that array's flag: it stores its own frozen copy. An
+    artifact graph is rebuilt from its plan around device leaves and is returned
+    as is: walking it would run its plugin's flatten callbacks.
+    """
+    return _frozen_host_leaf(payload)
+
+
+def _frozen_host_leaf(leaf: UncheckedArtifact) -> UncheckedArtifact:
+    """Return a read-only copy of a writable NumPy leaf, any other leaf as is."""
+    if not isinstance(leaf, np.ndarray) or not leaf.flags.writeable:
+        return leaf
+    copied = np.array(leaf, copy=True)
+    copied.flags.writeable = False
+    return copied
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -10,7 +10,7 @@ from lcm.exceptions import ExecutionPlanningError
 # What `Compiled.input_shardings` returns: the positional and keyword input trees
 # laid out again inside the same containers, with a sharding for each kept leaf and
 # `None` for each eliminated one.
-type _InputShardingTree = (
+type _InputShardingTree = (  # noqa: IMM002 - mirrors JAX's `input_shardings`, which keeps list nodes
     jax.sharding.Sharding
     | MappingLeaf
     | SequenceLeaf
@@ -22,10 +22,10 @@ type _InputShardingTree = (
 )
 
 
-def compiler_input_paths[T: ArgumentTree](
+def compiler_input_paths(
     *,
     compiled: jax.stages.Compiled,
-    arguments: dict[str, T] | frozendict[str, ArgumentTree],
+    arguments: frozendict[str, ArgumentTree],
 ) -> frozenset[jax.tree_util.KeyPath]:
     """Return keyword-tree paths retained by the exact compiled specialization.
 

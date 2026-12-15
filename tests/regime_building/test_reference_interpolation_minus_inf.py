@@ -40,7 +40,7 @@ def test_map_coordinates_exact_node_next_to_minus_inf_is_finite() -> None:
     """Kernel-level: querying exactly at an on-grid finite node stays finite."""
     # Coordinate 1.0 is exactly node index 1 (value 5.0); its zero-weight
     # neighbor (index 2) is -inf.
-    result = map_coordinates(input=_V_ARR, coordinates=[jnp.array(1.0)])
+    result = map_coordinates(input=_V_ARR, coordinates=(jnp.array(1.0),))
     assert bool(jnp.isfinite(result))
     np.testing.assert_allclose(float(result), 5.0)
 
@@ -49,7 +49,7 @@ def test_map_coordinates_pure_minus_inf_node_stays_minus_inf() -> None:
     # Querying exactly at the -inf node itself (weight 1.0 there, 0.0 on its
     # finite neighbor) must still read -inf, not annihilate it: the guard
     # only zeroes a ZERO-weight term, never a genuine positive-weight -inf.
-    result = map_coordinates(input=_V_ARR, coordinates=[jnp.array(2.0)])
+    result = map_coordinates(input=_V_ARR, coordinates=(jnp.array(2.0),))
     assert float(result) == -jnp.inf
 
 
@@ -129,5 +129,5 @@ def test_genuine_fractional_neighbor_of_minus_inf_still_propagates_minus_inf(
     between the finite node (index 1) and the `-inf` node (index 2) gives
     both corners a nonzero weight, so the result is genuinely `-inf`.
     """
-    result = map_coordinates(input=_V_ARR, coordinates=[jnp.array(coordinate)])
+    result = map_coordinates(input=_V_ARR, coordinates=(jnp.array(coordinate),))
     assert float(result) == -jnp.inf

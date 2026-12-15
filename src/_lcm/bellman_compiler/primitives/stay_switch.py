@@ -24,7 +24,7 @@ def _parts(
     if not isinstance(detail, StaySwitchParts):
         msg = f"stay_switch step {step.id} has no parts"
         raise TypeError(msg)
-    g = tb.add(tables=[as_table(env[i]) for i in detail.values], order=ctx.order)
+    g = tb.add(tables=tuple(as_table(env[i]) for i in detail.values), order=ctx.order)
     return g, as_table(env[detail.switch_cost]), detail
 
 
@@ -53,9 +53,9 @@ def _axes(
     parts = step.detail
     by_id = {s.id: s for s in inputs}
     values = tuple(by_id[i] for i in parts.values) or (by_id[parts.switch_cost],)
-    inner = ir.order(set(joint_axes(ir=ir, inputs=values)) | {parts.state})
+    inner = ir.order(frozenset(joint_axes(ir=ir, inputs=values)) | {parts.state})
     out = ir.order(
-        (set(inner) - set(step.reduces)) | set(by_id[parts.switch_cost].axes)
+        (frozenset(inner) - set(step.reduces)) | set(by_id[parts.switch_cost].axes)
     )
     return inner, out
 

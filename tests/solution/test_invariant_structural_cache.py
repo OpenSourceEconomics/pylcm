@@ -585,7 +585,9 @@ def test_programs_listed_in_another_order_bind_the_stored_blueprint(
         **kwargs: Any,  # noqa: PAN002 - forwards the resolver's keyword arguments
     ) -> Any:  # noqa: PAN002 - returns the resolver's result unchanged
         if calls:
-            kwargs["all_programs"] = dict(reversed(kwargs["all_programs"].items()))
+            kwargs["all_programs"] = frozendict(
+                reversed(kwargs["all_programs"].items())
+            )
         calls.append(1)
         return original(**kwargs)
 

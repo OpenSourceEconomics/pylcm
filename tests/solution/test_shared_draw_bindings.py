@@ -1,11 +1,14 @@
 """Compiler sharing must distinguish the roles of runtime parameters."""
 
+from typing import Never
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from _lcm.bellman_compiler.frontend.lower import lower
 from _lcm.bellman_compiler.ir import params
+from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.rules.pipeline import run_graph_rules
 from _lcm.bellman_compiler.rules.plan.target_mixing import shared_table_id
 from _lcm.bellman_compiler.solver.adapter import _Kernel
@@ -20,6 +23,7 @@ from lcm import (
     Transition,
     categorical,
 )
+from lcm.exceptions import ModelInitializationError
 from lcm.grids import LinSpacedGrid
 from lcm.solvers import FactoredGridSearch
 from lcm.typing import ContinuousState, FloatND, ScalarFloat, ScalarInt
@@ -156,3 +160,27 @@ def test_shared_draw_keys_preserve_runtime_parameter_binding(
     np.testing.assert_allclose(
         solved.values[0]["source"], [[7.5], [9.0]] if same_law else [[9.5], [13.0]]
     )
+
+
+def _failing_runtime(flat_params: FlatParamsView) -> Never:
+    del flat_params
+    raise RuntimeError("factor sentinel")
+
+
+def test_a_factor_that_fails_to_trace_raises_instead_of_staying_unshared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A factor whose build-time trace fails is reported, not solved unshared."""
+    model = _public_model(same_law=True, reverse_transport=False)
+    supplied = {"source": {"p": {"pa": 1.0}, "q": {"pb": 3.0}}}
+    flat = model._process_params(supplied, runtime_checks=False)
+    kernel = model._regimes["source"].solution.period_kernels[0]
+    assert isinstance(kernel, _Kernel)
+    lazy = kernel.lazy
+    context = lazy._context(_shapes(flat))
+    ir = lower(ctx=context, periods=lazy.periods, targets=lazy.targets)
+    monkeypatch.setattr(params, "runtime", _failing_runtime)
+
+    with pytest.raises(ModelInitializationError, match="factor sentinel") as info:
+        run_graph_rules(ir=ir, enabled=frozenset({"shared_draws"}), flat=context.flat)
+    assert isinstance(info.value.__cause__, RuntimeError)

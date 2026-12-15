@@ -12,7 +12,7 @@ import functools
 import inspect
 import logging
 from collections import defaultdict
-from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass
 from dataclasses import replace as dataclass_replace
 from itertools import product
@@ -575,7 +575,9 @@ def prepare_model_structure(
             n_steps=step_count(ages),
             active_periods_by_regime=active_periods_by_regime,
             support_by_phase=support_by_phase,
-            terminal_regimes={name for name, law in laws.items() if law.terminal},
+            terminal_regimes=frozenset(
+                name for name, law in laws.items() if law.terminal
+            ),
             visited_periods_by_regime=visited_periods_by_regime,
             ages=ages,
         )
@@ -2190,7 +2192,7 @@ def _prepare_nbegm_query_models(
         interval_ids = tuple(range(len(recipe.source_identity) + 1))
         # Resolve actual transitive leaves over every period pool BEFORE
         # activating an authority; ordinary compiled literals stay absent.
-        evaluated_predicates = []
+        evaluated_predicates: tuple[FunctionName, ...] = ()
         ordinary_topology = (
             nested_solver is None
             and solver.jump_read == "one_sided"
@@ -2398,7 +2400,7 @@ def _nbegm_query_function_pools(
     )
     declarations_by_period = frozendict(
         {
-            period: cast(
+            period: cast(  # noqa: IMM008 - resolving a period replaces every marker; the checker sees the node union
                 "frozendict[FunctionName, UserFunction]",
                 resolve_periodized_nodes(mapping=phase.functions, period=period),
             )
@@ -2417,7 +2419,9 @@ def _nbegm_query_evaluator_targets(
     action_names: tuple[ActionName, ...],
     functions: EconFunctionsMapping,
     jump_read: str,
-) -> tuple[tuple[FunctionName, ...], tuple[FunctionName, ...], list[FunctionName], int]:
+) -> tuple[
+    tuple[FunctionName, ...], tuple[FunctionName, ...], tuple[FunctionName, ...], int
+]:
     """Resolve source, case and threshold targets from the original declarations."""
     schedules = registry.ordered_schedules(
         functions=functions, budget_target=budget_target
@@ -2447,7 +2451,7 @@ def _nbegm_query_evaluator_targets(
         if jump_read == "one_sided"
         else 0
     )
-    return source_variables, case_targets, case_threshold_targets, n_jumps
+    return source_variables, case_targets, tuple(case_threshold_targets), n_jumps
 
 
 def _nbegm_evaluated_query_predicates(
@@ -2462,7 +2466,7 @@ def _nbegm_evaluated_query_predicates(
     periods: tuple[int, ...],
     predicate_names: tuple[FunctionName, ...],
     liquid_name: StateName,
-) -> list[FunctionName]:
+) -> tuple[FunctionName, ...]:
     """Separate current-query predicates from supported compiled boundaries."""
     evaluated_predicates = []
     allowed = (
@@ -2507,7 +2511,7 @@ def _nbegm_evaluated_query_predicates(
         if isinstance(verdict, CompileBoundary) and not action_names:
             continue
         evaluated_predicates.append(target)
-    return evaluated_predicates
+    return tuple(evaluated_predicates)
 
 
 def _with_declared_continuation_reads(
@@ -2874,7 +2878,7 @@ def _attach_gated_edge_folds(
                 key=functools.partial(
                     _edge_grid_group_key,
                     grid_schedule=grid_schedule,
-                    read_regimes=fold_read_regimes,
+                    read_regimes=frozenset(fold_read_regimes),
                 ),
             )
             grouped_evaluator_periods = group_periods_by_key(
@@ -2882,7 +2886,7 @@ def _attach_gated_edge_folds(
                 key=functools.partial(
                     _edge_grid_group_key,
                     grid_schedule=grid_schedule,
-                    read_regimes=(target_name, *fold_read_regimes),
+                    read_regimes=frozenset((target_name, *fold_read_regimes)),
                 ),
             )
             folds_by_group: dict[Hashable, CompiledEdgeFold] = {}
@@ -2926,11 +2930,12 @@ def _attach_gated_edge_folds(
                     target_members=user_regimes[target_name].members,
                 )
             folds_by_period = expand_groups_to_periods(
-                grouped_periods=grouped_fold_periods, built_by_group=folds_by_group
+                grouped_periods=grouped_fold_periods,
+                built_by_group=frozendict(folds_by_group),
             )
             simulate_gate_evaluators_by_period = expand_groups_to_periods(
                 grouped_periods=grouped_evaluator_periods,
-                built_by_group=evaluators_by_group,
+                built_by_group=frozendict(evaluators_by_group),
             )
             legs_with_projectors = tuple(
                 dataclass_replace(
@@ -3006,7 +3011,7 @@ def _edge_grid_group_key(
     *,
     period: int,
     grid_schedule: AgeGridSchedule | None,
-    read_regimes: Collection[RegimeName],
+    read_regimes: frozenset[RegimeName],
 ) -> Hashable:
     """Fingerprint the grids of `read_regimes` at `period`.
 
@@ -3149,7 +3154,7 @@ def _resolve_gated_edge(
 
 
 def _edge_reference_regimes(
-    *, law: RegimeLaw, targets: Collection[RegimeName] | None = None
+    *, law: RegimeLaw, targets: tuple[RegimeName, ...] | None = None
 ) -> frozenset[RegimeName]:
     """Collect all current-value reads of the selected gates in either phase."""
     return frozenset(
@@ -3471,7 +3476,7 @@ def _fail_if_duplicate_fallback_regimes(
     *,
     prefix: str,
     edge: GatedEdge,
-    target_state_names: Collection[StateName],
+    target_state_names: tuple[StateName, ...],
     members: tuple[str, ...],
 ) -> None:
     """Reject an edge whose legs share a fallback regime they may write apart.
@@ -3911,7 +3916,7 @@ def _fail_if_a_law_reads_a_draw_the_edge_lacks(
     source_regime_name: RegimeName,
     reads_by_law: frozendict[str, frozenset[str]],
     state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
-    source_draws: Collection[tuple[RegimeName, StateName]],
+    source_draws: frozenset[tuple[RegimeName, StateName]],
 ) -> None:
     """Refuse a state law that reads `next_<state>` where the edge has none.
 
@@ -5425,8 +5430,8 @@ def _gated_edge_group_components(
 
 
 def _filter_kwargs_for_func[T](
-    *, func: EGMCarryProducer, kwargs: dict[ReferenceName, T]
-) -> dict[ReferenceName, T]:
+    *, func: EGMCarryProducer, kwargs: frozendict[ReferenceName, T]
+) -> frozendict[ReferenceName, T]:
     """Filter kwargs to only those accepted by func's signature."""
     try:
         sig = inspect.signature(func)
@@ -5435,7 +5440,7 @@ def _filter_kwargs_for_func[T](
     params = sig.parameters
     if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
         return kwargs
-    return {k: v for k, v in kwargs.items() if k in params}
+    return frozendict({k: v for k, v in kwargs.items() if k in params})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -5490,8 +5495,8 @@ class _TerminalCarryPeriodKernel:
         loop invokes the producer with only the live (free) params, so bind the
         regime's fixed params here — matching the base adapter's core binding.
         """
-        regime_fixed = dict(
-            regime_kernel_params(fixed_flat_params, regime_name=self.regime_name)
+        regime_fixed = regime_kernel_params(
+            fixed_flat_params, regime_name=self.regime_name
         )
         base = self.base.with_fixed_params(fixed_flat_params=fixed_flat_params)
         carry_producer = self.carry_producer
@@ -7208,12 +7213,13 @@ def _process_regime_core(
     # source hands over, and the process's value function is stored on nodes, so
     # that value needs the same split into node-basis weights a hand-written
     # entry law gets. Its DAG node has to exist before the split reads it.
-    joint_transition_keys = _process_joint_transitions(
+    joint_functions, joint_transition_keys = _process_joint_transitions(
         joint_transitions=joint_transitions,
-        processed_functions=processed_functions,
+        processed_functions=frozendict(processed_functions),
         regime_params_template=regime_params_template,
         flat_grids=flat_grids,
     )
+    processed_functions |= joint_functions
     # A joint output is a declared law whether or not the source carries the
     # process: it names the physical value the correlated draw lands on, which
     # is the more specific statement and displaces the process's own intrinsic
@@ -7347,14 +7353,14 @@ def _process_regime_core(
         state_grids=state_grids,
         source_draws=frozenset(source_draw_grids),
     )
-    source_draw_keys = _add_source_draw_functions(
-        processed_functions=processed_functions,
+    source_draw_functions, source_draw_keys = _source_draw_functions(
         source_draw_grids=source_draw_grids,
         source_grids=all_grids[source_regime_name],
         post_decision_shocks=post_decision_shocks,
         markov_draw_laws=markov_draw_laws,
         regime_params_template=regime_params_template,
     )
+    processed_functions |= source_draw_functions
 
     # This pool is only for lookup. Each transition plan owns its lottery axes.
     process_transition_keys = {
@@ -7483,25 +7489,29 @@ def _process_regime_core(
 def _process_joint_transitions(
     *,
     joint_transitions: frozendict[RegimeName, frozendict[str, JointTransition]],
-    processed_functions: dict[str, EconFunction],
+    processed_functions: frozendict[str, EconFunction],
     regime_params_template: RegimeParamsTemplate,
     flat_grids: frozendict[str, Grid],
-) -> frozenset[str]:
+) -> tuple[frozendict[str, EconFunction], frozenset[str]]:
     """Compile joint kernels into target-local DAG nodes and output laws.
 
     The probabilities and each output take their role's kind where the engine
     receives them, so a kernel may return integer weights or a constant `1`.
+
+    Returns the compiled functions to add to `processed_functions`, and the keys
+    of those that belong to the target's transition bundle.
     """
+    added: dict[str, EconFunction] = {}
     transition_keys: set[str] = set()
     for target, kernels in joint_transitions.items():
         for kernel_name, kernel in kernels.items():
             axis_name = qname_from_tree_path((target, kernel_name))
             support_name = qname_from_tree_path((target, f"support_{kernel_name}"))
-            processed_functions[axis_name] = _joint_support_indices(kernel.support_size)
+            added[axis_name] = _joint_support_indices(kernel.support_size)
             node_annotation = _joint_node_annotation(
                 kernel_name=kernel_name,
                 kernel=kernel,
-                functions=frozendict(processed_functions),
+                functions=processed_functions | added,
             )
 
             support_provider = (
@@ -7511,12 +7521,12 @@ def _process_joint_transitions(
                     support=kernel.support, node_annotation=node_annotation
                 )
             )
-            processed_functions[support_name] = _process_one_function(
+            added[support_name] = _process_one_function(
                 func=support_provider,
                 regime_params_template=regime_params_template,
                 param_key=qname_from_tree_path((target, kernel_name, "support")),
             )
-            processed_functions[f"weight_{axis_name}"] = in_role(
+            added[f"weight_{axis_name}"] = in_role(
                 func=_rename_params_to_qnames(
                     func=kernel.probabilities,
                     regime_params_template=regime_params_template,
@@ -7532,7 +7542,7 @@ def _process_joint_transitions(
             for state_name in kernel.output_order:
                 output = kernel.outputs[state_name]
                 output_name = qname_from_tree_path((target, f"next_{state_name}"))
-                processed_functions[output_name] = _as_next_state_role(
+                added[output_name] = _as_next_state_role(
                     func=_rename_params_to_qnames(
                         func=output,
                         regime_params_template=regime_params_template,
@@ -7541,7 +7551,7 @@ def _process_joint_transitions(
                     grid=flat_grids.get(qname_from_tree_path((target, state_name))),
                 )
                 transition_keys.add(output_name)
-    return frozenset(transition_keys)
+    return frozendict(added), frozenset(transition_keys)
 
 
 def _source_draws_read_by_target_laws(
@@ -7578,15 +7588,14 @@ def _source_draws_read_by_target_laws(
     return frozendict(draws)
 
 
-def _add_source_draw_functions(
+def _source_draw_functions(
     *,
-    processed_functions: dict[str, EconFunction],
     source_draw_grids: frozendict[tuple[RegimeName, StateName], Grid],
     source_grids: frozendict[StateOrActionName, Grid],
     markov_draw_laws: frozendict[StateName, StochasticTransition],
     regime_params_template: RegimeParamsTemplate,
     post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
-) -> tuple[str, ...]:
+) -> tuple[frozendict[str, EconFunction], tuple[str, ...]]:
     """Add each transition-local draw's node axis, support and weights.
 
     The axis enumerates the draw's support, the support provider gives the node
@@ -7598,19 +7607,18 @@ def _add_source_draw_functions(
     - a Markov state: its codes, and the probabilities of its law declared once
       for every target, with that law's parameters.
 
-    Returns the keys of the axis and support functions, which belong to the
-    target's transition bundle.
+    Returns the functions to add to the processed functions, and the keys of the
+    axis and support functions, which belong to the target's transition bundle.
     """
+    added: dict[str, EconFunction] = {}
     keys: list[str] = []
     for (target, state), grid in source_draw_grids.items():
         axis_name = f"{target}__next_{state}"
         support_name = f"{target}__support_next_{state}"
         if isinstance(grid, _ContinuousStochasticProcess):
-            processed_functions[axis_name] = _joint_support_indices(grid.n_points)
-            processed_functions[support_name] = _get_source_process_nodes(
-                name=state, grid=grid
-            )
-            processed_functions[f"weight_{axis_name}"] = (
+            added[axis_name] = _joint_support_indices(grid.n_points)
+            added[support_name] = _get_source_process_nodes(name=state, grid=grid)
+            added[f"weight_{axis_name}"] = (
                 _get_entry_weights_for_process(
                     name=state, grid=post_decision_shocks[state]
                 )
@@ -7621,11 +7629,11 @@ def _add_source_draw_functions(
             )
         else:
             codes = cast("DiscreteGrid", grid).to_jax()
-            processed_functions[axis_name] = _joint_support_indices(codes.shape[0])
-            processed_functions[support_name] = _literal_joint_support(
+            added[axis_name] = _joint_support_indices(codes.shape[0])
+            added[support_name] = _literal_joint_support(
                 support=codes, node_annotation="DiscreteState"
             )
-            processed_functions[f"weight_{axis_name}"] = _rename_params_to_qnames(
+            added[f"weight_{axis_name}"] = _rename_params_to_qnames(
                 func=markov_draw_laws[state],
                 regime_params_template=regime_params_template,
                 param_key=axis_name,
@@ -7634,14 +7642,14 @@ def _add_source_draw_functions(
                 ),
             )
         keys += [axis_name, support_name]
-    return tuple(keys)
+    return frozendict(added), tuple(keys)
 
 
 def _reads_by_target_law(
     *,
     flat_nested_transitions: frozendict[str, UserFunction],
     functions: frozendict[str, UserFunction],
-    continuation_targets: Collection[RegimeName],
+    continuation_targets: tuple[RegimeName, ...],
 ) -> frozendict[str, frozenset[str]]:
     """Collect the names each law toward a continuation target reads.
 
@@ -7657,7 +7665,7 @@ def _reads_by_target_law(
 
 
 def _names_read_by(
-    *, roots: Iterable[UserFunction], functions: frozendict[str, UserFunction]
+    *, roots: tuple[UserFunction, ...], functions: frozendict[str, UserFunction]
 ) -> frozenset[str]:
     """Collect every argument name `roots` read, through `functions`."""
     reads: set[str] = set()
@@ -8253,7 +8261,7 @@ def _build_validation_regime_transition_probs(
         return compute_regime_transition_probs
 
     _, declared_cells = _process_next_regime_cells(
-        next_regime_cells_by_target=cast(
+        next_regime_cells_by_target=cast(  # noqa: IMM008 - the canonical per-target transition, checked to be a frozendict above
             "frozendict[RegimeName, UserFunction | _CoarseTransitionCell]",
             declared_regime_transition,
         ),
@@ -8299,11 +8307,11 @@ def _extract_phase_transitions(*, phase_slice: RegimePhaseSpec) -> _TransitionBu
         RegimeName, dict[TransitionFunctionName, UserFunction | _CoarseTransitionCell]
     ] = {}
     for state_name, canonical in phase_slice.state_transitions.items():
-        for target_regime_name, law in cast(
+        for target_regime_name, law in cast(  # noqa: IMM008 - canonical state laws are per-target frozendicts
             "frozendict[RegimeName, UserFunction]", canonical
         ).items():
             per_target.setdefault(target_regime_name, {})[f"next_{state_name}"] = law
-    for target_regime_name, cell in cast(
+    for target_regime_name, cell in cast(  # noqa: IMM008 - a non-None canonical regime transition is a per-target frozendict
         "frozendict[RegimeName, UserFunction | _CoarseTransitionCell]",
         phase_slice.regime_transition,
     ).items():
@@ -8475,7 +8483,7 @@ def _rename_params_to_qnames(
     # template branch; walk the tree path instead of subscripting directly.
     branch: frozendict[str, RegimeParamsTemplateNode] = regime_params_template
     for part in tree_path_from_qname(names_key if names_key is not None else param_key):
-        branch = cast("frozendict[str, RegimeParamsTemplateNode]", branch[part])
+        branch = cast("frozendict[str, RegimeParamsTemplateNode]", branch[part])  # noqa: IMM008 - a template branch above a leaf is a frozendict
     # Rename only the parameters this law actually reads. The template branch of a
     # `Phased` state transition holds the union of both phases' parameters, so a law
     # that takes none of its own must not be stamped with one the other phase
@@ -9132,10 +9140,10 @@ def _get_process_row_func(
             )
         return map_coordinates(
             input=transition_probs,
-            coordinates=[
+            coordinates=(
                 jnp.full(n_points, fill_value=clipped),
                 jnp.arange(n_points, dtype=jnp.int32),
-            ],
+            ),
         )
 
     return row_func
@@ -9378,7 +9386,7 @@ def _validate_categoricals(
                     )
 
     # Validate ordered flag consistency across regimes
-    _validate_ordered_flags(user_regimes=user_regimes, error_messages=error_messages)
+    error_messages.extend(_ordered_flag_errors(user_regimes=user_regimes))
 
     if error_messages:
         raise ModelInitializationError(format_messages(error_messages))
@@ -9420,7 +9428,7 @@ def compute_merged_discrete_categories(
             continue
 
         merged = _merge_ordered_categories(
-            [(rn, grid.categories) for rn, grid in entries]
+            tuple((rn, grid.categories) for rn, grid in entries)
         )
         # Validation already passed, so merge must succeed
         assert merged is not None  # noqa: S101
@@ -9429,16 +9437,17 @@ def compute_merged_discrete_categories(
     return frozendict(categories), frozendict(ordered_flags)
 
 
-def _validate_ordered_flags(
-    *, user_regimes: frozendict[RegimeName, UserRegime], error_messages: list[str]
-) -> None:
-    """Validate that the ordered flag is consistent for each discrete variable.
+def _ordered_flag_errors(
+    *, user_regimes: frozendict[RegimeName, UserRegime]
+) -> tuple[str, ...]:
+    """Return the errors of inconsistent ordered flags across discrete variables.
 
     For each discrete state/action variable that appears in multiple regimes:
     - Mixed ordered flags (True in one, False in another) -> error.
     - Both ordered with different categories -> merge via topological sort; ambiguous
       or contradictory merges -> error.
     """
+    error_messages: list[str] = []
     # Collect per-variable: list of (regime_name, grid)
     var_grids: dict[str, list[tuple[str, DiscreteGrid]]] = {}
     for regime_name, user_regime in user_regimes.items():
@@ -9473,7 +9482,7 @@ def _validate_ordered_flags(
 
         # Attempt topological sort merge
         merged = _merge_ordered_categories(
-            [(rn, grid.categories) for rn, grid in entries]
+            tuple((rn, grid.categories) for rn, grid in entries)
         )
         if merged is None:
             regime_details = ", ".join(
@@ -9484,10 +9493,11 @@ def _validate_ordered_flags(
                 f"with different categories that cannot be merged into a unique "
                 f"total order. Regime orderings: {regime_details}.",
             )
+    return tuple(error_messages)
 
 
 def _merge_ordered_categories(
-    regime_categories: list[tuple[str, tuple[str, ...]]],
+    regime_categories: tuple[tuple[str, tuple[str, ...]], ...],
 ) -> tuple[str, ...] | None:
     """Merge per-regime category orderings into a total order via topological sort.
 
@@ -9502,8 +9512,8 @@ def _merge_ordered_categories(
 
 
 def _build_ordering_graph(
-    regime_categories: list[tuple[str, tuple[str, ...]]],
-) -> tuple[dict[str, set[str]], set[str], dict[str, int]]:
+    regime_categories: tuple[tuple[str, tuple[str, ...]], ...],
+) -> tuple[frozendict[str, frozenset[str]], frozenset[str], frozendict[str, int]]:
     """Build a directed graph of ordering constraints from regime categories."""
     edges: dict[str, set[str]] = defaultdict(set)
     all_nodes: set[str] = set()
@@ -9520,14 +9530,22 @@ def _build_ordering_graph(
                 edges[a].add(b)
                 in_degree[b] += 1
 
-    return edges, all_nodes, in_degree
+    return (
+        frozendict({node: frozenset(targets) for node, targets in edges.items()}),
+        frozenset(all_nodes),
+        frozendict(in_degree),
+    )
 
 
 def _unique_topological_sort(
-    *, edges: dict[str, set[str]], all_nodes: set[str], in_degree: dict[str, int]
+    *,
+    edges: frozendict[str, frozenset[str]],
+    all_nodes: frozenset[str],
+    in_degree: frozendict[str, int],
 ) -> tuple[str, ...] | None:
     """Return the unique topological order, or None if ambiguous or cyclic."""
-    queue = [n for n in all_nodes if in_degree[n] == 0]
+    remaining = dict(in_degree)
+    queue = [n for n in all_nodes if remaining[n] == 0]
     result: list[str] = []
 
     while queue:
@@ -9536,9 +9554,9 @@ def _unique_topological_sort(
         node = queue[0]
         queue = []
         result.append(node)
-        for neighbor in sorted(edges.get(node, set())):
-            in_degree[neighbor] -= 1
-            if in_degree[neighbor] == 0:
+        for neighbor in sorted(edges.get(node, frozenset())):
+            remaining[neighbor] -= 1
+            if remaining[neighbor] == 0:
                 queue.append(neighbor)
 
     if len(result) != len(all_nodes):
@@ -10425,7 +10443,7 @@ def _build_Q_and_F_per_period(
 
     return _GroupedQAndF(
         by_period=expand_groups_to_periods(
-            grouped_periods=configs, built_by_group=built
+            grouped_periods=configs, built_by_group=frozendict(built)
         ),
         group_key=group_key,
     )
@@ -10613,7 +10631,9 @@ def _build_nnbegm_outer_target_functions(
             set_annotations=True,
         )
 
-    return expand_groups_to_periods(grouped_periods=configs, built_by_group=built)
+    return expand_groups_to_periods(
+        grouped_periods=configs, built_by_group=frozendict(built)
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -10712,10 +10732,10 @@ def _build_next_state_vmapped(
             output_roles=transition_output_roles(
                 target_next_state_names=frozendict(
                     {
-                        target: [
+                        target: tuple(
                             transition_plans[target].outputs[name].next_state_name
                             for name in transition_plans[target].output_order
-                        ]
+                        )
                         for target in period_transitions
                     }
                 )
@@ -10724,10 +10744,10 @@ def _build_next_state_vmapped(
 
     return _NextStateBuild(
         by_period=expand_groups_to_periods(
-            grouped_periods=configs, built_by_group=built
+            grouped_periods=configs, built_by_group=frozendict(built)
         ),
         per_agent_by_period=expand_groups_to_periods(
-            grouped_periods=configs, built_by_group=per_agent
+            grouped_periods=configs, built_by_group=frozendict(per_agent)
         ),
     )
 
@@ -10858,7 +10878,7 @@ def _canonical_constraint_routing_inputs(
     """Qualify evaluated predicates while retaining structured compiler inputs."""
     if not isinstance(query_model, (DCEGMQueryModel, NBEGMQueryModel)):
         return functions, constraints
-    functions = cast("frozendict[FunctionName, UserFunction]", query_model.functions)
+    functions = cast("frozendict[FunctionName, UserFunction]", query_model.functions)  # noqa: IMM008 - a query model holds its functions as a frozendict
     pool = _routing_pool(functions=functions, active_periods=active_periods)
     return functions, frozendict(
         {

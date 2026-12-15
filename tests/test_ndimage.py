@@ -78,7 +78,7 @@ def test_map_coordinates_against_scipy(
     )
 
     x_jax = jnp.asarray(x)
-    c_jax = [jnp.asarray(c_i) for c_i in c]
+    c_jax = tuple(jnp.asarray(c_i) for c_i in c)
 
     expected = scipy_map_coordinates(input=x, coordinates=c)
     got = map_coordinates(input=x_jax, coordinates=c_jax)
@@ -96,7 +96,7 @@ def test_map_coordinates_round_half_against_scipy(
     c = np.array([[0.5, 1.5, 2.5, 6.5, 8.5]])
 
     x_jax = jnp.asarray(x)
-    c_jax = [jnp.asarray(c_i) for c_i in c]
+    c_jax = tuple(jnp.asarray(c_i) for c_i in c)
 
     expected = scipy_map_coordinates(input=x, coordinates=c)
     got = map_coordinates(input=x_jax, coordinates=c_jax)
@@ -112,7 +112,7 @@ def test_gradients(map_coordinates: Callable[..., jax.Array]) -> None:
 
     def f(step: float) -> FloatND:
         coordinates = x + step
-        shifted = map_coordinates(input=x, coordinates=[coordinates])
+        shifted = map_coordinates(input=x, coordinates=(coordinates,))
         return ((x - shifted) ** 2)[border:-border].mean()
 
     # Gradient of f(step) is 2 * step

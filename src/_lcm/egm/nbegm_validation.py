@@ -20,10 +20,11 @@ import ast
 import inspect
 import textwrap
 import warnings
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from typing import Literal
 
 import jax
+from beartype.roar import BeartypeException
 from jax.extend.core import Jaxpr, JaxprEqn
 
 from lcm.typing import FloatND, UserFunction
@@ -95,7 +96,7 @@ _SMOOTH_FORBIDDEN_PRIMS = frozenset(
 )
 
 
-def find_ast_violations(*, func: UserFunction, mode: CheckMode) -> list[str]:
+def find_ast_violations(*, func: UserFunction, mode: CheckMode) -> tuple[str, ...]:
     """Find AST-level smoothness violations in a user function's source.
 
     Args:
@@ -105,7 +106,7 @@ def find_ast_violations(*, func: UserFunction, mode: CheckMode) -> list[str]:
             (permits comparisons, still bans Python branching).
 
     Returns:
-        List of human-readable violation messages; empty when the source is
+        Tuple of human-readable violation messages; empty when the source is
         smooth. A function whose source cannot be read yields a single
         loud-failure message rather than silently passing.
 
@@ -114,20 +115,20 @@ def find_ast_violations(*, func: UserFunction, mode: CheckMode) -> list[str]:
         source = textwrap.dedent(inspect.getsource(inspect.unwrap(func)))
     except (OSError, TypeError) as exc:
         name = getattr(func, "__name__", "<unknown>")
-        return [f"source unavailable for AST validation of {name!r}: {exc}"]
+        return (f"source unavailable for AST validation of {name!r}: {exc}",)
     tree = ast.parse(source)
     checker = _PiecewiseASTChecker(mode=mode)
     checker.visit(tree)
-    return checker.violations
+    return tuple(checker.violations)
 
 
 def find_jaxpr_violations(
     *,
     func: UserFunction,
-    abstract_args: Iterable[FloatND | float],
+    abstract_args: tuple[FloatND | float, ...],
     mode: CheckMode,
     probe_failure: Literal["reject", "assume_declared"] = "reject",
-) -> list[str]:
+) -> tuple[str, ...]:
     """Find piecewise JAX primitives in a user function's traced jaxpr.
 
     Args:
@@ -145,15 +146,17 @@ def find_jaxpr_violations(
               smoothness claim to the model author.
 
     Returns:
-        List of human-readable violation messages; empty when the jaxpr uses no
+        Tuple of human-readable violation messages; empty when the jaxpr uses no
         forbidden primitive.
 
     """
     if mode != "smooth_user":
-        return []
+        return ()
     name = getattr(func, "__name__", "<unknown>")
     try:
         jaxpr = jax.make_jaxpr(func)(*abstract_args)
+    except BeartypeException:
+        raise
     except Exception as probe_error:  # noqa: BLE001 - any trace failure is unverified
         msg = (
             f"NBEGM piece {name!r} could not be traced on the build-time scalar "
@@ -167,22 +170,21 @@ def find_jaxpr_violations(
                 "against an independent reference.",
                 stacklevel=2,
             )
-            return []
-        return [
+            return ()
+        return (
             msg + " Restructure it to evaluate on scalar inputs, mark a reviewed "
             "helper with `lcm.smooth_helper`, or set "
-            "`probe_failure='assume_declared'` to assert smoothness yourself."
-        ]
-    violations: list[str] = []
-    for eqn in _iter_jaxpr_eqns(jaxpr):
-        prim = eqn.primitive.name
-        if prim in _SMOOTH_FORBIDDEN_PRIMS:
-            violations.append(
-                f"JAX primitive `{prim}` in {name!r} indicates hidden piecewise "
-                f"logic inside a smooth NBEGM formula. Expose it as a case "
-                f"boundary or mark a reviewed helper with `lcm.smooth_helper`."
-            )
-    return violations
+            "`probe_failure='assume_declared'` to assert smoothness yourself.",
+        )
+    return tuple(
+        (
+            f"JAX primitive `{prim}` in {name!r} indicates hidden piecewise "
+            f"logic inside a smooth NBEGM formula. Expose it as a case "
+            f"boundary or mark a reviewed helper with `lcm.smooth_helper`."
+        )
+        for prim in (eqn.primitive.name for eqn in _iter_jaxpr_eqns(jaxpr))
+        if prim in _SMOOTH_FORBIDDEN_PRIMS
+    )
 
 
 def is_smooth_helper(func: UserFunction) -> bool:
@@ -195,7 +197,7 @@ class _PiecewiseASTChecker(ast.NodeVisitor):
 
     def __init__(self, *, mode: CheckMode) -> None:
         self.mode = mode
-        self.violations: list[str] = []
+        self.violations: list[str] = []  # noqa: IMM001 - builder filled step by step by the visit_* methods
 
     def visit_If(self, node: ast.If) -> None:
         self.violations.append("Python `if` is not allowed in a NBEGM piece.")

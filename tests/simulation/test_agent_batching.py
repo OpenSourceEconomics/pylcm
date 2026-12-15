@@ -234,7 +234,9 @@ def test_deferred_targets_preserve_real_rows_and_dtypes(
     targets = tuple(model.user_regimes["alive"].output_only_functions)
     with jax.debug_nans(new_val=True):
         result = _compute_targets(
-            data={"period": np.zeros(n_rows, dtype=np.int32), "wealth": source},
+            data=frozendict(
+                {"period": np.zeros(n_rows, dtype=np.int32), "wealth": source}
+            ),
             targets=targets,
             regime=model._regimes["alive"],
             regime_params=regime_kernel_params(params, regime_name="alive"),
@@ -299,10 +301,12 @@ def test_deferred_targets_reuse_capacity_and_release_caller_storage(
         ):
             events.clear()
             output = _compute_targets(
-                data={
-                    "period": np.zeros(source.shape[0], dtype=np.int32),
-                    "wealth": source,
-                },
+                data=frozendict(
+                    {
+                        "period": np.zeros(source.shape[0], dtype=np.int32),
+                        "wealth": source,
+                    }
+                ),
                 targets=("offset_report",),
                 regime=model._regimes["alive"],
                 regime_params=flat_params,

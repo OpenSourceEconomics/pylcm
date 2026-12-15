@@ -169,7 +169,7 @@ def projected_grid_rules(
     target: RegimeName,
     states: tuple[StateName, ...],
     grids: frozendict[StateName, Grid],
-    nodes: dict[StateName, Float1D | IntND],
+    nodes: frozendict[StateName, Float1D | IntND],
 ) -> tuple[ProjectedGridRule, ...]:
     """Return the rule of each projected state whose grid clips or raises.
 
@@ -221,9 +221,9 @@ def projected_grid_rules(
 
 def clip_projection(
     *,
-    projection: dict[StateName, Callable[..., PytreeValue]],
+    projection: frozendict[StateName, Callable[..., PytreeValue]],
     rules: tuple[ProjectedGridRule, ...],
-) -> dict[StateName, Callable[..., PytreeValue]]:
+) -> frozendict[StateName, Callable[..., PytreeValue]]:
     """Cap each projected state whose destination grid declares `clip_state`.
 
     Every reader of the projection then takes the capped value: the destination's
@@ -238,13 +238,13 @@ def clip_projection(
                 args=list(inspect.signature(function).parameters),
                 enforce=False,
             )
-    return clipped
+    return frozendict(clipped)
 
 
 def count_projected_off_grid(
     *,
     rules: tuple[ProjectedGridRule, ...],
-    mapped: dict[StateName, FloatND | IntND],
+    mapped: frozendict[StateName, FloatND | IntND],
     active: BoolND,
 ) -> IntND:
     """Count, per `raise` rule, whether an active read lands outside its grid.

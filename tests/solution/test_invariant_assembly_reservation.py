@@ -120,9 +120,10 @@ def _reserved(
     | None = None,
 ) -> int:
     return backward_induction._internal_reservations_by_cell(
-        programs=programs,
-        templates=internal_templates
-        or {candidate: frozendict({}) for candidate in programs},
+        programs=frozendict(programs),
+        templates=frozendict(
+            internal_templates or {candidate: frozendict({}) for candidate in programs}
+        ),
         value_templates=frozendict({"terminal": template}),
         value_axis_names=frozendict({"terminal": names}),
     )[("terminal", 1)]
@@ -223,8 +224,8 @@ def test_a_budgeted_blocked_solve_reserves_each_assembled_destination(
 
     def _record(
         *,
-        programs: dict[_Candidate, ResolvedCoreProgram],
-        templates: dict[_Candidate, frozendict[ReferenceName, ShapeDtypePytree]],
+        programs: frozendict[_Candidate, ResolvedCoreProgram],
+        templates: frozendict[_Candidate, frozendict[ReferenceName, ShapeDtypePytree]],
         value_templates: frozendict[RegimeName, ValueTemplate],
         value_axis_names: frozendict[RegimeName, tuple[StateName, ...]],
     ) -> frozendict[tuple[RegimeName, int], int]:
@@ -276,8 +277,8 @@ def _record_blocked_admissions(
 
     def _measure(**kwargs: Unpack[MeasureVariantKwargs]) -> int:
         resident = measure_variant(**kwargs)
-        candidate, triple = kwargs["candidate"], kwargs["triple"]
-        program = kwargs["resolved_programs"][candidate]
+        triple = kwargs["triple"]
+        program = kwargs["resolved_program"]
         if program.invariant_binding is not None:
             records.append(
                 _BlockedAdmission(
@@ -286,7 +287,7 @@ def _record_blocked_admissions(
                     resident_without_internal=backward_induction._candidate_resident_bytes(
                         compiled=kwargs["compiled"][kwargs["variant_key"]],
                         program=program,
-                        internal_arguments=kwargs["internal_templates"][candidate],
+                        internal_arguments=kwargs["internal_arguments"],
                         inventory=dataclasses.replace(
                             kwargs["resident_inventory"][triple], internal_bytes=0
                         ),

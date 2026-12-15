@@ -594,7 +594,7 @@ def bind_edge_laws(
         if isinstance(edges, Phased)
         else {"solve": edges, "simulate": edges}
     )
-    declared = cast(
+    declared = cast(  # noqa: IMM008 - a frozendict already; narrows only the phases, which _resolve_edges validates
         "frozendict[Side, PhaseEdges]",
         _with_roles_as_gates(declared=as_written, regimes=regimes),
     )
@@ -790,7 +790,7 @@ def _transition_targets(
     if derived is None:
         # `Transition` requires `targets` for a law that names no target.
         # `Transition` freezes the `targets` it is given.
-        return cast(
+        return cast(  # noqa: IMM008 - public field typed Mapping, frozen by Transition, set for this law
             "frozendict[RegimeName, AgeSelector | PeriodSelector]", transition.targets
         )
     if transition.targets is not None:
@@ -958,24 +958,21 @@ def _with_roles_as_gates(
     role in both phases, so `Phased` edges gate a target shared by both phases
     identically.
     """
-    gates: dict[tuple[RegimeName, RegimeName, str], Gate] = {}
+    gates: frozendict[tuple[RegimeName, RegimeName, str], Gate] = frozendict()
     lowered: dict[Side, DeclaredModelEdges] = {}
     for side, phase in declared.items():
         if not isinstance(phase, Mapping):
             lowered[side] = phase
             continue
-        lowered[side] = frozendict(
-            {
-                source: (
-                    _role_lowered_transition(
-                        source=source, transition=decl, regimes=regimes, gates=gates
-                    )
-                    if isinstance(decl, Transition) and decl.roles
-                    else decl
+        sources = {}
+        for source, decl in phase.items():
+            if isinstance(decl, Transition) and decl.roles:
+                sources[source], gates = _role_lowered_transition(
+                    source=source, transition=decl, regimes=regimes, gates=gates
                 )
-                for source, decl in phase.items()
-            }
-        )
+            else:
+                sources[source] = decl
+        lowered[side] = frozendict(sources)
     return frozendict(lowered)
 
 
@@ -984,10 +981,15 @@ def _role_lowered_transition(
     source: RegimeName,
     transition: Transition,
     regimes: frozendict[RegimeName, Regime],
-    gates: dict[tuple[RegimeName, RegimeName, str], Gate],
-) -> Transition:
-    """Return `transition` with its roles declared as gates, the gates memoized."""
+    gates: frozendict[tuple[RegimeName, RegimeName, str], Gate],
+) -> tuple[Transition, frozendict[tuple[RegimeName, RegimeName, str], Gate]]:
+    """Return `transition` with its roles declared as gates, and the gates memo.
+
+    A gate already in `gates` is reused, so one gate object serves a source's
+    role in both phases; the returned memo adds the gates built here.
+    """
     role_gates: dict[RegimeName, Gate] = {}
+    built: dict[tuple[RegimeName, RegimeName, str], Gate] = {}
     for target, role in transition.roles.items():
         _fail_if_role_invalid(
             source=source,
@@ -998,7 +1000,7 @@ def _role_lowered_transition(
         )
         key = (source, target, role)
         if key not in gates:
-            gates[key] = Gate(
+            built[key] = Gate(
                 predicate=role_gate_is_open,
                 routes={
                     role: MemberRoute(
@@ -1009,8 +1011,11 @@ def _role_lowered_transition(
                     )
                 },
             )
-        role_gates[target] = gates[key]
-    return replace(transition, gates={**transition.gates, **role_gates}, roles={})
+        role_gates[target] = gates[key] if key in gates else built[key]
+    return (
+        replace(transition, gates={**transition.gates, **role_gates}, roles={}),
+        frozendict({**gates, **built}),
+    )
 
 
 def _fail_if_role_invalid(

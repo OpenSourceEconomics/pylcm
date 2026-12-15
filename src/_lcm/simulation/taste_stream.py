@@ -12,7 +12,7 @@ from _lcm.simulation.random_address import (
     encode_agent_row,
 )
 from _lcm.time import TimeAxis, step_count
-from _lcm.typing import ArrayTree, PRNGKeyND
+from _lcm.typing import ArrayTree, PRNGKeyND, read_only_host_array
 from lcm.exceptions import ExecutionPlanningError
 from lcm.grids import DiscreteGrid
 from lcm.typing import ActionName, PRNGKey, RegimeName
@@ -98,7 +98,9 @@ def generate_taste_shock_keys(
         arguments=frozendict(
             {
                 "key": key,
-                "address_words": np.asarray(address_words, dtype=np.uint32),
+                "address_words": read_only_host_array(
+                    value=address_words, dtype=np.uint32
+                ),
                 "agent_start": encode_agent_row(row=start),
                 "last_real_agent": encode_agent_row(row=original_n_agents - 1),
                 "period": np.uint32(period),

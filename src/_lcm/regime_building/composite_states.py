@@ -43,6 +43,7 @@ from _lcm.typing import (
     DataclassInstance,
     EconFunctionArg,
     FlatRegimeParams,
+    ReadOnlyHostArray,
     ReferenceName,
     RegimeName,
     RegimeNamesToIds,
@@ -80,10 +81,10 @@ class CompositeLowering:
     reachable: ReachableStates
     """Reachable tuples per node and their union."""
 
-    table: np.ndarray
+    table: ReadOnlyHostArray
     """Member codes of every composite code, shape `(n_codes, n_members)`."""
 
-    encoding: np.ndarray
+    encoding: ReadOnlyHostArray
     """Composite code of every member tuple, `MISSING_CAT_CODE` off the set."""
 
     carriers: frozenset[RegimeName]
@@ -185,6 +186,8 @@ def lower_composite_states(
     table = np.asarray(codes, dtype=np.int32).reshape(len(codes), len(members))
     encoding = np.full(shape, MISSING_CAT_CODE, dtype=np.int32)
     encoding[tuple(table.T)] = np.arange(len(codes), dtype=np.int32)
+    table.flags.writeable = False
+    encoding.flags.writeable = False
     lowering = CompositeLowering(
         name=name,
         members=members,
@@ -744,7 +747,7 @@ def _composite_law(
 
 def _period_masks(
     *, lowering: CompositeLowering, n_steps: int, n_stages: int
-) -> dict[RegimeName, np.ndarray]:
+) -> frozendict[RegimeName, np.ndarray]:
     """Per carrying regime, which codes are reachable at which period.
 
     The generated constraint reads the period, not the step; a regime decides in
@@ -760,7 +763,7 @@ def _period_masks(
             len(tuples), len(lowering.members)
         )
         masks[regime_name][step // n_stages, lowering.encode_rows(rows)] = True
-    return masks
+    return frozendict(masks)
 
 
 def _consumed_fixed_params(

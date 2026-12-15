@@ -75,7 +75,7 @@ if TYPE_CHECKING:
 
     # A value the budget walk reaches: a store, entry, authority, owned view or
     # prepared reader, a payload or inert metadata, or a container of those.
-    type _RetainedValue = (
+    type _RetainedValue = (  # noqa: IMM002 - the walk accepts the lists a stored payload tree may hold
         ArtifactPayload
         | PytreeValue
         | _SolutionValuesInput
@@ -167,8 +167,8 @@ def retained_artifact_authority_buffers(
 class _RetainedBuffers:
     """One transient traversal; no array-bearing state escapes except its result."""
 
-    arrays: dict[int, jax.Array] = field(default_factory=dict)
-    seen: set[int] = field(default_factory=set)
+    arrays: dict[int, jax.Array] = field(default_factory=dict)  # noqa: IMM001, IMM003 - builder: arrays one traversal collects, read once at its end
+    seen: set[int] = field(default_factory=set)  # noqa: IMM001, IMM003 - builder: identities one traversal has visited
 
     def collect(self, value: _RetainedValue) -> None:  # noqa: C901, PLR0912
         """Read only explicit payload owners, never an arbitrary object's fields."""
@@ -288,7 +288,7 @@ class _RetainedBuffers:
             QueryInputStatus,
             ContinuationReadCounts,
         ):
-            for child in tuple.__iter__(cast("tuple[_RetainedValue, ...]", value)):
+            for child in tuple.__iter__(cast("tuple[_RetainedValue, ...]", value)):  # noqa: IMM008 - checked above: one of the exact tuple record types
                 self.collect(child)
             return
         if type(value) is not PreparedReplayReader:

@@ -12,8 +12,6 @@ so the rule offers it alone; disabled, each block sums all its draws in one
 contraction.
 """
 
-from collections.abc import Sequence
-
 from _lcm.bellman_compiler.ir.graph import BellmanIR
 from _lcm.bellman_compiler.rules.base import (
     Condition,
@@ -45,7 +43,7 @@ def applies(*, ir: BellmanIR, enabled: frozenset[RuleName]) -> bool:
     return NAME in enabled and not refusal(ir)
 
 
-def decide(*, early: bool, notes: Sequence[str]) -> Decision:
+def decide(*, early: bool, notes: tuple[str, ...]) -> Decision:
     """Return the rule's decision for a plan whose expectation it may have split."""
     if early:
         return Decision(

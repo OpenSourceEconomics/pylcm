@@ -299,7 +299,9 @@ def _analyze_phase(
         for name, phase_slice in slices.items()
         if state_name in phase_slice.grid_states
     )
-    refusals = _grid_refusals(state_name=state_name, slices=slices, carriers=carriers)
+    refusals = [
+        *_grid_refusals(state_name=state_name, slices=slices, carriers=carriers)
+    ]
     preserving: list[RegimeEdge] = []
     shared: list[RegimeEdge] = []
     for step in range(reachability.n_steps - 1):
@@ -353,7 +355,7 @@ def _grid_refusals(
     state_name: StateName,
     slices: frozendict[RegimeName, RegimePhaseSpec],
     carriers: frozenset[RegimeName],
-) -> list[str]:
+) -> tuple[str, ...]:
     """Require one discrete grid, the canonical code mapping, across all carriers."""
     grids = {name: slices[name].grid_states[state_name] for name in sorted(carriers)}
     refusals = [
@@ -372,7 +374,7 @@ def _grid_refusals(
             f"carriers of {state_name!r} declare different categories "
             f"{sorted(domains)}, so no single code mapping exists"
         )
-    return refusals
+    return tuple(refusals)
 
 
 def _law_toward(

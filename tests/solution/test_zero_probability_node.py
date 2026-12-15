@@ -303,7 +303,7 @@ class _PlainWeightedMean(CertaintyEquivalent):
         *,
         values: FloatND,
         weights: FloatND,
-        params: dict[str, FloatND],  # noqa: ARG002
+        params: frozendict[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         return jnp.sum(weights * values, axis=-1) / jnp.sum(weights, axis=-1)
 
@@ -313,7 +313,7 @@ class _PlainWeightedMean(CertaintyEquivalent):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: dict[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         return LinearExpectation().aggregate_scaled(
             values=values, coefficients=coefficients, shifts=shifts, params=params

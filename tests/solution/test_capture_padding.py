@@ -103,7 +103,7 @@ def test_a_capture_puts_no_padding_on_the_device(
         *,
         path: Path,
         metadata: dict[str, JSONValue],
-        arrays: dict[str, np.ndarray],
+        arrays: frozendict[str, np.ndarray],
     ) -> str:
         # The completed reference is written after the period ran, while its
         # own output is live but not yet returned; only the entry is sampled.

@@ -313,7 +313,7 @@ def test_temporal_graph_limits_canonical_transition_bundles() -> None:
             {"work": (0,), "retire": (1,), "dead": (1,)}
         ),
         support_by_period=frozendict({"work": frozendict({0: ("retire", "dead")})}),
-        terminal_regimes={"dead"},
+        terminal_regimes=frozenset({"dead"}),
     )
 
     specs = canonicalize_phased_regimes(

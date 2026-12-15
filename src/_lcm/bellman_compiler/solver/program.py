@@ -133,11 +133,11 @@ class LazyGroupProgram:
         self.ctx: ModelContext | None = None
         """The front end's view of the group, once compiled."""
         self.program: codegen.Program | None = None
-        self.v_rank: dict[RegimeName, int] = {}
+        self.v_rank: frozendict[RegimeName, int] = frozendict()
         self.contexts: frozendict[RegimeName, SolverBuildContext] | None = None
         """Every regime's build context, for a regime with a composition action."""
         self.composition: Built | None = None
-        self.by_period: dict[int, LazyGroupProgram] | None = None
+        self.by_period: frozendict[int, LazyGroupProgram] | None = None
         """Per period, the program of the periods whose composition problems agree."""
         self.__name__ = f"factored_{build.regime_name}_{periods[0]}_{periods[-1]}"
 
@@ -159,19 +159,21 @@ class LazyGroupProgram:
         edges = cast(
             "FlatParamsView", self.fixed_flat_params.get("edges", frozendict())
         )
-        return cast(
+        return cast(  # noqa: IMM008 - both levels hold parameter leaves; ty infers the spread mappings' wider value union
             "frozendict[QualifiedName, ParamsLeaf]",
             frozendict({**own, **edges.get(regime, frozendict())}),
         )
 
-    def __getstate__(self) -> dict[str, object]:  # noqa: PAN001 - the instance's own attributes, of every type
+    def __getstate__(self) -> dict[str, object]:  # noqa: PAN001, IMM001 - the instance's own attributes, of every type; pickle's protocol takes a dict
         """Pickle the group's declaration; its lowered program is rebuilt on demand.
 
         A solve snapshot pickles the model. The lowered program holds traced jaxprs,
         which do not pickle, and is a cache the first call rebuilds from shapes.
         """
         state = dict(self.__dict__)
-        state.update(group=None, ctx=None, program=None, composition=None, v_rank={})
+        state.update(
+            group=None, ctx=None, program=None, composition=None, v_rank=frozendict()
+        )
         return state
 
     def with_fixed(self, flat_params: FlatParamsView) -> FlatParamsView:
@@ -227,7 +229,7 @@ class LazyGroupProgram:
                 key = self._composition_signature(contexts=contexts, period=p)
                 groups.setdefault(key, []).append(p)
             if len(groups) == 1:
-                self.by_period = dict.fromkeys(self.periods, self)
+                self.by_period = frozendict.fromkeys(self.periods, self)
             else:
                 by_period: dict[int, LazyGroupProgram] = {}
                 for periods in groups.values():
@@ -239,7 +241,7 @@ class LazyGroupProgram:
                     )
                     split.fixed_flat_params = self.fixed_flat_params
                     by_period.update(dict.fromkeys(periods, split))
-                self.by_period = by_period
+                self.by_period = frozendict(by_period)
         return cast("Self", self.by_period[period])
 
     def _composition_signature(
@@ -296,10 +298,12 @@ class LazyGroupProgram:
 
     def _read_ranks(self, ctx: ModelContext) -> None:
         """Record V' as the programs read it: the target's states, one axis each."""
-        self.v_rank = {
-            t: len(spec.shape)
-            for t, spec in codegen.v_specs(ctx=ctx, targets=self.targets).items()
-        }
+        self.v_rank = frozendict(
+            {
+                t: len(spec.shape)
+                for t, spec in codegen.v_specs(ctx=ctx, targets=self.targets).items()
+            }
+        )
 
     def _law_invalid(
         self,
@@ -307,7 +311,7 @@ class LazyGroupProgram:
         period: Period,
         age: ValueND,
         flat_params: FlatParamsView,
-        states: dict[VarName, ValueND],
+        states: frozendict[VarName, ValueND],
     ) -> ScalarBool:
         """Whether the current shocks' law is invalid at some state, as GridSearch asks.
 
@@ -324,7 +328,7 @@ class LazyGroupProgram:
         with params.runtime(flat_params):
             group_params = current_group_params(ctx=ctx, plan=plan)
 
-        def valid_at(point: dict[VarName, ValueND]) -> ValueND:
+        def valid_at(point: frozendict[VarName, ValueND]) -> ValueND:
             _, _, valid = plan.realise_nodes(
                 arguments={**point, "period": period, "age": age},
                 group_params=group_params,
@@ -334,9 +338,11 @@ class LazyGroupProgram:
             return jnp.all(valid)
 
         if not names:
-            return ~valid_at({})
+            return ~valid_at(frozendict())
         mesh = jnp.meshgrid(*(jnp.asarray(states[n]) for n in names), indexing="ij")
-        points = {n: m.reshape(-1) for n, m in zip(names, mesh, strict=True)}
+        points = frozendict(
+            {n: m.reshape(-1) for n, m in zip(names, mesh, strict=True)}
+        )
         return ~jnp.all(jax.vmap(valid_at)(points))
 
     def compile(self, flat_params: FlatParamsShapes) -> None:
@@ -420,7 +426,7 @@ class LazyGroupProgram:
         period: Period,
         next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         flat_params: FlatParamsView,
-        grids: dict[VarName, ValueND],
+        grids: frozendict[VarName, ValueND],
     ) -> FloatND:
         with solving_on(regime=self.build.regime_name, grids=grids):
             return _composed_value(
@@ -446,14 +452,14 @@ class LazyGroupProgram:
             msg = f"{self.__name__}: no admitted program"
             raise RuntimeError(msg)
         invalid = self._law_invalid(
-            period=period, age=age, flat_params=flat_params, states=grids
+            period=period, age=age, flat_params=flat_params, states=frozendict(grids)
         )
         if self.composition is not None:
             value = self._composed(
                 period=period,
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 flat_params=flat_params,
-                grids=grids,
+                grids=frozendict(grids),
             )
             return (value if self.collective else value[..., None]), invalid
         v_next = frozendict(

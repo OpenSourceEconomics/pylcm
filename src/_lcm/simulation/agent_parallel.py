@@ -101,7 +101,9 @@ def shard_agent_function(
         (len(devices),), ("X",), (jax.sharding.AxisType.Auto,), devices=devices
     )
     names = frozenset(agent_arg_names)
-    in_specs = {name: jax.P("X") if name in names else jax.P() for name in arguments}
+    in_specs = frozendict(
+        {name: jax.P("X") if name in names else jax.P() for name in arguments}
+    )
     scalar_positions = frozenset(
         index
         for index, role in enumerate(jax.tree.leaves(output_roles))
@@ -168,7 +170,7 @@ def _agent_extent(
 
 # keyword-only-exempt: library-callback=jax.shard_map
 def _evaluate_local_agents(
-    arguments: dict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
     *,
     function: Callable[..., PytreeValue],
     static_kwargs: frozendict[str, int],
@@ -200,8 +202,10 @@ def _evaluate_local_agents(
 class _KeywordAgentMap:
     """Preserve the existing keyword-only dynamic-argument compiler interface."""
 
-    mapped: Callable[[dict[ReferenceName, PytreeValue | ShapeDtypePytree]], PytreeValue]
+    mapped: Callable[
+        [frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]], PytreeValue
+    ]
 
     def __call__(self, **arguments: PytreeValue | ShapeDtypePytree) -> PytreeValue:
         """Dispatch all device partitions together, with no Python device loop."""
-        return self.mapped(arguments)
+        return self.mapped(frozendict(arguments))

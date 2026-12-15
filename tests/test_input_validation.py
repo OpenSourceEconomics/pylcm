@@ -207,7 +207,7 @@ def test_missing_required_argument_raises_type_error() -> None:
 def test_ordinary_functions_keep_beartype_checking() -> None:
     """The package claw still checks functions in the validation module."""
     with pytest.raises(BeartypeCallHintViolation):
-        format_validation_error(class_name=1, error=None, inputs={})  # ty: ignore[invalid-argument-type]
+        format_validation_error(class_name=1, error=None, inputs=frozendict())  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize(

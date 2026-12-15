@@ -252,7 +252,7 @@ def test_continuation_matches_public_power_mean_at_a_positive_mass_zero() -> Non
     public = PowerMean().aggregate(
         values=values,
         weights=weights,
-        params={"risk_aversion": risk_aversion},
+        params=frozendict({"risk_aversion": risk_aversion}),
     )
     np.testing.assert_array_equal(np.asarray(specialized), np.asarray(public))
 
@@ -271,7 +271,7 @@ def test_continuation_matches_public_power_mean_for_a_rare_dominating_node() -> 
     public = PowerMean().aggregate(
         values=values,
         weights=weights,
-        params={"risk_aversion": risk_aversion},
+        params=frozendict({"risk_aversion": risk_aversion}),
     )
     assert bool(jnp.isfinite(specialized))
     np.testing.assert_array_equal(np.asarray(specialized), np.asarray(public))
@@ -517,7 +517,7 @@ def test_transform_partials_carry_the_public_mean_and_derivative_statistic() -> 
     public = PowerMean().aggregate(
         values=child_values,
         weights=weights,
-        params={"risk_aversion": jnp.asarray(gamma)},
+        params=frozendict({"risk_aversion": jnp.asarray(gamma)}),
     )
     exp_marginal = 0.5 * 1.0 ** (-gamma) * 0.5 + 0.5 * 2.0 ** (-gamma) * 0.25
     np.testing.assert_array_equal(np.asarray(certainty_equivalent), np.asarray(public))

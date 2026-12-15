@@ -74,7 +74,7 @@ class StructuralBlueprintCache[Blueprint]:
         self.max_entries = max_entries
         self.hits = 0
         self.misses = 0
-        self._entries: OrderedDict[Hashable, Blueprint] = OrderedDict()
+        self._entries: OrderedDict[Hashable, Blueprint] = OrderedDict()  # noqa: IMM001 - cache: LRU of structural blueprints
         self._lock = threading.Lock()
 
     def get(

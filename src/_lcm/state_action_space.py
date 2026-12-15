@@ -18,7 +18,7 @@ def create_state_action_space(
     *,
     variables: Variables,
     grids: frozendict[StateOrActionName, Grid],
-    states: dict[StateName, FloatND | IntND] | None = None,
+    states: frozendict[StateName, FloatND | IntND] | None = None,
 ) -> StateActionSpace:
     """Create a state-action-space.
 
@@ -44,7 +44,7 @@ def create_state_action_space(
     else:
         _validate_all_states_present(
             provided_states=states,
-            required_state_names=set(variables.state_names),
+            required_state_names=frozenset(variables.state_names),
         )
         _states = states
     discrete_actions = {
@@ -81,14 +81,14 @@ def _grid_to_jax_or_placeholder(grid: Grid) -> FloatND | IntND:
 
 def _validate_all_states_present(
     *,
-    provided_states: dict[StateName, FloatND | IntND],
-    required_state_names: set[StateName],
+    provided_states: frozendict[StateName, FloatND | IntND],
+    required_state_names: frozenset[StateName],
 ) -> None:
     """Check that all states are present in the provided states."""
     provided_state_names = set(provided_states)
 
     if required_state_names != provided_state_names:
-        missing = required_state_names - provided_state_names
+        missing = set(required_state_names) - provided_state_names
         too_many = provided_state_names - required_state_names
         raise ValueError(
             "You need to provide an initial array for each state variable in the "

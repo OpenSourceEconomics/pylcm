@@ -29,7 +29,7 @@ from _lcm.simulation.replay_inputs import place_replay_payload, replay_payload_r
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.solution.artifacts import OwnedSolutionView
-from _lcm.typing import PytreeValue
+from _lcm.typing import PytreeValue, frozen_host_array
 from lcm import AgeGrid, CollectiveUtility, ExecutionConfig, Model
 from lcm.solver_api import SIMULATION_POLICY, ResultRetention
 from lcm.typing import DiscreteAction, FloatND
@@ -300,7 +300,7 @@ def test_host_replay_has_no_allocation_on_an_excluded_default_device(
 ) -> None:
     """A NumPy artifact moves directly to the requested ordered destination."""
     dtype = np.float64 if jax.config.x64_enabled else np.float32
-    original = np.array([2.0, 5.0, 9.0], dtype=dtype)
+    original = frozen_host_array(np.array([2.0, 5.0, 9.0], dtype=dtype))
     reads = replay_payload_reads(
         payload=original, key=SIMULATION_POLICY, period=0, regime="alive", core="replay"
     )
@@ -410,7 +410,7 @@ def test_external_reader_consumes_the_exact_validated_placed_cell(
 
 def test_repeated_host_replay_occurrences_reuse_the_same_addressed_copy() -> None:
     """Distinct core reads of one NumPy leaf share one period-owned conversion."""
-    original = np.array([True, False, True])
+    original = frozen_host_array(np.array([True, False, True]))
     reads = tuple(
         read
         for core in ("replay", "transition")

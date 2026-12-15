@@ -16,7 +16,7 @@ from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.processes.iid import _IIDProcess
 from _lcm.regime_building.age_normalization import group_periods_by_key
 from _lcm.regime_building.processing import _build_next_state_vmapped
-from _lcm.simulation.agent_groups import AgentRows
+from _lcm.simulation.agent_groups import AgentRows, read_only
 from _lcm.simulation.initial_conditions import resolve_initial_periods
 from _lcm.simulation.memory import SimulationMemory, run_simulation_operation
 from _lcm.simulation.operand_placement import AgentArgumentNames
@@ -26,9 +26,11 @@ from _lcm.time import TimeAxis, describe_step, landing_step, stage_position, ste
 from _lcm.typing import (
     FlatParams,
     QualifiedName,
+    ReadOnlyHostArray,
     ReferenceName,
     RegimeName,
     RegimeNamesToIds,
+    frozen_host_array,
 )
 from _lcm.utils.containers import invert_regime_ids, unique_in_order
 from _lcm.utils.counts import sum_counts
@@ -54,7 +56,7 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
     process_code_reads: frozendict[
         RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
     ] = frozendict({}),
-) -> tuple[frozendict[StateName, np.ndarray], UserInitialConditions]:
+) -> tuple[frozendict[StateName, ReadOnlyHostArray], UserInitialConditions]:
     """Check given realisations where an agent may read them; seed entry values.
 
     A cell `(agent, period)` is checked against a regime's support only when the
@@ -90,7 +92,7 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
         regimes=regimes,
         regime_names_to_ids=regime_names_to_ids,
     )
-    result: dict[StateName, np.ndarray] = {}
+    result: dict[StateName, ReadOnlyHostArray] = {}
     seeded = dict(initial)
     for name, path in paths.items():
         declarations = _shock_declarations(
@@ -178,7 +180,7 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
                         f"{describe_step(ages=ages, step=period)} in regime "
                         f"'{regime_name}'",
                     )
-        result[name] = narrowed
+        result[name] = read_only(narrowed)
         seeded |= _seed_entry_values(
             name=name,
             path=narrowed,
@@ -344,7 +346,7 @@ def _seed_entry_values(
     initial: UserInitialConditions,
     draws_at_entry: np.ndarray,
     starts: np.ndarray,
-) -> dict[StateName, np.ndarray]:
+) -> frozendict[StateName, np.ndarray]:
     """Take a drawing agent's entry value from its starting regime's step.
 
     Other agents keep their supplied entry value. When none is supplied and
@@ -352,12 +354,14 @@ def _seed_entry_values(
     so the entry validator reports the missing state.
     """
     if not draws_at_entry.any():
-        return {}
+        return frozendict()
     columns = np.minimum(starts, path.shape[-1] - 1)
     entry = path[columns] if path.ndim == 1 else path[np.arange(len(starts)), columns]
     if name in initial:
-        return {name: np.where(draws_at_entry, entry, np.asarray(initial[name]))}
-    return {name: entry} if draws_at_entry.all() else {}
+        return frozendict(
+            {name: np.where(draws_at_entry, entry, np.asarray(initial[name]))}
+        )
+    return frozendict({name: entry}) if draws_at_entry.all() else frozendict()
 
 
 def _shock_declarations(
@@ -366,7 +370,7 @@ def _shock_declarations(
     regimes: frozendict[RegimeName, Regime],
     post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]],
     ages: TimeAxis,
-) -> list[tuple[RegimeName, Grid, tuple[tuple[int, int], ...], bool]]:
+) -> tuple[tuple[RegimeName, Grid, tuple[tuple[int, int], ...], bool], ...]:
     """List each support, its (reader step, path column) pairs, and whether held."""
     declarations: list[tuple[RegimeName, Grid, tuple[tuple[int, int], ...], bool]] = []
     for regime_name, regime in regimes.items():
@@ -401,7 +405,7 @@ def _shock_declarations(
         )
         if local_grid is not None and local_reads:
             declarations.append((regime_name, local_grid, tuple(local_reads), False))
-    return declarations
+    return tuple(declarations)
 
 
 def _draws_state(
@@ -478,7 +482,7 @@ def _agent_occupancy(
     ages: TimeAxis,
     regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
-) -> tuple[dict[RegimeName, np.ndarray], np.ndarray]:
+) -> tuple[frozendict[RegimeName, np.ndarray], np.ndarray]:
     """Return each regime's possible agent-by-step occupancy and the entry steps.
 
     An agent occupies its starting regime in its starting period and may occupy
@@ -531,7 +535,7 @@ def _agent_occupancy(
                         future[landing_step(ages=ages, step=step, target=target)].add(
                             target
                         )
-    return occupancy, starts
+    return frozendict(occupancy), starts
 
 
 def kernel_param_names(
@@ -663,7 +667,9 @@ def shock_path_values(
                 else np.arange(agent_slice.start or 0, agent_slice.stop)
             )
             result[argument] = path[np.minimum(rows, path.shape[0] - 1), period]
-    return frozendict(result)
+    return frozendict(
+        {argument: frozen_host_array(values) for argument, values in result.items()}
+    )
 
 
 def parse_supplied_shock_argument(

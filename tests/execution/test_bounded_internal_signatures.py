@@ -107,7 +107,7 @@ def test_whole_bounded_handover_matches_its_abstract_template(*, checked: bool) 
     actual = _record(checked=checked)
     assert (
         assert_internal_inputs(
-            arguments={"upstream": actual},
+            arguments=frozendict({"upstream": actual}),
             templates=frozendict({"upstream": template}),
             label="consumer",
         )
@@ -127,7 +127,7 @@ def test_whole_bounded_handover_refuses_changed_signature(
     changed = _changed_record(record=original, change=change)
     with pytest.raises(ValueError, match="internal input 'upstream'"):
         assert_internal_inputs(
-            arguments={"upstream": changed},
+            arguments=frozendict({"upstream": changed}),
             templates=frozendict({"upstream": _template(record=original)}),
             label="consumer",
         )

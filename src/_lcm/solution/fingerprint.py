@@ -16,7 +16,7 @@ import re
 import sys
 import types
 import typing
-from collections.abc import Callable, Iterable, Mapping, Sized
+from collections.abc import Callable, Iterator, Mapping, Sized
 from enum import Enum, auto
 from fractions import Fraction
 from typing import TYPE_CHECKING, Annotated, Final, Literal, TypeIs, cast
@@ -356,7 +356,7 @@ _JAX_NUMERIC_PYTHON_FUNCTIONS = tuple(
     (value, value.__code__)
     for ufunc in _JAX_NUMPY_UFUNCS
     for value in cast(  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
-        "frozendict[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
+        "dict[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
     ).values()
     if isinstance(value, types.FunctionType)
 )
@@ -380,7 +380,7 @@ _JAX_NUMERIC_PJIT_FUNCTIONS = tuple(
     (value, vars(value).get("_fun"), getattr(vars(value).get("_fun"), "__code__", None))
     for ufunc in _JAX_NUMPY_UFUNCS
     for value in cast(  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
-        "frozendict[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
+        "dict[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
     ).values()
     if type(value) is _JAX_PJIT_FUNCTION_TYPE
 )
@@ -458,7 +458,7 @@ type SolutionParamProjection = frozendict[RegimeName, frozenset[str]]
 
 # The rank, shape and dtype of one parameter leaf, nested like the data of a
 # mapping or sequence leaf.
-type _ParamShapeSignature = (
+type _ParamShapeSignature = (  # noqa: IMM002 - tuning stores repr(shapes) of this dict form in a persisted settings key
     tuple[tuple[int, ...], str]
     | dict[str, _ParamShapeSignature]
     | tuple[_ParamShapeSignature, ...]
@@ -631,9 +631,13 @@ def _nested_callable_parameter_names(value: _CallableDeclarations) -> frozenset[
 def _walk_parameter_usage(  # noqa: PLR0911
     *,
     current: _Reachable,
-    seen: set[int],
+    seen: frozenset[int],
 ) -> tuple[frozenset[str], bool]:
-    """Collect parameter usage below one object; `seen` guards against cycles."""
+    """Collect parameter usage below one object; `seen` guards against cycles.
+
+    `seen` holds the objects on the path from the root, so a shared object
+    reached along two paths is walked on each.
+    """
     if current is None or _has_exact_type(
         value=current, candidates=(bool, int, float, str, bytes)
     ):
@@ -641,47 +645,40 @@ def _walk_parameter_usage(  # noqa: PLR0911
     identity = id(current)
     if identity in seen:
         return frozenset(), False
-    seen.add(identity)
-    try:
-        if isinstance(current, Mapping):
-            return _union_parameter_usage(
-                _walk_parameter_usage(seen=seen, current=child)
-                for child in current.values()
-            )
-        if _has_exact_type(
-            value=current, candidates=(tuple, list, frozenset, set)
-        ) and isinstance(current, tuple | list | frozenset | set):
-            return _union_parameter_usage(
-                _walk_parameter_usage(seen=seen, current=child) for child in current
-            )
-        if dataclasses.is_dataclass(current) and not isinstance(current, type):
-            field_names, field_unknown = _union_parameter_usage(
-                _walk_parameter_usage(
-                    seen=seen, current=getattr(current, declaration.name)
-                )
-                for declaration in dataclasses.fields(current)
-            )
-            if not callable(current):
-                return field_names, field_unknown
-            callable_names, callable_unknown = _callable_parameter_usage(current)
-            return (
-                field_names | callable_names,
-                field_unknown or callable_unknown,
-            )
+    seen = seen | {identity}
+    if isinstance(current, Mapping):
+        return _union_parameter_usage(
+            _walk_parameter_usage(seen=seen, current=child)
+            for child in current.values()
+        )
+    if _has_exact_type(
+        value=current, candidates=(tuple, list, frozenset, set)
+    ) and isinstance(current, tuple | list | frozenset | set):
+        return _union_parameter_usage(
+            _walk_parameter_usage(seen=seen, current=child) for child in current
+        )
+    if dataclasses.is_dataclass(current) and not isinstance(current, type):
+        field_names, field_unknown = _union_parameter_usage(
+            _walk_parameter_usage(seen=seen, current=getattr(current, declaration.name))
+            for declaration in dataclasses.fields(current)
+        )
         if not callable(current):
-            return frozenset(), False
-        return _callable_parameter_usage(current)
-    finally:
-        seen.remove(identity)
+            return field_names, field_unknown
+        callable_names, callable_unknown = _callable_parameter_usage(current)
+        return (
+            field_names | callable_names,
+            field_unknown or callable_unknown,
+        )
+    if not callable(current):
+        return frozenset(), False
+    return _callable_parameter_usage(current)
 
 
 def _nested_callable_parameter_usage(
     value: _CallableDeclarations,
 ) -> tuple[frozenset[str], bool]:
     """Collect explicit names and conservatively flag generic/opaque callables."""
-    seen: set[int] = set()
-
-    return _walk_parameter_usage(seen=seen, current=value)
+    return _walk_parameter_usage(seen=frozenset(), current=value)
 
 
 def _callable_parameter_usage(
@@ -699,9 +696,9 @@ def _callable_parameter_usage(
 
 
 def _union_parameter_usage(
-    usages: Iterable[tuple[frozenset[str], bool]],
+    usages: Iterator[tuple[frozenset[str], bool]],
 ) -> tuple[frozenset[str], bool]:
-    """Union a one-shot iterable of parameter-usage pairs."""
+    """Union a one-shot iterator of parameter-usage pairs."""
     names: set[str] = set()
     accepts_unknown = False
     for child_names, child_accepts_unknown in usages:
@@ -815,7 +812,7 @@ class SealedBinding:
     """Qualified name of the function that reads the binding."""
     name: str
     """The name as the function's code reads it."""
-    namespace: dict[str, _Reachable] | None
+    namespace: dict[str, _Reachable] | None  # noqa: IMM001 - Python: the function's live `__globals__`, re-read to detect a rebound name
     """The globals mapping holding the binding, for a global reference."""
     cell: types.CellType | None
     """The closure cell holding the binding, for a free variable."""
@@ -1213,7 +1210,7 @@ def _semantic_fingerprint(value: _Reachable) -> str:
 
 def _function_annotations(
     function: types.FunctionType,
-) -> dict[str, _Annotation]:
+) -> dict[str, _Annotation]:  # noqa: IMM001 - Python: a function's `__annotations__` mapping
     """Read annotations, resolving forward references beartype cached as errors.
 
     The beartype claw evaluates annotations at definition time and re-raises the
@@ -1234,8 +1231,8 @@ class _OpenVisit:
 
     start: int
     replayable: bool = True
-    entered: set[tuple[int, bool]] = dataclasses.field(default_factory=set)
-    entered_bound_methods: set[tuple[int, int]] = dataclasses.field(default_factory=set)
+    entered: set[tuple[int, bool]] = dataclasses.field(default_factory=set)  # noqa: IMM001, IMM003 - builder: identities a visit in progress walks, filled step by step
+    entered_bound_methods: set[tuple[int, int]] = dataclasses.field(default_factory=set)  # noqa: IMM001, IMM003 - builder: bound methods a visit in progress walks
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -1274,15 +1271,15 @@ class _SemanticHasher:
         self._digest = hashlib.sha256()
         # A keyed visit cannot stand in for an executable one. A receiver can
         # store its own bound method in the namespace that method iterates.
-        self._active: dict[tuple[int, bool], int] = {}
-        self._active_bound_methods: dict[tuple[int, int], int] = {}
+        self._active: dict[tuple[int, bool], int] = {}  # noqa: IMM001 - ledger: identities on the walk's path, entered and left per visit
+        self._active_bound_methods: dict[tuple[int, int], int] = {}  # noqa: IMM001 - ledger: bound methods on the walk's path, entered and left per visit
         self._binding_recorder = binding_recorder
         self._array_recorder = array_recorder
         # Events of the function visits in progress, those visits, and the
         # completed replayable visits by function identity and guard mode.
-        self._log: list[tuple[str, bytes] | SealedBinding | Array] = []
-        self._open_visits: list[_OpenVisit] = []
-        self._function_visits: dict[tuple[int, bool], _FunctionVisit] = {}
+        self._log: list[tuple[str, bytes] | SealedBinding | Array] = []  # noqa: IMM001 - builder: events of the visits in progress, one per frame
+        self._open_visits: list[_OpenVisit] = []  # noqa: IMM001 - ledger: stack of the function visits in progress
+        self._function_visits: dict[tuple[int, bool], _FunctionVisit] = {}  # noqa: IMM001 - cache: completed replayable visits for the hasher's lifetime
 
     def hexdigest(self) -> str:
         return self._digest.hexdigest()
@@ -1293,7 +1290,7 @@ class _SemanticHasher:
         owner: types.FunctionType,
         name: str,
         value: _Reachable,
-        namespace: dict[str, _Reachable] | None = None,
+        namespace: dict[str, _Reachable] | None = None,  # noqa: IMM001 - Python: the function's live `__globals__` a binding records
         cell: types.CellType | None = None,
     ) -> None:
         """Report one read binding to the recorder, when one listens."""
@@ -2094,7 +2091,7 @@ class _SemanticHasher:
 
     def _visit_function_annotations(
         self,
-        annotations: dict[str, _Annotation],
+        annotations: dict[str, _Annotation],  # noqa: IMM001 - Python: a function's `__annotations__` mapping
     ) -> None:
         """Hash a function's raw annotation mapping via metadata-only traversal."""
         self.frame(label="function-annotations-start")
@@ -2685,7 +2682,7 @@ class _SemanticHasher:
 
     def _visit_extension_namespace(
         self, value: _Reachable
-    ) -> dict[str, _Reachable] | None:
+    ) -> dict[str, _Reachable] | None:  # noqa: IMM001 - Python: an instance `__dict__`, hashed as the dict it is
         """Bind the namespace a user extension can iterate, before any back-reference.
 
         Shipped adapters are sealed by package version and use named fields.
@@ -2697,7 +2694,7 @@ class _SemanticHasher:
         self.visit(value=state, executable=True)
         return state
 
-    def _visit_callback_attributes(self, state: dict[str, _Reachable]) -> None:
+    def _visit_callback_attributes(self, state: dict[str, _Reachable]) -> None:  # noqa: IMM001 - Python: a function's or partial's attribute `__dict__`
         """Preserve order of user attributes on functions and partials."""
         if len(state) > 1:
             self.visit(value=state, executable=True)
@@ -2708,7 +2705,7 @@ class _SemanticHasher:
     def _visit_named_state(
         self,
         *,
-        state: dict[str, _Reachable] | frozendict[str, _Reachable],
+        state: dict[str, _Reachable] | frozendict[str, _Reachable],  # noqa: IMM001 - Python: an instance `__dict__` or a frozen field table
         executable: bool = True,
     ) -> None:
         entries = state
@@ -3188,7 +3185,7 @@ def _is_versioned_numeric_library_type(value: type[_Reachable]) -> bool:
 def _is_closed_terminal_reference(  # noqa: C901, PLR0911, PLR0912
     *,
     value: _Reachable,
-    _active: set[int] | None = None,
+    _active: frozenset[int] = frozenset(),
 ) -> bool:
     """Whether the semantic serializer closes direct use of this exact value."""
     if value is Ellipsis or value is _DATACLASSES_MISSING:
@@ -3241,44 +3238,37 @@ def _is_closed_terminal_reference(  # noqa: C901, PLR0911, PLR0912
     ):
         return False
 
-    active = set() if _active is None else _active
     identity = id(value)
-    if identity in active:
+    if identity in _active:
         return False
-    active.add(identity)
-    try:
-        if engine_callable:
-            # The class is pylcm's, so its `__call__` is sealed by the pylcm
-            # version; what varies per instance is its fields.
-            return all(
-                _is_closed_terminal_reference(
-                    value=getattr(value, field.name), _active=active
-                )
-                for field in dataclasses.fields(cast("DataclassInstance", value))
+    active = _active | {identity}
+    if engine_callable:
+        # The class is pylcm's, so its `__call__` is sealed by the pylcm
+        # version; what varies per instance is its fields.
+        return all(
+            _is_closed_terminal_reference(
+                value=getattr(value, field.name), _active=active
             )
-        if isinstance(value, functools.partial):
-            return _is_closed_terminal_reference(
-                value=value.func, _active=active
-            ) and all(
-                _is_closed_terminal_reference(value=item, _active=active)
-                for item in (*value.args, *(value.keywords or {}).values())
-            )
-        if _has_exact_type(
-            value=value, candidates=(tuple, list, frozenset, set)
-        ) and isinstance(value, tuple | list | frozenset | set):
-            return all(
-                _is_closed_terminal_reference(value=item, _active=active)
-                for item in value
-            )
-        if isinstance(value, Mapping):
-            return all(
-                _is_closed_terminal_reference(value=item, _active=active)
-                for pair in value.items()
-                for item in pair
-            )
-        return False
-    finally:
-        active.remove(identity)
+            for field in dataclasses.fields(cast("DataclassInstance", value))
+        )
+    if isinstance(value, functools.partial):
+        return _is_closed_terminal_reference(value=value.func, _active=active) and all(
+            _is_closed_terminal_reference(value=item, _active=active)
+            for item in (*value.args, *(value.keywords or {}).values())
+        )
+    if _has_exact_type(
+        value=value, candidates=(tuple, list, frozenset, set)
+    ) and isinstance(value, tuple | list | frozenset | set):
+        return all(
+            _is_closed_terminal_reference(value=item, _active=active) for item in value
+        )
+    if isinstance(value, Mapping):
+        return all(
+            _is_closed_terminal_reference(value=item, _active=active)
+            for pair in value.items()
+            for item in pair
+        )
+    return False
 
 
 def _is_engine_callable_dataclass(value: _Reachable) -> bool:
@@ -3356,7 +3346,7 @@ def _validate_receiver_namespace(value: _Reachable) -> None:
     raise TypeError(msg)
 
 
-def _instance_namespace(value: _Reachable) -> dict[str, _Reachable] | None:
+def _instance_namespace(value: _Reachable) -> dict[str, _Reachable] | None:  # noqa: IMM001 - Python: the instance `__dict__` itself
     """Read ordinary instance state without running user-defined accessors."""
     _validate_receiver_namespace(value)
     try:

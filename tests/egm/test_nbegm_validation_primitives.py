@@ -47,7 +47,7 @@ def test_jaxpr_gate_accepts_a_genuinely_smooth_formula() -> None:
 
     assert (
         find_jaxpr_violations(func=smooth, abstract_args=(1.0,), mode="smooth_user")
-        == []
+        == ()
     )
 
 
@@ -72,7 +72,7 @@ def test_jaxpr_gate_warns_instead_of_reporting_under_assume_declared() -> None:
             mode="smooth_user",
             probe_failure="assume_declared",
         )
-    assert violations == []
+    assert violations == ()
 
 
 def _floors(x: FloatND) -> FloatND:

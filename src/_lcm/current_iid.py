@@ -352,12 +352,12 @@ class _CurrentIIDDraw:
             "AdmittedGroupParams",
             kwargs[CURRENT_IID_ARGUMENT],
         )
-        keys = cast(
+        keys = cast(  # noqa: IMM008 - a PytreeValue kwarg; the engine passes a frozendict
             "frozendict[ShockName, PRNGKeyND]", kwargs[CURRENT_IID_KEYS_ARGUMENT]
         )
-        overrides = cast(
+        overrides = cast(  # noqa: IMM008 - a PytreeValue kwarg; the engine passes a frozendict
             "frozendict[ShockName, CurrentIIDOverride]",
-            kwargs.get(CURRENT_IID_OVERRIDES_ARGUMENT, {}),
+            kwargs.get(CURRENT_IID_OVERRIDES_ARGUMENT, frozendict()),
         )
         arguments = {
             name: value
@@ -409,7 +409,7 @@ def _replay_output(
     physical: frozendict[ShockName, FloatND | IntND],
     valid: ScalarBool,
 ) -> CurrentIIDDrawOutput:
-    index, value = cast("tuple[IntND, FloatND]", decision)
+    index, value = cast("tuple[IntND, FloatND]", decision)  # noqa: IMM008 - a traced PytreeValue output, the decision pair
     return index, value, physical, ~valid
 
 
@@ -634,7 +634,7 @@ class CurrentIIDPlan:
                 fixed_nodes,
                 base_nodes=cast("FloatND", operands["base"]),
                 weights=cast("FloatND", operands["weights"]),
-                discrete_codes=cast("frozendict[ShockName, IntND]", operands["codes"]),
+                discrete_codes=cast("frozendict[ShockName, IntND]", operands["codes"]),  # noqa: IMM008 - the "codes" entry of a mixed operand record is a frozendict
             )
             supplied = group_params[name]
             params = law_parameters(params=supplied)
@@ -824,7 +824,7 @@ def _integrate_nodes(
     In a regime with several members, the values carry a trailing member axis.
     Each node's factors broadcast against it, and the integral keeps it.
     """
-    values, empty = cast("tuple[FloatND, BoolND]", evaluated)
+    values, empty = cast("tuple[FloatND, BoolND]", evaluated)  # noqa: IMM008 - a traced PytreeValue output, the value pair
     support = jnp.all(~is_represented_zero(factor_array), axis=0)
     factors = factor_array.reshape(factor_array.shape + (1,) * (values.ndim - 1))
     terms = factored_weighted_term(factors=factors, values=values)

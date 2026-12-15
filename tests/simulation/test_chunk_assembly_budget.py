@@ -58,7 +58,7 @@ def test_final_assembly_refuses_before_allocation_and_preserves_every_field(
         if operation == "concatenate":
             with pytest.raises(ExecutionPlanningError):
                 _concatenate_chunk_results(
-                    chunk_results=chunks, regimes=regimes, memory=low
+                    chunk_results=tuple(chunks), regimes=regimes, memory=low
                 )
         else:
             with pytest.raises(ExecutionPlanningError):
@@ -68,7 +68,7 @@ def test_final_assembly_refuses_before_allocation_and_preserves_every_field(
     generous = _memory(inputs=originals, budget=1_000_000)
     if operation == "concatenate":
         actual = _concatenate_chunk_results(
-            chunk_results=chunks, regimes=regimes, memory=generous
+            chunk_results=tuple(chunks), regimes=regimes, memory=generous
         )["alive"][0]
         expected = [
             np.concatenate([np.asarray(a), np.asarray(b)])

@@ -46,7 +46,7 @@ def profiled_transition_counts(
     prev_regime_ids: Int1D,
     new_regime_ids: Int1D,
     sorted_ids: tuple[int, ...],
-) -> list[list[int]]:
+) -> list[list[int]]:  # noqa: IMM001 - ndarray.tolist output for utils.logging.log_regime_transition_counts, whose counts_factory is typed list[list[int]] outside this file set
     """Return host counts after admitting the exact current diagnostic operation."""
     return memory.run(
         function=transition_counts,

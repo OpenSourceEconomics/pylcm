@@ -24,7 +24,7 @@ _PROC_MAPS_FIELD_COUNT = 6
 _NVIDIA_SMI_FIELD_COUNT = 5
 
 #: CUDA package digests per installed inventory of `(name, version, location)`.
-_CUDA_PACKAGE_DIGESTS: dict[
+_CUDA_PACKAGE_DIGESTS: dict[  # noqa: IMM001, IMM004 - cache: package digests per installed inventory for the process
     tuple[tuple[str, str, str], ...],
     tuple[frozendict[str, tuple[tuple[str, str], ...]], frozenset[Path]],
 ] = {}
@@ -36,7 +36,7 @@ def capture_cuda_lowering_identity(
     *,
     root: Path,
     native_directory: Path,
-    manifest: dict[str, JSONValue],
+    manifest: dict[str, JSONValue],  # noqa: IMM001 - JSON: the decoded native manifest, whose list entries are type-checked here
     hatch_build: ModuleType,
 ) -> frozendict[str, JSONValue]:
     """Bind actual single-device CUDA placement, loaded plugin and native bytes."""

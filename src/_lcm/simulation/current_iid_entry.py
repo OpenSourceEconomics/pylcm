@@ -20,7 +20,7 @@ from _lcm.current_iid import (
 from _lcm.engine import Regime
 from _lcm.shock_overrides import CurrentIIDOverride, supplied_group_values
 from _lcm.shock_registry import ShockBinding, law_input_validity
-from _lcm.simulation.agent_groups import AgentRows
+from _lcm.simulation.agent_groups import AgentRows, read_only
 from _lcm.simulation.composition_actions import (
     _observe_query_frame,
     query_producing_bindings,
@@ -41,9 +41,10 @@ from _lcm.typing import (
     FlatParams,
     PRNGKeyND,
     PytreeValue,
-    QAndFArg,
     QueryArguments,
     QueryKey,
+    frozen_host_array,
+    read_only_host_array,
 )
 from _lcm.utils.containers import values_in_order
 from lcm.exceptions import ShockDeclarationError, UnsupportedOperationError
@@ -95,7 +96,7 @@ class _SuppliedGroup:
         ) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
             inputs = _law_inputs(
                 binding=self.binding,
-                arguments=cast("frozendict[ReferenceName, QAndFArg]", state),
+                arguments=state,
                 params=law_params,
             )
             overrides = frozendict(
@@ -184,7 +185,9 @@ class SuppliedEntryFrames:
             memory=memory,
         )
         for period, (queries, groups, fixed) in work.items():
-            positions = [i for i, row in enumerate(indices) if periods[row] == period]
+            positions = tuple(
+                i for i, row in enumerate(indices) if periods[row] == period
+            )
             original = tuple(indices[i] for i in positions)
             arguments, _ = run_simulation_operation(
                 memory=memory,
@@ -193,8 +196,8 @@ class SuppliedEntryFrames:
                     {
                         "arguments": initial_states,
                         "values": frozendict({}),
-                        "indices": np.asarray(original, dtype=np.int32),
-                        "periods": np.asarray(periods, dtype=np.int32),
+                        "indices": read_only_host_array(value=original, dtype=np.int32),
+                        "periods": read_only_host_array(value=periods, dtype=np.int32),
                         "age_values": ages.values,
                     }
                 ),
@@ -206,10 +209,14 @@ class SuppliedEntryFrames:
                     {
                         "arguments": local,
                         "values": frozendict({}),
-                        "indices": np.asarray(positions, dtype=np.int32),
-                        "periods": np.asarray(periods, dtype=np.int32)[
-                            np.asarray(indices, dtype=np.intp)
-                        ],
+                        "indices": read_only_host_array(
+                            value=positions, dtype=np.int32
+                        ),
+                        "periods": frozen_host_array(
+                            np.asarray(periods, dtype=np.int32)[
+                                np.asarray(indices, dtype=np.intp)
+                            ]
+                        ),
                         "age_values": ages.values,
                     }
                 ),
@@ -238,8 +245,12 @@ class SuppliedEntryFrames:
                             "values": frozendict(
                                 {name: self.entries[name].values for name in names}
                             ),
-                            "indices": np.asarray(original, dtype=np.int32),
-                            "periods": np.asarray(periods, dtype=np.int32),
+                            "indices": read_only_host_array(
+                                value=original, dtype=np.int32
+                            ),
+                            "periods": read_only_host_array(
+                                value=periods, dtype=np.int32
+                            ),
                             "age_values": ages.values,
                         }
                     ),
@@ -269,7 +280,9 @@ class SuppliedEntryFrames:
                 )
             )
             rows = np.asarray(original, dtype=np.uint64)
-            words = np.stack((rows >> np.uint64(32), rows), axis=-1).astype(np.uint32)
+            words = frozen_host_array(
+                np.stack((rows >> np.uint64(32), rows), axis=-1).astype(np.uint32)
+            )
             try:
                 valid = run_simulation_producer(
                     memory=memory,
@@ -375,8 +388,8 @@ class SuppliedEntryFrames:
                         "values": frozendict(
                             {name: entries[name].values for name in names}
                         ),
-                        "indices": np.asarray(indices, dtype=np.int32),
-                        "periods": np.asarray(periods, dtype=np.int32),
+                        "indices": read_only_host_array(value=indices, dtype=np.int32),
+                        "periods": read_only_host_array(value=periods, dtype=np.int32),
                         "age_values": ages.values,
                     }
                 ),
@@ -495,8 +508,8 @@ class SeededEntryFrames(SuppliedEntryFrames):
                         {name: initial_states[name] for name in plan.state_inputs}
                     ),
                     "values": frozendict({}),
-                    "indices": np.asarray(indices, dtype=np.int32),
-                    "periods": np.asarray(periods, dtype=np.int32),
+                    "indices": read_only_host_array(value=indices, dtype=np.int32),
+                    "periods": read_only_host_array(value=periods, dtype=np.int32),
                     "age_values": ages.values,
                 }
             ),
@@ -508,7 +521,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
             else CurrentIIDOverrides(
                 entries=self.entries,
                 paths=frozendict({}),
-                starts=np.asarray(periods, dtype=np.int32),
+                starts=read_only(np.asarray(periods, dtype=np.int32)),
             ),
             names=plan.physical_names,
             indices=indices,
@@ -526,7 +539,9 @@ class SeededEntryFrames(SuppliedEntryFrames):
             )
         )
         rows = np.asarray(indices, dtype=np.uint64)
-        words = np.stack((rows >> np.uint64(32), rows), axis=-1).astype(np.uint32)
+        words = frozen_host_array(
+            np.stack((rows >> np.uint64(32), rows), axis=-1).astype(np.uint32)
+        )
         physical, valid = run_simulation_producer(
             memory=memory,
             function=operation,
@@ -579,7 +594,7 @@ def _entry_overrides(
             bank=bank,
             names=frozenset(names),
             period=int(period),
-            agent_slice=AgentRows(rows=np.asarray(indices)[positions]),
+            agent_slice=AgentRows(rows=read_only(np.asarray(indices)[positions])),
         )
         for name, item in gathered.items():
             if not np.all(np.asarray(item.active)):
@@ -591,9 +606,9 @@ def _entry_overrides(
                 kinds[name] = item.kind
             values[name][positions] = item.values
     supplied = tuple(name for name in names if name in kinds)
-    return frozendict(values), values_in_order(
-        mapping=frozendict(kinds), names=supplied
-    )
+    return frozendict(
+        {name: frozen_host_array(array) for name, array in values.items()}
+    ), values_in_order(mapping=frozendict(kinds), names=supplied)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -722,11 +737,11 @@ class _MappedEntryFrames:
         rows: UInt32[jax.Array | np.ndarray, "rows 2"],
     ) -> BoolND:
         def cell(payload: frozendict[str, PytreeValue]) -> BoolND:
-            state = cast("frozendict[ReferenceName, FloatND | IntND]", payload["state"])
-            physical = cast(
+            state = cast("frozendict[ReferenceName, FloatND | IntND]", payload["state"])  # noqa: IMM008 - jax.vmap callback: the payload's values arrive typed only as pytrees
+            physical = cast(  # noqa: IMM008 - jax.vmap callback: the payload's values arrive typed only as pytrees
                 "frozendict[ShockName, FloatND | IntND]", payload["physical"]
             )
-            supplied = cast("frozendict[ShockName, FloatND | IntND]", payload["values"])
+            supplied = cast("frozendict[ShockName, FloatND | IntND]", payload["values"])  # noqa: IMM008 - jax.vmap callback: the payload's values arrive typed only as pytrees
             row = cast('UInt32[jax.Array | np.ndarray, "2"]', payload["row"])
             bindings = query_producing_bindings(queries=self.queries)
             frame = CurrentIIDDrawFrame(

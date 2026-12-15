@@ -115,7 +115,7 @@ def bind_fixed_process_laws(
     return (
         frozendict(bound_regimes),
         residual,
-        frozenset(consumed_keys - exact_keys),
+        consumed_keys - exact_keys,
     )
 
 
@@ -124,7 +124,8 @@ def _resolve_process_law_params(
     user_regimes: frozendict[RegimeName, UserRegime],
     params_flat: frozendict[QualifiedName, UserParamsLeaf],
 ) -> tuple[
-    frozendict[RegimeName, frozendict[StateName, frozendict[str, float]]], set[str]
+    frozendict[RegimeName, frozendict[StateName, frozendict[str, float]]],
+    frozenset[str],
 ]:
     """Resolve every runtime process parameter against the user's `fixed_params`.
 
@@ -211,10 +212,12 @@ def _resolve_process_law_params(
             )
             for regime_name, by_state in resolved.items()
         }
-    ), consumed
+    ), frozenset(consumed)
 
 
-def _processes_in(declaration: StateDeclaration) -> list[_ContinuousStochasticProcess]:
+def _processes_in(
+    declaration: StateDeclaration,
+) -> tuple[_ContinuousStochasticProcess, ...]:
     """Return the stochastic processes a state declaration holds.
 
     Args:
@@ -223,18 +226,18 @@ def _processes_in(declaration: StateDeclaration) -> list[_ContinuousStochasticPr
             solve-phase callable.
 
     Returns:
-        List of the processes in it, empty when it holds none.
+        Tuple of the processes in it, empty when it holds none.
 
     """
     if isinstance(declaration, Phased):
-        return [
+        return tuple(
             process
             for member in (declaration.solve, declaration.simulate)
             for process in _processes_in(cast("StateDeclaration", member))
-        ]
+        )
     if isinstance(declaration, _ContinuousStochasticProcess):
-        return [declaration]
-    return []
+        return (declaration,)
+    return ()
 
 
 def _fail_if_any_process_law_field_varies(

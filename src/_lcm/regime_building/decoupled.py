@@ -115,8 +115,8 @@ def household_argmax_and_readout(
     feasible = jnp.ravel(jnp.broadcast_to(where, selection.shape[:-1]))
     objective = _weighted_sum(
         members=tuple(str(m) for m in range(n_members)),
-        member_Q={str(m): objectives[m] for m in range(n_members)},
-        weights={str(m): weights[m] for m in range(n_members)},
+        member_Q=frozendict({str(m): objectives[m] for m in range(n_members)}),
+        weights=frozendict({str(m): weights[m] for m in range(n_members)}),
     )
     (_, *keys), index, household_nan = max_lexicographic_and_smallest_id(
         values=(objective, *member_tie_keys(readout=stored, weights=weights)),
@@ -127,7 +127,9 @@ def household_argmax_and_readout(
     member_nan = jnp.any(
         feasible & (jnp.isnan(objectives) | jnp.isnan(stored.T)), axis=1
     )
-    value = jnp.where(empty, -jnp.inf, values_from_tie_keys(keys=keys, weights=weights))
+    value = jnp.where(
+        empty, -jnp.inf, values_from_tie_keys(keys=tuple(keys), weights=weights)
+    )
     return (
         jnp.where(empty, -1, jnp.where(household_nan, 0, index)).astype(jnp.int32),
         jnp.where(household_nan | member_nan, jnp.nan, value),

@@ -26,7 +26,7 @@ def _summed(*, ctx: EvalContext, step: Step, env: Env) -> tuple[tb.Table, OuterS
     if not isinstance(detail, OuterSum):
         msg = f"outer_sum step {step.id} has no parts"
         raise TypeError(msg)
-    t = tb.add(tables=[as_table(env[i]) for i in detail.parts], order=ctx.order)
+    t = tb.add(tables=tuple(as_table(env[i]) for i in detail.parts), order=ctx.order)
     return t, detail
 
 

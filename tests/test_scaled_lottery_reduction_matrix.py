@@ -132,7 +132,7 @@ def test_every_admissible_scaled_lottery_reduces_to_its_exact_mean(
         values=jnp.asarray(values, dtype=dtype),
         coefficients=jnp.asarray(significands, dtype=dtype),
         shifts=jnp.asarray(shifts, dtype=jnp.int32),
-        params={},
+        params=frozendict({}),
     )
 
     reference = np.asarray(exact)
@@ -158,7 +158,10 @@ def test_a_malformed_coefficient_poisons_its_own_row_only() -> None:
 
     got = np.asarray(
         jax.jit(LinearExpectation().aggregate_scaled)(
-            values=values, coefficients=coefficients, shifts=shifts, params={}
+            values=values,
+            coefficients=coefficients,
+            shifts=shifts,
+            params=frozendict({}),
         )
     )
 

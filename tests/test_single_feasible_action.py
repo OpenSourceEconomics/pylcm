@@ -463,7 +463,7 @@ def test_map_coordinates_returns_nan_for_non_finite_coordinate(
     segment) will produce NaN in V.
     """
     V_arr = jnp.array([1.0, 5.0, 12.0])
-    out = map_coordinates(input=V_arr, coordinates=[jnp.array(bad_coord)])
+    out = map_coordinates(input=V_arr, coordinates=(jnp.array(bad_coord),))
     assert jnp.isnan(out)
 
 

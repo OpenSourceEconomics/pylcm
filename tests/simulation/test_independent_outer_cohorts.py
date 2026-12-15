@@ -48,7 +48,6 @@ from tests.simulation._callback_types import (
     OperandPlacement,
     RuntimeDispatch,
     RuntimePreparation,
-    SimulationChunkInputs,
     WidthProfileInputs,
 )
 from tests.test_models import n_nbegm_toy as toy
@@ -343,21 +342,20 @@ def _observe_execution(
         return placed
 
     def record_chunk(
-        **call: Unpack[SimulationChunkInputs],
+        *,
+        inputs: simulation.AgentChunkInputs,
     ) -> dict[RegimeName, dict[int, simulation.PeriodRegimeSimulationData]]:
-        assert isinstance(call["agent_slice"], slice)
-        assert call["original_n_agents"] is not None
-        chunks.append(
-            (call["agent_slice"], call["n_agents"], call["original_n_agents"])
-        )
+        assert isinstance(inputs.agent_slice, slice)
+        assert inputs.original_n_agents is not None
+        chunks.append((inputs.agent_slice, inputs.n_agents, inputs.original_n_agents))
         assert (
-            len(call["initial_regime_ids"])
-            == call["agent_slice"].stop - call["agent_slice"].start
+            len(inputs.initial_regime_ids)
+            == inputs.agent_slice.stop - inputs.agent_slice.start
         )
         before = len(placed_agents)
-        result = run_chunk(**call)
+        result = run_chunk(inputs=inputs)
         assert len(placed_agents) > before
-        if call["agent_slice"].stop - call["agent_slice"].start >= 2048:
+        if inputs.agent_slice.stop - inputs.agent_slice.start >= 2048:
             # Preserve the observed real-alignment witness separately from the
             # general contract, which does not prescribe every V output layout.
             _assert_agent_rows(

@@ -54,6 +54,7 @@ from _lcm.typing import (
     PytreeValue,
     RegimeName,
     SolutionResultBoundary,
+    read_only_host_array,
 )
 from _lcm.utils.containers import by_position, unique_in_order
 from lcm.typing import Float1D, Int1D
@@ -117,30 +118,33 @@ class SimulationEntryAllocations:
     """Abstract signatures and executable profiles, without array owners."""
     retained_generation_roots: Callable[[], tuple[PytreeValue, ...]] | None = None
     """Live initial/cache/owned-view generations, including evicted result owners."""
-    _stages: dict[str, PytreeValue] = dataclasses.field(
-        default_factory=dict, init=False
+    _stages: dict[str, PytreeValue] = dataclasses.field(  # noqa: IMM001 - ledger: call-local owner filled stage by stage and cleared when the public call closes
+        default_factory=dict,  # noqa: IMM003 - ledger: call-local owner filled stage by stage and cleared when the public call closes
+        init=False,
     )
     """Complete parameter and initial-condition mappings at the current stage."""
-    _pending: list[jax.Array] = dataclasses.field(default_factory=list, init=False)
+    _pending: list[jax.Array] = dataclasses.field(default_factory=list, init=False)  # noqa: IMM001, IMM003 - ledger: call-local owner filled stage by stage and cleared when the public call closes
     """Ready outputs not yet handed to a complete stage mapping."""
     _resolved_inputs: _ResolvedInputs = dataclasses.field(default=(), init=False)
     """Validated value/policy/flag/reader trees beside the original solution."""
-    _foreign_copies: list[jax.Array] = dataclasses.field(
-        default_factory=list, init=False
+    _foreign_copies: list[jax.Array] = dataclasses.field(  # noqa: IMM001 - ledger: call-local owner filled stage by stage and cleared when the public call closes
+        default_factory=list,  # noqa: IMM003 - ledger: call-local owner filled stage by stage and cleared when the public call closes
+        init=False,
     )
     """Ready private copies retained until foreign resolution commits or fails."""
     process_grid_resolver: SimulationProcessGrids = dataclasses.field(init=False)
     """Call-owned runtime support admitted before any authority or solve reads it."""
 
-    _grid_roots: list[jax.Array] = dataclasses.field(default_factory=list, init=False)
+    _grid_roots: list[jax.Array] = dataclasses.field(default_factory=list, init=False)  # noqa: IMM001, IMM003 - ledger: call-local owner filled stage by stage and cleared when the public call closes
     """Actual original declaration operands retained before any grid dispatch."""
-    _grid_bindings: dict[tuple[int, str, bool], tuple[Grid, Float1D | Int1D]] = (
-        dataclasses.field(default_factory=dict, init=False)
+    _grid_bindings: dict[tuple[int, str, bool], tuple[Grid, Float1D | Int1D]] = (  # noqa: IMM001 - ledger: call-local owner filled stage by stage and cleared when the public call closes
+        dataclasses.field(default_factory=dict, init=False)  # noqa: IMM003 - ledger: call-local owner filled stage by stage and cleared when the public call closes
     )
     """Strong original declarations and their call-owned completed supports."""
 
-    _validation_capture_roots: list[jax.Array] = dataclasses.field(
-        default_factory=list, init=False
+    _validation_capture_roots: list[jax.Array] = dataclasses.field(  # noqa: IMM001 - ledger: call-local owner filled stage by stage and cleared when the public call closes
+        default_factory=list,  # noqa: IMM003 - ledger: call-local owner filled stage by stage and cleared when the public call closes
+        init=False,
     )
     """Actual referenced callback buffers, distinct from array-free cached code."""
     _validation_stage_roots: FootprintTree = dataclasses.field(default=(), init=False)
@@ -290,9 +294,8 @@ class SimulationEntryAllocations:
         self, *, flat_params: FlatParams, regimes: frozendict[RegimeName, Regime]
     ) -> None:
         """Admit only actual query consumers' copies, retaining every source."""
-        views: dict[RegimeName, FlatParams] = {}
         self.solve_parameter_views = frozendict()
-        self._stages["query_solve_params"] = views
+        self._stages["query_solve_params"] = self.solve_parameter_views
         for owner, regime in regimes.items():
             namespaces = frozenset(
                 name
@@ -320,7 +323,7 @@ class SimulationEntryAllocations:
             # completes. A later refusal keeps originals and completed copies
             # owned until the public call closes.
             originals = self._publish_query_view(
-                views=views, owner=owner, parameters=parameters, edges=edges
+                owner=owner, parameters=frozendict(parameters), edges=frozendict(edges)
             )
             devices = regime.solution.placed_devices()
             if not regime.solution.sharded_state_names:
@@ -343,24 +346,27 @@ class SimulationEntryAllocations:
                 else:
                     parameters[path[0]] = copied
                 self._publish_query_view(
-                    views=views, owner=owner, parameters=parameters, edges=edges
+                    owner=owner,
+                    parameters=frozendict(parameters),
+                    edges=frozendict(edges),
                 )
 
     def _publish_query_view(
         self,
         *,
-        views: dict[RegimeName, FlatParams],
         owner: RegimeName,
-        parameters: dict[str, FlatRegimeParams | FlatEdgeParams],
-        edges: dict[RegimeName, FlatRegimeParams],
+        parameters: frozendict[str, FlatRegimeParams | FlatEdgeParams],
+        edges: frozendict[RegimeName, FlatRegimeParams],
     ) -> FlatParams:
         """Record one consumer's parameters as they stand and return them."""
         view = cast(
             "FlatParams",
-            frozendict({**parameters, **({EDGES: frozendict(edges)} if edges else {})}),
+            frozendict({**parameters, **({EDGES: edges} if edges else {})}),
         )
-        views[owner] = view
-        self.solve_parameter_views = frozendict(views)
+        self.solve_parameter_views = frozendict(
+            {**self.solve_parameter_views, owner: view}
+        )
+        self._stages["query_solve_params"] = self.solve_parameter_views
         return view
 
     def copy_solution_leaf(self, *, leaf: jax.Array, label: str) -> jax.Array:
@@ -389,7 +395,7 @@ class SimulationEntryAllocations:
         canonical = (
             value
             if isinstance(value, jax.Array) and value.dtype == dtype
-            else np.asarray(value, dtype=dtype)
+            else read_only_host_array(value=value, dtype=dtype)
         )
         live = self.snapshot()
         budget_devices = unique_in_order((*self.devices, *live.devices))

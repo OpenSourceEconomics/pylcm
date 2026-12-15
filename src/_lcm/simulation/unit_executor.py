@@ -36,11 +36,15 @@ class SimulationUnitExecutor:
         default_factory=lambda: frozendict({})
     )
     on_output: Callable[[PytreeValue], None] | None = None
-    _outputs: list[DeviceBufferFootprint] = dataclasses.field(
-        default_factory=list, init=False, repr=False
+    _outputs: list[DeviceBufferFootprint] = dataclasses.field(  # noqa: IMM001 - ledger: the unit's outputs, appended per operation and cleared at the whole-unit commit
+        default_factory=list,  # noqa: IMM003 - ledger: the unit's outputs, appended per operation and cleared at the whole-unit commit
+        init=False,
+        repr=False,
     )
-    _owned_outputs: list[PytreeValue] = dataclasses.field(
-        default_factory=list, init=False, repr=False
+    _owned_outputs: list[PytreeValue] = dataclasses.field(  # noqa: IMM001 - ledger: the unit's outputs, appended per operation and cleared at the whole-unit commit
+        default_factory=list,  # noqa: IMM003 - ledger: the unit's outputs, appended per operation and cleared at the whole-unit commit
+        init=False,
+        repr=False,
     )
     _closed: bool = dataclasses.field(default=False, init=False, repr=False)
     _union: tuple[DeviceBufferFootprint, int, DeviceBufferFootprint] | None = (

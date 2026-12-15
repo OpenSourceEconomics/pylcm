@@ -21,7 +21,9 @@ class ConsumeOutputKwargs(TypedDict):
 
 
 class PlanningKwargs(TypedDict):
-    all_programs: dict[backward_induction._CoreTriple, backward_induction.CoreProgram]
+    all_programs: frozendict[
+        backward_induction._CoreTriple, backward_induction.CoreProgram
+    ]
     regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
@@ -59,7 +61,7 @@ class PlanningKwargs(TypedDict):
 
 
 type PlanningResult = tuple[
-    dict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
+    frozendict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
     dict[backward_induction._CoreCandidate, backward_induction.Hashable],
     dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
     dict[
@@ -123,19 +125,19 @@ class CompileFunctionsKwargs(TypedDict):
 
 class LowerWaveKwargs(TypedDict):
     new_lowerings: backward_induction._LoweringWave
-    resolved_programs: dict[
+    resolved_programs: frozendict[
         backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
     ]
-    all_layouts: dict[
+    all_layouts: frozendict[
         backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout
     ]
-    internal_templates: dict[
+    internal_templates: frozendict[
         backward_induction._CoreCandidate,
         frozendict[
             backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
         ],
     ]
-    donations: dict[
+    donations: frozendict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]
@@ -169,21 +171,15 @@ class FloorRefusalKwargs(TypedDict):
 
 class MeasureVariantKwargs(TypedDict):
     variant_key: backward_induction.Hashable
-    candidate: backward_induction._CoreCandidate
+    resolved_program: backward_induction.ResolvedCoreProgram
+    internal_arguments: frozendict[
+        backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
+    ]
     triple: backward_induction._CoreTriple
     compiled: dict[backward_induction.Hashable, backward_induction.jax.stages.Compiled]
     labels: dict[backward_induction.Hashable, str]
     memory_by_lowering_key: dict[
         backward_induction.Hashable, backward_induction.CompilerMemoryReservation
-    ]
-    resolved_programs: dict[
-        backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
-    ]
-    internal_templates: dict[
-        backward_induction._CoreCandidate,
-        frozendict[
-            backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
-        ],
     ]
     resident_inventory: frozendict[
         backward_induction._CoreTriple, backward_induction.ResidentInventory
@@ -196,7 +192,7 @@ class AbstractArgumentsKwargs(TypedDict):
 
 
 class ExecutionMetadataKwargs(TypedDict):
-    programs: dict[
+    programs: frozendict[
         backward_induction._CoreTriple, backward_induction.ResolvedCoreProgram
     ]
 

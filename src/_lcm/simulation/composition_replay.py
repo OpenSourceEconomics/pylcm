@@ -567,7 +567,7 @@ def _query_arguments(
     regime: Regime,
 ) -> frozendict[QueryKey, QueryArguments]:
     context = queries.definitions[queries.root].context
-    arguments = cast(
+    arguments = cast(  # noqa: IMM008 - a frozendict of frozendict rows; the cast narrows the rows' declared value union, which ty does not see as QueryArguments
         "frozendict[QueryKey, QueryArguments]",
         frozendict(
             {
@@ -600,7 +600,7 @@ def _query_arguments(
                 "Composition action replay needs canonical regime-value query operands."
             )
         array = owner.read(unit=unit, read=read, value=stored)
-        arguments = cast(
+        arguments = cast(  # noqa: IMM008 - the generic leaf replacement keeps each level's mapping class, so the root stays this frozendict
             "frozendict[QueryKey, QueryArguments]",
             _replace_query_read(node=arguments, path=read.source.path, array=array),
         )

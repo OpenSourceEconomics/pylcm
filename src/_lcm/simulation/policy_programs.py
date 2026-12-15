@@ -85,7 +85,8 @@ def _flatten_payload(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
 def _unflatten_payload(
-    structure: jax.tree_util.PyTreeDef, arrays: Sequence[PytreeChild]
+    structure: jax.tree_util.PyTreeDef,
+    arrays: Sequence[PytreeChild],  # noqa: IMM001 - jax pytree unflatten callback: JAX passes the children as a sequence
 ) -> ReplayPayload:
     result = object.__new__(ReplayPayload)
     object.__setattr__(result, "arrays", tuple(arrays))
@@ -288,7 +289,7 @@ class _Rank:
 
     def __call__(self, **arguments: PytreeValue) -> PytreeValue:
         payload = cast("ReplayPayload", arguments.pop("payload"))
-        bank = cast("tuple[jax.Array, ...]", arguments.pop("bank"))
+        bank = cast("tuple[jax.Array, ...]", arguments.pop("bank"))  # noqa: IMM008 - **kwargs value of a compiled program call, typed only as a pytree
         states = arguments.pop("canonical_states")
         ranked = _rank_nnbegm_candidate_bank(
             candidate_inner=bank[0][:, None],
@@ -303,7 +304,7 @@ class _Rank:
             age=cast("ScalarFloat | ScalarInt", arguments.pop("age")),
             canonical_states=jax.tree.map(lambda value: value[None], states),
             action_names=self.regime.simulation.action_names,
-            next_regime_to_V_arr=cast(
+            next_regime_to_V_arr=cast(  # noqa: IMM008 - **kwargs value of a compiled program call, typed only as a pytree
                 "frozendict[RegimeName, FloatND]",
                 arguments.pop("next_regime_to_V_arr"),
             ),
@@ -311,7 +312,7 @@ class _Rank:
             referenced_value_kwargs=cast("QAndFKwargs", arguments),
             bound_summary=True,
         )
-        actions, values = cast(
+        actions, values = cast(  # noqa: IMM008 - output of a compiled ranking program, typed only as a pytree
             "tuple[frozendict[ActionName, FloatND | IntND], FloatND]",
             ranked.output if type(ranked) is BoundedResult else ranked,
         )

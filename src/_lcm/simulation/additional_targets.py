@@ -25,7 +25,7 @@ from lcm.typing import BoolND, FloatND, FunctionName, IntND, UserFunction
 
 def _resolve_targets(
     *,
-    additional_targets: Sequence[FunctionName] | Literal["all"] | None,
+    additional_targets: Sequence[FunctionName] | Literal["all"] | None,  # noqa: IMM001 - user input: the public `additional_targets` argument may be any sequence
     available_targets: tuple[FunctionName, ...],
 ) -> tuple[FunctionName, ...] | None:
     """Resolve and validate additional targets.
@@ -107,13 +107,13 @@ def _get_available_targets_for_regime(regime: Regime) -> frozenset[str]:
     candidates = {name for name in sim.functions if name not in excluded} | {
         name for name in sim.constraints if name not in excluded
     }
-    return frozenset(
-        candidates - _decision_only_target_names(regime=regime, candidates=candidates)
+    return frozenset(candidates) - _decision_only_target_names(
+        regime=regime, candidates=frozenset(candidates)
     )
 
 
 def _decision_only_target_names(
-    *, regime: Regime, candidates: set[str]
+    *, regime: Regime, candidates: frozenset[str]
 ) -> frozenset[str]:
     """Names whose realized recomputation would not be the decision's quantity.
 
@@ -238,8 +238,8 @@ def _filter_targets_for_regime(
 
 def _compute_targets(
     *,
-    data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]],
-    targets: Sequence[FunctionName],
+    data: frozendict[str, np.ndarray | FloatND | IntND | BoolND | tuple[str, ...]],
+    targets: tuple[FunctionName, ...],
     regime: Regime,
     regime_params: FlatRegimeParams,
     agent_batch_size: int | None = None,
@@ -334,7 +334,7 @@ def _one_value_per_row(
 
 def _fail_if_targets_depend_on_age_specialized(
     *,
-    targets: Sequence[FunctionName],
+    targets: tuple[FunctionName, ...],
     functions_pool: frozendict[str, UserFunction],
     regime: Regime,
 ) -> None:
@@ -376,7 +376,7 @@ def _build_functions_pool(regime: Regime) -> frozendict[str, UserFunction]:
 def _create_target_function(
     *,
     functions_pool: frozendict[str, UserFunction],
-    targets: Sequence[FunctionName],
+    targets: tuple[FunctionName, ...],
 ) -> Callable[..., frozendict[FunctionName, FloatND | IntND | BoolND]]:
     """Create combined function for computing targets, keyed by target name."""
     return concatenate_functions(

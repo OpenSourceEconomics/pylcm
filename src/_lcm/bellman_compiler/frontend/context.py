@@ -11,7 +11,7 @@ from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.current_iid import CurrentIIDPlan
 from _lcm.grids import Grid
-from _lcm.typing import ArgumentTree, HostArray, ParamsLeaf, QualifiedName
+from _lcm.typing import ArgumentTree, ParamsLeaf, QualifiedName, ReadOnlyHostArray
 from lcm import Regime
 from lcm.regime import ActionEntry, FunctionEntry, StateEntry, StateTransitionEntry
 from lcm.typing import (
@@ -49,7 +49,7 @@ class TargetContext:
     """A target regime as the source reads it, in the next period."""
 
     state_names: tuple[VarName, ...]
-    grids: frozendict[VarName, HostArray]
+    grids: frozendict[VarName, ReadOnlyHostArray]
     """The state grids' points in the next period."""
 
     grid_objects: frozendict[VarName, Grid]
@@ -86,7 +86,7 @@ class ModelContext:
     state_names: tuple[VarName, ...]
     action_names: tuple[VarName, ...]
 
-    grids: frozendict[VarName, HostArray]
+    grids: frozendict[VarName, ReadOnlyHostArray]
     """The regime's state and action grids in the group's first period."""
 
     fixed: frozendict[QualifiedName, ParamsLeaf]

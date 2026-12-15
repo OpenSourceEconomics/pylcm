@@ -27,7 +27,7 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
         for p in p_ids:
             x = tb.scale(x=x, w=as_weight(env[p]), order=ctx.order)
         xs.append(x)
-    return tb.esum(xs=xs, order=ctx.order)
+    return tb.esum(xs=tuple(xs), order=ctx.order)
 
 
 def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:

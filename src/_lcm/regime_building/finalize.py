@@ -230,14 +230,14 @@ def finalize_regimes(
         )
         # A finalized regime reused in another model holds the proxies this
         # function built; it starts again from the functions the user wrote.
-        functions = {
+        authored = {
             name: _authored(func)
             for name, func in user_regime.decomposed_functions.items()
         }
         if regime_name in without_utility:
-            functions["utility"] = no_utility
-        _compose_case_piece_outputs(functions=functions)
-        _compose_margin_resources(
+            authored["utility"] = no_utility
+        functions = _compose_case_piece_outputs(functions=frozendict(authored))
+        functions |= _compose_margin_resources(
             regime_name=regime_name,
             user_regime=user_regime,
             functions=functions,
@@ -269,7 +269,7 @@ def finalize_regimes(
         # The engine composed these from `decomposed_functions`, so writing
         # them straight into `functions` would put the decomposition where the
         # declaration was. The write-back goes by provenance instead.
-        engine_functions = cast(
+        engine_functions = cast(  # noqa: IMM008 - `adapt_entry` keeps each entry's kind; the checker sees the union
             "frozendict[FunctionName, UserFunction | Phased | None]",
             _adapt_slot(
                 slot=frozendict(functions),
@@ -287,7 +287,7 @@ def finalize_regimes(
         finalized = declaring.with_engine_functions(
             engine_functions=engine_functions,
             # A carried state's imputation returns the state's value.
-            states=cast(
+            states=cast(  # noqa: IMM008 - `adapt_entry` keeps each entry's kind; the checker sees the union
                 "frozendict[StateName, StateEntry]",
                 _adapt_slot(
                     slot=frozendict(declaring.states),
@@ -296,7 +296,7 @@ def finalize_regimes(
                     adapters=adapters,
                 ),
             ),
-            state_transitions=cast(
+            state_transitions=cast(  # noqa: IMM008 - `adapt_entry` keeps each entry's kind; the checker sees the union
                 "frozendict[StateName, StateTransitionEntry]",
                 _adapt_slot(
                     slot=frozendict(user_regime.state_transitions),
@@ -305,7 +305,7 @@ def finalize_regimes(
                     adapters=adapters,
                 ),
             ),
-            joint_transitions=cast(
+            joint_transitions=cast(  # noqa: IMM008 - `adapt_entry` keeps each entry's kind; the checker sees the union
                 "frozendict[RegimeName, frozendict[str, JointTransition | Phased]]",
                 _adapt_slot(
                     slot=frozendict(
@@ -319,7 +319,7 @@ def finalize_regimes(
                     adapters=adapters,
                 ),
             ),
-            constraints=cast(
+            constraints=cast(  # noqa: IMM008 - `adapt_entry` keeps each entry's kind; the checker sees the union
                 "frozendict[FunctionName, ConstraintEntry]",
                 _adapt_slot(
                     slot=frozendict(user_regime.constraints),
@@ -568,10 +568,16 @@ def _fail_if_a_joint_coordinate_is_a_discrete_state(
 
 
 def _compose_case_piece_outputs(
-    *, functions: dict[FunctionName, UserFunction | Phased | None]
-) -> None:
-    """Build each split output declared by a complete pair of case pieces."""
-    registry = collect_nbegm_metadata(functions=frozendict(functions))
+    *, functions: frozendict[FunctionName, UserFunction | Phased | None]
+) -> frozendict[FunctionName, UserFunction | Phased | None]:
+    """Add the split output each complete pair of case pieces declares.
+
+    Returns `functions` with those outputs, and with the pieces' producers
+    carrying their inferred annotations.
+    """
+    registry = collect_nbegm_metadata(functions=functions)
+    # Each step reads the functions as updated by the steps before it.
+    updated = dict(functions)
     producer_names = unique_in_order(
         name
         for piece_set in registry.piece_sets
@@ -582,24 +588,25 @@ def _compose_case_piece_outputs(
         )
     )
     for name in producer_names:
-        function = functions[name]
+        function = updated[name]
         if callable(function) and not isinstance(function, _AgeSpecialized):
             annotated = _with_inferred_case_annotations(
-                function=cast("UserFunction", function), functions=functions
+                function=cast("UserFunction", function), functions=frozendict(updated)
             )
             if isinstance(function, CaseBoundary):
                 object.__setattr__(annotated, "__lcm_case_boundary__", function)
-            functions[name] = annotated
+            updated[name] = annotated
     for piece_set in registry.piece_sets:
-        functions[piece_set.output] = _build_case_output(
-            piece_set=piece_set, functions=functions
+        updated[piece_set.output] = _build_case_output(
+            piece_set=piece_set, functions=frozendict(updated)
         )
+    return frozendict(updated)
 
 
 def _build_case_output(
     *,
     piece_set: PieceSet,
-    functions: dict[FunctionName, UserFunction | Phased | None],
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
 ) -> UserFunction:
     """Build the split output one complete pair of case pieces declares."""
     producer_names = (
@@ -666,7 +673,7 @@ class _ComposedCaseOutput:
 def _with_inferred_case_annotations(
     *,
     function: UserFunction,
-    functions: dict[FunctionName, UserFunction | Phased | None],
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
 ) -> UserFunction:
     """Fill only missing DAG annotations on an internal case-function proxy."""
     annotations = ensure_annotations_are_strings(get_annotations(function))
@@ -752,7 +759,7 @@ _PROTECTED_WRAPPER_ATTRIBUTES: frozenset[str] = frozenset(
 
 def _annotation_for_argument(
     *,
-    functions: dict[FunctionName, UserFunction | Phased | None],
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
     name: str,
 ) -> str:
     """Return a concrete annotation used for a generated function argument."""
@@ -767,7 +774,7 @@ def _annotation_for_argument(
 
 def _case_output_annotation(
     *,
-    functions: dict[FunctionName, UserFunction | Phased | None],
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
     output: str,
     branch_names: tuple[str, str],
 ) -> str:
@@ -786,9 +793,11 @@ def _compose_margin_resources(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction | Phased | None],
-) -> None:
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
+) -> frozendict[FunctionName, UserFunction]:
     """Compose a ``NetOfAdjustmentCost`` resources declaration.
+
+    Returns the composed resources function keyed by its name, or an empty mapping.
 
     The regime owns the three names explicitly.  pylcm performs the subtraction
     at the single model-finalization seam, before validation and DAG processing,
@@ -801,10 +810,10 @@ def _compose_margin_resources(
 
     """
     if not isinstance(user_regime, _EGMFamilyRegime):
-        return
+        return frozendict()
     resources = user_regime.liquid.resources
     if not isinstance(resources, NetOfAdjustmentCost):
-        return
+        return frozendict()
 
     resources_name = resources.output
     base_name = resources.before_cost
@@ -844,15 +853,19 @@ def _compose_margin_resources(
     base_annotation = _return_annotation(functions[base_name])
     cost_annotation = _return_annotation(functions[cost_name])
 
-    functions[resources_name] = cast(
-        "UserFunction",
-        _ComposedResources(
-            resources_name=resources_name,
-            base_name=base_name,
-            cost_name=cost_name,
-            base_annotation=base_annotation,
-            cost_annotation=cost_annotation,
-        ),
+    return frozendict(
+        {
+            resources_name: cast(
+                "UserFunction",
+                _ComposedResources(
+                    resources_name=resources_name,
+                    base_name=base_name,
+                    cost_name=cost_name,
+                    base_annotation=base_annotation,
+                    cost_annotation=cost_annotation,
+                ),
+            )
+        }
     )
 
 
@@ -910,7 +923,7 @@ def _merge_derived_categoricals(
     regime_name: RegimeName,
     user_regime: UserRegime,
     derived_categoricals: DeclaredDerivedCategoricals,
-) -> dict[FunctionName, DiscreteGrid]:
+) -> frozendict[FunctionName, DiscreteGrid]:
     """Merge model-level derived categoricals into one regime's mapping.
 
     Follows the exactly-one-level rule of the other model-level regime
@@ -926,7 +939,7 @@ def _merge_derived_categoricals(
             )
             raise ModelInitializationError(msg)
         merged[var] = grid
-    return merged
+    return frozendict(merged)
 
 
 def _fail_if_continuation_slot_is_mixed(

@@ -195,7 +195,7 @@ def test_each_period_selects_its_first_admitted_rank(
         if not leader:
             leader.append(triple)
         row = 0 if triple == leader[0] else 1
-        program = kwargs["resolved_programs"][kwargs["candidate"]]
+        program = kwargs["resolved_program"]
         widths = workspace_width_candidates(
             axes=program.requirements.axes, budget_bytes=budget * scale
         )

@@ -153,6 +153,18 @@ def test_a_map_ignoring_the_outer_action_certifies_a_zero_coefficient() -> None:
     assert _certify(lambda state, _action: state * 2.0).coefficient == Fraction(0)
 
 
+# keyword-only-exempt: library-callback=jax.make_jaxpr
+def _constant_law(state: FloatND, action: FloatND) -> FloatND:  # noqa: ARG001
+    return jnp.float32(2.0)
+
+
+def test_a_map_returning_a_constant_certifies_a_zero_coefficient() -> None:
+    """A constant output traces to a jaxpr literal, which no action reaches."""
+    certificate = _certify(_constant_law)
+    assert certificate.coefficient == Fraction(0)
+    assert certificate.violation is None
+
+
 def test_a_state_dependent_term_not_touching_the_action_is_ignored() -> None:
     """Arbitrary nonlinearity is fine as long as it never reaches the action."""
     certificate = _certify(

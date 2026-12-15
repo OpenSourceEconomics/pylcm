@@ -37,13 +37,17 @@ def _read_every_node(grid: FloatND) -> FloatND:
     """Interpolate `grid` at each of its own nodes."""
     axes = [range(size) for size in grid.shape]
     reads = [
-        map_coordinates(input=grid, coordinates=[jnp.asarray(float(i)) for i in index])
+        map_coordinates(
+            input=grid, coordinates=tuple(jnp.asarray(float(i)) for i in index)
+        )
         for index in itertools.product(*axes)
     ]
     return jnp.asarray(reads).reshape(grid.shape)
 
 
-def _bare_multiply_reference(*, grid: FloatND, coordinates: list[FloatND]) -> FloatND:
+def _bare_multiply_reference(
+    *, grid: FloatND, coordinates: tuple[FloatND, ...]
+) -> FloatND:
     """Interpolate with an unguarded product, correct wherever the grid is finite."""
     data = [
         _compute_indices_and_weights(coordinate=coordinate, input_size=size)
@@ -81,7 +85,7 @@ def test_a_read_between_a_feasible_and_an_infeasible_node_is_infeasible() -> Non
     """A genuinely positive weight on `-inf` yields `-inf`, not a finite number."""
     grid = jnp.asarray([1.0, _infeasible()])
 
-    read = map_coordinates(input=grid, coordinates=[jnp.asarray(0.5)])
+    read = map_coordinates(input=grid, coordinates=(jnp.asarray(0.5),))
 
     assert bool(jnp.isneginf(read))
 
@@ -98,7 +102,7 @@ def test_extrapolation_outside_the_grid_is_unchanged(coordinate: float) -> None:
     with a truncated one; the guard tests for a represented zero instead.
     """
     grid = jnp.asarray([0.0, 1.0, 4.0, 9.0, 16.0])
-    coord = [jnp.asarray(coordinate)]
+    coord = (jnp.asarray(coordinate),)
 
     np.testing.assert_allclose(
         float(map_coordinates(input=grid, coordinates=coord)),
@@ -117,7 +121,7 @@ def test_the_read_stays_differentiable_at_a_node() -> None:
     grid = jnp.asarray([0.0, 2.0, 4.0, 6.0])
 
     def read(coordinate: FloatND) -> FloatND:
-        return map_coordinates(input=grid, coordinates=[coordinate])
+        return map_coordinates(input=grid, coordinates=(coordinate,))
 
     np.testing.assert_allclose(float(jax.grad(read)(jnp.asarray(1.0))), 2.0)
 
@@ -138,7 +142,7 @@ def test_finite_reads_never_reverse_a_discrete_choice() -> None:
         guarded = [
             float(
                 map_coordinates(
-                    input=grid, coordinates=[jnp.asarray(c[0]), jnp.asarray(c[1])]
+                    input=grid, coordinates=(jnp.asarray(c[0]), jnp.asarray(c[1]))
                 )
             )
             for c in coordinates
@@ -146,7 +150,7 @@ def test_finite_reads_never_reverse_a_discrete_choice() -> None:
         bare = [
             float(
                 _bare_multiply_reference(
-                    grid=grid, coordinates=[jnp.asarray(c[0]), jnp.asarray(c[1])]
+                    grid=grid, coordinates=(jnp.asarray(c[0]), jnp.asarray(c[1]))
                 )
             )
             for c in coordinates
@@ -178,7 +182,7 @@ def _grid_with_infeasible_node(
 def _read(*, grid: FloatND, coordinate: float) -> FloatND:
     coord = jnp.asarray(coordinate, dtype=grid.dtype)
     assert coord.dtype == grid.dtype
-    return map_coordinates(input=grid, coordinates=[coord])
+    return map_coordinates(input=grid, coordinates=(coord,))
 
 
 @pytest.mark.usefixtures("x64_enabled")
@@ -251,7 +255,7 @@ def test_a_finite_read_is_bitwise_the_plain_weighted_sum(
 ) -> None:
     """On a finite grid every read, extrapolated or not, is the bare corner sum."""
     grid = jnp.asarray(np.linspace(-1.0, 3.0, 12) ** 3, dtype=dtype)
-    coord = [jnp.asarray(coordinate, dtype=dtype)]
+    coord = (jnp.asarray(coordinate, dtype=dtype),)
     assert grid.dtype == dtype
 
     np.testing.assert_array_equal(
@@ -303,7 +307,7 @@ def _rational_stencil_reference(
 def _read_at_integer_coordinate(case: tuple[FloatND, IntND]) -> FloatND:
     """Read one floating grid at its own int32 coordinate."""
     grid, coordinate = case
-    return map_coordinates(input=grid, coordinates=[coordinate])
+    return map_coordinates(input=grid, coordinates=(coordinate,))
 
 
 @pytest.mark.usefixtures("x64_enabled")
@@ -325,7 +329,7 @@ def test_an_integer_coordinate_on_a_floating_grid_obeys_the_feasibility_rule(
     grid = jnp.asarray([-jnp.inf, 4.0], dtype=dtype)
 
     read = map_coordinates(
-        input=grid, coordinates=[jnp.asarray(coordinate, dtype=jnp.int32)]
+        input=grid, coordinates=(jnp.asarray(coordinate, dtype=jnp.int32),)
     )
 
     assert read.dtype == dtype
@@ -401,13 +405,13 @@ def test_batched_two_dimensional_reads_keep_each_reads_own_feasibility(
         for axis in range(2)
     ]
     points = list(itertools.product(*axis_points))
-    coordinates = [
+    coordinates = (
         jnp.asarray([point[0] for point in points], dtype=jnp.int32),
         jnp.asarray(
             [point[1] for point in points],
             dtype=dtype if mixed_coordinates else jnp.int32,
         ),
-    ]
+    )
     grids = jnp.asarray(np.stack(variants), dtype=dtype)
     expected = np.asarray(
         [
@@ -470,7 +474,7 @@ def test_the_compiled_read_stays_differentiable_at_a_node(
     grid = jnp.asarray([0.0, 2.0, 4.0, 6.0], dtype=dtype)
 
     def read(coordinate: FloatND) -> FloatND:
-        return map_coordinates(input=grid, coordinates=[coordinate])
+        return map_coordinates(input=grid, coordinates=(coordinate,))
 
     derivative = jax.jit(jax.grad(read))(jnp.asarray(1.0, dtype=dtype))
 
@@ -485,7 +489,7 @@ def test_an_integer_grid_keeps_integer_interpolation_and_extrapolation() -> None
     )
 
     read = map_coordinates(
-        input=grid, coordinates=[coordinates[:, 0], coordinates[:, 1]]
+        input=grid, coordinates=(coordinates[:, 0], coordinates[:, 1])
     )
 
     assert read.dtype == jnp.int32

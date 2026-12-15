@@ -34,7 +34,7 @@ import dataclasses
 import inspect
 from collections.abc import Callable
 from functools import partial
-from typing import ClassVar, TypedDict, cast
+from typing import ClassVar, cast
 
 import jax
 import jax.numpy as jnp
@@ -235,7 +235,7 @@ def build_simulation_programs(
             action_width_keyword=action_width_keyword,
         )
         if type_local_Q_and_F_functions
-        else {}
+        else frozendict()
     )
 
     # The dense decision with its parts, even where the decision streams: same
@@ -348,7 +348,7 @@ def build_simulation_programs(
         decision=frozendict(decision),
         transition=frozendict(transition),
         route=frozendict(route),
-        type_local_decision=frozendict(type_local_decision),
+        type_local_decision=type_local_decision,
         action_values=frozendict(action_values),
     )
 
@@ -362,7 +362,7 @@ def _decision_programs(
     active_periods: tuple[int, ...],
     streams_actions: bool,
     action_width_keyword: str,
-) -> dict[int, CoreProgram]:
+) -> frozendict[int, CoreProgram]:
     """Declare one decision program per period, sharing a body per period group."""
     action_names = context.state_action_space.action_names
     action_extents = context.state_action_space.actions_grid_shapes
@@ -449,7 +449,7 @@ def _decision_programs(
             disposition=CoreExecutionDisposition.PLANNED,
             donation_candidates=(),
         )
-    return decision
+    return frozendict(decision)
 
 
 def attach_gated_simulation_programs(
@@ -680,32 +680,6 @@ def order_targets_before_fallbacks(
     return tuple(ordered)
 
 
-class _GateFoldArguments(TypedDict):
-    """The arguments a gate-fold program hands its body."""
-
-    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
-    target_states_by_target: (
-        frozendict[RegimeName, frozendict[StateName, ContinuousState | DiscreteState]]
-        | None
-    )
-    edge_values: frozendict[RegimeName, frozendict[RegimeName, FloatND]]
-    flat_params: FlatParams
-    fold_age: FoldAge
-
-
-class _GateRouteArguments(TypedDict):
-    """The arguments a gate-route program hands its body, besides the width."""
-
-    edge_values: frozendict[RegimeName, frozendict[RegimeName, FloatND]]
-    next_states: StatesPerRegime
-    new_agent_regime_ids: Int1D
-    agents_in_regime: Bool1D
-    flat_params: FlatParams
-    own_member: Int1D
-    new_own_member: Int1D
-    fold_age: FoldAge
-
-
 #: Gate-route operands partitioned across agents; every other one is shared.
 _GATE_ROUTE_AGENT_ARG_NAMES = (
     "next_states",
@@ -738,19 +712,39 @@ class _GateFoldBody:
         """Declare that the fold partitions nothing: it has no agent axis."""
         return ()
 
-    def __call__(self, **kwargs: PytreeValue) -> PytreeValue:
-        arguments = cast("_GateFoldArguments", kwargs)
+    def __call__(
+        self,
+        *,
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        target_states_by_target: (
+            frozendict[
+                RegimeName, frozendict[StateName, ContinuousState | DiscreteState]
+            ]
+            | None
+        ),
+        edge_values: frozendict[RegimeName, frozendict[RegimeName, FloatND]],
+        flat_params: FlatParams,
+        fold_age: FoldAge,
+        __lcm_agent_width__: int | None = None,
+    ) -> PytreeValue:
+        """Fold the gated continuations from the arguments the program hands over.
+
+        The planner hands every simulation body its agent width under
+        `AGENT_WIDTH_KEYWORD`, a static argument; the fold has no agent axis, so
+        it accepts the width and does not read it.
+        """
+        del __lcm_agent_width__
         folded = simulation_gate_fold(
             regime=self.regime,
             regime_name=self.name,
             regimes=self.regimes,
             period=self.period,
-            next_regime_to_V_arr=arguments["next_regime_to_V_arr"],
+            next_regime_to_V_arr=next_regime_to_V_arr,
             base_state_action_spaces=frozendict({}),
-            target_states_by_target=arguments["target_states_by_target"],
-            edge_values=arguments["edge_values"],
-            flat_params=arguments["flat_params"],
-            fold_age=arguments["fold_age"],
+            target_states_by_target=target_states_by_target,
+            edge_values=edge_values,
+            flat_params=flat_params,
+            fold_age=fold_age,
         )
         return frozendict(
             {
@@ -782,21 +776,36 @@ class _GateRouteBody:
         """Name the operands whose leaves carry the independent agent axis."""
         return _GATE_ROUTE_AGENT_ARG_NAMES
 
-    def __call__(self, **kwargs: PytreeValue) -> PytreeValue:
-        arguments = cast("_GateRouteArguments", kwargs)
+    def __call__(
+        self,
+        *,
+        edge_values: frozendict[RegimeName, frozendict[RegimeName, FloatND]],
+        next_states: StatesPerRegime,
+        new_agent_regime_ids: Int1D,
+        agents_in_regime: Bool1D,
+        flat_params: FlatParams,
+        own_member: Int1D,
+        new_own_member: Int1D,
+        fold_age: FoldAge,
+        __lcm_agent_width__: int | None,
+    ) -> PytreeValue:
+        """Route each agent from the arguments and the planner's agent width.
+
+        The width arrives under `AGENT_WIDTH_KEYWORD`, a named static argument.
+        """
         return simulation_gate_route_delta(
             regime=self.regime,
             fold_period=self.fold_period,
-            edge_values=arguments["edge_values"],
-            candidate_states=arguments["next_states"],
+            edge_values=edge_values,
+            candidate_states=next_states,
             regime_names_to_ids=self.regime_names_to_ids,
-            new_agent_regime_ids=arguments["new_agent_regime_ids"],
-            agents_in_regime=arguments["agents_in_regime"],
-            flat_params=arguments["flat_params"],
-            own_member=arguments["own_member"],
-            new_own_member=arguments["new_own_member"],
-            fold_age=arguments["fold_age"],
-            agent_width=cast("int | None", kwargs[AGENT_WIDTH_KEYWORD]),
+            new_agent_regime_ids=new_agent_regime_ids,
+            agents_in_regime=agents_in_regime,
+            flat_params=flat_params,
+            own_member=own_member,
+            new_own_member=new_own_member,
+            fold_age=fold_age,
+            agent_width=__lcm_agent_width__,
         )
 
 
@@ -888,7 +897,7 @@ def _flatten_agent_integrity[Output: PytreeValue](
         for flag in status
     ):
         raise TypeError("Agent integrity outputs must be scalar Boolean arrays.")
-    outputs = cast("tuple[PytreeValue, ...]", result.output)
+    outputs = cast("tuple[PytreeValue, ...]", result.output)  # noqa: IMM008 - a bounded body's output is its tuple of published outputs, typed only as a pytree
     return (
         *outputs,
         *(
@@ -1010,7 +1019,7 @@ def _lookup_body_and_roles(
 
 # Derived programs keyed by the source program's identity and the kept parts. The
 # source is held alongside so its identity cannot be reused while the entry lives.
-type KeptPartsPrograms = dict[
+type KeptPartsPrograms = dict[  # noqa: IMM002 - cache: the Model's derived lookup programs, filled under its _simulate_compile_lock
     tuple[int, frozenset[str]], tuple[CoreProgram, CoreProgram]
 ]
 
@@ -1035,7 +1044,7 @@ def with_kept_action_parts(
         raise ValueError(msg)
     published = tuple(
         role
-        for role in cast("tuple[str | OutputRoleLeaf, ...]", program.output_roles)
+        for role in cast("tuple[str | OutputRoleLeaf, ...]", program.output_roles)  # noqa: IMM008 - a lookup decision publishes a flat tuple of roles; OutputRoleTree is the general tree type
         if isinstance(role, str)
     )
     if roles >= {role for role in published if role in LOOKUP_PART_ROLES}:
@@ -1057,7 +1066,7 @@ def with_kept_action_parts(
                     *kept,
                     *(
                         role
-                        for role in cast(
+                        for role in cast(  # noqa: IMM008 - a lookup decision publishes a flat tuple of roles; OutputRoleTree is the general tree type
                             "tuple[str | OutputRoleLeaf, ...]", program.output_roles
                         )
                         if not isinstance(role, str)
@@ -1118,7 +1127,7 @@ class _SelectedOutputs:
         result = self.body(**kwargs)
         outputs = result.output if type(result) is BoundedResult else result
         selected = tuple(
-            cast("tuple[PytreeValue, ...]", outputs)[position]
+            cast("tuple[PytreeValue, ...]", outputs)[position]  # noqa: IMM008 - output of the traced decision body, typed only as a pytree
             for position in self.positions
         )
         return (
@@ -1241,7 +1250,7 @@ class _DecisionWithActionParts:
     def __call__(self, **kwargs: PytreeValue) -> ActionPartsDecisionOutput:
         """Return the chosen flat index, its value, and `Q`, `F`, `U` and `CE`."""
         parts = self.parts(**kwargs)
-        decision = cast(
+        decision = cast(  # noqa: IMM008 - without a bound summary the argmax returns the plain (index, value) branch of BoundedArgmaxOutput
             "Callable[..., tuple[IntND, FloatND]]",
             _HardMaxArgmaxQOverA(
                 Q_and_F=partial(_given_action_values, Q=parts.Q, F=parts.F),
@@ -1307,7 +1316,8 @@ class _StreamedArgmaxQOverA:
             if name in self.q_and_f_arg_names
         }
         fold = self._household_fold(
-            states_actions_params=states_actions_params, block_width=block_width
+            states_actions_params=frozendict(states_actions_params),
+            block_width=block_width,
         )
         evaluated = fold(next_regime_to_V_arr=next_regime_to_V_arr, **q_and_f_params)
         result = cast(
@@ -1329,7 +1339,10 @@ class _StreamedArgmaxQOverA:
         )
 
     def _household_fold(
-        self, *, block_width: int, states_actions_params: dict[str, PytreeValue]
+        self,
+        *,
+        block_width: int,
+        states_actions_params: frozendict[str, PytreeValue],
     ) -> Callable[
         ..., CollectiveHardMaxResult | BoundedResult[CollectiveHardMaxResult]
     ]:
@@ -1417,11 +1430,14 @@ class _AgentTiled:
                 else result
             )
         tiles = {name: kwargs.pop(name) for name in agent_arg_names}
-        shared = {name: value for name, value in kwargs.items() if name in accepted}
+        agent_tiles = frozendict(tiles)
+        shared = frozendict(
+            {name: value for name, value in kwargs.items() if name in accepted}
+        )
         if self.n_bound_records or self.n_query_records:
             result = map_over_leading_axis(
                 func=partial(_evaluate_agent_tile, func=self.func, shared=shared),
-                xs=tiles,
+                xs=agent_tiles,
                 batch_size=width,
                 bound_summary=True,
                 active=active,
@@ -1441,14 +1457,14 @@ class _AgentTiled:
         tile = jax.jit(
             jax.vmap(partial(_evaluate_agent_tile, func=self.func, shared=shared))
         )
-        n_agents = jax.tree.leaves(tiles)[0].shape[0]
+        n_agents = jax.tree.leaves(agent_tiles)[0].shape[0]
         n_rest = n_agents % width
         n_full = n_agents - n_rest
         parts = []
         if n_full:
             head = jax.tree.map(
                 lambda leaf: leaf[:n_full].reshape(-1, width, *leaf.shape[1:]),
-                tiles,
+                agent_tiles,
             )
             full = jax.lax.map(tile, head)
             parts.append(
@@ -1464,7 +1480,7 @@ class _AgentTiled:
                 lambda leaf: jnp.concatenate(
                     [leaf[n_full:], jnp.repeat(leaf[-1:], width - n_rest, axis=0)]
                 ),
-                tiles,
+                agent_tiles,
             )
             parts.append(jax.tree.map(lambda leaf: leaf[:n_rest], tile(rest)))
         if len(parts) == 1:
@@ -1474,10 +1490,10 @@ class _AgentTiled:
 
 # keyword-only-exempt: library-callback=jax.lax.map
 def _evaluate_agent_tile(
-    agent: dict[ReferenceName, PytreeValue],
+    agent: frozendict[ReferenceName, PytreeValue],
     *,
     func: Callable[..., PytreeValue],
-    shared: dict[ReferenceName, PytreeValue],
+    shared: frozendict[ReferenceName, PytreeValue],
 ) -> PytreeValue:
     """Evaluate one agent's cell of a tiled simulation body."""
     return func(**agent, **shared)

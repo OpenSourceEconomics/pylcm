@@ -17,7 +17,7 @@ from lcm.typing import ActionName, DiscreteGridValue, ScalarFloat, ScalarInt
 type UserDiscreteValue = DiscreteGridValue | ScalarInt | ScalarFloat
 
 # One `active_when` entry: a single value, or several in a tuple, list or set.
-type UserDiscreteValues = (
+type UserDiscreteValues = (  # noqa: IMM002 - user input; `active_when` admits a list or a set
     UserDiscreteValue | Sequence[UserDiscreteValue] | AbstractSet[UserDiscreteValue]
 )
 

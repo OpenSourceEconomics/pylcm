@@ -42,7 +42,7 @@ class PendingSolveWork:
 
     def __init__(self) -> None:
         """Start with no dispatched work or retained numerical owners."""
-        self._records: list[_PendingRecord] = []
+        self._records: list[_PendingRecord] = []  # noqa: IMM001 - ledger of pending witnesses over the whole solve
 
     def before(self, *, devices: frozenset[jax.Device]) -> None:
         """Complete only previous work whose physical device footprint intersects."""
@@ -100,7 +100,7 @@ class PendingSolveWork:
 class _MaterializedCopies:
     """Transient observation of returned transfers, including partial-plan failure."""
 
-    arrays: list[ValueND] = field(default_factory=list)
+    arrays: list[ValueND] = field(default_factory=list)  # noqa: IMM001, IMM003 - observer filled copy by copy during one dispatch
     """Fresh copy wrappers returned in this call and not yet known complete."""
 
     def __call__(self, *, transfer: ResolvedValueTransfer, array: ValueND) -> None:
@@ -129,7 +129,7 @@ def execute_with_pending_work(
     *,
     owner: PendingSolveWork,
     compiled: jax.stages.Compiled,
-    arguments: dict[ReferenceName, PytreeValue],
+    arguments: frozendict[ReferenceName, PytreeValue],
     transfers: tuple[ResolvedValueTransfer, ...],
     cache: TransferCache | None,
     donates: bool,

@@ -35,7 +35,7 @@ _CURRENT: contextvars.ContextVar[FlatParamsView] = contextvars.ContextVar(
 _OVERRIDE: contextvars.ContextVar[frozendict[ParamAddress, ParamValue] | None] = (
     contextvars.ContextVar("bellman_compiler_override", default=None)
 )
-_RECORD: contextvars.ContextVar[list[ParamAddress] | None] = contextvars.ContextVar(
+_RECORD: contextvars.ContextVar[list[ParamAddress] | None] = contextvars.ContextVar(  # noqa: IMM001 - ledger: `get` appends each read while `recording` runs
     "bellman_compiler_record", default=None
 )
 
@@ -56,7 +56,7 @@ def current() -> FlatParamsView | None:
 
 
 @contextlib.contextmanager
-def recording() -> Generator[list[ParamAddress]]:
+def recording() -> Generator[list[ParamAddress]]:  # noqa: IMM001 - ledger: filled by `get` inside the block, read after it
     """Collect the address of every parameter read inside the block."""
     seen: list[ParamAddress] = []
     token = _RECORD.set(seen)

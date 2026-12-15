@@ -6,14 +6,13 @@ from typing import Literal
 import jax
 import numpy as np
 import pandas as pd
-from jaxtyping import Int
 
 from _lcm.engine import Regime
 from _lcm.shock_overrides import CurrentIIDOverride
-from _lcm.simulation.agent_groups import AgentRows
+from _lcm.simulation.agent_groups import AgentRows, read_only
 from _lcm.simulation.composition_actions import query_producing_bindings
 from _lcm.time import TimeAxis
-from _lcm.typing import RegimeNamesToIds
+from _lcm.typing import ReadOnlyHostArray, RegimeNamesToIds, frozen_host_array
 from lcm.exceptions import InvalidInitialConditionsError, InvalidSimulationInputError
 from lcm.shocks import (
     BaseInnovations,
@@ -45,7 +44,7 @@ class CurrentIIDOverrides:
     """Entry-only vectors, with their original scientific tags."""
     paths: frozendict[ShockName, ShockOverride]
     """Common or original-row paths, superseding entry values by name."""
-    starts: Int[np.ndarray, "..."]  # noqa: UP037 - jaxtyping shape string
+    starts: ReadOnlyHostArray
     """Actual computational entry periods in original caller order."""
 
     @property
@@ -230,7 +229,7 @@ def resolve_current_iid_overrides(  # noqa: C901, PLR0912 - shapes and demanded 
     return CurrentIIDOverrides(
         entries=frozendict(normalized_entries),
         paths=frozendict(normalized_paths),
-        starts=starts,
+        starts=read_only(starts),
     )
 
 
@@ -273,8 +272,10 @@ def gather_current_iid_overrides(
             active = bank.starts[rows] == period
         result[name] = CurrentIIDOverride(
             kind="base" if isinstance(item, BaseInnovations) else "physical",
-            values=values,
-            active=active,
+            values=frozen_host_array(values)
+            if isinstance(values, np.ndarray)
+            else values,
+            active=frozen_host_array(active),
         )
     return frozendict(result)
 

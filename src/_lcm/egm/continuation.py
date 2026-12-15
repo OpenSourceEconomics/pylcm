@@ -14,7 +14,7 @@ behind that boundary.
 """
 
 import functools
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Literal, cast
 
@@ -661,7 +661,7 @@ class _BoundContinuation:
                 left=read_counts, right=child_counts
             )
             # Linear mode: the reader returns the plain (value, marginal) pair.
-            target_value, target_marginal = cast(
+            target_value, target_marginal = cast(  # noqa: IMM008 - picks the linear arm of the child-read union, a tuple
                 "tuple[ScalarFloat, ScalarFloat]",
                 child_result,
             )
@@ -724,7 +724,7 @@ class _BoundContinuation:
             or len(result.query_status) != 1
         ):
             raise TypeError("An installed child query requires exactly one query slot.")
-        statuses = cast(
+        statuses = cast(  # noqa: IMM008 - drops the None arm; query_status was checked non-None above
             "tuple[QueryInputStatus, ...]",
             reduce_query_input_status(
                 statuses=result.query_status,
@@ -1858,7 +1858,7 @@ def _reduce_node_block_read_counts(
 
 
 def _joint_node_weights(
-    *, weight_vecs: Sequence[Float1D], node_indices: Sequence[IntND]
+    *, weight_vecs: tuple[Float1D, ...], node_indices: tuple[IntND, ...]
 ) -> tuple[FloatND, IntND]:
     """Return the child's joint node weights, carried with their common scale.
 

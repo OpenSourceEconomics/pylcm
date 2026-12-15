@@ -25,7 +25,12 @@ from _lcm.regime_building.value_adapter import DeclaredDerivedCategoricals
 from _lcm.regime_law import RegimeLaws
 from _lcm.simulation.initial_conditions import MISSING_CAT_CODE
 from _lcm.transition_plans import OriginalLotteryLayout, signature_with_state
-from _lcm.typing import DataclassInstance, EconFunctionArg, RegimeNamesToIds
+from _lcm.typing import (
+    DataclassInstance,
+    EconFunctionArg,
+    ReadOnlyHostArray,
+    RegimeNamesToIds,
+)
 from lcm.collective import CollectiveUtility
 from lcm.exceptions import RegimeInitializationError
 from lcm.grids import DiscreteGrid
@@ -232,7 +237,9 @@ def factor_fixed_components(
             | set(regime.derived_categoricals)
             | set(regime.state_transitions)
         )
-    splits, parts = _create_splits(regimes=merged, groups=groups, occupied=occupied)
+    splits, parts = _create_splits(
+        regimes=merged, groups=groups, occupied=frozenset(occupied)
+    )
     next_outputs = frozendict(
         {
             f"next_{name}": _recombine(name=f"next_{name}", code_by_parts=parts[name])
@@ -243,8 +250,13 @@ def factor_fixed_components(
     # Renaming must keep the original insertion slot. Canonical edge lowering
     # uses declaration order for lottery axes; pop-and-append permutes a mixed
     # annotated/unannotated Cartesian reduction even after its sizes are restored.
-    model_laws = _lower_state_laws(
-        laws=state_transitions, splits=splits, parts=parts, next_outputs=next_outputs
+    model_laws = dict(
+        _lower_state_laws(
+            laws=state_transitions,
+            splits=splits,
+            parts=parts,
+            next_outputs=next_outputs,
+        )
     )
     for name, split in splits.items():
         if name in model_states:
@@ -287,7 +299,7 @@ def factor_fixed_components(
             state_transitions=state_laws,
             functions=regime_functions,
             # Rewriting output dependencies preserves every kernel's kind.
-            joint_transitions=cast(
+            joint_transitions=cast(  # noqa: IMM008 - the rewrite returns its input kind; the checker sees the union
                 "frozendict[RegimeName, frozendict[str, JointTransition | Phased]]",
                 _lower_next_output_reads(
                     node=frozendict(
@@ -306,14 +318,14 @@ def factor_fixed_components(
         frozendict(model_states),
         frozendict(model_laws),
         # Lowering keeps each declaration's kind and replaces only its leaves.
-        cast(
-            "frozendict[FunctionName, FunctionEntry]",
-            frozendict(
-                {
-                    name: _lower_next_output_reads(node=func, next_outputs=next_outputs)
-                    for name, func in functions.items()
-                }
-            ),
+        frozendict(
+            {
+                name: cast(
+                    "FunctionEntry",
+                    _lower_next_output_reads(node=func, next_outputs=next_outputs),
+                )
+                for name, func in functions.items()
+            }
         ),
         splits,
     )
@@ -323,9 +335,9 @@ def _lower_state_laws(
     *,
     laws: frozendict[StateName, StateTransitionEntry],
     splits: frozendict[str, FixedComponentSplit],
-    parts: frozendict[str, np.ndarray],
+    parts: frozendict[str, ReadOnlyHostArray],
     next_outputs: frozendict[str, Callable[..., DiscreteState]],
-) -> dict[StateName, StateTransitionEntry]:
+) -> frozendict[StateName, StateTransitionEntry]:
     """Normalize the original graph before decomposing any annotated producer.
 
     Both the restricted law and its original-lottery descriptor must inherit
@@ -349,7 +361,7 @@ def _lower_state_laws(
             if name in splits
             else normalized
         )
-    return lowered
+    return frozendict(lowered)
 
 
 def _lower_next_output_reads(  # noqa: PLR0911 — one return per declaration kind
@@ -441,14 +453,12 @@ def rename_split_params(
         block = params[regime_name]
         if not isinstance(block, Mapping):
             continue
-        regime_params = _rename_law_params(params=block, splits=splits)
-        for target in regime_names & block.keys():
-            target_params = block[target]
-            if isinstance(target_params, Mapping):
-                regime_params[target] = _rename_law_params(
-                    params=target_params, splits=splits
-                )
-        renamed[regime_name] = frozendict(regime_params)
+        # Every replaced key is already in the block, so it keeps its slot.
+        renamed[regime_name] = _rename_law_params(params=block, splits=splits) | {
+            target: _rename_law_params(params=target_params, splits=splits)
+            for target in regime_names & block.keys()
+            if isinstance(target_params := block[target], Mapping)
+        }
     return cast("UserParams", frozendict(renamed))
 
 
@@ -456,7 +466,7 @@ def _rename_law_params(
     *,
     params: UserParams,
     splits: frozendict[str, FixedComponentSplit],
-) -> dict[str, UserParamsNode]:
+) -> frozendict[str, UserParamsNode]:
     """Rename function slots without inspecting their parameter payloads."""
     renamed = dict(params)
     for name in splits:
@@ -466,7 +476,7 @@ def _rename_law_params(
         if replacement in params:
             raise ValueError(f"Parameters declare both {key!r} and {replacement!r}.")
         renamed[replacement] = renamed.pop(key)
-    return renamed
+    return frozendict(renamed)
 
 
 def _fail_if_value_grid_is_factored(
@@ -536,14 +546,14 @@ def _create_splits(
     *,
     regimes: frozendict[str, Regime],
     groups: frozendict[str, tuple[int, ...]],
-    occupied: set[str],
+    occupied: frozenset[str],
 ) -> tuple[
     frozendict[StateName, FixedComponentSplit],
-    frozendict[StateName, np.ndarray],
+    frozendict[StateName, ReadOnlyHostArray],
 ]:
     """Resolve every original carrier before replacing any grid or law."""
     splits: dict[str, FixedComponentSplit] = {}
-    parts: dict[str, np.ndarray] = {}
+    parts: dict[str, ReadOnlyHostArray] = {}
     for name, grouping in groups.items():
         taken = sorted({f"{name}_rest", f"{name}_fixed"} & occupied)
         if taken:
@@ -569,6 +579,7 @@ def _create_splits(
             _, table = _group_codes(
                 name=name, fixed_component=grouping, n_codes=len(grid.codes)
             )
+            table.flags.writeable = False
             grids[regime_name] = grid
             parts[name] = table
         if not grids:

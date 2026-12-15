@@ -182,13 +182,13 @@ def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
         )
         raise ValueError(msg)
 
-    state_columns = {
+    state_columns = frozenset(
         col for col in df.columns if col not in {"regime_name", "own_member"}
-    }
+    )
     _validate_state_columns(
         state_columns=state_columns,
         user_regimes=user_regimes,
-        initial_regimes=df["regime_name"].tolist(),
+        initial_regimes=frozenset(df["regime_name"].tolist()),
     )
 
     n_agents = len(df)
@@ -884,13 +884,13 @@ def _needs_param_preflight(value: UserParamsNode) -> bool:
 
 
 def _joint_variants(
-    *, raw: JointTransition | Phased, phase: Phase | None
+    *,
+    raw: JointTransition | Phased[JointTransition, JointTransition],
+    phase: Phase | None,
 ) -> tuple[JointTransition, ...]:
     """Return the requested phase variants of one joint declaration."""
     if isinstance(raw, Phased):
-        variants = cast(
-            "tuple[JointTransition, JointTransition]", (raw.solve, raw.simulate)
-        )
+        variants = (raw.solve, raw.simulate)
         return variants if phase is None else (variants[0 if phase == "solve" else 1],)
     return (raw,)
 
@@ -1297,9 +1297,9 @@ def array_from_series(
     ]
 
     # Replace internal "period" with user-facing "age"
-    display_params = [
+    display_params = tuple(
         coordinate_kind(ages) if p == "period" else p for p in indexing_params
-    ]
+    )
 
     level_mappings = _build_level_mappings_for_param(
         indexing_params=display_params,
@@ -1516,7 +1516,7 @@ def _grid_level_mapping(
 
 def _build_level_mappings_for_param(
     *,
-    indexing_params: list[str],
+    indexing_params: tuple[str, ...],
     grids: frozendict[str, DiscreteGrid],
     ages: TimeAxis,
     use_categorical_codes: bool = False,
@@ -1773,7 +1773,7 @@ def _map_level(*, mapping: _LevelMapping, level_values: pd.Index) -> np.ndarray:
 def _validate_and_reorder_levels(
     *,
     series: pd.Series,
-    expected_levels: list[str],
+    expected_levels: list[str],  # noqa: IMM001 - pandas boundary: compared with and handed to pandas level names
 ) -> pd.Series:
     """Validate MultiIndex level names and reorder to match expected order."""
     actual_names = list(series.index.names)
@@ -1807,9 +1807,9 @@ def _validate_and_reorder_levels(
 
 def _validate_state_columns(
     *,
-    state_columns: set[str],
+    state_columns: frozenset[str],
     user_regimes: frozendict[RegimeName, UserRegime],
-    initial_regimes: list[RegimeName],
+    initial_regimes: frozenset[RegimeName],
 ) -> None:
     """Validate that DataFrame columns match model states."""
     expected = _collect_state_names(
@@ -1833,14 +1833,16 @@ def _validate_state_columns(
                 if name in required_by:
                     required_by[name].append(regime_name)
         details = ", ".join(
-            _format_missing_state_detail(name=name, required_by=required_by[name])
+            _format_missing_state_detail(
+                name=name, required_by=tuple(required_by[name])
+            )
             for name in sorted(missing)
         )
         msg = f"Missing required state columns: {details}."
         raise ValueError(msg)
 
 
-def _format_missing_state_detail(*, name: str, required_by: list[str]) -> str:
+def _format_missing_state_detail(*, name: str, required_by: tuple[str, ...]) -> str:
     if name in PSEUDO_STATE_NAMES:
         return f"'{name}' (required for every agent)"
     if required_by:
@@ -1851,7 +1853,7 @@ def _format_missing_state_detail(*, name: str, required_by: list[str]) -> str:
 def _collect_state_names(
     *,
     user_regimes: frozendict[RegimeName, UserRegime],
-    initial_regimes: list[RegimeName],
+    initial_regimes: frozenset[RegimeName],
 ) -> frozenset[str]:
     """Collect all state names from initial regimes.
 

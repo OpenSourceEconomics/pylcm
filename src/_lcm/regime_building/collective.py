@@ -22,7 +22,7 @@ is the part the simulated draw shares with it.
 
 import inspect
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import jax
@@ -61,11 +61,11 @@ from lcm.typing import (
 def collective_argmax_and_readout(
     *,
     members: tuple[str, ...],
-    member_Q: dict[str, FloatND],
+    member_Q: frozendict[str, FloatND],
     feasibility: BoolND,
-    weights: dict[str, FloatND] | dict[str, float],
+    weights: frozendict[str, FloatND] | frozendict[str, float],
     action_axes: tuple[int, ...],
-) -> tuple[IntND, dict[str, FloatND], BoolND]:
+) -> tuple[IntND, frozendict[str, FloatND], BoolND]:
     r"""Like `collective_readout`, but also returns the shared argmax index.
 
     The solve-side readout (`collective_readout`) only needs the
@@ -100,10 +100,12 @@ def collective_argmax_and_readout(
         # without a reduction, so they keep their exact bits and their derivative.
         undefined = feasible[..., 0] & jnp.isnan(objective)
         dissolution = ~feasible[..., 0]
-        values = {
-            name: jnp.where(undefined, jnp.nan, jnp.where(dissolution, -jnp.inf, q))
-            for name, q in member_Q.items()
-        }
+        values = frozendict(
+            {
+                name: jnp.where(undefined, jnp.nan, jnp.where(dissolution, -jnp.inf, q))
+                for name, q in member_Q.items()
+            }
+        )
         return jnp.zeros(objective.shape, dtype=jnp.int32), values, dissolution
     objective = _actions_last(a=objective, action_axes=action_axes)
     (_, *best), argmax_flat, undefined = max_lexicographic_and_smallest_id(
@@ -123,21 +125,23 @@ def collective_argmax_and_readout(
     # every member publishes NaN so the solve's checks see it, and the index is
     # action zero. Without a feasible action the index is `NO_ID`.
     dissolution = argmax_flat == NO_ID
-    values = {
-        name: jnp.where(undefined, jnp.nan, jnp.where(dissolution, -jnp.inf, value))
-        for name, value in zip(members, best, strict=True)
-    }
+    values = frozendict(
+        {
+            name: jnp.where(undefined, jnp.nan, jnp.where(dissolution, -jnp.inf, value))
+            for name, value in zip(members, best, strict=True)
+        }
+    )
     return jnp.where(undefined | dissolution, 0, argmax_flat), values, dissolution
 
 
 def collective_readout(
     *,
     members: tuple[str, ...],
-    member_Q: dict[str, FloatND],
+    member_Q: frozendict[str, FloatND],
     feasibility: BoolND,
-    weights: dict[str, FloatND] | dict[str, float],
+    weights: frozendict[str, FloatND] | frozendict[str, float],
     action_axes: tuple[int, ...],
-) -> tuple[dict[str, FloatND], BoolND]:
+) -> tuple[frozendict[str, FloatND], BoolND]:
     r"""Argmax of the Pareto-weighted scalarization, then per-member readout.
 
     The members maximize the Pareto-weighted sum of their action values over
@@ -216,7 +220,7 @@ def member_tie_keys(*, readout: FloatND, weights: FloatND) -> tuple[FloatND, ...
     return (*jnp.unstack(jnp.where(decides, 0, readout), axis=-1), decider_value)
 
 
-def values_from_tie_keys(*, keys: Sequence[FloatND], weights: FloatND) -> FloatND:
+def values_from_tie_keys(*, keys: tuple[FloatND, ...], weights: FloatND) -> FloatND:
     """Return each member's value from its `member_tie_keys`, members trailing."""
     return jnp.where(
         _sole_decider(weights), keys[-1][..., None], jnp.stack(keys[:-1], axis=-1)
@@ -281,7 +285,7 @@ def decider_choice(
         ),
         where=feasible,
     )
-    at_choice = values_from_tie_keys(keys=keys, weights=weights)
+    at_choice = values_from_tie_keys(keys=tuple(keys), weights=weights)
     # A NaN value of the deciding member at a feasible action leaves the
     # discrete cell without a value: every member publishes NaN there, at
     # continuous action zero. A cell with no feasible action is worth `-inf`
@@ -394,8 +398,8 @@ def decider_expected_values(
 def _weighted_sum(
     *,
     members: tuple[str, ...],
-    member_Q: dict[str, FloatND],
-    weights: dict[str, FloatND] | dict[str, float],
+    member_Q: frozendict[str, FloatND],
+    weights: frozendict[str, FloatND] | frozendict[str, float],
 ) -> FloatND:
     """Scalarize the per-member Q into the Pareto-weighted objective Σ_κ λ_κ Q^κ.
 
@@ -556,14 +560,14 @@ class ParetoWeights:
     the action it helps choose.
     """
 
-    compute: Callable[..., dict[str, FloatND]]
+    compute: Callable[..., frozendict[str, FloatND]]
     """Return the weights the objective uses at one cell, keyed by member.
 
     Normalized under the `"pointwise"` convention; the declared values under
     `"none"`.
     """
 
-    declared: Callable[..., dict[str, FloatND]]
+    declared: Callable[..., frozendict[str, FloatND]]
     """Return the DECLARED weights at one cell, before any normalization.
 
     What the admissibility check reads: normalizing turns a total of zero into
@@ -667,15 +671,17 @@ def build_pareto_weights(
     arg_names = unique_in_order(arg for _, _, args in per_member for arg in args)
     normalization = "pointwise" if objective is None else objective.normalization
 
-    @with_signature(args=list(arg_names), return_annotation="dict[str, FloatND]")
-    def declared_weights(**kwargs: ParamsLeaf) -> dict[str, FloatND]:
-        return {
-            name: jnp.asarray(func(**{arg: kwargs[arg] for arg in args}))
-            for name, func, args in per_member
-        }
+    @with_signature(args=list(arg_names), return_annotation="frozendict[str, FloatND]")
+    def declared_weights(**kwargs: ParamsLeaf) -> frozendict[str, FloatND]:
+        return frozendict(
+            {
+                name: jnp.asarray(func(**{arg: kwargs[arg] for arg in args}))
+                for name, func, args in per_member
+            }
+        )
 
-    @with_signature(args=list(arg_names), return_annotation="dict[str, FloatND]")
-    def compute(**kwargs: ParamsLeaf) -> dict[str, FloatND]:
+    @with_signature(args=list(arg_names), return_annotation="frozendict[str, FloatND]")
+    def compute(**kwargs: ParamsLeaf) -> frozendict[str, FloatND]:
         raw = declared_weights(**kwargs)
         if normalization == "pointwise" and len(raw) > 1:
             names = members
@@ -703,9 +709,9 @@ def build_pareto_weights(
             # different reduction tree and hence a different normalizer. The
             # scale is itself order-invariant, so it does not reintroduce one.
             total = sum_in_value_order(values=scaled)
-            return {
-                name: share / total for name, share in zip(names, scaled, strict=True)
-            }
+            return frozendict(
+                {name: share / total for name, share in zip(names, scaled, strict=True)}
+            )
         return raw
 
     return ParetoWeights(

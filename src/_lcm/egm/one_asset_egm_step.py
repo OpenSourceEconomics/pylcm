@@ -83,7 +83,8 @@ def _flatten_egm_savings_support_with_keys(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_egm_savings_support(
-    _aux: None, children: Iterable[PytreeChild]
+    _aux: None,
+    children: Iterable[PytreeChild],  # noqa: IMM001 - JAX hands pytree children to this unflatten callback
 ) -> _EGMSavingsSupport:
     """Restore compiler descriptors and temporary batch axes without scalar checks."""
     leaves = tuple(children)

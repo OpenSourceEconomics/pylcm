@@ -625,7 +625,9 @@ def _engine_counts() -> tuple[int, int]:
     prepare = action_streaming._prepare_action_call
 
     def recording(
-        *, action_names: tuple[ActionName, ...], kwargs: dict[ReferenceName, QAndFArg]
+        *,
+        action_names: tuple[ActionName, ...],
+        kwargs: frozendict[ReferenceName, QAndFArg],
     ) -> tuple[
         tuple[jax.Array, ...], frozendict[ReferenceName, QAndFArg], tuple[int, ...], int
     ]:

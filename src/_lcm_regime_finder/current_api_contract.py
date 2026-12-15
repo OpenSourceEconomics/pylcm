@@ -41,6 +41,7 @@ _SCHEDULES_FILES = (
     'e9ccb9f3112256835793d6fee7f64652741b9ba703bb06de2a38274ff044e008',
     '4c54020709d30dd2844645294cb0241a0136e41b1916f7f6b6406615fca7f0d7',
     '1aee557f3bccce99b503c019fe3a33a337b6e094cbfc3924a7bdfdd79539aaac',
+    '3c08c1c74bd5f6f61fb1d9d4507dc68006e1fed19b5132ab5d8cdac9891a7d37',
 )
 _AUTHORITIES = frozendict({
     '_lcm.regime_building.schedules._PeriodDispatch': (
@@ -48,6 +49,8 @@ _AUTHORITIES = frozendict({
          ('a6d5b3e9a861607d4e77f1b686e54ef817811db3b30dc8dbe474fd433ca6c64e',)),
         ('7342ffcf01253290e261e7b4e19cd1dab5194b70b526ab28f08f47159a62dc71',
          _SCHEDULES_FILES),
+        ('2729d4d1fa92d4a54c267e22684fe5da35c887002eebedac5cb53b3078165eb9',
+         ('3c08c1c74bd5f6f61fb1d9d4507dc68006e1fed19b5132ab5d8cdac9891a7d37',)),
     ),
     '_lcm.regime_building.schedules._Constant': (
         'fe6981c389240bef8b46ba9708461d971ccae11c7196c488181ae7327eeb09f3',
@@ -72,7 +75,7 @@ _AUTHORITIES = frozendict({
     '_lcm.regime_building.value_adapter.ValueAdapter': (
         ('23a580f312bb25e5eab9352cfb7b3d8a273d5abc0d03f228c7fcf9cfb316f057',
          ('1c6b01ae4b8b785ede75b72778292fe43c1f8b7a15da05d4053957f7988b52e8',
-          'e2c8684a99ec25cf00e0263a497aaee47930a0ec8e2f31b0dc9b365e0f8670da')),
+          '02253c66a4e8e3418f4302994f3baba69d5cbdb9ada4b51aae85babed3509279')),
         ('46d796380a1afe65bf0c94fe9264db510394599c4a34f2adcfd949e94849c5b5',
          ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',)),
     ),
@@ -100,7 +103,7 @@ _NATIVE_CALL_SOURCES = frozendict({
     '_lcm.regime_building.value_adapter.ValueAdapter': frozenset({
         ('1c6b01ae4b8b785ede75b72778292fe43c1f8b7a15da05d4053957f7988b52e8',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
-        ('e2c8684a99ec25cf00e0263a497aaee47930a0ec8e2f31b0dc9b365e0f8670da',
+        ('02253c66a4e8e3418f4302994f3baba69d5cbdb9ada4b51aae85babed3509279',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',
          '991053e32d97e7ea21bf0cb93648389d63d2cb6133e858de90074786457ed618'),
@@ -116,7 +119,7 @@ _CONVERTER_SOURCES = frozendict({
     'as_canonical_float': 'ef6ed4b3697c23cb57c944670ecdee2982143e2517e21a891cd289001b62b2b9',
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
 })
-_CONVERTER_FILE = 'ad663c3461f511b64bdbad3fc9741d1ee54e18c2c3df52555cbb6c1a2cace29e'
+_CONVERTER_FILE = 'aaac9a8cfceeebf3d1e52fcfbf23b86a12f0b1bc3049ef4bb7db8a8ded2af786'
 _TEMPORAL_FILE = 'f77240585c442ef52a3966de97a5fd2d4ba1d03a47c6fb1a286044ee61729eee'
 _TEMPORAL_FACTORY = 'd02518d4dc773dfd14f399d4dba039cc188240313946a1d8e3b47b0d9b426100'
 _TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
@@ -127,6 +130,8 @@ _SCHEDULE_CALLS = frozendict({
         ('a6d5b3e9a861607d4e77f1b686e54ef817811db3b30dc8dbe474fd433ca6c64e', '1bd55955bb84d7c82e795f10fb7af96251135a20d696fc6e1b45eda0483f5c5e'),
         *((file, 'eafb6be26a9b656e4b328b329e5f477d0583afe6e0868504616bedd39692d843')
           for file in _SCHEDULES_FILES),
+        ('3c08c1c74bd5f6f61fb1d9d4507dc68006e1fed19b5132ab5d8cdac9891a7d37',
+         '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
     }),
     '_lcm.regime_building.schedules._Constant': frozenset({
         ('a6d5b3e9a861607d4e77f1b686e54ef817811db3b30dc8dbe474fd433ca6c64e', '704df376d94dc6edb0d84f0902332f4c2f7ffd0813b85be19506ef538701ee1b'),

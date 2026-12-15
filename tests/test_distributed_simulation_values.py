@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 
 from _lcm.simulation.runtime import CompiledSimulationProgram
-from _lcm.simulation.simulate import AgentChunkKwargs, AgentChunkResults
+from _lcm.simulation.simulate import AgentChunkInputs, AgentChunkResults
 from _lcm.solution.artifacts import OwnedSolutionView
 from _lcm.typing import PytreeValue
 from lcm import (
@@ -407,9 +407,9 @@ def test_fixed_inner_agent_width_survives_outer_device_alignment(
     run_chunk = simulation._simulate_agent_chunk
     prepare = SimulationRuntime._prepare_materialized
 
-    def observe_chunk(**call: Unpack[AgentChunkKwargs]) -> AgentChunkResults:
-        chunks.append(call["initial_regime_ids"].shape[0])
-        return run_chunk(**call)
+    def observe_chunk(*, inputs: AgentChunkInputs) -> AgentChunkResults:
+        chunks.append(inputs.initial_regime_ids.shape[0])
+        return run_chunk(inputs=inputs)
 
     def observe_width(
         self: SimulationRuntime, **call: Unpack[PrepareMaterializedKwargs]

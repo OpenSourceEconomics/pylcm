@@ -1,7 +1,7 @@
 """Bind the genuine nested NB floor and preserve all executed native summaries."""
 
 import functools
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -40,7 +40,7 @@ def _tuple_roles(*, roles: OutputRoleTree) -> BoundedResult[tuple[OutputRoleTree
     """Narrow an actual bounded role record after checking its tuple structure."""
     if type(roles) is not BoundedResult or type(roles.output) is not tuple:
         raise TypeError("A nested NB program must declare bounded tuple roles.")
-    return cast("BoundedResult[tuple[OutputRoleTree, ...]]", roles)
+    return cast("BoundedResult[tuple[OutputRoleTree, ...]]", roles)  # noqa: IMM008 - narrows the checked generic record; output type checked above
 
 
 def _floor_template(*, shape: tuple[int, ...], offsets: Float1D) -> PreparedNestedFloor:
@@ -93,7 +93,7 @@ def with_keeper_floor(
         or len(result.output) != _NATIVE_CONDITIONAL_ARITY
     ):
         raise TypeError("A nested NB keeper must retain genuine conditional channels.")
-    native = cast("BoundedResult[tuple[PytreeValue, ...]]", result)
+    native = cast("BoundedResult[tuple[PytreeValue, ...]]", result)  # noqa: IMM008 - narrows the checked generic record; output type checked above
     output: tuple[PytreeValue, ...] = (*native.output, prepared)
     return BoundedResult(
         output=output,
@@ -176,7 +176,7 @@ def prepare_nested_inner_kernels(
 def fold_executed_summaries(
     *,
     keeper: KernelOutput,
-    candidates: Sequence[OuterCandidateResult],
+    candidates: tuple[OuterCandidateResult, ...],
     floor_mismatch: BoolND,
 ) -> tuple[
     tuple[BoundInputStatus, ...],

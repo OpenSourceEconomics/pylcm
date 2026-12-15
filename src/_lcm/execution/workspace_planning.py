@@ -372,13 +372,13 @@ class BoundedWidthSelector:
                 for axis in self.axes
             }
         )
-        self._decisions: list[WidthDecision] = []
-        self._seen: set[frozendict[str, int]] = set()
-        self._last_refused: dict[str, int] = {}
-        self._shrunk: list[str] = []
+        self._decisions: list[WidthDecision] = []  # noqa: IMM001 - width-search state, advanced by every evaluated proposal
+        self._seen: set[frozendict[str, int]] = set()  # noqa: IMM001 - width-search state, advanced by every evaluated proposal
+        self._last_refused: dict[str, int] = {}  # noqa: IMM001 - width-search state, advanced by every evaluated proposal
+        self._shrunk: list[str] = []  # noqa: IMM001 - width-search state, advanced by every evaluated proposal
         self._best: WidthDecision | None = None
         self._refining = False
-        self._refine_queue: list[str] = []
+        self._refine_queue: list[str] = []  # noqa: IMM001 - width-search state, advanced by every evaluated proposal
         self._ceiling: int | None = None
         self._spent = 0
         self._pending: frozendict[str, int] | None = self._seed()
@@ -462,7 +462,7 @@ class BoundedWidthSelector:
         if admitted:
             self._best = decision
             self._refining = True
-            self._refine_queue = [
+            self._refine_queue = [  # noqa: IMM009 - width-search state, advanced by every evaluated proposal
                 name
                 for name in _most_recent_first(names=tuple(self._shrunk))
                 if name in self._last_refused

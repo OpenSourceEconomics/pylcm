@@ -41,13 +41,15 @@ from tests.solution.test_pipelined_lowering import (
 
 class _WaveKwargs(TypedDict):
     new_lowerings: backward_induction._LoweringWave
-    resolved_programs: dict[backward_induction._CoreCandidate, ResolvedCoreProgram]
-    all_layouts: dict[backward_induction._CoreTriple, ResolvedOutputLayout]
-    internal_templates: dict[
+    resolved_programs: frozendict[
+        backward_induction._CoreCandidate, ResolvedCoreProgram
+    ]
+    all_layouts: frozendict[backward_induction._CoreTriple, ResolvedOutputLayout]
+    internal_templates: frozendict[
         backward_induction._CoreCandidate,
         frozendict[ReferenceName, ShapeDtypePytree],
     ]
-    donations: dict[
+    donations: frozendict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]
@@ -122,20 +124,22 @@ def _wave_kwargs(
     }
     kwargs: _WaveKwargs = {
         "new_lowerings": tuple((key, candidates[key]) for key in keys),
-        "resolved_programs": resolved,
-        "all_layouts": {
-            triple: resolve_output_layout(
-                core_key=triple[2],
-                value_template=wealth,
-                state_order=("wealth",),
-                output_roles=VALUE,
-            )
-            for triple, _ in candidates.values()
-        },
-        "internal_templates": {
-            candidate: frozendict({}) for candidate in candidates.values()
-        },
-        "donations": dict.fromkeys(candidates.values(), ()),
+        "resolved_programs": frozendict(resolved),
+        "all_layouts": frozendict(
+            {
+                triple: resolve_output_layout(
+                    core_key=triple[2],
+                    value_template=wealth,
+                    state_order=("wealth",),
+                    output_roles=VALUE,
+                )
+                for triple, _ in candidates.values()
+            }
+        ),
+        "internal_templates": frozendict(
+            {candidate: frozendict({}) for candidate in candidates.values()}
+        ),
+        "donations": frozendict(dict.fromkeys(candidates.values(), ())),
         "ages": AgeGrid(start=0, inclusive_stop=1, step="Y"),
         "n_triples_per_lowering": frozendict.fromkeys(keys, 1),
         "log_kernel_memory": False,

@@ -51,6 +51,7 @@ from _lcm.typing import (
     QAndFKwargs,
     QueryArguments,
     QueryKey,
+    ReadOnlyHostArray,
 )
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import vary_carry_like_body
@@ -108,7 +109,7 @@ def draw_rows(*, node: QueryNode) -> int:
     carries the mass where no composition action is available when its draws
     avoid that mass.
     """
-    rule = cast("tuple[MonteCarlo | QuasiMonteCarlo, tuple[int, ...]]", node.sample)[0]
+    rule, _ = _sample(node=node)
     return rule.n + (node.draw_condition is not None)
 
 
@@ -134,7 +135,7 @@ def default_chunk_size(*, definitions: frozendict[QueryKey, QueryNode]) -> int:
 @functools.cache
 def _uniforms(
     *, rule: MonteCarlo | QuasiMonteCarlo, period: int, owner: str, dimension: int
-) -> np.ndarray:
+) -> ReadOnlyHostArray:
     """One point of the unit cube per sample, fixed by the rule, period and owner."""
     encoded = json.dumps(
         # Frozen identity: the tag seeds the draws and keeps its spelling.
@@ -165,9 +166,7 @@ def sample_uniforms(*, node: QueryNode) -> np.ndarray:
     The row that carries the mass without an available composition action gets
     the cube's centre; its value is the stay value, which reads no drawn axis.
     """
-    rule, kept = cast(
-        "tuple[MonteCarlo | QuasiMonteCarlo, tuple[int, ...]]", node.sample
-    )
+    rule, kept = _sample(node=node)
     plan = node.context.current_iid_plans.get(node.read.period)
     groups = 0 if plan is None else len(plan.bindings)
     uniforms = _uniforms(
@@ -524,6 +523,30 @@ def pinned_support(
     return jnp.asarray(pinned[0], jnp.int32), jnp.asarray(pinned[1], jnp.int32)
 
 
+def _sample(*, node: QueryNode) -> tuple[MonteCarlo | QuasiMonteCarlo, tuple[int, ...]]:
+    """A drawn query's rule and the groups it keeps as a product."""
+    if node.sample is None:
+        raise ValueError("The query draws no sample.")
+    return node.sample
+
+
+def _available_nodes(*, node: QueryNode) -> tuple[int, tuple[bool, ...]]:
+    """The collapsed group's column and where its composition action is available."""
+    if node.available_nodes is None:
+        raise ValueError("The query enumerates every node.")
+    return node.available_nodes
+
+
+def _pinned(
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
+) -> tuple[np.ndarray, np.ndarray]:
+    """`_pinned_rows` of a query whose support is pinned."""
+    rows = _pinned_rows(name=name, definitions=definitions)
+    if rows is None:
+        raise ValueError("The query's support is not pinned.")
+    return rows
+
+
 def _pinned_rows(
     *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[np.ndarray, np.ndarray] | None:
@@ -778,15 +801,16 @@ def _reads(
     states: frozenset[str] | None,
     copies: bool = True,
 ) -> frozenset[_FrameCell] | None:
-    parts = [
+    parts = (
         _projection_reads(key=key, definitions=definitions, states=states),
         _guard_reads(key=key, definitions=definitions),
         _observation_reads(key=key, definitions=definitions),
-    ]
-    if any(part is None for part in parts):
+    )
+    known = tuple(part for part in parts if part is not None)
+    if len(known) != len(parts):
         return None
     return frozenset().union(
-        *cast("list[frozenset[_FrameCell]]", parts),
+        *known,
         _copied_cells(key=key, definitions=definitions) if copies else (),
     )
 
@@ -859,7 +883,9 @@ def read_columns(
             if part is None:
                 return every
             pending.extend(part)
-    seen = _closed_reads(pending=pending, ancestor=ancestor, definitions=definitions)
+    seen = _closed_reads(
+        pending=tuple(pending), ancestor=ancestor, definitions=definitions
+    )
     if seen is None:
         return every
     return frozenset(shock for owner, shock in seen if owner == ancestor) & every
@@ -867,10 +893,10 @@ def read_columns(
 
 def _closed_reads(
     *,
-    pending: list[_FrameCell],
+    pending: tuple[_FrameCell, ...],
     ancestor: str,
     definitions: frozendict[QueryKey, QueryNode],
-) -> set[_FrameCell] | None:
+) -> frozenset[_FrameCell] | None:
     """Frame cells that fix the given ones, followed up to an ancestor's frame.
 
     - A cell of a frame below the ancestor follows the parent cell it copies
@@ -880,6 +906,7 @@ def _closed_reads(
 
     None when one of these is not attributable.
     """
+    stack = list(pending)
     seen: set[_FrameCell] = set()
     expanded: set[str] = set()
     top = definitions[ancestor]
@@ -892,8 +919,8 @@ def _closed_reads(
         )
         if is_observed
     }
-    while pending:
-        cell = pending.pop()
+    while stack:
+        cell = stack.pop()
         if cell in seen:
             continue
         seen.add(cell)
@@ -906,10 +933,10 @@ def _closed_reads(
             )
             if realising is None:
                 return None
-            pending.extend(realising)
+            stack.extend(realising)
         if owner == ancestor or ancestor not in definitions[owner].ancestors:
             continue
-        pending.extend(
+        stack.extend(
             copied
             for copied in _copied_cells(key=owner, definitions=definitions)
             if copied[1] == cell[1]
@@ -920,8 +947,8 @@ def _closed_reads(
         determinants = _frame_determinants(key=owner, definitions=definitions)
         if determinants is None:
             return None
-        pending.extend(determinants)
-    return seen
+        stack.extend(determinants)
+    return frozenset(seen)
 
 
 def continuation_columns(
@@ -959,20 +986,17 @@ def continuation_columns(
             for step in (*chain[chain.index(ancestor) + 1 :], name)
         ),
     )
-    if reads is None or any(part is None for part in parts):
+    known = tuple(part for part in parts if part is not None)
+    if reads is None or len(known) != len(parts):
         return None
     seen = _closed_reads(
-        pending=[
+        pending=(
             *(
                 (name, shock)
                 for shock in _frame_shocks(key=name, definitions=definitions) & reads
             ),
-            *(
-                cell
-                for part in cast("tuple[frozenset[_FrameCell], ...]", parts)
-                for cell in part
-            ),
-        ],
+            *(cell for part in known for cell in part),
+        ),
         ancestor=ancestor,
         definitions=definitions,
     )
@@ -1093,7 +1117,7 @@ def _drawn_codes(
     its sample and an observed shock by its row.
     """
     node = definitions[key]
-    _, kept = cast("tuple[MonteCarlo | QuasiMonteCarlo, tuple[int, ...]]", node.sample)
+    _, kept = _sample(node=node)
     plan = _plan(node=node)
     own = () if plan is None else plan.bindings
     size = 1 if plan is None else plan.indices.shape[0]
@@ -1440,10 +1464,7 @@ class InformationQueryCell:
         rows = (
             np.arange(self._size(name=name, node=node))
             if pinned is None
-            else cast(
-                "tuple[np.ndarray, np.ndarray]",
-                _pinned_rows(name=name, definitions=self.definitions),
-            )[0]
+            else _pinned(name=name, definitions=self.definitions)[0]
         )
         rows = rows if classes is None else rows[classes[0]]
         # A stored read computes nothing per entry that a group could share.
@@ -1584,7 +1605,7 @@ class InformationQueryCell:
         """
         node = self.node
         plan = cast("CurrentIIDPlan", _plan(node=node))
-        column, available = cast("tuple[int, tuple[bool, ...]]", node.available_nodes)
+        column, available = _available_nodes(node=node)
         group, _, nodes = plan.bindings[column]
         site = CurrentIIDPlan(
             bindings=(plan.bindings[column],),
@@ -1760,9 +1781,7 @@ class InformationQueryCell:
         among the nodes where the composition action is available, and a last
         sample per kept row stands for the rest of its mass at full sample weight.
         """
-        rule, kept = cast(
-            "tuple[MonteCarlo | QuasiMonteCarlo, tuple[int, ...]]", node.sample
-        )
+        rule, kept = _sample(node=node)
         bindings = () if plan is None else plan.bindings
         drawn = tuple(column for column in range(len(bindings)) if column not in kept)
         uniforms = cast("FloatND", fixed[_DRAWS])
@@ -2213,10 +2232,7 @@ class InformationQueryCell:
         rows = jnp.asarray(
             first
             if pinned_support(name=self.name, definitions=self.definitions) is None
-            else cast(
-                "tuple[np.ndarray, np.ndarray]",
-                _pinned_rows(name=self.name, definitions=self.definitions),
-            )[0][first],
+            else _pinned(name=self.name, definitions=self.definitions)[0][first],
             dtype=jnp.int32,
         )
 
@@ -2512,7 +2528,7 @@ def _with_unavailable_nodes(
 def _standing_rows(*, node: QueryNode) -> np.ndarray:
     """Whether each plan row of a query realises the node standing for the nodes
     where its composition action is unavailable (`QueryNode.available_nodes`)."""
-    column, available = cast("tuple[int, tuple[bool, ...]]", node.available_nodes)
+    column, available = _available_nodes(node=node)
     plan = cast("CurrentIIDPlan", _plan(node=node))
     return ~np.asarray(available)[np.asarray(plan.indices)[:, column]]
 

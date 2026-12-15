@@ -148,7 +148,7 @@ def test_map_coordinates_gradient_is_correct_on_node() -> None:
     grid = jnp.arange(10.0) ** 2
 
     def interpolate(coordinate: FloatND) -> FloatND | IntND:
-        return map_coordinates(input=grid, coordinates=[jnp.atleast_1d(coordinate)])[0]
+        return map_coordinates(input=grid, coordinates=(jnp.atleast_1d(coordinate),))[0]
 
     for node in (1.0, 2.0, 3.0):
         slope = float(grid[int(node) + 1] - grid[int(node)])

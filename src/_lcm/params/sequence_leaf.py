@@ -29,7 +29,7 @@ class UserSequenceLeaf:
         """The immutable sequence captured at construction."""
         return self._data
 
-    def __init__(self, data: Sequence[LeafEntry]) -> None:
+    def __init__(self, data: Sequence[LeafEntry]) -> None:  # noqa: IMM001 - user params input, frozen right here
         self._data = tuple(_make_immutable(v) for v in data)
 
     def __repr__(self) -> str:

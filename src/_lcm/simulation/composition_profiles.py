@@ -242,7 +242,7 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             concrete_widths = _concrete_widths(
                 program=program, n_agents=n_agents, widths=widths
             )
-            return cast(
+            return cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
                 "tuple[ShapeDtypePytree, ...]",
                 inventory.runtime.lower_abstract(
                     program=program,
@@ -265,7 +265,7 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             n_agents=n_agents,
             widths=widths,
         )
-        return cast(
+        return cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
             "tuple[ShapeDtypePytree, ...]",
             inventory.compiled(
                 name=f"core:{family}",
@@ -341,8 +341,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             holders=holders,
             landings=bool(queries.landing_checks),
         )
-        projected = cast("frozendict[str, ShapeDtypePytree]", output[2])
-        paid = cast("frozendict[str, ShapeDtypePytree]", output[3])
+        projected = cast("frozendict[str, ShapeDtypePytree]", output[2])  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
+        paid = cast("frozendict[str, ShapeDtypePytree]", output[3])  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
         root = queries.definitions[queries.root]
         if root.state_updates:
             address = f"{name}:{queries.root}"
@@ -497,9 +497,9 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 .landing_checks
             ),
         )
-        selected_states = cast("frozendict[str, jax.ShapeDtypeStruct]", output[2])
+        selected_states = cast("frozendict[str, jax.ShapeDtypeStruct]", output[2])  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
         if selected_states:
-            updated_states[name] = cast(
+            updated_states[name] = cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
                 "frozendict[str, jax.ShapeDtypeStruct]",
                 inventory.operation(
                     function=apply_retained_state_updates,
@@ -516,8 +516,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             )
         source_answer, source_frame = originals.get(name, (answer, frame))
         names = regime.simulation.composition_queries[period].physical_names
-        source_physical = cast("frozendict[str, jax.ShapeDtypeStruct]", source_frame[0])
-        target_physical = cast("frozendict[str, jax.ShapeDtypeStruct]", frame[0])
+        source_physical = cast("frozendict[str, jax.ShapeDtypeStruct]", source_frame[0])  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
+        target_physical = cast("frozendict[str, jax.ShapeDtypeStruct]", frame[0])  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
         reporting_sources = {name} | {
             source for source, target, *_ in routes if target == name
         }

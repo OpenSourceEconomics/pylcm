@@ -18,7 +18,7 @@ from _lcm.bellman_compiler.frontend.context import (
     TargetContext,
 )
 from _lcm.bellman_compiler.frontend.support import unsupported
-from _lcm.bellman_compiler.ir.graph import VarName
+from _lcm.bellman_compiler.ir.graph import VarName, read_only_grid
 from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.solver.composition import (
     reached_regimes,
@@ -36,9 +36,9 @@ from _lcm.solution.grid_search import GridSearch
 from _lcm.typing import (
     ConstraintFunctionsMapping,
     EconFunctionsMapping,
-    HostArray,
     ParamsLeaf,
     QualifiedName,
+    ReadOnlyHostArray,
 )
 from lcm.exceptions import GridInitializationError
 from lcm.grids import IrregSpacedGrid
@@ -47,7 +47,7 @@ from lcm.typing import (
 )
 
 # Every target's state-grid values, None where a grid cannot be materialized.
-type TargetGrids = frozendict[RegimeName, frozendict[VarName, HostArray | None]]
+type TargetGrids = frozendict[RegimeName, frozendict[VarName, ReadOnlyHostArray | None]]
 
 
 # ------------------------------------------------------------------------- deciding
@@ -238,16 +238,16 @@ def _resolved[F: (EconFunctionsMapping, ConstraintFunctionsMapping)](
     )
 
 
-def grid_values(grid: Grid) -> HostArray | None:
+def grid_values(grid: Grid) -> ReadOnlyHostArray | None:
     """Return a grid's points.
 
     NaN placeholders (of the right size) when the points come from the parameters,
     None when the grid cannot be materialized at all.
     """
     if _runtime_grid(grid):
-        return np.full(grid.n_points, np.nan)
+        return read_only_grid(np.full(grid.n_points, np.nan))
     try:
-        return np.asarray(grid.to_jax())
+        return read_only_grid(grid.to_jax())
     except GridInitializationError:
         return None
 
@@ -354,8 +354,8 @@ def solver_model_context(
         action_names=tuple(sas.action_names),
         grids=frozendict(
             {
-                **{k: np.asarray(v) for k, v in states.items()},
-                **{k: np.asarray(v) for k, v in sas.actions.items()},
+                **{k: read_only_grid(v) for k, v in states.items()},
+                **{k: read_only_grid(v) for k, v in sas.actions.items()},
             }
         ),
         fixed=fixed,

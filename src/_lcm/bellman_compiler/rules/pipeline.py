@@ -18,7 +18,7 @@ GRAPH_RULES: tuple[GraphRule, ...] = (SHARED_DRAWS, SCOPES, ADDITIVE_SPLIT)
 
 def run_graph_rules(
     *, ir: BellmanIR, enabled: frozenset[RuleName], flat: FlatParamsView
-) -> list[Decision]:
+) -> tuple[Decision, ...]:
     """Run every graph rule on `ir` in order; return their decisions."""
     target = GraphTarget(ir=ir, enabled=enabled, flat=flat)
-    return [d for rule in GRAPH_RULES for d in rule.run(target=target)]
+    return tuple(d for rule in GRAPH_RULES for d in rule.run(target=target))

@@ -35,9 +35,9 @@ from lcm import (
     categorical,
     fixed_transition,
 )
-from lcm.exceptions import UnsupportedOperationError
+from lcm.exceptions import RegimeInitializationError, UnsupportedOperationError
 from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
-from lcm.typing import BoolND, FloatND, IntND, RegimeName, ScalarInt
+from lcm.typing import BoolND, FloatND, IntND, RegimeName, ScalarInt, StateName
 from lcm_examples.iskhakov_et_al_2017 import WEALTH_GRID, dead
 from tests.test_models.deterministic.dcegm_variants import dcegm_retirement
 from tests.test_models.deterministic.retirement_only import retirement_edges
@@ -679,3 +679,31 @@ def test_an_aligned_read_of_an_endogenous_grid_problem_is_refused_until_produced
     """
     with pytest.raises(UnsupportedOperationError, match=r"not produced yet"):
         _retirement_model(projection=_wealth)
+
+
+def _failing_frame_shock_read(
+    *,
+    state: StateName,
+    helper: Callable[..., FloatND],
+    names: tuple[str, ...],
+    definitions: Mapping[str, QueryNode],
+) -> str:
+    del state, helper, names, definitions
+    """Stand in for a frame-shock read that fails."""
+    raise RuntimeError("projection sentinel")
+
+
+def test_a_failing_projection_analysis_raises_instead_of_an_unaligned_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failure while analysing a projection is raised, not read as unproved."""
+    from _lcm import outside_values  # noqa: PLC0415
+
+    built = _CASES["identity onto the same discrete grid"][0]()
+    definitions = _definitions(model=built, root="source")
+    key = _read_key(definitions=definitions, target="destination", depth=1)
+    monkeypatch.setattr(outside_values, "_read_frame_shocks", _failing_frame_shock_read)
+
+    with pytest.raises(RegimeInitializationError, match="projection sentinel") as info:
+        _reason(model=built, root="source", key=key)
+    assert isinstance(info.value.__cause__, RuntimeError)

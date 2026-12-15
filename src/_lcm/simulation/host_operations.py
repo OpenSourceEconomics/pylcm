@@ -121,14 +121,17 @@ class _ProfiledOperation:
 class ProfiledSimulationOperations:
     """Reuse compiled pure operations while admitting every call independently."""
 
-    cache: dict[Hashable, _ProfiledOperation] = dataclasses.field(
-        default_factory=dict, repr=False
+    cache: dict[Hashable, _ProfiledOperation] = dataclasses.field(  # noqa: IMM001 - cache: compiled operations of the model, mutated under lock
+        default_factory=dict,  # noqa: IMM003 - cache: compiled operations of the model, mutated under lock
+        repr=False,
     )
-    in_flight: dict[Hashable, Future[_ProfiledOperation]] = dataclasses.field(
-        default_factory=dict, repr=False
+    in_flight: dict[Hashable, Future[_ProfiledOperation]] = dataclasses.field(  # noqa: IMM001 - cache: operations being compiled, mutated under lock
+        default_factory=dict,  # noqa: IMM003 - cache: operations being compiled, mutated under lock
+        repr=False,
     )
-    builds: dict[Hashable, Callable[..., PytreeValue]] = dataclasses.field(
-        default_factory=dict, repr=False
+    builds: dict[Hashable, Callable[..., PytreeValue]] = dataclasses.field(  # noqa: IMM001 - cache: composed builder callables, mutated under lock
+        default_factory=dict,  # noqa: IMM003 - cache: composed builder callables, mutated under lock
+        repr=False,
     )
     """Callables composed by `built`, keyed by builder and input identities."""
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock, repr=False)

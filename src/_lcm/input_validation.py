@@ -107,7 +107,9 @@ def translate_validation_errors[T](
                 bound.apply_defaults()
                 raise error_type(
                     format_validation_error(
-                        class_name=cls.__name__, error=error, inputs=bound.arguments
+                        class_name=cls.__name__,
+                        error=error,
+                        inputs=frozendict(bound.arguments),
                     )
                 ) from error
 
@@ -149,7 +151,7 @@ def validate_field[T](
             format_validation_error(
                 class_name=owner,
                 error=error,
-                inputs={field_name: value},
+                inputs=frozendict({field_name: value}),
                 prefix=(field_name,),
             )
         ) from error
@@ -159,7 +161,7 @@ def format_validation_error(
     *,
     class_name: str,
     error: ValidationError,
-    inputs: dict[str, object],  # noqa: PAN001 - the caller's arguments, any kind
+    inputs: frozendict[str, object],  # noqa: PAN001 - the caller's arguments, any kind
     prefix: tuple[str, ...] = (),
 ) -> str:
     """Render each failing field path of `error` with its violated requirement.

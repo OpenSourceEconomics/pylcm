@@ -484,11 +484,13 @@ def _same_period_wbar(
     )
     projected = evaluate_projected_readers(
         readers=mapped_readers,
-        landing_states={
-            arg: target_nodes.states[arg]
-            for reader in edge_fold.projected_readers
-            for arg in reader.state_args
-        },
+        landing_states=frozendict(
+            {
+                arg: target_nodes.states[arg]
+                for reader in edge_fold.projected_readers
+                for arg in reader.state_args
+            }
+        ),
         other_values={
             arg: engine_values[arg]
             for reader in edge_fold.projected_readers
@@ -865,7 +867,7 @@ def test_fence_edge_consumer_rejects_every_argument_naming_a_target_node(
     ):
         _fence_edge_consumer(
             dag_pool=_FENCE_DAG_POOL,
-            seed_args=seed_args,
+            seed_args=frozenset(seed_args),
             edge_target="target",
             context="ctx",
         )
@@ -888,7 +890,7 @@ def test_fence_edge_consumer_accepts_arguments_naming_no_target_node(
     assert (
         _fence_edge_consumer(
             dag_pool=_FENCE_DAG_POOL,
-            seed_args=seed_args,
+            seed_args=frozenset(seed_args),
             edge_target="target",
             context="ctx",
         )

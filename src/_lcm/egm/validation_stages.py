@@ -10,7 +10,6 @@ import types
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass
 from functools import partial
-from typing import cast
 
 import jax
 import jax.core
@@ -49,7 +48,7 @@ from _lcm.solution.fingerprint import (
     _Reachable,
     _SemanticHasher,
 )
-from _lcm.typing import PytreeValue
+from _lcm.typing import PytreeValue, frozen_host_array
 from lcm.exceptions import ExecutionPlanningError
 from lcm.grids import DiscreteGrid
 from lcm.typing import ReferenceName
@@ -331,7 +330,7 @@ class ValidationRecipe:
     output_contracts: tuple[tuple[tuple[int, ...], str, bool], ...]
 
 
-def _dimension_indices(values: Sequence[int]) -> tuple[int, ...]:
+def _dimension_indices(values: Sequence[int]) -> tuple[int, ...]:  # noqa: IMM001 - JAX dimension-number fields; non-tuples refused below
     """Detach an original exact integer tuple without accepting mutable metadata."""
     if type(values) is not tuple or any(type(value) is not int for value in values):
         raise ExecutionPlanningError(
@@ -431,7 +430,9 @@ def _snapshot_nested_literal(
     return atom
 
 
-def _checked_jit_parameters(*, equation: JaxprEqn) -> dict[ReferenceName, _Static]:
+def _checked_jit_parameters(
+    *, equation: JaxprEqn
+) -> frozendict[ReferenceName, _Static]:
     expected = {
         "jaxpr",
         "in_shardings",
@@ -468,16 +469,18 @@ def _checked_jit_parameters(*, equation: JaxprEqn) -> dict[ReferenceName, _Stati
             "Validator JIT donation, layout, sharding or compiler options "
             "need their original execution contract."
         )
-    return {
-        name: (
-            _check_nested_graph(graph=value)
-            if name == "jaxpr"
-            else value
-            if name == "ctx_mesh"
-            else _static_value(value)
-        )
-        for name, value in equation.params.items()
-    }
+    return frozendict(
+        {
+            name: (
+                _check_nested_graph(graph=value)
+                if name == "jaxpr"
+                else value
+                if name == "ctx_mesh"
+                else _static_value(value)
+            )
+            for name, value in equation.params.items()
+        }
+    )
 
 
 def _check_nested_graph(*, graph: Jaxpr) -> Jaxpr:
@@ -504,10 +507,12 @@ def _check_nested_graph(*, graph: Jaxpr) -> Jaxpr:
         parameters = (
             _checked_jit_parameters(equation=equation)
             if equation.primitive is primitive_objects.jit_p
-            else {
-                name: _nested_parameter(value)
-                for name, value in equation.params.items()
-            }
+            else frozendict(
+                {
+                    name: _nested_parameter(value)
+                    for name, value in equation.params.items()
+                }
+            )
         )
         for atom in (*equation.invars, *equation.outvars):
             _check_nested_atom(atom=atom)
@@ -516,7 +521,8 @@ def _check_nested_graph(*, graph: Jaxpr) -> Jaxpr:
             equation.replace(
                 invars=invars,
                 outvars=list(equation.outvars),
-                params=parameters,
+                # JAX holds an equation's parameters as a dict.
+                params=dict(parameters),
             )
         )
     return graph.replace(
@@ -552,11 +558,13 @@ def _stage(*, equation: JaxprEqn) -> ValidationStage:
     parameters = (
         _checked_jit_parameters(equation=equation)
         if primitive is primitive_objects.jit_p
-        else {name: _nested_parameter(value) for name, value in equation.params.items()}
+        else frozendict(
+            {name: _nested_parameter(value) for name, value in equation.params.items()}
+        )
     )
     return ValidationStage(
         primitive=primitive,
-        parameters=frozendict(parameters),
+        parameters=parameters,
         context=context,
         identity=(
             "original_validator_stage",
@@ -576,34 +584,25 @@ def _call_validation(
     return function(**input_tree.unflatten(values))
 
 
-def _validation_operand(
-    *,
-    atom: Var | Literal,
-    variables: dict[Var, int],
-    literal_values: list[ProcessValue],
-    literal_base: int,
-) -> _ProcessOperand:
-    if isinstance(atom, Literal):
-        actual = jax.typeof(atom.val)
-        if (actual.shape, str(actual.dtype), actual.weak_type) != _aval_schema(
-            atom
-        ) or np.dtype(actual.dtype).kind not in "biufc":
-            raise ExecutionPlanningError(
-                "Validator literal changed its original dtype, shape or weak type."
-            )
-        literal_values.append(atom.val)
-        return literal_base + len(literal_values) - 1
-    if atom not in variables:
-        raise ExecutionPlanningError("Validator graph reads an undeclared binding.")
-    return variables[atom]
+def _checked_literal_value(atom: Literal) -> ProcessValue:
+    """Return a literal's value after checking it kept its original schema."""
+    actual = jax.typeof(atom.val)
+    if (actual.shape, str(actual.dtype), actual.weak_type) != _aval_schema(
+        atom
+    ) or np.dtype(actual.dtype).kind not in "biufc":
+        raise ExecutionPlanningError(
+            "Validator literal changed its original dtype, shape or weak type."
+        )
+    if isinstance(atom.val, np.ndarray) and atom.val.flags.writeable:
+        # A traced literal is the jaxpr's own constant, which nothing writes; it
+        # enters the stage environment, so it is held read-only like any operand.
+        return frozen_host_array(atom.val)
+    return atom.val
 
 
 def _literal_bindings(
-    *,
-    graph: Jaxpr,
-    initial_values: tuple[ProcessValue, ...],
-    variables: dict[Var, int],
-) -> tuple[tuple[ProcessValue, ...], dict[int, int]]:
+    *, graph: Jaxpr, initial_values: tuple[ProcessValue, ...]
+) -> tuple[tuple[ProcessValue, ...], frozendict[int, int]]:
     """Keep original literal values in dynamic ownership, outside cached code."""
     literals: list[ProcessValue] = []
     literal_base = len(initial_values)
@@ -614,16 +613,9 @@ def _literal_bindings(
     )
     for atom in atoms:
         if isinstance(atom, Literal) and id(atom) not in operands:
-            operands[id(atom)] = cast(
-                "int",
-                _validation_operand(
-                    atom=atom,
-                    variables=variables,
-                    literal_values=literals,
-                    literal_base=literal_base,
-                ),
-            )
-    return (*initial_values, *literals), operands
+            operands[id(atom)] = literal_base + len(literals)
+            literals.append(_checked_literal_value(atom))
+    return (*initial_values, *literals), frozendict(operands)
 
 
 def prepare_validation_recipe(
@@ -657,7 +649,7 @@ def prepare_validation_recipe(
             value=value, variable=variable, host_constant=False
         )
     initial_values, literal_operands = _literal_bindings(
-        graph=closed, initial_values=initial_values, variables=variables
+        graph=closed, initial_values=initial_values
     )
 
     def read(atom: Var | Literal) -> _ProcessOperand:

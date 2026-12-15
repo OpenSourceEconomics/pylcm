@@ -23,7 +23,7 @@ from _lcm.typing import DataclassInstance, PytreeValue
 from lcm.typing import ReferenceName
 
 # The wrapper built for each core, keyed by the core's identity and value input.
-type _Wrappers = dict[tuple[int, ReferenceName | None], Callable[..., PytreeValue]]
+type _Wrappers = dict[tuple[int, ReferenceName | None], Callable[..., PytreeValue]]  # noqa: IMM002 - cache: one wrapper per core across a publication, so a shared core keeps one wrapper
 
 
 def publish_member_axis(

@@ -93,7 +93,8 @@ def _flatten_override_with_keys(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_override(
-    metadata: tuple[Literal["base", "physical"]], children: Iterable[PytreeChild]
+    metadata: tuple[Literal["base", "physical"]],
+    children: Iterable[PytreeChild],  # noqa: IMM001 - jax pytree unflatten callback: children as JAX passes them
 ) -> CurrentIIDOverride:
     """Rebuild JAX's abstract/transform tree without widening checked inputs."""
     values, active = children
@@ -227,8 +228,8 @@ def apply_overrides(  # noqa: C901 - scalar law/support cases and dated activati
         correlated_bases, correlated_valid, requires_witness = _recover_correlated(
             group=group,
             params=params,
-            coordinates=coordinates,
-            informative=informative,
+            coordinates=frozendict(coordinates),
+            informative=frozendict(informative),
             addressed=addressed,
             admitted_correlation_support=admitted_correlation_support,
             identity=jnp.asarray(identity),
@@ -250,8 +251,8 @@ def _recover_correlated(
     *,
     group: ShockGroup,
     params: frozendict[ParameterName, LawInput],
-    coordinates: dict[ShockName, FloatND],
-    informative: dict[ShockName, BoolND],
+    coordinates: frozendict[ShockName, FloatND],
+    informative: frozendict[ShockName, BoolND],
     addressed: frozendict[ShockName, FloatND],
     admitted_correlation_support: BoolND | None,
     identity: BoolND,
@@ -274,8 +275,8 @@ def _recover_factor(
     *,
     group: ShockGroup,
     params: frozendict[ParameterName, LawInput],
-    coordinates: dict[ShockName, FloatND],
-    informative: dict[ShockName, BoolND],
+    coordinates: frozendict[ShockName, FloatND],
+    informative: frozendict[ShockName, BoolND],
     completion: frozendict[ShockName, FloatND] | None,
     admitted_correlation_support: BoolND | None,
     identity: BoolND,
@@ -622,39 +623,39 @@ def supplied_group_values(
             & jnp.all(factor == jnp.eye(len(group.shocks), dtype=factor.dtype))
         )
     elif not independent:
-        physical, correlated_valid = _finish_supplied_group(
+        finished, correlated_valid = _finish_supplied_group(
             group=group,
-            coordinates=coordinates,
-            informative=informative,
-            physical=physical,
+            coordinates=frozendict(coordinates),
+            informative=frozendict(informative),
+            physical=frozendict(physical),
             physical_names=physical_names,
             params=params,
             inputs=inputs,
             identity=jnp.asarray(identity),
             admitted_correlation_support=admitted_correlation_support,
         )
-        valid &= correlated_valid
+        return finished, valid & correlated_valid
     return frozendict(physical), valid
 
 
 def _finish_supplied_group(
     *,
     group: ShockGroup,
-    coordinates: dict[ShockName, FloatND],
-    informative: dict[ShockName, BoolND],
-    physical: dict[ShockName, FloatND | IntND],
-    physical_names: set[ShockName],
+    coordinates: frozendict[ShockName, FloatND],
+    informative: frozendict[ShockName, BoolND],
+    physical: frozendict[ShockName, FloatND | IntND],
+    physical_names: frozenset[ShockName],
     params: frozendict[ParameterName, LawInput],
     inputs: frozendict[ReferenceName, LawInput],
     identity: BoolND,
     admitted_correlation_support: BoolND | None,
-) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
+) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
     """Judge the complete joint frame with its canonical producing witness."""
     valid = jnp.asarray(a=True)
-    coordinates = {name: coordinates[name] for name in group.shocks}
-    informative = {
-        name: informative[name] for name in group.shocks if name in informative
-    }
+    coordinates = frozendict({name: coordinates[name] for name in group.shocks})
+    informative = frozendict(
+        {name: informative[name] for name in group.shocks if name in informative}
+    )
     requires_witness = jnp.asarray(a=False)
     if physical_names:
         recovered, factor_valid, requires_witness = _recover_factor(
@@ -669,7 +670,7 @@ def _finish_supplied_group(
         )
         valid &= factor_valid
     else:
-        recovered = frozendict(coordinates)
+        recovered = coordinates
     realised, _ = group._realise(  # noqa: SLF001 - same producing forward image
         base_nodes=jnp.stack(tuple(recovered[name] for name in group.order))[None],
         nodes=None,
@@ -679,6 +680,7 @@ def _finish_supplied_group(
         admitted_correlation_support=admitted_correlation_support,
     )
     valid &= realised.valid
+    produced_physical = {}
     for name, produced in realised.values.items():
         value = produced[0]
         if name in physical_names:
@@ -689,8 +691,8 @@ def _finish_supplied_group(
             )
             valid &= recovery
         else:
-            physical[name] = value
-    return physical, valid
+            produced_physical[name] = value
+    return physical | produced_physical, valid
 
 
 def _supplied_form(
@@ -698,7 +700,7 @@ def _supplied_form(
     group: ShockGroup,
     supplied: frozendict[ShockName, ShockOverride],
     params: frozendict[ParameterName, LawInput],
-) -> tuple[set[ShockName], bool, bool | BoolND]:
+) -> tuple[frozenset[ShockName], bool, bool | BoolND]:
     """Retain full-frame grammar unless runtime identity can validate a partial."""
     unknown = supplied.keys() - group.shocks.keys()
     if unknown:
@@ -706,9 +708,9 @@ def _supplied_form(
     correlated = group.correlation is not _Independence.DEFAULT
     identity = group._has_identity_correlation(params=params)  # noqa: SLF001 - canonical identity proof
     independent = not correlated or (isinstance(identity, bool) and identity)
-    physical_names = {
+    physical_names = frozenset(
         name for name, item in supplied.items() if isinstance(item, PhysicalValues)
-    }
+    )
     runtime_partial = (
         bool(supplied)
         and supplied.keys() != group.shocks.keys()

@@ -489,11 +489,6 @@ STORED_ARRAYS = (
         id="local-alias-of-alias",
     ),
     pytest.param(
-        "from _lcm.typing import PytreeValue\nclass C:\n    v: PytreeValue\n",
-        [(3, "IMM011")],
-        id="engine-tree-alias",
-    ),
-    pytest.param(
         NUMPY + "class C:\n    a: dict[str, np.ndarray]\n",
         [(4, "IMM001"), (4, "IMM011")],
         id="also-a-container",
@@ -510,6 +505,11 @@ STORED_ARRAYS_ALLOWED = (
         "from _lcm.typing import ReadOnlyHostArray\n"
         "type Grid = ReadOnlyHostArray | None\nclass C:\n    a: Grid\n",
         id="alias-on-read-only",
+    ),
+    pytest.param(
+        "from _lcm.typing import ArtifactPayload, PytreeValue\nclass C:\n"
+        "    a: PytreeValue\n    b: ArtifactPayload\n",
+        id="engine-tree-alias-with-read-only-array-arms",
     ),
     pytest.param(
         "import jax\nfrom jaxtyping import Array, Float\nclass C:\n"

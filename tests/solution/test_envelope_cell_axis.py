@@ -40,19 +40,19 @@ from tests.test_models.deterministic.retirement_only import (
 
 
 class _LoweringKeysKwargs(TypedDict):
-    resolved_programs: dict[
+    resolved_programs: frozendict[
         backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
     ]
-    internal_templates: dict[
+    internal_templates: frozendict[
         backward_induction._CoreCandidate,
         frozendict[
             backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
         ],
     ]
-    layouts: dict[
+    layouts: frozendict[
         backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout
     ]
-    donations: dict[
+    donations: frozendict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]
@@ -243,21 +243,23 @@ def test_fues_compiler_option_reaches_actual_lowering_keys(
 
     def observe(
         **kwargs: Unpack[_LoweringKeysKwargs],
-    ) -> dict[backward_induction._CoreCandidate, Hashable]:
+    ) -> frozendict[backward_induction._CoreCandidate, Hashable]:
         keys = original(**kwargs)
         programs = kwargs["resolved_programs"]
         # Change only options on the actual resolved programs; all remaining
         # identity, argument, placement, layout and donation inputs stay fixed.
         alternatives: dict[
             tuple[tuple[str, int], ...],
-            dict[backward_induction._CoreCandidate, Hashable],
+            frozendict[backward_induction._CoreCandidate, Hashable],
         ] = {}
         for options in ((("scan_unroll", 1),), (("scan_unroll", 2),), ()):
             alternative_kwargs: _LoweringKeysKwargs = {**kwargs}
-            alternative_kwargs["resolved_programs"] = {
-                candidate: dataclasses.replace(program, compiler_options=options)
-                for candidate, program in programs.items()
-            }
+            alternative_kwargs["resolved_programs"] = frozendict(
+                {
+                    candidate: dataclasses.replace(program, compiler_options=options)
+                    for candidate, program in programs.items()
+                }
+            )
             alternatives[options] = original(**alternative_kwargs)
         for candidate, program in programs.items():
             if program.compiler_options == (("scan_unroll", 1),):

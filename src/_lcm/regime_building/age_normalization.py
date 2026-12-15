@@ -438,7 +438,7 @@ def assert_continuation_grids_agree(
 
 def group_periods_by_key(
     *, active_periods: tuple[int, ...], key: Callable[..., K]
-) -> dict[K, list[int]]:
+) -> frozendict[K, tuple[int, ...]]:
     """Group a regime's active periods by a caller-supplied signature key.
 
     Periods with an equal key share one compiled program downstream; each
@@ -448,11 +448,13 @@ def group_periods_by_key(
     configs: dict[K, list[int]] = {}
     for period in active_periods:
         configs.setdefault(key(period=period), []).append(period)
-    return configs
+    return frozendict({group: tuple(periods) for group, periods in configs.items()})
 
 
 def expand_groups_to_periods(
-    *, grouped_periods: dict[K, list[int]], built_by_group: dict[K, T]
+    *,
+    grouped_periods: frozendict[K, tuple[int, ...]],
+    built_by_group: frozendict[K, T],
 ) -> frozendict[int, T]:
     """Map each period back to the compiled object built for its group."""
     result: dict[int, T] = {}
@@ -799,27 +801,27 @@ def _resolve_grid_marker(
 def _representative_function(
     *,
     value: FunctionEntry,
-    function_cache: dict[int, _ResolvedFunctionMarker],
+    function_cache: frozendict[int, _ResolvedFunctionMarker],
     period: int | None = None,
 ) -> FunctionEntry: ...
 @overload
 def _representative_function(
     *,
     value: ConstraintEntry,
-    function_cache: dict[int, _ResolvedFunctionMarker],
+    function_cache: frozendict[int, _ResolvedFunctionMarker],
     period: int | None = None,
 ) -> ConstraintEntry: ...
 @overload
 def _representative_function(
     *,
     value: StateEntry,
-    function_cache: dict[int, _ResolvedFunctionMarker],
+    function_cache: frozendict[int, _ResolvedFunctionMarker],
     period: int | None = None,
 ) -> StateEntry: ...
 def _representative_function(
     *,
     value: _RegimeEntry,
-    function_cache: dict[int, _ResolvedFunctionMarker],
+    function_cache: frozendict[int, _ResolvedFunctionMarker],
     period: int | None = None,
 ) -> _RegimeEntry:
     """Replace an age-function marker (bare or inside `Phased`) by its concrete.
@@ -883,8 +885,8 @@ def _restore_representative_floor_source(*, value: FunctionEntry) -> FunctionEnt
 def _representative_regime(
     *,
     user_regime: FinalizedUserRegime,
-    function_cache: dict[int, _ResolvedFunctionMarker],
-    grid_cache: dict[int, _ResolvedGridMarker],
+    function_cache: frozendict[int, _ResolvedFunctionMarker],
+    grid_cache: frozendict[int, _ResolvedGridMarker],
     period: int | None = None,
 ) -> FinalizedUserRegime:
     """Rebuild one regime with every age marker replaced by its concrete object.
@@ -953,7 +955,7 @@ def _representative_regime(
 def _periodize_functions[V](
     *,
     mapping: frozendict[FunctionName, V],
-    function_cache: dict[int, _ResolvedFunctionMarker],
+    function_cache: frozendict[int, _ResolvedFunctionMarker],
 ) -> frozendict[FunctionName, V | PeriodizedUserFunction]:
     """Replace every age-function marker in a phase-slice mapping.
 
@@ -976,7 +978,7 @@ def _periodize_functions[V](
 def _periodize_constraints(
     *,
     constraints: ProcessedConstraintsMapping,
-    function_cache: dict[int, _ResolvedFunctionMarker],
+    function_cache: frozendict[int, _ResolvedFunctionMarker],
 ) -> ProcessedConstraintsMapping:
     """Replace every age-function marker declared as a constraint.
 
@@ -993,7 +995,12 @@ def _periodize_constraints(
         function_cache=function_cache,
     )
     return normalize_constraints(
-        constraints=cast("frozendict[FunctionName, ConstraintLike]", periodized)
+        constraints=frozendict(
+            {
+                name: cast("ConstraintLike", declaration)
+                for name, declaration in periodized.items()
+            }
+        )
     )
 
 
@@ -1010,8 +1017,8 @@ def _periodized_from_marker(
 def _rewrite_phase_slice(
     *,
     phase_slice: RegimePhaseSpec,
-    function_cache: dict[int, _ResolvedFunctionMarker],
-    grid_cache: dict[int, _ResolvedGridMarker],
+    function_cache: frozendict[int, _ResolvedFunctionMarker],
+    grid_cache: frozendict[int, _ResolvedGridMarker],
 ) -> RegimePhaseSpec:
     """Rewrite one phase slice: markers → periodized functions / representative grid."""
     grid_states = {
@@ -1061,7 +1068,7 @@ def _regime_has_markers(user_regime: FinalizedUserRegime) -> bool:
 
 def _collect_function_markers(
     user_regime: FinalizedUserRegime,
-) -> dict[int, AgeSpecializedFunction]:
+) -> frozendict[int, AgeSpecializedFunction]:
     """Every distinct age-function marker on a regime, keyed by object identity.
 
     Scans `functions`, `constraints`, and `states` (for a carried state's
@@ -1074,47 +1081,53 @@ def _collect_function_markers(
         *user_regime.constraints.values(),
         *user_regime.states.values(),
     ):
-        _visit_function_marker(value=value, markers=markers)
-    return markers
+        for marker in _function_markers(value):
+            markers.setdefault(id(marker), marker)
+    return frozendict(markers)
 
 
 def _marker_ids_in_slice(*, phase_slice: RegimePhaseSpec) -> frozenset[int]:
     """Identities of the function markers one phase slice reads."""
-    markers: dict[int, AgeSpecializedFunction] = {}
-    for value in phase_slice.functions.values():
-        _visit_function_marker(value=value, markers=markers)
-    for constraint in phase_slice.constraints.values():
-        _visit_function_marker(value=constraint.declaration, markers=markers)
-    return frozenset(markers)
+    return frozenset(
+        id(marker)
+        for value in (
+            *phase_slice.functions.values(),
+            *(
+                constraint.declaration
+                for constraint in phase_slice.constraints.values()
+            ),
+        )
+        for marker in _function_markers(value)
+    )
 
 
-def _visit_function_marker(
-    *, value: _RegimeEntry, markers: dict[int, AgeSpecializedFunction]
-) -> None:
-    """Record `value` in `markers` if it is (or a `Phased` side of it is) a marker."""
+def _function_markers(value: _RegimeEntry) -> tuple[AgeSpecializedFunction, ...]:
+    """Return `value` if it is a marker, or the markers among its `Phased` sides."""
     if isinstance(value, AgeSpecializedFunction):
-        markers.setdefault(id(value), value)
-    elif isinstance(value, Phased):
-        _visit_function_marker(value=value.solve, markers=markers)
-        _visit_function_marker(value=value.simulate, markers=markers)
+        return (value,)
+    if isinstance(value, Phased):
+        return (*_function_markers(value.solve), *_function_markers(value.simulate))
+    return ()
 
 
-def _fill_sat_out_steps[Entry](
+def _with_sat_out_steps[Entry](
     *,
-    table: dict[int, dict[RegimeName, Entry]],
+    table: frozendict[int, frozendict[RegimeName, Entry]],
     ages: TimeAxis,
     names: KeysView[RegimeName],
-) -> None:
+) -> frozendict[int, frozendict[RegimeName, Entry]]:
     """Give each regime, at a step it sits out, its entry at its next occurrence.
 
     A value read at such a step is the value at the occurrence, so the step holds
     the occurrence's grids and functions.
     """
+    filled = {step: dict(entries) for step, entries in table.items()}
     for step in range(step_count(ages)):
         for name in names:
             occurrence = landing_step(ages=ages, step=step - 1, target=name)
-            if occurrence != step and name in table.get(occurrence, {}):
-                table.setdefault(step, {})[name] = table[occurrence][name]
+            if occurrence != step and name in filled.get(occurrence, {}):
+                filled.setdefault(step, {})[name] = filled[occurrence][name]
+    return frozendict({step: frozendict(entries) for step, entries in filled.items()})
 
 
 def normalize_age_specialization(
@@ -1178,29 +1191,35 @@ def normalize_age_specialization(
             else visited_periods_by_regime[regime_name]
         )
 
-        function_cache: dict[int, _ResolvedFunctionMarker] = {
-            marker_id: _resolve_function_marker(
-                regime_name=regime_name,
-                marker=marker,
-                active_periods=(
-                    active_periods if marker_id in solve_marker_ids else visited_periods
-                ),
-                ages=ages,
-            )
-            for marker_id, marker in _collect_function_markers(user_regime).items()
-            if marker_id in solve_marker_ids or visited_periods
-        }
-        grid_cache: dict[int, _ResolvedGridMarker] = {
-            id(spec_grid): _resolve_grid_marker(
-                regime_name=regime_name,
-                state_name=state_name,
-                marker=spec_grid,
-                active_periods=active_periods,
-                ages=ages,
-            )
-            for state_name, spec_grid in user_regime.states.items()
-            if isinstance(spec_grid, AgeSpecializedGrid)
-        }
+        function_cache = frozendict(
+            {
+                marker_id: _resolve_function_marker(
+                    regime_name=regime_name,
+                    marker=marker,
+                    active_periods=(
+                        active_periods
+                        if marker_id in solve_marker_ids
+                        else visited_periods
+                    ),
+                    ages=ages,
+                )
+                for marker_id, marker in _collect_function_markers(user_regime).items()
+                if marker_id in solve_marker_ids or visited_periods
+            }
+        )
+        grid_cache = frozendict(
+            {
+                id(spec_grid): _resolve_grid_marker(
+                    regime_name=regime_name,
+                    state_name=state_name,
+                    marker=spec_grid,
+                    active_periods=active_periods,
+                    ages=ages,
+                )
+                for state_name, spec_grid in user_regime.states.items()
+                if isinstance(spec_grid, AgeSpecializedGrid)
+            }
+        )
 
         representative[regime_name] = _representative_regime(
             user_regime=user_regime,
@@ -1257,20 +1276,31 @@ def normalize_age_specialization(
                     }
                 )
 
-    _fill_sat_out_steps(table=schedule_by_period, ages=ages, names=user_regimes.keys())
-    _fill_sat_out_steps(table=regimes_at_period, ages=ages, names=user_regimes.keys())
-    _fill_sat_out_steps(
-        table=signatures_at_period, ages=ages, names=user_regimes.keys()
+    schedule_table = _with_sat_out_steps(
+        table=frozendict(
+            {step: frozendict(row) for step, row in schedule_by_period.items()}
+        ),
+        ages=ages,
+        names=user_regimes.keys(),
+    )
+    regimes_table = _with_sat_out_steps(
+        table=frozendict(
+            {step: frozendict(row) for step, row in regimes_at_period.items()}
+        ),
+        ages=ages,
+        names=user_regimes.keys(),
+    )
+    signatures_table = _with_sat_out_steps(
+        table=frozendict(
+            {step: frozendict(row) for step, row in signatures_at_period.items()}
+        ),
+        ages=ages,
+        names=user_regimes.keys(),
     )
 
     grid_schedule = (
         AgeGridSchedule(
-            by_period=frozendict(
-                {
-                    period: frozendict(regimes)
-                    for period, regimes in schedule_by_period.items()
-                }
-            ),
+            by_period=schedule_table,
             specialized_states_by_regime=frozendict(specialized_states_by_regime),
         )
         if any_grid
@@ -1282,17 +1312,12 @@ def normalize_age_specialization(
             by_period=frozendict(
                 {
                     period: frozendict(representative | resolved)
-                    for period, resolved in regimes_at_period.items()
+                    for period, resolved in regimes_table.items()
                 }
             ),
-            function_signatures=frozendict(
-                {
-                    period: frozendict(signatures)
-                    for period, signatures in signatures_at_period.items()
-                }
-            ),
+            function_signatures=signatures_table,
         )
-        if regimes_at_period
+        if regimes_table
         else None
     )
 

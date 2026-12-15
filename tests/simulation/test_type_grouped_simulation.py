@@ -495,7 +495,7 @@ def test_plan_groups_original_rows_by_code_and_restores_their_order() -> None:
 
 def test_rowed_keys_are_the_full_population_keys_of_those_rows() -> None:
     """A chunk of arbitrary original rows draws exactly those rows' keys."""
-    from _lcm.simulation.agent_groups import AgentRows  # noqa: PLC0415
+    from _lcm.simulation.agent_groups import AgentRows, read_only  # noqa: PLC0415
 
     key = jax.random.key(3)
     rows = np.asarray([9, 0, 4, 4], dtype=np.int32)
@@ -504,7 +504,7 @@ def test_rowed_keys_are_the_full_population_keys_of_those_rows() -> None:
         key=key,
         names=("x",),
         n_initial_states=11,
-        agent_slice=AgentRows(rows=rows),
+        agent_slice=AgentRows(rows=read_only(rows)),
     )
     np.testing.assert_array_equal(
         jax.random.key_data(rowed["key_x"]),

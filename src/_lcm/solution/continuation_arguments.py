@@ -26,7 +26,7 @@ class MarginalLeafArguments:
     ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         arguments = dict(self.inner(context))
         carries = dict(
-            cast(
+            cast(  # noqa: IMM008 - built as a frozendict by the inner builder; PytreeValue cannot say so
                 "frozendict[RegimeName, PytreeValue]",
                 arguments["next_regime_to_continuation"],
             )
@@ -56,12 +56,12 @@ class MarginalLeafCore:
     def __call__(self, **arguments: PytreeValue) -> PytreeValue:
         marginal = cast("FloatND", arguments.pop(MARGINAL_ARGUMENT))
         carries = dict(
-            cast(
+            cast(  # noqa: IMM008 - jax operand: the frozendict MarginalLeafArguments built, typed PytreeValue
                 "frozendict[RegimeName, PytreeValue]",
                 arguments["next_regime_to_continuation"],
             )
         )
-        residual = cast(
+        residual = cast(  # noqa: IMM008 - jax operand: the residual frozendict MarginalLeafArguments built
             "frozendict[str, FloatND | EGMQueryData | None]", carries[self.target]
         )
         carries[self.target] = EGMCarry(

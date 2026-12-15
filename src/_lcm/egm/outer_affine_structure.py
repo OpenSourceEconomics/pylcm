@@ -18,11 +18,12 @@ map actually moves three units of stock per unit of action. The walk reads the
 arithmetic rather than its derivative, so it sees the term AD drops.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 
 import jax
+from beartype.roar import BeartypeException
 from jax.extend.core import Jaxpr, JaxprEqn, Literal, Var
 
 from lcm.typing import ActionName, FloatND, FunctionName, ReferenceName, ValueND
@@ -73,7 +74,7 @@ def certify_outer_coefficient(
     *,
     func: Callable[..., FloatND],
     outer_action_name: ActionName,
-    abstract_args: Iterable[jax.ShapeDtypeStruct | ValueND],
+    abstract_args: tuple[jax.ShapeDtypeStruct | ValueND, ...],
     arg_names: tuple[ReferenceName, ...],
 ) -> OuterAffineCertificate:
     """Return the exact coefficient of `outer_action_name` in `func`.
@@ -103,6 +104,8 @@ def certify_outer_coefficient(
         )
     try:
         closed = jax.make_jaxpr(func)(*abstract_args)
+    except BeartypeException:
+        raise
     except Exception as probe_error:  # noqa: BLE001 - any trace failure is unverified
         return OuterAffineCertificate(
             coefficient=None,
@@ -124,7 +127,7 @@ def certify_outer_coefficient(
             ),
         )
 
-    seed: dict[Var, Fraction] = {jaxpr.invars[position]: Fraction(1)}
+    seed = frozendict({jaxpr.invars[position]: Fraction(1)})
     try:
         coefficients = _walk(jaxpr=jaxpr, tainted=seed, func_name=name)
     except _RefusedError as refusal:
@@ -139,22 +142,14 @@ def certify_outer_coefficient(
                 "map must return exactly one."
             ),
         )
-    return OuterAffineCertificate(
-        coefficient=coefficients.get(outvars[0], Fraction(0)), violation=None
+    # A literal output is a constant, which the outer action never reaches.
+    outvar = outvars[0]
+    coefficient = (
+        coefficients.get(outvar, Fraction(0))
+        if isinstance(outvar, Var)
+        else Fraction(0)
     )
-
-
-def _coefficient_of(
-    *, var: Var | Literal, carried: dict[Var, Fraction]
-) -> Fraction | None:
-    """Return a variable's coefficient, treating a jaxpr `Literal` as untainted.
-
-    Literals are unhashable, so they cannot be dict keys at all -- and a literal
-    is a constant with respect to the outer action by definition.
-    """
-    if type(var).__name__ == "Literal":
-        return None
-    return carried.get(var)
+    return OuterAffineCertificate(coefficient=coefficient, violation=None)
 
 
 class _RefusedError(Exception):
@@ -162,14 +157,18 @@ class _RefusedError(Exception):
 
 
 def _walk(
-    *, jaxpr: Jaxpr, tainted: dict[Var, Fraction], func_name: FunctionName
-) -> dict[Var, Fraction]:
+    *, jaxpr: Jaxpr, tainted: frozendict[Var, Fraction], func_name: FunctionName
+) -> frozendict[Var, Fraction]:
     """Propagate exact coefficients forward through one jaxpr's equations."""
     carried: dict[Var, Fraction] = dict(tainted)
 
     for eqn in jaxpr.eqns:
         prim = eqn.primitive.name
-        operands = [_coefficient_of(var=var, carried=carried) for var in eqn.invars]
+        # A jaxpr `Literal` is unhashable and, being a constant, never tainted.
+        operands = tuple(
+            None if type(var).__name__ == "Literal" else carried.get(var)
+            for var in eqn.invars
+        )
         if all(coefficient is None for coefficient in operands):
             # Nothing tainted flows in, so whatever this computes is a constant
             # with respect to the outer action -- however nonlinear it is.
@@ -186,14 +185,14 @@ def _walk(
             )
         for var in eqn.outvars:
             carried[var] = result
-    return carried
+    return frozendict(carried)
 
 
 def _apply(
     *,
     prim: str,
     eqn: JaxprEqn,
-    operands: list[Fraction | None],
+    operands: tuple[Fraction | None, ...],
     func_name: FunctionName,
 ) -> Fraction | None:
     """Return the outgoing coefficient for one equation, or `None` to refuse."""
@@ -220,7 +219,7 @@ def _apply_structural(
     *,
     prim: str,
     eqn: JaxprEqn,
-    operands: list[Fraction | None],
+    operands: tuple[Fraction | None, ...],
     func_name: FunctionName,
 ) -> Fraction | None:
     """Handle the primitives whose rule needs the equation's own structure."""
@@ -232,7 +231,7 @@ def _apply_structural(
 
 
 def _scale(
-    *, prim: str, eqn: JaxprEqn, operands: list[Fraction | None]
+    *, prim: str, eqn: JaxprEqn, operands: tuple[Fraction | None, ...]
 ) -> Fraction | None:
     """Scale a tainted operand by a literal, refusing a non-literal factor.
 
@@ -280,7 +279,7 @@ def _literal_value(var: Var | Literal) -> float | int | None:
 
 
 def _descend(
-    *, eqn: JaxprEqn, operands: list[Fraction | None], func_name: FunctionName
+    *, eqn: JaxprEqn, operands: tuple[Fraction | None, ...], func_name: FunctionName
 ) -> Fraction | None:
     """Walk a nested call's body, threading coefficients across its inputs."""
     body = None
@@ -294,13 +293,16 @@ def _descend(
         # refused rather than treated as empty: an unwalked body is an unread one.
         return None
 
-    inner_seed = {
-        invar: coefficient
-        for invar, coefficient in zip(body.invars, operands, strict=False)
-        if coefficient is not None and type(invar).__name__ != "Literal"
-    }
+    inner_seed = frozendict(
+        {
+            invar: coefficient
+            for invar, coefficient in zip(body.invars, operands, strict=False)
+            if coefficient is not None and type(invar).__name__ != "Literal"
+        }
+    )
     inner = _walk(jaxpr=body, tainted=inner_seed, func_name=func_name)
     outvars = list(body.outvars)
     if len(outvars) != 1:
         return None
-    return inner.get(outvars[0], Fraction(0))
+    outvar = outvars[0]
+    return inner.get(outvar, Fraction(0)) if isinstance(outvar, Var) else Fraction(0)

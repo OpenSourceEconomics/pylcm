@@ -16,15 +16,15 @@ class PreflightActionGrids:
 
     memory: SimulationMemory | None
     """Current preflight accounting and pure-operation compiler owner."""
-    build: Callable[..., dict[ActionName, FloatND | IntND]]
+    build: Callable[..., frozendict[ActionName, FloatND | IntND]]
     """Module-level numerical producer using the declared Cartesian order."""
-    bindings: dict[
+    bindings: dict[  # noqa: IMM001 - cache: admitted products of one validation call, cleared by close
         tuple[tuple[ActionName, ...], tuple[tuple[int, jax.sharding.Sharding], ...]],
         tuple[
             frozendict[ActionName, FloatND | IntND],
-            dict[ActionName, FloatND | IntND],
+            frozendict[ActionName, FloatND | IntND],
         ],
-    ] = field(default_factory=dict)
+    ] = field(default_factory=dict)  # noqa: IMM003 - cache: admitted products of one validation call, cleared by close
     """Exact identity/layout keys with input owners and admitted output owners."""
 
     def resolve(
@@ -33,7 +33,7 @@ class PreflightActionGrids:
         action_names: tuple[ActionName, ...],
         grids: frozendict[ActionName, FloatND | IntND],
         retained_arrays: ArrayTree,
-    ) -> dict[ActionName, FloatND | IntND]:
+    ) -> frozendict[ActionName, FloatND | IntND]:
         """Admit each distinct Cartesian product once within the validation call."""
         if self.memory is None:
             return self.build(action_names=action_names, grids=grids)

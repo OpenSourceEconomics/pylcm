@@ -413,7 +413,7 @@ def test_the_donation_set_is_part_of_the_lowering_key() -> None:
 
 def _plan_donations(
     *,
-    donations: dict[
+    donations: frozendict[
         backward_induction._CoreCandidate,
         tuple[ResolvedDonation, ...],
     ],
@@ -426,12 +426,14 @@ def test_a_plan_donating_one_artifact_from_two_programs_is_refused() -> None:
     """A plan handing one buffer over twice names it before anything compiles."""
     with pytest.raises(ExecutionPlanningError, match=re.escape(repr(_VALUE))):
         _plan_donations(
-            donations={
-                (("alive", 0, "main"), frozendict({})): (_donation(),),
-                (("alive", 0, "second"), frozendict({})): (
-                    _donation(argument="also_next"),
-                ),
-            }
+            donations=frozendict(
+                {
+                    (("alive", 0, "main"), frozendict({})): (_donation(),),
+                    (("alive", 0, "second"), frozendict({})): (
+                        _donation(argument="also_next"),
+                    ),
+                }
+            )
         )
 
 
@@ -441,10 +443,14 @@ def test_a_plan_donating_one_artifact_at_two_widths_of_one_program_is_accepted()
     """Two widths of one core are alternatives, so only one of them is dispatched."""
     assert (
         _plan_donations(
-            donations={
-                (("alive", 0, "main"), frozendict({})): (_donation(),),
-                (("alive", 0, "main"), frozendict({"consumption": 4})): (_donation(),),
-            }
+            donations=frozendict(
+                {
+                    (("alive", 0, "main"), frozendict({})): (_donation(),),
+                    (("alive", 0, "main"), frozendict({"consumption": 4})): (
+                        _donation(),
+                    ),
+                }
+            )
         )
         is None
     )

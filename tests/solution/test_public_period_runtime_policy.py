@@ -341,7 +341,9 @@ def test_a_period_archive_of_the_schema_before_the_member_axis_is_refused(
     """Schema 1 archives hold values without the trailing member axis."""
     monkeypatch.setattr(period_archive, "PERIOD_ARCHIVE_SCHEMA", 1, raising=False)
     write_period_archive(
-        path=tmp_path / "entry.h5", metadata={}, arrays={"value": np.zeros(2)}
+        path=tmp_path / "entry.h5",
+        metadata={},
+        arrays=frozendict({"value": np.zeros(2)}),
     )
     monkeypatch.undo()
 

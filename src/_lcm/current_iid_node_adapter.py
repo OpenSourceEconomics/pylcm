@@ -45,7 +45,13 @@ from _lcm.simulation.random_address import AddressWords, RandomAddress, draw_row
 from _lcm.simulation.time_inputs import lower_initial_time
 from _lcm.time import TimeAxis, step_count
 from _lcm.transition_plans import TargetTransitionPlans
-from _lcm.typing import PRNGKeyND, RegimeNamesToIds
+from _lcm.typing import (
+    PRNGKeyND,
+    ReadOnlyHostArray,
+    RegimeNamesToIds,
+    frozen_host_array,
+    read_only_host_array,
+)
 from _lcm.utils.containers import by_position
 from lcm._solver_api.contract import ValueArraySchema
 from lcm._solver_api.identity import AxisDescriptor, AxisRole
@@ -108,7 +114,7 @@ class NodeAxisInputs:
     """Original entry-only vectors."""
     paths: frozendict[ShockName, ShockOverride]
     """Original common or agent-by-period banks, superseding entries."""
-    starts: np.ndarray
+    starts: ReadOnlyHostArray
     """Entry periods in original caller order."""
     ages: TimeAxis
     """The original scientific clock, retaining its canonical dtype."""
@@ -120,7 +126,7 @@ class NodeAxisInputs:
         ):
             normalized = {}
             for name, item in inputs.items():
-                values = np.asarray(item.values)
+                values = read_only_host_array(value=item.values)
                 valid = (
                     (
                         (values.ndim == 1 and values.size > 0)
@@ -191,8 +197,8 @@ class NodeAxisInputs:
                 else:
                     values = payload[rows]
                     enabled = consumed & (self.starts[rows] == periods)
-                supplied[name] = values[:, None]
-                active[name] = enabled[:, None]
+                supplied[name] = frozen_host_array(values[:, None])
+                active[name] = frozen_host_array(enabled[:, None])
                 kinds[name] = (
                     BaseInnovations
                     if isinstance(item, BaseInnovations)
@@ -205,17 +211,21 @@ class NodeAxisInputs:
                     arguments=frozendict(
                         {
                             "key": key,
-                            "address_words": np.asarray(
-                                RandomAddress(kind="shock", name=name).words(),
+                            "address_words": read_only_host_array(
+                                value=RandomAddress(kind="shock", name=name).words(),
                                 dtype=np.uint32,
                             ),
-                            "row_high": (
-                                rows.astype(np.uint64) >> np.uint64(32)
-                            ).astype(np.uint32),
-                            "row_low": (
-                                rows.astype(np.uint64) & np.uint64(0xFFFFFFFF)
-                            ).astype(np.uint32),
-                            "periods": periods.astype(np.uint32),
+                            "row_high": frozen_host_array(
+                                (rows.astype(np.uint64) >> np.uint64(32)).astype(
+                                    np.uint32
+                                )
+                            ),
+                            "row_low": frozen_host_array(
+                                (rows.astype(np.uint64) & np.uint64(0xFFFFFFFF)).astype(
+                                    np.uint32
+                                )
+                            ),
+                            "periods": frozen_host_array(periods.astype(np.uint32)),
                         }
                     ),
                 )
@@ -232,8 +242,10 @@ class NodeAxisInputs:
                 arguments=frozendict(
                     {
                         "cell_keys": frozendict(keys),
-                        "periods": periods[:, None].astype(np.int32),
-                        "ages": np.asarray(self.ages.values)[periods, None],
+                        "periods": frozen_host_array(periods[:, None].astype(np.int32)),
+                        "ages": frozen_host_array(
+                            np.asarray(self.ages.values)[periods, None]
+                        ),
                         "supplied": frozendict(supplied),
                         "enabled": frozendict(active),
                     }
@@ -534,12 +546,14 @@ class NodeAxisAdapter:
         )
         key = create_simulation_key(seed=seed, memory=memory)
         if entries or paths:
+            stored_starts = np.array(starts)
+            stored_starts.flags.writeable = False
             bank = NodeAxisInputs(
                 groups=self.groups,
                 regime_shocks=self.regime_shocks,
                 entries=frozendict(entries),
                 paths=frozendict(paths),
-                starts=np.asarray(starts),
+                starts=stored_starts,
                 ages=ages,
             )
             if isinstance(lowered, pd.DataFrame):
@@ -944,7 +958,7 @@ def _realise_group_paths(
 # Realisation programs by shock group and override kinds. A model's groups are
 # few and live as long as the model, so entries are never evicted.
 # ponytail: unbounded per-process cache; key by a weak reference if models churn.
-_CELL_PROGRAMS: dict[
+_CELL_PROGRAMS: dict[  # noqa: IMM001, IMM004 - cache: one compiled program per group and override kinds
     tuple[
         ShockGroupName,
         int,
@@ -1021,8 +1035,8 @@ def _build_cell_program(
         cell_keys: frozendict[ShockName, PRNGKeyND],
         period: ScalarInt,
         age: ScalarFloat | ScalarInt,
-        values: dict[ShockName, ScalarFloat],
-        enabled: dict[ShockName, BoolND],
+        values: frozendict[ShockName, ScalarFloat],
+        enabled: frozendict[ShockName, BoolND],
     ) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
         frame = plan.realise(
             keys=cell_keys,
@@ -1034,7 +1048,7 @@ def _build_cell_program(
                     for name, value in values.items()
                 }
             ),
-            override_active=frozendict(enabled),
+            override_active=enabled,
         )
         return frame.physical, frame.valid
 
@@ -1054,8 +1068,8 @@ def _build_cell_program(
             cell_keys,
             jnp.asarray(periods),
             jnp.asarray(ages),
-            {name: jnp.asarray(value) for name, value in supplied.items()},
-            {name: jnp.asarray(value) for name, value in enabled.items()},
+            frozendict({name: jnp.asarray(value) for name, value in supplied.items()}),
+            frozendict({name: jnp.asarray(value) for name, value in enabled.items()}),
         )
         if flattened:
             return frozendict(

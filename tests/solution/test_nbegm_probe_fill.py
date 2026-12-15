@@ -17,8 +17,8 @@ reach. The constancy probe differentiates laws of motion, so a parameter that
 only ever appears in a state-transition law is classified from that law.
 """
 
-from collections.abc import Mapping
-from typing import NotRequired, TypedDict, Unpack, cast
+from collections.abc import Callable, Mapping
+from typing import Never, NotRequired, TypedDict, Unpack, cast
 
 import jax
 import jax.numpy as jnp
@@ -26,6 +26,7 @@ import pytest
 from dags.signature import rename_arguments
 
 from _lcm.params.mapping_leaf import MappingLeaf
+from _lcm.solution import nbegm
 from _lcm.solution.nbegm import (
     _annotated_bool_arg_names,
     _annotated_int_arg_names,
@@ -34,9 +35,11 @@ from _lcm.solution.nbegm import (
     _array_float_arg_names,
     _evaluate_on_first_workable_fill,
     _indexed_arg_ranks,
+    _law_reads_action,
     _probe_fill,
 )
 from _lcm.typing import ParamsLeaf, QualifiedName
+from lcm.exceptions import RegimeInitializationError
 from lcm.typing import (
     ContinuousState,
     Float1D,
@@ -695,3 +698,32 @@ def test_probe_fill_synthesizes_an_argument_that_is_not_a_parameter() -> None:
     )
 
     assert float(cast("FloatND", value)) == 3.0
+
+
+def _law_on_the_action(action: FloatND) -> FloatND:
+    return action
+
+
+# keyword-only-exempt: library-callback=dags.concatenate_functions
+def _failing_composition(
+    functions: Mapping[str, Callable[..., FloatND]], /, *, targets: str
+) -> Never:
+    del functions, targets
+    raise RuntimeError("composition sentinel")
+
+
+def test_a_law_that_cannot_be_composed_raises_instead_of_passing_the_feed_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed composition is reported, not read as a law free of the action."""
+    monkeypatch.setattr(nbegm, "concatenate_functions", _failing_composition)
+
+    with pytest.raises(RegimeInitializationError, match="composition sentinel") as info:
+        _law_reads_action(
+            law=_law_on_the_action,
+            cut_budget=False,
+            funcs=frozendict(),
+            budget_nodes=frozenset(),
+            action_name="action",
+        )
+    assert isinstance(info.value.__cause__, RuntimeError)

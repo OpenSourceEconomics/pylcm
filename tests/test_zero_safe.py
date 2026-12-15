@@ -64,7 +64,10 @@ def test_scaled_mean_keeps_zero_on_its_mass_scale(
     def average(*, values: FloatND, weights: FloatND, shifts: IntND) -> FloatND:
         if route == "linear":
             return LinearExpectation().aggregate_scaled(
-                values=values, coefficients=weights, shifts=shifts, params={}
+                values=values,
+                coefficients=weights,
+                shifts=shifts,
+                params=frozendict({}),
             )
         return zero_safe_average(a=values, weights=weights, shifts=shifts, axis=-1)
 

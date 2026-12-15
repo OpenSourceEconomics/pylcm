@@ -91,9 +91,9 @@ lazy from _lcm.regime_building.broadcast import engine_function_names
 # branch of further nodes keyed by name. Not `NodeTree[str]`: beartype checks the
 # recursive reference of a subscripted generic alias as its leaf type, so it
 # would refuse a branch nested three levels deep.
-type _TemplateNode = str | dict[str, _TemplateNode] | frozendict[str, str]
+type _TemplateNode = str | dict[str, _TemplateNode] | frozendict[str, str]  # noqa: IMM002 - parameter-template builder, frozen by `_freeze_template_node`
 # A mutable branch of a parameter template under construction.
-type _TemplateBranch = dict[str, _TemplateNode]
+type _TemplateBranch = dict[str, _TemplateNode]  # noqa: IMM002 - parameter-template builder, frozen by `_freeze_template_node`
 # A regime slot value whose callables the template and the read checks walk: a
 # function, a law (a stochastic one, a per-target mapping, or a phase pair), or
 # `None` for a masked entry.
@@ -462,7 +462,7 @@ def _composition_action_params_template(
     variables: frozenset[ReferenceName],
     reserved: frozenset[str],
     demanded_paths: frozendict[Phase, frozenset[CompositionActionFunctionPath]] | None,
-) -> dict[str, dict[str, _TemplateBranch]]:
+) -> dict[str, dict[str, _TemplateBranch]]:  # noqa: IMM001 - parameter-template builder, frozen by `_freeze_template_node`
     """Union both transfer phases under the composition action's exact public path."""
     if user_regime.composition_action is None:
         return {}
@@ -1031,8 +1031,8 @@ def _record_params(
     *,
     name: FunctionName | TransitionFunctionName,
     params: frozendict[str, str],
-    function_params: dict[FunctionName, dict[str, str]],
-    per_target_params: dict[RegimeName, dict[str, _TemplateBranch]],
+    function_params: dict[FunctionName, dict[str, str]],  # noqa: IMM001 - parameter-template builder, frozen by `_freeze_template_node`
+    per_target_params: dict[RegimeName, dict[str, _TemplateBranch]],  # noqa: IMM001 - parameter-template builder, frozen by `_freeze_template_node`
 ) -> None:
     """File one entry's parameters under the branch its key names, in place.
 
@@ -1073,7 +1073,7 @@ def _freeze_template_node(value: _TemplateNode) -> RegimeParamsTemplateNode:
 
 def _add_joint_transition_params(
     *,
-    per_target_params: dict[RegimeName, dict[str, _TemplateBranch]],
+    per_target_params: dict[RegimeName, dict[str, _TemplateBranch]],  # noqa: IMM001 - parameter-template builder, frozen by `_freeze_template_node`
     user_regime: UserRegime,
     variables: frozenset[str],
     other_regime_state_names: frozenset[StateName],
@@ -1134,9 +1134,7 @@ def _add_joint_transition_params(
 def _joint_variants(raw: JointTransition | Phased) -> tuple[JointTransition, ...]:
     """Return one or both phase variants of a joint declaration."""
     if isinstance(raw, Phased):
-        return cast(
-            "tuple[JointTransition, JointTransition]", (raw.solve, raw.simulate)
-        )
+        return (raw.solve, raw.simulate)
     return (raw,)
 
 
@@ -1189,17 +1187,9 @@ def _annotated_input_types(
 ) -> frozendict[str, TemplateAnnotation]:
     """Return a callable's arguments with their display text and numeric roles."""
     return annotated_params(
-        params=_input_types({name: func}), roles=callable_param_roles(func)
+        params=dt.create_tree_with_input_types({name: func}, return_immutables=True),
+        roles=callable_param_roles(func),
     )
-
-
-def _input_types(functions: dict[str, UserFunction]) -> frozendict[str, str]:
-    """Return argument name to type annotation for the arguments of `functions`.
-
-    Every key of `functions` is a flat, unqualified name, so dags returns a flat
-    mapping whose values are annotation strings.
-    """
-    return dt.create_tree_with_input_types(functions, return_immutables=True)
 
 
 def _discovered_params(
@@ -1682,7 +1672,9 @@ def _koopmans_consumers(
 
 
 def _add_koopmans_aggregator_params(
-    *, function_params: dict[FunctionName, dict[str, str]], user_regime: UserRegime
+    *,
+    function_params: dict[FunctionName, dict[str, str]],  # noqa: IMM001 - parameter-template builder, frozen by `_freeze_template_node`
+    user_regime: UserRegime,
 ) -> None:
     """Add the Koopmans aggregator's params under its pseudo-function name in place.
 
@@ -1735,7 +1727,9 @@ def _add_koopmans_aggregator_params(
 
 
 def _add_pareto_objective_params(
-    *, function_params: dict[FunctionName, dict[str, str]], user_regime: UserRegime
+    *,
+    function_params: dict[FunctionName, dict[str, str]],  # noqa: IMM001 - parameter-template builder, frozen by `_freeze_template_node`
+    user_regime: UserRegime,
 ) -> None:
     """Add the Pareto weights' free params under their pseudo-function name.
 
@@ -1776,7 +1770,9 @@ def _add_pareto_objective_params(
 
 
 def _add_certainty_equivalent_params(
-    *, function_params: dict[FunctionName, dict[str, str]], user_regime: UserRegime
+    *,
+    function_params: dict[FunctionName, dict[str, str]],  # noqa: IMM001 - parameter-template builder, frozen by `_freeze_template_node`
+    user_regime: UserRegime,
 ) -> None:
     """Add the certainty equivalent's params under its pseudo-function name in place.
 
@@ -1818,7 +1814,9 @@ def _certainty_equivalent_entries(
 
 
 def _add_runtime_grid_params(
-    *, function_params: dict[FunctionName, dict[str, str]], user_regime: UserRegime
+    *,
+    function_params: dict[FunctionName, dict[str, str]],  # noqa: IMM001 - parameter-template builder, frozen by `_freeze_template_node`
+    user_regime: UserRegime,
 ) -> None:
     """Add runtime-supplied state/action grid params to the template in place."""
     for state_name, declaration in user_regime.states.items():
@@ -1866,7 +1864,7 @@ def _add_runtime_grid_params(
 
 def _fail_if_runtime_grid_shadows_function(
     *,
-    function_params: dict[FunctionName, dict[str, str]],
+    function_params: dict[FunctionName, dict[str, str]],  # noqa: IMM001 - parameter-template builder, frozen by `_freeze_template_node`
     name: str,
     kind: str,
 ) -> None:
@@ -2214,10 +2212,8 @@ def _regime_transition_entries(
 
     """
     if isinstance(transition, Phased) and isinstance(transition.solve, Mapping):
-        solve_cells = cast("frozendict[RegimeName, UserFunction]", transition.solve)
-        simulate_cells = cast(
-            "frozendict[RegimeName, UserFunction]", transition.simulate
-        )
+        solve_cells = frozendict(transition.solve)
+        simulate_cells = frozendict(transition.simulate)
         return frozendict(
             {
                 f"next_regime__{target_regime_name}": Phased(
@@ -2230,11 +2226,10 @@ def _regime_transition_entries(
             }
         )
     if isinstance(transition, Mapping):
-        cells = cast("frozendict[RegimeName, UserFunction]", transition)
         return frozendict(
             {
                 f"next_regime__{target_regime_name}": cell
-                for target_regime_name, cell in cells.items()
+                for target_regime_name, cell in transition.items()
             }
         )
     return frozendict({"next_regime": cast("UserFunction | Phased", transition)})
@@ -2295,7 +2290,9 @@ def _fail_if_an_argument_names_another_regimes_variable(
 
 
 def _validate_no_shadowing(
-    *, function_params: dict[FunctionName, dict[str, str]], user_regime: UserRegime
+    *,
+    function_params: dict[FunctionName, dict[str, str]],  # noqa: IMM001 - parameter-template builder, frozen by `_freeze_template_node`
+    user_regime: UserRegime,
 ) -> None:
     """Raise if any discovered parameter shadows a state or action name."""
     state_action_names = set(user_regime.states) | set(user_regime.actions)

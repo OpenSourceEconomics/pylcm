@@ -14,11 +14,12 @@ from itertools import product
 
 import jax
 import numpy as np
+from beartype.roar import BeartypeException
 from dags import concatenate_functions
 
 from _lcm.grids import Grid
 from _lcm.shock_registry import ShockBinding
-from _lcm.typing import PytreeValue, QualifiedName
+from _lcm.typing import PytreeValue, QualifiedName, read_only_host_array
 from _lcm.utils.containers import values_in_order
 from lcm.exceptions import ShockDeclarationError
 from lcm.grids import DiscreteGrid
@@ -181,7 +182,7 @@ def _grid(value: StateEntry | None) -> Grid | None:
 def returned_input(
     *,
     func: Callable[..., PytreeValue],
-    dtypes: dict[str, np.dtype],
+    dtypes: frozendict[str, np.dtype],
     names: tuple[str, ...],
 ) -> str | None:
     """Name the scalar input that `func` returns unchanged, proved from its JAXpr.
@@ -217,9 +218,9 @@ def returned_input(
 def finite_outputs(
     *,
     func: Callable[..., PytreeValue],
-    domains: dict[str, np.ndarray],
+    domains: frozendict[str, np.ndarray],
     names: tuple[str, ...],
-) -> Iterator[tuple[dict[str, np.ndarray], np.ndarray]] | None:
+) -> Iterator[tuple[frozendict[str, np.ndarray], np.ndarray]] | None:
     """Evaluate `func` eagerly at every combination of its inputs' finite domains.
 
     Every combination is visited, including ones that the solved population does
@@ -233,13 +234,15 @@ def finite_outputs(
     ):
         return None
 
-    def outputs() -> Iterator[tuple[dict[str, np.ndarray], np.ndarray]]:
+    def outputs() -> Iterator[tuple[frozendict[str, np.ndarray], np.ndarray]]:
         for values in product(*values_in_order(mapping=domains, names=names)):
-            inputs = {
-                name: np.asarray(value, dtype=domains[name].dtype)
-                for name, value in zip(names, values, strict=True)
-            }
-            yield inputs, np.asarray(func(**inputs))
+            inputs = frozendict(
+                {
+                    name: read_only_host_array(value=value, dtype=domains[name].dtype)
+                    for name, value in zip(names, values, strict=True)
+                }
+            )
+            yield inputs, read_only_host_array(value=np.asarray(func(**inputs)))
 
     return outputs()
 
@@ -263,11 +266,13 @@ def _preserves_input(
         domains = {name: _grid(source_domains.get(name)) for name in names}
         if any(domain is None for domain in domains.values()):
             return False
-        dtypes = {
-            name: np.dtype(domain.to_jax().dtype)
-            for name, domain in domains.items()
-            if domain is not None
-        }
+        dtypes = frozendict(
+            {
+                name: np.dtype(domain.to_jax().dtype)
+                for name, domain in domains.items()
+                if domain is not None
+            }
+        )
         if returned_input(func=composed, dtypes=dtypes, names=names) == state:
             return True
         if not isinstance(grid, DiscreteGrid) or any(
@@ -277,11 +282,13 @@ def _preserves_input(
         outputs = finite_outputs(
             func=composed,
             names=names,
-            domains={
-                name: np.asarray(domain.codes, dtype=dtypes[name])
-                for name, domain in domains.items()
-                if isinstance(domain, DiscreteGrid)
-            },
+            domains=frozendict(
+                {
+                    name: np.asarray(domain.codes, dtype=dtypes[name])
+                    for name, domain in domains.items()
+                    if isinstance(domain, DiscreteGrid)
+                }
+            ),
         )
         # The private cap bounds build-time enumeration; direct-return proofs above
         # do not enumerate or need it.
@@ -291,5 +298,7 @@ def _preserves_input(
             and actual == inputs[state]
             for inputs, actual in outputs
         )
+    except BeartypeException:
+        raise
     except Exception:  # noqa: BLE001 - untraceable user projection is an unproved identity
         return False

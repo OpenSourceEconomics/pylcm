@@ -55,10 +55,10 @@ def _model_with(config: ExecutionConfig) -> Model:
 
 # keyword-only-exempt: library-callback=_group_cores_by_regime_period
 def _capture_grouping(
-    cores_by_triple: dict[backward_induction._CoreTriple, PlannedCore],
+    cores_by_triple: frozendict[backward_induction._CoreTriple, PlannedCore],
     *,
     original: Callable[
-        [dict[backward_induction._CoreTriple, PlannedCore]], GroupedCores
+        [frozendict[backward_induction._CoreTriple, PlannedCore]], GroupedCores
     ],
     sink: dict[tuple[str, int, str], dict[str, int]],
 ) -> GroupedCores:

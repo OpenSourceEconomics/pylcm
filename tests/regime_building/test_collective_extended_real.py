@@ -126,7 +126,7 @@ def _raw_corner_sum_interpolator(
             indices, weights = zip(*indices_and_weights, strict=True)
             weight_product = _multiply_all(weights)
             contributions.append(term_fn(weight_product, array[indices]))
-        return _sum_all(contributions)
+        return _sum_all(tuple(contributions))
 
     return interpolate
 
@@ -387,7 +387,7 @@ def _value_ordered_mixture(
     canonical name `r{i}`, so a permuted `order` must not change the sorted result.
     """
     terms = [(f"r{i}", w[i], v[i]) for i in order]
-    return _sum_regime_mixture(mixture_terms=terms, like=v[0])
+    return _sum_regime_mixture(mixture_terms=tuple(terms), like=v[0])
 
 
 def test_sum_regime_mixture_is_zero_mass_safe() -> None:
@@ -537,7 +537,7 @@ def test_sum_regime_mixture_weights_the_target_axis_not_the_member_axis() -> Non
         ("r0", jnp.asarray(0.25), jnp.asarray([0.0, 4.0])),
         ("r1", jnp.asarray(0.75), jnp.asarray([4.0, 0.0])),
     ]
-    out = _sum_regime_mixture(mixture_terms=terms, like=jnp.zeros(2))
+    out = _sum_regime_mixture(mixture_terms=tuple(terms), like=jnp.zeros(2))
     assert [float(x) for x in out] == pytest.approx([3.0, 1.0])
 
 
@@ -549,7 +549,7 @@ def test_sum_regime_mixture_is_zero_mass_safe_on_the_member_axis() -> None:
         ("r0", jnp.asarray(1.0), jnp.asarray([1.0, 2.0])),
         ("r1", jnp.asarray(0.0), jnp.asarray([-jnp.inf, -jnp.inf])),
     ]
-    out = _sum_regime_mixture(mixture_terms=terms, like=jnp.zeros(2))
+    out = _sum_regime_mixture(mixture_terms=tuple(terms), like=jnp.zeros(2))
     assert bool(jnp.all(jnp.isfinite(out)))
     assert [float(x) for x in out] == pytest.approx([1.0, 2.0])
 
@@ -564,7 +564,7 @@ def test_sum_regime_mixture_collective_allows_unequal_target_and_member_counts()
         ("r1", jnp.asarray(0.3), jnp.asarray([2.0, 2.0])),
         ("r2", jnp.asarray(0.5), jnp.asarray([3.0, 3.0])),
     ]
-    out = _sum_regime_mixture(mixture_terms=terms, like=jnp.zeros(2))
+    out = _sum_regime_mixture(mixture_terms=tuple(terms), like=jnp.zeros(2))
     assert [float(x) for x in out] == pytest.approx([2.3, 2.3])
 
 
@@ -622,7 +622,7 @@ def _value_sorted_mixture(*, names: list[str], w: FloatND, v: FloatND) -> FloatN
     changes across relabelings.
     """
     terms = [(names[i], w[i], v[i]) for i in range(len(names))]
-    return _sum_regime_mixture(mixture_terms=terms, like=v[0])
+    return _sum_regime_mixture(mixture_terms=tuple(terms), like=v[0])
 
 
 def _alpha_rename_mixture(
@@ -714,7 +714,7 @@ def test_map_coordinates_is_bit_identical_to_the_raw_corner_sum_off_grid() -> No
     # Guard the guard: strictly inside (0, 1) -> no on-grid (zero-weight) corner.
     assert bool(jnp.all((coordinates > 0.0) & (coordinates < 1.0)))
 
-    real = ndimage.map_coordinates(input=array, coordinates=[coordinates])
+    real = ndimage.map_coordinates(input=array, coordinates=(coordinates,))
     plain_reference = _raw_corner_sum_interpolator(lambda w, v: w * v)(
         array=array, coordinates=coordinates
     )
@@ -747,11 +747,13 @@ def test_weighted_sum_zero_weight_minus_inf_member_stays_finite() -> None:
     # Member "f" is excluded (weight 0); its Q is -inf (an admissible
     # on-path value, e.g. a feasible zero-consumption action). The
     # scalarization must equal m's Q alone, not nan.
-    member_Q = {
-        "f": jnp.array([-jnp.inf, 0.0, 0.0]),
-        "m": jnp.array([1.0, 5.0, 3.0]),
-    }
-    weights = {"f": 0.0, "m": 1.0}
+    member_Q = frozendict(
+        {
+            "f": jnp.array([-jnp.inf, 0.0, 0.0]),
+            "m": jnp.array([1.0, 5.0, 3.0]),
+        }
+    )
+    weights = frozendict({"f": 0.0, "m": 1.0})
     objective = _weighted_sum(members=("f", "m"), member_Q=member_Q, weights=weights)
     assert bool(jnp.all(jnp.isfinite(objective)))
     np.testing.assert_allclose(np.asarray(objective), [1.0, 5.0, 3.0])
@@ -769,12 +771,14 @@ def test_zero_pareto_weight_with_minus_inf_does_not_flip_the_argmax() -> None:
     at the wrong action, `f`'s value would incorrectly be `-inf` and `m`'s
     would incorrectly be `1.0` instead of `5.0`.
     """
-    member_Q = {
-        "f": jnp.array([-jnp.inf, 0.0, 0.0]),
-        "m": jnp.array([1.0, 5.0, 3.0]),
-    }
+    member_Q = frozendict(
+        {
+            "f": jnp.array([-jnp.inf, 0.0, 0.0]),
+            "m": jnp.array([1.0, 5.0, 3.0]),
+        }
+    )
     feasibility = jnp.array([True, True, True])
-    weights = {"f": 0.0, "m": 1.0}
+    weights = frozendict({"f": 0.0, "m": 1.0})
 
     argmax_flat, values, dissolution = collective_argmax_and_readout(
         members=("f", "m"),
@@ -796,11 +800,11 @@ def test_zero_pareto_weight_minus_inf_batched_over_states() -> None:
     q_f = jnp.array([[-jnp.inf, 0.0, 0.0], [0.0, -jnp.inf, 0.0]])
     q_m = jnp.array([[1.0, 5.0, 3.0], [7.0, 2.0, 1.0]])
     feasibility = jnp.ones((2, 3), dtype=bool)
-    weights = {"f": 0.0, "m": 1.0}
+    weights = frozendict({"f": 0.0, "m": 1.0})
 
     argmax_flat, values, dissolution = collective_argmax_and_readout(
         members=("f", "m"),
-        member_Q={"f": q_f, "m": q_m},
+        member_Q=frozendict({"f": q_f, "m": q_m}),
         feasibility=feasibility,
         weights=weights,
         action_axes=(1,),
@@ -816,16 +820,18 @@ def test_zero_pareto_weight_minus_inf_batched_over_states() -> None:
 
 
 def test_onpath_minus_inf_with_a_feasible_action_leaves_dissolution_false() -> None:
-    member_Q = {
-        "f": jnp.array([-jnp.inf, 0.0, 0.0]),
-        "m": jnp.array([1.0, 5.0, 3.0]),
-    }
+    member_Q = frozendict(
+        {
+            "f": jnp.array([-jnp.inf, 0.0, 0.0]),
+            "m": jnp.array([1.0, 5.0, 3.0]),
+        }
+    )
     feasibility = jnp.array([True, True, True])
     values, dissolution = collective_readout(
         members=("f", "m"),
         member_Q=member_Q,
         feasibility=feasibility,
-        weights={"f": 0.5, "m": 0.5},
+        weights=frozendict({"f": 0.5, "m": 0.5}),
         action_axes=(0,),
     )
     assert bool(dissolution) is False
@@ -833,16 +839,18 @@ def test_onpath_minus_inf_with_a_feasible_action_leaves_dissolution_false() -> N
 
 
 def test_empty_feasible_mask_sets_dissolution_true() -> None:
-    member_Q = {
-        "f": jnp.array([-jnp.inf, 0.0, 0.0]),
-        "m": jnp.array([1.0, 5.0, 3.0]),
-    }
+    member_Q = frozendict(
+        {
+            "f": jnp.array([-jnp.inf, 0.0, 0.0]),
+            "m": jnp.array([1.0, 5.0, 3.0]),
+        }
+    )
     feasibility = jnp.array([False, False, False])
     _values, dissolution = collective_readout(
         members=("f", "m"),
         member_Q=member_Q,
         feasibility=feasibility,
-        weights={"f": 0.5, "m": 0.5},
+        weights=frozendict({"f": 0.5, "m": 0.5}),
         action_axes=(0,),
     )
     assert bool(dissolution) is True

@@ -32,7 +32,7 @@ from lcm.typing import LoopIndex, ValueND
 
 
 def _added(*, ctx: EvalContext, step: Step, env: Env) -> tb.Table:
-    return tb.add(tables=[as_table(env[i]) for i in step.inputs], order=ctx.order)
+    return tb.add(tables=tuple(as_table(env[i]) for i in step.inputs), order=ctx.order)
 
 
 def _with_unread(
@@ -91,7 +91,7 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     if not ctx.schedule.stream:
         msg = f"max step {step.id} is not streamed"
         raise ValueError(msg)
-    tables = [as_table(env[i]) for i in step.inputs]
+    tables = tuple(as_table(env[i]) for i in step.inputs)
     a = step.reduces[0]
     n = ctx.ir.vars[a].size
     width = min(ctx.schedule.stream[1], n)
@@ -105,7 +105,7 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
             {x: block if x == a else ctx.ir.vars[x].size for x in step.reduces}
         )
         here = frozendict({a: (start, block)})
-        blk = [as_table(slice_table(obj=t, blocks=here)) for t in tables]
+        blk = tuple(as_table(slice_table(obj=t, blocks=here)) for t in tables)
         added = tb.add(tables=blk, order=ctx.order)
         r = _with_unread(
             out=tb.reduce(t=added, axes_out=step.axes, semiring=semiring),

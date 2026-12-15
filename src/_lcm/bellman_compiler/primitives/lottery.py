@@ -31,22 +31,29 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
         xs = [env[i] for i in tables]
         blocks_in.append(
             (
-                [x for x in xs if isinstance(x, tb.ETable)],
-                [x for x in xs if isinstance(x, tb.Weight)]
-                + [as_weight(env[p]) for p in p_ids],
+                tuple(x for x in xs if isinstance(x, tb.ETable)),
+                (
+                    *(x for x in xs if isinstance(x, tb.Weight)),
+                    *(as_weight(env[p]) for p in p_ids),
+                ),
                 as_weight(env[p_ids[0]]) if p_ids else None,
             )
         )
 
     def aggregate(*, values: FloatND, weights: FloatND) -> FloatND:
-        ce_params = {
-            a: jnp.asarray(params.get(regime=k[0], key=k[1]))
-            for a, k in lottery.params.items()
-        }
+        ce_params = frozendict(
+            {
+                a: jnp.asarray(params.get(regime=k[0], key=k[1]))
+                for a, k in lottery.params.items()
+            }
+        )
         return lottery.ce.aggregate(values=values, weights=weights, params=ce_params)
 
     return tb.lottery(
-        blocks=blocks_in, out_axes=step.axes, order=ctx.order, aggregate=aggregate
+        blocks=tuple(blocks_in),
+        out_axes=step.axes,
+        order=ctx.order,
+        aggregate=aggregate,
     )
 
 

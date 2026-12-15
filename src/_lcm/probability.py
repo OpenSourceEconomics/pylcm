@@ -27,7 +27,7 @@ caller supplied, bit for bit.
 """
 
 import dataclasses
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterator
 from typing import NoReturn
 
 import jax
@@ -111,12 +111,12 @@ def regime_mass_is_a_distribution(
 
 
 def probabilities_form_distribution(
-    *, probabilities: Iterable[FloatND], dtype: DTypeLike
+    *, probabilities: Iterator[FloatND], dtype: DTypeLike
 ) -> BoolND:
     """Accumulate target probabilities and test their elementwise distribution.
 
     Inputs are broadcast in their supplied order. Each sign is read before
-    accumulation, preserving negative subnormal weights. An empty iterable
+    accumulation, preserving negative subnormal weights. An empty iterator
     carries zero mass and returns false.
 
     Args:

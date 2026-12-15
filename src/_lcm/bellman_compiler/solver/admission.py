@@ -18,7 +18,7 @@ Choosing a plan, in three layers:
 
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import jax
@@ -117,11 +117,11 @@ def compile_group(
     *,
     ctx: ModelContext,
     regime: RegimeName,
-    periods: Sequence[int],
-    targets: Sequence[RegimeName],
+    periods: tuple[int, ...],
+    targets: tuple[RegimeName, ...],
     opts: PlanOptions,
     log: Log | None = None,
-    dropped: Sequence[str] = (),
+    dropped: tuple[str, ...] = (),
 ) -> CompiledGroup:
     """Return the cheapest plan whose program fits the memory budget.
 
@@ -141,7 +141,7 @@ def compile_group(
         period=periods[0],
         opts=opts,
         specs=codegen.v_specs(ctx=ctx, targets=targets),
-        dropped=list(dropped),
+        dropped=dropped,
         log=log,
     )
     # the candidates of one group share their bodies, so one measurement serves all
@@ -154,9 +154,9 @@ def compile_group(
             workspaces=workspaces,
         )
         schedules = (
-            [override]
+            (override,)
             if override is not None
-            else list(
+            else tuple(
                 auto_schedules(plan=plan, budget=opts.memory_budget, store=opts.store)
             )
         )
@@ -164,8 +164,8 @@ def compile_group(
         if admitted is not None:
             return CompiledGroup(
                 regime=regime,
-                periods=tuple(periods),
-                targets=tuple(targets),
+                periods=periods,
+                targets=targets,
                 plan=admitted,
                 compile_seconds=time.perf_counter() - t0,
                 candidate=index,
@@ -183,7 +183,7 @@ def compile_group(
             # every other option holds: the kept axes, a forced schedule or order
             opts=replace(opts, disable_rules=rules.ALL_RULES, force_rules=()),
             log=log,
-            dropped=[*admission.dropped, "-> falling back to the brute-force plan"],
+            dropped=(*admission.dropped, "-> falling back to the brute-force plan"),
         )
     msg = f"{regime}: no plan fits the memory budget\n  " + "\n  ".join(
         admission.dropped
@@ -195,10 +195,10 @@ def _candidates(
     *,
     ctx: ModelContext,
     regime: RegimeName,
-    periods: Sequence[int],
-    targets: Sequence[RegimeName],
+    periods: tuple[int, ...],
+    targets: tuple[RegimeName, ...],
     opts: PlanOptions,
-) -> tuple[list[BellmanPlan], BellmanIR]:
+) -> tuple[tuple[BellmanPlan, ...], BellmanIR]:
     """Return every IR variant's candidate plans, cheapest first, and the last IR."""
     enabled = opts.enabled
     plans: list[BellmanPlan] = []
@@ -208,20 +208,21 @@ def _candidates(
     for split in variants:
         ir = lower(
             ctx=ctx,
-            periods=tuple(periods),
-            targets=tuple(targets),
+            periods=periods,
+            targets=targets,
             opaque=opts.opaque,
             semiring=opts.semiring,
             split_reads=split,
         )
         ir.keep = tuple(opts.keep)
-        reads = [f for f in ir.factors if f.interp or f.coords]
+        reads = tuple(f for f in ir.factors if f.interp or f.coords)
         decisions = rules.run_graph_rules(ir=ir, enabled=enabled, flat=ctx.flat)
         if reads:
-            decisions.append(
+            decisions = (
+                *decisions,
                 split_reads.decide(
                     reads=reads, split=split, enabled=enabled, certainty_equivalent=ce
-                )
+                ),
             )
         draw_order = action_order = None
         order = (opts.elimination_order or {}).get(regime)
@@ -242,8 +243,7 @@ def _candidates(
     if ir is None:
         msg = "no IR variant was lowered"
         raise RuntimeError(msg)
-    plans.sort(key=lambda p: (p.work, p.peak_bytes()))
-    return plans, ir
+    return tuple(sorted(plans, key=lambda p: (p.work, p.peak_bytes()))), ir
 
 
 class _Admission:
@@ -257,7 +257,7 @@ class _Admission:
         period: int,
         opts: PlanOptions,
         specs: frozendict[RegimeName, jax.ShapeDtypeStruct],
-        dropped: list[str],
+        dropped: tuple[str, ...],
         log: Log | None,
     ) -> None:
         self.ctx = ctx
@@ -265,7 +265,7 @@ class _Admission:
         self.period = period
         self.opts = opts
         self.specs = specs
-        self.dropped = dropped
+        self.dropped: list[str] = list(dropped)  # noqa: IMM001 - ledger: every plan of the group appends why a schedule was dropped
         self.log = log
         self.compiles = 0
         self.calibration_failed = False
@@ -291,7 +291,7 @@ class _Admission:
         return need
 
     def admit(  # noqa: C901 - one branch per way a schedule is dropped
-        self, *, plan: BellmanPlan, schedules: list[Schedule]
+        self, *, plan: BellmanPlan, schedules: tuple[Schedule, ...]
     ) -> BellmanPlan | None:
         """Return the plan under the first schedule that fits, or None.
 
@@ -358,7 +358,7 @@ class _Admission:
             calibrated = (
                 None
                 if ratio is not None
-                else self._calibrate(plan=plan, skipped=skipped)
+                else self._calibrate(plan=plan, skipped=tuple(skipped))
             )
             if calibrated is None:
                 return None
@@ -373,7 +373,7 @@ class _Admission:
             skipped = []
 
     def _calibrate(
-        self, *, plan: BellmanPlan, skipped: list[Schedule]
+        self, *, plan: BellmanPlan, skipped: tuple[Schedule, ...]
     ) -> tuple[tuple[BellmanPlan, int] | None, float, Schedule] | None:
         """Compile the tightest skipped schedule; None when it is not compiled.
 

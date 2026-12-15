@@ -205,7 +205,9 @@ class IrregSpacedGrid(ContinuousGrid):
                 argument="points",
                 example="IrregSpacedGrid(points=jnp.array([-1.73, -0.58, 0.58, 1.73]))",
             )
-            _validate_irreg_spaced_grid(np.asarray(points, dtype=np.float64).tolist())
+            _validate_irreg_spaced_grid(
+                tuple(np.asarray(points, dtype=np.float64).tolist())
+            )
             derived_n = len(points)
             if n_points is None:
                 n_points = derived_n
@@ -217,7 +219,7 @@ class IrregSpacedGrid(ContinuousGrid):
                 points, dtype=canonical_float_dtype()
             )
             # Distinct inputs can round to equal nodes at the canonical precision.
-            _validate_irreg_spaced_grid(stored_points.tolist())
+            _validate_irreg_spaced_grid(tuple(stored_points.tolist()))
         elif n_points is None:
             raise GridInitializationError(
                 "Either points or n_points must be specified for IrregSpacedGrid."

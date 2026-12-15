@@ -91,7 +91,9 @@ def _fail_if_removed_outer_action_is_reachable(
     solver: _BoundNNBEGM,
 ) -> None:
     """Reject solve functions that still require the enumerated outer action."""
-    opaque_functions = _without(functions=functions, names={solver.outer_post_decision})
+    opaque_functions = _without(
+        functions=functions, names=frozenset({solver.outer_post_decision})
+    )
     sibling_laws = frozendict(
         {
             f"next_{state_name}": value
@@ -153,7 +155,7 @@ def _fail_if_outer_law_reads_the_inner_margin(
     }
     opaque_functions = _without(
         functions=functions,
-        names={solver.outer_post_decision},
+        names=frozenset({solver.outer_post_decision}),
     )
     sibling_laws = frozendict(
         {

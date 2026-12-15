@@ -144,13 +144,12 @@ def test_only_an_exact_zero_removes_a_fixed_host_cell(
         }
     )
 
-    retained = _prune_cells(
+    retained, _ = _prune_cells(
         law=law,
         side="simulate",
         regime_name="source",
         regime=Regime(functions={"utility": _utility}),
         fixed_flat=frozendict({}),
-        consumed=set(),
         protected=frozenset(),
     )
 

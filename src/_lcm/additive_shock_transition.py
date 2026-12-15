@@ -58,7 +58,7 @@ class AdditiveShockTransition:
         *,
         base: FunctionName,
         shock: FunctionName,
-        conditioners: dict[FunctionName, tuple[int | bool, ...]]
+        conditioners: dict[FunctionName, tuple[int | bool, ...]]  # noqa: IMM001 - public constructor input, frozen on entry
         | frozendict[FunctionName, tuple[int | bool, ...]] = frozendict(),
     ) -> None:
         self.base = base
@@ -82,7 +82,7 @@ class AdditiveShockTransition:
             ],
             return_annotation=ContinuousState,
         )
-        self.__annotations__ = {
+        self.__annotations__ = {  # noqa: IMM009 - Python function protocol needs a dict
             base: FloatND,
             shock: FloatND,
             "return": ContinuousState,

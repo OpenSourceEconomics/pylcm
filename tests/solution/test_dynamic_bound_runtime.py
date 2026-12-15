@@ -503,7 +503,7 @@ def test_action_partitions_keep_empty_owners_neutral_to_floor_integrity(
         n_partitions=4,
         axis_name="owners",
         members=SELF,
-        weights={"self": 1.0},
+        weights=frozendict({"self": 1.0}),
     )
     arguments = {
         "next_regime_to_V_arr": frozendict({}),
@@ -1130,9 +1130,9 @@ def _marked_stream(
     consumption = jnp.asarray(_MARKED_CONSUMPTION)
     action_names = ("work", "consumption")
     members, weights = (
-        (("a", "b"), {"a": 1.0, "b": 0.5})
+        (("a", "b"), frozendict({"a": 1.0, "b": 0.5}))
         if route == "collective"
-        else (SELF, {"self": 1.0})
+        else (SELF, frozendict({"self": 1.0}))
     )
     if route == "partitioned":
         partitioned = build_partitioned_streaming_max_Q_over_a(

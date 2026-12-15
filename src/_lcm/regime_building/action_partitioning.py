@@ -113,17 +113,17 @@ def _request_failures(
     continuous_sharded_state: StateName | None,
     n_devices: int,
     fixed_widths: frozendict[str, int],
-) -> list[str]:
+) -> tuple[str, ...]:
     """Name what one regime's entry asks that the route does not serve."""
     if regime_name not in user_regimes:
-        return [
+        return (
             (
                 f"no regime is named {regime_name!r}; declared regimes are "
                 f"{sorted(user_regimes)!r}"
-            )
-        ]
+            ),
+        )
     if count == 1:
-        return []
+        return ()
     regime = user_regimes[regime_name]
     law = laws[regime_name]
     n_actions = _n_actions(regime=regime)
@@ -168,11 +168,11 @@ def _request_failures(
             ),
         ),
     )
-    return [
+    return tuple(
         f"regime {regime_name!r} ({count} partitions) {reason}"
         for failed, reason in checks
         if failed
-    ]
+    )
 
 
 def _n_actions(*, regime: FinalizedUserRegime) -> int:

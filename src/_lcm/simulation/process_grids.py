@@ -29,6 +29,7 @@ from jax.typing import DTypeLike
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.processes.ar1_on_nodes import _TauchenOnNodesProcess
 from _lcm.processes.base import _ContinuousStochasticProcess
+from _lcm.simulation.agent_groups import read_only
 from _lcm.simulation.eager_stages import run_eager_stage
 from _lcm.simulation.host_operations import (
     ProfiledSimulationOperations,
@@ -40,7 +41,7 @@ from _lcm.simulation.residency import (
     measure_buffer_footprint,
     union_buffer_footprints,
 )
-from _lcm.typing import HostArray
+from _lcm.typing import HostArray, ReadOnlyHostArray, read_only_host_array
 from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ExecutionPlanningError
 from lcm.processes import (
@@ -63,6 +64,10 @@ from lcm.typing import (
 # A numerical process operand: a runtime parameter, a fixed host scalar or array,
 # a constant captured by the traced support graph, or a completed stage's output.
 type ProcessValue = ValueND | HostArray | np.generic | int | float | complex
+# A process operand a recipe stores; a host array is a read-only view.
+type _StoredProcessValue = (
+    ValueND | ReadOnlyHostArray | np.generic | int | float | complex
+)
 
 # A support's identity: the process, sharding, operand ids or bytes and weak-type
 # flags. Each set of named operands compares independently of insertion order.
@@ -172,7 +177,7 @@ class _GridBinding:
 class _LiteralOperand:
     """One validated scalar or vector literal embedded in a traced stage."""
 
-    value: ProcessValue
+    value: _StoredProcessValue
 
 
 type _ProcessOperand = int | _LiteralOperand
@@ -194,7 +199,7 @@ class _ProcessStage:
 class _ProcessRecipe:
     """Validated producer dataflow, detached from the mutable traced JAXPR."""
 
-    initial_values: tuple[ProcessValue, ...]
+    initial_values: tuple[_StoredProcessValue, ...]
     stages: tuple[_ProcessStage, ...]
     result: _ProcessOperand
 
@@ -213,14 +218,14 @@ class SimulationProcessGrids:
         default_factory=_shared_uniform_operations
     )
     """Shared executable profiles that retain no concrete bindings."""
-    grids: dict[_SupportKey, Float1D] = field(default_factory=dict)
+    grids: dict[_SupportKey, Float1D] = field(default_factory=dict)  # noqa: IMM001, IMM003 - cache: call-owned supports held through every entry, solve and forward consumer
     """Ready supports held through all entry, solve and forward consumers."""
-    bindings: dict[_SupportKey, _GridBinding] = field(default_factory=dict)
+    bindings: dict[_SupportKey, _GridBinding] = field(default_factory=dict)  # noqa: IMM001, IMM003 - cache: call-owned exact operand bindings for the identity lookup
     """Exact operand owners for the synchronization-free identity lookup."""
     sealed: bool = False
     """Whether every supported producer has completed entry admission."""
-    temporary_roots: list[ValueND | frozendict[ParameterName, ValueND]] = field(
-        default_factory=list
+    temporary_roots: list[ValueND | frozendict[ParameterName, ValueND]] = field(  # noqa: IMM001 - ledger: operands and stages held until support publication
+        default_factory=list  # noqa: IMM003 - ledger: operands and stages held until support publication
     )
     """Placed operands and completed stages held until support publication."""
 
@@ -360,7 +365,7 @@ class SimulationProcessGrids:
         )
         current = self.snapshot()
         # Placement uploads every numerical operand as a device array.
-        placed = cast(
+        placed = cast(  # noqa: IMM008 - the generic placement walk rebuilds the parameters frozendict as a frozendict
             "frozendict[ParameterName, ValueND]",
             place_simulation_arguments(
                 arguments=parameters,
@@ -527,8 +532,10 @@ def _uniform_parameters(
     for name in ("start", "stop"):
         value = getattr(spec, name)
         if value is not None:
-            complete[name] = np.asarray(value, dtype=canonical_float_dtype())
-    return frozendict(complete)
+            complete[name] = read_only_host_array(
+                value=value, dtype=np.dtype(canonical_float_dtype())
+            )
+    return _read_only_operands(complete)
 
 
 def _normal_parameters(
@@ -541,7 +548,7 @@ def _normal_parameters(
         for name in ("mu", "sigma", "n_std")
         if getattr(spec, name) is not None
     )
-    return frozendict(complete)
+    return _read_only_operands(complete)
 
 
 def _normal_fixed_identity(spec: NormalIIDProcess) -> _FixedIdentity:
@@ -564,7 +571,21 @@ def _complete_process_parameters(
         value = getattr(spec, name)
         if value is not None:
             complete[name] = value
-    return frozendict(complete)
+    return _read_only_operands(complete)
+
+
+def _read_only_operands(
+    operands: dict[ParameterName, ProcessValue],  # noqa: IMM001 - the builder being completed
+) -> frozendict[ParameterName, ProcessValue]:
+    """Freeze the completed operands, a host array among them as a read-only copy."""
+    return frozendict(
+        {
+            name: read_only_host_array(value=value)
+            if isinstance(value, np.ndarray)
+            else value
+            for name, value in operands.items()
+        }
+    )
 
 
 def _process_fixed_identity(
@@ -692,7 +713,9 @@ def _validated_process_recipe(  # noqa: C901
             host_constant=False,
         )
 
-    initial_values = (*closed.consts, *parameter_values)
+    initial_values = tuple(
+        _stored_process_value(value) for value in (*closed.consts, *parameter_values)
+    )
     variables = {
         variable: index
         for index, variable in enumerate((*closed.constvars, *closed.invars))
@@ -741,6 +764,11 @@ def _validated_process_recipe(  # noqa: C901
     )
 
 
+def _stored_process_value(value: ProcessValue) -> _StoredProcessValue:
+    """Store a host array as a read-only view; any other operand as it is."""
+    return read_only(value) if isinstance(value, np.ndarray) else value
+
+
 def _validate_attached_process_value(
     *, value: ProcessValue, variable: Var, host_constant: bool
 ) -> None:
@@ -767,7 +795,10 @@ def _validate_attached_process_value(
 
 
 def _validated_process_operand(
-    *, atom: Var | JaxprLiteral, variables: dict[Var, int], n_points: int
+    *,
+    atom: Var | JaxprLiteral,
+    variables: dict[Var, int],  # noqa: IMM001 - read while the caller fills its binder index one equation at a time; a frozen copy per equation would be quadratic
+    n_points: int,
 ) -> _ProcessOperand:
     """Resolve one already-declared variable or validated embedded literal."""
     if isinstance(atom, JaxprLiteral):
@@ -775,7 +806,7 @@ def _validated_process_operand(
             raise ExecutionPlanningError(
                 "Process support contains an invalid embedded constant."
             )
-        return _LiteralOperand(value=atom.val)
+        return _LiteralOperand(value=_stored_process_value(atom.val))
     if atom not in variables:
         raise ExecutionPlanningError("Process support reads an undeclared value.")
     return variables[atom]
@@ -904,7 +935,9 @@ def _root_equation_schema(equation: JaxprEqn) -> _EquationSchema:
 
 
 def _equation_schema(
-    *, equation: JaxprEqn, variables: dict[Var, int]
+    *,
+    equation: JaxprEqn,
+    variables: dict[Var, int],  # noqa: IMM001 - read while the caller fills its binder index one equation at a time; a frozen copy per equation would be quadratic
 ) -> _EquationSchema:
     """Capture one primitive's complete abstract and static contract."""
     return (
@@ -928,7 +961,9 @@ def _equation_schema(
 
 
 def _graph_atom_schema(
-    *, atom: Var | DropVar | JaxprLiteral, variables: dict[Var, int]
+    *,
+    atom: Var | DropVar | JaxprLiteral,
+    variables: dict[Var, int],  # noqa: IMM001 - read while the caller fills its binder index one equation at a time; a frozen copy per equation would be quadratic
 ) -> _AtomSchema:
     """Name graph variables by canonical binder index and literals by value."""
     if isinstance(atom, JaxprLiteral):
@@ -968,7 +1003,9 @@ def _aval_dtype(atom: Var | DropVar | JaxprLiteral) -> str:
 
 
 def _read_process_operand(
-    *, operand: _ProcessOperand, environment: list[ProcessValue]
+    *,
+    operand: _ProcessOperand,
+    environment: list[ProcessValue],  # noqa: IMM001 - read while the interpreter appends each stage's output; a frozen copy per stage would be quadratic
 ) -> ProcessValue:
     """Read one validated environment slot or embedded literal."""
     return (

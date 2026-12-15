@@ -1187,7 +1187,7 @@ def _dcegm_values_core(
             raise TypeError(
                 "An ordinary DC producer must declare four bounded channels."
             )
-        value, carry, _policy, summary = cast(
+        value, carry, _policy, summary = cast(  # noqa: IMM008 - jit result: the compiled DC program's output channels
             "tuple[FloatND, EGMCarry, EGMSimPolicy, FeasibilityCounts | None]",
             evaluated.output,
         )
@@ -1206,13 +1206,15 @@ def _with_nested_feasibility_role(
 ) -> BoundedResult[tuple[OutputRoleTree, ...]]:
     """Append actual per-action eligibility with canonical leading state axes."""
     if isinstance(roles, BoundedResult):
-        if type(roles.output) is not tuple:
+        bounded_output = roles.output
+        if type(bounded_output) is not tuple:
             raise TypeError("A bounded DC program must declare tuple output roles.")
-        bounded_roles = cast("BoundedResult[tuple[OutputRoleTree, ...]]", roles)
-        return replace(bounded_roles, output=(*bounded_roles.output, current_role))
+        return replace(roles, output=(*bounded_output, current_role))
     if type(roles) is not tuple:
         raise TypeError("A DC program must declare its numeric output tuple.")
-    tuple_roles = cast("tuple[OutputRoleTree, ...]", roles)
+    tuple_roles = cast(  # noqa: IMM008 - checked to be exactly a tuple above; ty narrows that to tuple[object, ...]
+        "tuple[OutputRoleTree, ...]", roles
+    )
     return BoundedResult(output=(*tuple_roles, None, current_role), bound_status=())
 
 
@@ -1524,12 +1526,12 @@ class _DCEGMPeriodKernel:
                 continuation_read_counts=outputs.continuation_read_counts,
             )
         if name == "main":
-            V_arr, egm_carry = cast("tuple[FloatND, EGMCarry]", outputs)
+            V_arr, egm_carry = cast("tuple[FloatND, EGMCarry]", outputs)  # noqa: IMM008 - jit result: the compiled DC program's output channels
             return KernelOutput(
                 value=V_arr,
                 continuations=frozendict({EGM_CONTINUATION: egm_carry}),
             )
-        V_arr, egm_carry, sim_policy = cast(
+        V_arr, egm_carry, sim_policy = cast(  # noqa: IMM008 - jit result: the compiled DC program's output channels
             "tuple[FloatND, EGMCarry, EGMSimPolicy]", outputs
         )
         return KernelOutput(
@@ -1589,12 +1591,12 @@ def _consume_bounded_dcegm_output[Output: PytreeValue](
     if evaluated.output[-1] is None:
         raise TypeError("Mandatory DC output requires measured feasibility.")
     if variant == "main":
-        value, carry, counts = cast(
+        value, carry, counts = cast(  # noqa: IMM008 - jit result: the compiled DC program's output channels
             "tuple[FloatND, EGMCarry, FeasibilityCounts]", evaluated.output
         )
         replay = frozendict({})
     else:
-        value, carry, policy, counts = cast(
+        value, carry, policy, counts = cast(  # noqa: IMM008 - jit result: the compiled DC program's output channels
             "tuple[FloatND, EGMCarry, EGMSimPolicy, FeasibilityCounts]",
             evaluated.output,
         )

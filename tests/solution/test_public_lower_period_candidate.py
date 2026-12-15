@@ -46,7 +46,7 @@ class _ContextResolver(Protocol):
     def __call__(
         self,
         *,
-        all_programs: dict[engine._CoreTriple, engine.CoreProgram],
+        all_programs: frozendict[engine._CoreTriple, engine.CoreProgram],
         regimes: frozendict[engine.RegimeName, engine.Regime],
         program_fingerprint: str,
         flat_params: engine.FlatParams,
@@ -120,13 +120,17 @@ class _WaveCallback(Protocol):
         self,
         *,
         new_lowerings: engine._LoweringWave,
-        resolved_programs: dict[engine._CoreCandidate, engine.ResolvedCoreProgram],
-        all_layouts: dict[engine._CoreTriple, engine.ResolvedOutputLayout],
-        internal_templates: dict[
+        resolved_programs: frozendict[
+            engine._CoreCandidate, engine.ResolvedCoreProgram
+        ],
+        all_layouts: frozendict[engine._CoreTriple, engine.ResolvedOutputLayout],
+        internal_templates: frozendict[
             engine._CoreCandidate,
             frozendict[engine.ReferenceName, engine.ShapeDtypePytree],
         ],
-        donations: dict[engine._CoreCandidate, tuple[engine.ResolvedDonation, ...]],
+        donations: frozendict[
+            engine._CoreCandidate, tuple[engine.ResolvedDonation, ...]
+        ],
         ages: engine.TimeAxis,
         n_triples_per_lowering: frozendict[Hashable, int],
         log_kernel_memory: bool,

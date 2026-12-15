@@ -96,7 +96,7 @@ def _evaluate_pareto_weights(
     *,
     pareto_weights: ParetoWeights,
     states_actions_params: QAndFKwargs,
-) -> dict[str, FloatND]:
+) -> frozendict[str, FloatND]:
     """Evaluate the regime's Pareto weights at one cell.
 
     The kernel's own signature carries every argument the declaration reads, so
@@ -346,7 +346,7 @@ class _SmoothedMaxQOverA:
             next_regime_to_V_arr=next_regime_to_V_arr,
             **states_actions_params,
         )
-        Q_arr, F_arr = cast(
+        Q_arr, F_arr = cast(  # noqa: IMM008 - the kernel's untyped result; `Q_and_F` returns this pair
             "tuple[FloatND, BoolND]",
             evaluated.output if type(evaluated) is BoundedResult else evaluated,
         )
@@ -415,7 +415,7 @@ class _HardMaxQOverA:
             next_regime_to_V_arr=next_regime_to_V_arr,
             **states_actions_params,
         )
-        Q_arr, F_arr = cast(
+        Q_arr, F_arr = cast(  # noqa: IMM008 - the kernel's untyped result; `Q_and_F` returns this pair
             "tuple[FloatND, BoolND]",
             evaluated.output if type(evaluated) is BoundedResult else evaluated,
         )
@@ -429,7 +429,9 @@ class _HardMaxQOverA:
         # published alongside V and never conflated with a numeric -inf value
         # (which occurs on-path).
         action_axes = tuple(range(F_arr.ndim))
-        member_Q = {name: Q_arr[..., index] for index, name in enumerate(self.members)}
+        member_Q = frozendict(
+            {name: Q_arr[..., index] for index, name in enumerate(self.members)}
+        )
         values, dissolution = collective_readout(
             members=self.members,
             member_Q=member_Q,
@@ -482,7 +484,7 @@ def get_streaming_max_Q_over_a(
         co_map_state_names=co_map_state_names,
         co_map_v_arr_in_axes=co_map_v_arr_in_axes,
     )
-    extra_param_names = list(
+    extra_param_names = tuple(
         unique_in_order(
             (
                 *_get_extra_param_names(
@@ -685,7 +687,7 @@ def get_action_partitioned_max_Q_over_a(
         action_names=action_names,
         state_names=state_names,
     )
-    extra_param_names = list(
+    extra_param_names = tuple(
         unique_in_order((*extra_param_names, *pareto_weights.param_names))
     )
     # The keyword order differs from the streamed builder's call on purpose:
@@ -821,10 +823,14 @@ class _ActionPartitionedMaxQOverA:
 
 
 def _arguments_named[V](
-    *, arguments: dict[ReferenceName, V], names: frozenset[str]
-) -> dict[ReferenceName, V]:
+    *,
+    arguments: dict[ReferenceName, V],  # noqa: IMM001 - the kernel's `**kwargs` dict
+    names: frozenset[str],
+) -> frozendict[ReferenceName, V]:
     """Return the entries of `arguments` whose names `names` lists."""
-    return {name: value for name, value in arguments.items() if name in names}
+    return frozendict(
+        {name: value for name, value in arguments.items() if name in names}
+    )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -884,7 +890,7 @@ def _fail_if_action_width_keyword_collides(
     action_width_keyword: str,
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
-    extra_param_names: list[QualifiedName],
+    extra_param_names: tuple[QualifiedName, ...],
 ) -> None:
     """Keep the planner-owned width outside the model runtime namespace."""
     runtime_arg_names = frozenset(
@@ -1117,7 +1123,7 @@ class _TasteShockArgmaxQOverA:
             next_regime_to_V_arr=next_regime_to_V_arr,
             **states_actions_params,
         )
-        Q_arr, F_arr = cast(
+        Q_arr, F_arr = cast(  # noqa: IMM008 - the kernel's untyped result; `Q_and_F` returns this pair
             "tuple[FloatND, BoolND]",
             evaluated.output if type(evaluated) is BoundedResult else evaluated,
         )
@@ -1218,7 +1224,7 @@ class _HardMaxArgmaxQOverA:
             next_regime_to_V_arr=next_regime_to_V_arr,
             **states_actions_params,
         )
-        Q_arr, F_arr = cast(
+        Q_arr, F_arr = cast(  # noqa: IMM008 - the kernel's untyped result; `Q_and_F` returns this pair
             "tuple[FloatND, BoolND]",
             evaluated.output if type(evaluated) is BoundedResult else evaluated,
         )
@@ -1230,7 +1236,9 @@ class _HardMaxArgmaxQOverA:
         # which JOINT action the members actually took
         # (`_lookup_values_from_indices` in `simulate.py`).
         action_axes = tuple(range(F_arr.ndim))
-        member_Q = {name: Q_arr[..., index] for index, name in enumerate(self.members)}
+        member_Q = frozendict(
+            {name: Q_arr[..., index] for index, name in enumerate(self.members)}
+        )
         argmax_flat, values, _dissolution = collective_argmax_and_readout(
             members=self.members,
             member_Q=member_Q,
@@ -1310,14 +1318,16 @@ def _get_extra_param_names(
     Q_and_F: ActionFunction,
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
-) -> list[str]:
+) -> tuple[str, ...]:
     """Get param names from Q_and_F not in actions, states, or next_regime_to_V_arr."""
     sig = inspect.signature(Q_and_F)
     known_names = {"next_regime_to_V_arr", *action_names, *state_names}
-    return sorted(
-        name
-        for name, param in sig.parameters.items()
-        if name not in known_names
-        and param.kind
-        not in {inspect.Parameter.VAR_KEYWORD, inspect.Parameter.VAR_POSITIONAL}
+    return tuple(
+        sorted(
+            name
+            for name, param in sig.parameters.items()
+            if name not in known_names
+            and param.kind
+            not in {inspect.Parameter.VAR_KEYWORD, inspect.Parameter.VAR_POSITIONAL}
+        )
     )

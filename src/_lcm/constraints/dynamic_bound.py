@@ -187,7 +187,7 @@ def validate_declared_bounds(
 ) -> tuple[PostDecisionBoundSpec, ...]:
     """Validate both floor spellings at every active temporal/phase resolution."""
     normalized = normalize_constraints(
-        constraints=cast(
+        constraints=cast(  # noqa: IMM008 - a frozendict from `decomposed_constraints`; narrows only its value type
             "frozendict[str, ConstraintLike]", user_regime.decomposed_constraints
         )
     )

@@ -7,7 +7,7 @@ unpinned, unretained buffer *eligible* for a later release decision; this module
 never releases, donates, or offloads an array.
 """
 
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Hashable, Mapping
 
 from lcm.exceptions import ExecutionPlanningError
 
@@ -60,7 +60,7 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
         self,
         *,
         dispatch_accesses: frozendict[DispatchKey, tuple[ArtifactKey, ...]],
-        pinned_artifacts: Iterable[ArtifactKey] = (),
+        pinned_artifacts: tuple[ArtifactKey, ...] = (),
         retained_artifacts: tuple[ArtifactKey, ...] = (),
         aliases: frozendict[ArtifactKey, ArtifactKey] = frozendict({}),
     ) -> None:
@@ -118,7 +118,7 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
         self._retained_artifacts = retained
         self._alias_of = frozendict(alias_of)
         self._dispatch_accesses = frozendict(planned_dispatches)
-        self._pending_dispatches = set(planned_dispatches)
+        self._pending_dispatches = set(planned_dispatches)  # noqa: IMM009 - ledger of uncommitted dispatches, shrunk by every commit
         for artifact in alias_of:
             # A cycle would make every group query loop; reject it at construction.
             self.alias_group(artifact=artifact)
@@ -300,7 +300,7 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
 
 def _snapshot_unique_hashable[Value: Hashable](
     *,
-    values: Iterable[Value],
+    values: tuple[Value, ...],
     label: str,
 ) -> tuple[Value, ...]:
     """Snapshot one declaration while rejecting unhashable or duplicate keys."""

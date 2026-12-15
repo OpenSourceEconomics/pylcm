@@ -574,8 +574,10 @@ def _observe_engine(*, monkeypatch: pytest.MonkeyPatch) -> Generator[_Observatio
         return original_counted(self, **kwargs)
 
     def barrier(
-        *, diagnostic_rows: list[_DiagnosticRow], period: int, enabled: bool
-    ) -> None:
+        *, period_rows: tuple[_DiagnosticRow, ...], enabled: bool
+    ) -> tuple[_DiagnosticRow, ...]:
+        period = period_rows[0].period if period_rows else -1
+
         def device_get(value: PytreeValue) -> PytreeValue:
             # The barrier moves a period's rows in one transfer; each set of
             # counts inside it is one materialization.
@@ -590,10 +592,8 @@ def _observe_engine(*, monkeypatch: pytest.MonkeyPatch) -> Generator[_Observatio
 
         with monkeypatch.context() as transfer_patch:
             transfer_patch.setattr(jax, "device_get", device_get)
-            original_barrier(
-                diagnostic_rows=diagnostic_rows, period=period, enabled=enabled
-            )
-        for row in diagnostic_rows:
+            materialized = original_barrier(period_rows=period_rows, enabled=enabled)
+        for row in materialized:
             if (row.regime_name, row.period) == ("parent", period) and period == 0:
                 observed.host.append(
                     _HostRecord(
@@ -601,6 +601,7 @@ def _observe_engine(*, monkeypatch: pytest.MonkeyPatch) -> Generator[_Observatio
                         _host_pair(getattr(row, "continuation_read_counts", None)),
                     )
                 )
+        return materialized
 
     with monkeypatch.context() as patch:
         patch.setattr(induction, "select_programs", select)

@@ -332,7 +332,7 @@ def _population_carry_bytes(
     *,
     initial_conditions: InitialConditions,
     agent_devices: tuple[jax.Device, ...],
-) -> dict[jax.Device, int]:
+) -> frozendict[jax.Device, int]:
     """Estimate each agent device's share of every agent's carry.
 
     A carry holds an agent's states, regime and role, all shaped like its
@@ -345,7 +345,7 @@ def _population_carry_bytes(
     # Role (when the initial conditions name none) and the two route trackers.
     total += 3 * population * 4
     share = math.ceil(total / len(agent_devices))
-    return dict.fromkeys(agent_devices, share)
+    return frozendict.fromkeys(agent_devices, share)
 
 
 def _prefetch_bytes(
@@ -355,7 +355,7 @@ def _prefetch_bytes(
     policies: StoredPolicies | None,
     n_steps: int,
     devices: tuple[jax.Device, ...],
-) -> dict[jax.Device, int]:
+) -> frozendict[jax.Device, int]:
     """Estimate each device's bytes of the largest read set one period copies early.
 
     The period-by-period loop starts copying the next period's declared values
@@ -389,7 +389,7 @@ def _prefetch_bytes(
                     need[device] = need.get(device, 0) + footprint.bytes_per_device
         for device, bytes_ in need.items():
             largest[device] = max(largest.get(device, 0), bytes_)
-    return largest
+    return frozendict(largest)
 
 
 def _simulation_chunk_profile_key(
@@ -827,7 +827,7 @@ def _narrow_agent_tile(
     profiler: _ChunkProfiler,
     n_agents: int,
     maps: tuple[frozendict[str, int], ...],
-    attempts: list[ChunkCandidateReceipt],
+    attempts: list[ChunkCandidateReceipt],  # noqa: IMM001 - ledger: every profiled candidate of one admission search appends its receipt, in profiling order
 ) -> SimulationChunkPlan | None:
     """Admit an agent tile by bisection, or `None` when the narrowest is refused.
 
@@ -874,7 +874,7 @@ def _admit_anchor_then_descend(
     profiler: _ChunkProfiler,
     candidates: tuple[int, ...],
     choices: tuple[frozendict[str, int], ...],
-    attempts: list[ChunkCandidateReceipt],
+    attempts: list[ChunkCandidateReceipt],  # noqa: IMM001 - ledger: every profiled candidate of one admission search appends its receipt, in profiling order
     budget: int,
 ) -> tuple[SimulationChunkPlan, str, str]:
     """Admit an anchor map after a largest-candidate refusal, then descend.
@@ -933,7 +933,7 @@ def _profile_independent_candidate(
     profiler: _ChunkProfiler,
     n_agents: int,
     widths: frozendict[str, int],
-    attempts: list[ChunkCandidateReceipt],
+    attempts: list[ChunkCandidateReceipt],  # noqa: IMM001 - ledger: every profiled candidate of one admission search appends its receipt, in profiling order
 ) -> SimulationChunkPlan | None:
     """Profile once, keeping scalar evidence and no rejected executable owners."""
     started = perf_counter()

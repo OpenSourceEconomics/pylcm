@@ -208,7 +208,7 @@ def _edge_slot_hints(
 def materialize_granular_transition_params(
     *,
     flat_params: FlatParams,
-    expansions: dict[str, frozendict[str, tuple[str, ...]]],
+    expansions: frozendict[RegimeName, frozendict[str, tuple[str, ...]]],
 ) -> FlatParams:
     """Expand coarse transition-law params to their per-target qnames.
 
@@ -319,7 +319,7 @@ def _cast_flat_leaves(
     leaves: frozendict[QualifiedName, UserParamsLeaf],
     prefix: str,
     # Shared with `_cast_shared`, whose memo holds the canonical leaves.
-    memo: dict[tuple[int, bool], ParamsLeaf],
+    memo: dict[tuple[int, bool], ParamsLeaf],  # noqa: IMM001 - memo shared by every leaf of one params cast
     array_writer: CanonicalArrayWriter | None,
     roles: frozendict[QualifiedName, NumericRole],
 ) -> FlatRegimeParams:
@@ -341,7 +341,7 @@ def _cast_shared(
     *,
     value: UserParamsLeaf,
     name: str,
-    memo: dict[tuple[int, bool], ParamsLeaf],
+    memo: dict[tuple[int, bool], ParamsLeaf],  # noqa: IMM001 - memo shared by every leaf of one params cast
     array_writer: CanonicalArrayWriter | None,
     to_float: bool,
 ) -> ParamsLeaf:
@@ -670,7 +670,7 @@ def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and compo
                         for role, role_params in func_val.items():
                             arg_names |= _validated_arg_names(
                                 func_name=f"{func_key}.{role}",
-                                params=cast(
+                                params=cast(  # noqa: IMM008 - a joint role branch the template builder froze; narrows str | frozendict
                                     "frozendict[str, RegimeParamsTemplateNode]",
                                     role_params,
                                 ),

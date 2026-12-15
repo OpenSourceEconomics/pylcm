@@ -62,7 +62,7 @@ class TemplateAnnotation(str):  # noqa: SLOT000 - a str subclass holds no non-em
         leaf.role = role
         return leaf
 
-    def __getnewargs_ex__(self) -> tuple[tuple[str], dict[str, NumericRole]]:
+    def __getnewargs_ex__(self) -> tuple[tuple[str], dict[str, NumericRole]]:  # noqa: IMM001 - the pickle protocol's keyword dict
         return (str(self),), {"role": self.role}
 
 
@@ -135,8 +135,10 @@ def merge_roles(*, name: str, left: NumericRole, right: NumericRole) -> NumericR
 
 
 def merge_template_params[Node](
-    *, left: dict[str, Node], right: frozendict[str, Node]
-) -> dict[str, Node]:
+    *,
+    left: dict[str, Node],  # noqa: IMM001 - a branch of the parameter-template builder
+    right: frozendict[str, Node],
+) -> dict[str, Node]:  # noqa: IMM001 - a branch of the parameter-template builder
     """Union two consumers' parameters, merging the roles of a shared leaf.
 
     The display text of a shared leaf, and a shared branch, are `right`'s.
@@ -215,7 +217,7 @@ def _has_prefix(*, dtype: object, prefixes: tuple[str, ...]) -> bool:  # noqa: P
 def _resolve(
     *,
     annotation: object,  # noqa: PAN001 - any annotation object
-    namespace: dict[str, object],  # noqa: PAN001 - a module namespace
+    namespace: dict[str, object],  # noqa: PAN001, IMM001 - a module namespace, a dict by Python
 ) -> object:  # noqa: PAN001 - any annotation object
     if isinstance(annotation, str):
         annotation = ForwardRef(annotation)

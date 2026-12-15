@@ -220,7 +220,10 @@ def _runtime_process_admission_errors(  # noqa: C901, PLR0912, PLR0915
             "the final support shape must equal its declared extent",
         ),
         (
-            "initial_values = (*closed.consts, *parameter_values)",
+            (
+                "initial_values = tuple((_stored_process_value(value) for value in "
+                "(*closed.consts, *parameter_values)))"
+            ),
             "host constants must enter the admitted operand recipe",
         ),
         (
@@ -496,8 +499,8 @@ def test_runtime_process_admission_contract_is_complete() -> None:
         ),
         (
             "_validated_process_recipe",
-            "initial_values = (*closed.consts, *parameter_values)",
-            "initial_values = parameter_values",
+            "for value in (*closed.consts, *parameter_values)",
+            "for value in parameter_values",
             "host constants must enter the admitted operand recipe",
         ),
         (

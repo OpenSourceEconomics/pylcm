@@ -1735,7 +1735,7 @@ class _EGMPeriodKernel:
                 continuations=frozendict({EGM_CONTINUATION: carry}),
                 continuation_read_counts=evaluated.continuation_read_counts,
             )
-        V_arr, carry = cast("tuple[FloatND, EGMCarry]", evaluated)
+        V_arr, carry = cast("tuple[FloatND, EGMCarry]", evaluated)  # noqa: IMM008 - jit result: the compiled EGM program's value and carry
         return KernelOutput(
             value=V_arr,
             continuations=frozendict({EGM_CONTINUATION: carry}),
@@ -2549,7 +2549,7 @@ def _read_one_row_dc_child(
     output = (
         values,
         marginals,
-        cast("tuple[QueryInputStatus, ...]", reduced)[0],
+        cast("tuple[QueryInputStatus, ...]", reduced)[0],  # noqa: IMM008 - statuses were given, so the reduction returns statuses
         floor_state,
     )
     if collect_continuation_read_counts:
@@ -2594,7 +2594,7 @@ class _RegimeMassGuardedCore:
             )
             value, carry = bounded.output[:2]
         else:
-            value, carry = cast("tuple[FloatND, EGMCarry]", evaluated)
+            value, carry = cast("tuple[FloatND, EGMCarry]", evaluated)  # noqa: IMM008 - jit result: the compiled EGM program's value and carry
         leaves = carry.leaves()
         guarded = (
             jnp.where(retains_regime_mass, value, jnp.nan),

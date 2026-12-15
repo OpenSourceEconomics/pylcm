@@ -135,12 +135,7 @@ def get_next_state_function_for_simulation(
             )
             if lottery.original_layout is not None
         }
-        extended = _extend_bundle_for_simulation(
-            target_regime_name=target_regime_name,
-            bundle=bundle,
-            all_grids=all_grids,
-            transition_plans=transition_plans,
-        )
+        supplied: dict[TransitionFunctionName, _GivenNextState] = {}
         for name in supplied_states:
             next_name = f"next_{name}"
             if next_name not in plan.lotteries:
@@ -152,7 +147,7 @@ def get_next_state_function_for_simulation(
                 or plan.lotteries[next_name].node_annotation == "DiscreteState"
                 else "ContinuousState"
             )
-            extended[next_name] = _GivenNextState(
+            supplied[next_name] = _GivenNextState(
                 argument=(
                     f"supplied_target_shock__{target_regime_name}__next_{name}"
                     if name in targeted_supplied_states
@@ -160,6 +155,15 @@ def get_next_state_function_for_simulation(
                 ),
                 annotation=annotation,
             )
+        extended = (
+            _extend_bundle_for_simulation(
+                target_regime_name=target_regime_name,
+                bundle=bundle,
+                all_grids=all_grids,
+                transition_plans=transition_plans,
+            )
+            | supplied
+        )
         per_target_funcs[target_regime_name] = concatenate_functions(
             functions=dict(extended) | dict(functions) | original_weights,
             targets=[plan.outputs[name].next_state_name for name in plan.output_order],
@@ -265,7 +269,7 @@ def _extend_bundle_for_simulation(
     bundle: frozendict[TransitionFunctionName, Callable[..., FloatND | IntND]],
     all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
     transition_plans: TargetTransitionPlans,
-) -> dict[TransitionFunctionName, Callable[..., ArrayTree]]:
+) -> frozendict[TransitionFunctionName, Callable[..., ArrayTree]]:
     """Replace stochastic transitions for one target with realisation wrappers.
 
     Deterministic transitions are passed through unchanged. Stochastic transitions
@@ -329,7 +333,7 @@ def _extend_bundle_for_simulation(
                 next_state_name=next_state_name,
                 labels=labels,
             )
-    return extended
+    return frozendict(extended)
 
 
 def _create_joint_stochastic_next_func(
@@ -609,7 +613,9 @@ class _AR1NextState:
             {
                 **self.fixed_params,
                 **{raw: kwargs[qn] for qn, raw in self.runtime_param_names},
-                **_conditioned_sigma(conditioned=self.conditioned, kwargs=kwargs),
+                **_conditioned_sigma(
+                    conditioned=self.conditioned, kwargs=frozendict(kwargs)
+                ),
             }
         )
         return self.draw_shock(
@@ -679,7 +685,9 @@ class _IIDNextState:
             {
                 **self.fixed_params,
                 **{raw: kwargs[qn] for qn, raw in self.runtime_param_names},
-                **_conditioned_sigma(conditioned=self.conditioned, kwargs=kwargs),
+                **_conditioned_sigma(
+                    conditioned=self.conditioned, kwargs=frozendict(kwargs)
+                ),
             }
         )
         return self.draw_shock(
@@ -691,20 +699,22 @@ class _IIDNextState:
 def _conditioned_sigma(
     *,
     conditioned: tuple[StateConditioned, frozendict[str, Float1D]] | None,
-    kwargs: dict[ReferenceName, FloatND | IntND | PRNGKeyND],
-) -> dict[str, ScalarFloat]:
+    kwargs: frozendict[ReferenceName, FloatND | IntND | PRNGKeyND],
+) -> frozendict[str, ScalarFloat]:
     """Return each conditioned parameter's value at the conditioning state, else `{}`.
 
     Overrides the scalar the process holds for the parameter, so the draw uses the
     same per-category value the solve-side transition row was built from.
     """
     if conditioned is None:
-        return {}
+        return frozendict()
     sc, by_code = conditioned
-    return {
-        param: gather_sigma(sigma_by_code=values, code=kwargs[sc.on])
-        for param, values in by_code.items()
-    }
+    return frozendict(
+        {
+            param: gather_sigma(sigma_by_code=values, code=kwargs[sc.on])
+            for param, values in by_code.items()
+        }
+    )
 
 
 def _publish_signature(

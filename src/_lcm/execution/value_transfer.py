@@ -28,7 +28,7 @@ from _lcm.execution.runtime_sharding import runtime_shardings_match
 from _lcm.typing import (
     ArgumentTree,
     DataclassInstance,
-    HostArray,
+    ReadOnlyHostArray,
     RegimeName,
     StateName,
 )
@@ -372,7 +372,7 @@ _select_value_view = jax.jit(
 class _SelectionOperands:
     """Every argument of the selection executable except the stored value."""
 
-    starts: HostArray
+    starts: ReadOnlyHostArray
     """Start of the selected block on each selected axis, read-only."""
 
     axes: tuple[int, ...]
@@ -831,15 +831,12 @@ def apply_value_transfer(
 
 def apply_value_transfer_plan[T: ArgumentTree](
     *,
-    arguments: dict[str, T] | frozendict[str, T],
+    arguments: frozendict[str, T],
     plan: tuple[ResolvedValueTransfer, ...],
     cache: TransferCache | None = None,
     on_materialized: MaterializedTransferObserver | None = None,
 ) -> frozendict[str, ArgumentTree]:
     """Apply a transfer plan to an immutable copy of a core-argument tree.
-
-    `arguments` may be the plain keyword dict an executable call receives; the
-    returned copy is frozen.
 
     With a `cache`, a transfer marked as reused by several consumers is
     executed once per cache lifetime and served from the cache afterwards.

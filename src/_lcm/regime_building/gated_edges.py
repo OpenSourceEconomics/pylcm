@@ -35,7 +35,7 @@ the other number.
 """
 
 import inspect
-from collections.abc import Callable, Container, Iterable
+from collections.abc import Callable, Container
 from dataclasses import dataclass, replace
 from typing import Literal, NoReturn, cast, no_type_check
 
@@ -277,7 +277,7 @@ class _ProvenanceBuilder:
 
     def __init__(self, *, states: frozenset[StateName]) -> None:
         self._states = states
-        self._params: dict[str, tuple[str, str]] = {}
+        self._params: dict[str, tuple[str, str]] = {}  # noqa: IMM001 - step-by-step builder filled by `expose`
 
     def expose(
         self, *, qname: QualifiedName, namespace: str, qualify: bool = True
@@ -314,7 +314,7 @@ class _ProvenanceBuilder:
         self,
         *,
         outer_arg_names: tuple[ReferenceName, ...],
-        engine_args: set[ReferenceName],
+        engine_args: frozenset[ReferenceName],
     ) -> EdgeArgProvenance:
         """Finalize, checking the provenance PARTITIONS the outer signature.
 
@@ -751,7 +751,7 @@ def _build_target_dag_pool(
 def _fence_edge_consumer(
     *,
     dag_pool: frozendict[FunctionName | TransitionFunctionName, Callable[..., FloatND]],
-    seed_args: Iterable[ReferenceName],
+    seed_args: frozenset[ReferenceName],
     edge_target: RegimeName,
     context: str,
 ) -> None:
@@ -1220,11 +1220,11 @@ def get_edge_simulate_gate_evaluator(
     # the TARGET regime's OWN functions/transitions never reaches this bucket:
     # `_fence_edge_consumer` (run inside `_compile_edge_gate`) refuses any gate
     # argument naming a target node.
-    engine_args = set(EDGE_PERIOD_CONTEXT_ARGS & set(gate_arg_names))
+    engine_args = frozenset(EDGE_PERIOD_CONTEXT_ARGS & set(gate_arg_names))
     provenance_builder = _ProvenanceBuilder(states=frozenset(state_names))
     exposure = _ArgExposure(
         state_names=frozenset(state_names),
-        engine_args=frozenset(engine_args),
+        engine_args=engine_args,
         provenance_builder=provenance_builder,
     )
     gate_extra_exposed = {
@@ -1414,7 +1414,7 @@ def build_fallback_state_projector(
         if arg not in target_state_names and arg not in context_args:
             provenance_builder.expose(qname=arg, namespace=SOURCE_PARAMS, qualify=False)
     arg_provenance = provenance_builder.build(
-        outer_arg_names=arg_names, engine_args=set(context_args)
+        outer_arg_names=arg_names, engine_args=frozenset(context_args)
     )
 
     return _FallbackStateProjector(
@@ -1493,7 +1493,7 @@ class _EdgeSurfaces:
     # document the contract and are not enforced at call time.
     @no_type_check
     def __call__(self, **kwargs: ParamsLeaf) -> FloatND:
-        same_period_V = cast(
+        same_period_V = cast(  # noqa: IMM008 - `**kwargs` slot; `_evaluate_edge_fold` binds the frozendict
             "frozendict[RegimeName, FloatND]", kwargs[SAME_PERIOD_V_ARG]
         )
         # Direct (un-interpolated) reads of the target's own value, so a `-inf`

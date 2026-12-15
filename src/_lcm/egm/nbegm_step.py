@@ -602,7 +602,7 @@ def nbegm_multi_interval_step(
     )
 
 
-def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original candidate construction/read order
+def _nbegm_multi_interval_step_selected(
     *,
     next_value: Float1D,
     next_marginal: Float1D,
@@ -715,22 +715,24 @@ def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original c
     interior_segment = segment_ids_from_folds(endog_grid=liquid_endog)
     next_segment = _next_segment_id(segment=interior_segment)
 
-    endog_parts: list[Float1D] = [liquid_endog]
-    value_parts: list[Float1D] = [value_endog]
-    policy_parts: list[Float1D] = [consumption]
-    marginal_parts: list[Float1D] = [marginal_endog]
-    segment_parts: list[Float1D] = [interior_segment]
-    saving_parts = (
-        [jnp.where(jnp.isnan(liquid_endog), jnp.nan, saving_endog)]
-        if retain_query
-        else None
+    parts = _CandidateParts(
+        endog=(liquid_endog,),
+        value=(value_endog,),
+        policy=(consumption,),
+        marginal=(marginal_endog,),
+        segment=(interior_segment,),
+        saving=(
+            (jnp.where(jnp.isnan(liquid_endog), jnp.nan, saving_endog),)
+            if retain_query
+            else ()
+        ),
     )
 
     # Hard borrowing corner: save nothing, consume all of this point's cash-on-hand,
     # and land wherever the declared law sends the savings grid's lowest node. A
     # candidate over the whole grid, since the constraint binds wherever the no-save
     # corner beats the Euler path.
-    n_endpoint_segments = _append_savings_endpoint_corners(
+    endpoint_corners = _savings_endpoint_corners(
         endog_grid=liquid_grid,
         coh=coh_grid,
         savings_grid=savings_grid,
@@ -740,82 +742,72 @@ def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original c
         coh_slope=coh_slopes[interval_of_grid],
         valid=True,
         first_segment=next_segment,
-        endog_parts=endog_parts,
-        value_parts=value_parts,
-        policy_parts=policy_parts,
-        marginal_parts=marginal_parts,
-        segment_parts=segment_parts,
-        saving_parts=saving_parts,
+        retain_saving=retain_query,
     )
+    parts = parts + endpoint_corners
+    n_endpoint_segments = len(endpoint_corners.segment)
 
     for offset, (edges, values, policies, marginals) in enumerate(flat_corners):
-        endog_parts.append(edges)
-        value_parts.append(values)
-        policy_parts.append(policies)
-        marginal_parts.append(marginals)
-        if saving_parts is not None:
-            saving_parts.append(jnp.full((2,), flat_savings[offset]))
-        segment_parts.append(
-            jnp.full((2,), next_segment + float(n_endpoint_segments + offset))
+        parts = parts + _CandidateParts(
+            endog=(edges,),
+            value=(values,),
+            policy=(policies,),
+            marginal=(marginals,),
+            saving=(jnp.full((2,), flat_savings[offset]),) if retain_query else (),
+            segment=(
+                jnp.full((2,), next_segment + float(n_endpoint_segments + offset)),
+            ),
         )
     first_point_segment = (
         next_segment + float(n_endpoint_segments) + float(len(flat_corners))
     )
-    n_current_boundary_segments = _append_current_feasibility_boundary_candidates(
-        feasibility_partition=feasibility_partition,
-        liquid_grid=liquid_grid,
-        savings_grid=savings_grid,
-        continuation_at_savings=value_next,
-        coh_slopes=coh_slopes,
-        coh_intercepts=coh_intercepts,
-        budget_breakpoints=breakpoints,
-        preferences=preferences,
-        discount_factor=discount_factor,
-        first_segment=first_point_segment,
-        endog_parts=endog_parts,
-        value_parts=value_parts,
-        policy_parts=policy_parts,
-        marginal_parts=marginal_parts,
-        segment_parts=segment_parts,
-        saving_parts=saving_parts,
+    current_boundary, n_current_boundary_segments = (
+        _current_feasibility_boundary_candidates(
+            feasibility_partition=feasibility_partition,
+            liquid_grid=liquid_grid,
+            savings_grid=savings_grid,
+            continuation_at_savings=value_next,
+            coh_slopes=coh_slopes,
+            coh_intercepts=coh_intercepts,
+            budget_breakpoints=breakpoints,
+            preferences=preferences,
+            discount_factor=discount_factor,
+            first_segment=first_point_segment,
+            retain_saving=retain_query,
+        )
     )
-    _append_boundary_savings_corners(
-        boundary_savings_targets=boundary_savings_targets,
-        boundary_next_liquid=boundary_next_liquid,
-        lowest_savings=savings_grid[0],
-        liquid_grid=liquid_grid,
-        coh_grid=coh_grid,
-        coh_slope=coh_slopes[interval_of_grid],
-        next_liquid_grid=next_liquid_grid,
-        next_value=next_value,
-        preferences=preferences,
-        discount_factor=discount_factor,
-        first_segment=first_point_segment + float(n_current_boundary_segments),
-        endog_parts=endog_parts,
-        value_parts=value_parts,
-        policy_parts=policy_parts,
-        marginal_parts=marginal_parts,
-        segment_parts=segment_parts,
-        saving_parts=saving_parts,
-        continuation_read=continuation_read,
+    parts = (
+        parts
+        + current_boundary
+        + _boundary_savings_corners(
+            boundary_savings_targets=boundary_savings_targets,
+            boundary_next_liquid=boundary_next_liquid,
+            lowest_savings=savings_grid[0],
+            liquid_grid=liquid_grid,
+            coh_grid=coh_grid,
+            coh_slope=coh_slopes[interval_of_grid],
+            next_liquid_grid=next_liquid_grid,
+            next_value=next_value,
+            preferences=preferences,
+            discount_factor=discount_factor,
+            first_segment=first_point_segment + float(n_current_boundary_segments),
+            retain_saving=retain_query,
+            continuation_read=continuation_read,
+        )
     )
 
     if retain_query:
-        if saving_parts is None:
-            raise TypeError(
-                "NB original saving channels must accompany their candidates."
-            )
         published = envelope_read(
-            endog_grid=jnp.concatenate(endog_parts),
-            policy=jnp.concatenate(policy_parts),
-            value=jnp.concatenate(value_parts),
-            marginal=jnp.concatenate(marginal_parts),
-            segment_id=jnp.concatenate(segment_parts),
+            endog_grid=jnp.concatenate(parts.endog),
+            policy=jnp.concatenate(parts.policy),
+            value=jnp.concatenate(parts.value),
+            marginal=jnp.concatenate(parts.marginal),
+            segment_id=jnp.concatenate(parts.segment),
             x_query=query,
             arithmetic=arithmetic,
             feasibility_partition=feasibility_partition,
             feasible_interval_mask=feasible_interval_mask,
-            candidate_savings=jnp.concatenate(saving_parts),
+            candidate_savings=jnp.concatenate(parts.saving),
             return_owner=return_owner,
         )
         value, policy, marginal, saving = published[:4]
@@ -854,11 +846,11 @@ def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original c
         )
 
     value, policy, marginal = envelope_read(
-        endog_grid=jnp.concatenate(endog_parts),
-        policy=jnp.concatenate(policy_parts),
-        value=jnp.concatenate(value_parts),
-        marginal=jnp.concatenate(marginal_parts),
-        segment_id=jnp.concatenate(segment_parts),
+        endog_grid=jnp.concatenate(parts.endog),
+        policy=jnp.concatenate(parts.policy),
+        value=jnp.concatenate(parts.value),
+        marginal=jnp.concatenate(parts.marginal),
+        segment_id=jnp.concatenate(parts.segment),
         x_query=query,
         arithmetic=arithmetic,
         feasibility_partition=feasibility_partition,
@@ -1000,33 +992,30 @@ def _nbegm_flat_interval_candidates(
     )
 
 
-def _new_nbegm_candidate_parts() -> tuple[
-    list[Float1D], list[Float1D], list[Float1D], list[Float1D], list[Float1D]
-]:
-    """Create the five associated candidate lists without copying numeric leaves."""
-    return [], [], [], [], []
+@dataclass(frozen=True, kw_only=True)
+class _CandidateParts:
+    """Associated candidate channels, each holding its blocks in offer order.
 
+    Adding two records appends the second's blocks channel by channel, without
+    copying numeric leaves. `saving` stays empty when savings are not retained.
+    """
 
-def _append_nbegm_candidate_parts(
-    *,
-    parts: tuple[
-        list[Float1D], list[Float1D], list[Float1D], list[Float1D], list[Float1D]
-    ],
-    candidate: tuple[Float1D, Float1D, Float1D, Float1D, Float1D],
-) -> None:
-    """Append one associated grid/value/policy/marginal/segment record in order."""
-    for target, channel in zip(parts, candidate, strict=True):
-        target.append(channel)
+    endog: tuple[Float1D, ...] = ()
+    value: tuple[Float1D, ...] = ()
+    policy: tuple[Float1D, ...] = ()
+    marginal: tuple[Float1D, ...] = ()
+    segment: tuple[Float1D, ...] = ()
+    saving: tuple[Float1D, ...] = ()
 
-
-def _append_nbegm_economic_parts(
-    *,
-    parts: tuple[list[Float1D], list[Float1D], list[Float1D], list[Float1D]],
-    candidate: tuple[Float1D, Float1D, Float1D, Float1D],
-) -> None:
-    """Append one associated grid/value/policy/marginal record in order."""
-    for target, channel in zip(parts, candidate, strict=True):
-        target.append(channel)
+    def __add__(self, other: _CandidateParts) -> _CandidateParts:
+        return _CandidateParts(
+            endog=self.endog + other.endog,
+            value=self.value + other.value,
+            policy=self.policy + other.policy,
+            marginal=self.marginal + other.marginal,
+            segment=self.segment + other.segment,
+            saving=self.saving + other.saving,
+        )
 
 
 def _linear_extension(
@@ -1077,7 +1066,7 @@ def _linear_extension(
     return y_node + jnp.ldexp(significand, exponent)
 
 
-def _append_current_feasibility_boundary_candidates(
+def _current_feasibility_boundary_candidates(
     *,
     feasibility_partition: ResolvedAxisPartition | None,
     liquid_grid: Float1D,
@@ -1089,13 +1078,8 @@ def _append_current_feasibility_boundary_candidates(
     preferences: Preferences,
     discount_factor: ScalarFloat,
     first_segment: ScalarFloat,
-    endog_parts: list[Float1D],
-    value_parts: list[Float1D],
-    policy_parts: list[Float1D],
-    marginal_parts: list[Float1D],
-    segment_parts: list[Float1D],
-    saving_parts: list[Float1D] | None = None,
-) -> int:
+    retain_saving: bool = False,
+) -> tuple[_CandidateParts, int]:
     """Offer every savings node at an equality-owned feasibility boundary.
 
     Feasibility masking separates the Euler path into distinct regions. At a
@@ -1106,11 +1090,12 @@ def _append_current_feasibility_boundary_candidates(
     infeasible interval and masks them normally.
 
     Returns:
-        Number of segment identifiers reserved by the fixed-shape candidate block.
+        Tuple of the candidate block and the number of segment identifiers it
+        reserves.
 
     """
     if feasibility_partition is None:
-        return 0
+        return _CandidateParts(), 0
 
     boundaries = feasibility_partition.values
     n_boundaries = boundaries.shape[0]
@@ -1137,23 +1122,29 @@ def _append_current_feasibility_boundary_candidates(
         & jnp.isfinite(continuation_at_savings)[None, :]
     )
 
-    endog_parts.append(
-        jnp.where(
-            live, jnp.broadcast_to(boundaries[:, None], live.shape), jnp.nan
-        ).reshape(-1)
+    parts = _CandidateParts(
+        endog=(
+            jnp.where(
+                live, jnp.broadcast_to(boundaries[:, None], live.shape), jnp.nan
+            ).reshape(-1),
+        ),
+        value=(jnp.where(live, value, jnp.nan).reshape(-1),),
+        policy=(jnp.where(live, consumption, jnp.nan).reshape(-1),),
+        marginal=(jnp.where(live, marginal, jnp.nan).reshape(-1),),
+        saving=(
+            (jnp.where(live, savings_grid[None, :], jnp.nan).reshape(-1),)
+            if retain_saving
+            else ()
+        ),
+        segment=(
+            first_segment
+            + jnp.arange(n_boundaries * n_savings, dtype=liquid_grid.dtype),
+        ),
     )
-    value_parts.append(jnp.where(live, value, jnp.nan).reshape(-1))
-    policy_parts.append(jnp.where(live, consumption, jnp.nan).reshape(-1))
-    marginal_parts.append(jnp.where(live, marginal, jnp.nan).reshape(-1))
-    if saving_parts is not None:
-        saving_parts.append(jnp.where(live, savings_grid[None, :], jnp.nan).reshape(-1))
-    segment_parts.append(
-        first_segment + jnp.arange(n_boundaries * n_savings, dtype=liquid_grid.dtype)
-    )
-    return n_boundaries * n_savings
+    return parts, n_boundaries * n_savings
 
 
-def _append_boundary_savings_corners(
+def _boundary_savings_corners(
     *,
     boundary_savings_targets: Float1D | None,
     boundary_next_liquid: Float1D | None,
@@ -1166,18 +1157,14 @@ def _append_boundary_savings_corners(
     preferences: Preferences,
     discount_factor: ScalarFloat,
     first_segment: ScalarFloat,
-    endog_parts: list[Float1D],
-    value_parts: list[Float1D],
-    policy_parts: list[Float1D],
-    marginal_parts: list[Float1D],
-    segment_parts: list[Float1D],
-    saving_parts: list[Float1D] | None = None,
+    retain_saving: bool = False,
     continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
     | None = None,
-) -> None:
-    """Add fixed-savings branches where a child feasibility boundary binds."""
+) -> _CandidateParts:
+    """Offer fixed-savings branches where a child feasibility boundary binds."""
+    parts = _CandidateParts()
     if boundary_savings_targets is None or boundary_next_liquid is None:
-        return
+        return parts
 
     for offset in range(boundary_savings_targets.shape[0]):
         fixed_savings = boundary_savings_targets[offset]
@@ -1200,18 +1187,17 @@ def _append_boundary_savings_corners(
         boundary_marginal = coh_slope * preferences.marginal_utility(
             boundary_consumption
         )
-        endog_parts.append(jnp.where(live, liquid_grid, jnp.nan))
-        value_parts.append(jnp.where(live, boundary_value, jnp.nan))
-        policy_parts.append(jnp.where(live, boundary_consumption, jnp.nan))
-        marginal_parts.append(jnp.where(live, boundary_marginal, jnp.nan))
-        if saving_parts is not None:
-            saving_parts.append(jnp.where(live, fixed_savings, jnp.nan))
-        segment_parts.append(
-            jnp.full_like(
-                liquid_grid,
-                first_segment + float(offset),
-            )
+        parts = parts + _CandidateParts(
+            endog=(jnp.where(live, liquid_grid, jnp.nan),),
+            value=(jnp.where(live, boundary_value, jnp.nan),),
+            policy=(jnp.where(live, boundary_consumption, jnp.nan),),
+            marginal=(jnp.where(live, boundary_marginal, jnp.nan),),
+            saving=(
+                (jnp.where(live, fixed_savings, jnp.nan),) if retain_saving else ()
+            ),
+            segment=(jnp.full_like(liquid_grid, first_segment + float(offset)),),
         )
+    return parts
 
 
 def _invert_coh_with_linear_extension(
@@ -2522,7 +2508,7 @@ def nbegm_per_interval_continuation_step_savings(
         if summary is not None:
             streamed = summary.output
         if retain_query:
-            value, marginal, policy, saving, owner, corner_value, corner_kind = cast(
+            value, marginal, policy, saving, owner, corner_value, corner_kind = cast(  # noqa: IMM008 - retain_query selects this tuple arm of the stream result
                 "tuple[Float1D, Float1D, Float1D, Float1D, Int1D, Float1D, Int1D]",
                 streamed,
             )
@@ -2545,7 +2531,7 @@ def nbegm_per_interval_continuation_step_savings(
         return _with_nbegm_interval_summary(
             summary=summary,
             output=_publish_interval_step(
-                published=cast("tuple[Float1D, Float1D, Float1D, Int1D]", streamed),
+                published=cast("tuple[Float1D, Float1D, Float1D, Int1D]", streamed),  # noqa: IMM008 - retain_query selects this tuple arm of the stream result
                 liquid_grid=liquid_grid,
                 savings_grid=savings_grid,
                 coh_slopes=coh_slopes,
@@ -4322,10 +4308,7 @@ def nbegm_unified_step_savings(
     degenerate = _degenerate_inversion(marginal=cont_marginal, consumption=consumption)
     grid_interval = jnp.searchsorted(breakpoints, liquid_grid, side="right")
 
-    endog_parts, value_parts, policy_parts, marginal_parts, segment_parts = (
-        _new_nbegm_candidate_parts()
-    )
-    saving_parts: list[Float1D] = []
+    parts = _CandidateParts()
     for case, (start, end) in enumerate(zip(case_starts, case_ends, strict=True)):
         case_grid_interval = jnp.clip(grid_interval, start, end)
         coh_case_grid = (
@@ -4358,24 +4341,16 @@ def nbegm_unified_step_savings(
         )
         segment = segment_ids_from_folds(endog_grid=interior[0])
         next_segment = _next_segment_id(segment=segment)
-        _append_nbegm_candidate_parts(
-            parts=(
-                endog_parts,
-                value_parts,
-                policy_parts,
-                marginal_parts,
-                segment_parts,
-            ),
-            candidate=(
-                interior[0],
-                interior[1],
-                interior[2],
-                interior[3],
-                segment + float(case) * case_stride,
+        parts = parts + _CandidateParts(
+            endog=(interior[0],),
+            value=(interior[1],),
+            policy=(interior[2],),
+            marginal=(interior[3],),
+            segment=(segment + float(case) * case_stride,),
+            saving=(
+                (jnp.where(in_case, savings_grid, jnp.nan),) if retain_query else ()
             ),
         )
-        if retain_query:
-            saving_parts.append(jnp.where(in_case, savings_grid, jnp.nan))
 
         # Hard borrowing corner (save nothing) over this case's liquid range, dead
         # wherever cash-on-hand affords no action.
@@ -4389,26 +4364,20 @@ def nbegm_unified_step_savings(
             coh_slope=coh_slopes[case_grid_interval],
             valid=(liquid_grid >= lower) & (liquid_grid < upper),
         )
-        _append_nbegm_candidate_parts(
-            parts=(
-                endog_parts,
-                value_parts,
-                policy_parts,
-                marginal_parts,
-                segment_parts,
-            ),
-            candidate=(
-                s0[0],
-                s0[1],
-                s0[2],
-                s0[3],
+        parts = parts + _CandidateParts(
+            endog=(s0[0],),
+            value=(s0[1],),
+            policy=(s0[2],),
+            marginal=(s0[3],),
+            segment=(
                 jnp.full_like(liquid_grid, float(case) * case_stride + next_segment),
             ),
+            saving=(
+                (jnp.where(jnp.isfinite(s0[0]), savings_grid[0], jnp.nan),)
+                if retain_query
+                else ()
+            ),
         )
-        if retain_query:
-            saving_parts.append(
-                jnp.where(jnp.isfinite(s0[0]), savings_grid[0], jnp.nan)
-            )
 
     # Save-to-cliff point candidates: the continuation's one-sided values at
     # the child cliffs' savings targets, offered at every liquid grid point.
@@ -4432,35 +4401,25 @@ def nbegm_unified_step_savings(
             segment_base=float(n_cases * case_stride),
             retain_query=retain_query,
         )
-        _append_nbegm_candidate_parts(
-            parts=(
-                endog_parts,
-                value_parts,
-                policy_parts,
-                marginal_parts,
-                segment_parts,
-            ),
-            candidate=(
-                cliff[0],
-                cliff[1],
-                cliff[2],
-                cliff[3],
-                cliff[4],
-            ),
+        parts = parts + _CandidateParts(
+            endog=(cliff[0],),
+            value=(cliff[1],),
+            policy=(cliff[2],),
+            marginal=(cliff[3],),
+            segment=(cliff[4],),
+            saving=(cliff[5],) if retain_query else (),
         )
-        if retain_query:
-            saving_parts.append(cliff[5])
 
     if retain_query:
         value, policy, marginal, saving = envelope_at_query(
-            endog_grid=jnp.concatenate(endog_parts),
-            policy=jnp.concatenate(policy_parts),
-            value=jnp.concatenate(value_parts),
-            marginal=jnp.concatenate(marginal_parts),
-            segment_id=jnp.concatenate(segment_parts),
+            endog_grid=jnp.concatenate(parts.endog),
+            policy=jnp.concatenate(parts.policy),
+            value=jnp.concatenate(parts.value),
+            marginal=jnp.concatenate(parts.marginal),
+            segment_id=jnp.concatenate(parts.segment),
             x_query=liquid_grid,
             arithmetic=arithmetic,
-            candidate_savings=jnp.concatenate(saving_parts),
+            candidate_savings=jnp.concatenate(parts.saving),
         )
         value, marginal, policy = _publish_no_action_carry(
             value=value,
@@ -4486,11 +4445,11 @@ def nbegm_unified_step_savings(
         )
 
     value, policy, marginal = envelope_at_query(
-        endog_grid=jnp.concatenate(endog_parts),
-        policy=jnp.concatenate(policy_parts),
-        value=jnp.concatenate(value_parts),
-        marginal=jnp.concatenate(marginal_parts),
-        segment_id=jnp.concatenate(segment_parts),
+        endog_grid=jnp.concatenate(parts.endog),
+        policy=jnp.concatenate(parts.policy),
+        value=jnp.concatenate(parts.value),
+        marginal=jnp.concatenate(parts.marginal),
+        segment_id=jnp.concatenate(parts.segment),
         x_query=liquid_grid,
         arithmetic=arithmetic,
     )
@@ -5036,10 +4995,7 @@ def nbegm_unified_step(
 
     grid_interval = jnp.searchsorted(breakpoints, liquid_grid, side="right")
 
-    endog_parts, value_parts, policy_parts, marginal_parts, segment_parts = (
-        _new_nbegm_candidate_parts()
-    )
-    saving_parts: list[Float1D] = []
+    parts = _CandidateParts()
     for case, (start, end) in enumerate(zip(case_starts, case_ends, strict=True)):
         case_grid_interval = jnp.clip(grid_interval, start, end)
         coh_case_grid = (
@@ -5069,28 +5025,20 @@ def nbegm_unified_step(
         )
         segment = segment_ids_from_folds(endog_grid=interior[0])
         next_segment = _next_segment_id(segment=segment)
-        _append_nbegm_candidate_parts(
-            parts=(
-                endog_parts,
-                value_parts,
-                policy_parts,
-                marginal_parts,
-                segment_parts,
-            ),
-            candidate=(
-                interior[0],
-                interior[1],
-                interior[2],
-                interior[3],
-                segment + float(case) * case_stride,
+        parts = parts + _CandidateParts(
+            endog=(interior[0],),
+            value=(interior[1],),
+            policy=(interior[2],),
+            marginal=(interior[3],),
+            segment=(segment + float(case) * case_stride,),
+            saving=(
+                (jnp.where(in_case, savings_grid, jnp.nan),) if retain_query else ()
             ),
         )
-        if retain_query:
-            saving_parts.append(jnp.where(in_case, savings_grid, jnp.nan))
 
         # Both finite savings endpoints compete over this case.s liquid range.
         in_case_range = (liquid_grid >= lower) & (liquid_grid < upper)
-        n_endpoint_segments = _append_savings_endpoint_corners(
+        endpoint_corners = _savings_endpoint_corners(
             endog_grid=liquid_grid,
             coh=coh_case_grid,
             savings_grid=savings_grid,
@@ -5100,13 +5048,10 @@ def nbegm_unified_step(
             coh_slope=coh_slopes[case_grid_interval],
             valid=in_case_range,
             first_segment=float(case) * case_stride + next_segment,
-            endog_parts=endog_parts,
-            value_parts=value_parts,
-            policy_parts=policy_parts,
-            marginal_parts=marginal_parts,
-            segment_parts=segment_parts,
-            saving_parts=saving_parts if retain_query else None,
+            retain_saving=retain_query,
         )
+        parts = parts + endpoint_corners
+        n_endpoint_segments = len(endpoint_corners.segment)
 
         # Boundary-targeting at each jump: save to land on either side of it for
         # whichever continuation pays more, consuming this case's cash-on-hand.
@@ -5143,39 +5088,39 @@ def nbegm_unified_step(
                     coh_slope=coh_slopes[case_grid_interval],
                     valid=in_case_range,
                 )
-                _append_nbegm_economic_parts(
-                    parts=(endog_parts, value_parts, policy_parts, marginal_parts),
-                    candidate=(
-                        kink[0],
-                        kink[1],
-                        kink[2],
-                        kink[3],
+                parts = parts + _CandidateParts(
+                    endog=(kink[0],),
+                    value=(kink[1],),
+                    policy=(kink[2],),
+                    marginal=(kink[3],),
+                    saving=(
+                        (_required_nbegm_boundary_savings(result=kink),)
+                        if retain_query
+                        else ()
                     ),
-                )
-                if retain_query:
-                    saving_parts.append(_required_nbegm_boundary_savings(result=kink))
-                segment_parts.append(
-                    jnp.where(
-                        jnp.isnan(kink[0]),
-                        jnp.nan,
-                        float(case) * case_stride
-                        + next_segment
-                        + float(n_endpoint_segments)
-                        + float(n_boundary_branches),
-                    )
+                    segment=(
+                        jnp.where(
+                            jnp.isnan(kink[0]),
+                            jnp.nan,
+                            float(case) * case_stride
+                            + next_segment
+                            + float(n_endpoint_segments)
+                            + float(n_boundary_branches),
+                        ),
+                    ),
                 )
                 n_boundary_branches += 1
 
     if retain_query:
         value, policy, marginal, saving = envelope_at_query(
-            endog_grid=jnp.concatenate(endog_parts),
-            policy=jnp.concatenate(policy_parts),
-            value=jnp.concatenate(value_parts),
-            marginal=jnp.concatenate(marginal_parts),
-            segment_id=jnp.concatenate(segment_parts),
+            endog_grid=jnp.concatenate(parts.endog),
+            policy=jnp.concatenate(parts.policy),
+            value=jnp.concatenate(parts.value),
+            marginal=jnp.concatenate(parts.marginal),
+            segment_id=jnp.concatenate(parts.segment),
             x_query=liquid_grid,
             arithmetic=arithmetic,
-            candidate_savings=jnp.concatenate(saving_parts),
+            candidate_savings=jnp.concatenate(parts.saving),
         )
         value, marginal, policy = _publish_no_action_carry(
             value=value,
@@ -5201,11 +5146,11 @@ def nbegm_unified_step(
         )
 
     value, policy, marginal = envelope_at_query(
-        endog_grid=jnp.concatenate(endog_parts),
-        policy=jnp.concatenate(policy_parts),
-        value=jnp.concatenate(value_parts),
-        marginal=jnp.concatenate(marginal_parts),
-        segment_id=jnp.concatenate(segment_parts),
+        endog_grid=jnp.concatenate(parts.endog),
+        policy=jnp.concatenate(parts.policy),
+        value=jnp.concatenate(parts.value),
+        marginal=jnp.concatenate(parts.marginal),
+        segment_id=jnp.concatenate(parts.segment),
         x_query=liquid_grid,
         arithmetic=arithmetic,
     )
@@ -5785,15 +5730,17 @@ def _recurring_jump_case(
     interior_segment = segment_ids_from_folds(endog_grid=liquid_endog)
     next_segment = _next_segment_id(segment=interior_segment)
 
-    endog_parts: list[Float1D] = [liquid_endog]
-    value_parts: list[Float1D] = [value_endog]
-    policy_parts: list[Float1D] = [consumption]
-    marginal_parts: list[Float1D] = [marginal_endog]
-    segment_parts: list[Float1D] = [interior_segment]
-    saving_parts = (
-        [jnp.where(jnp.isnan(liquid_endog), jnp.nan, savings_grid)]
-        if retain_query
-        else None
+    parts = _CandidateParts(
+        endog=(liquid_endog,),
+        value=(value_endog,),
+        policy=(consumption,),
+        marginal=(marginal_endog,),
+        segment=(interior_segment,),
+        saving=(
+            (jnp.where(jnp.isnan(liquid_endog), jnp.nan, savings_grid),)
+            if retain_query
+            else ()
+        ),
     )
 
     n_cliffs = jump_breakpoints.shape[0]
@@ -5822,22 +5769,27 @@ def _recurring_jump_case(
                 retain_savings=retain_query,
                 continuation_read=continuation_read,
             )
-            endog_parts.append(kink[0])
-            value_parts.append(kink[1])
-            policy_parts.append(kink[2])
-            marginal_parts.append(kink[3])
-            if saving_parts is not None:
-                saving_parts.append(_required_nbegm_boundary_savings(result=kink))
-            segment_parts.append(
-                jnp.where(
-                    jnp.isnan(kink[0]),
-                    jnp.nan,
-                    next_segment + float(n_boundary_branches),
-                )
+            parts = parts + _CandidateParts(
+                endog=(kink[0],),
+                value=(kink[1],),
+                policy=(kink[2],),
+                marginal=(kink[3],),
+                saving=(
+                    (_required_nbegm_boundary_savings(result=kink),)
+                    if retain_query
+                    else ()
+                ),
+                segment=(
+                    jnp.where(
+                        jnp.isnan(kink[0]),
+                        jnp.nan,
+                        next_segment + float(n_boundary_branches),
+                    ),
+                ),
             )
             n_boundary_branches += 1
 
-    _append_savings_endpoint_corners(
+    parts = parts + _savings_endpoint_corners(
         endog_grid=liquid_grid,
         coh=liquid_grid + subsidy,
         savings_grid=savings_grid,
@@ -5847,29 +5799,24 @@ def _recurring_jump_case(
         coh_slope=None,
         valid=True,
         first_segment=next_segment + float(n_boundary_branches),
-        endog_parts=endog_parts,
-        value_parts=value_parts,
-        policy_parts=policy_parts,
-        marginal_parts=marginal_parts,
-        segment_parts=segment_parts,
-        saving_parts=saving_parts,
+        retain_saving=retain_query,
     )
 
-    if saving_parts is not None:
+    if retain_query:
         return (
-            jnp.concatenate(value_parts),
-            jnp.concatenate(policy_parts),
-            jnp.concatenate(marginal_parts),
-            jnp.concatenate(endog_parts),
-            jnp.concatenate(segment_parts),
-            jnp.concatenate(saving_parts),
+            jnp.concatenate(parts.value),
+            jnp.concatenate(parts.policy),
+            jnp.concatenate(parts.marginal),
+            jnp.concatenate(parts.endog),
+            jnp.concatenate(parts.segment),
+            jnp.concatenate(parts.saving),
         )
     return (
-        jnp.concatenate(value_parts),
-        jnp.concatenate(policy_parts),
-        jnp.concatenate(marginal_parts),
-        jnp.concatenate(endog_parts),
-        jnp.concatenate(segment_parts),
+        jnp.concatenate(parts.value),
+        jnp.concatenate(parts.policy),
+        jnp.concatenate(parts.marginal),
+        jnp.concatenate(parts.endog),
+        jnp.concatenate(parts.segment),
     )
 
 
@@ -6380,21 +6327,22 @@ def _case_step(
         _next_segment_id(segment=interior_segment, offset=2.0),
     )
 
-    endog_parts = [liquid_endog, kink_grid, above_grid]
-    value_parts = [value_endog, kink_value, above_value]
-    policy_parts = [consumption, kink_consumption, above_consumption]
-    marginal_parts = [marginal_endog, kink_marginal, above_marginal]
-    segment_parts = [interior_segment, kink_segment, above_segment]
-    saving_parts = (
-        [
-            jnp.where(jnp.isnan(liquid_endog), jnp.nan, savings_grid),
-            _required_nbegm_boundary_savings(result=boundary_branches["below"]),
-            _required_nbegm_boundary_savings(result=boundary_branches["above"]),
-        ]
-        if retain_query
-        else None
-    )
-    _append_savings_endpoint_corners(
+    parts = _CandidateParts(
+        endog=(liquid_endog, kink_grid, above_grid),
+        value=(value_endog, kink_value, above_value),
+        policy=(consumption, kink_consumption, above_consumption),
+        marginal=(marginal_endog, kink_marginal, above_marginal),
+        segment=(interior_segment, kink_segment, above_segment),
+        saving=(
+            (
+                jnp.where(jnp.isnan(liquid_endog), jnp.nan, savings_grid),
+                _required_nbegm_boundary_savings(result=boundary_branches["below"]),
+                _required_nbegm_boundary_savings(result=boundary_branches["above"]),
+            )
+            if retain_query
+            else ()
+        ),
+    ) + _savings_endpoint_corners(
         endog_grid=liquid_grid,
         coh=liquid_grid + subsidy,
         savings_grid=savings_grid,
@@ -6404,35 +6352,28 @@ def _case_step(
         coh_slope=None,
         valid=True,
         first_segment=_next_segment_id(segment=interior_segment, offset=3.0),
-        endog_parts=endog_parts,
-        value_parts=value_parts,
-        policy_parts=policy_parts,
-        marginal_parts=marginal_parts,
-        segment_parts=segment_parts,
-        saving_parts=saving_parts,
+        retain_saving=retain_query,
     )
 
     if retain_query:
-        if saving_parts is None:
-            raise TypeError("NB case saving channels must accompany their candidates.")
         value, consumption_on_grid, marginal, saving = envelope_at_query(
-            endog_grid=jnp.concatenate(endog_parts),
-            policy=jnp.concatenate(policy_parts),
-            value=jnp.concatenate(value_parts),
-            marginal=jnp.concatenate(marginal_parts),
-            segment_id=jnp.concatenate(segment_parts),
+            endog_grid=jnp.concatenate(parts.endog),
+            policy=jnp.concatenate(parts.policy),
+            value=jnp.concatenate(parts.value),
+            marginal=jnp.concatenate(parts.marginal),
+            segment_id=jnp.concatenate(parts.segment),
             x_query=liquid_grid,
             arithmetic=arithmetic,
-            candidate_savings=jnp.concatenate(saving_parts),
+            candidate_savings=jnp.concatenate(parts.saving),
         )
         return _AssociatedNBEGMChannels(value, marginal, consumption_on_grid, saving)
 
     value, consumption_on_grid, marginal = envelope_at_query(
-        endog_grid=jnp.concatenate(endog_parts),
-        policy=jnp.concatenate(policy_parts),
-        value=jnp.concatenate(value_parts),
-        marginal=jnp.concatenate(marginal_parts),
-        segment_id=jnp.concatenate(segment_parts),
+        endog_grid=jnp.concatenate(parts.endog),
+        policy=jnp.concatenate(parts.policy),
+        value=jnp.concatenate(parts.value),
+        marginal=jnp.concatenate(parts.marginal),
+        segment_id=jnp.concatenate(parts.segment),
         x_query=liquid_grid,
         arithmetic=arithmetic,
     )
@@ -6810,7 +6751,7 @@ def _next_segment_id(*, segment: Float1D, offset: float = 1.0) -> ScalarFloat:
     return jnp.where(jnp.isnan(segment_max), 0.0, segment_max) + offset
 
 
-def _append_savings_endpoint_corners(
+def _savings_endpoint_corners(
     *,
     endog_grid: Float1D,
     coh: Float1D,
@@ -6821,14 +6762,13 @@ def _append_savings_endpoint_corners(
     coh_slope: FloatND | None,
     valid: BoolND | bool,
     first_segment: ScalarFloat,
-    endog_parts: list[Float1D],
-    value_parts: list[Float1D],
-    policy_parts: list[Float1D],
-    marginal_parts: list[Float1D],
-    segment_parts: list[Float1D],
-    saving_parts: list[Float1D] | None = None,
-) -> int:
-    """Append the lower and upper savings-grid endpoint candidates."""
+    retain_saving: bool = False,
+) -> _CandidateParts:
+    """Offer the lower and upper savings-grid endpoint candidates.
+
+    The record reserves one segment identifier per endpoint, `len(segment)`.
+    """
+    parts = _CandidateParts()
     for offset, index in enumerate((0, -1)):
         corner = _fixed_savings_corner(
             endog_grid=endog_grid,
@@ -6840,22 +6780,25 @@ def _append_savings_endpoint_corners(
             coh_slope=coh_slope,
             valid=valid,
         )
-        endog_parts.append(corner[0])
-        value_parts.append(corner[1])
-        policy_parts.append(corner[2])
-        marginal_parts.append(corner[3])
-        if saving_parts is not None:
-            saving_parts.append(
-                jnp.where(jnp.isnan(corner[0]), jnp.nan, savings_grid[index])
-            )
-        segment_parts.append(
-            jnp.where(
-                jnp.isnan(corner[0]),
-                jnp.nan,
-                jnp.asarray(first_segment + float(offset), dtype=corner[0].dtype),
-            )
+        parts = parts + _CandidateParts(
+            endog=(corner[0],),
+            value=(corner[1],),
+            policy=(corner[2],),
+            marginal=(corner[3],),
+            saving=(
+                (jnp.where(jnp.isnan(corner[0]), jnp.nan, savings_grid[index]),)
+                if retain_saving
+                else ()
+            ),
+            segment=(
+                jnp.where(
+                    jnp.isnan(corner[0]),
+                    jnp.nan,
+                    jnp.asarray(first_segment + float(offset), dtype=corner[0].dtype),
+                ),
+            ),
         )
-    return 2
+    return parts
 
 
 def _fixed_savings_corner(

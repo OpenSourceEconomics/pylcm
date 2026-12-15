@@ -187,7 +187,7 @@ class _HouseholdFoldArguments(TypedDict, closed=True):
 
     block_width: int
     members: tuple[str, ...]
-    weights: dict[str, FloatND] | dict[str, float]
+    weights: frozendict[str, FloatND] | frozendict[str, float]
     publishes_identity: bool
 
 

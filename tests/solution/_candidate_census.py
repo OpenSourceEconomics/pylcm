@@ -36,19 +36,19 @@ type Triple = backward_induction._CoreTriple
 
 class _WaveKwargs(TypedDict):
     new_lowerings: backward_induction._LoweringWave
-    resolved_programs: dict[
+    resolved_programs: frozendict[
         backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
     ]
-    all_layouts: dict[
+    all_layouts: frozendict[
         backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout
     ]
-    internal_templates: dict[
+    internal_templates: frozendict[
         backward_induction._CoreCandidate,
         frozendict[
             backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
         ],
     ]
-    donations: dict[
+    donations: frozendict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]

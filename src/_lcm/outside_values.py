@@ -89,7 +89,7 @@ from _lcm.typing import (
     QueryKey,
     ShapeDtypePytree,
 )
-from lcm.exceptions import RegimeInitializationError
+from lcm.exceptions import PyLCMError, RegimeInitializationError
 from lcm.grids import (
     DiscreteGrid,
     IrregSpacedGrid,
@@ -549,11 +549,18 @@ def _unaligned_state(
                 regime=canonical_regimes[root.read.target], period=node.read.period
             ),
         )
-    except Exception as error:  # noqa: BLE001 - an unanalysable projection is unproved
-        return (
-            f"the projection of state {state!r} cannot be analysed when the model is "
-            f"built ({type(error).__name__}: {error})"
+    except PyLCMError:
+        raise
+    except Exception as error:
+        msg = (
+            f"The projection of state {state!r} on the outside read of "
+            f"{node.read.target!r} failed when the model was built "
+            f"({type(error).__name__}: {error}). The read's alignment with the grid "
+            f"of {node.read.target!r} decides how its value is computed, so the "
+            "model is not built without it. Make the projection evaluate on scalar "
+            "inputs of the states and shocks it reads."
         )
+        raise RegimeInitializationError(msg) from error
 
 
 def _read_frame_shocks(
@@ -632,20 +639,22 @@ def _unproved_points(  # noqa: PLR0911 - one refusal per failed proof obligation
     period = node.read.period
     grid = node.context.grids[state]
     points = np.asarray(node.context.state_action_space.states[state])
-    domains = {
-        name: np.asarray([period], dtype=np.int32)
-        if name == "period"
-        else np.asarray(root.context.ages.values)[[period]]
-        if name == "age"
-        else _shock_values(frame_shock=shocks[name])
-        if name in shocks
-        else np.asarray(root_space.states[name])
-        for name in names
-    }
+    domains = frozendict(
+        {
+            name: np.asarray([period], dtype=np.int32)
+            if name == "period"
+            else np.asarray(root.context.ages.values)[[period]]
+            if name == "age"
+            else _shock_values(frame_shock=shocks[name])
+            if name in shocks
+            else np.asarray(root_space.states[name])
+            for name in names
+        }
+    )
     returned = returned_input(
         func=projection,
         names=names,
-        dtypes={name: domain.dtype for name, domain in domains.items()},
+        dtypes=frozendict({name: domain.dtype for name, domain in domains.items()}),
     )
     if (
         returned in root_space.state_names
@@ -677,7 +686,7 @@ def _unproved_points(  # noqa: PLR0911 - one refusal per failed proof obligation
         )
     for _, output in outputs:
         value = np.asarray(
-            _as_target_state(value=output, name=state, grids={state: grid})
+            _as_target_state(value=output, name=state, grids=frozendict({state: grid}))
         )
         if value.shape != () or value.dtype != points.dtype:
             return (

@@ -62,7 +62,7 @@ def composition_action_for_phase(
             counterparty=replace(
                 counterparty,
                 projection=_for_phase(
-                    value=cast(
+                    value=cast(  # noqa: IMM008 - public field typed Mapping, frozen to a frozendict in __post_init__
                         "frozendict[StateName,UserFunction]|Phased",
                         counterparty.projection,
                     ),
@@ -98,7 +98,7 @@ def composition_action_functions(
         functions.update(
             {
                 (*target_path, "projection", state): function
-                for state, function in cast(
+                for state, function in cast(  # noqa: IMM008 - public field typed Mapping, frozen to a frozendict in __post_init__, phase resolved
                     "frozendict[str, UserFunction]", target.projection
                 ).items()
             }
@@ -107,7 +107,7 @@ def composition_action_functions(
         functions.update(
             {
                 ("composition_action", "counterparty", "projection", state): function
-                for state, function in cast(
+                for state, function in cast(  # noqa: IMM008 - public field typed Mapping, frozen to a frozendict in __post_init__, phase resolved
                     "frozendict[str, UserFunction]",
                     declaration.rule.counterparty.projection,
                 ).items()
@@ -179,7 +179,7 @@ def composition_action_without_pruned_states(
             counterparty=replace(
                 counterparty,
                 projection=kept(
-                    value=cast(
+                    value=cast(  # noqa: IMM008 - public field typed Mapping, frozen to a frozendict in __post_init__
                         "frozendict[StateName,UserFunction]|Phased",
                         counterparty.projection,
                     ),
@@ -194,7 +194,7 @@ def composition_action_without_pruned_states(
             role: replace(
                 target,
                 projection=kept(
-                    value=cast(
+                    value=cast(  # noqa: IMM008 - public field typed Mapping, frozen to a frozendict in __post_init__
                         "frozendict[StateName,UserFunction]|Phased", target.projection
                     ),
                     destination=target.regime,

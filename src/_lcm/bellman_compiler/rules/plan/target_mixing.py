@@ -30,7 +30,9 @@ NAME: RuleName = "target_mixing"
 type Part = tuple[RegimeName, tuple[FactorId, ...], tuple[VarName, ...]]
 
 # Per target: the common tables, and every mixed target's part.
-type MixingGroups = dict[RegimeName, tuple[tuple[FactorId, ...], tuple[Part, ...]]]
+type MixingGroups = frozendict[
+    RegimeName, tuple[tuple[FactorId, ...], tuple[Part, ...]]
+]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -93,7 +95,7 @@ CONDITIONS: tuple[Condition[MixCandidate], ...] = (
 )
 
 
-def _candidates(ir: BellmanIR) -> list[MixCandidate]:
+def _candidates(ir: BellmanIR) -> tuple[MixCandidate, ...]:
     """Match the pattern: the targets summing each set of draws."""
     by_draws: dict[frozenset[VarName], list[RegimeName]] = {}
     groups: list[list[RegimeName]] = []
@@ -104,7 +106,7 @@ def _candidates(ir: BellmanIR) -> list[MixCandidate]:
                 by_draws[draws] = []
                 groups.append(by_draws[draws])
             by_draws[draws].append(r)
-    return [
+    return tuple(
         MixCandidate(
             ir=ir,
             blocks=tuple(blocks),
@@ -120,7 +122,7 @@ def _candidates(ir: BellmanIR) -> list[MixCandidate]:
             ),
         )
         for blocks in groups
-    ]
+    )
 
 
 def groups(*, ir: BellmanIR, enabled: frozenset[RuleName]) -> MixingGroups:
@@ -130,8 +132,8 @@ def groups(*, ir: BellmanIR, enabled: frozenset[RuleName]) -> MixingGroups:
     the shared rest is summed one draw at a time, so it needs `early_expectation`.
     """
     if not {NAME, "shared_draws", "early_expectation"} <= enabled:
-        return {}
-    out: MixingGroups = {}
+        return frozendict()
+    out: dict[RegimeName, tuple[tuple[FactorId, ...], tuple[Part, ...]]] = {}
     for c in _candidates(ir):
         if first_failure(conditions=CONDITIONS, target=c):
             continue
@@ -140,7 +142,7 @@ def groups(*, ir: BellmanIR, enabled: frozenset[RuleName]) -> MixingGroups:
             continue
         for b in c.blocks:
             out[b] = (c.common, parts)
-    return out
+    return frozendict(out)
 
 
 def alternatives(

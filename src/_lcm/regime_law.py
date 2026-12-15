@@ -153,9 +153,10 @@ def _named_targets(transition: RegimeTransitionLaw) -> frozenset[RegimeName] | N
         named = tuple(
             _named_targets(cast("RegimeTransitionLaw", case)) for case in cases
         )
-        if any(case_named is None for case_named in named):
+        known = tuple(case_named for case_named in named if case_named is not None)
+        if len(known) != len(named):
             return None
-        return frozenset().union(*cast("tuple[frozenset[RegimeName], ...]", named))
+        return frozenset().union(*known)
     if transition is None:
         return frozenset()
     if isinstance(transition, str):

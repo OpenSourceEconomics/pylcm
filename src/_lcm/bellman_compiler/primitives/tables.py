@@ -17,7 +17,7 @@ import functools
 import itertools
 import operator
 import string
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
 import jax
@@ -48,10 +48,10 @@ type Axes = tuple[VarName, ...]
 type Coordinates = frozendict[int, tuple[FloatND | IntND, Axes]]
 
 # The axes an argmax is indexed by and, per reduced axis, the index table.
-type ArgmaxTables = tuple[Axes, dict[VarName, IntND]]
+type ArgmaxTables = tuple[Axes, frozendict[VarName, IntND]]
 
 # A target's read, its node weights and its regime weight.
-type LotteryBlock = tuple[list[ETable], list[Weight], Weight | None]
+type LotteryBlock = tuple[tuple[ETable, ...], tuple[Weight, ...], Weight | None]
 
 
 @dataclass(frozen=True)
@@ -167,7 +167,7 @@ def masked(t: Table) -> ValueND:
     return _value(t) if t.feas is None else jnp.where(t.feas, _value(t), -jnp.inf)
 
 
-def add(*, tables: Sequence[Table], order: Axes) -> Table:
+def add(*, tables: tuple[Table, ...], order: Axes) -> Table:
     """Return the semiring product (+) of tables; feasibility is the AND of masks."""
     axes = union(*(t.axes for t in tables), order=order)
     values = [
@@ -204,7 +204,7 @@ def reduce(*, t: Table, axes_out: Axes, semiring: Semiring) -> Table:
 
 
 def collective_max(
-    *, t: Table, axes_out: Axes, member: VarName, weights: Sequence[float]
+    *, t: Table, axes_out: Axes, member: VarName, weights: tuple[float, ...]
 ) -> tuple[Table, ArgmaxTables]:
     """Return the members' values at their common choice, and that choice.
 
@@ -265,7 +265,7 @@ def collective_max(
         Table(jnp.transpose(values, perm), out_axes, jnp.transpose(feas, perm)),
         (
             tuple(t.axes[i] for i in kept),
-            {t.axes[r]: ix for r, ix in zip(red, idx, strict=True)},
+            frozendict({t.axes[r]: ix for r, ix in zip(red, idx, strict=True)}),
         ),
     )
 
@@ -342,7 +342,7 @@ def _stay_switch(
     # switch: max over a != l
     candidates = Table(g.value, g.axes, ~eye if g.feas is None else (g.feas & ~eye))
     switch = add(
-        tables=[reduce(t=candidates, axes_out=kept, semiring=MAX_PLUS), d], order=order
+        tables=(reduce(t=candidates, axes_out=kept, semiring=MAX_PLUS), d), order=order
     )
     axes = switch.axes
     shape = _value(switch).shape
@@ -360,35 +360,35 @@ def _stay_switch(
 # ------------------------------------------------------------------------ expectations
 
 
-def etable(*, v: FloatND, axes: Iterable[VarName]) -> ETable:
+def etable(*, v: FloatND, axes: Axes) -> ETable:
     """Return an expectation table of values: finite part and special flags."""
     return ETable(
         jnp.where(jnp.isfinite(v), v, 0.0),
-        tuple(axes),
+        axes,
         jnp.isneginf(v),
         jnp.isposinf(v),
         jnp.isnan(v),
     )
 
 
-def _speller(*axes_lists: Iterable[VarName]) -> Callable[[Iterable[VarName]], str]:
+def _speller(*axes_lists: Axes) -> Callable[[Axes], str]:
     """Return a function spelling axes as einsum letters, one letter per axis name."""
     letters: dict[VarName, str] = {}
     for axes in axes_lists:
         for a in axes:
             letters.setdefault(a, string.ascii_letters[len(letters)])
 
-    def spell(axes: Iterable[VarName]) -> str:
+    def spell(axes: Axes) -> str:
         return "".join(letters[a] for a in axes)
 
     return spell
 
 
-def contract(*, weights: list[Weight], x: ETable, out_axes: Axes) -> ETable:
+def contract(*, weights: tuple[Weight, ...], x: ETable, out_axes: Axes) -> ETable:
     """Sum prod(weights) * x over the axes not in `out_axes`, tracking support."""
     if len(weights) == 1 and weights[0].coord is not None:
         return read_along(wt=weights[0], x=x, out_axes=out_axes)
-    weights = [w.densified() for w in weights]
+    weights = tuple(w.densified() for w in weights)
     spec = _speller(*(w.axes for w in weights), x.axes)
     eq = (
         ",".join([*(spec(w.axes) for w in weights), spec(x.axes)])
@@ -403,7 +403,7 @@ def contract(*, weights: list[Weight], x: ETable, out_axes: Axes) -> ETable:
         for f in (x.ninf, x.pinf, x.nan)
     )
     # mass normalization, as GridSearch: sum(w v) / sum(w), NaN where the mass is zero
-    probs = [w for w in weights if not w.interp]
+    probs = tuple(w for w in weights if not w.interp)
     if probs:
         w_axes = union(*(w.axes for w in probs), order=out_axes)
         m_axes = tuple(a for a in out_axes if a in w_axes)
@@ -415,8 +415,8 @@ def contract(*, weights: list[Weight], x: ETable, out_axes: Axes) -> ETable:
 
 def _mass(
     *,
-    probs: list[Weight],
-    spec: Callable[[Iterable[VarName]], str],
+    probs: tuple[Weight, ...],
+    spec: Callable[[Axes], str],
     m_axes: Axes,
     out_axes: Axes,
 ) -> FloatND:
@@ -428,7 +428,7 @@ def _mass(
     )
 
 
-def mix_weights(*, weights: list[Weight], out_axes: Axes) -> Weight:
+def mix_weights(*, weights: tuple[Weight, ...], out_axes: Axes) -> Weight:
     """Return read weights mixed over a draw: prod(weights) summed over the rest.
 
     The probability weights are normalized over the summed draws (the mass the later
@@ -448,7 +448,7 @@ def mix_weights(*, weights: list[Weight], out_axes: Axes) -> Weight:
             raise ValueError(msg)
         k_axis = r.axes[-1]
         rest = tuple(a for a in out_axes if a != k_axis)
-        others = [w.densified() for w in weights if w is not r]
+        others = tuple(w.densified() for w in weights if w is not r)
         spec = _speller(r.axes, *(w.axes for w in others))
         eq = (
             ",".join([spec(r.axes[:-1]), *(spec(w.axes) for w in others)])
@@ -482,7 +482,7 @@ def mix_weights(*, weights: list[Weight], out_axes: Axes) -> Weight:
         sup = jnp.moveaxis(sup, 0, out_axes.index(k_axis))
         weights = others
     else:
-        weights = [w.densified() for w in weights]
+        weights = tuple(w.densified() for w in weights)
         spec = _speller(*(w.axes for w in weights))
         eq = ",".join(spec(w.axes) for w in weights) + "->" + spec(out_axes)
         val = jnp.einsum(eq, *(w.w for w in weights), precision=HIGHEST)
@@ -493,7 +493,7 @@ def mix_weights(*, weights: list[Weight], out_axes: Axes) -> Weight:
             )
             > 0
         )
-    probs = [w for w in weights if not w.interp]
+    probs = tuple(w for w in weights if not w.interp)
     if probs:
         m_axes = tuple(a for a in out_axes if any(a in w.axes for w in probs))
         mass = _mass(probs=probs, spec=spec, m_axes=m_axes, out_axes=out_axes)
@@ -512,7 +512,7 @@ def read_along(*, wt: Weight, x: ETable, out_axes: Axes) -> ETable:
         axes=x.axes,
         coords=frozendict({k: (wt.coord, wt.axes[:-1])}),
         out_axes=out_axes,
-        pinned=[k] if wt.pinned else [],
+        pinned=(k,) if wt.pinned else (),
     )
     return etable(v=out, axes=out_axes)
 
@@ -523,7 +523,7 @@ def read_linear(
     axes: Axes,
     coords: Coordinates,
     out_axes: Axes,
-    pinned: Sequence[int],
+    pinned: tuple[int, ...],
 ) -> FloatND:
     """Return pylcm's `map_coordinates` with one linear int32 index per corner.
 
@@ -602,16 +602,16 @@ def scale(*, x: ETable, w: Weight, order: Axes) -> ETable:
     return ETable(b(x.val) * wv, axes, b(x.ninf) & sup, b(x.pinf) & sup, b(x.nan) & sup)
 
 
-def _any(arrays: Iterable[BoolND]) -> BoolND:
+def _any(arrays: Iterator[BoolND]) -> BoolND:
     return jnp.any(jnp.stack(jnp.broadcast_arrays(*arrays)), axis=0)
 
 
-def _total(arrays: Iterable[FloatND]) -> FloatND:
+def _total(arrays: Iterator[FloatND]) -> FloatND:
     """Return the sum of one or more arrays."""
     return functools.reduce(operator.add, arrays)
 
 
-def esum(*, xs: list[ETable], order: Axes) -> ETable:
+def esum(*, xs: tuple[ETable, ...], order: Axes) -> ETable:
     """Return the sum of expectation tables; the flags are ORed."""
     axes = union(*(x.axes for x in xs), order=order)
     return ETable(
@@ -625,10 +625,10 @@ def esum(*, xs: list[ETable], order: Axes) -> ETable:
 
 def regime_mixture(
     *,
-    parts: list[ETable],
-    probs: list[Weight],
+    parts: tuple[ETable, ...],
+    probs: tuple[Weight, ...],
     order: Axes,
-    prescaled: list[int],
+    prescaled: tuple[int, ...],
 ) -> Table:
     """Return sum_r P_r E_r / sum_r P_r; NaN unless the P_r form a distribution.
 
@@ -644,7 +644,7 @@ def regime_mixture(
         else:
             scaled.append(scale(x=x, w=probs[k], order=order))
             k += 1
-    e = finalize(esum(xs=scaled, order=order))
+    e = finalize(esum(xs=tuple(scaled), order=order))
     axes = union(e.axes, *(p.axes for p in probs), order=order)
     mass = sum(expand(x=p.dense(), axes=p.axes, target=axes) for p in probs)
     negative = _any(expand(x=p.dense(), axes=p.axes, target=axes) < 0 for p in probs)
@@ -653,7 +653,7 @@ def regime_mixture(
     return Table(jnp.where(bad, jnp.nan, v), axes, None)
 
 
-def mask_nan(*, x: ETable, probs: list[Weight], order: Axes) -> ETable:
+def mask_nan(*, x: ETable, probs: tuple[Weight, ...], order: Axes) -> ETable:
     """Keep x's NaN flag only where some of `probs` is positive."""
     axes = union(x.axes, *(p.axes for p in probs), order=order)
     pos = _any(expand(x=p.dense(), axes=p.axes, target=axes) > 0 for p in probs)
@@ -682,7 +682,7 @@ def finalize(x: ETable) -> Table:
 
 def lottery(
     *,
-    blocks: list[LotteryBlock],
+    blocks: tuple[LotteryBlock, ...],
     out_axes: Axes,
     order: Axes,
     aggregate: Callable[..., FloatND],

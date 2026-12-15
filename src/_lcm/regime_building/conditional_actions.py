@@ -8,7 +8,7 @@ action a condition names is known.
 """
 
 import inspect
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
 import jax.numpy as jnp
@@ -48,11 +48,15 @@ type _Reader = FunctionEntry | ConstraintEntry | StateTransitionEntry
 def add_conditional_action_pins(
     *,
     regime_name: RegimeName,
-    actions: dict[ActionName, ActionEntry],
+    actions: frozendict[ActionName, ActionEntry],
     action_order: tuple[ActionName, ...],
-    constraints: dict[FunctionName, ConstraintEntry],
+    constraints: frozendict[FunctionName, ConstraintEntry],
     readers: tuple[_Reader, ...],
-) -> tuple[dict[FunctionName, ConstraintEntry], tuple[FunctionName, ...], list[str]]:
+) -> tuple[
+    frozendict[FunctionName, ConstraintEntry],
+    tuple[FunctionName, ...],
+    tuple[str, ...],
+]:
     """Add one pin constraint per conditional action of a merged regime.
 
     Args:
@@ -69,9 +73,9 @@ def add_conditional_action_pins(
         conditions the regime cannot evaluate.
 
     """
-    discrete = {
-        name: grid for name, grid in actions.items() if isinstance(grid, DiscreteGrid)
-    }
+    discrete = frozendict(
+        {name: grid for name, grid in actions.items() if isinstance(grid, DiscreteGrid)}
+    )
     pinned: dict[FunctionName, ConstraintEntry] = dict(constraints)
     errors: list[str] = []
     pin_names = []
@@ -79,28 +83,30 @@ def add_conditional_action_pins(
         grid = actions[action_name]
         if not isinstance(grid, ConditionalAction):
             continue
-        condition_errors = _condition_errors(
-            regime_name=regime_name,
-            action_name=action_name,
-            action=grid,
-            discrete=discrete,
-        )
         pin_name = f"conditional_action_{action_name}"
-        if pin_name in pinned:
-            condition_errors.append(
+        reserved = (
+            (
                 f"Regime {regime_name!r}: the constraint name {pin_name!r} is "
                 f"reserved for the conditional action {action_name!r}."
-            )
+            ),
+        )
         # Model build turns the grid into the action's candidate values at the
         # current precision; the pin reads its node from that same generation.
         nodes = grid.to_jax()
-        condition_errors.extend(
-            _repeated_node_errors(
+        condition_errors = (
+            *_condition_errors(
+                regime_name=regime_name,
+                action_name=action_name,
+                action=grid,
+                discrete=discrete,
+            ),
+            *(reserved if pin_name in pinned else ()),
+            *_repeated_node_errors(
                 regime_name=regime_name,
                 action_name=action_name,
                 action=grid,
                 nodes=nodes,
-            )
+            ),
         )
         errors.extend(condition_errors)
         if not condition_errors:
@@ -112,7 +118,7 @@ def add_conditional_action_pins(
                 nodes=nodes,
                 readers=readers,
             )
-    return pinned, tuple(pin_names), errors
+    return frozendict(pinned), tuple(pin_names), tuple(errors)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -319,7 +325,7 @@ def _sign(*, pin: _ConditionalActionPin, readers: tuple[_Reader, ...]) -> _Signe
 
 def _resolved[A: (int, float)](
     *,
-    readers: Iterable[_Reader],
+    readers: tuple[_Reader, ...],
     coordinate: A,
     simulated_coordinate: A,
 ) -> Iterator[_Reader]:
@@ -345,7 +351,7 @@ def _resolved[A: (int, float)](
             )
         elif isinstance(reader, Mapping):
             yield from _resolved(
-                readers=reader.values(),
+                readers=tuple(reader[key] for key in sorted(reader)),
                 coordinate=coordinate,
                 simulated_coordinate=simulated_coordinate,
             )
@@ -359,7 +365,7 @@ def _repeated_node_errors(
     action_name: ActionName,
     action: ConditionalAction,
     nodes: Float1D,
-) -> list[str]:
+) -> tuple[str, ...]:
     """Return an error when the inactive node's value occurs at another node too.
 
     The pin identifies the inactive node by its value, which needs the value to be
@@ -368,16 +374,16 @@ def _repeated_node_errors(
     """
     count = int((nodes == nodes[action.inactive_index]).sum())
     if count == 1:
-        return []
+        return ()
     node = float(nodes[action.inactive_index])
-    return [
+    return (
         (
             f"Regime {regime_name!r}: the inactive node {node!r} of the conditional "
             f"action {action_name!r} occurs {count} times among the grid's "
             f"{nodes.dtype} nodes, so it does not name one node. Use a grid whose "
             "nodes are distinct at this precision."
-        )
-    ]
+        ),
+    )
 
 
 def _fail_if_precision_differs(
@@ -396,8 +402,8 @@ def _condition_errors(
     regime_name: RegimeName,
     action_name: ActionName,
     action: ConditionalAction,
-    discrete: dict[ActionName, DiscreteGrid],
-) -> list[str]:
+    discrete: frozendict[ActionName, DiscreteGrid],
+) -> tuple[str, ...]:
     errors = []
     for name, values in action.active_when.items():
         if name not in discrete:
@@ -415,7 +421,7 @@ def _condition_errors(
                 f"lists {missing} for {name!r}, which does not take them. It takes "
                 f"{sorted(taken)}."
             )
-    return errors
+    return tuple(errors)
 
 
 def _values_taken(*, grid: DiscreteGrid) -> frozenset[DiscreteGridValue]:
@@ -440,7 +446,7 @@ def _find_annotation(
     return annotation
 
 
-def _callables(readers: Iterable[_Reader]) -> Iterator[UserFunction]:
+def _callables(readers: tuple[_Reader, ...]) -> Iterator[UserFunction]:
     """Yield the plain callables in `readers`, through phased and per-target entries.
 
     Callables built per age or period are left to `_specialized`.
@@ -449,16 +455,18 @@ def _callables(readers: Iterable[_Reader]) -> Iterator[UserFunction]:
         if isinstance(reader, Phased):
             yield from _callables((reader.solve, reader.simulate))
         elif isinstance(reader, Mapping):
-            yield from _callables(reader.values())
+            yield from _callables(tuple(reader[key] for key in sorted(reader)))
         elif isinstance(reader, CollectiveUtility):
-            yield from _callables(reader.utilities.values())
+            yield from _callables(
+                tuple(reader.utilities[key] for key in sorted(reader.utilities))
+            )
         elif callable(reader) and not isinstance(
             reader, AgeSpecializedFunction | _SignedPin
         ):
             yield reader
 
 
-def _specialized(readers: Iterable[_Reader]) -> Iterator[AgeSpecializedFunction]:
+def _specialized(readers: tuple[_Reader, ...]) -> Iterator[AgeSpecializedFunction]:
     """Yield the callables in `readers` built per age or period, through entries."""
     for reader in readers:
         if isinstance(reader, AgeSpecializedFunction):
@@ -466,6 +474,8 @@ def _specialized(readers: Iterable[_Reader]) -> Iterator[AgeSpecializedFunction]
         elif isinstance(reader, Phased):
             yield from _specialized((reader.solve, reader.simulate))
         elif isinstance(reader, Mapping):
-            yield from _specialized(reader.values())
+            yield from _specialized(tuple(reader[key] for key in sorted(reader)))
         elif isinstance(reader, CollectiveUtility):
-            yield from _specialized(reader.utilities.values())
+            yield from _specialized(
+                tuple(reader.utilities[key] for key in sorted(reader.utilities))
+            )

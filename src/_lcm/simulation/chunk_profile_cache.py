@@ -96,13 +96,13 @@ class ChunkProfileCacheRegistry[ProfileT]:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._entries: OrderedDict[
+        self._entries: OrderedDict[  # noqa: IMM001 - cache: process-wide LRU of chunk profiles, mutated under _lock
             tuple[int, Hashable], _ProfileCacheEntry[ProfileT]
         ] = OrderedDict()
         self._metadata_bytes = 0
-        self._in_flight: dict[tuple[int, Hashable], threading.Event] = {}
-        self._watched_token_ids: set[int] = set()
-        self._released_token_ids: list[int] = []
+        self._in_flight: dict[tuple[int, Hashable], threading.Event] = {}  # noqa: IMM001 - cache: in-flight profile builds, mutated under _lock
+        self._watched_token_ids: set[int] = set()  # noqa: IMM001 - cache: token ids with a release callback, mutated under _lock
+        self._released_token_ids: list[int] = []  # noqa: IMM001 - ledger: ids a weakref callback appends without the lock, drained under _lock
 
     def clear(self) -> None:
         """Drop every cached profile; used only by tests and explicit resets."""

@@ -330,7 +330,7 @@ def commit_gated_route_delta(
     result = {name: dict(states) for name, states in next_states.items()}
     for edge_delta in delta.values():
         closed = cast("Bool1D", edge_delta["closed"])
-        projected_rows = cast(
+        projected_rows = cast(  # noqa: IMM008 - the gate route program builds every 'projected' entry as a frozendict; GatedRouteDelta types it as a pytree
             "frozendict[RegimeName, frozendict[StateName, Float1D | Int1D]]",
             edge_delta["projected"],
         )
@@ -714,7 +714,7 @@ def route_gated_edges(
             # agrees only for an elementwise projection; a table lookup
             # (`transfer[health]`) or any other rank-changing read returns one
             # number for the whole cohort.
-            fallback_states = cast(
+            fallback_states = cast(  # noqa: IMM008 - output of a compiled vmapped edge callable, typed only as a pytree
                 "frozendict[str, FloatND]",
                 _call_vmapped_with_accepted_kwargs(
                     func=projector,
@@ -811,7 +811,7 @@ def bind_provenance_params(
     flat_params: FlatParams,
     source_name: RegimeName,
     target_name: RegimeName,
-) -> dict[ReferenceName, ParamsLeaf]:
+) -> frozendict[ReferenceName, ParamsLeaf]:
     """Bind an edge callable's params, each from the namespace that OWNS it.
 
     The router holds every regime's flat params and the realized candidate
@@ -848,7 +848,7 @@ def bind_provenance_params(
             )
             raise KeyError(msg)
         bound[exposed] = namespace_params[qname]
-    return bound
+    return frozendict(bound)
 
 
 def _call_vmapped_with_accepted_kwargs(
@@ -955,10 +955,10 @@ def split_population_call_args(
 
 # What each edge callable was built once and for all with. Weakly keyed, so a
 # model's compiled artifacts are released together with the model.
-_ACCEPTED_ARG_NAMES: WeakKeyDictionary[_EdgeCallable, frozenset[str]] = (
+_ACCEPTED_ARG_NAMES: WeakKeyDictionary[_EdgeCallable, frozenset[str]] = (  # noqa: IMM001, IMM004 - cache: process-wide signature memo, filled once per edge callable without a lock
     WeakKeyDictionary()
 )
-_POPULATION_CALLS: WeakKeyDictionary[
+_POPULATION_CALLS: WeakKeyDictionary[  # noqa: IMM001, IMM004 - cache: process-wide compiled population calls, filled with setdefault without a lock
     _EdgeCallable, dict[tuple[int, int | None], _PopulationCall]
 ] = WeakKeyDictionary()
 

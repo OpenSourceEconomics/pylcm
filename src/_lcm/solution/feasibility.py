@@ -58,7 +58,7 @@ class BoundInputStatus(NamedTuple):
     def __reduce__(
         self,
     ) -> tuple[
-        Callable[[None, Iterable[PytreeChild]], BoundInputStatus],
+        Callable[[None, tuple[PytreeChild, ...]], BoundInputStatus],
         tuple[None, tuple[PytreeChild, ...]],
     ]:
         """Persist native leaves and role placeholders through pytree reconstruction."""
@@ -88,7 +88,8 @@ def _flatten_bound_status_with_keys(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_bound_status(
-    _aux: None, children: Iterable[PytreeChild]
+    _aux: None,
+    children: Iterable[PytreeChild],  # noqa: IMM001 - jax pytree callback: `register_pytree_with_keys` declares children an Iterable
 ) -> BoundInputStatus:
     """Restore temporary batch axes and role placeholders without scalar checks."""
     leaves = tuple(children)
@@ -118,7 +119,7 @@ class QueryInputStatus(NamedTuple):
     def __reduce__(
         self,
     ) -> tuple[
-        Callable[[None, Iterable[PytreeChild]], QueryInputStatus],
+        Callable[[None, tuple[PytreeChild, ...]], QueryInputStatus],
         tuple[None, tuple[PytreeChild, ...]],
     ]:
         """Persist native leaves and role placeholders through pytree reconstruction."""
@@ -142,7 +143,8 @@ def _flatten_query_input_status_with_keys(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_query_input_status(
-    _aux: None, children: Iterable[PytreeChild]
+    _aux: None,
+    children: Iterable[PytreeChild],  # noqa: IMM001 - jax pytree callback: `register_pytree_with_keys` declares children an Iterable
 ) -> QueryInputStatus:
     """Restore temporary lane axes and output-role placeholders losslessly."""
     leaves = tuple(children)
@@ -170,7 +172,7 @@ class ContinuationReadCounts(NamedTuple):
     def __reduce__(
         self,
     ) -> tuple[
-        Callable[[None, Iterable[PytreeChild]], ContinuationReadCounts],
+        Callable[[None, tuple[PytreeChild, ...]], ContinuationReadCounts],
         tuple[None, tuple[PytreeChild, ...]],
     ]:
         """Persist native leaves and role placeholders through pytree reconstruction."""
@@ -200,7 +202,8 @@ def _flatten_continuation_read_counts_with_keys(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_continuation_read_counts(
-    _aux: None, children: Iterable[PytreeChild | DataclassInstance]
+    _aux: None,
+    children: Iterable[PytreeChild | DataclassInstance],  # noqa: IMM001 - jax pytree callback: `register_pytree_with_keys` declares children an Iterable
 ) -> ContinuationReadCounts:
     """Restore arrays or declared dataclass roles without allocating numeric leaves."""
     leaves = tuple(children)
@@ -325,7 +328,7 @@ def _flatten_bounded_result_with_keys[Output: _BoundedPayload](
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_bounded_result(
     _aux: _BoundedResultAux,
-    children: Iterable[_BoundedPayload | ShapeDtypeTree | ShardingTree | PytreeChild],
+    children: Iterable[_BoundedPayload | ShapeDtypeTree | ShardingTree | PytreeChild],  # noqa: IMM001 - jax pytree callback: `register_pytree_with_keys` declares children an Iterable
 ) -> BoundedResult[_BoundedPayload]:
     """Restore numeric, abstract and role trees before their owning trust seam."""
     leaves = tuple(children)
@@ -724,12 +727,12 @@ class CountedGridSearch:
             evaluated = bounded.output
         current_iid_invalid = None
         if self.current_iid:
-            value, empty, invalid = cast(
+            value, empty, invalid = cast(  # noqa: IMM008 - jit result: the wrapped function's value, empty and invalid channels
                 "tuple[FloatND, BoolND, ScalarBool]", evaluated
             )
             current_iid_invalid = jnp.any(invalid)
             evaluated = (value, empty)
-        value, empty = cast("tuple[FloatND, BoolND]", evaluated)
+        value, empty = cast("tuple[FloatND, BoolND]", evaluated)  # noqa: IMM008 - jit result: the wrapped function's value and empty channels
         _fail_if_feasibility_count_exceeds_capacity(n_states=math.prod(empty.shape))
         count_dtype = get_feasibility_count_dtype()
         infinite = jnp.any(jnp.isinf(value), axis=-1)

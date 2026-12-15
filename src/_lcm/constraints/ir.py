@@ -207,7 +207,7 @@ def conjuncts(expression: BoolExpr) -> tuple[Compare, ...] | None:
 def evaluate_expression(
     *,
     expression: BoolExpr,
-    values: dict[str, ValueND],
+    values: dict[str, ValueND],  # noqa: IMM001 - the `**values` kwargs dict of `Condition.evaluate`
 ) -> BoolND:
     """Evaluate the expression against named values.
 
@@ -328,7 +328,7 @@ def _apply_comparison(
 def _operand_value(
     *,
     operand: Operand,
-    values: dict[str, ValueND],
+    values: dict[str, ValueND],  # noqa: IMM001 - the `**values` kwargs dict of `Condition.evaluate`
 ) -> OperandValue:
     if isinstance(operand, Const):
         return operand.value
@@ -341,7 +341,7 @@ def _operand_value(
 def _fail_if_names_are_missing(
     *,
     names: tuple[str, ...],
-    values: dict[str, ValueND],
+    values: dict[str, ValueND],  # noqa: IMM001 - the `**values` kwargs dict of `Condition.evaluate`
 ) -> None:
     missing = [name for name in names if name not in values]
     if missing:
@@ -353,7 +353,7 @@ def _fail_if_names_are_missing(
 
 def annotations_of_signature(
     signature: inspect.Signature,
-) -> dict[str, AnnotationForm]:
+) -> dict[str, AnnotationForm]:  # noqa: IMM001 - becomes the callable's `__annotations__`, a dict by Python
     """Return a signature's annotations as the plain dict a callable carries."""
     # It becomes the callable's `__annotations__`, which `annotationlib` reads only
     # as a plain dict.

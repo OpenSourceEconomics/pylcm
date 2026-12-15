@@ -80,6 +80,7 @@ from _lcm.solution.v_topology import (
 from _lcm.typing import (
     ArtifactPayload,
     FlatParams,
+    ReadOnlyHostArray,
     RegimeName,
     StateName,
 )
@@ -121,6 +122,8 @@ class _ArchivedBlock:
 # One retained block of one code: a host NumPy array, the pinned host array a
 # solve with host storage made, or a block written to the solve's archive.
 type _HostBlock = np.ndarray | jax.Array | _ArchivedBlock
+# A block the retention holds: a read-only copy of a NumPy block, or as above.
+type _RetainedBlock = ReadOnlyHostArray | jax.Array | _ArchivedBlock
 
 
 def _block_array(block: _HostBlock) -> np.ndarray | jax.Array:
@@ -436,7 +439,7 @@ class RetainedComponentValues:
         self._budget_bytes = budget_bytes
         # A block is a NumPy array, or a pinned host array when the solve kept
         # its values with host storage.
-        self._blocks: dict[int, frozendict[_Coordinate, _HostBlock]] = {}
+        self._blocks: dict[int, frozendict[_Coordinate, _RetainedBlock]] = {}  # noqa: IMM001 - ledger: one entry per retained code, filled across retain calls
         self._device_to_host_bytes = 0
         self._host_to_device_bytes = 0
         self._archive = archive
@@ -616,7 +619,7 @@ class RetainedComponentValues:
                     f"{array.shape}, not the component shape {expected}."
                 )
                 raise ExecutionPlanningError(msg)
-        kept: dict[_Coordinate, _HostBlock] = {}
+        kept: dict[_Coordinate, _RetainedBlock] = {}
         for coordinate, array in host.items():
             if isinstance(array, _ArchivedBlock) or (
                 isinstance(array, jax.Array) and is_host_value(array)
@@ -952,7 +955,7 @@ class ComponentSchedule:
         self._cache = ExecutableCache()
         self._logger = logger
         self._feasibility_warnings: FeasibilityWarnings = {}
-        self._unflushed_codes: list[int] = []
+        self._unflushed_codes: list[int] = []  # noqa: IMM001 - ledger: codes solved since the last flush, cleared by each flush
         self._retained = RetainedComponentValues(
             regime_names=regime_names,
             n_steps=n_steps,
@@ -1101,9 +1104,9 @@ class SolvingComponentValues:
     def __init__(self, *, schedule: ComponentSchedule) -> None:
         """Wrap a schedule whose components have not been solved."""
         self._schedule = schedule
-        self._live: dict[int, StoredValues] = {}
+        self._live: dict[int, StoredValues] = {}  # noqa: IMM001 - ledger: device values of codes acquired and not yet released
         # Codes retained at acquisition, whose live values are uploaded copies.
-        self._read_back: set[int] = set()
+        self._read_back: set[int] = set()  # noqa: IMM001 - ledger: codes acquired from the retention, until released
 
     @property
     def codes(self) -> tuple[int, ...]:
@@ -1177,7 +1180,7 @@ class UploadedComponentValues:
         retained.coverage.fail_if_incomplete()
         self._retained = retained
         self._store = store
-        self._live: dict[int, StoredValues] = {}
+        self._live: dict[int, StoredValues] = {}  # noqa: IMM001 - ledger: device values of codes acquired and not yet released
 
     @property
     def codes(self) -> tuple[int, ...]:
@@ -1221,7 +1224,7 @@ class ComponentSelection:
     def __init__(self, *, codes: tuple[int, ...]) -> None:
         """Select `codes`; no schedule has started yet."""
         self._codes = codes
-        self._retained: list[RetainedComponentValues] = []
+        self._retained: tuple[RetainedComponentValues, ...] = ()
 
     @property
     def codes(self) -> tuple[int, ...]:
@@ -1230,7 +1233,7 @@ class ComponentSelection:
 
     def record(self, *, retained: RetainedComponentValues) -> None:
         """Record the retention of a schedule started in the scope."""
-        self._retained.append(retained)
+        self._retained = (*self._retained, retained)
 
     @property
     def retained(self) -> RetainedComponentValues:
@@ -1279,7 +1282,7 @@ def value_layouts(
     *,
     regimes: frozendict[RegimeName, Regime],
     state_name: StateName,
-    topology: dict[RegimeName, _RegimeVTopology],
+    topology: frozendict[RegimeName, _RegimeVTopology],
 ) -> frozendict[_Coordinate, ValueLayout]:
     """Return the published layout of every value the solve publishes.
 

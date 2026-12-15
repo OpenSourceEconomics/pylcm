@@ -19,7 +19,8 @@ from lcm.typing import FloatND, ReferenceName, RegimeName, ScalarInt, ValueND
 # What a step leaves behind: a table, an expectation table or weights.
 type EnvTable = tb.Table | tb.ETable | tb.Weight
 
-type Env = dict[StepId, EnvTable]
+# The tables a step reads, by step id: its inputs' tables (`Step.inputs`).
+type Env = frozendict[StepId, EnvTable]
 
 type Grids = frozendict[VarName, ValueND]
 
@@ -30,9 +31,7 @@ type Blocks = frozendict[VarName, tuple[ScalarInt | int, int]]
 type ValueInputs = frozendict[RegimeName, FloatND]
 
 # A program's inputs, laid out like GridSearch's CoreProgram arguments.
-type ProgramArguments = dict[ReferenceName, ArgumentTree]
-
-type Actions = dict[VarName, ValueND]
+type ProgramArguments = frozendict[ReferenceName, ArgumentTree]
 
 
 def evaluate(

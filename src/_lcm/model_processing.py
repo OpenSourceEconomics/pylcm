@@ -323,10 +323,12 @@ def _normalize_fixed_parameters(
     # partialling needs the granular form the compiled functions bind.
     granular_fixed_flat_params = materialize_granular_transition_params(
         flat_params=fixed_flat_params,
-        expansions={
-            regime_name: regime.granular_param_expansions
-            for regime_name, regime in metadata.items()
-        },
+        expansions=frozendict(
+            {
+                regime_name: regime.granular_param_expansions
+                for regime_name, regime in metadata.items()
+            }
+        ),
     )
 
     return NormalizedFixedParameters(
@@ -620,7 +622,7 @@ def _validate_function_usage(
             },
             functions={**regime.functions, **declared.functions},
         )
-        direct = reads[name]
+        direct = set(reads[name])
         direct.update(current_iid_helpers.get(name, frozenset()))
         direct.update(engine_function_names(regime))
         direct.update(regime.decomposed_constraints)
@@ -634,7 +636,7 @@ def _validate_function_usage(
             functions |= {
                 key: constraint.as_function(pool=frozendict(functions))
                 for key, constraint in normalize_constraints(
-                    constraints=cast(
+                    constraints=cast(  # noqa: IMM008 - a frozendict already; narrows the values of the phase-resolved constraints
                         "frozendict[FunctionName, ConstraintLike]",
                         complete.decomposed_constraints,
                     )
@@ -692,7 +694,7 @@ def _declared_edge_function_reads(
     *,
     regime_names: frozenset[RegimeName],
     declared_transitions: frozendict[RegimeName, tuple[Transition, ...]],
-) -> dict[RegimeName, set[FunctionName]]:
+) -> frozendict[RegimeName, frozenset[FunctionName]]:
     """Collect reads where each declared edge callable is evaluated."""
     reads: dict[RegimeName, set[FunctionName]] = {name: set() for name in regime_names}
     for source, declarations in declared_transitions.items():
@@ -700,7 +702,7 @@ def _declared_edge_function_reads(
             for path, func, gate in iter_transition_callables(declaration):
                 owner = source if gate is None else path[0]
                 reads[owner].update(inspect.signature(func).parameters)
-    return reads
+    return frozendict({name: frozenset(names) for name, names in reads.items()})
 
 
 def _reserved_age_errors(
@@ -1027,7 +1029,7 @@ def _validate_all_variables_used(
                 )
                 + _removed_edge_explanation(
                     regime_name=regime_name,
-                    unused=unused_variables,
+                    unused=tuple(unused_variables),
                     removed_edge_reads=removed_edge_reads.get(
                         regime_name, frozendict()
                     ),
@@ -1065,7 +1067,7 @@ def _named_or_none(names: frozenset[RegimeName]) -> str:
 def _removed_edge_explanation(
     *,
     regime_name: RegimeName,
-    unused: list[str],
+    unused: tuple[str, ...],
     removed_edge_reads: frozendict[str, tuple[RegimeName, ...]],
 ) -> str:
     """Name the removed fixed-zero edges an unused variable was read across."""

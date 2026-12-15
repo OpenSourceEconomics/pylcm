@@ -2,7 +2,6 @@
 
 import hashlib
 import logging
-from collections.abc import Hashable
 
 from _lcm.execution.execution_plan import ResolvedExecution
 from _lcm.regime_building.processing import Regime
@@ -98,7 +97,6 @@ def lower_period_candidate(
         rank=rank,
         execution=execution,
         frontier=frontier,
-        keys=keys,
         selected=selected,
     )
     primary_key = _semantic_fingerprint(describe_lowering_value(keys[selected]))
@@ -194,7 +192,6 @@ def _initial_wave_fanout(
     rank: int,
     execution: ResolvedExecution,
     frontier: _LazyCandidateFrontier,
-    keys: dict[_CoreCandidate, Hashable],
     selected: _CoreCandidate,
 ) -> int | None:
     """Count the provable first unbudgeted wave, otherwise report unavailable.
@@ -210,14 +207,18 @@ def _initial_wave_fanout(
     source = _RankedCandidateSource(
         frontier=frontier,
         order=frontier.order,
-        positions=dict.fromkeys(frontier.order, 0),
+        positions=frozendict(dict.fromkeys(frontier.order, 0)),
     )
     wave_candidates = {
         triple: source.candidate(triple=triple) for triple in source.pending()
     }
-    wave_lowering_keys = {
-        candidate: keys[candidate] for candidate in wave_candidates.values()
-    }
+    # The frontier's keys are read once every wave candidate is bound.
+    wave_lowering_keys = frozendict(
+        {
+            candidate: frontier.lowering_keys[candidate]
+            for candidate in wave_candidates.values()
+        }
+    )
     return _count_triples_per_lowering_key(lowering_keys=wave_lowering_keys)[
-        keys[selected]
+        frontier.lowering_keys[selected]
     ]

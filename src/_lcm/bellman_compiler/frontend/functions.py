@@ -7,7 +7,7 @@ node, a coordinate on a target grid, a runtime parameter) behind one signature:
 
 import inspect
 from dataclasses import dataclass
-from typing import Protocol, cast, runtime_checkable
+from typing import cast
 
 import dags
 import jax
@@ -37,14 +37,13 @@ from _lcm.current_iid import AdmittedGroupParams, CurrentIIDPlan
 from _lcm.grids import Grid
 from _lcm.grids import coordinates as grid_coordinates
 from _lcm.regime_building.V import _clip_grid_value
-from _lcm.typing import ArgumentTree, HostArray
+from _lcm.typing import ArgumentTree, ReadOnlyHostArray
 from lcm.shocks import LawInput
 from lcm.typing import (
     BoolND,
     FloatND,
     FunctionName,
     IntND,
-    RegimeName,
 )
 
 
@@ -76,12 +75,11 @@ class Composed:
     def __init__(
         self,
         *,
-        lowering: LoweringState,
+        inputs: ComposedInputs,
+        funcs: frozendict[FunctionName, Function],
         target: FunctionName,
         extra: frozendict[FunctionName, Function] | None = None,
-        block: RegimeName | None = None,
     ) -> None:
-        funcs = lowering.funcs
         fns: dict[FunctionName, Function] = {
             k: v
             for k, v in funcs.items()
@@ -94,12 +92,11 @@ class Composed:
             fns[target] = funcs[target]
         self.concatenated = dags.concatenate_functions(functions=fns, targets=target)
         self.args = tuple(inspect.signature(self.concatenated).parameters)
-        self.lowering = lowering
-        self.block = block
+        self.inputs = inputs
 
     def __call__(self, *, values: VarValues, period: Period) -> ArgumentTree:
-        low = self.lowering
-        feeds = low.feeds.get(self.block, {}) if self.block is not None else {}
+        low = self.inputs
+        feeds = low.feeds
         kw = {}
         for a in self.args:
             if a == "period":
@@ -152,12 +149,13 @@ class Realiser:
 
     plan: CurrentIIDPlan
     ctx: ModelContext
-    vars: dict[VarName, Var]
-    """The lowering's variables, filled while it lowers."""
+    vars: frozendict[VarName, Var]
+    """The regime's states and actions (and its current draw): the lowering's
+    variables when the realiser is made, before any target's draws."""
 
     def __call__(
         self, *, values: VarValues, period: Period
-    ) -> tuple[dict[VarName, FloatND | IntND], FloatND]:
+    ) -> tuple[frozendict[VarName, FloatND | IntND], FloatND]:
         plan = self.plan
         arguments = {
             s: values.get(s, self.vars[s].values[0] if s in self.vars else 0)
@@ -172,7 +170,7 @@ class Realiser:
         )
         row = values.get(CURRENT_DRAW, 0)
         return (
-            {k: jnp.asarray(v)[row] for k, v in physical.items()},
+            frozendict({k: jnp.asarray(v)[row] for k, v in physical.items()}),
             jnp.prod(jnp.asarray(factors), axis=0),
         )
 
@@ -237,7 +235,7 @@ class TargetCoordinate:
 
     law: Composed
     grid: Grid
-    nodes: HostArray
+    nodes: ReadOnlyHostArray
     runtime_points: ParamAddress | None
 
     def __call__(self, *, values: VarValues, period: Period) -> FloatND:
@@ -274,24 +272,23 @@ class Feed:
     """The variables the node value reads besides the draw."""
 
 
-@runtime_checkable
-class LoweringState(Protocol):
-    """What a composed function reads of the lowering that made it, as it fills up."""
+@dataclass(frozen=True, kw_only=True)
+class ComposedInputs:
+    """What a composed function reads besides the variables' values.
 
-    @property
-    def ctx(self) -> ModelContext: ...
+    Taken from the lowering when the function is made: the regime's states and
+    actions, the current shocks' realiser and the block's lottery feeds are complete
+    by then (a draw's or the members' name is no argument a function can declare).
+    """
 
-    @property
-    def funcs(self) -> frozendict[FunctionName, Function]: ...
+    ctx: ModelContext
+    fed: frozenset[str]
+    """The current shocks' names: their realised value is read by name."""
 
-    @property
-    def vars(self) -> dict[VarName, Var]: ...
+    realise: Realiser | None
+    vars: frozendict[VarName, Var]
+    """The lowering's variables when the function is made."""
 
-    @property
-    def fed(self) -> frozenset[str]: ...
-
-    @property
-    def feeds(self) -> dict[RegimeName, dict[VarName, Feed]]: ...
-
-    @property
-    def realise(self) -> Realiser | None: ...
+    feeds: frozendict[VarName, Feed]
+    """The block's lottery draws, by the name of the value each feeds; none outside
+    a block."""

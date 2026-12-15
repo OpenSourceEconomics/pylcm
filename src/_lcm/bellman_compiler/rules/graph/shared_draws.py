@@ -28,18 +28,19 @@ from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.rules.base import Decision, GraphRule, GraphTarget
 from _lcm.typing import ArgumentTree
 from _lcm.utils.containers import unique_in_order
+from lcm.exceptions import ModelInitializationError, PyLCMError
 from lcm.typing import ScalarInt, ValueND
 
 # Renamed draws a decision lists before eliding the rest.
 _SHOWN_RENAMES = 4
 
 
-def _off(*, target: GraphTarget) -> list[Decision]:
+def _off(*, target: GraphTarget) -> tuple[Decision, ...]:
     del target
-    return [Decision("shared_draws", "disabled", "every target builds its own tables")]
+    return (Decision("shared_draws", "disabled", "every target builds its own tables"),)
 
 
-def _rewrite(*, target: GraphTarget) -> list[Decision]:
+def _rewrite(*, target: GraphTarget) -> tuple[Decision, ...]:
     ir = target.ir
     blocks = ir.target_order
     rename: dict[VarName, VarName] = {}
@@ -67,19 +68,19 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
                     taken.add(d1)
                     break
     if not rename:
-        return [Decision("shared_draws", "not used", "no draws over equal grids")]
+        return (Decision("shared_draws", "not used", "no draws over equal grids"),)
     _rename_draws(ir=ir, rename=frozendict(rename))
     keyed = _key_factors(ir=ir, flat=target.flat)
     shared = sorted({f"{d2} = {d1}" for d2, d1 in rename.items()})
-    return [
+    return (
         Decision(
             "shared_draws",
             "applied",
             f"{len(rename)} draws renamed ({'; '.join(shared[:_SHOWN_RENAMES])}"
             f"{' …' if len(shared) > _SHOWN_RENAMES else ''}); tables shared: "
             + (", ".join(keyed) if keyed else "none"),
-        )
-    ]
+        ),
+    )
 
 
 SHARED_DRAWS = GraphRule(
@@ -137,7 +138,7 @@ def _injecting(
     return _Injecting(fn=fn, local=local) if local else fn
 
 
-def _key_factors(*, ir: BellmanIR, flat: FlatParamsView) -> list[str]:
+def _key_factors(*, ir: BellmanIR, flat: FlatParamsView) -> tuple[str, ...]:
     first: dict[Hashable, Factor] = {}
     shared = []
     for f in ir.factors:
@@ -149,7 +150,7 @@ def _key_factors(*, ir: BellmanIR, flat: FlatParamsView) -> list[str]:
         if f.key in first and first[f.key].block != f.block:
             shared.append(f"{f.id}={first[f.key].id}")
         first.setdefault(f.key, f)
-    return shared
+    return tuple(shared)
 
 
 def _factor_key(
@@ -160,7 +161,11 @@ def _factor_key(
     if f.fn is None or f.coords or f.kind == "read":
         return None
     scope = ir.order(
-        a for a in set(f.scope) | set(ir.exact_scopes.get(f.id, ())) if a != f.out_var
+        frozenset(
+            a
+            for a in set(f.scope) | set(ir.exact_scopes.get(f.id, ()))
+            if a != f.out_var
+        )
     )
     xs = [jnp.asarray(np.asarray(ir.vars[v].values)[0]) for v in scope]
     fn: FactorFunction = f.fn
@@ -199,8 +204,16 @@ def _factor_key(
                 (address, jax.tree.structure(value))
                 for address, value in zip(addresses, parameter_values, strict=True)
             )
-    except Exception:  # noqa: BLE001 - an untraceable factor is simply not shared
-        return None
+    except PyLCMError:
+        raise
+    except Exception as error:
+        msg = (
+            f"Factor {f.id!r} (computing {f.out_var!r}) failed to trace on its "
+            f"build-time inputs ({type(error).__name__}: {error}). Every factor is "
+            "traced when the model is built; make the functions it calls evaluate on "
+            "one grid point of each variable they read."
+        )
+        raise ModelInitializationError(msg) from error
     consts = tuple(
         (np.shape(c), str(np.asarray(c).dtype), np.asarray(c).tobytes())
         for c in closed.consts

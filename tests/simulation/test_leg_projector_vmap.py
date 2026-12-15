@@ -329,11 +329,13 @@ def _fold_output(
     )
     projected = evaluate_projected_readers(
         readers=mapped_readers,
-        landing_states={
-            arg: supplied[arg]
-            for reader in edge_fold.projected_readers
-            for arg in reader.state_args
-        },
+        landing_states=frozendict(
+            {
+                arg: supplied[arg]
+                for reader in edge_fold.projected_readers
+                for arg in reader.state_args
+            }
+        ),
         other_values={
             arg: engine_values[arg]
             for reader in edge_fold.projected_readers

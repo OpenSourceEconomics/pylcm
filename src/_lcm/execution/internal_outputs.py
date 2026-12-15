@@ -147,7 +147,7 @@ def internal_input_templates(
 
 def assert_internal_inputs(
     *,
-    arguments: dict[ReferenceName, PytreeValue],
+    arguments: frozendict[ReferenceName, PytreeValue],
     templates: frozendict[ReferenceName, ShapeDtypePytree],
     label: str,
 ) -> None:

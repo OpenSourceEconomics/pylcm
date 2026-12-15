@@ -2602,7 +2602,7 @@ class _AdaptiveNodeSolver:
     adjuster_cores: frozendict[str, Callable[..., PytreeValue]]
     """Immutable mapping of the adjuster's compiled core programs."""
 
-    cache: dict[float, OuterCandidateResult]
+    cache: dict[float, OuterCandidateResult]  # noqa: IMM001 - cache: solved outer nodes, filled as the adaptive mesh refines
     """Node value to its solved candidate; the driver's caller reads it back
     to assemble the final bank."""
 

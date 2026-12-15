@@ -122,7 +122,7 @@ type DeclaredDerivedCategoricals = frozendict[FunctionName, DiscreteGrid]
 # means equal constructor inputs, so a shared adapter binds exactly as a fresh one.
 # An age-specialized marker is keyed by itself, its encoding grid and every grid
 # it binds; its adapted twin adapts each built function afresh.
-type AdapterMemo = dict[
+type AdapterMemo = dict[  # noqa: IMM002 - per-model memo of adapters that outlives each call
     tuple[
         int,
         int,
@@ -426,7 +426,7 @@ def declared_discrete_names(
 
 def _declared_process_grids(
     *, regimes: frozendict[RegimeName, UserRegime]
-) -> dict[StateOrActionName, _ContinuousStochasticProcess]:
+) -> frozendict[StateOrActionName, _ContinuousStochasticProcess]:
     """Return one declaration per process state name, both sides of `Phased`.
 
     A `<name>_code` read takes the node position from the value the process
@@ -444,7 +444,7 @@ def _declared_process_grids(
                     continue
                 if name not in found or not _stands_on_nodes(side):
                     found[name] = side
-    return found
+    return frozendict(found)
 
 
 def _stands_on_nodes(process: _ContinuousStochasticProcess) -> bool:
@@ -456,7 +456,7 @@ def _declared_discrete_grids(
     *,
     regimes: frozendict[RegimeName, UserRegime],
     derived_categoricals: DeclaredDerivedCategoricals,
-) -> list[tuple[StateOrActionName, DiscreteGrid]]:
+) -> tuple[tuple[StateOrActionName, DiscreteGrid], ...]:
     """Return every declared discrete grid with its name, both sides of `Phased`."""
     found = list(derived_categoricals.items())  # noqa: MOR002 - pairs carry their names and are checked one by one
     for regime in regimes.values():
@@ -471,7 +471,7 @@ def _declared_discrete_grids(
             found.extend(
                 (name, side) for side in sides if isinstance(side, DiscreteGrid)
             )
-    return found
+    return tuple(found)
 
 
 def _fail_if_a_name_spells_a_code(
@@ -564,27 +564,33 @@ def adapt_user_function(
     if isinstance(func, ValueAdapter):
         func = func.func
     reads = _read_names(func)
-    decoded = {
-        name: cast("DiscreteGrid", value_grids[grid_name])
-        for name in reads
-        if (grid_name := _value_grid_name(name=name, value_grids=value_grids))
-        is not None
-    }
-    codes = {
-        name: name.removesuffix(CODE_SUFFIX)
-        for name in reads
-        if name.endswith(CODE_SUFFIX)
-        and name.removesuffix(CODE_SUFFIX) in value_grids
-        and name not in value_grids
-    }
-    positions = {
-        name: grid
-        for name, variable in codes.items()
-        if isinstance(
-            grid := value_grids[variable],
-            _ContinuousStochasticProcess | UnreadableProcessCode,
-        )
-    }
+    decoded = frozendict(
+        {
+            name: cast("DiscreteGrid", value_grids[grid_name])
+            for name in reads
+            if (grid_name := _value_grid_name(name=name, value_grids=value_grids))
+            is not None
+        }
+    )
+    codes = frozendict(
+        {
+            name: name.removesuffix(CODE_SUFFIX)
+            for name in reads
+            if name.endswith(CODE_SUFFIX)
+            and name.removesuffix(CODE_SUFFIX) in value_grids
+            and name not in value_grids
+        }
+    )
+    positions = frozendict(
+        {
+            name: grid
+            for name, variable in codes.items()
+            if isinstance(
+                grid := value_grids[variable],
+                _ContinuousStochasticProcess | UnreadableProcessCode,
+            )
+        }
+    )
     clock = value_grids.get("period") if "period" in reads else None
     clock = clock if isinstance(clock, StageClock) else None
     if not decoded and not codes and encode is None and clock is None:
@@ -597,7 +603,7 @@ def adapt_user_function(
         id(func),
         id(encode),
         frozendict({name: id(grid) for name, grid in decoded.items()}),
-        frozendict(codes),
+        codes,
         frozendict({name: id(grid) for name, grid in positions.items()}),
         clock,
     )
@@ -606,10 +612,14 @@ def adapt_user_function(
     _fail_if_an_array_is_indexed_by_a_value(func=func, decoded=decoded)
     adapter = ValueAdapter(
         func=func,
-        decoded=frozendict(decoded),
-        codes=frozendict(codes),
+        decoded=decoded,
+        codes=codes,
+        # `_fail_if_a_position_has_no_node` refused every unreadable position.
         positions=frozendict(
-            cast("dict[str, _ContinuousStochasticProcess]", positions)
+            {
+                name: cast("_ContinuousStochasticProcess", grid)
+                for name, grid in positions.items()
+            }
         ),
         encode=encode,
         clock=clock,
@@ -1169,8 +1179,8 @@ def _node_position(*, process: _ContinuousStochasticProcess, value: ValueND) -> 
 def _fail_if_a_position_has_no_node(
     *,
     func: UserFunction,
-    positions: dict[str, _ContinuousStochasticProcess | UnreadableProcessCode],
-    codes: dict[str, StateOrActionName],
+    positions: frozendict[str, _ContinuousStochasticProcess | UnreadableProcessCode],
+    codes: frozendict[str, StateOrActionName],
 ) -> None:
     """Raise where `func` reads the node position of a process that may hold none.
 
@@ -1223,7 +1233,7 @@ def encoding_grid(
 
 
 def _fail_if_an_array_is_indexed_by_a_value(
-    *, func: UserFunction, decoded: dict[str, DiscreteGrid]
+    *, func: UserFunction, decoded: frozendict[str, DiscreteGrid]
 ) -> None:
     """Raise where `func` indexes an array argument by a value-grid variable's value.
 

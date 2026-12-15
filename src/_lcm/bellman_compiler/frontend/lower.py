@@ -11,7 +11,7 @@ scopes and split the terms (see `rules/`).
 """
 
 import inspect
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 
 import jax
 import jax.numpy as jnp
@@ -32,6 +32,7 @@ from _lcm.bellman_compiler.frontend.context import (
 )
 from _lcm.bellman_compiler.frontend.functions import (
     Composed,
+    ComposedInputs,
     Feed,
     MemberUtilities,
     OuterWeight,
@@ -70,6 +71,7 @@ from _lcm.bellman_compiler.ir.graph import (
     Var,
     VarName,
     carries_member_axis,
+    read_only_grid,
 )
 from _lcm.bellman_compiler.ir.params import ParamAddress
 from _lcm.certainty_equivalent import CertaintyEquivalent
@@ -141,21 +143,23 @@ class _Lowering:
         self.fed = frozenset(plan.physical_names) if plan is not None else frozenset()
         # lotteries of each target's block: their realized node is read by name
         # (`next_health`, a post-decision shock `next_xi`, a joint transition `match`)
-        self.lotteries = {
-            tg: [
-                law
-                for law in ctx.lottery_order.get(tg, ())
-                if f"weight_{tg}__{law}" in ctx.functions
-            ]
-            for tg in targets
-        }
+        self.lotteries: frozendict[RegimeName, tuple[str, ...]] = frozendict(
+            {
+                tg: tuple(
+                    law
+                    for law in ctx.lottery_order.get(tg, ())
+                    if f"weight_{tg}__{law}" in ctx.functions
+                )
+                for tg in targets
+            }
+        )
         self.fed_inner = frozenset(x for xs in self.lotteries.values() for x in xs)
         self.funcs = regime_functions(
             ctx=ctx, targets=targets, fed=self.fed | self.fed_inner
         )
         self.variables = set(ctx.state_names) | set(ctx.action_names)
-        self.feeds: dict[RegimeName, dict[VarName, Feed]] = {tg: {} for tg in targets}
-        self.vars: dict[VarName, Var] = {}
+        self.feeds: dict[RegimeName, dict[VarName, Feed]] = {tg: {} for tg in targets}  # noqa: IMM001 - builder: each target's lottery draws are fed while it lowers
+        self.vars: dict[VarName, Var] = {}  # noqa: IMM001 - builder: the IR's variables, added while it lowers
         self.bodies = self._trace_bodies()
         self.shock_scope = (
             {CURRENT_DRAW} | (set(plan.state_inputs) & self.variables)
@@ -177,7 +181,7 @@ class _Lowering:
             return jnp.int32
         return jnp.result_type(float)
 
-    def _trace_bodies(self) -> dict[FunctionName, Facts]:
+    def _trace_bodies(self) -> frozendict[FunctionName, Facts]:
         """Trace the functions in DAG order, so each input gets its producer's dtype."""
         ctx, funcs = self.ctx, self.funcs
         dag_inputs = (
@@ -224,7 +228,7 @@ class _Lowering:
                 bodies[name] = analyze(
                     name=name,
                     fn=f,
-                    inputs=dag_inputs & set(signature),
+                    inputs=frozenset(dag_inputs & set(signature)),
                     dtypes=dtypes,
                     opaque=name in self.opaque,
                 )
@@ -241,7 +245,7 @@ class _Lowering:
                         )
                         raise NotRepresentable(msg)
                     out_dtypes[law] = node
-        return bodies
+        return frozendict(bodies)
 
     def scope(
         self, *, name: FunctionName, block: RegimeName | None = None
@@ -270,7 +274,10 @@ class _Lowering:
         )
 
     def inputs_scope(
-        self, *, deps: Iterable[ReferenceName], block: RegimeName | None = None
+        self,
+        *,
+        deps: tuple[ReferenceName, ...] | frozenset[ReferenceName],
+        block: RegimeName | None = None,
     ) -> tuple[VarName, ...]:
         """Return the variables a set of a body's inputs reads, shocks included."""
         return self._inputs_scope(deps=deps, name=None, block=block, declared=False)
@@ -278,7 +285,7 @@ class _Lowering:
     def _inputs_scope(
         self,
         *,
-        deps: Iterable[ReferenceName],
+        deps: tuple[ReferenceName, ...] | frozenset[ReferenceName],
         name: FunctionName | None,
         block: RegimeName | None,
         declared: bool,
@@ -307,7 +314,15 @@ class _Lowering:
         block: RegimeName | None = None,
     ) -> Composed:
         """Return a DAG function composed with what it depends on (see `Composed`)."""
-        return Composed(lowering=self, target=target, extra=extra, block=block)
+        feeds = self.feeds.get(block, {}) if block is not None else {}
+        inputs = ComposedInputs(
+            ctx=self.ctx,
+            fed=self.fed,
+            realise=self.realise,
+            vars=frozendict(self.vars),
+            feeds=frozendict(feeds),
+        )
+        return Composed(inputs=inputs, funcs=self.funcs, target=target, extra=extra)
 
     def run(self) -> BellmanIR:  # noqa: C901 - one IR section per regime feature
         """Return the regime and period group's IR."""
@@ -330,12 +345,12 @@ class _Lowering:
             self.vars[CURRENT_DRAW] = Var(
                 CURRENT_DRAW,
                 "draw",
-                np.arange(int(np.shape(plan.indices)[0])),
+                read_only_grid(np.arange(int(np.shape(plan.indices)[0]))),
                 discrete=True,
                 law="current-period shocks " + ", ".join(sorted(plan.physical_names)),
             )
             full = (*full, CURRENT_DRAW)
-            self.realise = Realiser(plan=plan, ctx=ctx, vars=self.vars)
+            self.realise = Realiser(plan=plan, ctx=ctx, vars=frozendict(self.vars))
         self.full = full
         ir = BellmanIR(
             regime=ctx.regime,
@@ -369,7 +384,7 @@ class _Lowering:
             # discrete ones
             lse = log_sum_exp_param(regime=ctx.regime, key="taste_shocks__scale")
             discrete = [a for a in ctx.action_names if is_discrete(ctx.grids[a])]
-            ir.action_semiring = dict.fromkeys(discrete, lse)
+            ir.action_semiring = frozendict.fromkeys(discrete, lse)
             ir.eliminate_first = tuple(a for a in ctx.action_names if a not in discrete)
         self._utility(ir=ir, name=util)
         constraints = [
@@ -390,7 +405,7 @@ class _Lowering:
             )
         if plan is not None and self.realise is not None:
             # the current shocks' weights: pylcm's factors, multiplied across groups
-            ws = ir.order(set(plan.state_inputs) & self.variables)
+            ws = ir.order(frozenset(plan.state_inputs) & self.variables)
             ir.factors.append(
                 Factor(
                     id="o0",
@@ -466,7 +481,7 @@ class _Lowering:
         self.vars[MEMBER] = Var(
             MEMBER,
             "member",
-            np.arange(len(members)),
+            read_only_grid(np.arange(len(members))),
             discrete=True,
             law="members " + ", ".join(members),
         )
@@ -492,8 +507,8 @@ class _Lowering:
                 bodies=names,
             )
         )
-        ir.exact_scopes["u0"] = ir.order(scope)
-        ir.declared_scopes["u0"] = ir.order(declared)
+        ir.exact_scopes["u0"] = ir.order(frozenset(scope))
+        ir.declared_scopes["u0"] = ir.order(frozenset(declared))
 
     def _add(
         self,
@@ -647,7 +662,9 @@ class _Lowering:
         ir.exact_scopes["b0"] = ()
         ir.declared_scopes["b0"] = ()
 
-    def _lottery_draws(self, *, ir: BellmanIR, target: RegimeName) -> list[VarName]:
+    def _lottery_draws(
+        self, *, ir: BellmanIR, target: RegimeName
+    ) -> tuple[VarName, ...]:
         """Add every lottery's draw toward a target; return the non-state draws."""
         tctx = self.ctx.targets[target]
         for law in self.lotteries[target]:
@@ -689,7 +706,7 @@ class _Lowering:
             self.vars[d] = Var(
                 d,
                 "draw",
-                grid if grid is not None else np.arange(n_nodes),
+                grid if grid is not None else read_only_grid(np.arange(n_nodes)),
                 is_discrete(grid) if grid is not None else True,
                 target=target,
                 law=law,
@@ -716,7 +733,7 @@ class _Lowering:
             )
             draws.append(d)
             ir.axis_order += (d,)
-        return draws
+        return tuple(draws)
 
     def _next_weight(self) -> int:
         self.n_weights += 1
@@ -728,11 +745,11 @@ class _Lowering:
         """Add a target's draws, its regime weight and its continuation read."""
         ctx = self.ctx
         tctx = ctx.targets[target]
-        draws = self._lottery_draws(ir=ir, target=target)
+        draws = list(self._lottery_draws(ir=ir, target=target))
         read_axes: list[VarName] = []
         subst_notes: list[str] = []
         coords: list[JointCoordinate] = []
-        coords_declared: list[set[VarName]] = []
+        coords_declared: list[frozenset[VarName]] = []
         for ts in tctx.state_names:
             tgrid = tctx.grids[ts]
             wname = f"weight_{target}__next_{ts}"
@@ -853,7 +870,9 @@ class _Lowering:
                         f"next_{ts}",
                     )
                 )
-                coords_declared.append(set(self.declared(name=name, block=target)))
+                coords_declared.append(
+                    frozenset(self.declared(name=name, block=target))
+                )
                 read_axes.append(f"{ts}'=@next_{ts}")
         ir.target_order += (target,)
         ir.blocks[target] = tuple(draws)
@@ -877,8 +896,8 @@ class _Lowering:
             vid=f"v{index}",
             read_axes=tuple(read_axes),
             coords=tuple(coords),
-            coords_declared=coords_declared,
-            subst_notes=subst_notes,
+            coords_declared=tuple(coords_declared),
+            subst_notes=tuple(subst_notes),
         )
 
     def _read(
@@ -889,8 +908,8 @@ class _Lowering:
         vid: str,
         read_axes: tuple[VarName, ...],
         coords: tuple[JointCoordinate, ...],
-        coords_declared: list[set[VarName]],
-        subst_notes: list[str],
+        coords_declared: tuple[frozenset[VarName], ...],
+        subst_notes: tuple[str, ...],
     ) -> None:
         """Add a target's continuation read."""
         tctx = self.ctx.targets[target]
@@ -919,9 +938,9 @@ class _Lowering:
         ]
         if coords:
             law_scope = set[VarName]().union(*(set(c[2]) for c in coords))
-            rscope = ir.order(set(plain) | set(self.full))
-            ir.exact_scopes[vid] = ir.order(set(plain) | law_scope)
-            ir.declared_scopes[vid] = ir.order(set(plain).union(*coords_declared))
+            rscope = ir.order(frozenset(plain) | set(self.full))
+            ir.exact_scopes[vid] = ir.order(frozenset(plain) | law_scope)
+            ir.declared_scopes[vid] = ir.order(frozenset(plain).union(*coords_declared))
         else:
             rscope = read_axes
         ir.factors.append(

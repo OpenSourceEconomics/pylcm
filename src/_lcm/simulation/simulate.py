@@ -12,14 +12,11 @@ import inspect
 import itertools
 import logging
 import time
-from collections.abc import Callable, Generator, Iterable, Sequence
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, fields, replace
 from typing import (
     Literal,
-    NotRequired,
     Protocol,
-    TypedDict,
-    Unpack,
     cast,
     runtime_checkable,
 )
@@ -228,12 +225,14 @@ from _lcm.typing import (
     QAndFArg,
     QAndFFunction,
     QAndFKwargs,
+    ReadOnlyHostArray,
     RegimeIdsToNames,
     RegimeName,
     RegimeNamesToIds,
     StateName,
     StateOrActionName,
     StatesPerRegime,
+    frozen_host_array,
 )
 from _lcm.utils.containers import (
     by_position,
@@ -630,55 +629,57 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
                 _simulate_windows_period_by_period(
                     chunks=tuple(
                         _agent_chunk_periods(
-                            initial_states=frozendict(
-                                {
-                                    name: _population_window(
-                                        array=array, window=window, memory=memory
-                                    )
-                                    for name, array in initial_states.items()
-                                }
-                            ),
-                            initial_regime_ids=_population_window(
-                                array=initial_conditions["regime_id"],
-                                window=window,
+                            inputs=AgentChunkInputs(
+                                initial_states=frozendict(
+                                    {
+                                        name: _population_window(
+                                            array=array, window=window, memory=memory
+                                        )
+                                        for name, array in initial_states.items()
+                                    }
+                                ),
+                                initial_regime_ids=_population_window(
+                                    array=initial_conditions["regime_id"],
+                                    window=window,
+                                    memory=memory,
+                                ),
+                                initial_own_member=_population_window(
+                                    array=initial_own_member,
+                                    window=window,
+                                    memory=memory,
+                                ),
+                                starting_periods=_population_window(
+                                    array=starting_periods, window=window, memory=memory
+                                ),
+                                n_agents=n_agents,
+                                agent_slice=window,
+                                original_n_agents=original_n_agents,
+                                regimes=regimes,
+                                regime_names_to_ids=regime_names_to_ids,
+                                regime_ids_to_names=regime_ids_to_names,
+                                period_to_regime_to_V_arr=period_to_regime_to_V_arr,
+                                period_to_regime_to_sim_policy=(
+                                    period_to_regime_to_sim_policy
+                                ),
+                                period_to_regime_to_replay_reader=(
+                                    period_to_regime_to_replay_reader
+                                ),
+                                flat_params=flat_params,
+                                ages=ages,
+                                seed=seed,
+                                taste_shock_seed=taste_shock_seed,
+                                taste_addresses=taste_addresses,
+                                logger=logger,
+                                device_ids=device_ids,
                                 memory=memory,
-                            ),
-                            initial_own_member=_population_window(
-                                array=initial_own_member,
-                                window=window,
-                                memory=memory,
-                            ),
-                            starting_periods=_population_window(
-                                array=starting_periods, window=window, memory=memory
-                            ),
-                            n_agents=n_agents,
-                            agent_slice=window,
-                            original_n_agents=original_n_agents,
-                            regimes=regimes,
-                            regime_names_to_ids=regime_names_to_ids,
-                            regime_ids_to_names=regime_ids_to_names,
-                            period_to_regime_to_V_arr=period_to_regime_to_V_arr,
-                            period_to_regime_to_sim_policy=(
-                                period_to_regime_to_sim_policy
-                            ),
-                            period_to_regime_to_replay_reader=(
-                                period_to_regime_to_replay_reader
-                            ),
-                            flat_params=flat_params,
-                            ages=ages,
-                            seed=seed,
-                            taste_shock_seed=taste_shock_seed,
-                            taste_addresses=taste_addresses,
-                            logger=logger,
-                            device_ids=device_ids,
-                            memory=memory,
-                            call_inputs=call_inputs,
-                            process_grid_resolver=process_grid_resolver,
-                            shock_paths=shock_paths,
-                            current_iid_overrides=current_iid_overrides,
-                            node_axis_inputs=node_axis_inputs,
-                            process_code_reads=process_code_reads,
-                            dissolution_records=records,
+                                call_inputs=call_inputs,
+                                process_grid_resolver=process_grid_resolver,
+                                shock_paths=shock_paths,
+                                current_iid_overrides=current_iid_overrides,
+                                node_axis_inputs=node_axis_inputs,
+                                process_code_reads=process_code_reads,
+                                dissolution_records=records,
+                            )
                         )
                         for (window, _), records in zip(
                             windows, chunk_records, strict=True
@@ -731,61 +732,63 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
                     # by `trim_pad_from_raw_results`. Grouped, every chunk gathers
                     # `batch_size` original rows of one code.
                     chunk = _simulate_agent_chunk(
-                        initial_states=frozendict(
-                            {
-                                name: _population_window(
-                                    array=array, window=agent_slice, memory=memory
-                                )
-                                for name, array in initial_states.items()
-                            }
-                        ),
-                        initial_regime_ids=_population_window(
-                            array=initial_conditions["regime_id"],
-                            window=agent_slice,
+                        inputs=AgentChunkInputs(
+                            initial_states=frozendict(
+                                {
+                                    name: _population_window(
+                                        array=array, window=agent_slice, memory=memory
+                                    )
+                                    for name, array in initial_states.items()
+                                }
+                            ),
+                            initial_regime_ids=_population_window(
+                                array=initial_conditions["regime_id"],
+                                window=agent_slice,
+                                memory=memory,
+                            ),
+                            initial_own_member=_population_window(
+                                array=initial_own_member,
+                                window=agent_slice,
+                                memory=memory,
+                            ),
+                            starting_periods=_population_window(
+                                array=starting_periods,
+                                window=agent_slice,
+                                memory=memory,
+                            ),
+                            n_agents=n_agents,
+                            agent_slice=agent_slice,
+                            code=code,
+                            stored_codes=(
+                                None
+                                if component_values is None
+                                else (cast("int", group_code),)
+                            ),
+                            original_n_agents=original_n_agents,
+                            regimes=regimes,
+                            regime_names_to_ids=regime_names_to_ids,
+                            regime_ids_to_names=regime_ids_to_names,
+                            period_to_regime_to_V_arr=values,
+                            period_to_regime_to_sim_policy=period_to_regime_to_sim_policy,
+                            period_to_regime_to_replay_reader=(
+                                period_to_regime_to_replay_reader
+                            ),
+                            flat_params=flat_params,
+                            ages=ages,
+                            seed=seed,
+                            taste_shock_seed=taste_shock_seed,
+                            taste_addresses=taste_addresses,
+                            logger=logger,
+                            device_ids=device_ids,
                             memory=memory,
-                        ),
-                        initial_own_member=_population_window(
-                            array=initial_own_member,
-                            window=agent_slice,
-                            memory=memory,
-                        ),
-                        starting_periods=_population_window(
-                            array=starting_periods,
-                            window=agent_slice,
-                            memory=memory,
-                        ),
-                        n_agents=n_agents,
-                        agent_slice=agent_slice,
-                        code=code,
-                        stored_codes=(
-                            None
-                            if component_values is None
-                            else (cast("int", group_code),)
-                        ),
-                        original_n_agents=original_n_agents,
-                        regimes=regimes,
-                        regime_names_to_ids=regime_names_to_ids,
-                        regime_ids_to_names=regime_ids_to_names,
-                        period_to_regime_to_V_arr=values,
-                        period_to_regime_to_sim_policy=period_to_regime_to_sim_policy,
-                        period_to_regime_to_replay_reader=(
-                            period_to_regime_to_replay_reader
-                        ),
-                        flat_params=flat_params,
-                        ages=ages,
-                        seed=seed,
-                        taste_shock_seed=taste_shock_seed,
-                        taste_addresses=taste_addresses,
-                        logger=logger,
-                        device_ids=device_ids,
-                        memory=memory,
-                        call_inputs=call_inputs,
-                        process_grid_resolver=process_grid_resolver,
-                        shock_paths=shock_paths,
-                        current_iid_overrides=current_iid_overrides,
-                        node_axis_inputs=node_axis_inputs,
-                        process_code_reads=process_code_reads,
-                        dissolution_records=dissolution_records,
+                            call_inputs=call_inputs,
+                            process_grid_resolver=process_grid_resolver,
+                            shock_paths=shock_paths,
+                            current_iid_overrides=current_iid_overrides,
+                            node_axis_inputs=node_axis_inputs,
+                            process_code_reads=process_code_reads,
+                            dissolution_records=dissolution_records,
+                        )
                     )
                     if host_device is not None:
                         # `block_until_ready` forces the D2H copy to complete
@@ -799,7 +802,7 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
                     if memory is not None:
                         memory.close_unit()
                         memory.set_chunk_inputs(tree=())
-                        memory.replace_outputs(tree=chunk_results)
+                        memory.replace_outputs(tree=tuple(chunk_results))
             if component_values is not None and group_windows:
                 # Every chunk of the code has finished reading its values
                 # before they are released.
@@ -815,7 +818,7 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
         # Only a selection of codes no agent holds runs no chunk at all.
         simulation_results = (
             _concatenate_chunk_results(
-                chunk_results=chunk_results, regimes=regimes, memory=memory
+                chunk_results=tuple(chunk_results), regimes=regimes, memory=memory
             )
             if chunk_results
             else frozendict()
@@ -931,7 +934,7 @@ def _simulate_windows_period_by_period(
     prepared_chunks: PreparedSimulationChunks | None = None,
     completed_setup: DeviceBufferFootprint | None = None,
     prefetch: _Prefetch | None = None,
-) -> list[AgentChunkResults]:
+) -> tuple[AgentChunkResults, ...]:
     """Run every chunk through a period before any chunk starts the next.
 
     Before a period's chunks run, `prefetch` starts copying what the next period
@@ -977,10 +980,10 @@ def _simulate_windows_period_by_period(
             if memory is not None:
                 memory.close_unit()
                 memory.set_chunk_inputs(tree=())
-                memory.replace_outputs(tree=so_far)
+                memory.replace_outputs(tree=tuple(so_far))
     if memory is not None:
         memory.parked = ()
-    return [_finish_chunk(chunk=chunk) for chunk in chunks]
+    return tuple(_finish_chunk(chunk=chunk) for chunk in chunks)
 
 
 def _prefetch_period_reads(
@@ -1075,17 +1078,18 @@ def _initialize_chunk_state(
     return states, regime_ids, own_member, key
 
 
-class AgentChunkKwargs(TypedDict):
-    """Keywords `_simulate_agent_chunk` and `_agent_chunk_periods` take."""
+@dataclass(frozen=True, kw_only=True)
+class AgentChunkInputs:
+    """Inputs `_simulate_agent_chunk` and `_agent_chunk_periods` take for one chunk."""
 
     initial_states: frozendict[StateOrActionName, Float1D | IntND]
     initial_regime_ids: Int1D
     starting_periods: Int1D
     n_agents: int
     agent_slice: slice | AgentRows
-    code: NotRequired[int | None]
-    stored_codes: NotRequired[tuple[int, ...] | None]
-    original_n_agents: NotRequired[int | None]
+    code: int | None = None
+    stored_codes: tuple[int, ...] | None = None
+    original_n_agents: int | None = None
     regimes: frozendict[RegimeName, Regime]
     regime_names_to_ids: RegimeNamesToIds
     regime_ids_to_names: RegimeIdsToNames
@@ -1095,34 +1099,34 @@ class AgentChunkKwargs(TypedDict):
     seed: int | PRNGKey
     logger: logging.Logger
     initial_own_member: Int1D
-    period_to_regime_to_sim_policy: NotRequired[PeriodToRegimeToSimulationPolicy | None]
-    period_to_regime_to_replay_reader: NotRequired[_PeriodToRegimeToReplayReader]
-    device_ids: NotRequired[tuple[int, ...]]
-    memory: NotRequired[SimulationMemory | None]
-    call_inputs: NotRequired[SimulationCallInputs | None]
-    taste_shock_seed: NotRequired[int | PRNGKey | None]
-    taste_addresses: NotRequired[frozendict[tuple[int, RegimeName], tuple[int, ...]]]
-    process_grid_resolver: NotRequired[ProcessGridResolver | None]
-    shock_paths: NotRequired[frozendict[StateName, np.ndarray]]
-    current_iid_overrides: NotRequired[CurrentIIDOverrides | None]
-    node_axis_inputs: NotRequired[NodeAxisInputs | None]
-    process_code_reads: NotRequired[
-        frozendict[RegimeName, frozendict[StateName, _ContinuousStochasticProcess]]
-    ]
-    dissolution_records: NotRequired[list[DissolutionFallback] | None]
+    period_to_regime_to_sim_policy: PeriodToRegimeToSimulationPolicy | None = None
+    period_to_regime_to_replay_reader: _PeriodToRegimeToReplayReader = frozendict({})
+    device_ids: tuple[int, ...] = ()
+    memory: SimulationMemory | None = None
+    call_inputs: SimulationCallInputs | None = None
+    taste_shock_seed: int | PRNGKey | None = None
+    taste_addresses: frozendict[tuple[int, RegimeName], tuple[int, ...]] = frozendict(
+        {}
+    )
+    process_grid_resolver: ProcessGridResolver | None = None
+    shock_paths: frozendict[StateName, ReadOnlyHostArray] = frozendict({})
+    current_iid_overrides: CurrentIIDOverrides | None = None
+    node_axis_inputs: NodeAxisInputs | None = None
+    process_code_reads: frozendict[
+        RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
+    ] = frozendict({})
+    dissolution_records: list[DissolutionFallback] | None = None  # noqa: IMM001 - ledger: every dissolution fallback of the call is appended as it happens and reported after the last period
 
 
-type AgentChunkResults = dict[RegimeName, dict[int, PeriodRegimeSimulationData]]
+type AgentChunkResults = dict[RegimeName, dict[int, PeriodRegimeSimulationData]]  # noqa: IMM002 - accumulator: each period's results are added and then offloaded in place while the simulation runs; frozen once at completion
 
 
-def _simulate_agent_chunk(
-    **kwargs: Unpack[AgentChunkKwargs],
-) -> AgentChunkResults:
+def _simulate_agent_chunk(*, inputs: AgentChunkInputs) -> AgentChunkResults:
     """Run the full period loop for one chunk of agents.
 
     See `_agent_chunk_periods`, which this runs to its end.
     """
-    periods = _agent_chunk_periods(**kwargs)
+    periods = _agent_chunk_periods(inputs=inputs)
     while True:
         try:
             next(periods)
@@ -1131,41 +1135,7 @@ def _simulate_agent_chunk(
 
 
 def _agent_chunk_periods(  # noqa: PLR0915
-    *,
-    initial_states: frozendict[StateOrActionName, Float1D | IntND],
-    initial_regime_ids: Int1D,
-    starting_periods: Int1D,
-    n_agents: int,
-    agent_slice: slice | AgentRows,
-    code: int | None = None,
-    stored_codes: tuple[int, ...] | None = None,
-    original_n_agents: int | None = None,
-    regimes: frozendict[RegimeName, Regime],
-    regime_names_to_ids: RegimeNamesToIds,
-    regime_ids_to_names: RegimeIdsToNames,
-    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
-    flat_params: FlatParams,
-    ages: TimeAxis,
-    seed: int | PRNGKey,
-    logger: logging.Logger,
-    initial_own_member: Int1D,
-    period_to_regime_to_sim_policy: PeriodToRegimeToSimulationPolicy | None = None,
-    period_to_regime_to_replay_reader: _PeriodToRegimeToReplayReader = (frozendict({})),
-    device_ids: tuple[int, ...] = (),
-    memory: SimulationMemory | None = None,
-    call_inputs: SimulationCallInputs | None = None,
-    taste_shock_seed: int | PRNGKey | None = None,
-    taste_addresses: frozendict[tuple[int, RegimeName], tuple[int, ...]] = frozendict(
-        {}
-    ),
-    process_grid_resolver: ProcessGridResolver | None = None,
-    shock_paths: frozendict[StateName, np.ndarray] = frozendict({}),
-    current_iid_overrides: CurrentIIDOverrides | None = None,
-    node_axis_inputs: NodeAxisInputs | None = None,
-    process_code_reads: frozendict[
-        RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
-    ] = frozendict({}),
-    dissolution_records: list[DissolutionFallback] | None = None,
+    *, inputs: AgentChunkInputs
 ) -> Generator[tuple[AgentChunkResults, ArrayTree], None, AgentChunkResults]:
     """Run the period loop for one chunk of agents, pausing after each period.
 
@@ -1194,6 +1164,36 @@ def _agent_chunk_periods(  # noqa: PLR0915
 
     Returns the per-(regime, period) results for this chunk's agents.
     """
+    initial_states = inputs.initial_states
+    initial_regime_ids = inputs.initial_regime_ids
+    starting_periods = inputs.starting_periods
+    n_agents = inputs.n_agents
+    agent_slice = inputs.agent_slice
+    code = inputs.code
+    stored_codes = inputs.stored_codes
+    original_n_agents = inputs.original_n_agents
+    regimes = inputs.regimes
+    regime_names_to_ids = inputs.regime_names_to_ids
+    regime_ids_to_names = inputs.regime_ids_to_names
+    period_to_regime_to_V_arr = inputs.period_to_regime_to_V_arr
+    flat_params = inputs.flat_params
+    ages = inputs.ages
+    seed = inputs.seed
+    logger = inputs.logger
+    initial_own_member = inputs.initial_own_member
+    period_to_regime_to_sim_policy = inputs.period_to_regime_to_sim_policy
+    period_to_regime_to_replay_reader = inputs.period_to_regime_to_replay_reader
+    device_ids = inputs.device_ids
+    memory = inputs.memory
+    call_inputs = inputs.call_inputs
+    taste_shock_seed = inputs.taste_shock_seed
+    taste_addresses = inputs.taste_addresses
+    process_grid_resolver = inputs.process_grid_resolver
+    shock_paths = inputs.shock_paths
+    current_iid_overrides = inputs.current_iid_overrides
+    node_axis_inputs = inputs.node_axis_inputs
+    process_code_reads = inputs.process_code_reads
+    dissolution_records = inputs.dissolution_records
     chunk_inputs = prepare_simulation_chunk_inputs(
         initial_states=initial_states,
         initial_regime_ids=initial_regime_ids,
@@ -1595,7 +1595,7 @@ def _bind_unit_executor(
 
 def _concatenate_chunk_results(
     *,
-    chunk_results: list[AgentChunkResults],
+    chunk_results: tuple[AgentChunkResults, ...],
     regimes: frozendict[RegimeName, Regime],
     memory: SimulationMemory | None = None,
 ) -> frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]]:
@@ -2086,7 +2086,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
     process_code_reads: frozendict[
         RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
     ] = frozendict({}),
-    dissolution_records: list[DissolutionFallback] | None = None,
+    dissolution_records: list[DissolutionFallback] | None = None,  # noqa: IMM001 - ledger: every dissolution fallback of the call is appended as it happens and reported after the last period
     ran_this_period: tuple[RegimeName, ...] = (),
     prepared_decision: PreparedCompositionDecision | None = None,
 ) -> tuple[
@@ -2240,7 +2240,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         values=period_to_regime_to_V_arr,
     )
     if period in regime.simulation.programs.gate_fold:
-        folded_gate_values = cast(
+        folded_gate_values = cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
             "frozendict[RegimeName, FloatND]",
             execute_simulation_program(
                 programs=regime.simulation.programs,
@@ -2527,7 +2527,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                         "and mandatory validity."
                     )
                 indices, values, physical, invalid, *bound_records = decision_outputs
-                current_shocks = cast("frozendict[str, FloatND | IntND]", physical)
+                current_shocks = cast("frozendict[str, FloatND | IntND]", physical)  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
                 invalid = cast("BoolND", invalid)
                 if invalid.shape != in_regime.shape or invalid.dtype != jnp.bool_:
                     raise TypeError(
@@ -2550,7 +2550,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     )
                 decision_outputs = (indices, values, *bound_records)
             indices, values = consume_runtime_bound_outputs(
-                outputs=cast("tuple[PytreeValue, ...]", decision_outputs),
+                outputs=cast("tuple[PytreeValue, ...]", decision_outputs),  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
                 bound_specs=regime.simulation.post_decision_bounds,
                 regime_name=regime_name,
                 period=period,
@@ -2939,7 +2939,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 name=regime_name,
                 values=period_to_regime_to_V_arr,
             )
-            route_delta, new_agent_regime_ids, new_own_member = cast(
+            route_delta, new_agent_regime_ids, new_own_member = cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
                 "tuple[frozendict[RegimeName, GatedRouteDelta], Int1D, Int1D]",
                 execute_simulation_program(
                     programs=regime.simulation.programs,
@@ -3075,7 +3075,7 @@ def _take_dissolution_routes(
     n_real: int,
     logger: logging.Logger,
     memory: SimulationMemory | None,
-    records: list[DissolutionFallback] | None,
+    records: list[DissolutionFallback] | None,  # noqa: IMM001 - ledger: every dissolution fallback of the call is appended as it happens and reported after the last period
 ) -> tuple[StatesPerRegime, Int1D, Int1D, Int1D, Int1D, Int1D, Bool1D, int, bool]:
     """Send this regime's rows without a feasible action down their gate's route.
 
@@ -3356,7 +3356,7 @@ def _execute_finite_replay(
             age=age,
         ),
     )
-    bank = cast("tuple[FloatND, FloatND, FloatND, BoolND]", bank)
+    bank = cast("tuple[FloatND, FloatND, FloatND, BoolND]", bank)  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
     ranked = execute_simulation_program(
         programs=regime.simulation.programs,
         family="policy_rank",
@@ -3372,10 +3372,10 @@ def _execute_finite_replay(
             references=referenced_value_kwargs,
         ),
     )
-    return cast(
+    return cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
         "tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND]",
         consume_runtime_bound_outputs(
-            outputs=cast("tuple[PytreeValue, ...]", ranked),
+            outputs=cast("tuple[PytreeValue, ...]", ranked),  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
             bound_specs=regime.simulation.post_decision_bounds,
             regime_name=regime.name,
             period=period,
@@ -3732,7 +3732,7 @@ def _policy_first_body(
                 active_agents=in_regime,
                 Q_and_F=Q_and_F,
             )
-            return cast(
+            return cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
                 "tuple[FloatND, BoolND]",
                 scored.output if type(scored) is BoundedResult else scored,
             )
@@ -3763,12 +3763,12 @@ def _policy_first_body(
         Q_and_F=Q_and_F,
     )
     if winner_value is None:
-        winner_value, _ = cast(
+        winner_value, _ = cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
             "tuple[FloatND, BoolND]",
             evaluated.output if type(evaluated) is BoundedResult else evaluated,
         )
         read_ok &= jnp.isfinite(winner_value)
-    return frozendict(actions), winner_value, read_ok, evaluated
+    return actions, winner_value, read_ok, evaluated
 
 
 def _read_egm_policy_rows(
@@ -3781,7 +3781,7 @@ def _read_egm_policy_rows(
     age: ScalarFloat | ScalarInt,
     score: Callable[[frozendict[ActionName, FloatND | IntND]], tuple[FloatND, BoolND]]
     | None = None,
-) -> tuple[dict[ActionName, FloatND | IntND], FloatND, BoolND]:
+) -> tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND]:
     """Read the flat EGM rows: the winning branch's actions, value and acceptance.
 
     Resources between the savings floor and a row's first node lie on the
@@ -3806,22 +3806,24 @@ def _read_egm_policy_rows(
     values, policies, resources, in_support, binding = [], [], [], [], []
     branches = tuple(itertools.product(*(range(size) for size in branch_shape)))
     for branch in branches:
-        data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]] = {
-            **dict(states),
-            **{
-                name: jnp.full((n_agents,), grid[position], dtype=grid.dtype)
-                for name, grid, position in zip(
-                    branch_names, branch_grids, branch, strict=True
-                )
-            },
-            "period": jnp.full(n_agents, period, dtype=jnp.int32),
-            "age": jnp.full(n_agents, age),
-        }
+        data = frozendict(
+            {
+                **dict(states),
+                **{
+                    name: jnp.full((n_agents,), grid[position], dtype=grid.dtype)
+                    for name, grid, position in zip(
+                        branch_names, branch_grids, branch, strict=True
+                    )
+                },
+                "period": jnp.full(n_agents, period, dtype=jnp.int32),
+                "age": jnp.full(n_agents, age),
+            }
+        )
         branch_resources = jnp.reshape(
             jnp.asarray(
                 _compute_targets(
                     data=data,
-                    targets=[read.resources_target],
+                    targets=(read.resources_target,),
                     regime=regime,
                     regime_params=flat_params,
                 )[read.resources_target]
@@ -3893,8 +3895,8 @@ def _read_egm_policy_rows(
                 branches=branches,
                 branch_names=branch_names,
                 branch_grids=branch_grids,
-                policies=policies,
-                resources=resources,
+                policies=tuple(policies),
+                resources=tuple(resources),
                 live=live,
                 rescored=rescored,
                 action_name=read.action_name,
@@ -3928,7 +3930,7 @@ def _read_egm_policy_rows(
         & (action > 0.0)
         & within_budget
     )
-    return actions, winner_value, read_ok
+    return frozendict(actions), winner_value, read_ok
 
 
 def _constrained_head(
@@ -3974,8 +3976,8 @@ def _rescore_branches(
     branches: tuple[tuple[int, ...], ...],
     branch_names: tuple[ActionName, ...],
     branch_grids: tuple[FloatND | IntND, ...],
-    policies: list[FloatND],
-    resources: list[FloatND],
+    policies: tuple[FloatND, ...],
+    resources: tuple[FloatND, ...],
     live: BoolND,
     rescored: BoolND,
     action_name: ActionName,
@@ -4009,7 +4011,7 @@ def _read_nbegm_grid_policy(
     flat_params: FlatRegimeParams,
     period: IntND,
     age: ScalarFloat | ScalarInt,
-) -> tuple[dict[ActionName, FloatND | IntND], None, BoolND]:
+) -> tuple[frozendict[ActionName, FloatND | IntND], None, BoolND]:
     """Read the published NB-EGM state-grid policy at each agent's state.
 
     The liquid state reads linearly between its two bracketing grid nodes. Every
@@ -4070,13 +4072,15 @@ def _read_nbegm_grid_policy(
     resources = jnp.reshape(
         jnp.asarray(
             _compute_targets(
-                data={
-                    **dict(states),
-                    **actions,
-                    "period": jnp.full(n_agents, period, dtype=jnp.int32),
-                    "age": jnp.full(n_agents, age),
-                },
-                targets=[read.resources_target],
+                data=frozendict(
+                    {
+                        **dict(states),
+                        **actions,
+                        "period": jnp.full(n_agents, period, dtype=jnp.int32),
+                        "age": jnp.full(n_agents, age),
+                    }
+                ),
+                targets=(read.resources_target,),
                 regime=regime,
                 regime_params=flat_params,
             )[read.resources_target]
@@ -4096,7 +4100,7 @@ def _read_nbegm_grid_policy(
         & (action > 0.0)
         & within_budget
     )
-    return actions, None, read_ok
+    return frozendict(actions), None, read_ok
 
 
 def _state_grid_read(
@@ -4349,18 +4353,20 @@ def _nested_resources(
     The outer post-decision is bound as data: it is a *transition* in the
     simulate DAG, so the target computation cannot derive it from the action.
     """
-    data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]] = {
-        **dict(states),
-        payload.outer_action_name: outer_action,
-        payload.outer_post_decision_name: outer_post_decision,
-        "period": jnp.full(n_agents, period, dtype=jnp.int32),
-        "age": jnp.full(n_agents, age),
-    }
+    data = frozendict(
+        {
+            **dict(states),
+            payload.outer_action_name: outer_action,
+            payload.outer_post_decision_name: outer_post_decision,
+            "period": jnp.full(n_agents, period, dtype=jnp.int32),
+            "age": jnp.full(n_agents, age),
+        }
+    )
     return jnp.reshape(
         jnp.asarray(
             _compute_targets(
                 data=data,
-                targets=[payload.resources_target_name],
+                targets=(payload.resources_target_name,),
                 regime=regime,
                 regime_params=flat_params,
             )[payload.resources_target_name]
@@ -4378,7 +4384,7 @@ def _resolve_function_kwargs(
     period: int,
     age: ScalarFloat | ScalarInt,
     n_agents: int,
-) -> dict[str, FloatND | IntND] | None:
+) -> frozendict[str, FloatND | IntND] | None:
     """Bind a simulate-phase function's parameters, or `None` if any is unmet."""
     kwargs: dict[str, FloatND | IntND] = {}
     for name in inspect.signature(func).parameters:
@@ -4394,7 +4400,7 @@ def _resolve_function_kwargs(
             kwargs[name] = jnp.asarray(flat_params[name])
         else:
             return None
-    return kwargs
+    return frozendict(kwargs)
 
 
 def _outer_transition_offset_and_forward(
@@ -4464,7 +4470,7 @@ class _OuterTransitionAt:
     n_agents: int
     """Number of agents; the image is reshaped to one value per agent."""
 
-    def resolve(self, *, action_value: FloatND) -> dict[str, FloatND | IntND]:
+    def resolve(self, *, action_value: FloatND) -> frozendict[str, FloatND | IntND]:
         """Bind the map's arguments at `action_value`, refusing an unmet capability."""
         bound = _resolve_function_kwargs(
             func=self.transition_func,
@@ -4475,10 +4481,9 @@ class _OuterTransitionAt:
             age=self.age,
             n_agents=self.n_agents,
         )
-        _fail_if_the_published_capability_does_not_hold(
+        return _fail_if_the_published_capability_does_not_hold(
             bound=bound, name=self.outer_post_decision_name
         )
-        return cast("dict[str, FloatND | IntND]", bound)
 
     def __call__(self, action: FloatND) -> FloatND:
         """Return the map's image at `action`, one value per agent."""
@@ -4540,9 +4545,9 @@ def _replay_function(*, regime: Regime, name: FunctionName) -> Callable[..., Flo
 
 
 def _fail_if_the_published_capability_does_not_hold(
-    *, bound: dict[str, FloatND | IntND] | None, name: FunctionName
-) -> None:
-    """Refuse a replay whose certified argument binding does not reproduce.
+    *, bound: frozendict[str, FloatND | IntND] | None, name: FunctionName
+) -> frozendict[str, FloatND | IntND]:
+    """Return the binding, refusing a replay whose certified binding does not reproduce.
 
     The published capability certified that every argument of `name` can be
     supplied from a simulated state, a parameter, `period`, or `age`. Reaching
@@ -4555,7 +4560,7 @@ def _fail_if_the_published_capability_does_not_hold(
         InvalidSimulationInputError: If the binding could not be built.
     """
     if bound is not None:
-        return
+        return bound
     msg = (
         f"Continuous-outer replay could not bind the arguments of {name!r}, "
         "which the published replay capability certified as bindable. The "
@@ -4588,7 +4593,9 @@ def _keeper_post_decision(
     if payload.outer_no_adjustment_name is None:
         durable = states.get(payload.outer_state_name)
         _fail_if_the_published_capability_does_not_hold(
-            bound=None if durable is None else {payload.outer_state_name: durable},
+            bound=None
+            if durable is None
+            else frozendict({payload.outer_state_name: durable}),
             name=payload.outer_state_name,
         )
         return jnp.asarray(durable)
@@ -4602,13 +4609,10 @@ def _keeper_post_decision(
         age=age,
         n_agents=n_agents,
     )
-    _fail_if_the_published_capability_does_not_hold(
+    bound = _fail_if_the_published_capability_does_not_hold(
         bound=kwargs, name=payload.outer_no_adjustment_name
     )
-    return jnp.reshape(
-        jnp.asarray(keep_func(**cast("dict[str, FloatND | IntND]", kwargs))),
-        (n_agents,),
-    )
+    return jnp.reshape(jnp.asarray(keep_func(**bound)), (n_agents,))
 
 
 # A row index over the discrete-state row axes, with the per-agent coefficient
@@ -4849,14 +4853,14 @@ def _select_nnbegm_discrete_actions(
     sim_policy: NNBEGMSimPolicy,
     winner: IntND,
     n_candidates: int,
-) -> tuple[IntND | None, dict[ActionName, IntND]]:
+) -> tuple[IntND | None, frozendict[ActionName, IntND]]:
     """Select exact discrete codes from the winning solve candidates."""
     if not sim_policy.discrete_action_names:
         if sim_policy.candidate_discrete_actions is not None:
             raise ValueError(
                 "NNBEGM smooth replay received an unexpected discrete code bank."
             )
-        return None, {}
+        return None, frozendict()
 
     candidate_codes = sim_policy.candidate_discrete_actions
     if candidate_codes is None:
@@ -4867,10 +4871,12 @@ def _select_nnbegm_discrete_actions(
     ):
         raise ValueError("NNBEGM discrete replay code bank is misaligned.")
     selected_codes = jnp.take(candidate_codes, winner, axis=0)
-    selected_actions = {
-        name: selected_codes[:, position]
-        for position, name in enumerate(sim_policy.discrete_action_names)
-    }
+    selected_actions = frozendict(
+        {
+            name: selected_codes[:, position]
+            for position, name in enumerate(sim_policy.discrete_action_names)
+        }
+    )
     return selected_codes, selected_actions
 
 
@@ -4901,15 +4907,17 @@ def _nnbegm_bank_feasibility(
     )
     n_candidates = candidate_inner.shape[0]
     codes = sim_policy.candidate_discrete_actions
-    bank = {
-        sim_policy.inner_action_name: candidate_inner,
-        sim_policy.outer_action_name: candidate_outer,
-        **{
-            name: jnp.broadcast_to(codes[:, position, None], candidate_inner.shape)
-            for position, name in enumerate(sim_policy.discrete_action_names)
-            if codes is not None
-        },
-    }
+    bank = frozendict(
+        {
+            sim_policy.inner_action_name: candidate_inner,
+            sim_policy.outer_action_name: candidate_outer,
+            **{
+                name: jnp.broadcast_to(codes[:, position, None], candidate_inner.shape)
+                for position, name in enumerate(sim_policy.discrete_action_names)
+                if codes is not None
+            },
+        }
+    )
     shared = {**flat_params, "period": jnp.int32(period), "age": age}
     per_agent = {
         **canonical_states,
@@ -4925,7 +4933,7 @@ def _nnbegm_bank_feasibility(
         output = evaluated.output if type(evaluated) is BoundedResult else evaluated
         return jnp.asarray(output, dtype=bool)
 
-    def at_candidate(candidate: dict[ActionName, FloatND | IntND]) -> BoolND:
+    def at_candidate(candidate: frozendict[ActionName, FloatND | IntND]) -> BoolND:
         return jax.vmap(at_point)(frozendict({**per_agent, **candidate}))
 
     return jax.vmap(at_candidate)(bank).reshape(n_candidates, -1)
@@ -4969,7 +4977,7 @@ def _score_nnbegm_winner(
         regime_name=regime.name,
         period=period,
     )
-    return cast("tuple[FloatND, BoolND]", scored.output)
+    return cast("tuple[FloatND, BoolND]", scored.output)  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
 
 
 def _invert_nnbegm_outer_targets(
@@ -5117,7 +5125,7 @@ class _NNBEGMOuterForward:
     candidate_shape: tuple[int, int]
     """`(n_candidates, n_agents)`; every image is broadcast to it."""
 
-    def bind(self, *, outer_action: FloatND) -> dict[str, EconFunctionArg]:
+    def bind(self, *, outer_action: FloatND) -> frozendict[str, EconFunctionArg]:
         """Assemble the map's accepted inputs at `outer_action`."""
         pool = {
             **dict(self.flat_params),
@@ -5128,9 +5136,9 @@ class _NNBEGMOuterForward:
             "period": jnp.int32(self.period),
             "age": self.age,
         }
-        return {
-            name: value for name, value in pool.items() if name in self.accepted_names
-        }
+        return frozendict(
+            {name: value for name, value in pool.items() if name in self.accepted_names}
+        )
 
     def evaluate(self, *, outer_action: FloatND) -> frozendict[str, FloatND]:
         """Evaluate every output of the map at `outer_action`."""
@@ -5171,7 +5179,7 @@ def _replay_nnbegm_candidates(
             age=age,
         )
     )
-    return cast(
+    return cast(  # noqa: IMM008 - called without bound_summary, so the result is the plain tuple branch of the union
         "tuple[frozendict[ActionName, FloatND | IntND], FloatND]",
         _rank_nnbegm_candidate_bank(
             candidate_inner=candidate_inner,
@@ -5235,7 +5243,7 @@ def _prepare_nnbegm_candidate_bank(
             )
         coordinates.append(coordinate)
 
-    read_bank = functools.partial(_read_candidate_bank, coordinates=coordinates)
+    read_bank = functools.partial(_read_candidate_bank, coordinates=tuple(coordinates))
     candidate_inner = read_bank(bank=sim_policy.candidate_inner_action)
     candidate_target = read_bank(bank=sim_policy.candidate_outer_target)
     candidate_value = read_bank(bank=sim_policy.candidate_value)
@@ -5333,7 +5341,7 @@ def _rank_nnbegm_candidate_bank(
         referenced_value_kwargs=referenced_value_kwargs,
         bound_summary=bound_summary,
     )
-    selected_value, selected_feasible = cast(
+    selected_value, selected_feasible = cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
         "tuple[FloatND, BoolND]",
         scored.output if type(scored) is BoundedResult else scored,
     )
@@ -5477,7 +5485,7 @@ class _InterpolatedProfileObjective:
 
 
 def _read_candidate_bank(
-    *, bank: FloatND, coordinates: list[FloatND | IntND]
+    *, bank: FloatND, coordinates: tuple[FloatND | IntND, ...]
 ) -> FloatND:
     """Interpolate every surface of a candidate bank at the agents' coordinates."""
     return jax.vmap(functools.partial(map_coordinates, coordinates=coordinates))(
@@ -5545,8 +5553,8 @@ def _validated_canonical_Q(
             regime_name=regime.name,
             period=period,
         )
-        return cast("tuple[FloatND, BoolND]", evaluated.output)
-    return cast("tuple[FloatND, BoolND]", evaluated)
+        return cast("tuple[FloatND, BoolND]", evaluated.output)  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
+    return cast("tuple[FloatND, BoolND]", evaluated)  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
 
 
 def _evaluate_canonical_Q_at_actions(
@@ -5597,7 +5605,7 @@ def _evaluate_canonical_Q_at_actions(
             raise TypeError(
                 "Runtime bound status must match model declaration authority."
             )
-        values, feasible = cast("tuple[FloatND, BoolND]", evaluated.output)
+        values, feasible = cast("tuple[FloatND, BoolND]", evaluated.output)  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
         return BoundedResult(
             output=(
                 _egm_member_value(value=jnp.asarray(values), regime=regime),
@@ -5640,7 +5648,7 @@ def _egm_value_with_member_axis(*, value: FloatND, regime: Regime) -> FloatND:
 
 def _drawn_code_targets(
     *,
-    targets: Iterable[RegimeName],
+    targets: tuple[RegimeName, ...],
     regimes: frozendict[RegimeName, Regime],
 ) -> tuple[RegimeName, ...]:
     """Order the drawn targets by regime id, as the memory profile records them."""
@@ -5657,8 +5665,8 @@ def _genuine_rows(*, agent_slice: slice | AgentRows, n_real: int) -> np.ndarray:
     """
     if isinstance(agent_slice, AgentRows):
         rows = agent_slice.rows
-        return np.concatenate(([True], rows[1:] != rows[:-1]))
-    return np.arange(agent_slice.start, agent_slice.stop) < n_real
+        return frozen_host_array(np.concatenate(([True], rows[1:] != rows[:-1])))
+    return frozen_host_array(np.arange(agent_slice.start, agent_slice.stop) < n_real)
 
 
 def _current_iid_invalid(*, invalid: BoolND, in_regime: BoolND) -> BoolND:

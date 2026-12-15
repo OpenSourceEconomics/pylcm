@@ -15,7 +15,7 @@ nodes dispatch back to back instead of one at a time.
 import dataclasses
 import logging
 import weakref
-from collections.abc import Hashable, Iterable, Sequence
+from collections.abc import Hashable, Sequence
 
 import jax
 from jaxtyping import PyTree
@@ -36,7 +36,7 @@ type BufferIdentity = tuple[tuple[int, int], ...]
 type ShardIdentity = tuple[int, int]
 # Weak references to the arrays that made one declaration, keeping none of them
 # alive: the declaration holds while one of them is alive and undeleted.
-type _DeclaringArrays = list[weakref.ref[jax.Array]]
+type _DeclaringArrays = list[weakref.ref[jax.Array]]  # noqa: IMM002 - the registry's weak owners, appended as arrays declare a shard
 
 
 def buffer_identity(*, array: jax.Array) -> BufferIdentity:
@@ -132,8 +132,8 @@ class BufferRegistry:
 
     def __init__(self) -> None:
         """Start with no registered buffer and no declared foreign buffer."""
-        self._keys_by_shard: dict[ShardIdentity, dict[Hashable, _DeclaringArrays]] = {}
-        self._unproduced_shards: dict[ShardIdentity, _DeclaringArrays] = {}
+        self._keys_by_shard: dict[ShardIdentity, dict[Hashable, _DeclaringArrays]] = {}  # noqa: IMM001 - BufferRegistry, a solve-lifetime registry of buffers
+        self._unproduced_shards: dict[ShardIdentity, _DeclaringArrays] = {}  # noqa: IMM001 - BufferRegistry, a solve-lifetime registry of buffers
 
     def declare_not_produced(self, *, tree: FootprintTree) -> None:
         """Mark every array leaf of `tree` as a buffer no dispatch produced.
@@ -277,9 +277,9 @@ def release_closed_artifacts(
     *,
     ledger: PlannedInputLiveness,
     registry: BufferRegistry,
-    artifacts: Iterable[Hashable],
+    artifacts: tuple[Hashable, ...] | frozenset[Hashable],
     arrays_by_artifact: frozendict[Hashable, jax.Array],
-    pending_outputs: Sequence[jax.Array],
+    pending_outputs: tuple[jax.Array, ...],
     closing_dispatch: Hashable,
     logger: logging.Logger,
     before_delete: BeforeArrayDelete | None = None,
@@ -341,7 +341,7 @@ def release_closed_artifacts(
     to_delete = _one_delete_per_shared_buffer(candidates=tuple(eligible))
     if not to_delete:
         return ()
-    jax.block_until_ready(tuple(pending_outputs))
+    jax.block_until_ready(pending_outputs)
     if before_delete is not None:
         before_delete(arrays=tuple(candidate.array for candidate in to_delete))
     records: list[ReleaseRecord] = []
@@ -582,14 +582,14 @@ class PeriodTransferCache:
         """
         # Match the key type accepted by release_closed_artifacts.
         self._generation = generation
-        self._arrays: dict[Hashable, jax.Array] = {}
+        self._arrays: dict[Hashable, jax.Array] = {}  # noqa: IMM001 - per-period transfer cache filled and drained across dispatches
         self._before_delete = before_delete
         self._registry = registry
         self._pending_outputs = pending_outputs
         self._release_enabled = release_enabled
         self._logger = logger
-        self._registered_keys: set[tuple[Hashable, Hashable]] = set()
-        self._next_dispatch_index: dict[tuple[Hashable, Hashable], int] = dict.fromkeys(
+        self._registered_keys: set[tuple[Hashable, Hashable]] = set()  # noqa: IMM001 - per-period transfer cache filled and drained across dispatches
+        self._next_dispatch_index: dict[tuple[Hashable, Hashable], int] = dict.fromkeys(  # noqa: IMM001 - per-period transfer cache filled and drained across dispatches
             consumer_counts, 0
         )
         self._ledger: PlannedInputLiveness[

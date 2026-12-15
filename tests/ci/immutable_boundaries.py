@@ -126,26 +126,9 @@ type _Scope = Literal["module", "class", "function"]
 _ARRAY_TYPES = frozenset({"HostArray", "NDArray", "ndarray"})
 _READ_ONLY_ARRAY = "ReadOnlyHostArray"
 # The aliases in `_lcm.typing` that admit a writable host array, a fixed list that
-# a test compares with that module.
-WRITABLE_ARRAY_NAMES = _ARRAY_TYPES | frozenset(
-    {
-        "ArgumentTree",
-        "ArtifactPayload",
-        "AvailableOperands",
-        "FootprintTree",
-        "ProjectionOperands",
-        "PytreeByPeriod",
-        "PytreeChild",
-        "PytreeValue",
-        "QAndFArg",
-        "QAndFKwargs",
-        "QueryArguments",
-        "UncheckedArtifact",
-        "_ArgumentValueForTy",
-        "_FootprintViewOrTree",
-        "_PytreeValueForTy",
-    }
-)
+# a test compares with that module. Only `HostArraySource` does, the input of
+# `read_only_host_array`: every engine tree alias admits only `ReadOnlyHostArray`.
+WRITABLE_ARRAY_NAMES = _ARRAY_TYPES | {"HostArraySource"}
 _CACHES = frozenset({"cache", "cached_property", "lru_cache"})
 # A stored function is not a stored array, whatever it returns.
 _ARRAY_OPAQUE = _NO_ARGUMENTS_READ | {"Callable"}

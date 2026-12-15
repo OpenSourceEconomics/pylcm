@@ -22,7 +22,7 @@ so code generation can later evaluate a piece of a body on its own.
 
 import inspect
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
@@ -86,7 +86,7 @@ type Predicate = tuple[str, PredicateSide, PredicateSide]
 type SelectFact = tuple[Predicate, Atom | None, frozenset[ReferenceName]]
 
 # The sign of monotonicity in each input; None where unknown.
-type Monotonicity = dict[ReferenceName, int | None]
+type Monotonicity = frozendict[ReferenceName, int | None]
 
 # The (regime, flat key) of a runtime parameter a body reads.
 type ParamKey = tuple[str, str]
@@ -253,7 +253,7 @@ class Facts:
     param_keys: tuple[ParamKey, ...] = ()
     """The (regime, key) of each of the jaxpr's trailing parameter inputs."""
 
-    def describe(self) -> list[str]:  # noqa: C901 - one line per kind of fact
+    def describe(self) -> tuple[str, ...]:  # noqa: C901 - one line per kind of fact
         """Return the facts as text, one per line."""
         out = []
         if self.opaque:
@@ -287,14 +287,14 @@ class Facts:
             out.append(f"identity({self.origin})")
         if self.unsupported:
             out.append(f"no rule for {sorted(self.unsupported)}: dependence only")
-        return out
+        return tuple(out)
 
 
 def analyze(
     *,
     name: str,
     fn: Callable[..., ArgumentTree],
-    inputs: set[ReferenceName],
+    inputs: frozenset[ReferenceName],
     dtypes: frozendict[ReferenceName, InputSpec],
     opaque: bool = False,
 ) -> Facts:
@@ -332,7 +332,7 @@ def analyze(
                 Abstract(
                     deps=frozenset({a}),
                     terms=(Term(frozenset({a}), None, origin=a),),
-                    mono={a: 1},
+                    mono=frozendict({a: 1}),
                     origin=a,
                 )
                 if a in inputs
@@ -344,12 +344,8 @@ def analyze(
     in_abstract += [
         Abstract(terms=_CONSTANT) for _ in closed.jaxpr.invars[len(in_abstract) :]
     ]
-    unsupported: set[str] = set()
-    outs = _evaluate(
-        jaxpr=closed.jaxpr,
-        in_abstract=in_abstract,
-        unsupported=unsupported,
-        top=True,
+    outs, unsupported = _evaluate(
+        jaxpr=closed.jaxpr, in_abstract=tuple(in_abstract), top=True
     )
     # a structured output (a joint transition's support) keeps only its dependence
     out = (
@@ -396,7 +392,7 @@ def analyze(
         select=out.select,
         lookup=out.lookup,
         origin=out.origin,
-        unsupported=frozenset(unsupported),
+        unsupported=unsupported,
         param_keys=param_keys,
     )
 
@@ -404,7 +400,7 @@ def analyze(
 def trace(
     *,
     fn: Callable[..., ArgumentTree],
-    signature: Sequence[ReferenceName],
+    signature: tuple[ReferenceName, ...],
     dtypes: frozendict[ReferenceName, InputSpec],
 ) -> tuple[ClosedJaxpr, tuple[ParamKey, ...]]:
     """Trace `fn` with scalar inputs; runtime parameters become trailing jaxpr inputs.
@@ -448,7 +444,7 @@ def trace(
         values: tuple[ArgumentTree, ...], param_values: tuple[ArgumentTree, ...]
     ) -> ArgumentTree:
         with params.overriding(
-            cast(
+            cast(  # noqa: IMM008 - built here as a frozendict; its values are the traced parameters, typed ArgumentTree by `make_jaxpr`
                 "frozendict[ParamAddress, ParamValue]",
                 frozendict(zip(keys, param_values, strict=True)),
             )
@@ -466,13 +462,13 @@ def _array_like(leaf: object) -> bool:  # noqa: PAN001 - a parameter's leaf may 
     )
 
 
-def param_leaves(*, keys: Sequence[ParamKey]) -> list[ValueND]:
+def param_leaves(*, keys: tuple[ParamKey, ...]) -> tuple[ValueND, ...]:
     """Return the current value of each traced parameter, one entry per jaxpr input."""
-    return [
+    return tuple(
         leaf
         for k in keys
         for leaf in jax.tree.leaves(params.get(regime=k[0], key=k[1]))
-    ]
+    )
 
 
 def example_input(spec: InputSpec | None) -> ArgumentTree:
@@ -579,7 +575,7 @@ def _combine_mono(
     for k, s in b.mono.items():
         signed = None if s is None else (-s if flip_b else s)
         out[k] = None if (k in out and out[k] != signed) else signed
-    return out
+    return frozendict(out)
 
 
 def _scale(
@@ -587,11 +583,11 @@ def _scale(
 ) -> Abstract:
     """Return `value * coef` (or `value / coef`) where `coef` reads only parameters."""
     if coef.sign in (1, -1) and value.mono is not None:
-        mono = {
-            k: (None if s is None else s * coef.sign) for k, s in value.mono.items()
-        }
+        mono = frozendict(
+            {k: (None if s is None else s * coef.sign) for k, s in value.mono.items()}
+        )
     else:
-        mono = dict.fromkeys(value.deps)
+        mono = frozendict.fromkeys(value.deps)
     c = ("inv", coef.ref) if divide else coef.ref
     if value.terms is None or coef.ref is None:
         terms = None if value.terms is None else _single(deps=value.deps, ref=ref)
@@ -608,7 +604,7 @@ def _merged(
 
 
 def _transfer(  # noqa: C901, PLR0911, PLR0912 - one transfer rule per primitive
-    *, primitive: str, ins: list[Abstract], ref: Atom | None
+    *, primitive: str, ins: tuple[Abstract, ...], ref: Atom | None
 ) -> Abstract:
     """Return the abstract output of one whitelisted primitive."""
     p = primitive
@@ -634,7 +630,7 @@ def _transfer(  # noqa: C901, PLR0911, PLR0912 - one transfer rule per primitive
         mono = (
             None
             if a.mono is None
-            else {k: (None if s is None else -s) for k, s in a.mono.items()}
+            else frozendict({k: (None if s is None else -s) for k, s in a.mono.items()})
         )
         return Abstract(deps=a.deps, terms=terms, mono=mono, ref=ref)
     if p in ("mul", "div"):
@@ -754,11 +750,12 @@ def _lift(*, value: Abstract, ref: Atom | None) -> Abstract:
 def _evaluate(
     *,
     jaxpr: Jaxpr,
-    in_abstract: list[Abstract],
-    unsupported: set[str],
+    in_abstract: tuple[Abstract, ...],
     top: bool,
-) -> list[Abstract]:
+) -> tuple[tuple[Abstract, ...], frozenset[str]]:
+    """Return the abstract outputs and the primitives without a transfer rule."""
     env: dict[Var, Abstract] = {}
+    unsupported: set[str] = set()
 
     def read(x: Atom) -> Abstract:
         return _literal(x) if isinstance(x, JaxprLiteral) else env[x]
@@ -777,7 +774,7 @@ def _evaluate(
         env[var] = Abstract(terms=_single(deps=frozenset(), ref=held), ref=held)
     for eqn in jaxpr.eqns:
         p = eqn.primitive.name
-        ins = [read(x) for x in eqn.invars]
+        ins = tuple(read(x) for x in eqn.invars)
         sub = (
             eqn.params.get("jaxpr") or eqn.params.get("call_jaxpr")
             if p in _CALLS
@@ -785,9 +782,10 @@ def _evaluate(
         )
         if sub is not None:
             sub = getattr(sub, "jaxpr", sub)
-            nested = _evaluate(
-                jaxpr=sub, in_abstract=ins, unsupported=unsupported, top=False
+            nested, nested_unsupported = _evaluate(
+                jaxpr=sub, in_abstract=ins, top=False
             )
+            unsupported |= nested_unsupported
             outs = [
                 _lift(value=value, ref=outvar if top else None)
                 for outvar, value in zip(eqn.outvars, nested, strict=True)
@@ -806,4 +804,4 @@ def _evaluate(
             ]
         for var, value in zip(eqn.outvars, outs, strict=True):
             env[var] = replace(value, ref=var) if top and value.ref is None else value
-    return [read(x) for x in jaxpr.outvars]
+    return tuple(read(x) for x in jaxpr.outvars), frozenset(unsupported)

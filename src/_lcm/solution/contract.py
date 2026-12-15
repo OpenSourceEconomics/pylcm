@@ -1190,7 +1190,7 @@ class TwoMarginSolver(Solver):
         """Return an immutable solver copy bound to both margins."""
 
 
-_BOUND_TYPES: dict[tuple[type[Solver], type[Solver]], type[Solver]] = {}
+_BOUND_TYPES: dict[tuple[type[Solver], type[Solver]], type[Solver]] = {}  # noqa: IMM001, IMM004 - cache: one derived class per solver pair for the process
 # Models built on several threads at once bind roles concurrently; every caller of a
 # key gets the one bound type.
 _BOUND_TYPES_LOCK = threading.Lock()

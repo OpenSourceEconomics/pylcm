@@ -343,15 +343,15 @@ def create_regime_state_action_space(
         The state-action space for the agents in the regime.
 
     """
-    states_for_state_action_space = {
-        sn: regime_states[sn] for sn in regime.solution.state_names
-    }
+    states_for_state_action_space = frozendict(
+        {sn: regime_states[sn] for sn in regime.solution.state_names}
+    )
     _validate_all_states_present(
         provided_states=states_for_state_action_space,
-        required_state_names=set(regime.solution.state_names),
+        required_state_names=frozenset(regime.solution.state_names),
     )
 
-    return base.replace(states=frozendict(states_for_state_action_space))
+    return base.replace(states=states_for_state_action_space)
 
 
 def transition_lottery_names(regime: Regime) -> tuple[str, ...]:
@@ -458,7 +458,7 @@ def calculate_next_states(
     )
 
     states_with_next_prefix = (
-        cast(
+        cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
             "frozendict[RegimeName, frozendict[str, FloatND | IntND]]",
             execute_simulation_program(
                 programs=regime.simulation.programs,
@@ -571,7 +571,7 @@ def calculate_next_regime_membership(
             for name in regime.simulation.carried_grids
         }
     )
-    regime_transition_probs = cast(
+    regime_transition_probs = cast(  # noqa: IMM008 - output of a compiled simulation program, typed only as a pytree
         "frozendict[RegimeName, FloatND]",
         execute_simulation_program(
             programs=regime.simulation.programs,

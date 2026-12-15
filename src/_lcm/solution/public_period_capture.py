@@ -152,7 +152,7 @@ def period_identity(
     params_fingerprint: str,
     source_identity: SourceIdentity,
     execution: ResolvedExecution,
-) -> dict[str, JSONValue]:
+) -> dict[str, JSONValue]:  # noqa: IMM001 - JSON: compared with the decoded identity of a capture
     """Bind mathematical identity separately from strict execution provenance."""
     source_root = Path(__file__).resolve().parents[2]
     digest = hashlib.sha256()
@@ -248,7 +248,9 @@ def capture_public_entry(
             name: dict(core.tile_widths) for name, core in compiled_cores.items()
         },
         "admission": plain_metadata(admission),
-        "optimized_hlo": optimized_hlo_records(compiled_cores=compiled_cores),
+        "optimized_hlo": plain_metadata(
+            optimized_hlo_records(compiled_cores=compiled_cores)
+        ),
         "retain_replay": kernel_kwargs["retain_replay"],
         "call_policy": {
             "log_level": call_policy.log_level,
@@ -259,18 +261,20 @@ def capture_public_entry(
         next_regime_to_V_arr=kernel_kwargs["next_regime_to_V_arr"],
         templates=next_value_templates,
     )
-    arrays = {
-        **{
-            f"next_regime_to_V_arr/{name}": np.asarray(value)
-            if isinstance(value, jax.Array)
-            else np.zeros(value.shape, dtype=value.dtype)
-            for name, value in next_values.items()
-        },
-        **{
-            f"period_solution/{name}": np.asarray(array)
-            for name, array in kernel_kwargs["period_solution"].items()
-        },
-    }
+    arrays = frozendict(
+        {
+            **{
+                f"next_regime_to_V_arr/{name}": np.asarray(value)
+                if isinstance(value, jax.Array)
+                else np.zeros(value.shape, dtype=value.dtype)
+                for name, value in next_values.items()
+            },
+            **{
+                f"period_solution/{name}": np.asarray(array)
+                for name, array in kernel_kwargs["period_solution"].items()
+            },
+        }
+    )
     directory = context.request.directory / f"{metadata['regime']}@{period}"
     directory.parent.mkdir(parents=True, exist_ok=True)
     directory.mkdir()
@@ -288,12 +292,14 @@ def complete_public_capture(
     write_period_archive(
         path=entry.directory / "completed.h5",
         metadata={"entry_sha256": entry.digest, "seconds": seconds},
-        arrays={
-            "value": array,
-            "nan": np.isnan(array),
-            "positive_inf": np.isposinf(array),
-            "negative_inf": np.isneginf(array),
-        },
+        arrays=frozendict(
+            {
+                "value": array,
+                "nan": np.isnan(array),
+                "positive_inf": np.isposinf(array),
+                "negative_inf": np.isneginf(array),
+            }
+        ),
     )
 
 
@@ -332,7 +338,7 @@ def load_period_capture(*, directory: Path) -> PeriodCaptureRecord:
 
 def optimized_hlo_records(
     *, compiled_cores: frozendict[str, PlannedCore]
-) -> dict[str, dict[str, str]]:
+) -> frozendict[str, frozendict[str, str]]:
     """Require compiler evidence and identify complete optimized HLO modules."""
     options = _hlo.HloPrintOptions.canonical()
     options.canonicalize_computations = True
@@ -390,11 +396,13 @@ def optimized_hlo_records(
         )
         if not canonical:
             raise ValueError(f"Core {name!r} exposes no optimized HLO.")
-        records[name] = {
-            "sha256": hashlib.sha256(canonical.encode()).hexdigest(),
-            "text": canonical,
-        }
-    return records
+        records[name] = frozendict(
+            {
+                "sha256": hashlib.sha256(canonical.encode()).hexdigest(),
+                "text": canonical,
+            }
+        )
+    return frozendict(records)
 
 
 class _BackendJsonNumber(str):
@@ -404,8 +412,8 @@ class _BackendJsonNumber(str):
 
 
 def _backend_json_object(
-    pairs: list[tuple[str, JSONValue]],
-) -> dict[str, JSONValue]:
+    pairs: list[tuple[str, JSONValue]],  # noqa: IMM001 - JSON: the pair list `json.loads` hands its object hook
+) -> dict[str, JSONValue]:  # noqa: IMM001 - JSON: the object `json.loads` builds the tree from
     """Reject ambiguous members, including differently escaped duplicate keys."""
     result = {}
     for key, value in pairs:

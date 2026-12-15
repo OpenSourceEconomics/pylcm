@@ -376,11 +376,11 @@ def test_regime_transition_admission_contract_is_complete() -> None:
         (
             "_validate_regime_law_on_feasible_rows",
             (
-                "        scalar_kwargs={**regime_params, **scalar_kwargs},\n"
+                "        scalar_kwargs=frozendict({**regime_params, **scalar_kwargs}),\n"
                 "        memory=memory,"
             ),
             (
-                "        scalar_kwargs={**regime_params, **scalar_kwargs},\n"
+                "        scalar_kwargs=frozendict({**regime_params, **scalar_kwargs}),\n"
                 "        memory=None,"
             ),
             "feasible-row regime law must receive current memory",

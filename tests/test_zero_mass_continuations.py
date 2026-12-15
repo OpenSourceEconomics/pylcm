@@ -185,7 +185,7 @@ def test_zero_probability_stateless_target_is_a_null_event() -> None:
         live_V=2.0, dead_V=-jnp.inf, live_prob=1.0, dead_prob=0.0
     )
     got = _InheritedLinearExpectation().aggregate(
-        values=values, weights=weights, params={}
+        values=values, weights=weights, params=frozendict({})
     )
     np.testing.assert_array_almost_equal(mass, 1.0, decimal=DECIMAL_PRECISION)
     np.testing.assert_array_almost_equal(got, 2.0, decimal=DECIMAL_PRECISION)
@@ -197,7 +197,7 @@ def test_zero_probability_stateless_target_does_not_reverse_the_action() -> None
         live_V=2.0, dead_V=-jnp.inf, live_prob=1.0, dead_prob=0.0
     )
     continuation = _InheritedLinearExpectation().aggregate(
-        values=values, weights=weights, params={}
+        values=values, weights=weights, params=frozendict({})
     )
     assert int(jnp.argmax(jnp.stack([_float(1.9), continuation]))) == 1
 
@@ -207,7 +207,7 @@ def test_linear_expectation_drops_a_zero_weight_node() -> None:
     got = LinearExpectation().aggregate(
         values=_array([2.0, -jnp.inf]),
         weights=_array([1.0, 0.0]),
-        params={},
+        params=frozendict({}),
     )
     np.testing.assert_array_almost_equal(got, 2.0, decimal=DECIMAL_PRECISION)
 
@@ -217,7 +217,7 @@ def test_linear_expectation_keeps_a_positive_weight_minus_inf() -> None:
     got = LinearExpectation().aggregate(
         values=_array([2.0, -jnp.inf]),
         weights=_array([0.5, 0.5]),
-        params={},
+        params=frozendict({}),
     )
     assert bool(jnp.isneginf(got))
 
@@ -227,7 +227,7 @@ def test_massless_joint_lottery_aggregates_to_nan() -> None:
     got = LinearExpectation().aggregate(
         values=_array([2.0, 3.0]),
         weights=_array([0.0, 0.0]),
-        params={},
+        params=frozendict({}),
     )
     assert bool(jnp.isnan(got))
 
@@ -247,7 +247,7 @@ def test_a_null_node_inside_a_certain_target_is_a_null_event() -> None:
     collected = jnp.where(final_weights == 0, _float(0.0), values)
 
     got = _InheritedLinearExpectation().aggregate(
-        values=collected, weights=final_weights, params={}
+        values=collected, weights=final_weights, params=frozendict({})
     )
 
     np.testing.assert_array_almost_equal(got, 1.5, decimal=DECIMAL_PRECISION)

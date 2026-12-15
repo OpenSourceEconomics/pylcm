@@ -378,7 +378,9 @@ def test_dispatching_a_wrongly_shaped_internal_input_is_refused() -> None:
     templates = frozendict({"upstream_value": jax.ShapeDtypeStruct((3,), jnp.float32)})
     with pytest.raises(ValueError, match="upstream_value"):
         assert_internal_inputs(
-            arguments={"upstream_value": jnp.zeros((4,), dtype=jnp.float32)},
+            arguments=frozendict(
+                {"upstream_value": jnp.zeros((4,), dtype=jnp.float32)}
+            ),
             templates=templates,
             label="consumer",
         )
@@ -690,7 +692,9 @@ def test_dispatching_a_wrongly_typed_internal_input_is_refused() -> None:
     """An array whose dtype departs from its template is refused at dispatch."""
     with pytest.raises(ValueError, match="upstream_value"):
         assert_internal_inputs(
-            arguments={"upstream_value": jnp.zeros((3,), dtype=jnp.float32)},
+            arguments=frozendict(
+                {"upstream_value": jnp.zeros((3,), dtype=jnp.float32)}
+            ),
             templates=frozendict(
                 {"upstream_value": jax.ShapeDtypeStruct((3,), jnp.int32)}
             ),
@@ -803,7 +807,9 @@ def test_dispatching_a_differently_weakly_typed_internal_input_is_refused(
 
     with pytest.raises(ValueError, match="upstream_value"):
         assert_internal_inputs(
-            arguments={"upstream_value": strong if template_weak_type else weak},
+            arguments=frozendict(
+                {"upstream_value": strong if template_weak_type else weak}
+            ),
             templates=frozendict(
                 {
                     "upstream_value": jax.ShapeDtypeStruct(
@@ -825,7 +831,7 @@ def test_dispatching_an_internal_input_of_the_declared_weak_typing_is_admitted(
 
     assert (
         assert_internal_inputs(
-            arguments={"upstream_value": value},
+            arguments=frozendict({"upstream_value": value}),
             templates=frozendict(
                 {
                     "upstream_value": jax.ShapeDtypeStruct(

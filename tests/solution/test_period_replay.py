@@ -665,7 +665,7 @@ def test_public_capture_from_separately_warmed_gpu_cache_requires_native_metadat
 
     def observe(
         *, compiled_cores: frozendict[str, PlannedCore]
-    ) -> dict[str, dict[str, str]]:
+    ) -> frozendict[str, frozendict[str, str]]:
         for name, core in compiled_cores.items():
             assert isinstance(core.compiled, jax.stages.Compiled)
             executable = core.compiled.runtime_executable()

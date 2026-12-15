@@ -9,7 +9,6 @@ one max. It is always profitable (the max over `e` no longer carries `d`), so it
 the rewrite alone when it applies.
 """
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, VarName
@@ -97,13 +96,13 @@ class Site:
     """One max the planner builds: a single action and the terms that read it."""
 
     action: VarName
-    terms: Sequence[tuple[StepId, Factor | None]]
+    terms: tuple[tuple[StepId, Factor | None], ...]
     """Each term's step, and the factor it builds (None if it builds none)."""
 
 
 def alternatives(
     *, ir: BellmanIR, site: Site, enabled: frozenset[RuleName]
-) -> tuple[list[SwitchMatch], list[str]]:
+) -> tuple[tuple[SwitchMatch, ...], tuple[str, ...]]:
     """Return the rewrites the rule offers at `site`, and why it refused the others.
 
     The first term that matches and meets every condition is the alternative; each
@@ -118,17 +117,17 @@ def alternatives(
             continue
         reason = first_failure(conditions=CONDITIONS, target=match)
         if not reason and NAME in enabled:
-            return [match], refused
+            return (match,), tuple(refused)
         refused.append(f"{step} over {site.action}: {reason or 'disabled'}")
-    return [], refused
+    return (), tuple(refused)
 
 
 def decide(
     *,
     ir: BellmanIR,
     enabled: frozenset[RuleName],
-    applied: Sequence[SwitchMatch],
-    refused: Sequence[str],
+    applied: tuple[SwitchMatch, ...],
+    refused: tuple[str, ...],
 ) -> Decision:
     """Return the rule's decision for a plan, from what it applied and refused."""
     if not any(f.select is not None for f in ir.factors):

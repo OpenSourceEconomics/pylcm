@@ -858,7 +858,7 @@ def _evaluate_composition_decision(
 # keyword-only-exempt: library-callback=jax.custom_batching.custom_vmap.def_vmap
 def _evaluate_composition_decision_blocks(
     axis_size: int,
-    in_batched: list[PytreeValue],
+    in_batched: list[PytreeValue],  # noqa: IMM001 - jax custom_vmap passes the batched flags as a list
     arguments: frozendict[str, PytreeValue],
     *,
     body: Callable[..., OriginalCompositionOutput | ParticipatingCompositionOutput],
@@ -884,7 +884,7 @@ def _evaluate_composition_decision_blocks(
     n_padding = n_blocks * width - axis_size
 
     def evaluate_agent(
-        rows: list[PytreeValue],
+        rows: tuple[PytreeValue, ...],
     ) -> OriginalCompositionOutput | ParticipatingCompositionOutput:
         supplied = iter(rows)
         merged = [
@@ -893,16 +893,16 @@ def _evaluate_composition_decision_blocks(
         ]
         return body(**jax.tree.unflatten(treedef, merged))
 
-    rows = [leaf for leaf, batched in zip(leaves, flags, strict=True) if batched]
+    rows = tuple(leaf for leaf, batched in zip(leaves, flags, strict=True) if batched)
     if n_blocks == 1:
         out = jax.vmap(evaluate_agent)(rows)
     else:
-        blocks = [
+        blocks = tuple(
             jnp.concatenate([leaf, jnp.repeat(leaf[-1:], n_padding, axis=0)]).reshape(
                 n_blocks, width, *leaf.shape[1:]
             )
             for leaf in rows
-        ]
+        )
         out = jax.tree.map(
             lambda leaf: leaf.reshape(n_blocks * width, *leaf.shape[2:])[:axis_size],
             jax.lax.map(jax.vmap(evaluate_agent), blocks),

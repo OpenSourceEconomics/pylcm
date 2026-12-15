@@ -1232,7 +1232,7 @@ class _NEGMPeriodKernel:
                 )
             )
         )
-        V_arr, carry = cast(
+        V_arr, carry = cast(  # noqa: IMM008 - jit result: the adjuster program's value and carry
             "tuple[FloatND, EGMCarry]",
             compiled_cores["outer_sweep"](
                 **arguments,
@@ -1417,7 +1417,7 @@ def _nested_tuple_roles(
     """Require the bounded tuple roles already declared by the nested DC producer."""
     if type(roles) is not BoundedResult or type(roles.output) is not tuple:
         raise TypeError("A nested DC program must declare bounded tuple roles.")
-    return cast("BoundedResult[tuple[OutputRoleTree, ...]]", roles)
+    return cast("BoundedResult[tuple[OutputRoleTree, ...]]", roles)  # noqa: IMM008 - checked above: a BoundedResult whose output is exactly a tuple
 
 
 def _stacked_nested_carry_roles(

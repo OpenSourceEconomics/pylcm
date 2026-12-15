@@ -224,7 +224,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
         full_int=full_int,
         scalar_int=scalar_int,
     )
-    entry_periods, _, _ = cast(
+    entry_periods, _, _ = cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
         "tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct, jax.ShapeDtypeStruct]",
         inventory.operation(
             function=population_operations.starting_periods,
@@ -239,7 +239,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
             agent_arg_names=("initial_ages",),
         ),
     )
-    permanent = payload_bytes(tree=(roles, entry_periods))
+    permanent = dict(payload_bytes(tree=(roles, entry_periods)))
     setup = dict(permanent)
     key = _profile_entry_key(
         inventory=inventory,
@@ -291,7 +291,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                     wave=wave,
                     current_iid_override_schema=current_iid_override_schema,
                 )
-    regime_ids, own_roles = cast(
+    regime_ids, own_roles = cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
         "tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct]",
         inventory.operation(
             function=_empty_agent_membership,
@@ -320,7 +320,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
             function=_period_age,
             arguments=frozendict({"values": ages.values, "period": scalar_int}),
         )
-        regime_ids, own_roles = cast(
+        regime_ids, own_roles = cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
             "tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct]",
             inventory.operation(
                 function=_activate_agent_membership,
@@ -371,15 +371,17 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                 logger=logger,
             )
         )
-        pending = payload_bytes(
-            tree=(
-                carrier,
-                regime_ids,
-                own_roles,
-                entries,
-                key,
-                taste_key,
-                prepared_composition_actions,
+        pending = dict(
+            payload_bytes(
+                tree=(
+                    carrier,
+                    regime_ids,
+                    own_roles,
+                    entries,
+                    key,
+                    taste_key,
+                    prepared_composition_actions,
+                )
             )
         )
         inventory.close_unit()
@@ -475,7 +477,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                     profile=cores["policy_prepare"],
                     family="policy_prepare",
                 )
-                rank_outputs = cast(
+                rank_outputs = cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
                     "tuple[ShapeDtypePytree, ...]",
                     _record_core(
                         inventory=inventory,
@@ -498,16 +500,13 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                         family="policy_first",
                     )
                 decision = cores["decision"]
-                decision_outputs = cast(
+                decision_outputs = cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
                     "tuple[jax.ShapeDtypeStruct, ...]",
                     _record_core(
                         inventory=inventory, profile=decision, family="decision"
                     ),
                 )
-                indices, value = cast(
-                    "tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct]",
-                    decision_outputs[:2],
-                )
+                indices, value = decision_outputs[:2]
                 if regime.simulation.current_iid_draw_plan is not None:
                     physical = decision_outputs[2]
                     inventory.operation(
@@ -518,7 +517,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                         agent_arg_names=("invalid", "in_regime"),
                     )
                 if not base_spaces[name].states and indices.ndim == 0:
-                    indices, value = cast(
+                    indices, value = cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
                         "tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct]",
                         inventory.operation(
                             function=_broadcast_collective,
@@ -633,14 +632,14 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                 devices=devices,
             ),
         )
-        maximum_bytes(target=maximum_period, source=pending)
+        maximum_bytes(target=maximum_period, source=frozendict(pending))
         regime_ids = new_ids
-    add_bytes(target=permanent, source=maximum_period)
+    add_bytes(target=permanent, source=frozendict(maximum_period))
     host_stages, output_bank, padded_inputs = _profile_outer_storage(
         inventory=inventory,
         initial_conditions=initial_conditions,
-        records=records,
-        published=published,
+        records=tuple(records),
+        published=frozendict(published),
         population=padded,
         original_population=original_population,
         width=n_agents,
@@ -650,7 +649,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
     )
     add_bytes(target=permanent, source=padded_inputs)
     add_bytes(target=setup, source=padded_inputs)
-    add_bytes(target=permanent, source=inventory.maximum_unit)
+    add_bytes(target=permanent, source=frozendict(inventory.maximum_unit))
     return SimulationChunkProfile(
         n_agents=n_agents,
         padded_population=(
@@ -723,7 +722,7 @@ def _profile_next_agents(
         else frozendict()
     )
     next_states = _strip_next_prefix(
-        outputs=cast("frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]", raw)
+        outputs=cast("frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]", raw)  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
     )
     advanced = inventory.operation(
         function=_advance_states_for_agents,
@@ -740,7 +739,7 @@ def _profile_next_agents(
             "agent_indices",
         ),
     )
-    route = cast(
+    route = cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
         "frozendict[str, jax.ShapeDtypeStruct]",
         _record_core(inventory=inventory, profile=cores["route"], family="route"),
     )
@@ -847,7 +846,7 @@ def _profile_next_agents(
                 ),
                 agent_arg_names=("codes", "agents", "new_regime_ids"),
             )
-    carrier = cast("frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]", advanced)
+    carrier = cast("frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]", advanced)  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
     if period in regime.simulation.programs.gate_route:
         shared = simulation_value_sharding(
             stored_sharding=mask.sharding,
@@ -898,7 +897,7 @@ def _profile_next_agents(
                 family="gate_route",
             ),
         )
-        carrier = cast(
+        carrier = cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
             "frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]",
             inventory.operation(
                 function=commit_gated_route_delta,
@@ -915,7 +914,7 @@ def _profile_next_agents(
             arguments=frozendict(
                 {
                     "closed_masks": tuple(
-                        cast(
+                        cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
                             "frozendict[str, jax.ShapeDtypeStruct]", route_delta[target]
                         )["closed"]
                         for target in route_targets
@@ -1038,7 +1037,7 @@ def _profile_clip_next_states(
                 points.setdefault(target, {})[state] = nodes
     if not points:
         return carrier
-    return cast(
+    return cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
         "frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]",
         inventory.operation(
             function=_clip_next_states,
@@ -1081,7 +1080,7 @@ def _profile_population_roles(
     role_ids = by_position(
         items=regimes.values(), position=lambda item: item.regime_id
     )[0].member_names_to_ids
-    roles, _ = cast(
+    roles, _ = cast(  # noqa: IMM008 - abstract output of a compiled program, typed as a pytree by the inventory
         "tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct]",
         inventory.operation(
             function=population_operations.canonical_roles,
@@ -1121,8 +1120,8 @@ def _profile_outer_storage(  # noqa: C901, PLR0912
     *,
     inventory: ChunkProfileInventory,
     initial_conditions: InitialConditions,
-    records: list[ShapeDtypePytree],
-    published: dict[jax.Device, int],
+    records: tuple[ShapeDtypePytree, ...],
+    published: frozendict[jax.Device, int],
     population: int,
     original_population: int,
     width: int,
@@ -1130,7 +1129,9 @@ def _profile_outer_storage(  # noqa: C901, PLR0912
     entry_periods: jax.ShapeDtypeStruct,
     group_sizes: tuple[int, ...] | None = None,
 ) -> tuple[
-    tuple[SimulationStageProfile, ...], dict[jax.Device, int], dict[jax.Device, int]
+    tuple[SimulationStageProfile, ...],
+    frozendict[jax.Device, int],
+    frozendict[jax.Device, int],
 ]:
     """Profile exact entry padding/windows and every final record concatenate/trim.
 
@@ -1276,8 +1277,8 @@ def _profile_outer_storage(  # noqa: C901, PLR0912
     final_inventory.close_unit()
     return (
         (tuple(final_inventory.stages) if gpu_offload else ()),
-        output_bank,
-        padded_inputs,
+        frozendict(output_bank),
+        frozendict(padded_inputs),
     )
 
 
@@ -1346,7 +1347,7 @@ def _profile_keys(
     scalar_int: jax.ShapeDtypeStruct,
     rows: jax.ShapeDtypeStruct | None = None,
     addresses: frozendict[str, RandomAddress] = frozendict({}),
-) -> tuple[jax.ShapeDtypeStruct, dict[str, jax.ShapeDtypeStruct]]:
+) -> tuple[jax.ShapeDtypeStruct, frozendict[str, jax.ShapeDtypeStruct]]:
     """Profile the addressed innovations at a contiguous or grouped row window."""
     static_arguments: dict[str, StaticArgument] = {
         "names": names,
@@ -1384,8 +1385,8 @@ def _profile_keys(
                 "period": period,
             }
         )
-    return key, cast(
-        "dict[str, jax.ShapeDtypeStruct]",
+    return key, cast(  # noqa: IMM008 - the profiled key generator returns a frozendict; the inventory types every abstract output as a pytree
+        "frozendict[str, jax.ShapeDtypeStruct]",
         inventory.operation(
             function=function,
             arguments=arguments,
@@ -1435,7 +1436,7 @@ def _period_copy_reservation(
     period: int,
     devices: tuple[jax.Device, ...],
     policies: StoredPolicies | None = None,
-) -> dict[jax.Device, int]:
+) -> frozendict[jax.Device, int]:
     """Reserve declared nonaligned copies once per period/address/ordered layout."""
     policy_sources = _policy_read_sources(policies=policies, period=period)
     regime_order = tuple(
@@ -1503,16 +1504,18 @@ def _period_copy_reservation(
             )
         add_bytes(
             target=result,
-            source=dict.fromkeys(required.device_set, transfer.cost.per_device_bytes),
+            source=frozendict.fromkeys(
+                required.device_set, transfer.cost.per_device_bytes
+            ),
         )
         add_bytes(
             target=result,
-            source=dict.fromkeys(
+            source=frozendict.fromkeys(
                 (required.device_set | source.sharding.device_set) - {host},
                 transfer.cost.temporary_bytes,
             ),
         )
-    return result
+    return frozendict(result)
 
 
 def _host_outside_device_ceiling(

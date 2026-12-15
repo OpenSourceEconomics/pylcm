@@ -89,7 +89,7 @@ def test_terminal_source_has_no_edge() -> None:
         n_steps=2,
         active_periods_by_regime=frozendict({"dead": (0,), "alive": (1,)}),
         support_by_period=frozendict({"dead": frozendict({0: ("alive",)})}),
-        terminal_regimes={"dead"},
+        terminal_regimes=frozenset({"dead"}),
     )
 
     assert not graph.has_edge(step=0, source="dead", target="alive")
@@ -122,7 +122,7 @@ def test_solution_and_simulation_graphs_use_the_same_builder() -> None:
                 ),
             }
         ),
-        terminal_regimes={"solve_target", "simulate_target"},
+        terminal_regimes=frozenset({"solve_target", "simulate_target"}),
     )
 
     assert graph.solution.targets(step=0, source="source") == ("solve_target",)

@@ -1769,7 +1769,7 @@ def _validate_nnbegm_policy_floor_authority(
     lower_identity = dict(expected.evaluator_identity).get("lower_bound")
     if type(lower_identity) is not tuple:
         raise TypeError(f"{label} policy floor lacks canonical dependency identity.")
-    lower_contexts = cast("tuple[tuple[int | None, Hashable], ...]", lower_identity)
+    lower_contexts = cast("tuple[tuple[int | None, Hashable], ...]", lower_identity)  # noqa: IMM008 - checked to be exactly a tuple above; ty narrows that to tuple[object, ...]
     canonical_contexts = dict(lower_contexts)
     lower_spec = replace(
         expected,
@@ -2741,7 +2741,7 @@ def _admit_adaptive_outer_nodes(
         type(node) is not float or not math.isfinite(node) for node in coordinates
     ):
         raise TypeError(f"{label} must be exact finite floats.")
-    nodes = cast("tuple[float, ...]", coordinates)
+    nodes = cast("tuple[float, ...]", coordinates)  # noqa: IMM008 - checked above to be exactly a tuple of finite floats
     if not 1 <= len(nodes) <= outer_search.max_nodes:
         raise ValueError(
             f"{label} count {len(nodes)} is outside the search's node budget "
@@ -2765,10 +2765,10 @@ class _AuthorityBinding:
 
     def __init__(self, *, authority: SolutionAuthority) -> None:
         self._authority = authority
-        self.replay = dict(authority.replay)
-        self.artifacts = dict(authority.artifacts)
-        self.artifact_descriptors = dict(authority.artifact_descriptors)
-        self.bound_refs: set[ArtifactRef] = set()
+        self.replay = dict(authority.replay)  # noqa: IMM009 - builder: working copy bound fact by fact, then frozen
+        self.artifacts = dict(authority.artifacts)  # noqa: IMM009 - builder: working copy bound fact by fact, then frozen
+        self.artifact_descriptors = dict(authority.artifact_descriptors)  # noqa: IMM009 - builder: working copy bound fact by fact, then frozen
+        self.bound_refs: set[ArtifactRef] = set()  # noqa: IMM001 - builder: refs bound so far, checked when the copy is frozen
 
     def bind_adaptive_policy(
         self,

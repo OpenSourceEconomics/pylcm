@@ -53,7 +53,8 @@ def _flatten_nbegm_resources_with_keys(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_nbegm_resources(
-    metadata: None, children: Iterable[PytreeChild]
+    metadata: None,
+    children: Iterable[PytreeChild],  # noqa: IMM001 - JAX hands pytree children to this unflatten callback
 ) -> NBEGMResourcesBank:
     """Restore the original record for JAX's abstract, tangent and role leaves."""
     del metadata

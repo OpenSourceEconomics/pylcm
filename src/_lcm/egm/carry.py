@@ -269,13 +269,14 @@ def _flatten_egm_carry_with_keys(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_egm_carry(
-    _aux: None, children: Iterable[PytreeChild | EGMQueryData]
+    _aux: None,
+    children: Iterable[PytreeChild | EGMQueryData],  # noqa: IMM001 - JAX hands pytree children to this unflatten callback
 ) -> EGMCarry:
-    return _assemble_egm_carry(children=children)
+    return _assemble_egm_carry(children=tuple(children))
 
 
 def _assemble_egm_carry(
-    *, children: Iterable[PytreeChild | OutputRoleLeaf | EGMQueryData]
+    *, children: tuple[PytreeChild | OutputRoleLeaf | EGMQueryData, ...]
 ) -> EGMCarry:
     """Set the carry's fields in flatten order, bypassing its checked constructor."""
     carry = object.__new__(EGMCarry)
@@ -345,7 +346,8 @@ def _flatten_owned_row_read_with_keys(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_owned_row_read(
-    _aux: None, children: Iterable[PytreeChild]
+    _aux: None,
+    children: Iterable[PytreeChild],  # noqa: IMM001 - JAX hands pytree children to this unflatten callback
 ) -> OwnedRowRead:
     """Restore temporary query batches and compiler roles without scalar checks."""
     leaves = tuple(children)

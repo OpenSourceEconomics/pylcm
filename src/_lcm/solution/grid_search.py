@@ -455,7 +455,7 @@ class GridSearch(Solver):
                     )
                 reducer = program_functions[q_id]
                 counted = CountedGridSearch(
-                    function=cast("Callable[..., tuple[FloatND, BoolND]]", reducer),
+                    function=cast("Callable[..., tuple[FloatND, BoolND]]", reducer),  # noqa: IMM008 - compiled program: the Q reducer returns value and feasibility
                     current_iid=current_iid_plan is not None,
                 )
                 program_functions[q_id] = with_signature(
@@ -993,7 +993,7 @@ class _FlattenBoundedGridSearch:
             raise TypeError(
                 "A runtime-bound core must produce mandatory integrity records."
             )
-        outputs = cast("tuple[jax.Array, ...]", result.output)
+        outputs = cast("tuple[jax.Array, ...]", result.output)  # noqa: IMM008 - jit result: the runtime-bound core's numeric outputs
         flags = tuple(*status for status in result.bound_status)
         if self.landings:
             return (*outputs[:-1], *flags, outputs[-1])
@@ -1147,7 +1147,7 @@ class _GridSearchPeriodKernel:
             out = (*out[:3], *out[4:])
         landing_totals = None
         if self.landing_checks:
-            *out, landing_totals = cast("tuple[PytreeValue, ...]", out)
+            *out, landing_totals = cast("tuple[PytreeValue, ...]", out)  # noqa: IMM008 - jit result: the kernel's outputs with landing totals last
             if not self.n_runtime_bounds:
                 fail_on_reached_landings(
                     totals=cast("IntND", landing_totals),
@@ -1158,7 +1158,7 @@ class _GridSearchPeriodKernel:
         bound_status = ()
         if self.n_runtime_bounds:
             # Scalar integrity flags follow the value and its two counts.
-            numeric_outputs = cast("tuple[jax.Array, ...] | list[jax.Array]", out)
+            numeric_outputs = cast("tuple[jax.Array, ...] | list[jax.Array]", out)  # noqa: IMM008 - jit result, or the list the starred unpacking above made
             flag_values = numeric_outputs[3:]
             if len(flag_values) != 2 * self.n_runtime_bounds:
                 raise TypeError(
@@ -1175,7 +1175,7 @@ class _GridSearchPeriodKernel:
         # A program declaring the value alone publishes no feasibility counts.
         if program.output_roles is VALUE:
             return KernelOutput(value=cast("FloatND", out))
-        V_arr, empty_count, other_inf_count = cast(
+        V_arr, empty_count, other_inf_count = cast(  # noqa: IMM008 - jit result: value and the two feasibility counts
             "tuple[FloatND, FeasibilityCount, FeasibilityCount]", out
         )
         return FeasibilityKernelOutput(

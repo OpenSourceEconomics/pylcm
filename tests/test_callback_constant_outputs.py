@@ -632,12 +632,15 @@ def test_boolean_composition_action_projection_is_refused() -> None:
     def no_adjustment() -> FloatND:
         return jnp.asarray(0.0)
 
-    model = _composition_action_model(adjustment=no_adjustment, projection=projection)
+    # The outside read's alignment analysis evaluates the projection when the
+    # model is built, so the refusal can come from the build or the solve.
     with pytest.raises(
         InvalidFunctionOutputError,
         match=r"^The projection of state 'wealth' returned dtype 'bool'",
     ):
-        model.solve(params={}, log_level="off")
+        _composition_action_model(
+            adjustment=no_adjustment, projection=projection
+        ).solve(params={}, log_level="off")
 
 
 class _Solved(Protocol):

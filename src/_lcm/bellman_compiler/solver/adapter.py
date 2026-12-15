@@ -105,7 +105,7 @@ class _Arguments:
                 "age": jnp.asarray(ages.values[context.period]),
             }
         )
-        return cast(
+        return cast(  # noqa: IMM008 - built just above as a frozendict; ty infers a wider value union from the state-action space
             "frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]", arguments
         )
 
@@ -193,7 +193,7 @@ class _Kernel:
             ages=ages,
         )
         arguments = self.programs[CORE].argument_builder(context)
-        value, invalid = cast(
+        value, invalid = cast(  # noqa: IMM008 - a compiled JAX program's result, typed Any
             "tuple[FloatND, ScalarBool]", compiled_cores[CORE](**arguments)
         )
         # the program returns the law's flag with the value, so reading it waits for

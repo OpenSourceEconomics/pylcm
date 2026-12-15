@@ -1,6 +1,5 @@
 """DataFrame assembly for `SimulationResult.to_dataframe`."""
 
-from collections.abc import Sequence
 from functools import partial
 from typing import cast
 
@@ -53,7 +52,7 @@ def _create_flat_dataframe(
     `additional_targets` is set the matching regime objects must be
     present.
     """
-    regime_dfs = [
+    regime_dfs = tuple(
         _process_regime(
             regime_name=name,
             regime=regimes.get(name),
@@ -71,7 +70,7 @@ def _create_flat_dataframe(
         )
         for name in metadata.regime_names
         if raw_results[name]
-    ]
+    )
 
     frame = _assemble_dataframe(
         regime_dfs=regime_dfs,
@@ -120,7 +119,7 @@ def _member_value_column_names(
     *,
     regime_names: tuple[RegimeName, ...],
     regime_to_members: frozendict[RegimeName, tuple[str, ...]],
-) -> list[str]:
+) -> tuple[str, ...]:
     """Name the per-member value columns in the order the regimes declare them.
 
     Each regime contributes `value_<member>` for every entry of
@@ -137,7 +136,7 @@ def _member_value_column_names(
             names.
 
     Returns:
-        List of column names, in publication order.
+        Column names, in publication order.
 
     """
     names: list[str] = []
@@ -146,7 +145,7 @@ def _member_value_column_names(
             column = _member_value_column_name(member)
             if column not in names and column != "value":
                 names.append(column)
-    return names
+    return tuple(names)
 
 
 def _process_regime(
@@ -193,7 +192,7 @@ def _process_regime(
         for period in sorted(regime_results)
     ]
 
-    data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]] = dict(
+    data: dict[str, np.ndarray | FloatND | IntND | BoolND | tuple[str, ...]] = dict(
         _concatenate_and_filter(
             period_dicts=period_dicts,
             layout=(
@@ -213,13 +212,15 @@ def _process_regime(
 
     if coordinate_kind(ages) == "age":
         data["age"] = np.asarray(ages.values)[np.asarray(data["period"])]
-    data["regime_name"] = [regime_name] * len(data["period"])
+    data["regime_name"] = (regime_name,) * len(data["period"])
 
-    _project_joint_shocks(
-        data=data,
-        joint_normals=joint_normals,
-        regime_params=regime_params,
-        agent_batch_size=agent_batch_size,
+    data.update(
+        _project_joint_shocks(
+            data=frozendict(data),
+            joint_normals=joint_normals,
+            regime_params=regime_params,
+            agent_batch_size=agent_batch_size,
+        )
     )
 
     if additional_targets:
@@ -235,7 +236,7 @@ def _process_regime(
         )
         if targets_for_regime:
             target_values = _compute_targets(
-                data=data,
+                data=frozendict(data),
                 targets=targets_for_regime,
                 regime=regime,
                 regime_params=regime_params,
@@ -263,12 +264,13 @@ def _process_regime(
 
 def _project_joint_shocks(
     *,
-    data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]],
+    data: frozendict[str, np.ndarray | FloatND | IntND | BoolND | tuple[str, ...]],
     joint_normals: frozendict[ProcessName, JointNormalIIDProcess],
     regime_params: FlatRegimeParams,
     agent_batch_size: int | None,
-) -> None:
+) -> frozendict[str, np.ndarray]:
     """Publish named shocks without retaining the compiled decision programs."""
+    projected: dict[str, np.ndarray] = {}
     for group, process in joint_normals.items():
         mean = cast("FloatND | None", regime_params.get(f"{group}__mean"))
         cov = cast("FloatND | None", regime_params.get(f"{group}__cov"))
@@ -286,19 +288,20 @@ def _project_joint_shocks(
         physical = (
             np.concatenate(chunks) if chunks else np.empty((0, len(process.states)))
         )
-        data.update(
+        projected.update(
             {
                 name: physical[:, dimension]
                 for dimension, name in enumerate(process.states)
             }
         )
+    return frozendict(projected)
 
 
 def _split_member_value(
     *,
     value: np.ndarray,
     members: tuple[str, ...],
-) -> dict[str, np.ndarray]:
+) -> frozendict[str, np.ndarray]:
     """Split a regime's 2D `value` column into per-member columns.
 
     A recorded value carries a trailing member axis
@@ -308,10 +311,12 @@ def _split_member_value(
     column per entry of `members`, in the same order as the trailing axis
     (fixed by `Regime.members`).
     """
-    return {
-        _member_value_column_name(member): value[:, i]
-        for i, member in enumerate(members)
-    }
+    return frozendict(
+        {
+            _member_value_column_name(member): value[:, i]
+            for i, member in enumerate(members)
+        }
+    )
 
 
 def _member_value_column_name(member: str) -> str:
@@ -327,7 +332,7 @@ def _extract_period_data(
     regime_actions: tuple[str, ...],
     publishes_nested_policy: bool,
     publishes_role: bool,
-) -> dict[str, FloatND | IntND | BoolND]:
+) -> dict[str, FloatND | IntND | BoolND]:  # noqa: IMM001 - lifetime: _concatenate_and_filter empties each period's dict once its leaves reach host, so device buffers are freed one period at a time
     """Extract data from a single period's simulation results."""
     data: dict[str, FloatND | IntND | BoolND] = {
         "agent_id": jnp.arange(len(result.in_regime), dtype=jnp.int32),
@@ -362,9 +367,9 @@ def _extract_period_data(
 
 def _concatenate_and_filter(
     *,
-    period_dicts: list[dict[str, FloatND | IntND | BoolND]],
+    period_dicts: list[dict[str, FloatND | IntND | BoolND]],  # noqa: IMM001 - lifetime: _concatenate_and_filter empties each period's dict once its leaves reach host, so device buffers are freed one period at a time
     layout: tuple[str, ...],
-) -> dict[str, np.ndarray]:
+) -> frozendict[str, np.ndarray]:
     """Concatenate period data on host and filter to in-regime agents.
 
     Walks `period_dicts` one period at a time. For each leaf the
@@ -407,7 +412,7 @@ def _concatenate_and_filter(
         result[key] = column[mask]
         del column
 
-    return result
+    return frozendict(result)
 
 
 def _to_host(value: FloatND | IntND | BoolND) -> np.ndarray:
@@ -433,10 +438,10 @@ def _to_host(value: FloatND | IntND | BoolND) -> np.ndarray:
 
 def _assemble_dataframe(
     *,
-    regime_dfs: list[pd.DataFrame],
+    regime_dfs: tuple[pd.DataFrame, ...],
     state_names: tuple[StateName, ...],
     action_names: tuple[ActionName, ...],
-    member_value_names: Sequence[str] = (),
+    member_value_names: tuple[str, ...] = (),
 ) -> pd.DataFrame:
     """Combine regime DataFrames, add missing columns, reorder, and sort."""
     if not regime_dfs:
@@ -486,7 +491,7 @@ def _reorder_columns(
     df: pd.DataFrame,
     state_names: tuple[StateName, ...],
     action_names: tuple[ActionName, ...],
-    member_value_names: Sequence[str] = (),
+    member_value_names: tuple[str, ...] = (),
 ) -> pd.DataFrame:
     """Reorder columns: id, period, regime_name, role, value, states, actions, rest.
 
