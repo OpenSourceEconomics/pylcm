@@ -161,7 +161,7 @@ def canonicalize_phased_regimes(
             )
 
     if errors:
-        raise ModelInitializationError(format_messages(sorted(set(errors))))
+        raise ModelInitializationError(format_messages(tuple(sorted(set(errors)))))
 
     return frozendict(canonical_specs)
 

@@ -3160,6 +3160,9 @@ def test_current_iid_adapter_contract_preserves_canonical_decision_transport() -
             "src/_lcm/solution/backward_induction.py"
         ),
         "src/_lcm/simulation/simulate.py": _parse("src/_lcm/simulation/simulate.py"),
+        "src/_lcm/simulation/gated_routing.py": _parse(
+            "src/_lcm/simulation/gated_routing.py"
+        ),
     }
     assert hasattr(direct_flow, "current_iid_adapter_errors")
     assert direct_flow.current_iid_adapter_errors(trees=trees) == []
@@ -3267,6 +3270,7 @@ def test_current_iid_adapter_rejects_rewiring(
             "src/_lcm/solution/grid_search.py",
             "src/_lcm/solution/backward_induction.py",
             "src/_lcm/simulation/simulate.py",
+            "src/_lcm/simulation/gated_routing.py",
         )
     }
     assert direct_flow.current_iid_adapter_errors(trees=trees) == []

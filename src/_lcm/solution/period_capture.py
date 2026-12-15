@@ -27,11 +27,11 @@ reports fidelity `logical`; `replay_period_on_recorded_layout` reinstates the
 recorded layout from these descriptors and reports `layout`.
 """
 
+import dataclasses
 import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict
 
 import jax
 import numpy as np
@@ -46,6 +46,7 @@ from _lcm.typing import (
     DataclassInstance,
     FlatParams,
     FloatND,
+    ReadOnlyHostArray,
     RegimeName,
     ShardingTree,
     ValueTemplate,
@@ -53,6 +54,24 @@ from _lcm.typing import (
 from lcm.solver_api import ArtifactKey
 
 type PeriodCaptureTarget = tuple[RegimeName, int]
+
+# The value of one period-kernel input field, the fields of the host-array form
+# a public replay reads back included.
+type KernelArgument = (
+    RegimeName
+    | int
+    | bool
+    | StateActionSpace
+    | FlatParams
+    | TimeAxis
+    | logging.Logger
+    | frozenset[ArtifactKey]
+    | frozendict[RegimeName, ContinuationPayload]
+    | frozendict[tuple[RegimeName, RegimeName], FloatND]
+    | frozendict[RegimeName, ValueTemplate]
+    | frozendict[RegimeName, FloatND]
+    | frozendict[RegimeName, ReadOnlyHostArray | jax.ShapeDtypeStruct]
+)
 
 # Shardings laid out like a compiled executable's inputs or outputs, whose nodes
 # may be registered dataclasses such as `EGMCarry`.
@@ -65,7 +84,8 @@ type CompiledShardingTree = (  # noqa: IMM002 - jax: compiled executables report
 )
 
 
-class PeriodKernelContext(TypedDict):
+@dataclass(frozen=True, kw_only=True)
+class PeriodKernelContext:
     """The inputs of one regime-period other than its own and next value arrays."""
 
     regime_name: RegimeName
@@ -95,7 +115,21 @@ class PeriodKernelContext(TypedDict):
     selected_artifact_keys: frozenset[ArtifactKey]
     """Artifacts the result retention selects."""
 
+    def arguments(self) -> frozendict[str, KernelArgument]:
+        """Return every field by name, the tree a capture records and restores.
 
+        A capture describes and restores the array leaves of this mapping, so
+        their paths read like the keyword arguments the period adapter takes.
+        """
+        return frozendict(
+            {
+                field.name: getattr(self, field.name)
+                for field in dataclasses.fields(self)
+            }
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
 class PeriodCompileInputs(PeriodKernelContext):
     """The inputs one regime-period's cores are lowered against."""
 
@@ -108,13 +142,14 @@ class PeriodCompileInputs(PeriodKernelContext):
     """
 
 
+@dataclass(frozen=True, kw_only=True)
 class PeriodKernelKwargs(PeriodCompileInputs):
     """The arguments the backward loop hands one regime's period adapter."""
 
     logger: logging.Logger
     """Logger the adapter reports through."""
 
-    period_solution: dict[RegimeName, FloatND]
+    period_solution: frozendict[RegimeName, FloatND]
     """Value arrays of the regimes already solved in this period."""
 
 
@@ -334,16 +369,16 @@ def describe_array_leaves(
     rebuilds it as.
     """
     flattened = (
-        {
-            **tree,
-            "next_regime_to_V_arr": padded_next_values(
-                next_regime_to_V_arr=tree["next_regime_to_V_arr"],
+        dataclasses.replace(
+            tree,
+            next_regime_to_V_arr=padded_next_values(
+                next_regime_to_V_arr=tree.next_regime_to_V_arr,
                 templates=next_value_templates,
             ),
-        }
+        )
         if next_value_templates
         else tree
-    )
+    ).arguments()
     described: list[LeafLayoutDescriptor] = []
     for path, leaf in jax.tree_util.tree_flatten_with_path(flattened)[0]:
         if not isinstance(leaf, jax.Array | jax.ShapeDtypeStruct):
@@ -461,7 +496,9 @@ def capture_kernel_inputs(
         obj={
             "regime": regime,
             "period": period,
-            "kernel_kwargs": kernel_kwargs,
+            # Pickled as the plain mapping captures have always held.
+            "kernel_kwargs": dict(kernel_kwargs.arguments())
+            | {"period_solution": dict(kernel_kwargs.period_solution)},
             # A pickled array keeps no sharding, so a template keeps none either.
             "next_value_templates": {
                 name: jax.ShapeDtypeStruct(template.shape, template.dtype)

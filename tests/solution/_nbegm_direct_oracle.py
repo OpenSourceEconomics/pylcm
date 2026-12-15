@@ -223,14 +223,14 @@ def ride_along_kernel(
     kernel_kwargs = payload.kernel_kwargs
     kernel = regime.solution.period_kernels[period]
     return kernel, {
-        "state_action_space": kernel_kwargs["state_action_space"],
+        "state_action_space": kernel_kwargs.state_action_space,
         "next_regime_to_V_arr": computed_next_values(
-            next_regime_to_V_arr=kernel_kwargs["next_regime_to_V_arr"]
+            next_regime_to_V_arr=kernel_kwargs.next_regime_to_V_arr
         ),
-        "next_regime_to_continuation": kernel_kwargs["next_regime_to_continuation"],
-        "flat_params": kernel_kwargs["flat_params"],
+        "next_regime_to_continuation": kernel_kwargs.next_regime_to_continuation,
+        "flat_params": kernel_kwargs.flat_params,
         "period": period,
-        "ages": kernel_kwargs["ages"],
+        "ages": kernel_kwargs.ages,
     }
 
 

@@ -37,14 +37,10 @@ def flatten_regime_namespace(
 ) -> frozendict[QualifiedName, UserParamsLeaf]: ...
 @overload
 def flatten_regime_namespace[Leaf](
-    d: dict[RegimeName, dict[str, Leaf]]
-    | frozendict[RegimeName, frozendict[str, Leaf]],
+    d: frozendict[RegimeName, frozendict[str, Leaf]],
 ) -> frozendict[QualifiedName, Leaf]: ...
 def flatten_regime_namespace[Leaf](
-    d: ParamsTemplate
-    | UserParams
-    | dict[RegimeName, dict[str, Leaf]]
-    | frozendict[RegimeName, frozendict[str, Leaf]],
+    d: ParamsTemplate | UserParams | frozendict[RegimeName, frozendict[str, Leaf]],
 ) -> (
     frozendict[QualifiedName, str]
     | frozendict[QualifiedName, UserParamsLeaf]
@@ -67,7 +63,7 @@ def flatten_regime_namespace[Leaf](
 
 
 def unflatten_regime_namespace[Leaf](
-    d: dict[QualifiedName, Leaf],
+    d: frozendict[QualifiedName, Leaf],
 ) -> frozendict[RegimeName, frozendict[str, Leaf]]:
     """Unflatten two-part qualified names back to a regime-keyed mapping.
 
@@ -80,4 +76,4 @@ def unflatten_regime_namespace[Leaf](
         it.
 
     """
-    return unflatten_from_qnames(frozendict(d))
+    return unflatten_from_qnames(d)

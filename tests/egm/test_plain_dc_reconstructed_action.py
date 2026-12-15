@@ -187,14 +187,14 @@ def _capture_period(
     assert kernel.source_period == period
     assert kernel.continuation_target == "child"
     return kernel, {
-        "state_action_space": inputs["state_action_space"],
+        "state_action_space": inputs.state_action_space,
         "next_regime_to_V_arr": computed_next_values(
-            next_regime_to_V_arr=inputs["next_regime_to_V_arr"]
+            next_regime_to_V_arr=inputs.next_regime_to_V_arr
         ),
-        "next_regime_to_continuation": inputs["next_regime_to_continuation"],
-        "flat_params": inputs["flat_params"],
-        "period": inputs["period"],
-        "ages": inputs["ages"],
+        "next_regime_to_continuation": inputs.next_regime_to_continuation,
+        "flat_params": inputs.flat_params,
+        "period": inputs.period,
+        "ages": inputs.ages,
     }
 
 

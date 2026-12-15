@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "c24868ddde337746c9b44d6331fc16db03e8c2fe9d2e8e2be8fb00c70a497ff5",
+  "source_inventory_sha256": "85eec12c6301ab3c2daf9b49ed5613abbd63927505b790e6416bc779cedde3f7",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -242,7 +242,7 @@
     },
     {
       "path": "src/_lcm/grids/continuous.py",
-      "sha256": "bab7ac7512becd2857010a1bdfc220e1e612abb1151f2ea5ce11f326cc30ac32"
+      "sha256": "a4edb42c8879e73c375965414b56633d6f1b9a2f3d0482ceaf6afda256135ef0"
     },
     {
       "path": "src/_lcm/grids/coordinates.py",
@@ -254,7 +254,7 @@
     },
     {
       "path": "src/_lcm/grids/piecewise.py",
-      "sha256": "412ce6536cb06a88d65e1ed06c194104619ec3d95e307b61c709eefb32bffebc"
+      "sha256": "17d58f0cd5bf4c7a63c8fabf4ea5c53de9d21b2d3c707c064886f5b7c79c9a16"
     },
     {
       "path": "src/_lcm/logsum.py",
@@ -262,7 +262,7 @@
     },
     {
       "path": "src/_lcm/model_processing.py",
-      "sha256": "cf57e21d4fbf4f5b9dfcde4f604b43621b01e73bff83d760376dec26efa11fc7"
+      "sha256": "20b8f4c4bce3c6bbdce011ad8d8dc474f7e477913130c3e50323b3cdfc107c71"
     },
     {
       "path": "src/_lcm/optimization/golden_section.py",
@@ -274,11 +274,11 @@
     },
     {
       "path": "src/_lcm/params/processing.py",
-      "sha256": "91112429e5a59b613fe58068e44bfdb27d0d207ac4591fdb8aab984e73785c23"
+      "sha256": "86c212db0299961e418257972a653d2ef9296d9f9783d81ab8e480281b894933"
     },
     {
       "path": "src/_lcm/params/regime_template.py",
-      "sha256": "a024bab262d06c26073ba32dcb53e83553a90dd64accc5cdce890a803dd57f9a"
+      "sha256": "5dfbc12a63c2017a396f98e32a44d7000acabe646ceaea156d3957a2e8672b7b"
     },
     {
       "path": "src/_lcm/persistence/solution.py",
@@ -346,7 +346,7 @@
     },
     {
       "path": "src/_lcm/regime_building/processing.py",
-      "sha256": "bbf09422098f165be23dd2d22a6eedd7b202d9ff581909f34d07c0dcbb821467"
+      "sha256": "3b5dcd3708b3cad60abcba181f779b7f378f50e2f8b21276a6209dbc4b29bbb0"
     },
     {
       "path": "src/_lcm/regime_building/zero_safe.py",
@@ -442,7 +442,7 @@
     },
     {
       "path": "src/_lcm/simulation/initial_conditions.py",
-      "sha256": "d62258658085829b53dd4f97ea0becea3718fe381a85f84102961cb971deeb6d"
+      "sha256": "72d873bbc467f2680fdb42c29779e4715286480341e19706657f682086ca73d1"
     },
     {
       "path": "src/_lcm/simulation/membership.py",
@@ -550,7 +550,7 @@
     },
     {
       "path": "src/_lcm/solution/backward_induction.py",
-      "sha256": "fec8fcc354ca3f6bbacacc99277a5f19f1a6dd9c6d17170bf7dbf7236163cd74"
+      "sha256": "19551bcbb3555aa2d1a5adae7f7ab9121ff1f0ba608ab9ebd4695e7b66462e84"
     },
     {
       "path": "src/_lcm/solution/collective_action_reduction.py",
@@ -622,7 +622,7 @@
     },
     {
       "path": "src/_lcm/solution/period_replay.py",
-      "sha256": "ac6007ea7e986deae23186585f2d0bc0794902cadae82c9950d6b4a1626b2a81"
+      "sha256": "6069c8b448acce614219154b8d1535dcf668a460cee0558f1bcfffb0bbbabf76"
     },
     {
       "path": "src/_lcm/solution/preconditions.py",
@@ -678,7 +678,7 @@
     },
     {
       "path": "src/_lcm/utils/namespace.py",
-      "sha256": "ecf02844f946c72d42a74d773d20abe98a0dac5ba5b39deb742cdd4701c7ea9a"
+      "sha256": "4b235ac066df7269dc19b05de30380a538c6337e14cfa3e7961d48f0219e692a"
     },
     {
       "path": "src/_lcm/variables.py",
@@ -706,7 +706,7 @@
     },
     {
       "path": "src/lcm/consumption_savings_regime.py",
-      "sha256": "751e18767bccd13540094eb5e518503c0d029faed30bf05a818c1f8c1cc01e21"
+      "sha256": "032368aa655c6de942484352b5b81806bb7c55ba0c65020f887c4820ecc41cab"
     },
     {
       "path": "src/lcm/grids.py",

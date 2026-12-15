@@ -257,7 +257,9 @@ class RunPeriodKernelKwargs(TypedDict):
     next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
-    period_solution: dict[backward_induction.RegimeName, backward_induction.FloatND]
+    period_solution: frozendict[
+        backward_induction.RegimeName, backward_induction.FloatND
+    ]
     retain_replay: bool
     selected_artifact_keys: frozenset[backward_induction.ArtifactKey]
     period_capture: NotRequired[backward_induction.CaptureContext | None]

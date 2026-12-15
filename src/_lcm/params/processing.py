@@ -748,7 +748,9 @@ def _validated_arg_names(
     — a nested mapping at this depth means the user nested params one level too
     deep.
     """
-    if errors := path_segment_name_errors(kind=f"{func_name!r} argument", names=params):
+    if errors := path_segment_name_errors(
+        kind=f"{func_name!r} argument", names=tuple(sorted(params))
+    ):
         raise InvalidNameError(errors[0])
     arg_names: set[ReferenceName] = set()
     for arg_name, leaf in params.items():
@@ -788,8 +790,8 @@ def _fail_if_template_names_invalid(
             )
 
     if errors := [
-        *path_segment_name_errors(kind="Regime", names=sorted(regime_names)),
-        *path_segment_name_errors(kind="Function", names=sorted(function_names)),
+        *path_segment_name_errors(kind="Regime", names=tuple(sorted(regime_names))),
+        *path_segment_name_errors(kind="Function", names=tuple(sorted(function_names))),
     ]:
         raise InvalidNameError(errors[0])
 

@@ -158,7 +158,7 @@ class _DispatchCallback(Protocol):
         ],
         logger: logging.Logger,
         next_edge_to_V_arr: frozendict[engine._EdgeKey, engine.FloatND],
-        period_solution: dict[engine.RegimeName, engine.FloatND],
+        period_solution: frozendict[engine.RegimeName, engine.FloatND],
         retain_replay: bool,
         selected_artifact_keys: frozenset[engine.ArtifactKey],
         period_capture: engine.CaptureContext | None = ...,

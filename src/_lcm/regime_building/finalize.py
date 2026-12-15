@@ -549,7 +549,7 @@ def _fail_if_a_joint_coordinate_is_a_discrete_state(
         )
     )
     if error_messages:
-        raise RegimeInitializationError(format_messages(error_messages))
+        raise RegimeInitializationError(format_messages(tuple(error_messages)))
 
 
 def _compose_case_piece_outputs(

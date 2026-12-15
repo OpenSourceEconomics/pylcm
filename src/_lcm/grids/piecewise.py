@@ -150,7 +150,7 @@ def _integer_point_counts(
         if isinstance(value, bool) or not isinstance(value, int)
     ]
     if errors:
-        raise GridInitializationError(format_messages(errors))
+        raise GridInitializationError(format_messages(tuple(errors)))
     return tuple(points_per_segment)
 
 

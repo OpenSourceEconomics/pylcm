@@ -297,7 +297,7 @@ def merge_model_slots(
             )
 
     if errors:
-        raise ModelInitializationError(format_messages(errors))
+        raise ModelInitializationError(format_messages(tuple(errors)))
     missing_outputs = set(output_only_functions) - resolved_outputs
     if missing_outputs:
         raise ModelInitializationError(

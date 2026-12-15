@@ -75,14 +75,14 @@ def _capture_with_checks_off(
     kernel = model._regimes[regime_name].solution.period_kernels[0]
     assert isinstance(kernel, _DCEGMPeriodKernel | _EGMPeriodKernel)
     return kernel, {
-        "state_action_space": inputs["state_action_space"],
+        "state_action_space": inputs.state_action_space,
         "next_regime_to_V_arr": computed_next_values(
-            next_regime_to_V_arr=inputs["next_regime_to_V_arr"]
+            next_regime_to_V_arr=inputs.next_regime_to_V_arr
         ),
-        "next_regime_to_continuation": inputs["next_regime_to_continuation"],
-        "flat_params": inputs["flat_params"],
-        "period": inputs["period"],
-        "ages": inputs["ages"],
+        "next_regime_to_continuation": inputs.next_regime_to_continuation,
+        "flat_params": inputs.flat_params,
+        "period": inputs.period,
+        "ages": inputs.ages,
     }
 
 

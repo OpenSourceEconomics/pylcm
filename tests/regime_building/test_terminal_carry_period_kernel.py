@@ -9,7 +9,7 @@ kernel that already publishes that key is refused rather than overwritten.
 """
 
 from collections.abc import Mapping
-from typing import Unpack, cast
+from typing import cast
 
 import jax.numpy as jnp
 import pytest
@@ -24,7 +24,6 @@ from _lcm.execution.core_program import (
 )
 from _lcm.execution.output_layout import VALUE
 from _lcm.regime_building.processing import _TerminalCarryPeriodKernel
-from _lcm.solution.period_capture import PeriodKernelKwargs
 from _lcm.typing import ArtifactPayload, FlatParams
 from _lcm.utils.logging import get_logger
 from lcm.ages import AgeGrid
@@ -55,7 +54,7 @@ class _StubKernel:
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _StubKernel:  # noqa: ARG002
         return self
 
-    def __call__(self, **kwargs: Unpack[PeriodKernelKwargs]) -> object:  # noqa: ARG002, PAN001 - rejection witness returns an unrelated object
+    def __call__(self, **kwargs: object) -> object:  # noqa: ARG002, PAN001 - rejection witness takes and returns unrelated objects
         return self.output
 
 

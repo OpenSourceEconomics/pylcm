@@ -368,7 +368,7 @@ def build_seam(*, kind: ResourceKind, x64: bool) -> Seam:
         with mock.patch.dict(os.environ, environment):
             model.solve(params=params, log_level="off", runtime_checks=False)
         payload = _load_capture_payload(directory=Path(directory) / "parent@0")
-    carry = payload.kernel_kwargs["next_regime_to_continuation"]["child"]
+    carry = payload.kernel_kwargs.next_regime_to_continuation["child"]
     if not isinstance(carry, EGMCarry):
         raise TypeError("The captured child continuation is not an EGM carry.")
     kernel = model._regimes["parent"].solution.period_kernels[0]

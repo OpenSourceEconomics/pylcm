@@ -956,7 +956,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                                 next_regime_to_continuation=next_regime_to_continuation,
                                 logger=logger,
                                 next_edge_to_V_arr=next_edge_to_V_arr,
-                                period_solution=period_solution,
+                                period_solution=frozendict(period_solution),
                                 retain_replay=_regime_retains_replay(
                                     regime=regime,
                                     retain_replay=retain_replay,
@@ -1625,7 +1625,7 @@ def _run_period_kernel(
     next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
     logger: logging.Logger,
     next_edge_to_V_arr: frozendict[_EdgeKey, FloatND],
-    period_solution: dict[RegimeName, FloatND],
+    period_solution: frozendict[RegimeName, FloatND],
     retain_replay: bool,
     selected_artifact_keys: frozenset[ArtifactKey],
     period_capture: CaptureContext | None = None,
@@ -1668,20 +1668,20 @@ def _run_period_kernel(
 
     # Captured before the period-specific state axes are substituted below. Replay
     # re-enters this funnel with capture explicitly disabled.
-    kernel_kwargs: PeriodKernelKwargs = {
-        "regime_name": regime_name,
-        "period": period,
-        "state_action_space": state_action_space,
-        "flat_params": flat_params,
-        "ages": ages,
-        "next_regime_to_V_arr": next_regime_to_V_arr,
-        "next_regime_to_continuation": next_regime_to_continuation,
-        "logger": logger,
-        "next_edge_to_V_arr": next_edge_to_V_arr,
-        "period_solution": period_solution,
-        "retain_replay": retain_replay,
-        "selected_artifact_keys": selected_artifact_keys,
-    }
+    kernel_kwargs = PeriodKernelKwargs(
+        regime_name=regime_name,
+        period=period,
+        state_action_space=state_action_space,
+        flat_params=flat_params,
+        ages=ages,
+        next_regime_to_V_arr=next_regime_to_V_arr,
+        next_regime_to_continuation=next_regime_to_continuation,
+        logger=logger,
+        next_edge_to_V_arr=next_edge_to_V_arr,
+        period_solution=period_solution,
+        retain_replay=retain_replay,
+        selected_artifact_keys=selected_artifact_keys,
+    )
     entry = capture_public_entry(
         context=period_capture,
         regime=regime,

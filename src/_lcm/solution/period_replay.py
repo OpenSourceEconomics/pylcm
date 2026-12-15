@@ -179,23 +179,48 @@ def replay_period(*, directory: Path) -> PeriodReplay:
     kernel_kwargs = payload.kernel_kwargs
     core_tile_widths = payload.core_tile_widths
 
-    output = _run_period_kernel(
+    output = run_recorded_period(
         regime=regime,
-        capture_target=None,
         compiled_cores=_compile_cores_for_one_period(
             regime=regime,
             period=period,
             kernel_kwargs=kernel_kwargs,
             core_tile_widths=core_tile_widths,
         ),
-        **kernel_kwargs,
+        kernel_kwargs=kernel_kwargs,
     )
     return PeriodReplay(
-        regime_name=kernel_kwargs["regime_name"],
+        regime_name=kernel_kwargs.regime_name,
         period=period,
-        age=age_at(ages=kernel_kwargs["ages"], step=period),
+        age=age_at(ages=kernel_kwargs.ages, step=period),
         output=output,
         scope="logical",
+    )
+
+
+def run_recorded_period(
+    *,
+    regime: Regime,
+    compiled_cores: frozendict[str, PlannedCore],
+    kernel_kwargs: PeriodKernelKwargs,
+) -> KernelOutput:
+    """Dispatch one recorded regime-period through the solve's own funnel."""
+    return _run_period_kernel(
+        regime=regime,
+        regime_name=kernel_kwargs.regime_name,
+        period=kernel_kwargs.period,
+        compiled_cores=compiled_cores,
+        capture_target=None,
+        state_action_space=kernel_kwargs.state_action_space,
+        flat_params=kernel_kwargs.flat_params,
+        ages=kernel_kwargs.ages,
+        next_regime_to_V_arr=kernel_kwargs.next_regime_to_V_arr,
+        next_regime_to_continuation=kernel_kwargs.next_regime_to_continuation,
+        logger=kernel_kwargs.logger,
+        next_edge_to_V_arr=kernel_kwargs.next_edge_to_V_arr,
+        period_solution=kernel_kwargs.period_solution,
+        retain_replay=kernel_kwargs.retain_replay,
+        selected_artifact_keys=kernel_kwargs.selected_artifact_keys,
     )
 
 
@@ -222,17 +247,16 @@ def _load_capture_payload(*, directory: Path) -> PeriodCapturePayload:
         msg = "A period capture payload must be a dictionary."
         raise TypeError(msg)
     _fail_if_capture_entries_are_malformed(payload)
-    kernel_kwargs: PeriodKernelKwargs = payload["kernel_kwargs"]
+    raw = payload["kernel_kwargs"]
+    held = raw["next_regime_to_V_arr"]
     core_tile_widths = _normalize_core_tile_widths(raw=payload["core_tile_widths"])
     if "next_value_templates" in payload:
         # The capture held only the values the solve had computed. Every other
         # regime keeps its place as a template on the default device, where
         # every unpickled array lands; no program reads it, and nothing is
         # allocated for it.
-        kernel_kwargs = kernel_kwargs.copy()
-        held = kernel_kwargs["next_regime_to_V_arr"]
         default = jax.sharding.make_single_device_sharding(jax.devices()[0])
-        kernel_kwargs["next_regime_to_V_arr"] = frozendict(
+        held = frozendict(
             {
                 name: held[name]
                 if name in held
@@ -242,6 +266,13 @@ def _load_capture_payload(*, directory: Path) -> PeriodCapturePayload:
                 for name, template in payload["next_value_templates"].items()
             }
         )
+    kernel_kwargs = PeriodKernelKwargs(
+        **raw
+        | {
+            "next_regime_to_V_arr": held,
+            "period_solution": frozendict(raw["period_solution"]),
+        }
+    )
     layouts = payload.get(LAYOUTS_KEY)
     if layouts is not None and not isinstance(layouts, PeriodLayouts):
         msg = f"A capture's {LAYOUTS_KEY!r} block must be a PeriodLayouts."
@@ -380,12 +411,12 @@ def _compile_cores_for_one_period(
     )
     graph = select_programs(
         graph=core_program_graph(kernel=period_kernel),
-        retain_replay=kernel_kwargs["retain_replay"],
-        selected_artifact_keys=kernel_kwargs["selected_artifact_keys"],
+        retain_replay=kernel_kwargs.retain_replay,
+        selected_artifact_keys=kernel_kwargs.selected_artifact_keys,
     )
     if any(program.invariant_binding is not None for program in graph.values()):
         msg = (
-            f"Regime {kernel_kwargs['regime_name']!r} is solved one invariant code "
+            f"Regime {kernel_kwargs.regime_name!r} is solved one invariant code "
             f"at a time in period {period}, and such a period cannot be replayed."
         )
         raise ExecutionPlanningError(msg)
@@ -407,8 +438,8 @@ def _compile_cores_for_one_period(
             program=materialized, producers=frozendict(producers)
         )
         widths = captured_widths[core_name]
-        source_value_template = kernel_kwargs["next_regime_to_V_arr"][
-            kernel_kwargs["regime_name"]
+        source_value_template = kernel_kwargs.next_regime_to_V_arr[
+            kernel_kwargs.regime_name
         ]
         input_transfer_plan = (
             _restore_input_transfer_plan(
@@ -434,7 +465,7 @@ def _compile_cores_for_one_period(
             program=materialized,
             tile_widths=widths,
             source_value_template=source_value_template,
-            source=(kernel_kwargs["regime_name"], period, core_name),
+            source=(kernel_kwargs.regime_name, period, core_name),
             input_transfer_plan=input_transfer_plan,
             abstract_inputs=input_transfer_plan is not None,
         )
@@ -446,7 +477,7 @@ def _compile_cores_for_one_period(
         state_order = state_action_space.state_names
         layout = resolve_output_layout(
             core_key=core_name,
-            value_template=context.next_regime_to_V_arr[kernel_kwargs["regime_name"]],
+            value_template=context.next_regime_to_V_arr[kernel_kwargs.regime_name],
             state_order=state_order,
             output_roles=resolved.output_roles,
         )
@@ -466,9 +497,7 @@ def _compile_cores_for_one_period(
             lowered=lowered,
             output_roles=resolved.output_roles,
             layout=layout,
-            label=(
-                f"{kernel_kwargs['regime_name']} {core_name} (replay period {period})"
-            ),
+            label=(f"{kernel_kwargs.regime_name} {core_name} (replay period {period})"),
         )
         executable = lowered.compile()
         compiled[core_name] = _attach_resolved_output_layout(
@@ -499,16 +528,16 @@ def _core_build_context_for_one_period(
     # builder neither reads nor asserts it.
     edge_kwargs = _edge_kwargs(
         regime=regime,
-        regime_name=kernel_kwargs["regime_name"],
-        next_edge_to_V_arr=kernel_kwargs["next_edge_to_V_arr"],
+        regime_name=kernel_kwargs.regime_name,
+        next_edge_to_V_arr=kernel_kwargs.next_edge_to_V_arr,
     )
     return CoreBuildContext(
-        state_action_space=kernel_kwargs["state_action_space"],
-        next_regime_to_V_arr=kernel_kwargs["next_regime_to_V_arr"],
-        next_regime_to_continuation=kernel_kwargs["next_regime_to_continuation"],
-        flat_params=kernel_kwargs["flat_params"],
+        state_action_space=kernel_kwargs.state_action_space,
+        next_regime_to_V_arr=kernel_kwargs.next_regime_to_V_arr,
+        next_regime_to_continuation=kernel_kwargs.next_regime_to_continuation,
+        flat_params=kernel_kwargs.flat_params,
         period=period,
-        ages=kernel_kwargs["ages"],
+        ages=kernel_kwargs.ages,
         edge_regime_to_V_arr=edge_kwargs.get("edge_regime_to_V_arr"),
     )
 
@@ -565,16 +594,15 @@ def replay_period_on_recorded_layout(
     kernel_kwargs, compiled_cores = prepare_recorded_period(
         payload=payload, directory=directory, devices=tuple(devices)
     )
-    output = _run_period_kernel(
+    output = run_recorded_period(
         regime=payload.regime,
-        capture_target=None,
         compiled_cores=compiled_cores,
-        **kernel_kwargs,
+        kernel_kwargs=kernel_kwargs,
     )
     return PeriodReplay(
-        regime_name=kernel_kwargs["regime_name"],
+        regime_name=kernel_kwargs.regime_name,
         period=payload.period,
-        age=age_at(ages=kernel_kwargs["ages"], step=payload.period),
+        age=age_at(ages=kernel_kwargs.ages, step=payload.period),
         output=output,
         scope="layout",
     )
@@ -815,7 +843,7 @@ def _restore_recorded_layout(
     outright. Its placement is checked all the same, so a backend whose default
     differs from the recorded one is caught rather than silently accepted.
     """
-    flat, treedef = jax.tree_util.tree_flatten_with_path(kernel_kwargs)
+    flat, treedef = jax.tree_util.tree_flatten_with_path(kernel_kwargs.arguments())
     by_path = {descriptor.tree_path: descriptor for descriptor in leaves}
     restored: list[_KernelKwargsLeaf] = []
     for path, leaf in flat:
@@ -859,7 +887,7 @@ def _restore_recorded_layout(
             label=f"restored input {key}",
         )
         restored.append(placed)
-    return cast("PeriodKernelKwargs", jax.tree.unflatten(treedef, restored))
+    return PeriodKernelKwargs(**jax.tree.unflatten(treedef, restored))
 
 
 def _restore_state_action_space_layout(
@@ -885,9 +913,9 @@ def _restore_state_action_space_layout(
         ValueError: A runtime-points parameter disagrees with the captured grid.
 
     """
-    regime_name = kernel_kwargs["regime_name"]
-    regime_params = kernel_kwargs["flat_params"][regime_name]
-    template_sharding = kernel_kwargs["next_regime_to_V_arr"][regime_name].sharding
+    regime_name = kernel_kwargs.regime_name
+    regime_params = kernel_kwargs.flat_params[regime_name]
+    template_sharding = kernel_kwargs.next_regime_to_V_arr[regime_name].sharding
     plan = (
         _RegimeSharding(
             mesh=template_sharding.mesh,
@@ -914,10 +942,10 @@ def _restore_state_action_space_layout(
             return jax.device_put(grid, plan.state_sharding(name))
         return grid
 
-    space: StateActionSpace = kernel_kwargs["state_action_space"]
-    return {
-        **kernel_kwargs,
-        "state_action_space": space.replace(
+    space: StateActionSpace = kernel_kwargs.state_action_space
+    return dataclasses.replace(
+        kernel_kwargs,
+        state_action_space=space.replace(
             states=frozendict(
                 {
                     name: placed(name=name, grid=grid)
@@ -931,7 +959,7 @@ def _restore_state_action_space_layout(
                 }
             ),
         ),
-    }
+    )
 
 
 def _assert_cores_match_recorded_layout(

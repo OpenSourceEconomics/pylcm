@@ -3945,7 +3945,7 @@ def _fail_if_a_law_reads_a_draw_the_edge_lacks(
             and (target, state) not in source_draws
         ]
     if errors:
-        raise ModelInitializationError(format_messages(errors))
+        raise ModelInitializationError(format_messages(tuple(errors)))
 
 
 def _rouwenhorst_node_mismatch_error(
@@ -6949,19 +6949,23 @@ def _partition_phase_functions(
     next_regime_cells_by_target: dict[
         RegimeName, UserFunction | _CoarseTransitionCell
     ] = {}
-    state_law_bundles: dict[RegimeName, dict[TransitionFunctionName, UserFunction]] = {}
+    state_law_bundles: dict[
+        RegimeName, frozendict[TransitionFunctionName, UserFunction]
+    ] = {}
     for target_regime_name, bundle in nested_transitions.items():
         if "next_regime" in bundle:
             next_regime_cells_by_target[target_regime_name] = bundle["next_regime"]
-        laws = {
-            law_name: cast("UserFunction", law)
-            for law_name, law in bundle.items()
-            if law_name != "next_regime"
-        }
+        laws = frozendict(
+            {
+                law_name: cast("UserFunction", law)
+                for law_name, law in bundle.items()
+                if law_name != "next_regime"
+            }
+        )
         if laws:
             state_law_bundles[target_regime_name] = laws
 
-    flat_nested_transitions = flatten_regime_namespace(state_law_bundles)
+    flat_nested_transitions = flatten_regime_namespace(frozendict(state_law_bundles))
 
     all_functions: dict[str, UserFunction] = {
         **functions,
@@ -7404,7 +7408,7 @@ def _process_regime_core(
         }
     )
 
-    transitions = unflatten_regime_namespace(internal_transition)
+    transitions = unflatten_regime_namespace(frozendict(internal_transition))
 
     transition_plans = _build_transition_plans(
         carried_order=carried_order,
@@ -9393,7 +9397,7 @@ def _validate_categoricals(
     error_messages.extend(_ordered_flag_errors(user_regimes=user_regimes))
 
     if error_messages:
-        raise ModelInitializationError(format_messages(error_messages))
+        raise ModelInitializationError(format_messages(tuple(error_messages)))
 
 
 def compute_merged_discrete_categories(

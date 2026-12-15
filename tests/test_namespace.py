@@ -55,7 +55,7 @@ def test_stripping_the_regime_prefix_preserves_per_target_depth() -> None:
 
 
 def test_unflatten_regime_namespace_freezes_both_levels() -> None:
-    result = unflatten_regime_namespace({"alive__utility": 3})
+    result = unflatten_regime_namespace(frozendict({"alive__utility": 3}))
     assert isinstance(result, frozendict)
     assert isinstance(result["alive"], frozendict)
     assert result["alive"]["utility"] == 3

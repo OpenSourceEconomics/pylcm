@@ -673,7 +673,7 @@ def fail_if_a_joint_target_is_unreachable(
         if target_name not in targets
     ]
     if error_messages:
-        raise RegimeInitializationError(format_messages(error_messages))
+        raise RegimeInitializationError(format_messages(tuple(error_messages)))
 
 
 def _declares_a_household(regime: Regime) -> bool:
@@ -715,7 +715,7 @@ def _validate_members(regime: Regime) -> None:
     error_messages.extend(_collective_weights_errors(regime=regime, members=members))
 
     if error_messages:
-        raise RegimeInitializationError(format_messages(error_messages))
+        raise RegimeInitializationError(format_messages(tuple(error_messages)))
 
 
 def _fail_if_taste_shocks_lack_one_decider(
@@ -866,7 +866,7 @@ def _validate_gated_edges(*, regime: Regime, law: RegimeLaw) -> None:
         elif not callable(edge.gate):
             error_messages.append(f"{prefix}the gate must be a callable.")
         error_messages.extend(
-            path_segment_name_errors(kind=f"{prefix}route", names=edge.legs)
+            path_segment_name_errors(kind=f"{prefix}route", names=tuple(edge.legs))
         )
         if not edge.legs:
             error_messages.append(f"{prefix}must declare at least one leg.")
@@ -885,7 +885,7 @@ def _validate_gated_edges(*, regime: Regime, law: RegimeLaw) -> None:
             )
 
     if error_messages:
-        raise RegimeInitializationError(format_messages(error_messages))
+        raise RegimeInitializationError(format_messages(tuple(error_messages)))
 
 
 def _fail_if_gated_edge_source_out_of_scope(regime: Regime) -> None:
@@ -949,7 +949,7 @@ def _validate_mapping_contents(regime: Regime) -> None:
     ]
 
     if error_messages:
-        msg = format_messages(error_messages)
+        msg = format_messages(tuple(error_messages))
         raise RegimeInitializationError(msg)
 
 
@@ -969,7 +969,7 @@ def _validate_logical_consistency(regime: Regime) -> None:
     ]
     error_messages.extend(
         path_segment_name_errors(
-            kind="Function and constraint", names=all_function_names
+            kind="Function and constraint", names=tuple(all_function_names)
         )
     )
 
@@ -984,7 +984,7 @@ def _validate_logical_consistency(regime: Regime) -> None:
     error_messages.extend(
         path_segment_name_errors(
             kind="State and action",
-            names=[*regime.states.keys(), *regime.actions.keys()],
+            names=(*regime.states, *regime.actions),
         )
     )
 
@@ -995,7 +995,7 @@ def _validate_logical_consistency(regime: Regime) -> None:
     )
 
     if error_messages:
-        msg = format_messages(error_messages)
+        msg = format_messages(tuple(error_messages))
         raise RegimeInitializationError(msg)
 
 
@@ -1028,7 +1028,7 @@ def _validate_law_consistency(
     )
 
     if error_messages:
-        msg = format_messages(error_messages)
+        msg = format_messages(tuple(error_messages))
         raise RegimeInitializationError(msg)
 
 
@@ -1790,7 +1790,7 @@ def _joint_transition_grammar_errors(regime: Regime) -> tuple[str, ...]:  # noqa
             if not isinstance(kernel_name, str):
                 error_messages.append(f"{prefix}: the node name must be a string.")
             elif node_name_errors := path_segment_name_errors(
-                kind=f"{prefix}: node", names=[kernel_name]
+                kind=f"{prefix}: node", names=(kernel_name,)
             ):
                 error_messages.extend(node_name_errors)
             elif (

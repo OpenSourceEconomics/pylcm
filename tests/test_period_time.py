@@ -12,13 +12,13 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
+from dags.tree import flatten_to_qnames
 
 import lcm
 import lcm.exceptions
 from _lcm.solution import period_replay
 from _lcm.time import ModelTime, coordinate_at
 from _lcm.typing import DataclassInstance
-from _lcm.utils.namespace import flatten_regime_namespace
 from _lcm_regime_finder.model_snapshot import read_model
 from lcm import component_jobs
 from lcm.consumption_savings_regime import ConsumptionSavingsRegime, LiquidMargin
@@ -5083,7 +5083,7 @@ def test_a_time_only_availability_is_proved_at_the_period_of_its_step(
         ),
         edges={},
     )
-    template = flatten_regime_namespace(model.get_params_template())
+    template = flatten_to_qnames(model.get_params_template())
     assert (
         "source__composition_action__destinations__self__utility_adjustment__penalty"
         in template

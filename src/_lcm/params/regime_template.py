@@ -1267,7 +1267,7 @@ def _discovered_params(
     # are read back from the flattened tree.
     if errors := path_segment_name_errors(
         kind=f"{name!r} argument" if kind is None else kind,
-        names=[arg for arg in dt.flatten_to_qnames(tree) if arg not in non_params],
+        names=tuple(arg for arg in dt.flatten_to_qnames(tree) if arg not in non_params),
     ):
         raise InvalidNameError(errors[0])
     # The check above admits no delimiter in a parameter's name, so every

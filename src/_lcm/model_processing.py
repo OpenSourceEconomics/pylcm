@@ -535,7 +535,9 @@ def validate_model_inputs(
     if not user_regimes:
         error_messages.append("At least one terminal regime must be provided.")
 
-    error_messages.extend(path_segment_name_errors(kind="Regime", names=user_regimes))
+    error_messages.extend(
+        path_segment_name_errors(kind="Regime", names=tuple(sorted(user_regimes)))
+    )
 
     # Assume all items in regimes are lcm.Regime instances beyond this point
     if not any(laws[name].terminal for name in user_regimes):
@@ -584,7 +586,7 @@ def validate_model_inputs(
             )
 
     if error_messages:
-        msg = format_messages(error_messages)
+        msg = format_messages(tuple(error_messages))
         raise ModelInitializationError(msg)
 
 
@@ -684,7 +686,7 @@ def _validate_function_usage(
                 "declare them in output_only_functions=."
             )
     if errors:
-        raise RegimeInitializationError(format_messages(errors))
+        raise RegimeInitializationError(format_messages(tuple(errors)))
 
 
 def _declared_edge_function_reads(

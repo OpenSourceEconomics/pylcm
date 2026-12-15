@@ -1,11 +1,9 @@
 """Internal validation plumbing for assembling error messages."""
 
-from collections.abc import Iterable, Sequence
-
 from dags.tree import QNAME_DELIMITER
 
 
-def format_messages(errors: str | Sequence[str]) -> str:
+def format_messages(errors: str | tuple[str, ...]) -> str:
     """Convert message or sequence of messages into a single string."""
     if isinstance(errors, str):
         formatted = errors
@@ -17,7 +15,7 @@ def format_messages(errors: str | Sequence[str]) -> str:
     return formatted
 
 
-def path_segment_name_errors(*, kind: str, names: Iterable[str]) -> tuple[str, ...]:
+def path_segment_name_errors(*, kind: str, names: tuple[str, ...]) -> tuple[str, ...]:
     """Collect the error for user-chosen names that cannot be a parameter-path segment.
 
     Parameter paths are joined with `QNAME_DELIMITER` and split on it again, so a

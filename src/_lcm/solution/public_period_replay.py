@@ -21,7 +21,6 @@ from _lcm.execution.workspace_planning import compiler_memory_reservation
 from _lcm.persistence.period import read_period_archive
 from _lcm.solution.backward_induction import (
     _build_base_state_action_spaces,
-    _run_period_kernel,
 )
 from _lcm.solution.period_capture import (
     CoreLayoutDescriptor,
@@ -34,7 +33,11 @@ from _lcm.solution.period_capture import (
     describe_array_leaves,
     rebuild_sharding,
 )
-from _lcm.solution.period_replay import PeriodCapturePayload, prepare_recorded_period
+from _lcm.solution.period_replay import (
+    PeriodCapturePayload,
+    prepare_recorded_period,
+    run_recorded_period,
+)
 from _lcm.solution.public_period_capture import (
     SourceIdentity,
     load_period_capture,
@@ -44,15 +47,18 @@ from _lcm.solution.public_period_capture import (
 )
 from _lcm.solution.v_topology import _get_regime_V_shapes_and_shardings
 from _lcm.time import TimeAxis
-from _lcm.typing import FlatParams, FrozenJSONValue, HostArray, RegimeName
+from _lcm.typing import FlatParams, FrozenJSONValue, ReadOnlyHostArray, RegimeName
 from _lcm.utils.logging import LogLevel, RunPolicy, get_logger
 from lcm.period_capture import CapturedPeriodReplay
 
 
+@dataclasses.dataclass(frozen=True, kw_only=True)
 class _HostKernelKwargs(PeriodKernelContext):
     """Period kernel arguments whose value arrays are still host NumPy arrays."""
 
-    next_regime_to_V_arr: frozendict[RegimeName, HostArray | jax.ShapeDtypeStruct]
+    next_regime_to_V_arr: frozendict[
+        RegimeName, ReadOnlyHostArray | jax.ShapeDtypeStruct
+    ]
     """Next period's persisted value array per regime the period reads.
 
     Every other regime keeps its place as its template, so it never reaches the
@@ -62,12 +68,8 @@ class _HostKernelKwargs(PeriodKernelContext):
     logger: logging.Logger
     """Logger the adapter reports through."""
 
-    period_solution: dict[RegimeName, HostArray]
-    """Persisted value arrays of the regimes already solved in this period.
-
-    A plain dict, as the solve loop passes it, so the restored leaf paths match
-    the captured ones.
-    """
+    period_solution: frozendict[RegimeName, ReadOnlyHostArray]
+    """Persisted value arrays of the regimes already solved in this period."""
 
 
 def replay_public_period(
@@ -177,11 +179,11 @@ def replay_public_period(
             "with the captured executable."
         )
     jax.block_until_ready(
-        (kernel_kwargs["next_regime_to_V_arr"], kernel_kwargs["period_solution"])
+        (kernel_kwargs.next_regime_to_V_arr, kernel_kwargs.period_solution)
     )
     started = time.perf_counter()
-    output = _run_period_kernel(
-        regime=regimes[name], capture_target=None, compiled_cores=cores, **kernel_kwargs
+    output = run_recorded_period(
+        regime=regimes[name], compiled_cores=cores, kernel_kwargs=kernel_kwargs
     )
     jax.block_until_ready(output.value)
     seconds = time.perf_counter() - started
@@ -209,7 +211,7 @@ def replay_public_period(
 
 def _restore_public_inputs(
     *,
-    arrays: frozendict[str, np.ndarray],
+    arrays: frozendict[str, ReadOnlyHostArray],
     regimes: frozendict[str, Regime],
     flat_params: FlatParams,
     execution: ResolvedExecution,
@@ -225,7 +227,7 @@ def _restore_public_inputs(
         flat_params=flat_params,
         device_ids=execution.device_ids,
     )
-    values: dict[str, dict[str, np.ndarray]] = {
+    values: dict[str, dict[str, ReadOnlyHostArray]] = {
         "next_regime_to_V_arr": {},
         "period_solution": {},
     }
@@ -242,16 +244,16 @@ def _restore_public_inputs(
     if set(values["next_regime_to_V_arr"]) != set(regimes):
         raise ValueError("Captured continuation value coordinates are incomplete.")
     read = _next_values_read(regime=regimes[name], period=period)
-    return {
-        "regime_name": name,
-        "period": period,
-        "state_action_space": _build_base_state_action_spaces(
+    return _HostKernelKwargs(
+        regime_name=name,
+        period=period,
+        state_action_space=_build_base_state_action_spaces(
             regimes=regimes, flat_params=flat_params
         )[name],
-        "flat_params": flat_params,
-        "ages": ages,
+        flat_params=flat_params,
+        ages=ages,
         # Recover each operand from its regime address, independent of JSON order.
-        "next_regime_to_V_arr": frozendict(
+        next_regime_to_V_arr=frozendict(
             {
                 key: values["next_regime_to_V_arr"][key]
                 if key in read
@@ -262,16 +264,16 @@ def _restore_public_inputs(
                 for key in topology
             }
         ),
-        "next_regime_to_continuation": frozendict({}),
-        "next_edge_to_V_arr": frozendict({}),
-        "period_solution": values["period_solution"],
-        "logger": get_logger(
+        next_regime_to_continuation=frozendict({}),
+        next_edge_to_V_arr=frozendict({}),
+        period_solution=frozendict(values["period_solution"]),
+        logger=get_logger(
             log_level=call_policy.log_level,
             runtime_checks=call_policy.runtime_checks,
         ),
-        "retain_replay": retain_replay,
-        "selected_artifact_keys": frozenset(),
-    }
+        retain_replay=retain_replay,
+        selected_artifact_keys=frozenset(),
+    )
 
 
 def _next_values_read(*, regime: Regime, period: int) -> frozenset[RegimeName]:
@@ -297,7 +299,7 @@ def _restore_array_leaves(
 ) -> PeriodKernelKwargs:
     """Upload host values directly to recorded devices and restore weak typing."""
     descriptors = {leaf.tree_path: leaf for leaf in leaves}
-    flat, treedef = jax.tree_util.tree_flatten_with_path(kernel_kwargs)
+    flat, treedef = jax.tree_util.tree_flatten_with_path(kernel_kwargs.arguments())
     restored = []
     for path, leaf in flat:
         value = leaf
@@ -346,7 +348,7 @@ def _restore_array_leaves(
             )
         else:
             restored.append(value)
-    return jax.tree_util.tree_unflatten(treedef, restored)
+    return PeriodKernelKwargs(**jax.tree_util.tree_unflatten(treedef, restored))
 
 
 def _validate_recorded_admission(

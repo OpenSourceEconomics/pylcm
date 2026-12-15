@@ -90,7 +90,10 @@ def write_period_archive[Payload: np.ndarray](
 def read_period_archive(
     *, path: Path
 ) -> tuple[frozendict[str, FrozenJSONValue], frozendict[str, np.ndarray], str]:
-    """Verify metadata and native payload checksums before returning host arrays."""
+    """Verify metadata and native payload checksums before returning host arrays.
+
+    Each array is read fresh from the archive and handed out read-only.
+    """
     with h5py.File(path, "r") as archive:
         dataset = _require_local_dataset(
             parent=archive,
@@ -127,16 +130,15 @@ def read_period_archive(
         for name, entry in manifest["arrays"].items()
     }
     _validate_archive_structure(path=path, entries=tuple(entries.values()))  # noqa: MOR002 - validated as a set of addresses
-    arrays = frozendict(
-        {
-            name: _read_and_verify_leaves(
-                path=path,
-                label=name,
-                address=entry.address,
-                identity=entry.identity,
-                leaves=entry.leaves,
-            )[0]
-            for name, entry in entries.items()
-        }
-    )
-    return freeze_json(manifest["metadata"]), arrays, digest
+    arrays: dict[str, np.ndarray] = {}
+    for name, entry in entries.items():
+        array = _read_and_verify_leaves(
+            path=path,
+            label=name,
+            address=entry.address,
+            identity=entry.identity,
+            leaves=entry.leaves,
+        )[0]
+        array.flags.writeable = False
+        arrays[name] = array
+    return freeze_json(manifest["metadata"]), frozendict(arrays), digest

@@ -349,7 +349,7 @@ def test_parameter_argument_name_must_be_a_valid_path_segment(
 )
 def test_entry_names_of_edge_declarations_are_valid_path_segments(name: str) -> None:
     """The field names pylcm puts into a parameter path obey the user naming rule."""
-    assert path_segment_name_errors(kind="Entry", names=[name]) == ()
+    assert path_segment_name_errors(kind="Entry", names=(name,)) == ()
 
 
 @categorical(ordered=False)

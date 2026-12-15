@@ -214,17 +214,19 @@ def capture_public_entry(
     """
     if (
         context is None
-        or (kernel_kwargs["regime_name"], period) not in context.request.steps
+        or (kernel_kwargs.regime_name, period) not in context.request.steps
     ):
         return None
     # Gated-edge values belong to the regimes declaring the edges. A target without
     # gated edges of its own never reads them, so its entry records none.
-    if kernel_kwargs["next_regime_to_continuation"] or (
-        regime.gated_edges and kernel_kwargs["next_edge_to_V_arr"]
+    if kernel_kwargs.next_regime_to_continuation or (
+        regime.gated_edges and kernel_kwargs.next_edge_to_V_arr
     ):
         raise ValueError("Unsupported continuation or edge inputs in period capture.")
-    kernel_kwargs = {**kernel_kwargs, "next_edge_to_V_arr": frozendict({})}
-    if kernel_kwargs["selected_artifact_keys"] or any(
+    kernel_kwargs = dataclasses.replace(
+        kernel_kwargs, next_edge_to_V_arr=frozendict({})
+    )
+    if kernel_kwargs.selected_artifact_keys or any(
         core.donated_arguments for core in compiled_cores.values()
     ):
         raise ValueError(
@@ -237,13 +239,13 @@ def capture_public_entry(
         compiled_cores=compiled_cores,
         next_value_templates=next_value_templates,
     )
-    call_policy = get_run_policy(kernel_kwargs["logger"])
+    call_policy = get_run_policy(kernel_kwargs.logger)
     metadata = frozendict(
         {
             "identity": context.identity,
-            "regime": kernel_kwargs["regime_name"],
+            "regime": kernel_kwargs.regime_name,
             "period": period,
-            "age": age_at(ages=kernel_kwargs["ages"], step=period),
+            "age": age_at(ages=kernel_kwargs.ages, step=period),
             "layouts": plain_metadata(layouts),
             "widths": frozendict(
                 {name: core.tile_widths for name, core in compiled_cores.items()}
@@ -252,7 +254,7 @@ def capture_public_entry(
             "optimized_hlo": plain_metadata(
                 optimized_hlo_records(compiled_cores=compiled_cores)
             ),
-            "retain_replay": kernel_kwargs["retain_replay"],
+            "retain_replay": kernel_kwargs.retain_replay,
             "call_policy": frozendict(
                 {
                     "log_level": call_policy.log_level,
@@ -262,7 +264,7 @@ def capture_public_entry(
         }
     )
     next_values = padded_next_values(
-        next_regime_to_V_arr=kernel_kwargs["next_regime_to_V_arr"],
+        next_regime_to_V_arr=kernel_kwargs.next_regime_to_V_arr,
         templates=next_value_templates,
     )
     arrays = frozendict(
@@ -275,7 +277,7 @@ def capture_public_entry(
             },
             **{
                 f"period_solution/{name}": np.asarray(array)
-                for name, array in kernel_kwargs["period_solution"].items()
+                for name, array in kernel_kwargs.period_solution.items()
             },
         }
     )

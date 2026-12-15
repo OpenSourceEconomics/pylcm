@@ -196,7 +196,7 @@ def validate_law_free_phase_grammar(user_regime: Regime) -> None:
     """
     errors = _resolve_law_free_slots(user_regime=user_regime).errors
     if errors:
-        raise RegimeInitializationError(format_messages(list(errors)))
+        raise RegimeInitializationError(format_messages(tuple(errors)))
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -355,7 +355,7 @@ class _EGMFamilyRegime(Regime):
         return messages
 
     def _validate_finalized_structure(self, *, regime_name: RegimeName) -> None:
-        messages = self._liquid_finalization_errors()
+        messages = tuple(self._liquid_finalization_errors())
         if messages:
             raise RegimeInitializationError(
                 f"In EGM-family regime {regime_name!r}: {format_messages(messages)}"
@@ -518,7 +518,7 @@ class NestedConsumptionSavingsRegime(_EGMFamilyRegime):
         if messages:
             raise RegimeInitializationError(
                 f"In nested consumption-savings regime {regime_name!r}: "
-                f"{format_messages(messages)}"
+                f"{format_messages(tuple(messages))}"
             )
 
 

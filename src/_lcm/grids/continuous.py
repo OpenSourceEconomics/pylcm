@@ -208,7 +208,7 @@ def _validate_continuous_grid(
         )
 
     if error_messages:
-        msg = format_messages(error_messages)
+        msg = format_messages(tuple(error_messages))
         raise GridInitializationError(msg)
 
 
@@ -247,7 +247,7 @@ def _validate_irreg_spaced_grid(points: tuple[float, ...]) -> None:
                     break
 
     if error_messages:
-        msg = format_messages(error_messages)
+        msg = format_messages(tuple(error_messages))
         raise GridInitializationError(msg)
 
 

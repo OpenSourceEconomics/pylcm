@@ -71,7 +71,7 @@ def _validate_age_grid(
         error_messages.append("Must specify 'values' or 'start/inclusive_stop/step'.")
 
     if error_messages:
-        raise GridInitializationError(format_messages(error_messages))
+        raise GridInitializationError(format_messages(tuple(error_messages)))
 
 
 def _validate_range(

@@ -185,7 +185,7 @@ def _post_decision_groups(
         elif draws:
             post_decision_groups.append(group_name)
     if errors:
-        raise ModelInitializationError(format_messages(errors))
+        raise ModelInitializationError(format_messages(tuple(errors)))
     return tuple(post_decision_groups)
 
 
@@ -285,7 +285,7 @@ def _fail_if_groups_are_unusable(
                     f"'{regime_name}', {problem}"
                 )
     if errors:
-        raise ModelInitializationError(format_messages(sorted(set(errors))))
+        raise ModelInitializationError(format_messages(tuple(sorted(set(errors)))))
 
 
 def _unlowerable(group: ShockGroup) -> str | None:

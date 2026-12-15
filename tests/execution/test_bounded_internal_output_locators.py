@@ -414,7 +414,7 @@ def test_period_adapter_hands_selected_outputs_to_real_planned_cores(
         next_regime_to_continuation=frozendict({}),
         logger=logging.getLogger(__name__),
         next_edge_to_V_arr=frozendict({}),
-        period_solution={},
+        period_solution=frozendict({}),
         retain_replay=False,
         selected_artifact_keys=frozenset(),
     )

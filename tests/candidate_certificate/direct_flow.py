@@ -623,7 +623,7 @@ _SOURCE_SEALS = {
     BOUND_PROOF_SOURCE: "b001df34cfbeff170c40f7d052de76408508e03b50395531d77122ae4279d72a",
     BOUND_NORMALIZATION_SOURCE: "b8120b70c94512290b77cc66c64072289f1006b704fab138a9492236f38a523a",
     USER_REGIME_BOUND_SOURCE: "9b662bfb3f258846cde62e9371d4c816d8966065c2a61358a17d81be5ad0741a",
-    LIQUID_BOUND_DECLARATION_SOURCE: "751e18767bccd13540094eb5e518503c0d029faed30bf05a818c1f8c1cc01e21",
+    LIQUID_BOUND_DECLARATION_SOURCE: "032368aa655c6de942484352b5b81806bb7c55ba0c65020f887c4820ecc41cab",
     FEASIBILITY_SOURCE: "2d58ce86fadb22f628ad6bf8afbf75118cf899633080d84d44143657fab58bc7",
     ACTION_GRID_SOURCE: "ef05f6e07f1961f4bc3be61a9b8b1822c82bee85ce037951f715b5369aa5b67b",
     SUPPORT_TRANSITION_CHECKS_SOURCE: "3d4a877cfd16ce2b60fd1be58e11aaa83c4107e4cd499a5fd6ef50dfc7e4a2aa",
@@ -692,7 +692,7 @@ _SOURCE_SEALS = {
     ARGMAX_SOURCE: "eccb5bec3d09bf3386091437dc2e23132d0b65f68d2ac46391a8da6926722a2b",
     COLLECTIVE_SOURCE: "db17c4d9414056b85ca5bae707ba6b4db831509823b9c628e5bec1efba3721f8",
     MAX_Q_SOURCE: "0ab63214a2e1f5ef35d6f3e4872c3db987c1440c842b978d20d7d13ef5400c5f",
-    PROCESSING_SOURCE: "bbf09422098f165be23dd2d22a6eedd7b202d9ff581909f34d07c0dcbb821467",
+    PROCESSING_SOURCE: "3b5dcd3708b3cad60abcba181f779b7f378f50e2f8b21276a6209dbc4b29bbb0",
     GRID_SEARCH_SOURCE: "f8372adb3e3307ee674d860ef0921271fcb21b66133b4dc79079d470b17ca276",
     CORE_PROGRAM_SOURCE: "66d485d661f479b1496a592bd04c142127663524e00e49debf93fe23fb8893ee",
     OUTPUT_LAYOUT_SOURCE: "9d5e814e96f7e23f19292cd025c6e0f4e5fef4954eb7ed0a16b31a51e8dfbf1e",
@@ -714,9 +714,9 @@ _SOURCE_SEALS = {
     SIMULATION_COMPILE_SOURCE: "898e187adca3a5ca41831faaf5e11cca8c58e2cae92942c2b3deb6cbeb1816a8",
     MODEL_SOURCE: "45c650300f1aaae6267524536fa7b2db18b74d87294ccbbe004a0e0789de5670",
     SOLVER_API_SOURCE: "32a6c8b968c74acf74bebddbcab67fb8773b22e3d0e6e0fa32c219356fadecc7",
-    BACKWARD_INDUCTION_SOURCE: "fec8fcc354ca3f6bbacacc99277a5f19f1a6dd9c6d17170bf7dbf7236163cd74",
-    PERIOD_REPLAY_SOURCE: "ac6007ea7e986deae23186585f2d0bc0794902cadae82c9950d6b4a1626b2a81",
-    INITIAL_CONDITIONS_SOURCE: "d62258658085829b53dd4f97ea0becea3718fe381a85f84102961cb971deeb6d",
+    BACKWARD_INDUCTION_SOURCE: "19551bcbb3555aa2d1a5adae7f7ab9121ff1f0ba608ab9ebd4695e7b66462e84",
+    PERIOD_REPLAY_SOURCE: "6069c8b448acce614219154b8d1535dcf668a460cee0558f1bcfffb0bbbabf76",
+    INITIAL_CONDITIONS_SOURCE: "72d873bbc467f2680fdb42c29779e4715286480341e19706657f682086ca73d1",
     RESULT_SOURCE: "3c5be3fcc39e3430f6e0d24a077bf119eb4fa827e2415fe7e5dbcd90f4e3e9b6",
     RESULT_DATAFRAME_SOURCE: "805d17ec21af63791a7261508b74af28ca8637a8abe11df85153e221652c2316",
     RESULT_METADATA_SOURCE: "8a5dec09b62b6d86c364ee40f036b9f994234ed76b432a905fda958d1372feab",
@@ -728,8 +728,8 @@ _SOURCE_SEALS = {
     GRID_BASE_SOURCE: "2d9c7f1a0827f3ca172417a2ee2bf60b15c9ccb3dcedf3a94fb502e2d57538de",
     GRID_COORDINATES_SOURCE: "b4e39028df9514ac4f2195d6f2136fb299d7f96c2884938ef46b0c3d02cdd91c",
     DISCRETE_GRID_SOURCE: "d9ea96590696e7c8f87a148d91962e4d69b7e54a3ff3623b585e201b9437b135",
-    CONTINUOUS_GRID_SOURCE: "bab7ac7512becd2857010a1bdfc220e1e612abb1151f2ea5ce11f326cc30ac32",
-    PIECEWISE_GRID_SOURCE: "412ce6536cb06a88d65e1ed06c194104619ec3d95e307b61c709eefb32bffebc",
+    CONTINUOUS_GRID_SOURCE: "a4edb42c8879e73c375965414b56633d6f1b9a2f3d0482ceaf6afda256135ef0",
+    PIECEWISE_GRID_SOURCE: "17d58f0cd5bf4c7a63c8fabf4ea5c53de9d21b2d3c707c064886f5b7c79c9a16",
     PROCESSES_INIT_SOURCE: "fbce6ed4c889cf4c30f5242c142b4dcf2fa9e186b75cd17be1557f827abff00a",
     PROCESS_BASE_SOURCE: "b1f4fdec280d745dab6650cb32701e6f35f7ac4a14dc7fc20127a28c4f6e30c9",
     PROCESS_IID_SOURCE: "e0d080e517d786db8c67304cbb63d6c5d3678a2d72a02ce83a8cb683b5127cd0",
@@ -739,13 +739,13 @@ _SOURCE_SEALS = {
     LCM_PROCESSES_SOURCE: "eec5874e2002b939e1ad71b879767ebb19335d443fd19d420051b5d06e25d0b3",
     LCM_STATE_CONDITIONED_SOURCE: "3b349165b0375a10a66a5ad30293db33e93ba162bb1b54f4ee87f5c1233eff39",
     VARIABLES_SOURCE: "ce0078b02b6844d8aaaf6df44b02c81eee5d09d5327f18e18f68894f7c41ad64",
-    PARAMS_REGIME_TEMPLATE_SOURCE: "a024bab262d06c26073ba32dcb53e83553a90dd64accc5cdce890a803dd57f9a",
-    PARAMS_PROCESSING_SOURCE: "91112429e5a59b613fe58068e44bfdb27d0d207ac4591fdb8aab984e73785c23",
+    PARAMS_REGIME_TEMPLATE_SOURCE: "5dfbc12a63c2017a396f98e32a44d7000acabe646ceaea156d3957a2e8672b7b",
+    PARAMS_PROCESSING_SOURCE: "86c212db0299961e418257972a653d2ef9296d9f9783d81ab8e480281b894933",
     DTYPES_SOURCE: "aaac9a8cfceeebf3d1e52fcfbf23b86a12f0b1bc3049ef4bb7db8a8ded2af786",
     LCM_TYPING_SOURCE: "83e36ccf04d8753ccb4ef6a15ab275be08676a27108bf2ef16eb1c600dc94a54",
-    NAMESPACE_SOURCE: "ecf02844f946c72d42a74d773d20abe98a0dac5ba5b39deb742cdd4701c7ea9a",
+    NAMESPACE_SOURCE: "4b235ac066df7269dc19b05de30380a538c6337e14cfa3e7961d48f0219e692a",
     PANDAS_UTILS_SOURCE: "5cfc9d173f3514a6f8d41aa2ac16d87a76fd7526d0cd57743b49d4a996a5a40e",
-    MODEL_PROCESSING_SOURCE: "cf57e21d4fbf4f5b9dfcde4f604b43621b01e73bff83d760376dec26efa11fc7",
+    MODEL_PROCESSING_SOURCE: "20b8f4c4bce3c6bbdce011ad8d8dc474f7e477913130c3e50323b3cdfc107c71",
     "src/_lcm/egm/upper_envelope/__init__.py": "2615b9a364b7ca1c927ca68b752cff17b318268adddbb2c234c145ed59c196d8",
     "src/_lcm/egm/upper_envelope/segment_envelope.py": "86d6be0af8e8c378f94739f7d70684bb0c2c2fae84c385082dae098646a0826b",
     "src/_lcm/egm/nested_floor.py": "8983b037774946af7a90aa106268659a69963e2d8f5dd4b55c6f5532dd2dbb72",
@@ -1682,14 +1682,14 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     BACKWARD_INDUCTION_SOURCE: (
-        "32309b455959ccc1c3295e2dcdd6f8ef55466e705035e9f3773705822bb4824a",
+        "488af943d765e64a9c320b67c65d3cbc9a36f3235daced9e6e2545a7e93032ce",
         {
             "_period_transfer_scratch_reservations": "d1d032c8b4153b9aabcaf0523a121462a8eafddd37f990513e5a6fcf9ac906d1",
             "_written_period_entries": "173118dfcb36b41a7dccf6dffddd6cce236278822acb2b0f3e3ff85c3b7e4e39",
             "_continuous_value_replica_required": "b50f6e686f152debdb92cf0b062273ddf71747a2d2dbb33322dbe9ed0f3bf127",
             "_compile_all_functions": "b07e9d479e86501fd29c0077996d6ac8876ec158e487d6969968380c7c9be2a6",
             "_prepare_solve_programs": "b5b603b6544e6a65802b9ac300c7d00f8955b64dea56c02de42f701924aa783d",
-            "solve": "97bccf880a047f72358ce98e5dd2178a3e540762da08f4058faaaac985555090",
+            "solve": "0d35329dbc3dd2a505fcd3b1b02fa8feeeac105be279cd5777e24d52b430e9ae",
             "_cores_with_transfer_cache": "1470f122f545fa29714dacc60aa15016446b1836e093a04793a3baceead4158a",
             "_release_closed_period_inputs": "e39b494e35f9c5147cb82799625afbf0ba74aefa885280e42c734e04c7961f7d",
             "_retire_donated_inputs": "ff1b0273fd17d883c364a49fc2213c01866749b4193087ee14981eb7ef33c7a2",
@@ -1709,7 +1709,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "CompilationWave.__exit__": "45afeebbaf31899187f8865e12567de11fa3b6cff41d35e47847a1cab3f7fd03",
             "CompilationWave._raise_first_compile_error": "116ad899951cd5d1e8f4b74beab87272e9ac446a2844b42f4f2c6b0721c4d758",
             "_compile_and_log": "e5a18ee92cd394558797f10bf367ec8c31665c54b37b2d460a147201511e626a",
-            "_run_period_kernel": "8c665189741403b57b956cd1befc8dcb6d4855c8a8cd015bc1245f21c1601edc",
+            "_run_period_kernel": "ace0d8bd7f537b98e1572afe5387a3104fece2f4e7252d7037cd57e6cfcfcfe8",
             "_regime_retains_replay": "6bc3432f23073a60c73ee1fa09b81237e9ccef3b6da81c7fd2c15686f554a72b",
             "_select_period_programs": "f3fee85cb61f9f0d0725428f4e1bb2f080a56747d0e0fe6d663c4e65e31ca873",
             "_selected_artifact_keys_for_cell": "6d23158ebea1899e0d426a5ab343996af238e55e78fff5318f6bd3482dbaff1d",
@@ -2109,7 +2109,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
     MODEL_PROCESSING_SOURCE: (
         "887d6d127dc446d5f9c77b7a8ee1fdde5e676c49e0687c90110d6bc243ae17f1",
         {
-            "validate_model_inputs": "52829f07b5852b4c9a60966aa233a0789368b39faee5765e01ff240fb4836500",
+            "validate_model_inputs": "703dc8fd237d7366f835ff10bad363b20278915e36edab658a542391780afb4d",
             "_validate_borrowing_bound_routes": "37442e8e13726729053ece15f95140e14911bda0bcc822171f2004a53dc1247c",
             "_law_phase_varies": "ca7d2130332955de5de84d6bd97787a586d3a7ec1a195021552053a61fd40dbc",
             "_is_solve_proved_post_decision_lower_bound": "6191cf4b491d93f15e80ff165409817e55f6915802e895a0ddc102016f233a44",
@@ -2448,7 +2448,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_prepare_scalar_egm_query_models": "1e12b31f6da668e0b34063ec0002a2621018d474f6d68878fd6491fb5fa98684",
             "_fail_if_a_declaration_moved_more_than_the_kernels": "3ebc4016ea51cf464d11730c9a9dcdc94db94eaca371c5559f57528f716a868c",
             "_fail_if_a_continuation_demand_is_unmet": "85564bf3a1fdc7423d5b6145a442182ee880f716ea7669faa5f1381aec2ac962",
-            "_process_regime_core": "d8073f64df069bcf62e2c9bc2acec8b06ee7135dbe913ffa0f5e5aca923e4a12",
+            "_process_regime_core": "63e9c41d3aaede89f9e80362bb113a422906db9b4c62d987071b2bbeffde8bff",
             "_prepare_dcegm_query_models": "50c56616977a834af83bee06584739b0d7f257c969d1e0cf6103983cde6a9e55",
             "_canonical_constraint_routing_inputs": "4cf45554079ab34c1c43e987467e5a769ab4683c1a22c924df095f33d7391c1f",
             "_prepare_nbegm_query_models": "b8a48a6d3f1690b55eee56f6ca7ae90cf1987cb63e7c845702761138827632c7",
@@ -2542,9 +2542,9 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
     PERIOD_REPLAY_SOURCE: (
         None,
         {
-            "replay_period": "481ca0574f0f2d3a79311eec37bf0f2550ee728ba0fa0c13a3bc33a030a51342",
-            "_compile_cores_for_one_period": "e8ba56b9f1a2f2dde6f97cd8152e4ac46d390146c1cd4d54c0ab110e31fc36ae",
-            "_core_build_context_for_one_period": "fd60478339c042c0f8a10aed5c77eb3f73cdbbaf54d67907547a1eb560c6db92",
+            "replay_period": "822701015795c1d66961b910f053bd07fb866cfc0e6023bb25a001bf35d32c32",
+            "_compile_cores_for_one_period": "3ca84b1a6ac7fb8eb7c276014e7d8a0d006706a400d987f476def2faa931d37f",
+            "_core_build_context_for_one_period": "62008eeea6ddf9b6501ac3edc5f1ee7a3d1198aa1c70f9df99b66f4868fac179",
         },
     ),
     "src/_lcm/continuation.py": (
@@ -3662,7 +3662,6 @@ _FINAL_NESTED_CONTRACTS = _contracts(
             "_NBEGMOwnedSingleAxisCore.__call__",
         ),
         "src/_lcm/solution/feasibility.py": (
-            "output_channels",
             "reduce_continuation_read_counts",
             "merge_continuation_read_counts",
         ),
@@ -9218,7 +9217,7 @@ def _backward_output_layout_errors(tree: ast.Module) -> list[str]:
             ]
             if len(starts) == len(ends) == 1 and starts[0] <= ends[0]:
                 corridors.append(loop.body[starts[0] : ends[0] + 1])
-        expected = "f342edc51e16527d241b97e42245b7bea127e13e32912dc48e31bbcc089ac665"
+        expected = "cfa15dcf036db71ff23f42701d5fd89d34db190da6968975c6c700ab89731b39"
         if len(corridors) != 1 or _statements_ast_sha256(corridors[0]) != expected:
             errors.append(
                 "backward output-layout transport: solve publication corridor changed"

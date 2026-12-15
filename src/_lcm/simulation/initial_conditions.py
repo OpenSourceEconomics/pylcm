@@ -1210,7 +1210,7 @@ def _admitted_initial_states(
     regime_arr = initial_conditions.get("regime_id")
     if regime_arr is None:
         raise InvalidInitialConditionsError(
-            format_messages(["'regime_id' must be provided in initial_conditions."])
+            format_messages(("'regime_id' must be provided in initial_conditions.",))
         )
 
     # Vectorized regime ID validity check
@@ -1220,12 +1220,12 @@ def _admitted_initial_states(
         invalid_ids = sorted({int(i) for i in jnp.unique(regime_arr[invalid_mask])})
         raise InvalidInitialConditionsError(
             format_messages(
-                [
+                (
                     (
                         f"Invalid regime IDs {invalid_ids}. "
                         f"Valid IDs: {sorted(regime_ids_to_names.keys())}"
-                    )
-                ]
+                    ),
+                )
             )
         )
 
