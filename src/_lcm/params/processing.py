@@ -281,82 +281,41 @@ def cast_params_to_canonical_dtypes(
     # template slots) stays one shared leaf, so downstream consumers can
     # deduplicate by identity and large array leaves are not copied per slot. The
     # same object read as a float and as an integer gets one leaf per reading.
+    # The memo and the partial results are local to this loop.
     memo: dict[tuple[int, bool], ParamsLeaf] = {}
-
-    return frozendict(
-        {
-            regime: (
-                frozendict(
-                    {
-                        source: _cast_flat_leaves(
-                            leaves=source_leaves,
-                            prefix=f"{EDGES}{QNAME_DELIMITER}{source}",
-                            memo=memo,
-                            array_writer=array_writer,
-                            roles=roles,
-                        )
-                        for source, source_leaves in cast(
-                            "FlatEdgeParams", leaves
-                        ).items()
-                    }
-                )
-                if regime == EDGES
-                else _cast_flat_leaves(
-                    leaves=cast("FlatRegimeParams", leaves),
-                    prefix=regime,
-                    memo=memo,
-                    array_writer=array_writer,
-                    roles=roles,
-                )
+    cast_params: dict[RegimeName, FlatRegimeParams | FlatEdgeParams] = {}
+    for regime, leaves in flat_params.items():
+        groups = (
+            (
+                (source, source_leaves, f"{EDGES}{QNAME_DELIMITER}{source}")
+                for source, source_leaves in cast("FlatEdgeParams", leaves).items()
             )
-            for regime, leaves in flat_params.items()
-        }
-    )
-
-
-def _cast_flat_leaves(
-    *,
-    # User values, cast here; unvalidated until then.
-    leaves: frozendict[QualifiedName, UserParamsLeaf],
-    prefix: str,
-    # Shared with `_cast_shared`, whose memo holds the canonical leaves.
-    memo: dict[tuple[int, bool], ParamsLeaf],  # noqa: IMM001 - memo shared by every leaf of one params cast
-    array_writer: CanonicalArrayWriter | None,
-    roles: frozendict[QualifiedName, NumericRole],
-) -> FlatRegimeParams:
-    """Cast one flat mapping's leaves, naming each by `prefix` and its key."""
-    cast_leaves: dict[QualifiedName, ParamsLeaf] = {}
-    for param_qname, value in leaves.items():
-        name = f"{prefix}{QNAME_DELIMITER}{param_qname}"
-        cast_leaves[param_qname] = _cast_shared(
-            value=value,
-            name=name,
-            memo=memo,
-            array_writer=array_writer,
-            to_float=roles.get(name, NumericRole.AS_GIVEN).converts_to_float,
+            if regime == EDGES
+            else ((regime, cast("FlatRegimeParams", leaves), regime),)
         )
-    return frozendict(cast_leaves)
-
-
-def _cast_shared(
-    *,
-    value: UserParamsLeaf,
-    name: str,
-    memo: dict[tuple[int, bool], ParamsLeaf],  # noqa: IMM001 - memo shared by every leaf of one params cast
-    array_writer: CanonicalArrayWriter | None,
-    to_float: bool,
-) -> ParamsLeaf:
-    """Cast `value` once per input object and conversion, memoized in `memo`.
-
-    The role enters the key only for a value holding integers, the one case in which
-    it changes the cast, so a float shared by float and as-given slots stays one leaf.
-    """
-    key = (id(value), to_float and _holds_integers(value))
-    if key not in memo:
-        memo[key] = _cast_leaves_to_canonical_dtype(
-            value=value, name=name, array_writer=array_writer, to_float=to_float
+        cast_groups: dict[RegimeName, FlatRegimeParams] = {}
+        for group, group_leaves, prefix in groups:
+            cast_leaves: dict[QualifiedName, ParamsLeaf] = {}
+            for param_qname, value in group_leaves.items():
+                name = f"{prefix}{QNAME_DELIMITER}{param_qname}"
+                to_float = roles.get(name, NumericRole.AS_GIVEN).converts_to_float
+                # The role enters the key only for a value holding integers, the one
+                # case in which it changes the cast, so a float shared by float and
+                # as-given slots stays one leaf.
+                key = (id(value), to_float and _holds_integers(value))
+                if key not in memo:
+                    memo[key] = _cast_leaves_to_canonical_dtype(
+                        value=value,
+                        name=name,
+                        array_writer=array_writer,
+                        to_float=to_float,
+                    )
+                cast_leaves[param_qname] = memo[key]
+            cast_groups[group] = frozendict(cast_leaves)
+        cast_params[regime] = (
+            frozendict(cast_groups) if regime == EDGES else cast_groups[regime]
         )
-    return memo[key]
+    return frozendict(cast_params)
 
 
 def _holds_integers(value: LeafEntry) -> bool:

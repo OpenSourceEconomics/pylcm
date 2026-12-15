@@ -19,7 +19,7 @@ models' global state are outside this known payload inventory. Canonical descrip
 metadata contains no payload arrays. Host NumPy storage is not JAX device storage.
 """
 
-from dataclasses import dataclass, field, fields
+from dataclasses import fields
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
 
@@ -88,6 +88,7 @@ if TYPE_CHECKING:
         | SolutionAuthority
         | OwnedSolutionView
         | PreparedReplayReader
+        | _LazyReadMapping[ArtifactRef, ArtifactPayload]
         | complex
         | str
         | bytes
@@ -138,164 +139,172 @@ def retained_solution_buffers(
     """Borrow all known arrays held by an already-resolved exact solution result."""
     if type(solution) is not SolutionResult:
         raise _unsupported(solution)
-    collector = _RetainedBuffers()
-    for store in (
-        solution.values,
-        solution.retained_continuations,
-        solution.replay_artifacts,
-        solution.auxiliary_artifacts,
-        solution.diagnostics,
-    ):
-        collector.collect(store)
-    collector.collect(solution._artifact_authority)  # noqa: SLF001
-    collector.collect(solution._engine_view)  # noqa: SLF001
-    collector.collect(frozendict(solution._consumed_views))  # noqa: SLF001
-    return tuple(collector.arrays.values())  # noqa: MOR002 - buffer roots for memory accounting
+    return _collect(
+        roots=(
+            solution.values,
+            solution.retained_continuations,
+            solution.replay_artifacts,
+            solution.auxiliary_artifacts,
+            solution.diagnostics,
+            solution._artifact_authority,  # noqa: SLF001
+            solution._engine_view,  # noqa: SLF001
+            frozendict(solution._consumed_views),  # noqa: SLF001
+        )
+    )
 
 
 def retained_artifact_authority_buffers(
     *, authority: authority_module.ArtifactAuthority
 ) -> tuple[jax.Array, ...]:
     """Borrow both original identity-bound template banks without copying."""
-    collector = _RetainedBuffers()
-    collector.collect_authority(authority)
-    return tuple(collector.arrays.values())  # noqa: MOR002 - buffer roots for memory accounting
+    return _collect(roots=_authority_children(authority))
 
 
-@dataclass(kw_only=True)
-class _RetainedBuffers:
-    """One transient traversal; no array-bearing state escapes except its result."""
+def _collect(*, roots: tuple[_RetainedValue, ...]) -> tuple[jax.Array, ...]:
+    """Walk the roots depth first and return the device arrays they reach, once each.
 
-    arrays: dict[int, jax.Array] = field(default_factory=dict)  # noqa: IMM001, IMM003 - builder: arrays one traversal collects, read once at its end
-    seen: set[int] = field(default_factory=set)  # noqa: IMM001, IMM003 - builder: identities one traversal has visited
-
-    def collect(self, value: _RetainedValue) -> None:  # noqa: C901, PLR0912
-        """Read only explicit payload owners, never an arbitrary object's fields."""
+    The walk is iterative: its stack, the arrays found and the visited owners are
+    local to this call. `visited` keeps each expanded owner alive until the walk
+    ends, so a temporary container's identity cannot be reused by a later one.
+    """
+    arrays: dict[int, jax.Array] = {}
+    visited: dict[int, _RetainedValue] = {}
+    stack = list(reversed(roots))
+    while stack:
+        value = stack.pop()
         if isinstance(value, jax.Array):
             # An array a solve stored in pinned host memory holds no device memory.
             if not is_host_value(value):
-                self.arrays[id(value)] = value
-            return
+                arrays[id(value)] = value
+            continue
         if type(value) in (type(None), bool, int, float, complex, str, bytes, Fraction):
-            return
+            continue
         if isinstance(value, np.ndarray | np.generic):
             if value.dtype.hasobject:
                 raise _unsupported(value)
-            return
-        if id(value) in self.seen:
-            return
-        self.seen.add(id(value))
-        if type(value) in (ValueStore, ArtifactStore):
-            store = cast("ValueStore | ArtifactStore", value)
-            self.collect(store._entries)  # noqa: SLF001
-        elif isinstance(value, _ViewPeriods):
-            # A read-through view pins only the device copies it keeps; reading
-            # every entry to inventory it would copy each period onto a device.
-            self.collect(value.copies.device_arrays())
-        elif isinstance(value, _LazyReadMapping):
-            # Reading an entry would load it; the stored entries are what it holds.
-            self.collect(tuple(value.entries.values()))  # noqa: MOR002 - stored entries for buffer accounting
-        elif type(value) in (dict, frozendict) and isinstance(value, dict | frozendict):
-            for child in value.values():
-                self.collect(child)
-        elif type(value) in (tuple, list) and isinstance(value, tuple | list):
-            for child in value:
-                self.collect(child)
-        elif type(value) is _CanonicalValueEntry:
-            self.collect(value.value)
-        elif type(value) is _CanonicalArtifactEntry:
-            self.collect(value.leaves)
-            self.collect(value.plan_snapshot.leaves)
-        elif isinstance(value, _LazyEntry):
-            self.collect_lazy(value)
-        elif type(value) is authority_module.ArtifactAuthority:
-            self.collect_authority(value)
-        elif type(value) is SolutionAuthority:
-            self.collect(value.artifacts)
-        elif type(value) is OwnedSolutionView:
-            generation = value.generation
-            if generation is not None:
-                if type(generation) is not CanonicalModelGeneration:
-                    raise _unsupported(generation)
-                self.collect(generation.live_roots())
-            for name in (
-                "values",
-                "simulation_policies",
-                "replay_artifacts",
-                "authority",
-            ):
-                self.collect(getattr(value, name))
-        elif type(value) in _PAYLOAD_RECORDS:
-            for descriptor in fields(cast("_PayloadRecord", value)):
-                self.collect(getattr(value, descriptor.name))
-        else:
-            self.collect_reader(value)
+            continue
+        if id(value) in visited:
+            continue
+        visited[id(value)] = value
+        stack.extend(reversed(_children(value)))
+    return tuple(arrays.values())  # noqa: MOR002 - buffer roots for memory accounting
 
-    def collect_lazy(self, entry: _LazyEntry) -> None:
-        """Pin a known archive cache without calling its materialization API.
 
-        A block-major value entry pins nothing: its retention holds host NumPy
-        blocks, and nothing of the value is on a device until it is read. Nor
-        does a value or policy host or disk storage kept: it is in pinned host
-        memory or in an archive until it is read.
-        """
-        if type(entry) in (_ComponentValueEntry, HostValueEntry):
-            return
-        if type(entry) in (persistence.DiskValueEntry, persistence.DiskPolicyEntry):
-            return
-        if type(entry) is not persistence._LazyHdf5Entry:  # noqa: SLF001
-            raise _unsupported(entry)
-        with entry._cache.lock:  # noqa: SLF001
-            cached = entry._cache.value  # noqa: SLF001
-        if entry.standard_template_snapshot is not None:
-            self.collect(entry.standard_template_snapshot.leaves)
-        if cached is persistence._UNLOADED:  # noqa: SLF001
-            return
-        if type(cached) is not persistence._LoadedEntryPayload:  # noqa: SLF001
-            raise _unsupported(cached)
-        self.collect(cached.leaves)
-        if cached.template_snapshot is not None:
-            self.collect(cached.template_snapshot.leaves)
+def _children(value: _RetainedValue) -> tuple[_RetainedValue, ...]:  # noqa: C901, PLR0911, PLR0912
+    """Read only explicit payload owners, never an arbitrary object's fields."""
+    if type(value) in (ValueStore, ArtifactStore):
+        store = cast("ValueStore | ArtifactStore", value)
+        return (store._entries,)  # noqa: SLF001
+    if isinstance(value, _ViewPeriods):
+        # A read-through view pins only the device copies it keeps; reading
+        # every entry to inventory it would copy each period onto a device.
+        return (value.copies.device_arrays(),)
+    if isinstance(value, _LazyReadMapping):
+        # Reading an entry would load it; the stored entries are what it holds.
+        return tuple(value.entries.values())  # noqa: MOR002 - stored entries for buffer accounting
+    if type(value) in (dict, frozendict) and isinstance(value, dict | frozendict):
+        return tuple(value.values())  # noqa: MOR002 - buffer roots for memory accounting
+    if type(value) in (tuple, list) and isinstance(value, tuple | list):
+        return tuple(value)
+    if type(value) is _CanonicalValueEntry:
+        return (value.value,)
+    if type(value) is _CanonicalArtifactEntry:
+        return (value.leaves, value.plan_snapshot.leaves)
+    if isinstance(value, _LazyEntry):
+        return _lazy_children(value)
+    if type(value) is authority_module.ArtifactAuthority:
+        return _authority_children(value)
+    if type(value) is SolutionAuthority:
+        return (value.artifacts,)
+    if type(value) is OwnedSolutionView:
+        generation = value.generation
+        roots: tuple[_RetainedValue, ...] = ()
+        if generation is not None:
+            if type(generation) is not CanonicalModelGeneration:
+                raise _unsupported(generation)
+            roots = (generation.live_roots(),)
+        return (
+            *roots,
+            value.values,
+            value.simulation_policies,
+            value.replay_artifacts,
+            value.authority,
+        )
+    if type(value) in _PAYLOAD_RECORDS:
+        record = cast("_PayloadRecord", value)
+        return tuple(getattr(record, descriptor.name) for descriptor in fields(record))
+    return _reader_children(value)
 
-    def collect_authority(self, authority: authority_module.ArtifactAuthority) -> None:
-        """Observe both identity-bound leaf banks without the copying accessor."""
-        with authority_module._ARTIFACT_AUTHORITY_TEMPLATE_LOCK:  # noqa: SLF001
-            binding = authority_module._ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS.get(  # noqa: SLF001
-                id(authority)
-            )
-            if binding is None or binding.authority_ref() is not authority:
-                raise _unsupported(authority)
-            if (
-                authority.template is not binding.template
-                or authority.payload_runtime_type is not binding.payload_runtime_type
-                or authority.container_runtime_types
-                is not binding.container_runtime_types
-                or authority.leaves is not binding.leaves
-            ):
-                raise _unsupported(authority)
-            public = binding.public_template_leaves
-            snapshot = binding.snapshot
-        self.collect(public)
-        if snapshot is not None:
-            self.collect(snapshot.leaves)
 
-    def collect_reader(self, value: _RetainedValue) -> None:
-        """Read built-in future carries and prepared roots without building readers."""
-        if type(value) in (
-            OwnedEnvelope,
-            BoundInputStatus,
-            QueryInputStatus,
-            ContinuationReadCounts,
-        ) and isinstance(value, tuple):
-            for child in tuple.__iter__(value):
-                self.collect(child)
-            return
-        if type(value) is not PreparedReplayReader:
-            raise _unsupported(value)
-        self.collect(value.snapshot.artifacts)
-        self.collect(value.snapshot.authorities)
-        self.collect(value.context.state_nodes)
-        self.collect(value.context.action_nodes)
+def _lazy_children(entry: _LazyEntry) -> tuple[_RetainedValue, ...]:
+    """Pin a known archive cache without calling its materialization API.
+
+    A block-major value entry pins nothing: its retention holds host NumPy
+    blocks, and nothing of the value is on a device until it is read. Nor
+    does a value or policy host or disk storage kept: it is in pinned host
+    memory or in an archive until it is read.
+    """
+    if type(entry) in (_ComponentValueEntry, HostValueEntry):
+        return ()
+    if type(entry) in (persistence.DiskValueEntry, persistence.DiskPolicyEntry):
+        return ()
+    if type(entry) is not persistence._LazyHdf5Entry:  # noqa: SLF001
+        raise _unsupported(entry)
+    with entry._cache.lock:  # noqa: SLF001
+        cached = entry._cache.value  # noqa: SLF001
+    standard = entry.standard_template_snapshot
+    snapshot_leaves = () if standard is None else (standard.leaves,)
+    if cached is persistence._UNLOADED:  # noqa: SLF001
+        return snapshot_leaves
+    if type(cached) is not persistence._LoadedEntryPayload:  # noqa: SLF001
+        raise _unsupported(cached)
+    template = cached.template_snapshot
+    return (
+        *snapshot_leaves,
+        cached.leaves,
+        *(() if template is None else (template.leaves,)),
+    )
+
+
+def _authority_children(
+    authority: authority_module.ArtifactAuthority,
+) -> tuple[_RetainedValue, ...]:
+    """Observe both identity-bound leaf banks without the copying accessor."""
+    with authority_module._ARTIFACT_AUTHORITY_TEMPLATE_LOCK:  # noqa: SLF001
+        binding = authority_module._ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS.get(  # noqa: SLF001
+            id(authority)
+        )
+        if binding is None or binding.authority_ref() is not authority:
+            raise _unsupported(authority)
+        if (
+            authority.template is not binding.template
+            or authority.payload_runtime_type is not binding.payload_runtime_type
+            or authority.container_runtime_types is not binding.container_runtime_types
+            or authority.leaves is not binding.leaves
+        ):
+            raise _unsupported(authority)
+        public = binding.public_template_leaves
+        snapshot = binding.snapshot
+    return (public, *(() if snapshot is None else (snapshot.leaves,)))
+
+
+def _reader_children(value: _RetainedValue) -> tuple[_RetainedValue, ...]:
+    """Read built-in future carries and prepared roots without building readers."""
+    if type(value) in (
+        OwnedEnvelope,
+        BoundInputStatus,
+        QueryInputStatus,
+        ContinuationReadCounts,
+    ) and isinstance(value, tuple):
+        return tuple(tuple.__iter__(value))
+    if type(value) is not PreparedReplayReader:
+        raise _unsupported(value)
+    return (
+        value.snapshot.artifacts,
+        value.snapshot.authorities,
+        value.context.state_nodes,
+        value.context.action_nodes,
+    )
 
 
 def _unsupported(value: object) -> ExecutionPlanningError:  # noqa: PAN001 - names the type of any value outside the known payload inventory

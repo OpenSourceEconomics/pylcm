@@ -1234,14 +1234,33 @@ def _function_annotations(
         )
 
 
-@dataclasses.dataclass(kw_only=True)
-class _OpenVisit:
-    """A function visit in progress: where its events start, and what it saw."""
+type _DigestEvent = tuple[str, bytes] | SealedBinding | Array
 
-    start: int
-    replayable: bool = True
-    entered: set[tuple[int, bool]] = dataclasses.field(default_factory=set)  # noqa: IMM001, IMM003 - builder: identities a visit in progress walks, filled step by step
-    entered_bound_methods: set[tuple[int, int]] = dataclasses.field(default_factory=set)  # noqa: IMM001, IMM003 - builder: bound methods a visit in progress walks
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _Entries:
+    """Identities and bound methods a visit in progress entered or replayed."""
+
+    identities: frozenset[tuple[int, bool]]
+    bound_methods: frozenset[tuple[int, int]]
+
+
+class _BackReference(Enum):
+    """A back-reference emitted inside the visits in progress."""
+
+    EMITTED = auto()
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _LogNode:
+    """One event of the visits in progress, linked to the event before it."""
+
+    event: _DigestEvent | _Entries | _BackReference
+    previous: _VisitLog
+
+
+# The events of the function visits in progress, newest first; None when empty.
+type _VisitLog = _LogNode | None
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -1255,7 +1274,7 @@ class _FunctionVisit:
     """
 
     function: types.FunctionType
-    events: tuple[tuple[str, bytes] | SealedBinding | Array, ...]
+    events: tuple[_DigestEvent, ...]
     entered: frozenset[tuple[int, bool]]
     entered_bound_methods: frozenset[tuple[int, int]]
 
@@ -1289,16 +1308,22 @@ class _SemanticHasher:
         self._bindings: tuple[SealedBinding, ...] = ()
         self._binding_keys: frozenset[tuple[int, str]] = frozenset()
         self._array_recorder = array_recorder
-        # Events of the function visits in progress, those visits, and the
+        # The events of the function visits in progress, newest first, linked
+        # back to the oldest; where each open visit's events start; and the
         # completed replayable visits by function identity and guard mode.
-        self._log: list[tuple[str, bytes] | SealedBinding | Array] = []  # noqa: IMM001 - builder: events of the visits in progress, one per frame
-        self._open_visits: tuple[_OpenVisit, ...] = ()
+        self._log: _VisitLog = None
+        self._open_visits: tuple[_VisitLog, ...] = ()
         self._function_visits: frozendict[tuple[int, bool], _FunctionVisit] = (
             frozendict()
         )
 
     def hexdigest(self) -> str:
         return self._digest.hexdigest()
+
+    def _push(self, event: _DigestEvent | _Entries | _BackReference) -> None:
+        """Link one event onto the log while a function visit is in progress."""
+        if self._open_visits:
+            self._log = _LogNode(event=event, previous=self._log)
 
     def _record_binding(
         self,
@@ -1317,8 +1342,7 @@ class _SemanticHasher:
             cell=cell,
             value=value,
         )
-        if self._open_visits:
-            self._log.append(binding)
+        self._push(binding)
         self._keep_binding(binding)
 
     @property
@@ -1334,35 +1358,34 @@ class _SemanticHasher:
             self._bindings = (*self._bindings, binding)
 
     def frame(self, *, label: str, payload: bytes = b"") -> None:
-        if self._open_visits:
-            self._log.append((label, payload))
+        self._push((label, payload))
         for part in (label.encode(), payload):
             self._digest.update(len(part).to_bytes(8, byteorder="big"))
             self._digest.update(part)
 
     def _back_reference(self, *, label: str, payload: bytes) -> None:
         """Emit a back-reference; the visits in progress depend on their site."""
-        for open_visit in self._open_visits:
-            open_visit.replayable = False
+        self._push(_BackReference.EMITTED)
         self.frame(label=label, payload=payload)
 
     def _enter(self, identity: tuple[int, bool]) -> None:
         self._active = self._active | {identity: len(self._active)}
-        if self._open_visits:
-            self._open_visits[-1].entered.add(identity)
+        self._push(
+            _Entries(identities=frozenset({identity}), bound_methods=frozenset())
+        )
 
     def _enter_bound_method(self, identity: tuple[int, int]) -> None:
         self._active_bound_methods = self._active_bound_methods | {
             identity: len(self._active_bound_methods)
         }
-        if self._open_visits:
-            self._open_visits[-1].entered_bound_methods.add(identity)
+        self._push(
+            _Entries(identities=frozenset(), bound_methods=frozenset({identity}))
+        )
 
     def _record_array(self, value: Array) -> None:
         if self._array_recorder is None:
             return
-        if self._open_visits:
-            self._log.append(value)
+        self._push(value)
         self._array_recorder(value)
 
     def visit(
@@ -1392,53 +1415,64 @@ class _SemanticHasher:
         ):
             self._replay(done)
             return
-        self._open_visit()
+        start = self._log
+        self._open_visits = (*self._open_visits, start)
         try:
             self._visit_value(
                 value=value, _ignore_beartype_guards=_ignore_beartype_guards
             )
         finally:
-            open_visit = self._close_visit()
-        if open_visit.replayable:
-            self._function_visits = self._function_visits | {
-                key: _FunctionVisit(
-                    function=value,
-                    events=tuple(self._log[open_visit.start :]),
-                    entered=frozenset(open_visit.entered),
-                    entered_bound_methods=frozenset(open_visit.entered_bound_methods),
-                )
-            }
+            self._open_visits = self._open_visits[:-1]
+        completed = self._completed_visit(function=value, start=start)
+        if completed is not None:
+            self._function_visits = self._function_visits | {key: completed}
         if not self._open_visits:
-            self._log.clear()
+            self._log = None
 
-    def _open_visit(self) -> None:
-        """Start a function visit whose events begin at the end of the log."""
-        self._open_visits = (*self._open_visits, _OpenVisit(start=len(self._log)))
+    def _completed_visit(
+        self, *, function: types.FunctionType, start: _VisitLog
+    ) -> _FunctionVisit | None:
+        """Read the visit whose events follow `start`; None if it is site-dependent.
 
-    def _close_visit(self) -> _OpenVisit:
-        """Finish the innermost visit; its enclosing visit saw all it saw."""
-        open_visit = self._open_visits[-1]
-        self._open_visits = self._open_visits[:-1]
-        if self._open_visits:
-            enclosing = self._open_visits[-1]
-            enclosing.replayable &= open_visit.replayable
-            enclosing.entered |= open_visit.entered
-            enclosing.entered_bound_methods |= open_visit.entered_bound_methods
-        return open_visit
+        Its events include those of the visits it enclosed and replayed, so what
+        it entered is what they entered too, and one back-reference in any of them
+        makes it site-dependent.
+        """
+        events: list[_DigestEvent] = []
+        identities: list[frozenset[tuple[int, bool]]] = []
+        bound_methods: list[frozenset[tuple[int, int]]] = []
+        node = self._log
+        while node is not start:
+            if node is None:
+                msg = "A function visit's start is not on the visit log."
+                raise RuntimeError(msg)
+            event = node.event
+            if event is _BackReference.EMITTED:
+                return None
+            if isinstance(event, _Entries):
+                identities.append(event.identities)
+                bound_methods.append(event.bound_methods)
+            else:
+                events.append(event)
+            node = node.previous
+        return _FunctionVisit(
+            function=function,
+            events=tuple(reversed(events)),
+            entered=frozenset().union(*identities),
+            entered_bound_methods=frozenset().union(*bound_methods),
+        )
 
     def _replay(self, done: _FunctionVisit) -> None:
         """Repeat a completed visit's frames and recorder calls, in order."""
-        if self._open_visits:
-            enclosing = self._open_visits[-1]
-            enclosing.entered |= done.entered
-            enclosing.entered_bound_methods |= done.entered_bound_methods
+        self._push(
+            _Entries(identities=done.entered, bound_methods=done.entered_bound_methods)
+        )
         for event in done.events:
             if isinstance(event, tuple):
                 label, payload = event
                 self.frame(label=label, payload=payload)
             elif isinstance(event, SealedBinding):
-                if self._open_visits:
-                    self._log.append(event)
+                self._push(event)
                 self._keep_binding(event)
             else:
                 self._record_array(event)

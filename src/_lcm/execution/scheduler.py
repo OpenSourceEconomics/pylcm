@@ -125,17 +125,28 @@ class BufferRegistry:
     The registry and the per-period transfer cache (`PeriodTransferCache`) are
     the two mutable engine-internal objects: every other execution-side
     structure the solve loop threads is immutable and replaced, never written
-    into in place.
+    into in place. The registry cannot be threaded the same way: the transfer
+    cache registers a copy from inside a core the solver calls, and a core's
+    return value belongs to the solver, so no new registry could travel back to
+    the solve loop. Its two indexes are frozen mappings instead, each replaced
+    whole once per call that changes it.
     """
 
     __slots__ = ("_keys_by_shard", "_unproduced_shards")
 
     def __init__(self) -> None:
-        """Start with no registered buffer and no declared foreign buffer."""
-        self._keys_by_shard: dict[  # noqa: IMM001 - BufferRegistry's own solve-lifetime index, never handed out; changed per shard
+        """Start with no registered buffer and no declared foreign buffer.
+
+        Both indexes are frozen mappings, each replaced once per call that
+        changes it: no index is ever written into in place, so a reader holding
+        one sees a value that cannot change under it.
+        """
+        self._keys_by_shard: frozendict[
             ShardIdentity, frozendict[Hashable, _DeclaringArrays]
-        ] = {}
-        self._unproduced_shards: dict[ShardIdentity, _DeclaringArrays] = {}  # noqa: IMM001 - BufferRegistry's own solve-lifetime index, never handed out; changed per shard
+        ] = frozendict()
+        self._unproduced_shards: frozendict[ShardIdentity, _DeclaringArrays] = (
+            frozendict()
+        )
 
     def declare_not_produced(self, *, tree: FootprintTree) -> None:
         """Mark every array leaf of `tree` as a buffer no dispatch produced.
@@ -150,13 +161,15 @@ class BufferRegistry:
         more, so a solve that declares once per period accumulates no entry for
         a buffer that is long gone.
         """
-        self._prune_dead_declarations()
-        for leaf in jax.tree.leaves(tree):
-            if isinstance(leaf, jax.Array) and not leaf.is_deleted():
-                for shard in shard_identities(array=leaf):
-                    self._unproduced_shards[shard] = _with_declaring_array(
-                        declaring=self._unproduced_shards.get(shard, ()), array=leaf
-                    )
+        self._unproduced_shards = _declared_with(
+            declarations=self._unproduced_shards,
+            additions=tuple(
+                (shard, leaf)
+                for leaf in jax.tree.leaves(tree)
+                if isinstance(leaf, jax.Array) and not leaf.is_deleted()
+                for shard in shard_identities(array=leaf)
+            ),
+        )
 
     def declare_passed_through(self, *, inputs: PyTree, outputs: PyTree) -> None:
         """Mark every output leaf whose buffer an input leaf already occupied.
@@ -171,23 +184,20 @@ class BufferRegistry:
         may free while either the input that already held it or the output that
         handed it on is still alive.
         """
-        self._prune_dead_declarations()
         holders: dict[ShardIdentity, list[jax.Array]] = {}
         for leaf in jax.tree.leaves(inputs):
             if isinstance(leaf, jax.Array) and not leaf.is_deleted():
                 for shard in shard_identities(array=leaf):
                     holders.setdefault(shard, []).append(leaf)
+        additions: list[tuple[ShardIdentity, jax.Array]] = []
         for leaf in jax.tree.leaves(outputs):
             if isinstance(leaf, jax.Array) and not leaf.is_deleted():
                 for shard in shard_identities(array=leaf) & holders.keys():
-                    declaring = _with_declaring_array(
-                        declaring=self._unproduced_shards.get(shard, ()), array=leaf
-                    )
-                    for holder in holders[shard]:
-                        declaring = _with_declaring_array(
-                            declaring=declaring, array=holder
-                        )
-                    self._unproduced_shards[shard] = declaring
+                    additions.append((shard, leaf))
+                    additions.extend((shard, holder) for holder in holders[shard])
+        self._unproduced_shards = _declared_with(
+            declarations=self._unproduced_shards, additions=tuple(additions)
+        )
 
     def is_not_produced(self, *, array: jax.Array) -> bool:
         """Report whether any shard of this array is a buffer no dispatch produced.
@@ -198,18 +208,25 @@ class BufferRegistry:
         what makes the rule the registry's rather than each caller's.
         """
         answer = False
+        updates: dict[ShardIdentity, _DeclaringArrays] = {}
+        expired: set[ShardIdentity] = set()
         for shard in shard_identities(array=array):
             declaring = self._unproduced_shards.get(shard)
             if declaring is None:
                 continue
             live = _live_declaring_arrays(declaring=declaring)
-            if live:
-                self._unproduced_shards[shard] = _with_declaring_array(
-                    declaring=live, array=array
-                )
-                answer = True
-            else:
-                del self._unproduced_shards[shard]
+            if not live:
+                expired.add(shard)
+                continue
+            answer = True
+            owned = _with_declaring_array(declaring=live, array=array)
+            if owned is not live or len(live) != len(declaring):
+                updates[shard] = owned
+        self._unproduced_shards = _replaced(
+            mapping=self._unproduced_shards,
+            updates=frozendict(updates),
+            expired=frozenset(expired),
+        )
         return answer
 
     def register(self, *, array: jax.Array, artifact: Hashable) -> None:
@@ -219,13 +236,15 @@ class BufferRegistry:
         frees all of them: a key on one shard is a key on the whole buffer.
         `array` is kept weakly, as the array the key names the buffer of.
         """
+        updates: dict[ShardIdentity, frozendict[Hashable, _DeclaringArrays]] = {}
         for shard in shard_identities(array=array):
             keys = self._keys_by_shard.get(shard, frozendict())
-            self._keys_by_shard[shard] = keys | {
+            updates[shard] = keys | {
                 artifact: _with_declaring_array(
                     declaring=keys.get(artifact, ()), array=array
                 )
             }
+        self._keys_by_shard = self._keys_by_shard | updates
 
     def artifacts_sharing(self, *, array: jax.Array) -> frozenset[Hashable]:
         """Return every key whose registered array is alive on `array`'s buffer.
@@ -237,6 +256,8 @@ class BufferRegistry:
         Releasing either frees that buffer, so both keys are partners.
         """
         sharing: set[Hashable] = set()
+        updates: dict[ShardIdentity, frozendict[Hashable, _DeclaringArrays]] = {}
+        expired: set[ShardIdentity] = set()
         for shard in shard_identities(array=array):
             keys = self._keys_by_shard.get(shard)
             if keys is None:
@@ -249,10 +270,15 @@ class BufferRegistry:
                 }
             )
             sharing.update(live_keys)
-            if live_keys:
-                self._keys_by_shard[shard] = live_keys
-            else:
-                del self._keys_by_shard[shard]
+            if not live_keys:
+                expired.add(shard)
+            elif _held_arrays(keys=live_keys) != _held_arrays(keys=keys):
+                updates[shard] = live_keys
+        self._keys_by_shard = _replaced(
+            mapping=self._keys_by_shard,
+            updates=frozendict(updates),
+            expired=frozenset(expired),
+        )
         return frozenset(sharing)
 
     def forget(self, *, array: jax.Array) -> None:
@@ -267,17 +293,57 @@ class BufferRegistry:
         Forgetting is terminal for those keys: nothing names the buffer
         afterwards, so it is never donated or released again.
         """
-        for shard in identity:
-            self._keys_by_shard.pop(shard, None)
+        self._keys_by_shard = _replaced(
+            mapping=self._keys_by_shard,
+            updates=frozendict(),
+            expired=frozenset(identity),
+        )
 
-    def _prune_dead_declarations(self) -> None:
-        """Drop every declared shard no live, undeleted array declares any more."""
-        for shard in tuple(self._unproduced_shards):
-            live = _live_declaring_arrays(declaring=self._unproduced_shards[shard])
-            if live:
-                self._unproduced_shards[shard] = live
-            else:
-                del self._unproduced_shards[shard]
+
+def _declared_with(
+    *,
+    declarations: frozendict[ShardIdentity, _DeclaringArrays],
+    additions: tuple[tuple[ShardIdentity, jax.Array], ...],
+) -> frozendict[ShardIdentity, _DeclaringArrays]:
+    """Return the declarations some live array still holds, with `additions` added.
+
+    Each `(shard, array)` pair adds `array` as one more weak owner of `shard`,
+    in the order given. Built in one local mapping and frozen once.
+    """
+    declared = {
+        shard: live
+        for shard, declaring in declarations.items()
+        if (live := _live_declaring_arrays(declaring=declaring))
+    }
+    for shard, array in additions:
+        declared[shard] = _with_declaring_array(
+            declaring=declared.get(shard, ()), array=array
+        )
+    return frozendict(declared)
+
+
+def _replaced[V](
+    *,
+    mapping: frozendict[ShardIdentity, V],
+    updates: frozendict[ShardIdentity, V],
+    expired: frozenset[ShardIdentity],
+) -> frozendict[ShardIdentity, V]:
+    """Return `mapping` with `updates` set and `expired` dropped; itself if unchanged.
+
+    One copy of the whole index per call, however many shards change.
+    """
+    if not updates and mapping.keys().isdisjoint(expired):
+        return mapping
+    changed = dict(mapping)
+    changed.update(updates)
+    for shard in expired:
+        changed.pop(shard, None)
+    return frozendict(changed)
+
+
+def _held_arrays(*, keys: frozendict[Hashable, _DeclaringArrays]) -> int:
+    """Return how many weak array references a shard's keys hold in all."""
+    return sum(len(declaring) for declaring in keys.values())
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
