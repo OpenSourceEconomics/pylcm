@@ -312,14 +312,14 @@ def test_pruned_full_replicas_and_scratch_have_an_exact_admission_threshold(
         # replicas of one source with a single physical allocation, which the
         # byte oracle then unions into one charge by construction.
         result = _core(case=case, owner=owner, shared=shared)(
-            values={"first": case.source, "second": case.extra}
+            values=frozendict({"first": case.source, "second": case.extra})
         )
         jax.block_until_ready((result, copies))
         assert dispatches == [True]
         assert len(copies) == (1 if shared else 2)
         assert shared or not shares_a_buffer(first=copies[0], second=copies[1])
         full_bytes = case.source.size * case.source.dtype.itemsize
-        assert dict(concrete_device_bytes(tree=copies)) == dict.fromkeys(
+        assert dict(concrete_device_bytes(tree=tuple(copies))) == dict.fromkeys(
             range(8), len(copies) * full_bytes
         )
         np.testing.assert_array_equal(result, np.arange(216).reshape(3, 3, 24))
@@ -365,7 +365,7 @@ def test_interrupted_all_gather_materialization_keeps_copy_until_owner_close(
         with pytest.raises(
             ValueError, match="Duplicate value-transfer consumer path"
         ) as caught:
-            core(values={"first": case.source, "second": case.source})
+            core(values=frozendict({"first": case.source, "second": case.source}))
         caught.value.__traceback__ = None
         del caught
         assert len(references) == 1

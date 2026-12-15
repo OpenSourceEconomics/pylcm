@@ -327,5 +327,7 @@ def test_composed_projection_refuses_contexts_that_are_not_frozen_frames() -> No
     with pytest.raises(TypeError, match="must map each producing query"):
         _projection()(
             state=jnp.asarray(1.0),
-            physical_contexts=frozendict({"producer": {"shock": jnp.asarray(0.5)}}),
+            physical_contexts=frozendict(
+                {"producer": frozendict({"shock": jnp.asarray(0.5)})}
+            ),
         )

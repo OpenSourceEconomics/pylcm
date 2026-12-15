@@ -190,7 +190,9 @@ def encode_initial_values(
             )
             continue
         # A name declared with values carries the same grid in every regime.
-        owners = by_position(items=holders, position=regime_names_to_ids.__getitem__)
+        owners = by_position(
+            items=iter(holders), position=regime_names_to_ids.__getitem__
+        )
         grid = holders[owners[0]]
         if regime_ids is None:
             encoded[name] = encode_grid_values(
@@ -254,4 +256,4 @@ def _is_categorical(values: UserGridValues) -> bool:
 def _sample(array: np.ndarray) -> str:
     """Render up to eight distinct offending values, in order of appearance."""
     items: list[float | int | str | bool] = np.asarray(array).ravel().tolist()
-    return str(list(unique_in_order(items)[:8]))
+    return str(list(unique_in_order(iter(items))[:8]))

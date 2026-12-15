@@ -165,7 +165,7 @@ def test_aliased_buffers_are_charged_once_across_separate_bindings() -> None:
     array = jnp.arange(64, dtype=jnp.int32)
     memory.hold(tree=(array,))
     once = _resident(memory=memory)
-    memory.hold(tree=({"alias": array},))
+    memory.hold(tree=(frozendict({"alias": array}),))
     assert _resident(memory=memory) == once == int(array.nbytes)
 
 
@@ -247,7 +247,9 @@ def test_every_memory_mutation_advances_the_residency_epoch() -> None:
         lambda: memory.set_derived((array,)),
         lambda: memory.set_chunk_inputs(tree=(array,)),
         lambda: memory.publish(tree=(array,)),
-        lambda: memory.replace_outputs(tree=({"alive": {0: output}},)),
+        lambda: memory.replace_outputs(
+            tree=(frozendict({"alive": frozendict({0: output})}),)
+        ),
         lambda: setattr(memory, "unit_inputs", (array,)),
         lambda: setattr(memory, "inputs", measure_buffer_footprint(tree=(array,))),
         lambda: setattr(

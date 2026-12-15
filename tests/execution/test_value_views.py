@@ -820,7 +820,7 @@ def test_a_resolved_program_receives_the_selected_block() -> None:
 
     resolved = resolve_core_program(
         program=_program_reading(
-            stored=stored, read=read, argument_branch={"retired": stored}
+            stored=stored, read=read, argument_branch=frozendict({"retired": stored})
         ),
         input_transfer_plan=(transfer,),
     )
@@ -842,7 +842,9 @@ def test_a_read_and_its_transfer_must_declare_the_same_view() -> None:
     with pytest.raises(ValueError, match="view"):
         resolve_core_program(
             program=_program_reading(
-                stored=stored, read=read, argument_branch={"retired": stored}
+                stored=stored,
+                read=read,
+                argument_branch=frozendict({"retired": stored}),
             ),
             input_transfer_plan=(_selected_transfer(stored=stored, code=1),),
         )
@@ -856,7 +858,9 @@ def test_a_plain_read_cannot_be_planned_with_a_view() -> None:
     with pytest.raises(ValueError, match="view"):
         resolve_core_program(
             program=_program_reading(
-                stored=stored, read=read, argument_branch={"retired": stored}
+                stored=stored,
+                read=read,
+                argument_branch=frozendict({"retired": stored}),
             ),
             input_transfer_plan=(_selected_transfer(stored=stored, code=1),),
         )
@@ -890,7 +894,7 @@ def test_an_abstract_view_input_has_the_consumer_shape() -> None:
 
     described = abstract_program_inputs(
         program=_program_reading(
-            stored=stored, read=read, argument_branch={"retired": stored}
+            stored=stored, read=read, argument_branch=frozendict({"retired": stored})
         ),
         transfers=(transfer,),
         execution_sharding=_single(),
@@ -913,7 +917,7 @@ def test_an_abstract_view_input_with_the_stored_shape_is_refused() -> None:
     with pytest.raises(ValueError, match="shape mismatch"):
         resolve_core_program(
             program=_program_reading(
-                stored=stored, read=read, argument_branch={"retired": stale}
+                stored=stored, read=read, argument_branch=frozendict({"retired": stale})
             ),
             input_transfer_plan=(transfer,),
             abstract_inputs=True,

@@ -1347,7 +1347,7 @@ def test_a_joint_lottery_reads_its_arms_against_their_own_scales() -> None:
         ),
         lottery_shifts=(jnp.zeros((), jnp.int32), jnp.asarray(40, jnp.int32)),
         ce_flat_param_names=frozendict(),
-        states_actions_params={},
+        states_actions_params=frozendict(),
     )
 
     rare = np.longdouble(2.0**-40)

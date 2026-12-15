@@ -176,7 +176,7 @@ def test_membership_activation_preserves_rows_outside_their_entry_period(
             devices=devices,
             agent_devices=devices,
             operations=ProfiledSimulationOperations(),
-            inputs=measure_buffer_footprint(tree=inputs),
+            inputs=measure_buffer_footprint(tree=frozendict(inputs)),
         )
         if budgeted
         else None
@@ -248,7 +248,9 @@ def _capture_initial_state_roots(
     observed: _ObservedMembershipRoots,
     **kwargs: Unpack[_InitialStateInputs],
 ) -> StatesPerRegime:
-    observed.initial = measure_buffer_footprint(tree=kwargs["initial_states"])
+    observed.initial = measure_buffer_footprint(
+        tree=frozendict(kwargs["initial_states"])
+    )
     result = original(**kwargs)
     observed.states = tuple(weakref.ref(array) for array in jax.tree.leaves(result))
     return result

@@ -1,6 +1,5 @@
 """Once-only decisions on the composition for a fixed chunk of original agent rows."""
 
-from collections.abc import Mapping
 from dataclasses import replace
 from typing import TypeIs, cast
 
@@ -201,11 +200,11 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 states,
                 regime_ids,
                 roles,
-                originals,
+                frozendict(originals),
                 keys,
-                taste_banks,
-                projected,
-                adjustments,
+                frozendict(taste_banks),
+                frozendict(projected),
+                frozendict(adjustments),
                 overrides,
             ),
         )
@@ -396,18 +395,18 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 states,
                 regime_ids,
                 roles,
-                originals,
-                final_states,
+                frozendict(originals),
+                frozendict(final_states),
                 final_ids,
                 final_roles,
-                prepared,
+                frozendict(prepared),
                 keys,
-                taste_banks,
+                frozendict(taste_banks),
                 bases,
                 moved,
                 paid,
-                projected,
-                adjustments,
+                frozendict(projected),
+                frozendict(adjustments),
                 overrides,
                 produced,
             ),
@@ -647,10 +646,8 @@ def _replace_query_read(
     if not path:
         return array
     step, *remaining = path
-    if isinstance(node, Mapping) and isinstance(step, str) and step in node:
-        # Each level keeps its own mapping class.
-        rebuild = frozendict if isinstance(node, frozendict) else dict
-        return rebuild(
+    if isinstance(node, frozendict) and isinstance(step, str) and step in node:
+        return frozendict(
             {
                 **node,
                 step: _replace_query_read(

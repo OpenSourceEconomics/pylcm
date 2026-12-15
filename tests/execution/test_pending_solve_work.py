@@ -55,7 +55,7 @@ def test_conflict_completes_auxiliary_beside_ready_pass_through_value(
     completed_array_ids.clear()
     try:
         owner.record(
-            outputs=(ready_value, {"auxiliary": auxiliary}),
+            outputs=(ready_value, frozendict({"auxiliary": auxiliary})),
             devices=frozenset(auxiliary.devices()),
         )
         assert _is_ready(array=ready_value)

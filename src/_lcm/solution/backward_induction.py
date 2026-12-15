@@ -285,7 +285,6 @@ from _lcm.typing import (
     LandingCheck,
     ParamsLeaf,
     PRNGKeyND,
-    PytreeByPeriod,
     PytreeValue,
     QAndFArg,
     QualifiedName,
@@ -504,7 +503,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
     retain_replay: bool = True,
     retain_all_artifacts: bool = False,
     persistable_artifact_refs: frozenset[ArtifactRef] = frozenset(),
-    retained_input_arrays: tuple[tuple[PytreeByPeriod, ...], ...] = (),
+    retained_input_arrays: tuple[tuple[FootprintTree, ...], ...] = (),
     process_grid_resolver: ProcessGridResolver | None = None,
     call_id: CallId | None = None,
     gather_checks: GatherChecks | None = None,
@@ -1249,10 +1248,10 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         # release.
                         buffer_registry.declare_not_produced(
                             tree=(
-                                period_retained_continuations,
-                                period_replay_artifacts,
-                                period_auxiliary_artifacts,
-                                period_simulation_policies,
+                                frozendict(period_retained_continuations),
+                                frozendict(period_replay_artifacts),
+                                frozendict(period_auxiliary_artifacts),
+                                frozendict(period_simulation_policies),
                                 result.feasibility_counts,
                                 result.continuation_read_counts,
                                 _diagnostic_arrays(
@@ -3519,7 +3518,7 @@ def _retained_continuation_leaves(
             )
             for leaf_path in template.leaves()
         )
-    return unique_in_order(leaves)
+    return unique_in_order(iter(leaves))
 
 
 def gated_edge_fold_value_reads(
@@ -5085,7 +5084,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
     max_compilation_workers: int | None,
     logger: logging.Logger,
     call_id: CallId | None = None,
-    fixed_input_arrays: PytreeByPeriod = (),
+    fixed_input_arrays: FootprintTree = (),
     process_grid_resolver: ProcessGridResolver | None = None,
     gather_checks: GatherChecks | None = None,
     executable_cache: ExecutableCache | None = None,
@@ -8050,14 +8049,16 @@ def _structural_key(
             abstract_schema(next_regime_to_continuation),
             abstract_schema(next_edge_to_V_arr),
             abstract_schema(
-                {
-                    name: (
-                        space.states,
-                        space.discrete_actions,
-                        space.continuous_actions,
-                    )
-                    for name, space in base_state_action_spaces.items()
-                }
+                frozendict(
+                    {
+                        name: (
+                            space.states,
+                            space.discrete_actions,
+                            space.continuous_actions,
+                        )
+                        for name, space in base_state_action_spaces.items()
+                    }
+                )
             ),
             frozen_policy(
                 frozendict(
@@ -8308,7 +8309,7 @@ def _programs_in_producer_order(
         cells.setdefault((regime_name, period), {})[core_key] = program
     ordered: list[_CoreTriple] = []
     for regime_name, period in by_position(
-        items=cells, position=lambda cell: (regimes[cell[0]].regime_id, cell[1])
+        items=iter(cells), position=lambda cell: (regimes[cell[0]].regime_id, cell[1])
     ):
         graph = cells[regime_name, period]
         declared = core_program_order(

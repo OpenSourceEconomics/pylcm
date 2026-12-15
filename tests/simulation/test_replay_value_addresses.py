@@ -85,7 +85,14 @@ def test_flag_period_is_bound_to_the_declared_landing_period(
 def test_replay_payload_preserves_nested_leaf_identity_and_container_structure() -> (
     None
 ):
-    payload = {"branches": (jnp.array([1.0, 2.0]), {"valid": jnp.array([True, False])})}
+    payload = frozendict(
+        {
+            "branches": (
+                jnp.array([1.0, 2.0]),
+                frozendict({"valid": jnp.array([True, False])}),
+            )
+        }
+    )
     reads = replay_payload_reads(
         payload=payload, key=SIMULATION_POLICY, period=2, regime="couple", core="replay"
     )

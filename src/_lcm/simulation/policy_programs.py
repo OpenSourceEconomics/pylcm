@@ -309,7 +309,7 @@ class _Rank:
                 arguments.pop("next_regime_to_V_arr"), leaf=jax.Array
             ),
             # What remains after the pops are the declared reference channels.
-            referenced_value_kwargs=cast("QAndFKwargs", arguments),
+            referenced_value_kwargs=cast("QAndFKwargs", frozendict(arguments)),
             bound_summary=True,
         )
         actions, values = ranked.output if isinstance(ranked, BoundedResult) else ranked

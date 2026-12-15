@@ -41,7 +41,7 @@ def test_strong_binding_preserves_actual_ordered_physical_layout(
         tuple(device.id for device in source.sharding.mesh.devices.flat) == device_ids
     )
     assert 0 not in {device.id for device in source.devices()}
-    returned: list[dict[str, tuple[ValueND, None]]] = []
+    returned: list[frozendict[str, tuple[ValueND, None]]] = []
 
     def body(*, value: ValueND) -> PytreeValue:
         assert not value.weak_type
@@ -59,7 +59,7 @@ def test_strong_binding_preserves_actual_ordered_physical_layout(
         )
         assert source.weak_type
         assert not source.is_deleted()
-        output = {"value": (value, None)}
+        output = frozendict({"value": (value, None)})
         returned.append(output)
         return output
 

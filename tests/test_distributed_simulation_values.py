@@ -145,11 +145,13 @@ def test_chunk_offload_admits_source_destination_overlap_on_selected_cpu(
         guard.setattr(jax, "device_put", _forbid_concrete)
         with pytest.raises(ExecutionPlanningError):
             module.offload_chunk(
-                tree={"value": original}, host_device=devices[0], memory=memory
+                tree=frozendict({"value": original}),
+                host_device=devices[0],
+                memory=memory,
             )
     memory.budget_bytes = 1_000_000
     actual = module.offload_chunk(
-        tree={"value": original}, host_device=devices[0], memory=memory
+        tree=frozendict({"value": original}), host_device=devices[0], memory=memory
     )
     np.testing.assert_array_equal(actual["value"], np.arange(8))
     assert actual["value"].devices() == {devices[0]}

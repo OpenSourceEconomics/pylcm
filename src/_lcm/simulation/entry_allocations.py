@@ -50,7 +50,6 @@ from _lcm.typing import (
     FlatRegimeParams,
     FootprintTree,
     InitialConditions,
-    PytreeByPeriod,
     PytreeValue,
     RegimeName,
     SolutionResultBoundary,
@@ -191,7 +190,7 @@ class SimulationEntryAllocations:
             else self.retained_generation_roots()
         )
 
-    def solve_input_roots(self) -> tuple[tuple[PytreeByPeriod, ...], ...]:
+    def solve_input_roots(self) -> tuple[tuple[FootprintTree, ...], ...]:
         """Keep original and normalized inputs charged during an automatic solve.
 
         These are actual array owners, not a byte total: the solve inventory must
@@ -240,7 +239,8 @@ class SimulationEntryAllocations:
                 else tuple(
                     regime.solution
                     for regime in by_position(
-                        items=regimes.values(), position=lambda item: item.regime_id
+                        items=iter(regimes.values()),
+                        position=lambda item: item.regime_id,
                     )
                     if any(
                         name == path[-1]

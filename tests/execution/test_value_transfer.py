@@ -563,7 +563,7 @@ def test_plan_rejects_duplicate_consumer_paths() -> None:
     stored = _stored_value()
     transfer = _resolve_aligned(value=stored)
     arguments = {
-        ValueInputChannel.NEXT_REGIME_VALUE.value: {"working": stored},
+        ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"working": stored}),
     }
 
     with pytest.raises(ValueError, match="Duplicate value-transfer consumer path"):
@@ -583,7 +583,9 @@ def test_plan_rejects_missing_channel_or_mapping_path() -> None:
         apply_value_transfer_plan(
             arguments=frozendict(
                 {
-                    ValueInputChannel.NEXT_REGIME_VALUE.value: {"retired": stored},
+                    ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict(
+                        {"retired": stored}
+                    ),
                 }
             ),
             plan=(transfer,),
@@ -593,7 +595,7 @@ def test_plan_rejects_missing_channel_or_mapping_path() -> None:
 @pytest.mark.parametrize(
     ("path", "branch", "error", "message"),
     [
-        (("working", 0), [jnp.zeros(())], TypeError, "would rebuild a list"),
+        (("working", 0), jnp.zeros((1,)), TypeError, "would rebuild a ArrayImpl"),
         (("working", "leaf"), (jnp.zeros(()),), TypeError, "requires an integer index"),
         (("working", 1), (jnp.zeros(()),), IndexError, "out of range"),
     ],
@@ -614,7 +616,7 @@ def test_plan_rejects_unsupported_or_invalid_tree_traversal(
         source_sharding=stored.sharding,
     )
     arguments = {
-        ValueInputChannel.NEXT_REGIME_VALUE.value: {"working": branch},
+        ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"working": branch}),
     }
 
     with pytest.raises(error, match=message):

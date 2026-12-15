@@ -501,7 +501,7 @@ class SimulationResult:
             self._regimes = frozendict({})
             gc.collect()
 
-        small_array_tree = {
+        small_array_tree: dict[str, _CheckpointTree] = {
             "raw_results": _raw_results_to_array_tree(self._raw_results),
         }
         _log_top_array_tree_leaves(
@@ -700,9 +700,14 @@ def _coerce_jax_scalar_for_arrow[T](value: T) -> T | bool | int | float:
     return value
 
 
+# The tree orbax saves and restores: plain dicts with array leaves, read as
+# mappings.
+type _CheckpointTree = ArrayTree | Mapping[str, _CheckpointTree]
+
+
 def _collect_array_tree_leaf_sizes(
     *,
-    tree: Mapping[str, ArrayTree],
+    tree: Mapping[str, _CheckpointTree],
 ) -> tuple[_ArrayTreeLeaf, ...]:
     """Walk `tree` and return one `_ArrayTreeLeaf` per `jax.Array` leaf.
 
@@ -717,7 +722,7 @@ def _collect_array_tree_leaf_sizes(
 
 def _walk_tree(
     *,
-    node: ArrayTree,
+    node: _CheckpointTree,
     path_parts: tuple[str, ...],
     leaves: list[_ArrayTreeLeaf],
 ) -> None:
@@ -739,7 +744,7 @@ def _walk_tree(
 
 def _log_top_array_tree_leaves(
     *,
-    tree: Mapping[str, ArrayTree],
+    tree: Mapping[str, _CheckpointTree],
     top_k: int,
     label: str,
 ) -> None:
@@ -808,7 +813,7 @@ def _load_period_to_regime_to_V_arr(
     return _array_tree_to_period_V(array_tree)
 
 
-def _restore_array_tree(*, input_dir: Path) -> Mapping[str, ArrayTree]:
+def _restore_array_tree(*, input_dir: Path) -> Mapping[str, _CheckpointTree]:
     """Restore recorded placements using explicit CPU backend device lookup."""
     checkpointer = ocp.StandardCheckpointer()
 
@@ -847,7 +852,7 @@ def _restore_array_tree(*, input_dir: Path) -> Mapping[str, ArrayTree]:
 
 def _raw_results_to_array_tree(
     raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
-) -> dict[RegimeName, dict[str, dict[str, ArrayTree]]]:
+) -> dict[str, _CheckpointTree]:
     """Convert raw results into a plain-dict tree of JAX arrays.
 
     Periods are stringified so orbax can use them as path components.
@@ -870,7 +875,7 @@ def _raw_results_to_array_tree(
 
 
 def _array_tree_to_raw_results(
-    tree: ArrayTree,
+    tree: _CheckpointTree,
 ) -> frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]]:
     """Inverse of `_raw_results_to_array_tree`."""
     return frozendict(
@@ -886,7 +891,9 @@ def _array_tree_to_raw_results(
     )
 
 
-def _restored_period_data(tree: Mapping[str, ArrayTree]) -> PeriodRegimeSimulationData:
+def _restored_period_data(
+    tree: Mapping[str, _CheckpointTree],
+) -> PeriodRegimeSimulationData:
     """Rebuild one period's simulation data from its restored checkpoint level.
 
     A checkpoint without the member or fallback leaves gets the values a
@@ -910,7 +917,7 @@ def _restored_period_data(tree: Mapping[str, ArrayTree]) -> PeriodRegimeSimulati
     )
 
 
-def _restored_level(node: ArrayTree) -> Mapping[str, ArrayTree]:
+def _restored_level(node: _CheckpointTree) -> Mapping[str, _CheckpointTree]:
     """Return one mapping level of a restored checkpoint tree."""
     if not isinstance(node, Mapping):
         msg = f"Checkpoint holds {type(node).__name__} where a mapping was saved"
@@ -918,7 +925,7 @@ def _restored_level(node: ArrayTree) -> Mapping[str, ArrayTree]:
     return node
 
 
-def _restored_array(node: ArrayTree) -> jax.Array:
+def _restored_array(node: _CheckpointTree) -> jax.Array:
     """Return one array leaf of a restored checkpoint tree."""
     if not isinstance(node, jax.Array):
         msg = f"Checkpoint holds {type(node).__name__} where an array was saved"
@@ -926,7 +933,7 @@ def _restored_array(node: ArrayTree) -> jax.Array:
     return node
 
 
-def _restored_arrays(node: ArrayTree) -> frozendict[str, jax.Array]:
+def _restored_arrays(node: _CheckpointTree) -> frozendict[str, jax.Array]:
     """Return a restored mapping level whose values are array leaves."""
     return frozendict(
         {name: _restored_array(leaf) for name, leaf in _restored_level(node).items()}
@@ -977,7 +984,7 @@ def _host_or_device_value(
 
 
 def _array_tree_to_period_V(
-    tree: Mapping[str, ArrayTree],
+    tree: Mapping[str, _CheckpointTree],
 ) -> frozendict[int, frozendict[RegimeName, FloatND]]:
     """Inverse of `_period_V_to_array_tree`."""
     return frozendict(

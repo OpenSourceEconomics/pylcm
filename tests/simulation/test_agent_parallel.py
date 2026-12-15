@@ -302,13 +302,17 @@ def _mesh(*, devices: tuple[jax.Device, ...]) -> jax.sharding.Mesh:
     )
 
 
-def _cell(*, state: jax.Array, key: jax.Array, grid: jax.Array) -> dict[str, jax.Array]:
+def _cell(
+    *, state: jax.Array, key: jax.Array, grid: jax.Array
+) -> frozendict[str, jax.Array]:
     value = jnp.sum((state + grid) ** 2)
-    return {
-        "value": value,
-        "random": jax.random.bits(key, (), dtype=jnp.uint32),
-        "tie": jnp.argmax(jnp.array([value, value, value - 1])),
-    }
+    return frozendict(
+        {
+            "value": value,
+            "random": jax.random.bits(key, (), dtype=jnp.uint32),
+            "tie": jnp.argmax(jnp.array([value, value, value - 1])),
+        }
+    )
 
 
 @pytest.mark.parametrize("device_count", [1, 2, 8])
@@ -536,7 +540,7 @@ def test_empty_agent_subtrees_cannot_borrow_shared_array_extent() -> None:
             agent_arg_names=("optional",),
             arguments=frozendict(
                 {
-                    "optional": {"nested": ({}, [], None)},
+                    "optional": frozendict({"nested": (frozendict(), (), None)}),
                     "state": jax.ShapeDtypeStruct((16,), jnp.float32),
                 }
             ),
@@ -555,7 +559,7 @@ def test_empty_agent_subtrees_do_not_supply_missing_argument() -> None:
             arguments=frozendict(
                 {
                     "state": jax.ShapeDtypeStruct((16,), jnp.float32),
-                    "optional": {},
+                    "optional": frozendict(),
                 }
             ),
             static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
@@ -585,7 +589,9 @@ def test_empty_agent_subtrees_do_not_hide_invalid_leaf(
             arguments=frozendict(
                 {
                     "state": jax.ShapeDtypeStruct((16,), jnp.float32),
-                    "optional": {"empty": {}, "invalid": bad_leaf},
+                    "optional": frozendict(
+                        {"empty": frozendict(), "invalid": bad_leaf}
+                    ),
                 }
             ),
             static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),

@@ -229,8 +229,8 @@ def test_exact_value_reads_belong_to_program_and_allow_artifact_fan_out() -> Non
     program = _value_program(
         arguments={
             "choice": jnp.asarray([1.0, 2.0]),
-            ValueInputChannel.NEXT_REGIME_VALUE.value: {"target": value},
-            ValueInputChannel.EDGE_REFERENCE_VALUE.value: {"target": value},
+            ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"target": value}),
+            ValueInputChannel.EDGE_REFERENCE_VALUE.value: frozendict({"target": value}),
         },
         accesses=accesses,
     )
@@ -258,7 +258,7 @@ def test_duplicate_target_value_argument_path_is_rejected() -> None:
     program = _value_program(
         arguments={
             "choice": jnp.asarray([1.0, 2.0]),
-            ValueInputChannel.NEXT_REGIME_VALUE.value: {"target": value},
+            ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"target": value}),
         },
         accesses=(access, access),
     )
@@ -274,7 +274,11 @@ def test_duplicate_target_value_argument_path_is_rejected() -> None:
     [
         ({}, "argument .* is missing from program arguments"),
         (
-            {ValueInputChannel.NEXT_REGIME_VALUE.value: {"other": jnp.ones(2)}},
+            {
+                ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict(
+                    {"other": jnp.ones(2)}
+                )
+            },
             "argument path.*missing",
         ),
     ],
@@ -302,7 +306,7 @@ def test_each_value_read_requires_its_exact_resolved_transfer() -> None:
     program = _value_program(
         arguments={
             "choice": jnp.asarray([1.0, 2.0]),
-            ValueInputChannel.NEXT_REGIME_VALUE.value: {"target": value},
+            ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"target": value}),
         },
         accesses=(access,),
     )
@@ -339,7 +343,7 @@ def test_transfer_specialization_reuses_periods_but_distinguishes_representation
     )
     arguments = {
         "choice": jnp.asarray([1.0, 2.0]),
-        ValueInputChannel.NEXT_REGIME_VALUE.value: {"target": value},
+        ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"target": value}),
     }
     first = resolve_core_program(
         program=_value_program(arguments=arguments, accesses=(first_access,)),
@@ -380,7 +384,7 @@ def test_resolver_rejects_stale_transfer_metadata() -> None:
     access, _transfer = _access_and_transfer(value=value)
     arguments = {
         "choice": jnp.asarray([1.0, 2.0]),
-        ValueInputChannel.NEXT_REGIME_VALUE.value: {"target": value},
+        ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"target": value}),
     }
     program = _value_program(arguments=arguments, accesses=(access,))
 
@@ -445,7 +449,9 @@ def test_planned_core_applies_and_retains_its_absolute_input_transfer_plan() -> 
     )
     output = cast(
         "jax.Array",
-        planned(**{ValueInputChannel.NEXT_REGIME_VALUE.value: {"target": value}}),
+        planned(
+            **{ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"target": value})}
+        ),
     )
 
     assert planned.input_transfer_plan == (transfer,)

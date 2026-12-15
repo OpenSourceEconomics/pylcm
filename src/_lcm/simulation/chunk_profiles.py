@@ -460,7 +460,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                         static_arguments=frozendict({"agent_count": n_agents}),
                         agent_outputs=True,
                     )
-            physical = {}
+            physical = frozendict()
             if name in prepared_composition_actions:
                 indices, value, _, physical = prepared_composition_actions[name]
                 inventory.operation(
@@ -1087,7 +1087,7 @@ def _profile_population_roles(
             ),
         )
     role_ids = by_position(
-        items=regimes.values(), position=lambda item: item.regime_id
+        items=iter(regimes.values()), position=lambda item: item.regime_id
     )[0].member_names_to_ids
     roles, _ = tuple_of(
         inventory.operation(

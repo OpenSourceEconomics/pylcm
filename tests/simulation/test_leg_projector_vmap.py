@@ -341,11 +341,13 @@ def _fold_output(
                 for arg in reader.state_args
             }
         ),
-        other_values={
-            arg: engine_values[arg]
-            for reader in edge_fold.projected_readers
-            for arg in reader.other_args
-        },
+        other_values=frozendict(
+            {
+                arg: engine_values[arg]
+                for reader in edge_fold.projected_readers
+                for arg in reader.other_args
+            }
+        ),
     )
     wbar = combine(
         **{EDGE_CHANNELS_ARG: substituted["target"]},

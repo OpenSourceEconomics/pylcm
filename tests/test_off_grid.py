@@ -1037,7 +1037,7 @@ def test_budgeted_counts_read_changed_node_operands_on_the_same_model() -> None:
         devices=devices,
         agent_devices=devices,
         operations=ProfiledSimulationOperations(),
-        inputs=measure_buffer_footprint(tree={}),
+        inputs=measure_buffer_footprint(tree=frozendict()),
     )
     source = model._regimes["alive"]
     target = model._regimes["terminal"]

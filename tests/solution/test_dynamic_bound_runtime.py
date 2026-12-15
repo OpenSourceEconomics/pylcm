@@ -1307,7 +1307,7 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
             state_action_space=space,
             next_regime_to_V_arr=frozendict({}),
             flat_params=flat_params,
-            referenced_value_kwargs={},
+            referenced_value_kwargs=frozendict(),
             agent_ids_in_regime=holders,
         )
 

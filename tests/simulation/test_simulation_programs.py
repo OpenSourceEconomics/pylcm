@@ -370,12 +370,16 @@ def test_a_streamed_decision_is_refused_where_the_hard_max_is_not_the_reduction(
         taste_shocks_toy.get_model()
 
 
-def _tiled_cell(*, position: FloatND, offset: FloatND) -> dict[str, FloatND | IntND]:
+def _tiled_cell(
+    *, position: FloatND, offset: FloatND
+) -> frozendict[str, FloatND | IntND]:
     """Return one agent's shifted position and the bucket it falls in."""
-    return {
-        "shifted": position * 2.0 + offset,
-        "bucket": jnp.int32(jnp.floor(position)),
-    }
+    return frozendict(
+        {
+            "shifted": position * 2.0 + offset,
+            "bucket": jnp.int32(jnp.floor(position)),
+        }
+    )
 
 
 @pytest.mark.parametrize(

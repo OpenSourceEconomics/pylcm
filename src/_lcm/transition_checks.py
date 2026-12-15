@@ -968,7 +968,9 @@ def _off_grid_target_counts(
             ),
             COUNT_CAPACITY,
         )
-    arguments = frozendict({"grid_args": available, "scalar_kwargs": scalar_kwargs})
+    arguments = frozendict(
+        {"grid_args": frozendict(available), "scalar_kwargs": scalar_kwargs}
+    )
 
     def admitted_count(block_rows: int) -> _OffGridOutput:
         return _evaluate_admitted_transition_producer(
@@ -3398,11 +3400,11 @@ def _set_transition_outputs(
 def _transition_owner_tree(tree: PytreeValue) -> PytreeValue:
     """Convert opaque mapping containers into ordinary JAX pytree nodes."""
     if isinstance(tree, Mapping):
-        return {key: _transition_owner_tree(value) for key, value in tree.items()}
+        return frozendict(
+            {key: _transition_owner_tree(value) for key, value in tree.items()}
+        )
     if isinstance(tree, tuple):
         return tuple(_transition_owner_tree(value) for value in tree)
-    if isinstance(tree, list):
-        return [_transition_owner_tree(value) for value in tree]
     return tree
 
 

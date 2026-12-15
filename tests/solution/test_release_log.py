@@ -370,7 +370,7 @@ def test_a_retained_dissolution_flag_is_declared_on_its_own_buffer() -> None:
     registry = BufferRegistry()
     flag = jnp.zeros((3,), dtype=jnp.bool_)
 
-    registry.declare_not_produced(tree=({"couple": flag},))
+    registry.declare_not_produced(tree=(frozendict({"couple": flag}),))
 
     assert registry.is_not_produced(array=flag)
 
@@ -485,7 +485,7 @@ def test_both_diagnostic_routes_declare_the_same_buffers() -> None:
     payload = _diagnostics_with_distinct_leaves()
     walked, enumerated = BufferRegistry(), BufferRegistry()
 
-    walked.declare_not_produced(tree=({"working": payload},))
+    walked.declare_not_produced(tree=(frozendict({"working": payload}),))
     enumerated.declare_not_produced(
         tree=backward_induction._diagnostic_arrays(diagnostics=(payload,))
     )
@@ -510,7 +510,7 @@ def test_both_diagnostic_routes_leave_one_declaration_per_buffer() -> None:
     registry.declare_not_produced(
         tree=backward_induction._diagnostic_arrays(diagnostics=(payload,))
     )
-    registry.declare_not_produced(tree=({"working": payload},))
+    registry.declare_not_produced(tree=(frozendict({"working": payload}),))
 
     assert [len(declaring) for declaring in registry._unproduced_shards.values()] == [
         1

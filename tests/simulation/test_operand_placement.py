@@ -179,7 +179,7 @@ def test_operand_placement_preserves_agents_and_addressed_values(
                 "state": state,
                 "key": keys,
                 "action_grid": jax.device_put(jnp.arange(6.0), devices[0]),
-                "reference": {"done": value, "scale": 2.0},
+                "reference": frozendict({"done": value, "scale": 2.0}),
             }
         ),
         agent_arg_names=("state", "key"),
@@ -262,10 +262,10 @@ def test_abstract_materialization_preserves_named_operands_and_value_reads(
         {
             "state": jax.ShapeDtypeStruct((6,), float, sharding=agent),
             "action_grid": weights,
-            "params": {"zeta": scalar, "weights": weights, "alpha": scalar},
+            "params": frozendict({"zeta": scalar, "weights": weights, "alpha": scalar}),
             "age": scalar,
             "period": jax.ShapeDtypeStruct((), jnp.int32, sharding=shared),
-            "reference": {"done": protected},
+            "reference": frozendict({"done": protected}),
         }
     )
     runtime = SimulationRuntime(

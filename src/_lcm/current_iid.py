@@ -215,10 +215,12 @@ class CurrentIIDDrawPlan:
             }
             inputs = _law_inputs(
                 binding=binding,
-                arguments={
-                    name: cast("QAndFArg", arguments[name])
-                    for name in (*binding.state_inputs, "period", "age")
-                },
+                arguments=frozendict(
+                    {
+                        name: cast("QAndFArg", arguments[name])
+                        for name in (*binding.state_inputs, "period", "age")
+                    }
+                ),
                 params=params,
             )
             support = cast("BoolND | None", supplied.get(CORRELATION_SUPPORT_ARGUMENT))
@@ -782,16 +784,18 @@ class _CurrentIIDExpectation:
             "NodeOperands",
             kwargs[CURRENT_IID_NODES_ARGUMENT],
         )
-        arguments = {
-            name: value
-            for name, value in kwargs.items()
-            if name
-            not in {
-                CURRENT_IID_ARGUMENT,
-                CURRENT_IID_NODES_ARGUMENT,
-                CURRENT_IID_ROWS_ARGUMENT,
+        arguments = frozendict(
+            {
+                name: value
+                for name, value in kwargs.items()
+                if name
+                not in {
+                    CURRENT_IID_ARGUMENT,
+                    CURRENT_IID_NODES_ARGUMENT,
+                    CURRENT_IID_ROWS_ARGUMENT,
+                }
             }
-        }
+        )
         indices = cast("IntND", kwargs[CURRENT_IID_ROWS_ARGUMENT])
         physical, factor_array, valid = self.plan.realise_nodes(
             arguments=arguments,

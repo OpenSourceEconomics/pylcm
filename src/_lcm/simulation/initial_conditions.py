@@ -1335,9 +1335,9 @@ def _initial_own_member(
     """
     regime_ids = initial_conditions["regime_id"]
     role_ids = (
-        by_position(items=regimes.values(), position=lambda regime: regime.regime_id)[
-            0
-        ].member_names_to_ids
+        by_position(
+            items=iter(regimes.values()), position=lambda regime: regime.regime_id
+        )[0].member_names_to_ids
         if regimes
         else frozendict()
     )
@@ -1354,7 +1354,7 @@ def _initial_own_member(
         name: codes for name, codes in all_member_codes.items() if NO_ROLE not in codes
     }
     collective_names = by_position(
-        items=member_codes, position=lambda name: regimes[name].regime_id
+        items=iter(member_codes), position=lambda name: regimes[name].regime_id
     )
     role_routing = frozenset(
         {
@@ -1374,7 +1374,7 @@ def _initial_own_member(
         }
     )
     reachability = by_position(
-        items=regimes.values(), position=lambda item: item.regime_id
+        items=iter(regimes.values()), position=lambda item: item.regime_id
     )[0].simulation.reachability
     starts_needing_a_role = {
         name: sorted(

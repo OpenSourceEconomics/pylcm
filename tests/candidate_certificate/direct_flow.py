@@ -589,8 +589,8 @@ _CERTIFIED_CORRIDOR_SOURCES = (
 # Source seals and corridor anchors require semantic verification of the combined
 # inventories before refresh; these inherited pins deliberately retain that gate.
 _SOURCE_SEALS = {
-    "src/_lcm/current_iid.py": "0943338334933aa42ae2c13c12e96cbdbe75802b76e0b14909b068eb2439be24",
-    "src/_lcm/simulation/current_iid.py": "ce6d9a948fdc76f4b0c32f896b7796a7f831768325cca55b928b8f379259c9c5",
+    "src/_lcm/current_iid.py": "7de5914d16edc71f2af9317552330af6f6e6ab2dbcc552161858b76195fe0c91",
+    "src/_lcm/simulation/current_iid.py": "18ce52fb612cca8d0f4f3a53205f2c4cdb82d78ea7b3a26791539e93c3a634b9",
     "src/_lcm/egm/asset_row.py": "4d488af69e7f86aaa658e88e8782d825b017d9c25a9962e007f31b790fb0e2c6",
     "src/_lcm/egm/continuation.py": "119973c3d85177674f63e0e34b3f848eaa32abc1209d562dfb55892788d91c27",
     "src/_lcm/egm/dcegm_query.py": "51921071fed5e8ccf6ba843e415cad9254416e9e8ab00e9a0452b1211a831a01",
@@ -599,7 +599,7 @@ _SOURCE_SEALS = {
     "src/_lcm/egm/step.py": "edc1892f078e1ab3b11cd3b9fffd7aa8e1828520be432a52884ef9422237d36d",
     "src/_lcm/egm/step_core.py": "4c915148ef723ccdc91ebd25e5fa3e2e7aa7911d83793e085991c20d401dbc4b",
     "src/_lcm/solution/dcegm.py": "3dfa98c6cfd7a9a7378f6058d873ece5f26c9251fd3f81515ef80795a9c9a90d",
-    DECOUPLED_BOUND_SOURCE: "0ad12f69c168b50a1914189b6e702ede3b3f2bd17e35cfda2eabfef737c7dabe",
+    DECOUPLED_BOUND_SOURCE: "d33ac3a5b9e9fe02d2ed738d21bd5345fbe2ac4435a525fc15eaffddf56b62f8",
     S03_EULER_SOURCE: "a5e95cde939adcefdf3d8310f6617df4f203ae3479bc318cd92ac51c020d0f55",
     S03_DECLARED_LAW_SOURCE: "bfebb10d3f7fe5895809a48b3a65072abc6b83c3f03aaf59af584e195b3fbd3e",
     S03_INTERP_SOURCE: "5342395107f83af0473fcab69b8e73c5aae2f4024b67c0d0c00d33d543132159",
@@ -613,11 +613,11 @@ _SOURCE_SEALS = {
     S02__LCM_EGM_BUDGET_SOURCE: "49891e63ef3f8be0b02b538dde19c52051f0d529360aee305f711d464abf2813",
     S02__LCM_EGM_CARRY_SOURCE: "add220d0c53d0b5b2cb8a5adb502f90aaad5fe739132271fab7c4921c7ab12ac",
     S02__LCM_EGM_QUERY_DATA_SOURCE: "3292f84cf2c67bbbcd0ea64ccac06537977cbc6901e09a176bf33094e4fd9e5f",
-    S02__LCM_REGIME_BUILDING_Q_AND_F_SOURCE: "d3c52496103a45578a2f7a0553a1587a166a25d462d29e6e4f4dfe9155f6ef5f",
+    S02__LCM_REGIME_BUILDING_Q_AND_F_SOURCE: "33376c34bff9e10ea6075975ded90ff8e0a911a2c37f3d90dc7190968fa161a2",
     S02__LCM_SIMULATION_AGENT_PARALLEL_SOURCE: "9fc5a92f31ef2b2ae9a2f8b21a4f1ba4cf5e8273a51d614539a512d276d8539b",
     S02__LCM_SOLUTION_EGM_SOURCE: "6d16d02c9f796c936eef68a3d7c105ef0397deb7ff9ad843baa2970dcbaba0f9",
     S02__LCM_SOLUTION_KERNEL_OUTPUT_SOURCE: "72e7a13a7a66249578ac71fbff02b20b8e46021fa6328310a17929438384f737",
-    AGE_BOUND_NORMALIZATION_SOURCE: "7271746109eb44d3520173fb7b56c77c07b243bb4cec85ef6a7cdd275b2792f8",
+    AGE_BOUND_NORMALIZATION_SOURCE: "9e89145a1faeebc2a51221df8eec756290d2ca4df468728b924607cf1a949c21",
     DYNAMIC_BOUND_SOURCE: "68a56a974e3851ee69fb5abdc84a3a2886cffa93f50519860d011bb3b566cbce",
     POST_DECISION_BOUND_SOURCE: "4ff8b8c7b64be2395c821acb5f328765c7a9ac2c5198fd0b2be3960227837f6c",
     BOUND_PROOF_SOURCE: "b001df34cfbeff170c40f7d052de76408508e03b50395531d77122ae4279d72a",
@@ -626,7 +626,7 @@ _SOURCE_SEALS = {
     LIQUID_BOUND_DECLARATION_SOURCE: "61972223ef4c2c7d5acb3d77ff72006edfadf8f6ac8955f4a6eeaa8c9cd66448",
     FEASIBILITY_SOURCE: "a12ee5c91a436140bc5d4066de666331a5f515fd6a64ae1cb1ac30a17679a3cf",
     ACTION_GRID_SOURCE: "ef05f6e07f1961f4bc3be61a9b8b1822c82bee85ce037951f715b5369aa5b67b",
-    SUPPORT_TRANSITION_CHECKS_SOURCE: "c8873c574cbb299a4839618c0de36d64b9be06450bc6ced93f112c2129137340",
+    SUPPORT_TRANSITION_CHECKS_SOURCE: "224080f55f7e0a1aec7c5eec8e4d82e53fe2785a33ff695b996112b3a6491936",
     SUPPORT_DIAGNOSTICS_SOURCE: "7232372b38c7499982dafc45448bf77bf0501bb8397b38a62a162d02b28292a4",
     SUPPORT_PRECONDITIONS_SOURCE: "f7608ddcd329ed950d908783cd86c6fa13d08b2d96655529ca9e17fed61febf0",
     SUPPORT_AUTHORITY_SOURCE: "2848ebf360a3d6e47198e0996758d0bd1758112a611c87a84b5d523053d96706",
@@ -642,12 +642,12 @@ _SOURCE_SEALS = {
     RUNTIME_SHARDING_SOURCE: "13f6b68846532c6631f27db1c84b47f6c866a992e037dfd8e40c791c16f50f90",
     COMBINED_ABSTRACT_PROGRAM_INPUTS_SOURCE: "3f98dd8032c2569687f03c569f40d439291bbd9c72af7401d173219a4731b71c",
     COMBINED_ASSEMBLY_SOURCE: "1f96b36f59343d4a3ca89ae0657eb240b6418a9a3e022a5191f991f238d6a1c6",
-    COMBINED_CHUNK_ADMISSION_SOURCE: "08f582861f63a188518b908d4d9f22a3ba879382d1f9a9479fb9e659fa1ea36c",
+    COMBINED_CHUNK_ADMISSION_SOURCE: "7f8c8494c0fb44de79ba997acf3ad38e294cd2a894e26207d7bbfd3223740277",
     COMBINED_CHUNK_OFFLOAD_SOURCE: "79696e4912b1db310bc1f93837a72899c32fb2f6cb19c96e5720e7f4774cb04e",
     COMBINED_CHUNK_OPERATIONS_SOURCE: "d3bc821468a709bb6755259ef34a049703cc228298168e733636ef590639157e",
     COMBINED_CHUNK_PLANNING_SOURCE: "512a24516884f533d2a37c46dc39969aef4caaaec48f63f3779dd9403d426e1a",
     COMBINED_CHUNK_PROFILE_INVENTORY_SOURCE: "1e937d80adeac9f667dffa184031bab8469b816eb9aea24993347311fec359d6",
-    COMBINED_CHUNK_PROFILES_SOURCE: "1108067b6f7983c2b02e6e8e912ba6b8c78e68c1df4d5e87717bd9285cc0fac2",
+    COMBINED_CHUNK_PROFILES_SOURCE: "51a8f9a5c2b9d251ea7530512555612a56f21254ae12e0ec750cc5de8e6df603",
     COMBINED_DIAGNOSTIC_OPERATIONS_SOURCE: "f025eca1d96fa248c031a3faa9eb6e5bf59668ac9c0956d50d54ac61d466a2cd",
     COMBINED_FORWARD_PROGRAM_PROFILES_SOURCE: "fb7bb912f276e91cb1a563f8608880885a4b50cf80b185fc20fe39165ce9c82a",
     COMBINED_POPULATION_OPERATIONS_SOURCE: "aa0cd1df7f87f84743b0a1d2d29674e188a143acf48aad077dc87c126314da2e",
@@ -659,17 +659,17 @@ _SOURCE_SEALS = {
     COMBINED_AUTHORITY_SOURCE: "c82e9c517b0a8cc32e9c45aa3b47390553f77161c4345f649588ef2878227f7f",
     COMBINED_ENTRIES_SOURCE: "d0b8a51fcd1854b8e5a54fe6d9383b75d437aad6bcbbdceafe73c72c48764f80",
     COMBINED_STORES_SOURCE: "ab6ebab6a621f20c990900ff8b8748124267c9c8397b3c8c64eeb9821d8894b5",
-    SIMULATION_POLICY_PROGRAMS_SOURCE: "e01f0ad8499f55feca8b5bb425b24a1bdbdcb69297067347d885b9ed4bea1ea5",
+    SIMULATION_POLICY_PROGRAMS_SOURCE: "c7a243f2decf96cd9515118af359c43d9a8f23492ad4ab3d2fafe8ee871da196",
     PUBLISHED_POLICY_SOURCE: "7b31b503c2f5f6c0019caf83a582e5935c7db4e78aad5cf0f74798bd99e90a40",
-    SIMULATION_ENTRY_ALLOCATIONS_SOURCE: "1d32e6f71d360140f0ecda0a9abe095ff27240e54a88ad9c4f69d564417c59cf",
-    NBEGM_SOURCE: "c1b5fa118fb3fa136012f523efa4a7595efbdf75e995da110e02bddf18bc8755",
+    SIMULATION_ENTRY_ALLOCATIONS_SOURCE: "8a5c0e3dcd037899cbf64331a4fdbc6ca5b51a44a8fe3db619b0ff7dd7ae8470",
+    NBEGM_SOURCE: "c01cb67cde4819a7a9e8c3bc8a4ecedfaed708a3ba98db91758a3bbe74f43d17",
     CONTINUATION_ARGUMENTS_SOURCE: "f83ef040d338ac48cd8e8de945d01d63ccf6ca2a2c960f50e8fbf0a4fabd681d",
     SIMULATION_TASTE_STREAM_SOURCE: "df60d7818bdd4760cf1212fa9fee0fabaefd44f0b150a689a58206704ae3197f",
     SIMULATION_MEMBERSHIP_SOURCE: "fead1d8a7f075e67780bcfb337937a9fce1ab44a63d0bf9f86649dc8fdbf5bda",
-    COMPILER_INPUTS_SOURCE: "9e40a49fad2c1c39eca817b22a157c5b87a50d3922e4a853a218059624f3c097",
-    SIMULATION_OPERANDS_SOURCE: "a1888aa839ed82eb6cf929a348181f96730b22ff01ccb4a54d5b8ed10d95ec62",
+    COMPILER_INPUTS_SOURCE: "92c4660bd76b393c552606e5cecf6687967c3ccfb2e07992bea0264f38798a7f",
+    SIMULATION_OPERANDS_SOURCE: "e57b61881c131ee3e639f609f3cbdeaf8bb4d48e7e842678e94553bb6bc8d8d6",
     SIMULATION_UNIT_SOURCE: "f7aababba3e37723cfbd282866ffb64b9cc5d2258db95749d6d6bd27dc88f33a",
-    SIMULATION_HOST_SOURCE: "57e44e373e799101fb02dff6bd3667c5db59cb92d7a566517a150d3e145784af",
+    SIMULATION_HOST_SOURCE: "51ac9949465ef5af43cb5db5512deacc4700541bf18f84bbdca15d6ae8618432",
     SIMULATION_MEMORY_SOURCE: "590b22989286e62e60bba8e68a3067e109f29d3cb935900385e832f40dddb7cc",
     SIMULATION_PERIOD_INPUTS_SOURCE: "858470e2000ea2cfae6c213c2c2c39ceebfe5451b371dcf55740c39081266f13",
     SIMULATION_REPLAY_INPUTS_SOURCE: "3b720c671ee0bf2797b9cdc6f797d75fd5209d421cadca2eda2a30541bc66651",
@@ -691,11 +691,11 @@ _SOURCE_SEALS = {
     LOGSUM_SOURCE: "e12061dd4f0f0176324182a2eb875cb6ebe4b97174091c597d46a622df93ff1b",
     ARGMAX_SOURCE: "eccb5bec3d09bf3386091437dc2e23132d0b65f68d2ac46391a8da6926722a2b",
     COLLECTIVE_SOURCE: "c2e0b682ad8b84c0e1b4c3d6fb41714f2d9e4ac0597f22e2e5ce435a1f73e128",
-    MAX_Q_SOURCE: "abdd7d9f4ddbb6f1db4d437e619ed7b64bd575f6281eded265a55ba9ed6105cf",
-    PROCESSING_SOURCE: "bdb8b7172444711950481593cf52e22af83026cf2c5c5a901438e8962d0e1359",
-    GRID_SEARCH_SOURCE: "4244b97a6d4dbfcd2fbf523d023c0a65f93888456ba0ebb0412c0d13d932880f",
+    MAX_Q_SOURCE: "3cffd7ef0e0428366c519d73d1f074bcc4190a93371d9949087ab05f56ea4b71",
+    PROCESSING_SOURCE: "d5964063e59f0bd2e0b9b7c64394a9453bc8e1055a25985045a28615582b7b7a",
+    GRID_SEARCH_SOURCE: "9be1161406312ae9439a5928c8ab91152910a4a68800fcd2ab0611ef3de21fde",
     CORE_PROGRAM_SOURCE: "a867091edda8ff1cdaf25bf4e1d1dcd2ff4339bfb19cd814014adee90bb5cd84",
-    OUTPUT_LAYOUT_SOURCE: "9d5e814e96f7e23f19292cd025c6e0f4e5fef4954eb7ed0a16b31a51e8dfbf1e",
+    OUTPUT_LAYOUT_SOURCE: "78ac65729d6c339d996ac76b6c5b0eb5646e2e98d8e6232ebc486cd578d40355",
     VALUE_TRANSFER_SOURCE: "03eecbb3faed9672f890d61173252cd7ddddf4da8d55916e523a14693437ae75",
     FOOTPRINT_SOURCE: "95569027fc844c1770192b8e47d3524dd61ddf5015ad48d73f6bcdc77212507e",
     INTERNAL_OUTPUTS_SOURCE: "744f04d857e92060272220f11f167aa905eca044bba4254ed58c850669ab2ff5",
@@ -704,20 +704,20 @@ _SOURCE_SEALS = {
     COLLECTIVE_ACTION_REDUCTION_SOURCE: "828d0569b071704516d99a766f7c681b2278770ebaac231c27acc409dfdf1d8a",
     DISPATCHERS_SOURCE: "14fd5463c69d90d71487b21aa1ea633a627d6bf469ccf2e9fcf34eaa3531ee9e",
     FUNCTOOLS_SOURCE: "b33e2d3f9bdb5c79b579a2b0c50cf1dc638730ee26271b7fea67ef6851404364",
-    CONTAINERS_SOURCE: "fee45a764faaea4bfe5e73f1b4953fd0f031c7f9e344e57b4c64dcd747402f2a",
+    CONTAINERS_SOURCE: "6c55600d39dea46efa25cb27ab4ce24abf507b0d482fafec98f89d3230aca3f0",
     ZERO_SAFE_SOURCE: "3bb19cb1f62681dd9db9981fde1244e8b0d78247e3344c72fd195ba31594b0a0",
     PROBABILITY_SOURCE: "beb2f017cf9c1ffc155701bb5c8f099b0ffbe49f204b0aa53745f69373724ada",
     ENGINE_SOURCE: "2ea2bab46ea4326abf622fe7ec68f5f956191b4c8b13ede968eb4ab398b4e105",
     STATE_ACTION_SPACE_SOURCE: "68c28023ae65baa297b56f2b32a4e42847818cfbf8b5d6f2e56933875b3b441a",
-    SIMULATION_SOURCE: "73aa4c6b5b70e72ff60af5b0947a9d152f6309523115aa8f9a02c24e0b181e54",
+    SIMULATION_SOURCE: "b523a21cf6f82116dd1419e28c05e417ec7bdd1d05dc6942099eadcf8de1d3f0",
     SIMULATION_TRANSITIONS_SOURCE: "bdf68f248a9ed7e5b21013edc93ca60b7b8f4ef3dc33e9db42c6764e5ec4bf9b",
     SIMULATION_COMPILE_SOURCE: "898e187adca3a5ca41831faaf5e11cca8c58e2cae92942c2b3deb6cbeb1816a8",
-    MODEL_SOURCE: "33d2f1abf1bb482a0c1559af9633cf73e47bca1b0ee859111d7f6763e24f6f62",
+    MODEL_SOURCE: "b3a3918f8b172a15fa45af407e65b47de8bd381db7508a5e7975c753f13e586d",
     SOLVER_API_SOURCE: "32a6c8b968c74acf74bebddbcab67fb8773b22e3d0e6e0fa32c219356fadecc7",
-    BACKWARD_INDUCTION_SOURCE: "48ce26a5ff2355c88bd471524f01c78a1c224c933c6c2cfb1c291b9dd02da3f3",
+    BACKWARD_INDUCTION_SOURCE: "4004cec302579b04e817046381abf571a259987add30ddb06a9d24556a056685",
     PERIOD_REPLAY_SOURCE: "c7c6bf21228ae56ae44d4b7352425525e6b7e9f4bd2aaa5bed4b12e8a89b2bac",
-    INITIAL_CONDITIONS_SOURCE: "db14de2af992070769c0a01ef7987219a9a9edbfaa75d9d19cc35fd27ca28d3b",
-    RESULT_SOURCE: "3c5be3fcc39e3430f6e0d24a077bf119eb4fa827e2415fe7e5dbcd90f4e3e9b6",
+    INITIAL_CONDITIONS_SOURCE: "fb83e00b7f6b8e56aafb6cbbe6ced24783f15be9ab1b96edbd8126bdfeae877c",
+    RESULT_SOURCE: "4a22118226dddab799a0c38fbdb5f25c9f0188e83856a26b1d52d9c65817d0be",
     RESULT_DATAFRAME_SOURCE: "aa1d30b6e9b11f80caacb36502666c9a00b7b7940660632fef3a59805f2585e8",
     RESULT_METADATA_SOURCE: "123f32168f92da2d042ed84dc0293e217f0727ac1e04628f02ebadea7041de43",
     ADDITIONAL_TARGETS_SOURCE: "01e77cf04a1c6bd6792e2af72def2f39a53a41b5f43e82141d67f4d20f098801",
@@ -842,10 +842,10 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "law_parameters": "076976d15cbc95fb891fc08f94911c1c7e720d22c1cbd970c4f263c726bf66ab",
             "law_informativeness": "a60d9180c5b91f398f581af7770ac9cd73bdc49a071a61cf120b325064c40b1c",
             "CurrentIIDDrawPlan.wrap": "dea79f52c8319892a972cceded7253628e932fb8957de7301dcc74093166e1b1",
-            "_CurrentIIDExpectation.__call__": "78b16c376fe868ec27364c52821d509e2593b5f63ed1cb4a576cbc3b0458915d",
+            "_CurrentIIDExpectation.__call__": "07608a09297910bce3307ace0916faf2387abb4a50ed99fc577694522dff8a89",
             "_CurrentIIDDraw.__call__": "7eec6a2bf5c20b57569cd4b06de3d5a2b1d95523bf75aab0e4d72b694ec0334b",
             "_evaluate_node": "c9713ca7a2294d8e8c7cf8708c461ef3a646934530de2813b9ef2192f678b671",
-            "CurrentIIDDrawPlan.realise": "b89d3e35b1ed1392e5bd6a4d9784ccdcaba7c1b4958f6118387584a566643b2f",
+            "CurrentIIDDrawPlan.realise": "af46db2cf8181045389fca8ac4c4cffb8a60d4d64d256dd8063d29094c3e61d2",
             "_draw_base_value": "cff2aa1500defa96d27574326cb93f587f63f9ba7f189abfd7d91b16c388c6cb",
             "_law_inputs": "633fe27cac8fb341533eac5cac6da75eb4f5c71f9cc423ddb64a5dda8c69ec49",
         },
@@ -853,7 +853,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
     "src/_lcm/simulation/current_iid.py": (
         "283703305ac77eeb0106162e3bef725ad0b361216f9444c6a7170dc0b42464b1",
         {
-            "prepare_current_iid_keys": "f0d5ba248a07cad779b864ac288793131bf3cc88fe9b1020800a616261a5a92b"
+            "prepare_current_iid_keys": "30ca26c7ba7ae0c518a9e72d5cccfce39c3477c86021326f62402834a00431b6"
         },
     ),
     S03_EULER_SOURCE: (
@@ -1099,18 +1099,18 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     SIMULATION_ENTRY_ALLOCATIONS_SOURCE: (
-        "6093d650bb0777e75b498d369d476ba36bce8f274d4fe63b9aba9f27f3d05789",
+        "973d4bfdafe1c1d931223d09b79a0cae481ff3879a17fb395f38316e479dca13",
         {
             "SimulationEntryAllocations.snapshot": "2ef478415a23c96cd246d4e16a5867c72c5d7f6026bfddb8a63070ad535c56f1",
             "SimulationEntryAllocations._set_stage": "361c0933f251b1238a1a8a0f1317ad5de2ab4a4bf9b164dfbe074fc009873080",
-            "SimulationEntryAllocations.solve_input_roots": "00e6792aa2b11f2c3a47f623bbe8f819e5aacc6c20f76b68c072392f8d9ac82f",
+            "SimulationEntryAllocations.solve_input_roots": "3321cd28451599162b2719c99e4b0a35f6f4763386214fd4c932b8a352933be1",
             "SimulationEntryAllocations.__call__": "90dd5a2daab939f14bc7d745af4d8001bf844855f52a6d9133e218e5e69c523b",
             "SimulationEntryAllocations.publish": "d5463579d778b3459ff9167ae75d6f82c00c4e6c2c83886f6b2a63bd241eb261",
             "SimulationEntryAllocations.pad": "cdb3646fe8ad1ee2d378b90098daf073c87f0668a865374855262912b0d03f9e",
             "SimulationEntryAllocations.update_solution": "d7e920deb5c9cddadc6a1709ec543dae87232e41d76c527d0d3ce6557e4258d4",
             "SimulationEntryAllocations.close": "48668f549259ca50399677b301d2f84c1030f744685281eec2c3d100245140a8",
             "_pad_initial_leaf": "79b541bbf4496d758ebd10e77ba950627c8d33fd32238d0621c259c448fab953",
-            "SimulationEntryAllocations.place_solve_parameters": "08b4fd9c386e533b5c991a16080378373f8c811105ec5954260c85d116ce0b95",
+            "SimulationEntryAllocations.place_solve_parameters": "c5ef588bbe7284d88f3da24b806c62c080ef06e3694d39e75a6e7f46c5b9177a",
             "SimulationEntryAllocations.copy_solution_leaf": "ac45bdaae63a62db0475e80de85113b865065332a616d937e5c24ae880117679",
             "SimulationEntryAllocations.release_foreign_copies": "53c47a6052bfb023ad47e3ea36ac35c9c82a92cd5e2f13c91a467865f2702084",
             "SimulationEntryAllocations.__post_init__": "c863071318e2785bb04ac9204c2a76242beca65ff4a1e55d5c6e4fa56a1b12f4",
@@ -1147,7 +1147,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_build_admitted_initial_states": "8f0bdaa34c252300d073402caaf52488a327f40140d0f57dd00a5a5d6f01633f",
             "_cast_carrier": "32c3b77f6018ea7367f1154bb307bcdfc5ef03dc0a8554a9e86cb1c0c3c31a8d",
             "_fill_carrier": "a73e576c161908dd4d852abed155fc04fa57f9597fe3c8eb5810ea86e705515a",
-            "_initial_own_member": "a50af572407e58681d985de9355f24d37eb4e9a80ee22b6af6984723bba28659",
+            "_initial_own_member": "dc323f2089511d542427c81194640075fef0a2d3b2366623fa1104ae04c6393d",
             "build_initial_states": "7c8620b5cacd3578e11020fabb8cb3811b057b1a6afc7707a73aa06344a56e3a",
             "trim_pad_from_raw_results": "fdb442d14d5188f17db4b122a31a92befd827ed094cad729aca6eb89f32f68e6",
             "_build_flat_action_grid": "905806adf626c30ad3095f7b7c68a89f2815bdf839b43eae5e186b9c8865b27a",
@@ -1167,9 +1167,9 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     COMPILER_INPUTS_SOURCE: (
-        "a9ea4af3f4ff4f950f468c2fb59a3bc296e55d074076540bd55005638a13bb28",
+        "48c3eacd387b622bf0c4f69009b2d7e86bc10bf2ca454de8b3ff297130007723",
         {
-            "compiler_input_paths": "f9b9c09cda858db2ab4f5cbb0ec9a2f3cbc5fb0e353d15b29391be5b53752c5e",
+            "compiler_input_paths": "f75733180aa9f0b46be38c7f65fb2445dfd6945c1eccdfdd041ac5a207923cb5",
             "_is_none": "eefd2d5c4c6cbcc7e29eb636c24e1c39d566e4029ee7f446ab7885c189b3da4e",
         },
     ),
@@ -1248,7 +1248,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_ProfiledOperation.peak_bytes": "de480d80f13fc3e60ed9b12ef347abf5766a37f92164243e78b1efce2ba3a4f3",
             "_ProfiledOperation.reservation_bytes": "8b237597116a97954350e760d49d62c923975c557ca3a8518a0c79c648fa21c5",
             "ProfiledSimulationOperations.prepare_abstract": "e28b782ca36d10c1a0302ba9df272182dde1576c034c24d04237ba6b967866b6",
-            "_abstract_operation_tree": "feb299c1d3971f4162fcfcbb04e17ab6c1c4e3bad2400f9d870641a51c114113",
+            "_abstract_operation_tree": "fb3601c0d4489d0cab65d18ec21dbfc3be26d713efb98f3f05910cc352a12d2d",
             "_operation_key": "015ed12dfc59f6dda63ea352a4be997c801e25f4191956fe04d81e5df07f7e11",
             "_validated_static_arguments": "bc347471a1dad11f3d6b2dcfbd1c047c5589abde52fe03a5a5dec98db26a2b1f",
             "_validated_operation_function": "eeaad17e9525c86bb384b4a189d40682de2e9185366ac532eed24c362722de4a",
@@ -1510,21 +1510,21 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_independent_anchor_widths": "9ea2e5b478ac8bae3ee30107b8a55d43510998e9604023551383c4d91b0e02b3",
             "_plan_independent_chunks": "6135b57f0bfa8e59c6aa5b076217416ac95c2f6147d91c80c370b9041827e09d",
             "_profile_independent_candidate": "36c7cd2385d0d8829067ff1cc1e22e835d2e0e113d9e04c3d9a58690a9eb5272",
-            "prepare_simulation_chunks": "d9ddaeb138ba61c8ee66e02687c6d19d0d69b950246d45e4f5a7d85b7e5b6f04",
+            "prepare_simulation_chunks": "7ffe7ceca859fcea8178962779b4188d3847732be14915da515c96d742e84810",
             "_ChunkProfiler.__call__": "d23a76029a5aa74b44bbe07d70aa056ab10f2986d4882313b0a4d50752dd6b12",
-            "_common_axes": "45e2741cde33d31d47164ecd52b8bc8f2760fe5d2e04ad4aca5f6965e647f261",
+            "_common_axes": "4f90a95a630237a23011bc34ee75a4ec467c40487c81efa1eeb8c018cce0e768",
             "PreparedSimulationChunks.require_chunk": "acfb9556c28494209cad8e6bd9981bb135aa359003db8a823d8c86bdcba0aaea",
         },
     ),
     COMBINED_CHUNK_PROFILES_SOURCE: (
         "edf5935ceb52f521d86e9e4a5984c455e6354baefa5bc46060d3a9cbf214a439",
         {
-            "profile_simulation_chunk": "ebe40758281334205d8649619c0b1ee2c8c2e86e9f19181ff4941cc234a3612e",
+            "profile_simulation_chunk": "042b5586d678fd65e0676289b406be4e014268531923e703190a09f0c2bc48ae",
             "_period_copy_reservation": "c2f8f2097312b9aeee28555fb9c035a9c1ce2b583e5bfbcbd3f96723387fbc98",
             "_policy_read_sources": "d3e81464d5522b1c02fc639c273ce09e89155327ec9862e8a33044d407de79d5",
             "_retained_read_source": "4e1aecb6cac7e3a35de0e6df522106ea65c235442366bcbe2e38daf5dd12eee8",
             "_profile_next_agents": "c38b538304e8aa026980a671ecb32559fe1de7285efb2809136566dd5334460d",
-            "_profile_population_roles": "3e6751955374e6ba59e7b736a211f938aa3d2229da9c84772d151cb261225b80",
+            "_profile_population_roles": "e2ff39e33f5b6d2182bb57bf9896a86e2d784197bff7dafe7af6213661857f0d",
             "_profile_outer_storage": "8f36699393d05b2738d96526fc55d1d7584faed415e471a9db3e703960ada6bd",
             "_record_core": "fcbfee6b5ac36e79f8580c0da19dba564bb036e3e3394f37995e4d8dcb29a49c",
             "_profile_initial_carrier": "c248eb7afb82ca849df65001f7ae87f824019b8da1647365ac9fe29183769fe9",
@@ -1565,7 +1565,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
     SIMULATION_SOURCE: (
         "622f4767faedff104a534a6a0b7aeb6379002d95f609872811596fa091e103c8",
         {
-            "simulate": "cb853540ae1d810edfa7d35b2077fc8fd6655620af8f78c67de00d468ab09cf7",
+            "simulate": "586b86f9825289653ee87aa891abea399754efc04af72c7c892c749127d96cb6",
             "_simulate_regime_in_period": "142510743c7d46b0a33a7f90236708d0a72df126a1b25be404f5a621654595f0",
             "_execute_finite_replay": "426d79f63555edebf0c37608080ec711035d855ee3e760ff26f43d96f1f7486b",
             "_compute_starting_periods": "6d0d5d135b870be4e7a5e9f02c930696fb62ad18ef0d6f921f7c5d8e2a8dcc5a",
@@ -1573,7 +1573,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_validate_period_values": "a9971ce13727a9b16b59bd9525fb4c91e4ad550810611ca900ceebd71b5d3344",
             "_validate_simulated_value": "0179f4f8af1b6b254b013ca7f3fb3ca803495be0b5f6040dd8e363fe42460c8e",
             "_simulate_agent_chunk": "630e71af6e676cb642df8d24efad4c4cf62b30f0eab962fcf275a2eb6fa30c35",
-            "_agent_chunk_periods": "6146fdcd8fbb6623bb7bc847c38a017a63312c6cc33c721b07f56c215f9b35c4",
+            "_agent_chunk_periods": "a940089913820c1ff2775ddf45fda86b168ce27ed067c9187fe1f78af6d61a1d",
             "_simulate_windows_period_by_period": "8b2777c137326579109ed6d8fc7330f17ceb3fda92f7da67ffd8f74c7f1d8ac7",
             "_finish_chunk": "fce20c71d21457e7d9c3cff5b3ce8939993a9b0b62295886506e8ae82afcfdab",
             "_bind_unit_executor": "457f04b72e33d73e00cffae860458c9bfbf1463c839b670271f533f184f95f26",
@@ -1588,7 +1588,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     MODEL_SOURCE: (
-        "afde7e78cd113ab921880580e70bed8179ed96e728d1a85ff715b3392aea386d",
+        "59acef07e55e1369f27f339fac7b5e98ce79a9baab508381439e47ef404315a3",
         {
             "_validate_sharded_state_capability": "67dc2bc62e02ef8b25fa215209468ebb8137529344286105236c714296936661",
             "_supports_continuous_sharding_vocabulary": "eed323d88521f750ec03f1b6d50c5a21a80e0d0af4e8b9adfd60edf703509a3a",
@@ -1614,11 +1614,11 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "Model._canonicalize_params": "ad2a5b168602d87365108b4ce7c1881776dfb674746cd2e0f97627cb32f3bb2c",
             "Model._validate_canonical_params": "82fecedab12fee39714574997adda9c6453760c0eefa5eaa33ff70f30bd429dd",
             "_simulation_programs": "be98d97ad2bb734933fd85228abad9a86716359e756e3485a459e89d7f3a961b",
-            "Model._lookup_policy": "c57776be0c88ac163ab614ee6a34ceeed80d6d1250dd9a62c61b379d933f38eb",
+            "Model._lookup_policy": "034920c30eb78a0d1f0ef975901ce45f21221860c5a18fb698ff50b1c82e89da",
         },
     ),
     OUTPUT_LAYOUT_SOURCE: (
-        "4e21bcd2dd13638d810428fe263ea277e57682d7d0e301baf3a491d36ec31f82",
+        "c2cd4a61aa7b9ce31065b6144b8ff8b8de2932ebf090b90ead2dd18cfeec386f",
         {
             "_assert_output_leaf": "47b42caa4c1e8c1dc35ef6e19d2669e78723d23f3c40fd05460a2b0cf4a191b3",
             "PlannedCore.__call__": "d7f17c3dda41bc54ec9e7085c2b3cf6a80cf876db997004d7a76900c53e6204e",
@@ -1682,14 +1682,14 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     BACKWARD_INDUCTION_SOURCE: (
-        "89e1311add13c0a8f9187c344c9701326775b1ed9232dac00a213076f21484e0",
+        "96faba2474a5a3d2709e120d9743d6c1fff298c3ef2fcd83df145bc06370e55c",
         {
             "_period_transfer_scratch_reservations": "d1d032c8b4153b9aabcaf0523a121462a8eafddd37f990513e5a6fcf9ac906d1",
             "_written_period_entries": "173118dfcb36b41a7dccf6dffddd6cce236278822acb2b0f3e3ff85c3b7e4e39",
             "_continuous_value_replica_required": "b50f6e686f152debdb92cf0b062273ddf71747a2d2dbb33322dbe9ed0f3bf127",
-            "_compile_all_functions": "4ac100689fb9f3111e830b5b04a40a99841624380f5375e88264bc493c11f17f",
+            "_compile_all_functions": "f5460e631a30a9d65926856504bf18c3800f98bdd083f217c6afc7371ccd9943",
             "_prepare_solve_programs": "b5b603b6544e6a65802b9ac300c7d00f8955b64dea56c02de42f701924aa783d",
-            "solve": "666eb8e157630b263bd0f741d0c9cfef3fe635209a766422ee87b36f625a1ac8",
+            "solve": "e49dad6215c999a15c2edec3c4f18e1134ca86b36ee67a046057b4eacfb94d79",
             "_cores_with_transfer_cache": "1470f122f545fa29714dacc60aa15016446b1836e093a04793a3baceead4158a",
             "_release_closed_period_inputs": "e39b494e35f9c5147cb82799625afbf0ba74aefa885280e42c734e04c7961f7d",
             "_retire_donated_inputs": "ff1b0273fd17d883c364a49fc2213c01866749b4193087ee14981eb7ef33c7a2",
@@ -1700,7 +1700,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_resolve_output_layouts_and_lowering_keys": "8366afe399f85431001aac6e2101a50e3f9b680e7f9e4797f018dd6f193796d7",
             "_build_structural_blueprint": "2d97f0d49b3539282ea6cddd788a731fb948e833d709362e422d729fb6fd4852",
             "_bind_structural_blueprint": "04518df021629f2cfa7eaa3cb23f04d56d48ffeed916f441c7855abfb058546a",
-            "_structural_key": "5fc4a164b90714097eeac94282755719679eb55913434494fa933b0f3594f3ef",
+            "_structural_key": "8fa5de40825eef33d80ce264b13a0cf7c3911815c4659b164a4d3aceb3deabb6",
             "_evaluate_edge_fold": "4bea7246d3a4fe7b55cf284b95e34af4541c4a2a5863ed6b8cbe6bef3b344a1d",
             "_lower_and_compile_wave": "0ffe83a1d4220ffd1c9b296c67783709367d454216f486c5db16888b24ed52a7",
             "_lower_resolved_candidate": "2d8dc3d3049bed834f19562b8cf7a56c67c5ac54b61cf5153b7702cbd5061f88",
@@ -2096,7 +2096,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_policy_reads": "69d0c83ed10741f067a47ca0947474d093e3132edf7d3a994ed7ec0179d6ab64",
             "_Prepare.__call__": "b1fdd970cb4495c82873d0b03ce7592a4a15b6fbddd4e77dbf0d83e286c6fa9b",
             "_Rank.__signature__": "86d2a66c3bdb1d622a42efc8491f08324d2bea6bf53b2f1e946be32b10ba263d",
-            "_Rank.__call__": "6f4e9673e13daae31098b2f50c48d41f1522c1a7b9434c7a77ec07bb0b7920a8",
+            "_Rank.__call__": "66181102c3e67d6e2ea35dca312ec945bbdc41b3c482180f501e295288163d7c",
         },
     ),
     PUBLISHED_POLICY_SOURCE: (
@@ -2198,7 +2198,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "validate_joint_transitions_all_periods": "a1e8151281719bbb69e3c2f2170e5315d40999ea3cd6d5846f1cea01dfb61483",
             "_own_transition_outputs": "25c9fef198cac3ac94067a294892bfa5433e53d53dded09e2f7004cf61925497",
             "_set_transition_outputs": "3f2a21b621ffcb2573330d8deacacea004b511ef21f8509d885062378e7df2f2",
-            "_transition_owner_tree": "399e8786a8f0aea6ad8288e5e7963ce876e34b01c8086e3242a526eea89d7e79",
+            "_transition_owner_tree": "3e6e2b1796ba206488abba468b0c1f13f6c112de205d719ed71972134e77d1b4",
             "_validate_joint_laws": "e68cbb35677c19d2f68158e84d0625bc9365177ff2fff4fc8a32ee6399bd8b18",
             "_check_joint_support_schema": "68d988156b339b8df88d3bb0245c766c1c37f33e8f1dfee662cdbe3f280b96db",
             "_evaluate_joint_support": "c1c92527187364d684eb2d1283f61781263c44ebe90fa86358ad0ea5ff5ca9fc",
@@ -2214,7 +2214,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_abstract_transition_operand": "a4290311be6ca87e12187372db5634d89e973c8ef5c6e691a777a447ac864f8d",
             "_check_state_probs": "ddc530c2535f862d9186bdbe51b7b8cb981b81ee5f7238313541882b05f45d0e",
             "validate_off_grid_transitions": "f8338dc09dbf7e5718984760b446241a75ed55fcf9e0221eff4ecab591f3444e",
-            "_off_grid_target_counts": "84a68fb2a34d4de258ac6e8f97fa3e30b6d16de962cc024e061b30a368f5d8ab",
+            "_off_grid_target_counts": "0403d4fdd54723752dacd03bdc0b8e26c9c466795ffa02bd4bfb526ad23ba2c4",
             "_off_grid_consumed_names": "2e0c0012b1722898cd67c5fedc3297309f830718463c8b46383ff4e6eaf71525",
             "_repeat_off_grid_counts": "4bb82fe0825a53ac4e02ff0457a0bb1e7945e761264b4343627e19562cdbc5a4",
             "_merge_off_grid_counts": "bfdddc9431efb82f6f51c1227dfbb53cdd1980211cc2f449c173e43353e9921e",
@@ -2326,7 +2326,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_GridSearchArgumentBuilder._edge_reference_args": "cba9e609ebd76eb64040d1fccfcf290ce7249dcc4475f462f1b2568a0c3e815e",
             "_GridSearchPeriodKernel.__post_init__": "587faee8f5ed4e41c36b1801557ca6afcf21ca11c255611cb1f66b8af9540b11",
             "_GridSearchPeriodKernel.core_programs": "35a10a7d7ded6c45e8183a293724f083a2c586f0b0af2c81fc7a0137e531148d",
-            "_GridSearchPeriodKernel.core_program_order": "3926c813ec13e1581f627c04effdda82190120e7ad0ad3218f460debd3e8c0a3",
+            "_GridSearchPeriodKernel.core_program_order": "1a89c6699b5918ee1af95cec9cb58b9a0bec62423a740eca471f558e13955fc8",
             "_GridSearchPeriodKernel.with_fixed_params": "e1bedadd35daa868808fa4ae46312c41c8f1d3daa1fda8dd38aaaaa038ec3eb4",
             "_GridSearchPeriodKernel.__call__": "255d5e35313ca1ff220657465764aa6cc845d8d87226ca0c35abc428f390a6e2",
             "_FlattenBoundedGridSearch.__call__": "6994c88bf513d5a1dfb8ca82151a03accb3a2bf5cd728161fadf70249e6639b2",
@@ -2337,22 +2337,22 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         "7910fd3b6605376b14024222b9cb0f21e06dccc02aeffbf145f93f2aa1db3bdf",
         {
             "get_action_partitioned_max_Q_over_a": "44cc7889c5b904ec16d3d9cebf827ba89aeba6c085cf663d05539c890f0d572f",
-            "_ActionPartitionedMaxQOverA.__call__": "0b488c21f29473e11b6d1f96da388a07a0acb6d68ff932372030fefc7d322683",
+            "_ActionPartitionedMaxQOverA.__call__": "882f6042426b7b9e8afa716a7b8762f0db2a03fdee70c4797470b60dcadb5be6",
             "_ActionPartitionedMaxQOverA._published": "0962ef7eeecb3c31dd4fb7e493d5a096d9398f969594d2a7111714ed2049b99d",
             "_arguments_named": "d80d539f55c62e13607c5d6ef1adf8aeea3d8cd597b2a0e1d45001ca279cac05",
-            "_OnActionPartitionAxis.__call__": "6f7320b344fd73e17fe49968f9006b689c6550445b1fe032378e693f14e89674",
+            "_OnActionPartitionAxis.__call__": "d444f66984dbe4a317ba9e1f6a6582396cb14df6d89a76994f875955051f01ff",
             "_call_with_operands": "60617467b6ade9a48ec9e7d17fe07828c76d8b534c770f04bf217bf35994d087",
             "_get_extra_param_names": "835cfde560615567a0842d13569aaa31d5c5830a3bee455d34b1ad50c3310dc2",
             "_fail_if_action_width_keyword_collides": "d633eca6a147a159a60051a2a4a4bc69f08fa76585ce8410cc3056f11823b6d9",
             "get_streaming_max_Q_over_a": "e65b5ac30318f342256b0f6b00278bca836b72c9b7ea8e1c7bc7ab936722174c",
             "_fail_if_streaming_co_map_layout_is_invalid": "69fd261d320f85d65661ac61addf81ee6d87cc19fe0eaccd157b3dc267128344",
-            "_StreamedMaxQOverA.__call__": "0012fe4e3e60207554e5b95237792591a31b8eeab140a5a4cb5c0dbb88658654",
+            "_StreamedMaxQOverA.__call__": "67ba143d10a5a7e4f5939255b00b56f4f995d6d9d0fd827c141fea2e273737c5",
             "get_max_Q_over_a": "6f0b3c414acb54e1bca433b0a08bb0c0cc3673641e900d5eda7b3259c84ead2f",
             "get_argmax_and_max_Q_over_a": "172aa37349e9b2f37c794b7c4d68ed4d714c4f37e624280b600c8b7d75cb9100",
-            "_HardMaxQOverA.__call__": "c80e3ef4aa4d397b1608acfd37d25799b6166fb91dfc913c381284e361002a69",
-            "_HardMaxArgmaxQOverA.__call__": "59450ee8355ba981eab079ef46749459722cbc081ea785dea27880896cf50183",
-            "_SmoothedMaxQOverA.__call__": "78af0e988732604c95ab6a709f964195cb94523732c770674d1da596bbe145af",
-            "_TasteShockArgmaxQOverA.__call__": "fb782f28b3cf1bb962ddd1bab807667a3fd6c4486afdef74124e4fdca2cfce21",
+            "_HardMaxQOverA.__call__": "31739be929051eaad0e1a5d197b7bbbbb8ea919f71773b8b92ff8c5fd72a5b90",
+            "_HardMaxArgmaxQOverA.__call__": "4ef9e8ff5153e7b6841dc6d13dd09621d149b393f7e7564536392113626520c6",
+            "_SmoothedMaxQOverA.__call__": "291fff400127efc03955ce79e829c152b799db52472af9a45a2b8a49d3dc6ae3",
+            "_TasteShockArgmaxQOverA.__call__": "dbf30fec7b0bd8e8d44f38ebf1439a0c566c7b108831ae2588ba158cfde3117b",
             "_with_bound_summary": "c0a119ac265b279281856f8f13f810026c4a5f4dfdc37196d520e6a4e6d0e208",
             "_value_and_feasibility": "0cd7e68a2ffb2c392535b1bc11a8657fec23a1598f6dd237b96e1edc4ef1550a",
         },
@@ -2437,7 +2437,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     PROCESSING_SOURCE: (
-        "893db08698f37cdcc7bd4ddafb05f48756193b600a53316d85cce890a159964e",
+        "fc7528ef144f0ba2bafff18f073ff2f507f11903785a819bb90d93556730a754",
         {
             "_build_per_agent_decisions_per_period": "34099c634ca5cb93273d366a3a72a5037a2041cae86204df70307b4902643a24",
             "process_regimes": "c4e5b448891c788925f00434daa29530d7762016f850f928c95d0fd7b970741a",
@@ -2655,12 +2655,12 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_get_U_and_F": "dd8e4b9756df0bd2d134798d2e8df17acdf3d0c212d17163a2c1aee727f3b6d7",
             "_BoundFeasibility.__call__": "519e5a06b6a61507cfd0fc644427d4a6ae01aad08483743585910729ef7fe555",
             "_get_feasibility": "e9d0e87ab811688ab112cdf9b6e8b8d753944dfca35b5a0bf79258e1595f5ce9",
-            "_TerminalCollectiveQAndF.evaluated": "876c23acb5def5f98784f7058ce59b1fdc2afd78bf2c58ad5d9e8220cf4d40c0",
-            "_CollectiveQAndF.evaluated": "ae2f88a34d641a80c7002540daacf3b7d7a0ee41c7708613c269efbd5f365907",
+            "_TerminalCollectiveQAndF.evaluated": "743ac02b7780f3322221005a7c5b42fd7b25ad447a150f0876b30e38555e01c8",
+            "_CollectiveQAndF.evaluated": "d2f7e0bb79155745675e7da1b1af8b53b3e236479c287452651364b25e227aa4",
             "_publish_signature": "fdb4e2975ed4116381dda30ee52aa3e661bc25edc9cebf58b09b9f2978da324e",
             "get_Q_and_F_parts": "ccaae5458ee8146215f75591351bb7a44cf77378bafde339bd26eb74e0d8d011",
             "has_objective_profile": "29babbe03ca88af12db2c145d6c28e50689a2103d0143f2ef710c32c83b38c72",
-            "_CollectiveQAndF.parts": "ae7132cf80fd26d3e83cdefd43ff59c94b00e4e3d706b79b262856d80f5d3b30",
+            "_CollectiveQAndF.parts": "c7fe79d4bba8e0fda26f697fdd7d63b6de43aeadfef1751932c5791c52ad7224",
             "_CollectiveQAndF._parts_from_utilities": "ac213c3e8c013f2f65a1c15929a8eab49a8952d8f8eb61bb51c0d32d3cce8ca2",
         },
     ),
@@ -3044,11 +3044,11 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     "src/_lcm/regime_building/decoupled.py": (
-        "c26e90e01e5de73bcc724573bd11089c2abe40d2e3639c796ae93f67c487d0eb",
+        "1520c6092fd1a7ed01c8e3fecb13a1f4709cf58f797f9d21bb4b66ca8da40203",
         {
-            "DecoupledTasteShockLookup.__call__": "6f2821b27f4ada679a3ca25ad277bdf565dbad3573e3819cec17f5d8c8e3fb35",
-            "DecoupledWithActionParts.__call__": "3e19b6b3598eb3b84e3d260b89a5b73a28400c81ec6c79cc106cf149e945b587",
-            "_DecoupledQOverA.__call__": "915bb1e588ef55161cf69f3ee516e933e6b04c050ccb2cd3ae8b7658b3fda24a",
+            "DecoupledTasteShockLookup.__call__": "6883eba009945e4751ec982619375e117175ca253818e0fbb01350696fdd4874",
+            "DecoupledWithActionParts.__call__": "01fc19843f471644fb801a0c44a019ed8b5b4ff5aa545dd4c1f0ace838bbd2ad",
+            "_DecoupledQOverA.__call__": "7885b14062664f1e8f40b182de4460b8b11e7b66e5200b61231bfee8cb70a183",
             "decoupled_logsum": "7fe9c05bdd5981b614392813874602296365e448053649b1816e5b22d0aa7146",
             "get_decoupled_Q_over_a": "00f41df3a0cde3a6f61d206fb726e7d9ed976aa5ca26fd8baf691debf5827bcb",
             "get_decoupled_max_Q_over_a": "d10b87d68b6e08462bbe7222b7dc1815a59ae24f871ad48178d29f06f2b71f9d",
@@ -4793,12 +4793,20 @@ def _exact_weights_call(node: ast.expr | None) -> bool:
         and _kernel_field(
             node=_keyword(call=node, name="pareto_weights"), expected="pareto_weights"
         )
-        and _name(
-            node=_keyword(call=node, name="states_actions_params"),
-            expected="states_actions_params",
-        )
+        and _frozen_params(_keyword(call=node, name="states_actions_params"))
         and {item.arg for item in node.keywords}
         == {"pareto_weights", "states_actions_params"}
+    )
+
+
+def _frozen_params(node: ast.expr | None) -> bool:
+    """Exactly `frozendict(states_actions_params)`."""
+    return (
+        isinstance(node, ast.Call)
+        and _call_name(node) == "frozendict"
+        and not node.keywords
+        and len(node.args) == 1
+        and _name(node=node.args[0], expected="states_actions_params")
     )
 
 
@@ -9396,7 +9404,7 @@ values, dissolution = decider_smoothed_readout(
     weights=_stacked_pareto_weights(
         pareto_weights=self.pareto_weights,
         members=self.members,
-        states_actions_params=states_actions_params,
+        states_actions_params=frozendict(states_actions_params),
     ),
     n_discrete_action_axes=self.n_discrete_action_axes,
     scale=cast("ScalarFloat", states_actions_params[TASTE_SHOCK_SCALE_PARAM]),
@@ -9416,7 +9424,7 @@ return _household_taste_shock_draw(
     weights=_stacked_pareto_weights(
         pareto_weights=self.pareto_weights,
         members=self.members,
-        states_actions_params=cast("QAndFKwargs", states_actions_params),
+        states_actions_params=frozendict(states_actions_params),
     ),
     n_discrete_action_axes=self.n_discrete_action_axes,
     taste_shock_key=taste_shock_key,
@@ -19505,12 +19513,12 @@ _UPSTREAM_COMPOSITION_MUTATIONS = {
         (
             "self._parts_from_utilities(next_regime_to_V_arr=next_regime_to_V_arr, "
             "utilities_and_F=self.utilities_and_F(**states_actions_params), "
-            "states_actions_params=states_actions_params)[0]"
+            "states_actions_params=frozendict(states_actions_params))[0]"
         ),
         (
             "self._parts_from_utilities(next_regime_to_V_arr=next_regime_to_V_arr, "
             "utilities_and_F=self.utilities_and_F(**states_actions_params), "
-            "states_actions_params=states_actions_params)[1]"
+            "states_actions_params=frozendict(states_actions_params))[1]"
         ),
         1,
         None,

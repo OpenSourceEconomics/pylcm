@@ -251,7 +251,9 @@ def test_a_declared_foreign_buffer_is_reported_as_unproduced() -> None:
     registry = BufferRegistry()
     array = jnp.arange(4.0)
 
-    registry.declare_not_produced(tree={"grids": {"wealth": array}})
+    registry.declare_not_produced(
+        tree=frozendict({"grids": frozendict({"wealth": array})})
+    )
 
     assert registry.is_not_produced(array=array)
 
@@ -259,7 +261,9 @@ def test_a_declared_foreign_buffer_is_reported_as_unproduced() -> None:
 def test_an_undeclared_buffer_is_reported_as_produced() -> None:
     """A buffer no declaration named belongs to the dispatch that made it."""
     registry = BufferRegistry()
-    registry.declare_not_produced(tree={"grids": {"wealth": jnp.arange(4.0)}})
+    registry.declare_not_produced(
+        tree=frozendict({"grids": frozendict({"wealth": jnp.arange(4.0)})})
+    )
 
     assert not registry.is_not_produced(array=jnp.arange(4.0) + 1.0)
 
@@ -408,7 +412,9 @@ def test_a_declaration_over_two_channels_marks_the_shared_buffer() -> None:
     shared = jnp.arange(4.0)
 
     registry.declare_not_produced(
-        tree={("regime", "replay-key"): shared, ("regime", "aux-key"): shared}
+        tree=frozendict(
+            {("regime", "replay-key"): shared, ("regime", "aux-key"): shared}
+        )
     )
 
     assert registry.is_not_produced(array=shared)
@@ -438,7 +444,7 @@ def test_a_declaration_expires_when_its_array_is_deleted() -> None:
 def test_a_declaration_expires_when_its_array_is_collected() -> None:
     """A declaration ends when the last reference to its array is gone."""
     registry = BufferRegistry()
-    tree = {"grids": {"wealth": jnp.arange(4.0)}}
+    tree = frozendict({"grids": frozendict({"wealth": jnp.arange(4.0)})})
     registry.declare_not_produced(tree=tree)
 
     del tree
@@ -451,7 +457,9 @@ def test_a_live_declaration_stays_live_after_a_collection() -> None:
     """A declaration whose array is still held survives a collection."""
     registry = BufferRegistry()
     array = jnp.arange(4.0)
-    registry.declare_not_produced(tree={"grids": {"wealth": array}})
+    registry.declare_not_produced(
+        tree=frozendict({"grids": frozendict({"wealth": array})})
+    )
 
     gc.collect()
 
@@ -595,7 +603,7 @@ def test_declare_not_produced_admits_artifact_keyed_payload_maps() -> None:
     array = jnp.arange(4.0)
     registry = BufferRegistry()
     registry.declare_not_produced(
-        tree=({("working", ArtifactKey(type_id="example.carry")): array},)
+        tree=(frozendict({("working", ArtifactKey(type_id="example.carry")): array}),)
     )
     assert declared_shards(registry=registry) == frozenset(
         shard_identities(array=array)

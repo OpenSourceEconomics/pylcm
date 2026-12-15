@@ -39,9 +39,10 @@ one function body. The rules:
 A writable NumPy array type is `ndarray`, `NDArray`, `HostArray`, one of the
 `_lcm.typing` aliases that admit a host array (`WRITABLE_ARRAY_NAMES`, a fixed
 list that a test compares with that module), or a `type` alias of the checked
-file built on any of these. `ReadOnlyHostArray` and `ReadOnlyBoolHostArray` are
-never writable; jaxtyping wrappers count through their first argument; JAX arrays
-never count. Parameters and ordinary returns typed as arrays are not reported.
+file built on any of these. `ReadOnlyHostArray`, `ReadOnlyRowHostArray` and
+`ReadOnlyBoolHostArray` are never writable; jaxtyping wrappers count through their
+first argument; JAX arrays never count. Parameters and ordinary returns typed as
+arrays are not reported.
 
 The cast codes apply anywhere in a file, function bodies included, and are
 reported on the line where the `cast(` call starts. A cast is `typing.cast`
@@ -129,7 +130,9 @@ _SUMMARY_OPTION = "--summary"
 type _Scope = Literal["module", "class", "function"]
 
 _ARRAY_TYPES = frozenset({"HostArray", "NDArray", "ndarray"})
-_READ_ONLY_ARRAYS = frozenset({"ReadOnlyBoolHostArray", "ReadOnlyHostArray"})
+_READ_ONLY_ARRAYS = frozenset(
+    {"ReadOnlyBoolHostArray", "ReadOnlyHostArray", "ReadOnlyRowHostArray"}
+)
 # The aliases in `_lcm.typing` that admit a writable host array, a fixed list that
 # a test compares with that module. Only `HostArraySource` does, the input of
 # `read_only_host_array`: every engine tree alias admits only `ReadOnlyHostArray`.
@@ -144,8 +147,8 @@ def writable_array_names(
 ) -> frozenset[str]:
     """Return `known` and every `type` alias in `source` built on one of them.
 
-    `ReadOnlyHostArray` and `ReadOnlyBoolHostArray` are never writable, whatever
-    they are built on.
+    `ReadOnlyHostArray`, `ReadOnlyRowHostArray` and `ReadOnlyBoolHostArray` are
+    never writable, whatever they are built on.
     """
     tree = ast.parse(source)
     return _array_names(tree=tree, names=_imported_names(tree=tree), known=known)

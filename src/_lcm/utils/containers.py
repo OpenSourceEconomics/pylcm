@@ -10,7 +10,7 @@ are the small lookups several build stages share.
 
 import threading
 from collections import Counter
-from collections.abc import Callable, Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from typing import Protocol, TypeVar, cast, overload, runtime_checkable
 
 from _lcm.typing import FrozenJSONValue, JSONValue
@@ -19,6 +19,12 @@ from lcm.phased import Phased
 from lcm.typing import ScalarInt
 
 T = TypeVar("T")
+
+# Items a helper reads once, in their given order: a frozen collection, the keys
+# of a frozen mapping with any values, or a one-shot stream such as a generator.
+type ItemsInOrder[Item, Value] = (
+    tuple[Item, ...] | frozenset[Item] | frozendict[Item, Value] | Iterator[Item]
+)
 
 # A value inside a nested container: a leaf the caller stores, such as a grid, a
 # function, an array or a params leaf, or a container of such values.
@@ -87,9 +93,9 @@ def _freeze_json_value(value: JSONValue) -> FrozenJSONValue:
     return tuple(_freeze_json_value(child) for child in value)
 
 
-def by_position[Item](
+def by_position[Item, Value](
     *,
-    items: Iterable[Item],
+    items: ItemsInOrder[Item, Value],
     position: Callable[[Item], int | ScalarInt | tuple[int, ...]],
 ) -> tuple[Item, ...]:
     """Collect items by a unique position such as a regime ID.
@@ -110,7 +116,9 @@ def by_position[Item](
     return tuple(indexed[index] for index in sorted(indexed))
 
 
-def unique_in_order[Item: Hashable](items: Iterable[Item]) -> tuple[Item, ...]:
+def unique_in_order[Item: Hashable, Value](
+    items: ItemsInOrder[Item, Value],
+) -> tuple[Item, ...]:
     """Keep the first occurrence of each item in a declared sequence."""
     seen: set[Item] = set()
     result: list[Item] = []

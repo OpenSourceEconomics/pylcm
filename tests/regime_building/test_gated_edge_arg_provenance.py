@@ -491,11 +491,13 @@ def _same_period_wbar(
                 for arg in reader.state_args
             }
         ),
-        other_values={
-            arg: engine_values[arg]
-            for reader in edge_fold.projected_readers
-            for arg in reader.other_args
-        },
+        other_values=frozendict(
+            {
+                arg: engine_values[arg]
+                for reader in edge_fold.projected_readers
+                for arg in reader.other_args
+            }
+        ),
     )
     # The source has one member, so `Wbar` is its slice of the member axis.
     return combine(

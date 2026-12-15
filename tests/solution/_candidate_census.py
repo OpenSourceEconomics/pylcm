@@ -93,7 +93,7 @@ class _CompilationKwargs(TypedDict):
     max_compilation_workers: int | None
     logger: logging.Logger
     call_id: NotRequired[backward_induction.CallId | None]
-    fixed_input_arrays: NotRequired[backward_induction.PytreeByPeriod]
+    fixed_input_arrays: NotRequired[backward_induction.FootprintTree]
     process_grid_resolver: NotRequired[backward_induction.ProcessGridResolver | None]
     gather_checks: NotRequired[backward_induction.GatherChecks | None]
     executable_cache: NotRequired[backward_induction.ExecutableCache | None]

@@ -63,7 +63,7 @@ def test_weak_binding_shares_one_allocation_and_releases_call_owners(
         normalized_refs.append(weakref.ref(first))
         if fails:
             raise RuntimeError("deliberate numerical failure")
-        output = {"value": (first, second)}
+        output = frozendict({"value": (first, second)})
         outputs.append(output)
         return output
 

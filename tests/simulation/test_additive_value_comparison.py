@@ -151,7 +151,7 @@ def _evaluate_operands(
         parts = q.parts(next_regime_to_V_arr=values, **cell)
         utility = parts.U[..., 0]
         continuation = parts.CE[..., 0]
-        aggregation = q.build_W_kwargs(cell)
+        aggregation = q.build_W_kwargs(frozendict(cell))
         assert len(aggregation) == 1
         name, discount = next(iter(aggregation.items()))
         assert name.split("__")[-1] == "discount_factor"

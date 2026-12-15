@@ -210,9 +210,9 @@ def _edges(
     edges: dict[int, set[tuple[RegimeName, RegimeName, str]]] = {}
     for phase_name in ("solution", "simulation"):
         reachability = getattr(
-            by_position(items=regimes.values(), position=lambda item: item.regime_id)[
-                0
-            ],
+            by_position(
+                items=iter(regimes.values()), position=lambda item: item.regime_id
+            )[0],
             phase_name,
         ).reachability
         for step in range(reachability.n_steps - 1):

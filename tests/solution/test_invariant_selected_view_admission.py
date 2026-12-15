@@ -169,9 +169,9 @@ def _case(*, axis: int, code: int, cells: int, shared: bool) -> _Case:
         reused_by_several_consumers=shared,
     )
     args = {
-        "next_regime_to_V_arr": {
-            "terminal": jax.ShapeDtypeStruct((cells,), dtype, sharding=sharding)
-        }
+        "next_regime_to_V_arr": frozendict(
+            {"terminal": jax.ShapeDtypeStruct((cells,), dtype, sharding=sharding)}
+        )
     }
     compiled = jax.jit(_shape_only, out_shardings=sharding).lower(**args).compile()
     assert all(

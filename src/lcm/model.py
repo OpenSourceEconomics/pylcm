@@ -320,13 +320,13 @@ from _lcm.typing import (
     ArtifactPayload,
     DataclassInstance,
     FlatParams,
+    FootprintTree,
     FunctionName,
     InitialConditions,
     ParamsLeaf,
     ParamsTemplate,
     PeriodToRegimeToSimulationPolicy,
     PeriodToRegimeToVArr,
-    PytreeByPeriod,
     PytreeValue,
     QualifiedName,
     ReadOnlyHostArray,
@@ -524,7 +524,7 @@ def _same_exactly_typed(
 
 # The caller's array owners a solve keeps charged while it runs, in groups; a group
 # resolved from a consumed solution holds per-period trees.
-type _RetainedInputArrays = tuple[tuple[PytreeByPeriod, ...], ...]
+type _RetainedInputArrays = tuple[tuple[FootprintTree, ...], ...]
 
 type _PeriodToRegimeToReplayReader = frozendict[
     int, frozendict[RegimeName, PreparedReplayReader]
@@ -763,7 +763,7 @@ def _constructor_container_children(value: object) -> tuple[object, ...]:  # noq
         return tuple(
             item
             for pair in by_position(
-                items=value.items(), position=lambda pair: id(pair[0])
+                items=iter(value.items()), position=lambda pair: id(pair[0])
             )
             for item in pair
         )
@@ -5707,7 +5707,7 @@ class Model:
         solution: SolutionResultBoundary,
         period: int,
         regime_name: RegimeName,
-        states: PolicyStates,
+        states: InitialConditions,
         action_grids: PolicyActionGrids | None,
         allocations: SimulationEntryAllocations | None,
         keep_intermediates: frozenset[Intermediate],
@@ -5780,22 +5780,19 @@ class Model:
             require_all=True,
             check_range=False,
         )
-        grids = dict(base.actions)
         _fail_if_off_grid(
             kind="action",
             given=action_grids or {},
-            declared=frozendict(grids),
+            declared=base.actions,
             require_all=False,
             check_range=True,
         )
         # A replacement grid lies on the declared grid, so it takes its dtype: a
         # discrete action's codes stay int32 whatever integer type was supplied.
-        grids.update(
-            {
-                name: jnp.asarray(g, dtype=grids[name].dtype)
-                for name, g in (action_grids or {}).items()
-            }
-        )
+        grids = base.actions | {
+            name: jnp.asarray(g, dtype=base.actions[name].dtype)
+            for name, g in (action_grids or {}).items()
+        }
         space = create_regime_state_action_space(
             regime=regime,
             regime_states=frozendict(
@@ -6108,7 +6105,7 @@ class Model:
             names.extend(
                 name for name in physical if name not in self._node_state_names
             )
-        return unique_in_order(names)
+        return unique_in_order(iter(names))
 
     @beartype(conf=SIMULATION_INPUT_CONF)
     def initial_state_bounds(
@@ -7648,7 +7645,7 @@ def _admit_trimmed_lookup_rows(
                             for field in dataclasses.fields(lookup)
                             if field.name != "action_names"
                         ),
-                        kept,
+                        tuple(kept),
                     ),
                 ),
                 budget_devices=unit.budget_devices,

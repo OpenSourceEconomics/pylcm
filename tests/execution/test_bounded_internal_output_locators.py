@@ -57,11 +57,13 @@ from lcm.typing import FloatND, ReferenceName, RegimeName
 from tests.execution.test_internal_outputs import _context, _graph, _Kernel
 from tests.solution.test_grid_search_streaming_production_path import _build_model
 
-type _Payload = tuple[FloatND, dict[str, FloatND]]
+type _Payload = tuple[FloatND, frozendict[str, FloatND]]
 
 
 def _bounded_producer(*, x: FloatND) -> BoundedResult[_Payload]:
-    return BoundedResult(output=(x + 1.0, {"carry": x * 2.0}), bound_status=())
+    return BoundedResult(
+        output=(x + 1.0, frozendict({"carry": x * 2.0})), bound_status=()
+    )
 
 
 def test_bounded_internal_paths_supply_abstract_consumer_templates() -> None:
@@ -96,7 +98,7 @@ def test_bounded_internal_paths_supply_abstract_consumer_templates() -> None:
     assert isinstance(value_template, jax.ShapeDtypeStruct)
     assert value_template.shape == (3,)
     carry_template = templates["upstream_carry"]
-    assert isinstance(carry_template, dict)
+    assert isinstance(carry_template, frozendict)
     carry_leaf = carry_template["carry"]
     assert isinstance(carry_leaf, jax.ShapeDtypeStruct)
     assert carry_leaf.shape == (3,)
@@ -106,7 +108,7 @@ def test_bounded_internal_paths_supply_abstract_consumer_templates() -> None:
 
 def _ordinary(*, x: FloatND, fault: bool) -> BoundedResult[_Payload]:
     return BoundedResult(
-        output=(x + 1.0, {"carry": x * 2.0}),
+        output=(x + 1.0, frozendict({"carry": x * 2.0})),
         bound_status=(BoundInputStatus(jnp.asarray(a=False), jnp.asarray(a=False)),),
         query_status=(
             QueryInputStatus(
@@ -382,7 +384,9 @@ def test_period_adapter_hands_selected_outputs_to_real_planned_cores(
     templates = frozendict(
         {
             "upstream_value": jax.ShapeDtypeStruct(x.shape, x.dtype),
-            "upstream_carry": {"carry": jax.ShapeDtypeStruct(x.shape, x.dtype)},
+            "upstream_carry": frozendict(
+                {"carry": jax.ShapeDtypeStruct(x.shape, x.dtype)}
+            ),
         }
     )
     compiled_cores = _planned_cores(materialized=materialized, x=x, templates=templates)

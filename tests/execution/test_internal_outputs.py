@@ -52,8 +52,8 @@ class _ConsumerTemplates(TypedDict):
     upstream_carry: dict[str, jax.ShapeDtypeStruct]
 
 
-def _producer_function(*, x: FloatND) -> tuple[FloatND, dict[str, FloatND]]:
-    return x + 1.0, {"carry": x * 2.0}
+def _producer_function(*, x: FloatND) -> tuple[FloatND, frozendict[str, FloatND]]:
+    return x + 1.0, frozendict({"carry": x * 2.0})
 
 
 def _consumer_function(
@@ -73,7 +73,7 @@ def _graph() -> dict[str, CoreProgram]:
         function=_producer_function,
         argument_builder=_build_x,
         requirements=CoreExecutionRequirements(),
-        output_roles=(VALUE, {"carry": VALUE}),
+        output_roles=(VALUE, frozendict({"carry": VALUE})),
         disposition=CoreExecutionDisposition.DENSE,
         disposition_reason="deliberately_dense:test",
         internal_outputs=(
@@ -141,10 +141,10 @@ class _CountingProducer:
     calls: list[int]
     """One entry per call, so a shared producer's trace count is readable."""
 
-    def __call__(self, *, x: FloatND) -> tuple[FloatND, dict[str, FloatND]]:
+    def __call__(self, *, x: FloatND) -> tuple[FloatND, frozendict[str, FloatND]]:
         """Publish the producer's two labelled subtrees and record the call."""
         self.calls.append(1)
-        return x + 1.0, {"carry": x * 2.0}
+        return x + 1.0, frozendict({"carry": x * 2.0})
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -203,7 +203,7 @@ def _chain_programs() -> dict[str, CoreProgram]:
             function=_producer_function,
             argument_builder=_build_x,
             requirements=CoreExecutionRequirements(),
-            output_roles=(VALUE, {"carry": VALUE}),
+            output_roles=(VALUE, frozendict({"carry": VALUE})),
             disposition=CoreExecutionDisposition.DENSE,
             disposition_reason="deliberately_dense:test",
             internal_outputs=(InternalOutputSpec(label="value", path=(0,)),),
@@ -575,7 +575,7 @@ def test_a_planned_core_names_itself_when_an_internal_input_is_misshapen() -> No
         core(
             x=template,
             upstream_value=jnp.zeros((4,)),
-            upstream_carry={"carry": template},
+            upstream_carry=frozendict({"carry": template}),
         )
 
 

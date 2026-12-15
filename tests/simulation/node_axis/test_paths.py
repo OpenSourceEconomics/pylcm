@@ -584,11 +584,13 @@ def _shock_producer_case(
             flattened=True,
         ),
         {
-            "cell_keys": {"eps": _addressed_cell_keys(**key_arguments)},
+            "cell_keys": frozendict({"eps": _addressed_cell_keys(**key_arguments)}),
             "periods": np.ones((2, 1), dtype=np.int32),
             "ages": np.ones((2, 1), dtype=np.int32),
-            "supplied": {"eps": np.full((2, 1), 0.5, dtype=jnp.asarray(0.0).dtype)},
-            "enabled": {"eps": np.ones((2, 1), dtype=np.bool_)},
+            "supplied": frozendict(
+                {"eps": np.full((2, 1), 0.5, dtype=jnp.asarray(0.0).dtype)}
+            ),
+            "enabled": frozendict({"eps": np.ones((2, 1), dtype=np.bool_)}),
         },
     )
 

@@ -186,7 +186,7 @@ def reached_regimes(
         inner = user_regimes[out[0]].composition_action
         if inner is not None:
             out += [inner.destinations[m].regime for m in user_regimes[out[0]].members]
-    return unique_in_order(out)
+    return unique_in_order(iter(out))
 
 
 # ------------------------------------------------------------------ substitution
@@ -235,7 +235,7 @@ class _Through:
             inspect.Signature(
                 [
                     inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY)
-                    for a in unique_in_order(names)
+                    for a in unique_in_order(iter(names))
                 ]
             ),
         )

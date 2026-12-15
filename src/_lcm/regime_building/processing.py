@@ -369,6 +369,7 @@ from lcm.transition import (
     JointTransition,
     StochasticTransition,
     Transition,
+    freeze_joint_support,
 )
 from lcm.typing import (
     ActionName,
@@ -7522,7 +7523,9 @@ def _process_joint_transitions(
                 cast("UserFunction", kernel.support)
                 if callable(kernel.support)
                 else _literal_joint_support(
-                    support=kernel.support, node_annotation=node_annotation
+                    # Already frozen on construction; freezing again types it.
+                    support=freeze_joint_support(kernel.support),
+                    node_annotation=node_annotation,
                 )
             )
             added[support_name] = _process_one_function(

@@ -27,7 +27,7 @@ def _arguments() -> frozendict[str, ArgumentTree]:
     aliased = jnp.arange(8, dtype=jnp.int32)
     return frozendict(
         {
-            "payload": {"pair": (aliased, aliased), "unused": jnp.ones(16)},
+            "payload": frozendict({"pair": (aliased, aliased), "unused": jnp.ones(16)}),
             "offset": jnp.asarray(3, dtype=jnp.int32),
         }
     )
@@ -66,7 +66,7 @@ def test_real_compiler_paths_follow_static_selection_and_keep_unused(
     assert all(isinstance(path[0], jax.tree_util.DictKey) for path in paths)
 
 
-@pytest.mark.parametrize("mismatch", ["missing", "extra_static", "list_for_tuple"])
+@pytest.mark.parametrize("mismatch", ["missing", "extra_static", "mapping_for_tuple"])
 def test_mismatched_dynamic_tree_is_refused(*, mismatch: str) -> None:
     """A shifted locator cannot silently charge a different input tree."""
     arguments = _arguments()
@@ -82,10 +82,12 @@ def test_mismatched_dynamic_tree_is_refused(*, mismatch: str) -> None:
         altered["first"] = True
     else:
         payload = altered["payload"]
-        assert isinstance(payload, dict)
+        assert isinstance(payload, frozendict)
         pair = payload["pair"]
         assert isinstance(pair, tuple)
-        altered["payload"] = {**payload, "pair": list(pair)}
+        altered["payload"] = payload | {
+            "pair": frozendict({"first": pair[0], "second": pair[1]})
+        }
     with pytest.raises(ExecutionPlanningError):
         compiler_input_paths(compiled=compiled, arguments=frozendict(altered))
 

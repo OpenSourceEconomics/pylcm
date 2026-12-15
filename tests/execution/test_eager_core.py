@@ -72,7 +72,7 @@ def test_eager_scalar_keeps_dtype_weak_type_and_original_tree(*, kind: str) -> N
     returned: list[PytreeValue] = []
 
     def body(*, scalar: jax.Array) -> PytreeValue:
-        output = {"value": (scalar, None)}
+        output = frozendict({"value": (scalar, None)})
         returned.append(output)
         return output
 

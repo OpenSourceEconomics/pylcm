@@ -459,19 +459,32 @@ def stochastic_transition(
     return decorate
 
 
-def _freeze_joint_support(value: PytreeValue) -> PytreeValue:
-    """Freeze the container structure of a literal joint-support pytree."""
+# A literal joint support as a user writes it: a JAX pytree whose mapping and
+# list nodes `JointTransition` freezes on construction.
+type LiteralJointSupport = (
+    PytreeValue
+    | Mapping[str, LiteralJointSupport]
+    | list[LiteralJointSupport]
+    | tuple[LiteralJointSupport, ...]
+)
+
+
+def freeze_joint_support(value: LiteralJointSupport) -> PytreeValue:
+    """Freeze the container structure of a literal joint-support pytree.
+
+    Idempotent: a frozen support comes back as an equal frozen tree.
+    """
     if isinstance(value, Mapping):
         return frozendict(
-            {key: _freeze_joint_support(item) for key, item in value.items()}
+            {key: freeze_joint_support(item) for key, item in value.items()}
         )
     if isinstance(value, list | tuple):
-        return tuple(_freeze_joint_support(item) for item in value)
+        return tuple(freeze_joint_support(item) for item in value)
     return value
 
 
 def _literal_joint_support_schema(
-    support: PytreeValue | UserFunction,
+    support: LiteralJointSupport | UserFunction,
 ) -> tuple[PyTreeDef, tuple[tuple[tuple[int, ...], np.dtype], ...]] | None:
     """Return a literal support's pytree and leaf event-shape/dtype schema."""
     if callable(support):
@@ -534,7 +547,7 @@ class JointTransition:
     support_size: int
     """Number of nodes on the joint finite support."""
 
-    support: PytreeValue | UserFunction
+    support: LiteralJointSupport | UserFunction
     """Literal support pytree, or callable returning one."""
 
     probabilities: Callable[..., FloatND]
@@ -601,7 +614,7 @@ class JointTransition:
                     "only finite numeric or boolean values; nonfinite or "
                     f"unsupported leaf index(es): {nonfinite_leaves}."
                 )
-            object.__setattr__(self, "support", _freeze_joint_support(self.support))
+            object.__setattr__(self, "support", freeze_joint_support(self.support))
 
         object.__setattr__(self, "outputs", frozendict(self.outputs))
         self._resolve_output_order()

@@ -162,7 +162,7 @@ class _Declared:
         return self.names
 
     def __call__(self, **kwargs: PytreeValue) -> PytreeValue:
-        return kwargs
+        return frozendict(kwargs)
 
 
 def test_a_keyword_binding_does_not_hide_the_declaration() -> None:
@@ -185,7 +185,7 @@ def test_an_undeclared_body_and_a_positional_binding_are_both_refused() -> None:
     """Absent capability and positional binding both report no declaration."""
 
     def plain(**kwargs: PytreeValue) -> PytreeValue:
-        return kwargs
+        return frozendict(kwargs)
 
     declared = cast("Callable[..., PytreeValue]", _Declared(names=("states",)))
     positional = functools.partial(declared, object())

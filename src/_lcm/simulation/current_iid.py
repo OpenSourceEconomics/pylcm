@@ -45,5 +45,5 @@ def prepare_current_iid_keys(
             agent_outputs=True,
         )
         if memory is not None:
-            memory.hold(tree=keys)
+            memory.hold(tree=frozendict(keys))
     return frozendict(keys)

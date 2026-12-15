@@ -451,7 +451,7 @@ def test_staged_process_graph_is_preflighted_before_dispatch(
 ) -> None:
     """An unknown late primitive refuses before an earlier valid stage runs."""
     spec, parameters = _RUNTIME_CASES[0]
-    owner = _owner(parameters=parameters)
+    owner = _owner(parameters=frozendict(parameters))
     dispatched: list[str] = []
     original = process_grids.SimulationProcessGrids._produce
 
@@ -500,7 +500,7 @@ def test_nested_process_graph_rewiring_is_refused_before_dispatch(
 ) -> None:
     """Same-aval nested intermediate rewiring cannot pass as alpha-renaming."""
     spec, parameters = _RUNTIME_CASES[0]
-    owner = _owner(parameters=parameters)
+    owner = _owner(parameters=frozendict(parameters))
     dispatched: list[str] = []
     original = process_grids.SimulationProcessGrids._produce
     original_trace = process_grids._trace_process_jaxpr
@@ -689,7 +689,7 @@ def test_given_node_supports_preserve_distinct_axes(*, runtime: bool) -> None:
         if runtime
         else {}
     )
-    owner = _owner(parameters=parameters)
+    owner = _owner(parameters=frozendict(parameters))
     required = jax.sharding.make_single_device_sharding(jax.devices()[0])
     for nodes in ((-1.0, 0.0, 1.0), (-2.0, 0.0, 2.0)):
         process = TauchenAR1Process.on_nodes(
@@ -705,7 +705,7 @@ def test_given_node_supports_preserve_distinct_axes(*, runtime: bool) -> None:
 
 def test_given_node_support_refuses_insufficient_placement_budget() -> None:
     """A constant physical axis cannot bypass device allocation admission."""
-    owner = _owner(parameters={})
+    owner = _owner(parameters=frozendict())
     owner.budget_bytes = 0
     process = TauchenAR1Process.on_nodes(
         nodes=np.array([-1.0, 0.0, 1.0]), rho=1.0, sigma=0.1
@@ -745,11 +745,11 @@ def test_given_node_supports_keep_signed_zero_at_every_reuse_layer(
     displacement = 100.0 * (n_points - 3) + (1000.0 if negative_first else 0.0)
     lower, upper = lower - displacement, upper + displacement
     zeros = (-0.0, 0.0) if negative_first else (0.0, -0.0)
-    first_params = {"rho": jax.numpy.asarray(1.0)}
+    first_params = frozendict({"rho": jax.numpy.asarray(1.0)})
     second_params = (
         first_params
         if cache_boundary == "binding"
-        else {"rho": jax.numpy.array(first_params["rho"], copy=True)}
+        else frozendict({"rho": jax.numpy.array(first_params["rho"], copy=True)})
     )
     required = jax.sharding.make_single_device_sharding(jax.devices()[0])
     owners = [_owner(parameters=(first_params, second_params))]

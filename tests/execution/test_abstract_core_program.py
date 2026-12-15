@@ -57,7 +57,7 @@ def _inputs() -> tuple[MaterializedCoreProgram, ResolvedValueTransfer]:
         name="main",
         function=_read_value,
         arguments=frozendict(
-            {"next_regime_to_V_arr": {"future": value}, "extra": value}
+            {"next_regime_to_V_arr": frozendict({"future": value}), "extra": value}
         ),
         requirements=CoreExecutionRequirements(
             value_reads=(ValueRead(target=target, source=source),)
@@ -149,7 +149,7 @@ def test_abstract_resolution_rejects_concrete_arguments_everywhere(
     concrete = jnp.zeros(3, dtype=jnp.float32)
     replacement = dict(program.arguments)
     replacement["next_regime_to_V_arr" if argument == "read" else "extra"] = (
-        {"future": concrete} if argument == "read" else concrete
+        frozendict({"future": concrete}) if argument == "read" else concrete
     )
     with pytest.raises(ExecutionPlanningError, match=r"abstract|Abstract"):
         resolve_core_program(

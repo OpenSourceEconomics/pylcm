@@ -56,7 +56,7 @@ def test_chunk_operation_admits_before_allocation_and_preserves_outputs(
         "empty_fallback": {"mask": mask},
         "broadcast_collective": {"indices": index, "value": vector, "n_agents": 3},
     }
-    originals = (originals, arguments_by_name[operation])
+    originals = (originals, frozendict(arguments_by_name[operation]))
     low = _memory(inputs=originals, budget=1)
     generous = _memory(inputs=originals, budget=1_000_000)
     module = importlib.import_module("_lcm.simulation.chunk_operations")

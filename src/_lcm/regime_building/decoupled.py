@@ -71,7 +71,6 @@ from _lcm.typing import (
     MaxQOverAFunction,
     PRNGKeyND,
     QAndFArg,
-    QAndFKwargs,
     RegimeName,
     StateName,
 )
@@ -296,7 +295,7 @@ class _DecoupledQOverA:
         weights = _stacked_pareto_weights(
             pareto_weights=self.pareto_weights,
             members=self.members,
-            states_actions_params=cast("QAndFKwargs", states_actions_params),
+            states_actions_params=frozendict(states_actions_params),
         )
         if self.n_discrete_action_axes is None:
             index, value = household_argmax_and_readout(
@@ -539,7 +538,7 @@ class DecoupledWithActionParts:
             weights=_stacked_pareto_weights(
                 pareto_weights=self.pareto_weights,
                 members=self.members,
-                states_actions_params=cast("QAndFKwargs", kwargs),
+                states_actions_params=frozendict(kwargs),
             ),
         )
         return index, value, parts.Q, parts.F, parts.U, parts.CE, Q_objective
@@ -593,7 +592,7 @@ class DecoupledTasteShockLookup:
             weights=_stacked_pareto_weights(
                 pareto_weights=self.pareto_weights,
                 members=self.members,
-                states_actions_params=cast("QAndFKwargs", kwargs),
+                states_actions_params=frozendict(kwargs),
             ),
             n_discrete_action_axes=self.n_discrete_action_axes,
         )

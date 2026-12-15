@@ -127,9 +127,9 @@ def build_simulation_plan_summary(
         The frozen plan summary.
 
     """
-    runtime = by_position(items=regimes.values(), position=lambda item: item.regime_id)[
-        0
-    ].simulation.programs.executor
+    runtime = by_position(
+        items=iter(regimes.values()), position=lambda item: item.regime_id
+    )[0].simulation.programs.executor
     if not isinstance(runtime, SimulationRuntime):
         return SimulationPlanSummary(
             route="legacy",
@@ -170,7 +170,7 @@ def build_simulation_plan_summary(
         )
         outer_chunk_count = len(group_plan.chunks)
     grouping = by_position(
-        items=regimes.values(), position=lambda item: item.regime_id
+        items=iter(regimes.values()), position=lambda item: item.regime_id
     )[0].simulation.programs.grouping
     return SimulationPlanSummary(
         route=execution.simulation_sharding,

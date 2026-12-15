@@ -255,7 +255,7 @@ def test_normal_support_matches_eager_bytes_across_generated_parameters(
         )
     ]
     spec = NormalIIDProcess(n_points=n_points, gauss_hermite=False)
-    owner = _owner(parameters=tuple(parameters))
+    owner = _owner(parameters=tuple(frozendict(each) for each in parameters))
     required = jax.sharding.make_single_device_sharding(jax.devices()[0])
     for operands in parameters:
         eager = np.asarray(spec.compute_gridpoints(**operands))
@@ -308,7 +308,7 @@ def test_normal_equal_fixed_scalars_keep_distinct_binding_provenance() -> None:
         "mu": jnp.asarray(0.0, dtype=jnp.float32),
         "sigma": jnp.asarray(0.1, dtype=jnp.float32),
     }
-    owner = _owner(parameters=mixed)
+    owner = _owner(parameters=frozendict(mixed))
     weak = jax.device_put(3.0)
     strong = jnp.asarray(3.0, dtype=weak.dtype)
     assert weak.weak_type

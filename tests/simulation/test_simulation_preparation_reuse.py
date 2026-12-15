@@ -317,9 +317,9 @@ def test_payload_storage_matches_materialized_shards(
         )
         expected[shard.device] = 3 * np.asarray(raw).nbytes
     with _observe_preparation(monkeypatch=monkeypatch) as counts:
-        child: list[ShapeDtypePytree] = [metadata]
+        child: tuple[ShapeDtypePytree, ...] = (metadata,)
         branch: tuple[ShapeDtypePytree, ...] = (metadata, child)
-        tree: ShapeDtypePytree = {"first": metadata, "alias": branch}
+        tree: ShapeDtypePytree = frozendict({"first": metadata, "alias": branch})
         actual = chunk_profile_inventory.payload_bytes(tree=tree)
     assert actual == expected
     assert counts["key_shape_traces"] == 0
@@ -468,7 +468,7 @@ def test_operand_admission_rechecks_growing_live_inventory(
     np.testing.assert_array_equal(first["state"], value)
     assert len(attempts) == 1
     blocking = jax.device_put(np.ones(128, dtype=np.float64), device)
-    current = measure_buffer_footprint(tree={"new-owner": blocking})
+    current = measure_buffer_footprint(tree=frozendict({"new-owner": blocking}))
     with pytest.raises(ExecutionPlanningError, match="before allocation"):
         operand_placement.place_simulation_arguments(**kwargs, live_footprint=current)
     assert len(attempts) == 1

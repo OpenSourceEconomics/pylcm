@@ -518,7 +518,7 @@ def _query_copy_collective_terminal_wage(
 
 
 def _query_copy_leaf(
-    *, arguments: Mapping[str, PytreeValue], path: tuple[str | int, ...]
+    *, arguments: frozendict[str, PytreeValue], path: tuple[str | int, ...]
 ) -> FloatND:
     node: PytreeValue = arguments
     for step in path:
@@ -711,15 +711,15 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
             copies[read.target] = copied
         arguments = {
             "states": states,
-            "keys": {},
-            "group_params": {},
+            "keys": frozendict(),
+            "group_params": frozendict(),
             "query_arguments": query_arguments,
             "_holders": jnp.ones(4, dtype=bool),
-            "taste_keys": {},
-            "overrides": {},
+            "taste_keys": frozendict(),
+            "overrides": frozendict(),
         }
         if family == "exit_participating":
-            arguments.update(held_bases={}, produced={})
+            arguments.update(held_bases=frozendict(), produced=frozendict())
         output = runtime.dispatch(
             program=program, arguments=frozendict(arguments), period=1, n_agents=4
         )

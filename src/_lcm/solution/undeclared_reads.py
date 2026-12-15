@@ -44,7 +44,7 @@ def undeclared_read_pins(
     artifacts: list[ValueArtifactAddress] = []
     reachability = regime.solution.reachability
     if period >= reachability.n_steps - 1:
-        return unique_in_order(artifacts)
+        return unique_in_order(iter(artifacts))
     continuation_specs = _continuation_specs(regimes=regimes)
     for target in reachability.targets(step=period, source=regime_name):
         if declares_no_reads:
@@ -64,7 +64,7 @@ def undeclared_read_pins(
                 every_leaf=declares_no_reads,
             )
         )
-    return unique_in_order(artifacts)
+    return unique_in_order(iter(artifacts))
 
 
 def _continuation_specs(

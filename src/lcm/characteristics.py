@@ -238,7 +238,7 @@ def _check_rows(
         f"Categories {', '.join(f'`{case}`' for case in group)} have the same "
         f"characteristics; every category needs a combination of its own."
         for group in by_position(
-            items=groups.values(), position=lambda group: cases.index(group[0])
+            items=iter(groups.values()), position=lambda group: cases.index(group[0])
         )
         if len(group) > 1
     )

@@ -266,7 +266,7 @@ def test_value_input_planning_rejects_coordinates_outside_scheduled_core(
     program = _value_consumer_program(
         accesses=(access,),
         arguments={
-            ValueInputChannel.NEXT_REGIME_VALUE.value: {"target": value},
+            ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"target": value}),
         },
     )
 
@@ -301,8 +301,8 @@ def test_value_input_planning_rejects_consistently_wrong_consumer_node() -> None
     program = _value_consumer_program(
         accesses=(next_access, edge_access),
         arguments={
-            ValueInputChannel.NEXT_REGIME_VALUE.value: {"first": value},
-            ValueInputChannel.EDGE_REFERENCE_VALUE.value: {"second": value},
+            ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"first": value}),
+            ValueInputChannel.EDGE_REFERENCE_VALUE.value: frozendict({"second": value}),
         },
     )
 
@@ -337,11 +337,11 @@ def test_value_input_planning_independently_resolves_argument_leaf(
     """A matching source triple does not bypass channel/path leaf validation."""
     value = jnp.asarray([3.0, 4.0])
     access = _value_access(source=_SCHEDULED_SOURCE)
-    argument_variants: dict[str, Mapping[str, Mapping[str, jax.Array]]] = {
-        "missing-channel": {},
-        "missing-path": {
-            ValueInputChannel.NEXT_REGIME_VALUE.value: {"other": value},
-        },
+    argument_variants: dict[str, frozendict[str, frozendict[str, jax.Array]]] = {
+        "missing-channel": frozendict(),
+        "missing-path": frozendict(
+            {ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"other": value})}
+        ),
     }
 
     with pytest.raises(ValueError, match=message):
@@ -362,7 +362,7 @@ def test_value_input_planning_accepts_exact_scheduled_consumer() -> None:
     program = _value_consumer_program(
         accesses=(access,),
         arguments={
-            ValueInputChannel.NEXT_REGIME_VALUE.value: {"target": value},
+            ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"target": value}),
         },
     )
 
@@ -753,7 +753,9 @@ def test_an_unplanned_program_refuses_a_resolved_input_transfer_plan(
     plan = _resolve_value_input_transfer_plan(
         program=_value_consumer_program(
             accesses=(_value_access(source=_SCHEDULED_SOURCE),),
-            arguments={ValueInputChannel.NEXT_REGIME_VALUE.value: {"target": value}},
+            arguments={
+                ValueInputChannel.NEXT_REGIME_VALUE.value: frozendict({"target": value})
+            },
         ),
         source_value_template=value,
         source=_SCHEDULED_SOURCE,

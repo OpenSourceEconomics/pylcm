@@ -163,7 +163,7 @@ class Realiser:
         }
         arguments.update(period=period, age=self.ctx.ages[period])
         physical, factors, _ = plan.realise_nodes(
-            arguments=arguments,
+            arguments=frozendict(arguments),
             group_params=current_group_params(ctx=self.ctx, plan=plan),
             node_operands=plan.node_operands,
             indices=plan.indices,

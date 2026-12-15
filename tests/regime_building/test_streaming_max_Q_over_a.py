@@ -407,14 +407,16 @@ _FULL_WIDTH_ROUTES: dict[str, tuple[_KernelKwargs, QAndFKwargs]] = {
             action_names=("first", "second"),
             state_names=("row", "shift"),
         ),
-        {
-            "first": jnp.array([0, 1]),
-            "second": jnp.array([0, 1, 2]),
-            "row": jnp.array([0, 1, 2]),
-            "shift": jnp.array([-0.5, 0.75]),
-            "next_regime_to_V_arr": frozendict({}),
-            "offset": jnp.float32(0.25),
-        },
+        frozendict(
+            {
+                "first": jnp.array([0, 1]),
+                "second": jnp.array([0, 1, 2]),
+                "row": jnp.array([0, 1, 2]),
+                "shift": jnp.array([-0.5, 0.75]),
+                "next_regime_to_V_arr": frozendict({}),
+                "offset": jnp.float32(0.25),
+            }
+        ),
     ),
     "household": (
         {
@@ -425,12 +427,14 @@ _FULL_WIDTH_ROUTES: dict[str, tuple[_KernelKwargs, QAndFKwargs]] = {
             "members": ("f", "m"),
             "pareto_weights": _EQUAL_PARETO_WEIGHTS,
         },
-        {
-            "a": _SHARES,
-            "b": _SHARES,
-            "row": jnp.array([0, 1], dtype=jnp.int32),
-            "next_regime_to_V_arr": frozendict({}),
-        },
+        frozendict(
+            {
+                "a": _SHARES,
+                "b": _SHARES,
+                "row": jnp.array([0, 1], dtype=jnp.int32),
+                "next_regime_to_V_arr": frozendict({}),
+            }
+        ),
     ),
 }
 

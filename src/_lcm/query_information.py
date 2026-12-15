@@ -1579,7 +1579,7 @@ class InformationQueryCell:
             }
         )
         mapped = _mapped_query_states(node=node, available=available, guard=guard)
-        return cast("QAndFKwargs", {**fixed, **mapped})
+        return cast("QAndFKwargs", frozendict({**fixed, **mapped}))
 
     def _collapse_unavailable(
         self,
@@ -2006,7 +2006,7 @@ class InformationQueryCell:
                 indices=jnp.arange(nodes.weights.size, dtype=jnp.int32)[:, None],
             )
             produced, weights = site.realise_information_nodes(
-                arguments=cast("QAndFKwargs", {**fixed, **mapped}),
+                arguments=cast("QAndFKwargs", frozendict({**fixed, **mapped})),
                 group_params=frozendict(
                     {
                         group: cast("AdmittedGroupParams", fixed[CURRENT_IID_ARGUMENT])[
@@ -2342,7 +2342,7 @@ class InformationQueryCell:
                 local = _has_local_information(
                     node=self.node, period=self.node.read.period
                 )
-                physical = shocks if local else {}
+                physical = shocks if local else frozendict()
                 projected = frozendict(
                     {
                         name: (

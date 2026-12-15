@@ -173,7 +173,7 @@ def test_an_actual_host_operation_profiles_without_allocating_its_arguments(
         arguments=frozendict(arguments),
         agent_arg_names=("flat_indices",),
         devices=devices,
-        live_footprint=lambda: measure_buffer_footprint(tree=arguments),
+        live_footprint=lambda: measure_buffer_footprint(tree=frozendict(arguments)),
         budget_devices=devices,
         budget_bytes=1_000_000,
     )

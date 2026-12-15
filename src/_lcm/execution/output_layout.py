@@ -33,7 +33,6 @@ from _lcm.typing import (
     ShapeDtypePytree,
     StateName,
     ValueTemplate,
-    _TreeDict,
 )
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import FloatND, ReferenceName, ValueND
@@ -104,7 +103,7 @@ if TYPE_CHECKING:
         OutputRoleLeaf
         | str
         | tuple[OutputRoleTree, ...]
-        | _TreeDict[str, OutputRoleTree]
+        | frozendict[str, OutputRoleTree]
         | DataclassInstance
         | None
     )
@@ -118,7 +117,7 @@ else:
 type OutputShardingTree = (
     jax.sharding.Sharding
     | tuple[OutputShardingTree, ...]
-    | _TreeDict[str, OutputShardingTree]
+    | frozendict[str, OutputShardingTree]
     | DataclassInstance
     | None
 )

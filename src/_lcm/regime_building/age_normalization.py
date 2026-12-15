@@ -582,14 +582,14 @@ class _ContinuationGroupKey:
         # target reads: its leg fallbacks are interpolated
         # at `period + 1` too, and a reference regime need not be a target.
         read_regimes = unique_in_order(
-            [
+            (
                 *complete,
                 *(
                     reference
                     for target in complete
                     for reference in self.gated_reference_regimes.get(target, ())
                 ),
-            ]
+            )
         )
         continuation_sig = continuation_grid_signature_from_schedule(
             grid_schedule=self.grid_schedule,

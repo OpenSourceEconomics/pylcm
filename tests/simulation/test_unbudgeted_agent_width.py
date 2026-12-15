@@ -44,7 +44,7 @@ _LIGHT_PROGRAM_WIDTH = _UNBUDGETED_AGENT_BLOCK_BYTES // _MIN_AGENT_ARGUMENT_BYTE
 
 def _empty_footprint() -> DeviceBufferFootprint:
     """Report no live buffers; the budgeted branch never reads this one."""
-    return measure_buffer_footprint(tree={})
+    return measure_buffer_footprint(tree=frozendict())
 
 
 def _increment_agent(*, state: FloatND) -> FloatND:

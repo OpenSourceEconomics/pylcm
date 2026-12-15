@@ -1877,7 +1877,7 @@ def _bind_available_nodes(
     available = np.asarray(
         _composition_action_available(
             predicate=predicate,
-            arguments={},
+            arguments=frozendict(),
             physical=frozendict({name: support.discrete_codes[name] for name in names}),
         ),
         dtype=bool,
@@ -2001,7 +2001,7 @@ def _bind_observation_sources(
             observation_axes=tuple(
                 (group, counts[group])
                 for group in by_position(
-                    items=positions, position=positions.__getitem__
+                    items=iter(positions), position=positions.__getitem__
                 )
             ),
         )

@@ -138,7 +138,7 @@ def place_simulation_arguments[T: _OperandValue](
         # outstanding scratch from these operand copies.
         jax.block_until_ready(placed)
     # Rebuilding a container keeps its structure and places its leaves.
-    return cast("frozendict[str, T]", placed)  # noqa: IMM008 - the generic placement walk rebuilds each container with its own class, so a frozendict stays a frozendict
+    return cast("frozendict[str, T]", placed)  # noqa: IMM008 - claims T, but host leaves (passed at process_grids.py and entry_allocations) come back as device arrays; Python cannot express that mapping
 
 
 def _require_operand_headroom(

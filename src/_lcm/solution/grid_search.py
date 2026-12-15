@@ -1066,7 +1066,7 @@ class _GridSearchPeriodKernel:
             )
             for name, program in self._core_programs.items()
         }
-        return tuple(by_position(items=starts, position=starts.__getitem__))
+        return tuple(by_position(items=iter(starts), position=starts.__getitem__))
 
     def with_fixed_params(
         self, *, fixed_flat_params: FlatParams

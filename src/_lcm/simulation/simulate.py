@@ -426,7 +426,7 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
         )
 
         grouping = by_position(
-            items=regimes.values(), position=lambda item: item.regime_id
+            items=iter(regimes.values()), position=lambda item: item.regime_id
         )[0].simulation.programs.grouping
         agent_codes = None if component_values is None else component_values.agent_codes
         group_plan = (
@@ -452,7 +452,7 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
             )
 
         runtime = by_position(
-            items=regimes.values(), position=lambda item: item.regime_id
+            items=iter(regimes.values()), position=lambda item: item.regime_id
         )[0].simulation.programs.executor
         memory = None
         if (
@@ -1337,7 +1337,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
         period_policies = (period_to_regime_to_sim_policy or {}).get(step, {})
         period_readers = period_to_regime_to_replay_reader.get(step, {})
         executor = by_position(
-            items=regimes.values(), position=lambda item: item.regime_id
+            items=iter(regimes.values()), position=lambda item: item.regime_id
         )[0].simulation.programs.executor
         owner = PeriodSimulationReads(
             period=step,
@@ -1361,7 +1361,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
             grouping=None
             if code is None
             else by_position(
-                items=regimes.values(), position=lambda item: item.regime_id
+                items=iter(regimes.values()), position=lambda item: item.regime_id
             )[0].simulation.programs.grouping,
             code=code,
             stored_codes=stored_codes,
@@ -5694,7 +5694,9 @@ def _drawn_code_targets(
 ) -> tuple[RegimeName, ...]:
     """Order the drawn targets by regime id, as the memory profile records them."""
     return tuple(
-        by_position(items=set(targets), position=lambda name: regimes[name].regime_id)
+        by_position(
+            items=iter(set(targets)), position=lambda name: regimes[name].regime_id
+        )
     )
 
 

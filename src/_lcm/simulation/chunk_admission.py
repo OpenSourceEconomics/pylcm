@@ -178,9 +178,9 @@ def prepare_simulation_chunks(
     regimes group agents by an invariant state: no candidate then exceeds the
     largest group, and each candidate is profiled for every group's chunks.
     """
-    runtime = by_position(items=regimes.values(), position=lambda item: item.regime_id)[
-        0
-    ].simulation.programs.executor
+    runtime = by_position(
+        items=iter(regimes.values()), position=lambda item: item.regime_id
+    )[0].simulation.programs.executor
     if (
         not isinstance(runtime, SimulationRuntime)
         or runtime.execution.device_memory_bytes is None
@@ -1005,7 +1005,7 @@ def _common_axes(
     reduced: list[str] = []
     tiled: list[str] = []
     for regime in by_position(
-        items=regimes.values(), position=lambda item: item.regime_id
+        items=iter(regimes.values()), position=lambda item: item.regime_id
     ):
         programs = regime.simulation.programs
         for family in (

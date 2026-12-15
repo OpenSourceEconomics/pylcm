@@ -754,11 +754,10 @@ def _abstract_operation_tree(
                 for name, value in tree.items()
             }
         )
-    if isinstance(tree, tuple | list):
-        values = [
+    if isinstance(tree, tuple):
+        return tuple(
             _abstract_operation_tree(tree=value, required=required) for value in tree
-        ]
-        return tuple(values) if isinstance(tree, tuple) else values
+        )
     if dataclasses.is_dataclass(tree) and not isinstance(tree, type):
         return dataclasses.replace(
             tree,

@@ -658,7 +658,8 @@ def _graph_order(
             {
                 name: tuple(
                     by_position(
-                        items=set(node.inputs.values()), position=positions.__getitem__
+                        items=iter(set(node.inputs.values())),
+                        position=positions.__getitem__,
                     )
                 )
                 for name, node in definitions.items()
@@ -710,7 +711,7 @@ class ScalarPolicyQueries:
     ) -> frozendict[str, FloatND | IntND]:
         """Use the same canonical transfer at the immutable original source."""
         fixed = arguments[query]
-        physical = {} if frame is None else frame.physical
+        physical = frozendict() if frame is None else frame.physical
         return _mapped_query_states(
             node=self.definitions[query],
             available=frozendict(
@@ -735,7 +736,7 @@ class ScalarPolicyQueries:
     ) -> BoolND:
         """Test the producing-context guard before its projection or physical law."""
         fixed = arguments[query]
-        physical = {} if frame is None else frame.physical
+        physical = frozendict() if frame is None else frame.physical
         return _query_availability(
             node=self.definitions[query],
             available=frozendict(
@@ -760,7 +761,7 @@ class ScalarPolicyQueries:
         frame: CurrentIIDDrawFrame | None = None,
     ) -> BoolND:
         """Reveal one signal when any proved-equivalent producing alias is active."""
-        physical = {} if frame is None else frame.physical
+        physical = frozendict() if frame is None else frame.physical
         return _observation_available(
             node=self.definitions[query],
             group=group,
@@ -785,7 +786,7 @@ class ScalarPolicyQueries:
         frame: CurrentIIDDrawFrame | None = None,
     ) -> frozendict[str, FloatND | IntND]:
         """Map only the proved producing law inputs after its guard is admitted."""
-        physical = {} if frame is None else frame.physical
+        physical = frozendict() if frame is None else frame.physical
         return _observation_inputs(
             node=self.definitions[query],
             group=group,
@@ -1011,7 +1012,7 @@ class ScalarPolicyQueries:
         updates = {}
         if root.state_updates:
             fixed = arguments[self.root]
-            physical = {} if frame is None else frame.physical
+            physical = frozendict() if frame is None else frame.physical
             operands, _ = query_arguments(
                 guard=jnp.asarray(a=True),
                 source=states,
@@ -2463,7 +2464,9 @@ def _active_query_cell(
                 pareto_weights=pareto_weights,
                 states_actions_params=cast(
                     "QAndFKwargs",
-                    {name: arguments[name] for name in pareto_weights.arg_names},
+                    frozendict(
+                        {name: arguments[name] for name in pareto_weights.arg_names}
+                    ),
                 ),
             ),
             action_axes=axes,
@@ -2601,7 +2604,7 @@ def _landing_support(
     if plan is None:
         return has_action(frozendict({})), jnp.asarray(a=True)
     physical, factors, valid = plan.realise_nodes(
-        arguments=cast("QAndFKwargs", operands),
+        arguments=cast("QAndFKwargs", frozendict(operands)),
         group_params=cast("AdmittedGroupParams", operands[CURRENT_IID_ARGUMENT]),
         node_operands=cast("NodeOperands", operands[CURRENT_IID_NODES_ARGUMENT]),
         indices=cast("IntND", operands[CURRENT_IID_ROWS_ARGUMENT]),
@@ -2751,7 +2754,7 @@ def _taste_weights(*, node: QueryNode, arguments: QueryArguments) -> FloatND:
     return _stacked_pareto_weights(
         pareto_weights=context.pareto_weights,
         members=context.members,
-        states_actions_params=cast("QAndFKwargs", arguments),
+        states_actions_params=cast("QAndFKwargs", frozendict(arguments)),
     )
 
 

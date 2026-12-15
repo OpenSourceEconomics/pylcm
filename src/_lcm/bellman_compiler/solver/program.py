@@ -329,7 +329,7 @@ class LazyGroupProgram:
 
         def valid_at(point: frozendict[VarName, ValueND]) -> ValueND:
             _, _, valid = plan.realise_nodes(
-                arguments={**point, "period": period, "age": age},
+                arguments=frozendict({**point, "period": period, "age": age}),
                 group_params=group_params,
                 node_operands=plan.node_operands,
                 indices=plan.indices,

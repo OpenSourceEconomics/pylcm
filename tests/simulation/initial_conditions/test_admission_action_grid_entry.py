@@ -284,7 +284,9 @@ def _record_resolution(
     **kwargs: Unpack[ActionResolutionInputs],
 ) -> Mapping[str, FloatND]:
     if self.memory is not None and products:
-        owned = measure_buffer_footprint(tree=tuple(products))
+        owned = measure_buffer_footprint(
+            tree=tuple(frozendict(product) for product in products)
+        )
         missing = resident_bytes_by_device(
             live=owned, arguments=self.memory.snapshot(), devices=tuple(owned.spans)
         )

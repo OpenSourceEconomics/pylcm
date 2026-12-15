@@ -186,7 +186,7 @@ def test_all_core_families_profile_actual_output_schemas_without_allocation(
         )
         if key[2] == "decision":
             assert profile.action_decoder is not None
-            decoded = dict(
+            decoded = frozendict(
                 zip(
                     spaces[key[1]].action_names,
                     profile.action_decoder.executable.out_info,
@@ -325,7 +325,7 @@ def test_action_decoder_profile_follows_the_declared_action_order(
     assert decoders
     for (period, name), decoder in decoders.items():
         assert decoder is not None
-        decoded = dict(
+        decoded = frozendict(
             zip(spaces[name].action_names, decoder.executable.out_info, strict=True)
         )
         assert _schema(decoded) == _schema(result.raw_results[name][period].actions)

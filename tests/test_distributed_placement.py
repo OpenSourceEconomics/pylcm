@@ -456,7 +456,7 @@ def test_eager_ordered_mesh_preserves_owners_and_outputs_at_birth(
             if constant
             else value + offset
         )
-        tree = {"payload": (result, None)}
+        tree = frozendict({"payload": (result, None)})
         observed.append(tree)
         body_finished = True
         return tree
@@ -1998,7 +1998,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
                 consumer_counts=frozendict({(address, required): 1}),
             ),
         )
-    output = core(values={"first": source, "second": source})
+    output = core(values=frozendict({"first": source, "second": source}))
     assert isinstance(output, jax.Array)
     jax.block_until_ready((output, copies_made))
     assert len(copies_made) == copy_count
@@ -2031,19 +2031,27 @@ def test_uniform_entry_grid_uses_selected_device_and_keeps_source_owners(
 
     selected = (1, 3) if sharded else (2,)
     model = _uniform_placement_model(selected=selected, sharded=sharded)
-    params = {
-        "alive": {
-            "income": {"start": jnp.asarray(1.0), "stop": jnp.asarray(3.0)},
-            "koopmans_aggregator": {"discount_factor": 0.9},
-        },
-        "done": {},
-    }
-    initial = {
-        "income": jnp.asarray([2.0, 2.0]),
-        "kind": jnp.asarray([0, 1]),
-        "age": jnp.asarray([0.0, 0.0]),
-        "regime_id": jnp.asarray([0, 0]),
-    }
+    params = frozendict(
+        {
+            "alive": frozendict(
+                {
+                    "income": frozendict(
+                        {"start": jnp.asarray(1.0), "stop": jnp.asarray(3.0)}
+                    ),
+                    "koopmans_aggregator": frozendict({"discount_factor": 0.9}),
+                }
+            ),
+            "done": frozendict(),
+        }
+    )
+    initial = frozendict(
+        {
+            "income": jnp.asarray([2.0, 2.0]),
+            "kind": jnp.asarray([0, 1]),
+            "age": jnp.asarray([0.0, 0.0]),
+            "regime_id": jnp.asarray([0, 0]),
+        }
+    )
     values = model.solve(params=params, log_level=log_level) if supplied else None
     sources = measure_buffer_footprint(tree=(params, initial, values))
     assert jax.devices()[0] in sources.spans

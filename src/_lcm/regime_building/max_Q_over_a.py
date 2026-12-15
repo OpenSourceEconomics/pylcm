@@ -376,7 +376,7 @@ class _SmoothedMaxQOverA:
             weights=_stacked_pareto_weights(
                 pareto_weights=self.pareto_weights,
                 members=self.members,
-                states_actions_params=states_actions_params,
+                states_actions_params=frozendict(states_actions_params),
             ),
             n_discrete_action_axes=self.n_discrete_action_axes,
             scale=cast("ScalarFloat", states_actions_params[TASTE_SHOCK_SCALE_PARAM]),
@@ -451,7 +451,7 @@ class _HardMaxQOverA:
             feasibility=F_arr,
             weights=_evaluate_pareto_weights(
                 pareto_weights=self.pareto_weights,
-                states_actions_params=states_actions_params,
+                states_actions_params=frozendict(states_actions_params),
             ),
             action_axes=action_axes,
         )
@@ -632,7 +632,7 @@ class _StreamedMaxQOverA:
             publishes_identity=False,
             weights=_evaluate_pareto_weights(
                 pareto_weights=self.pareto_weights,
-                states_actions_params=states_actions_params,
+                states_actions_params=frozendict(states_actions_params),
             ),
         )
         collective_result = collective_cell(
@@ -811,7 +811,7 @@ class _ActionPartitionedMaxQOverA:
             members=self.members,
             weights=_evaluate_pareto_weights(
                 pareto_weights=self.pareto_weights,
-                states_actions_params=states_actions_params,
+                states_actions_params=frozendict(states_actions_params),
             ),
         )
         result = reduce_cell(
@@ -878,7 +878,7 @@ class _OnActionPartitionAxis:
             # Every device merges the same gathered accumulators in the same
             # order, so the replicated output holds one value per cell.
             check_vma=False,
-        )(kwargs)
+        )(frozendict(kwargs))
 
 
 # keyword-only-exempt: library-callback=jax.shard_map
@@ -1139,7 +1139,7 @@ class _TasteShockArgmaxQOverA:
                 weights=_stacked_pareto_weights(
                     pareto_weights=self.pareto_weights,
                     members=self.members,
-                    states_actions_params=cast("QAndFKwargs", states_actions_params),
+                    states_actions_params=frozendict(states_actions_params),
                 ),
                 n_discrete_action_axes=self.n_discrete_action_axes,
                 taste_shock_key=taste_shock_key,
@@ -1246,7 +1246,7 @@ class _HardMaxArgmaxQOverA:
             feasibility=F_arr,
             weights=_evaluate_pareto_weights(
                 pareto_weights=self.pareto_weights,
-                states_actions_params=states_actions_params,
+                states_actions_params=frozendict(states_actions_params),
             ),
             action_axes=action_axes,
         )

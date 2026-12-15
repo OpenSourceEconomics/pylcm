@@ -42,7 +42,9 @@ def _inspect_fixed_inventory(
     tree: FootprintTree,
 ) -> Mapping[int, int]:
     assert len(normalized) == 1
-    expected = measure_buffer_footprint(tree=(original_inputs, normalized[0]))
+    expected = measure_buffer_footprint(
+        tree=(original_inputs, frozendict(normalized[0]))
+    )
     actual = measure_buffer_footprint(tree=tree)
     missing = resident_bytes_by_device(
         live=expected, arguments=actual, devices=tuple(expected.spans)
@@ -82,7 +84,7 @@ def test_automatic_solve_charges_original_and_canonical_inputs(
         "concrete_device_bytes",
         partial(
             _inspect_fixed_inventory,
-            original_inputs=initial,
+            original_inputs=frozendict(initial),
             normalized=normalized,
             calls=calls,
             original=backward_induction.concrete_device_bytes,

@@ -803,7 +803,8 @@ class _TerminalCollectiveQAndF:
     ) -> EvaluatedQAndF:
         """Keep shared bound integrity from the members' terminal flow pass."""
         flow = _evaluated_action_utilities_and_F(
-            function=self.utilities_and_F, states_actions_params=states_actions_params
+            function=self.utilities_and_F,
+            states_actions_params=frozendict(states_actions_params),
         )
         return EvaluatedQAndF(
             parts=_terminal_parts(utilities_and_F=flow.utilities_and_F),
@@ -1594,7 +1595,7 @@ class _CollectiveQAndF:
         parts, landings = self._parts_from_utilities(
             next_regime_to_V_arr=next_regime_to_V_arr,
             utilities_and_F=self.utilities_and_F(**states_actions_params),
-            states_actions_params=states_actions_params,
+            states_actions_params=frozendict(states_actions_params),
         )
         return (parts.Q, parts.F, *landings)
 
@@ -1607,7 +1608,7 @@ class _CollectiveQAndF:
         return self._parts_from_utilities(
             next_regime_to_V_arr=next_regime_to_V_arr,
             utilities_and_F=self.utilities_and_F(**states_actions_params),
-            states_actions_params=states_actions_params,
+            states_actions_params=frozendict(states_actions_params),
         )[0]
 
     def evaluated(
@@ -1617,12 +1618,13 @@ class _CollectiveQAndF:
     ) -> EvaluatedQAndF:
         """Preserve actual floor integrity through the members' continuation and F."""
         flow = _evaluated_action_utilities_and_F(
-            function=self.utilities_and_F, states_actions_params=states_actions_params
+            function=self.utilities_and_F,
+            states_actions_params=frozendict(states_actions_params),
         )
         parts, landings = self._parts_from_utilities(
             next_regime_to_V_arr=next_regime_to_V_arr,
             utilities_and_F=flow.utilities_and_F,
-            states_actions_params=states_actions_params,
+            states_actions_params=frozendict(states_actions_params),
         )
         return EvaluatedQAndF(
             parts=parts, landing_counts=landings, bound_status=flow.bound_status
@@ -3438,7 +3440,7 @@ def prepare_contracted_values(
     prepared = {
         contraction.key: contraction(
             values=cast("FloatND", leaf),
-            states_actions_params=cast("QAndFKwargs", arguments),
+            states_actions_params=frozendict(arguments),
         )
         for target, continuation in compute_CE.continuations.items()
         if (contraction := continuation.lottery_contraction) is not None

@@ -88,7 +88,7 @@ class HouseholdTasteShockLookup:
         weights = _stacked_pareto_weights(
             pareto_weights=self.pareto_weights,
             members=self.members,
-            states_actions_params=cast("QAndFKwargs", kwargs),
+            states_actions_params=cast("QAndFKwargs", frozendict(kwargs)),
         )
         scale = cast("ScalarFloat", kwargs[TASTE_SHOCK_SCALE_PARAM])
         values, _dissolution = decider_smoothed_readout(

@@ -1630,7 +1630,9 @@ class _SimulateGateEvaluator:
     @no_type_check
     def __call__(self, **kwargs: ParamsLeaf) -> BoolND:
         _fail_if_arguments_do_not_match(
-            kwargs=kwargs, arg_names=self.arg_names, name="evaluate_simulate_gate"
+            kwargs=frozendict(kwargs),
+            arg_names=self.arg_names,
+            name="evaluate_simulate_gate",
         )
         # The predicate declares its params under their OWN qnames; map the
         # qualified leaves back before handing them over, so it sees the names
@@ -1669,7 +1671,7 @@ class _FallbackStateProjector:
     @no_type_check
     def __call__(self, **kwargs: ParamsLeaf) -> frozendict[StateName, FloatND]:
         _fail_if_arguments_do_not_match(
-            kwargs=kwargs, arg_names=self.arg_names, name="project"
+            kwargs=frozendict(kwargs), arg_names=self.arg_names, name="project"
         )
         return frozendict(
             {

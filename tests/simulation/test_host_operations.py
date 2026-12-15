@@ -66,7 +66,7 @@ class _OwnedInputs:
 
     def __call__(self) -> DeviceBufferFootprint:
         jax.block_until_ready(self.arrays)
-        return measure_buffer_footprint(tree=self.arrays)
+        return measure_buffer_footprint(tree=tuple(self.arrays))
 
 
 def _shift(*, state: jax.Array, offset: float = 1.0) -> jax.Array:
@@ -130,7 +130,7 @@ def test_profiled_operations_preserve_original_arithmetic(*, operation: str) -> 
         arguments=frozendict(arguments),
         agent_arg_names=agent_names,
         devices=(jax.devices()[0],),
-        live_footprint=_OwnedInputs(arrays=[arguments]),
+        live_footprint=_OwnedInputs(arrays=[frozendict(arguments)]),
         budget_devices=(jax.devices()[0],),
         budget_bytes=1_000_000,
     )

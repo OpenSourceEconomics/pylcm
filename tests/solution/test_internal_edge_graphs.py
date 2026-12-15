@@ -103,9 +103,9 @@ def _join_body(*, left: FloatND, right: FloatND) -> FloatND:
     return left + right
 
 
-def _pair_body(*, x: FloatND) -> tuple[FloatND, dict[str, FloatND]]:
+def _pair_body(*, x: FloatND) -> tuple[FloatND, frozendict[str, FloatND]]:
     """Publish two separately labelled subtrees of one raw output."""
-    return x + 1.0, {"carry": x * 2.0}
+    return x + 1.0, frozendict({"carry": x * 2.0})
 
 
 def _pair_consumer(*, first: FloatND, second: Mapping[str, FloatND]) -> FloatND:
@@ -113,9 +113,11 @@ def _pair_consumer(*, first: FloatND, second: Mapping[str, FloatND]) -> FloatND:
     return first + second["carry"]
 
 
-def _nested_body(*, x: FloatND) -> tuple[FloatND, dict[str, dict[str, FloatND]]]:
+def _nested_body(
+    *, x: FloatND
+) -> tuple[FloatND, frozendict[str, frozendict[str, FloatND]]]:
     """Publish a raw output whose second element nests two mapping steps."""
-    return x + 1.0, {"inner": {"deep": x * 3.0}}
+    return x + 1.0, frozendict({"inner": frozendict({"deep": x * 3.0})})
 
 
 def _nested_consumer(*, deep: FloatND) -> FloatND:
@@ -464,7 +466,10 @@ def _two_labels() -> Mapping[str, CoreProgram]:
             InternalOutputSpec(label="value", path=(0,)),
             InternalOutputSpec(label="carry", path=(1,)),
         ),
-        output_roles=(VALUE, {"carry": StateAxesLeading(state_names=("wealth",))}),
+        output_roles=(
+            VALUE,
+            frozendict({"carry": StateAxesLeading(state_names=("wealth",))}),
+        ),
         planned=False,
     )
     consumer = _program(
@@ -494,7 +499,13 @@ def _nested_path() -> Mapping[str, CoreProgram]:
         internal_outputs=(InternalOutputSpec(label="deep", path=(1, "inner", "deep")),),
         output_roles=(
             VALUE,
-            {"inner": {"deep": StateAxesLeading(state_names=("wealth",))}},
+            frozendict(
+                {
+                    "inner": frozendict(
+                        {"deep": StateAxesLeading(state_names=("wealth",))}
+                    )
+                }
+            ),
         ),
         planned=False,
     )

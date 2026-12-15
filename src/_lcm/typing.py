@@ -168,34 +168,12 @@ type QAndFArg = (
     | frozendict[QueryKey, QueryArguments]
     | StaticWidth
 )
-# Python always collects **kwargs in a dict. The engine can also pass a
-# previously frozen set of arguments to the same reader.
-type QAndFKwargs = (
-    dict[ReferenceName, QAndFArg]
-    | frozendict[ReferenceName, QAndFArg]
-    | EconFunctionKwargs
-)
-
-# Generic tree readers also see local dictionaries. For example, the query
-# evaluator maps lanes over a dict of shock codes. A reader can inspect those
-# arrays, but it must not insert other leaves such as tuples. A parameter of
-# type dict[str, PytreeValue] would allow that write. Give the type checker
-# only read operations. Keep concrete types on model and solver interfaces.
-if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
-
-    class _TreeDict[K, V](Protocol):
-        """Read a named subtree without modifying a narrower child type."""
-
-        def items(self) -> Iterable[tuple[K, V]]: ...
-        def __getitem__(self, key: K, /) -> V: ...
-        def __iter__(self) -> Iterator[K]: ...
-        def __len__(self) -> int: ...
-else:
-    type _TreeDict[K, V] = dict[K, V] | frozendict[K, V]
+# The arguments a Q-and-F reader receives by name. Python collects **kwargs in a
+# dict, so a caller freezes them before handing them on.
+type QAndFKwargs = frozendict[ReferenceName, QAndFArg] | EconFunctionKwargs
 
 # A value tree as the engine hands it to JAX: arrays and Python scalars at the
-# leaves, nested in tuples, lists and string-keyed mappings. The beartype claw
+# leaves, nested in tuples and frozen string-keyed mappings. The beartype claw
 # checks the outer levels of a recursive alias; ty checks every level.
 type ArrayTree = (
     ValueND
@@ -203,8 +181,7 @@ type ArrayTree = (
     | int
     | float
     | tuple[ArrayTree, ...]
-    | list[ArrayTree]
-    | _TreeDict[str, ArrayTree]
+    | frozendict[str, ArrayTree]
     | None
 )
 
@@ -212,8 +189,7 @@ type ArrayTree = (
 type ShapeDtypeTree = (
     jax.ShapeDtypeStruct
     | tuple[ShapeDtypeTree, ...]
-    | list[ShapeDtypeTree]
-    | _TreeDict[str, ShapeDtypeTree]
+    | frozendict[str, ShapeDtypeTree]
     | None
 )
 
@@ -222,7 +198,7 @@ type ShapeDtypeTree = (
 #   as `EGMCarry` or a published policy, which the claw checks as a whole;
 # - a leaf may also be a host NumPy array or scalar.
 # Every `ArrayTree` is a `PytreeValue`; naming it as a member keeps that true for
-# ty, which would otherwise hold `list[ArrayTree]` apart from `list[PytreeValue]`.
+# ty through the recursive members.
 type PytreeValue = (
     ArrayTree
     | ValueND
@@ -235,8 +211,7 @@ type PytreeValue = (
     | SequenceLeaf
     | DataclassInstance
     | tuple[PytreeValue, ...]
-    | list[PytreeValue]
-    | _TreeDict[str, PytreeValue]
+    | frozendict[str, PytreeValue]
     | None
 )
 
@@ -252,7 +227,7 @@ else:
 
 # A value tree whose mapping levels may be keyed by name or by period, at any depth,
 # as the solve and the simulation hold their per-period inputs, outputs and
-# intermediates: inside tuples of roots, below a regime name, or in a list of chunk
+# intermediates: inside tuples of roots, below a regime name, or in a tuple of chunk
 # results. It names `PytreeValue`'s members itself rather than `PytreeValue`: beartype
 # cannot build a check for an alias over `PytreeValue` with further
 # self-references, and this self-contained form stays checkable in any union. The
@@ -271,9 +246,8 @@ type PytreeByPeriod = (
     | SequenceLeaf
     | DataclassInstance
     | tuple[PytreeByPeriod, ...]
-    | list[PytreeByPeriod]
-    | _TreeDict[str, PytreeByPeriod]
-    | _TreeDict[int, PytreeByPeriod]
+    | frozendict[str, PytreeByPeriod]
+    | frozendict[int, PytreeByPeriod]
     | None
 )
 
@@ -285,8 +259,7 @@ type ShapeDtypePytree = (
     | SequenceLeaf
     | DataclassInstance
     | tuple[ShapeDtypePytree, ...]
-    | list[ShapeDtypePytree]
-    | _TreeDict[str, ShapeDtypePytree]
+    | frozendict[str, ShapeDtypePytree]
     | None
 )
 
@@ -319,27 +292,26 @@ type ArgumentTree = (
     | SequenceLeaf
     | DataclassInstance
     | tuple[ArgumentTree, ...]
-    | list[ArgumentTree]
-    | _TreeDict[str, ArgumentTree]
+    | frozendict[str, ArgumentTree]
     | None
 )
 
 
 if TYPE_CHECKING:
-    # ty keeps mapping keys invariant, so `_TreeDict[Hashable, ...]` admits no mapping
+    # ty keeps mapping keys invariant, so `frozendict[Hashable, ...]` admits no mapping
     # with narrower keys; the key types that reach a footprint are named for ty.
     type _FootprintViewOrTree = (
         PytreeByPeriod
         | _ViewPeriods[FloatND]
         | _ViewPeriods[SimulationPolicy]
         | ArgumentTree
-        | _TreeDict[tuple[str, str], FootprintTree]
-        | _TreeDict[tuple[str, ArtifactKey], FootprintTree]
-        | _TreeDict[int, FootprintTree]
-        | _TreeDict[str, FootprintTree]
+        | frozendict[tuple[str, str], FootprintTree]
+        | frozendict[tuple[str, ArtifactKey], FootprintTree]
+        | frozendict[int, FootprintTree]
+        | frozendict[str, FootprintTree]
     )
 else:
-    # beartype checks `_TreeDict[Hashable, ...]` below against any key type; naming the
+    # beartype checks `frozendict[Hashable, ...]` below against any key type; naming the
     # other recursive aliases here would stop it from building the check.
     # Resolve the view only when checking a value. Its module imports the
     # footprint routines and sampling a view would copy a value to the device.
@@ -368,8 +340,7 @@ type FootprintTree = (
     | SequenceLeaf
     | DataclassInstance
     | tuple[FootprintTree, ...]
-    | list[FootprintTree]
-    | _TreeDict[Hashable, FootprintTree]
+    | frozendict[Hashable, FootprintTree]
     | None
 )
 
@@ -432,7 +403,6 @@ type AnnotationForm = object  # noqa: PAN001 - an annotation may be any expressi
 type ShardingTree = (
     jax.sharding.Sharding
     | tuple[ShardingTree, ...]
-    | list[ShardingTree]
     | frozendict[str, ShardingTree]
     | None
 )
@@ -451,8 +421,24 @@ type LoweringDescriptor = (
     | None
 )
 
+# `json.loads` builds lists and dicts, and `json.dumps` writes any sequence or
+# mapping: that shape is fixed by Python's `json` module. Give the type checker
+# only read operations on an object node, so a reader cannot insert a value.
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+    class _JSONObject[V](Protocol):
+        """Read a JSON object node without modifying it."""
+
+        def items(self) -> Iterable[tuple[str, V]]: ...
+        def __getitem__(self, key: str, /) -> V: ...
+        def __iter__(self) -> Iterator[str]: ...
+        def __len__(self) -> int: ...
+else:
+    type _JSONObject[V] = dict[str, V] | frozendict[str, V]  # noqa: IMM002 - `json.loads` builds dicts: the shape of Python's `json` module
+
 # A value that `json.dumps` writes and `json.loads` reads back.
-type JSONValue = JSONScalar | Sequence[JSONValue] | _TreeDict[str, JSONValue] | None
+type JSONValue = JSONScalar | Sequence[JSONValue] | _JSONObject[JSONValue] | None  # noqa: IMM002 - `json.loads` builds lists: the shape of Python's `json` module
 # A published JSON tree with immutable object and array nodes.
 type FrozenJSONValue = (
     JSONScalar | tuple[FrozenJSONValue, ...] | frozendict[str, FrozenJSONValue] | None

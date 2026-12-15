@@ -185,7 +185,7 @@ def test_changed_shape_produces_a_fresh_report(
 def test_malformed_memory_lookup_fails_loud() -> None:
     """A `None` cached record (uncompiled candidate) raises rather than reusing 0."""
     program = runtime.CompiledSimulationProgram(
-        executable=lambda **kwargs: kwargs,
+        executable=lambda **kwargs: frozendict(kwargs),
         static_kwargs=frozendict({}),
         memory=None,
     )
@@ -199,7 +199,7 @@ def test_cached_memory_is_returned_without_recomputation(
     """`_simulation_memory` reads the retained record; it never recomputes it."""
     memory = synthetic_memory(2**20)
     program = runtime.CompiledSimulationProgram(
-        executable=lambda **kwargs: kwargs,
+        executable=lambda **kwargs: frozendict(kwargs),
         static_kwargs=frozendict({}),
         memory=memory,
     )

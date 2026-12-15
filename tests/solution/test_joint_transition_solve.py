@@ -12,7 +12,6 @@ from _lcm.transition_plans import (
     TransitionLotteryInfo,
     TransitionOutputInfo,
 )
-from _lcm.typing import PytreeValue
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -34,6 +33,7 @@ from lcm.exceptions import (
     InvalidStateTransitionProbabilitiesError,
     RegimeInitializationError,
 )
+from lcm.transition import LiteralJointSupport
 from lcm.typing import (
     ContinuousState,
     DiscreteAction,
@@ -108,7 +108,7 @@ def _build_model(
     *,
     enable_jit: bool,
     probabilities: Callable[[], FloatND] = _joint_probabilities,
-    support: PytreeValue | UserFunction = _SUPPORT,
+    support: LiteralJointSupport | UserFunction = _SUPPORT,
 ) -> Model:
     return Model(
         regimes={

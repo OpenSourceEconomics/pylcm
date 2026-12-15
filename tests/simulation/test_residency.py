@@ -23,7 +23,9 @@ from tests.execution.test_compiler_allocation_reservation import memory_stats
 def test_repeated_array_references_occupy_one_resident_buffer() -> None:
     """Repeated source/result aliases do not multiply the live device payload."""
     array = jnp.arange(4, dtype=jnp.int32)
-    live = residency.measure_buffer_footprint(tree=(array, {"alias": array}, array))
+    live = residency.measure_buffer_footprint(
+        tree=(array, frozendict({"alias": array}), array)
+    )
     empty = residency.measure_buffer_footprint(tree=())
     assert dict(
         residency.resident_bytes_by_device(

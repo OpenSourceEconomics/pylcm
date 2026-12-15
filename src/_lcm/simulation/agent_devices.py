@@ -43,7 +43,7 @@ def simulation_agent_devices(
         executors = tuple(
             regime.simulation.programs.executor
             for regime in by_position(
-                items=regimes.values(), position=lambda item: item.regime_id
+                items=iter(regimes.values()), position=lambda item: item.regime_id
             )
         )
         bound = tuple(
