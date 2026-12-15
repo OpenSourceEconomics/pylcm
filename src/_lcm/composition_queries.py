@@ -594,7 +594,11 @@ def _guard(
     if not predicates:
         return None
     names = unique_in_order(
-        name for helper in predicates for name in inspect.signature(helper).parameters
+        tuple(
+            name
+            for helper in predicates
+            for name in inspect.signature(helper).parameters
+        )
     )
     return with_signature(
         _Available(predicates=predicates), args=list(names), enforce=False
@@ -937,10 +941,12 @@ class _QueryGraphBuilder:
             ),
         )
         needed_aliases = unique_in_order(
-            name
-            for function in helpers
-            for name in inspect.signature(function).parameters
-            if name in self.operand_paths
+            tuple(
+                name
+                for function in helpers
+                for name in inspect.signature(function).parameters
+                if name in self.operand_paths
+            )
         )
         operand_paths = {
             name: path
@@ -2001,7 +2007,7 @@ def _bind_observation_sources(
             observation_axes=tuple(
                 (group, counts[group])
                 for group in by_position(
-                    items=iter(positions), position=positions.__getitem__
+                    items=frozenset(positions), position=positions.__getitem__
                 )
             ),
         )

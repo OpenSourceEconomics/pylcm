@@ -3518,7 +3518,7 @@ def _retained_continuation_leaves(
             )
             for leaf_path in template.leaves()
         )
-    return unique_in_order(iter(leaves))
+    return unique_in_order(tuple(leaves))
 
 
 def gated_edge_fold_value_reads(
@@ -8309,7 +8309,8 @@ def _programs_in_producer_order(
         cells.setdefault((regime_name, period), {})[core_key] = program
     ordered: list[_CoreTriple] = []
     for regime_name, period in by_position(
-        items=iter(cells), position=lambda cell: (regimes[cell[0]].regime_id, cell[1])
+        items=frozenset(cells),
+        position=lambda cell: (regimes[cell[0]].regime_id, cell[1]),
     ):
         graph = cells[regime_name, period]
         declared = core_program_order(

@@ -530,10 +530,12 @@ def attach_gated_simulation_programs(
                                                 )
                                             )
                                             for fallback in unique_in_order(
-                                                leg.realized_fallback.regime
-                                                for leg in regime.gated_edges[
-                                                    target
-                                                ].legs
+                                                tuple(
+                                                    leg.realized_fallback.regime
+                                                    for leg in regime.gated_edges[
+                                                        target
+                                                    ].legs
+                                                )
                                             )
                                         }
                                     ),

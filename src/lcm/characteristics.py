@@ -16,7 +16,7 @@ from _lcm.beartype_conf import CATEGORICAL_CONF
 from _lcm.grids.categorical import get_category_codes, validate_category_class
 from _lcm.grids.discrete import MISSING_CAT_CODE
 from _lcm.typing import DataclassInstance
-from _lcm.utils.containers import by_position, unique_in_order
+from _lcm.utils.containers import unique_in_order, values_by_position
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import CategoricalDefinitionError
 from lcm.typing import IntND, ValueND
@@ -237,8 +237,8 @@ def _check_rows(
     error_messages.extend(
         f"Categories {', '.join(f'`{case}`' for case in group)} have the same "
         f"characteristics; every category needs a combination of its own."
-        for group in by_position(
-            items=iter(groups.values()), position=lambda group: cases.index(group[0])
+        for group in values_by_position(
+            mapping=frozendict(groups), position=lambda group: cases.index(group[0])
         )
         if len(group) > 1
     )
@@ -250,7 +250,9 @@ def _check_column(
 ) -> tuple[str, ...]:
     """Return the problems of one characteristic's values."""
     if len({type(value) for _, value in values}) > 1:
-        types = ", ".join(unique_in_order(type(value).__name__ for _, value in values))
+        types = ", ".join(
+            unique_in_order(tuple(type(value).__name__ for _, value in values))
+        )
         return (f"Characteristic `{name}` mixes {types} values.",)
     if type(values[0][1]) is float:
         return tuple(

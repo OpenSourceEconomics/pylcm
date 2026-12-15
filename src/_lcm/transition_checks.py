@@ -2517,13 +2517,15 @@ def _validate_discrete_state_laws(  # noqa: C901
                 ()
                 if plan is None
                 else unique_in_order(
-                    name
-                    for lottery_name in plan.lottery_order
-                    for name in (
-                        lottery_name,
-                        plan.lotteries[lottery_name].support_provider_name,
+                    tuple(
+                        name
+                        for lottery_name in plan.lottery_order
+                        for name in (
+                            lottery_name,
+                            plan.lotteries[lottery_name].support_provider_name,
+                        )
+                        if name is not None
                     )
-                    if name is not None
                 )
             )
             draws = (
@@ -2883,10 +2885,12 @@ def _find_discrete_law_off_grid(
     )
     grid_args = {key: value for key, value in grids.items() if key in reads}
     grid_names = unique_in_order(
-        name
-        for function in (law, feasibility)
-        for name in inspect.signature(function).parameters
-        if name in grid_args
+        tuple(
+            name
+            for function in (law, feasibility)
+            for name in inspect.signature(function).parameters
+            if name in grid_args
+        )
     )
     arguments = frozendict(
         {
@@ -3166,10 +3170,12 @@ def _evaluate_on_feasible_rows(
         law=_NamedArgumentsCall(func=law, names=law_names),
         feasibility=_NamedArgumentsCall(func=feasibility, names=feasibility_names),
         grid_names=unique_in_order(
-            name
-            for function in (law, feasibility)
-            for name in inspect.signature(function).parameters
-            if name in grids
+            tuple(
+                name
+                for function in (law, feasibility)
+                for name in inspect.signature(function).parameters
+                if name in grids
+            )
         ),
         grid_args=frozendict({k: v for k, v in grids.items() if k in read_names}),
         scalar_kwargs=frozendict(

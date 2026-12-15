@@ -271,14 +271,17 @@ def result_from_report(
             for block in _rows(group["blocks"]):
                 fibres = _rows(block["fibres"])
                 identifiers = unique_in_order(
-                    by_place[_integer(f["period"]), str(f["regime"])] for f in fibres
+                    tuple(
+                        by_place[_integer(f["period"]), str(f["regime"])]
+                        for f in fibres
+                    )
                 )
                 regimes = tuple(sorted({str(f["regime"]) for f in fibres}))
                 result.append(
                     RegimeBlock(
                         regimes=regimes,
                         periods=tuple(_integer(t) for t in _sequence(block["periods"])),
-                        dates=unique_in_order(date(i) for i in identifiers),
+                        dates=unique_in_order(tuple(date(i) for i in identifiers)),
                         states=tuple(
                             n
                             for n in sorted(_mapping(block["states"]))
@@ -320,16 +323,20 @@ def result_from_report(
                 periods=tuple(
                     sorted({_integer(cells[i]["period"]) for i in identifiers})
                 ),
-                dates=unique_in_order(date(i) for i in identifiers),
+                dates=unique_in_order(tuple(date(i) for i in identifiers)),
                 states=unique_in_order(
-                    str(n)
-                    for i in identifiers
-                    for n in _sequence(cells[i]["state_order"])
+                    tuple(
+                        str(n)
+                        for i in identifiers
+                        for n in _sequence(cells[i]["state_order"])
+                    )
                 ),
                 actions=unique_in_order(
-                    str(n)
-                    for i in identifiers
-                    for n in _sequence(cells[i]["action_order"])
+                    tuple(
+                        str(n)
+                        for i in identifiers
+                        for n in _sequence(cells[i]["action_order"])
+                    )
                 ),
                 cells=tuple(identifiers),
                 lanes=(),

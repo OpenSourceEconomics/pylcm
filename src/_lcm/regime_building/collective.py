@@ -668,7 +668,7 @@ def build_pareto_weights(
         )
 
     per_member = tuple(bindings)
-    arg_names = unique_in_order(arg for _, _, args in per_member for arg in args)
+    arg_names = unique_in_order(tuple(arg for _, _, args in per_member for arg in args))
     normalization = "pointwise" if objective is None else objective.normalization
 
     @with_signature(args=list(arg_names), return_annotation="frozendict[str, FloatND]")

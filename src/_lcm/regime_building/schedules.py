@@ -1484,7 +1484,9 @@ def _vector_union(
             "mapping. Use one form for every case: write the vector law's "
             "targets as a per-target mapping, or every case as a vector law."
         )
-    targets = unique_in_order(target for law in laws for target in _law_targets(law))
+    targets = unique_in_order(
+        tuple(target for law in laws for target in _law_targets(law))
+    )
     if law_by_period is None or code_by_name is None:
         return next(law for law in laws if isinstance(law, StochasticTransition))
     n_regimes = max(code_by_name.values()) + 1

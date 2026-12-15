@@ -40,7 +40,7 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
-from _lcm.utils.containers import by_position
+from _lcm.utils.containers import values_by_position
 from lcm.exceptions import ModelInitializationError
 from lcm.grids import DiscreteGrid
 from lcm.transition import _period_by_age
@@ -210,9 +210,9 @@ def _edges(
     edges: dict[int, set[tuple[RegimeName, RegimeName, str]]] = {}
     for phase_name in ("solution", "simulation"):
         reachability = getattr(
-            by_position(
-                items=iter(regimes.values()), position=lambda item: item.regime_id
-            )[0],
+            values_by_position(mapping=regimes, position=lambda item: item.regime_id)[
+                0
+            ],
             phase_name,
         ).reachability
         for step in range(reachability.n_steps - 1):

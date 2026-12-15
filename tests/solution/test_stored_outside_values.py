@@ -45,7 +45,6 @@ from _lcm.typing import (
     AvailableOperands,
     FlatParams,
     PytreeValue,
-    QAndFKwargs,
 )
 from lcm import (
     CollectiveUtility,
@@ -91,7 +90,7 @@ def _group_physical(
     _, binding, nodes = next(entry for entry in plan.bindings if entry[0] == group)
     site = CurrentIIDPlan(bindings=((group, binding, nodes),), indices=codes[:, None])
     frame, _ = site.realise_information_nodes(
-        arguments=cast("QAndFKwargs", fixed),
+        arguments=fixed,
         group_params=frozendict(
             {group: cast("AdmittedGroupParams", fixed[CURRENT_IID_ARGUMENT])[group]}
         ),

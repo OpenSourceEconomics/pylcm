@@ -10,7 +10,7 @@ are the small lookups several build stages share.
 
 import threading
 from collections import Counter
-from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from typing import Protocol, TypeVar, cast, overload, runtime_checkable
 
 from _lcm.typing import FrozenJSONValue, JSONValue
@@ -20,10 +20,13 @@ from lcm.typing import ScalarInt
 
 T = TypeVar("T")
 
-# Items a helper reads once, in their given order: a frozen collection, the keys
-# of a frozen mapping with any values, or a one-shot stream such as a generator.
-type ItemsInOrder[Item, Value] = (
-    tuple[Item, ...] | frozenset[Item] | frozendict[Item, Value] | Iterator[Item]
+# Items in the order their owner declared: a tuple, or the keys of a frozen
+# mapping with any values.
+type ItemsInOrder[Item, Value] = tuple[Item, ...] | frozendict[Item, Value]
+
+# Items whose order a helper does not read: it orders them itself.
+type ItemsAnyOrder[Item, Value] = (
+    tuple[Item, ...] | frozenset[Item] | frozendict[Item, Value]
 )
 
 # A value inside a nested container: a leaf the caller stores, such as a grid, a
@@ -95,7 +98,7 @@ def _freeze_json_value(value: JSONValue) -> FrozenJSONValue:
 
 def by_position[Item, Value](
     *,
-    items: ItemsInOrder[Item, Value],
+    items: ItemsAnyOrder[Item, Value],
     position: Callable[[Item], int | ScalarInt | tuple[int, ...]],
 ) -> tuple[Item, ...]:
     """Collect items by a unique position such as a regime ID.
@@ -114,6 +117,26 @@ def by_position[Item, Value](
             raise ValueError(msg)
         indexed[index] = item
     return tuple(indexed[index] for index in sorted(indexed))
+
+
+def values_by_position[Key, Item](
+    *,
+    mapping: frozendict[Key, Item],
+    position: Callable[[Item], int | ScalarInt | tuple[int, ...]],
+) -> tuple[Item, ...]:
+    """Collect a mapping's values by a unique position such as a regime ID.
+
+    The mapping's own order is never read.
+
+    Raises:
+        ValueError: Two values were assigned the same position.
+    """
+    return tuple(
+        mapping[key]
+        for key in by_position(
+            items=frozenset(mapping), position=lambda key: position(mapping[key])
+        )
+    )
 
 
 def unique_in_order[Item: Hashable, Value](

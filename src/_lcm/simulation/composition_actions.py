@@ -108,7 +108,10 @@ class CompositionSimulationPlan:
         definitions = self.full.definitions
         root = definitions[self.full.root]
         return unique_in_order(
-            definitions[query].read.target for _, _, query in root.composition_routes
+            tuple(
+                definitions[query].read.target
+                for _, _, query in root.composition_routes
+            )
         )
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
@@ -176,7 +179,7 @@ def install_composition_simulation_queries(
 
     full_queries = {}
     actors = set(roots)
-    for owner, period in by_position(items=iter(roots), position=by_period_and_id):
+    for owner, period in by_position(items=frozenset(roots), position=by_period_and_id):
         definitions, root = bind_composition_query_graph(
             contexts=contexts,
             canonical_regimes=canonical_regimes,
@@ -195,7 +198,7 @@ def install_composition_simulation_queries(
             if definitions[query].landing is None
         )
     for owner, period in by_position(
-        items=iter((actors & original_actors) - full_queries.keys()),
+        items=frozenset((actors & original_actors) - full_queries.keys()),
         position=by_period_and_id,
     ):
         definitions, root = bind_composition_query_graph(
@@ -213,13 +216,15 @@ def install_composition_simulation_queries(
         readers=tuple(
             (owner, queries.definitions, queries.root, queries.period)
             for owner, p in by_position(
-                items=iter(full_queries), position=by_period_and_id
+                items=frozenset(full_queries), position=by_period_and_id
             )
             for queries in (full_queries[owner, p],)
         ),
     )
     participating = {}
-    for owner, period in by_position(items=iter(actors), position=by_period_and_id):
+    for owner, period in by_position(
+        items=frozenset(actors), position=by_period_and_id
+    ):
         definitions, root = bind_composition_query_graph(
             contexts=contexts,
             canonical_regimes=canonical_regimes,
@@ -232,7 +237,9 @@ def install_composition_simulation_queries(
             definitions=definitions, root=root, period=period
         )
     updated = dict(canonical_regimes)
-    for owner, period in by_position(items=iter(actors), position=by_period_and_id):
+    for owner, period in by_position(
+        items=frozenset(actors), position=by_period_and_id
+    ):
         queries = full_queries.get((owner, period))
         actor_queries = participating[owner, period]
         draw = contexts[owner].current_iid_draw_plan or CurrentIIDDrawPlan(

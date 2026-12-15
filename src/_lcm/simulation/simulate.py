@@ -239,6 +239,7 @@ from _lcm.utils.containers import (
     invert_regime_ids,
     key_by_names,
     unique_in_order,
+    values_by_position,
     values_in_order,
 )
 from _lcm.utils.logging import (
@@ -425,8 +426,8 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
             n_agents if agent_batch_size == 0 else min(agent_batch_size, n_agents)
         )
 
-        grouping = by_position(
-            items=iter(regimes.values()), position=lambda item: item.regime_id
+        grouping = values_by_position(
+            mapping=regimes, position=lambda item: item.regime_id
         )[0].simulation.programs.grouping
         agent_codes = None if component_values is None else component_values.agent_codes
         group_plan = (
@@ -451,8 +452,8 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
                 "agents grouped by that code."
             )
 
-        runtime = by_position(
-            items=iter(regimes.values()), position=lambda item: item.regime_id
+        runtime = values_by_position(
+            mapping=regimes, position=lambda item: item.regime_id
         )[0].simulation.programs.executor
         memory = None
         if (
@@ -1336,8 +1337,8 @@ def _agent_chunk_periods(  # noqa: PLR0915
 
         period_policies = (period_to_regime_to_sim_policy or {}).get(step, {})
         period_readers = period_to_regime_to_replay_reader.get(step, {})
-        executor = by_position(
-            items=iter(regimes.values()), position=lambda item: item.regime_id
+        executor = values_by_position(
+            mapping=regimes, position=lambda item: item.regime_id
         )[0].simulation.programs.executor
         owner = PeriodSimulationReads(
             period=step,
@@ -1360,8 +1361,8 @@ def _agent_chunk_periods(  # noqa: PLR0915
             before_transfer=None if memory is None else memory.before_transfer,
             grouping=None
             if code is None
-            else by_position(
-                items=iter(regimes.values()), position=lambda item: item.regime_id
+            else values_by_position(
+                mapping=regimes, position=lambda item: item.regime_id
             )[0].simulation.programs.grouping,
             code=code,
             stored_codes=stored_codes,
@@ -3175,12 +3176,14 @@ def _take_dissolution_routes(
         regimes=regimes,
         base_spaces=base_spaces,
         targets=unique_in_order(
-            leg.realized_fallback.regime
-            for source in by_position(
-                items=regimes, position=lambda name: regimes[name].regime_id
+            tuple(
+                leg.realized_fallback.regime
+                for source in by_position(
+                    items=regimes, position=lambda name: regimes[name].regime_id
+                )
+                if (edge := regimes[source].gated_edges.get(regime_name)) is not None
+                for leg in edge.legs
             )
-            if (edge := regimes[source].gated_edges.get(regime_name)) is not None
-            for leg in edge.legs
         ),
         next_period=period,
         ages=ages,
@@ -5695,7 +5698,7 @@ def _drawn_code_targets(
     """Order the drawn targets by regime id, as the memory profile records them."""
     return tuple(
         by_position(
-            items=iter(set(targets)), position=lambda name: regimes[name].regime_id
+            items=frozenset(targets), position=lambda name: regimes[name].regime_id
         )
     )
 

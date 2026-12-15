@@ -632,7 +632,7 @@ class _PlanBuilder:
         ce = type(ir.lottery.ce).__name__
         sid = self.emit(
             kind="lottery",
-            inputs=unique_in_order(iter(ids)),
+            inputs=unique_in_order(tuple(ids)),
             reduces=ir.order(ir.draws),
             note=f"{ce} of every target's nodes, weighted by P_r (normalized; NaN "
             "unless the P_r are a distribution)",

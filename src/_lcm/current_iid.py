@@ -164,9 +164,11 @@ class CurrentIIDDrawPlan:
     def state_input_order(self) -> tuple[ReferenceName, ...]:
         """Order operands by group and first dependency, including carried states."""
         return unique_in_order(
-            name
-            for group in self.group_order
-            for name in self.bindings[group].state_input_order
+            tuple(
+                name
+                for group in self.group_order
+                for name in self.bindings[group].state_input_order
+            )
         )
 
     @property
@@ -217,7 +219,7 @@ class CurrentIIDDrawPlan:
                 binding=binding,
                 arguments=frozendict(
                     {
-                        name: cast("QAndFArg", arguments[name])
+                        name: arguments[name]
                         for name in (*binding.state_inputs, "period", "age")
                     }
                 ),

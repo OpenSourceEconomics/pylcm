@@ -10,6 +10,7 @@ from _lcm.utils.containers import (
     ensure_containers_are_immutable,
     find_duplicates,
     key_by_names,
+    values_by_position,
     values_in_order,
 )
 
@@ -145,3 +146,21 @@ def test_a_shared_cache_pickles_and_copies_as_an_empty_cache() -> None:
         assert copied is not cache
         assert copied.entries == frozendict()
     assert cache.entries == frozendict({"a": 1})
+
+
+def _rank(value: str) -> int:
+    return {"low": 0, "mid": 1, "high": 2}[value]
+
+
+def test_values_by_position_orders_by_position_not_by_insertion() -> None:
+    mapping = frozendict({"c": "high", "a": "low", "b": "mid"})
+    assert values_by_position(mapping=mapping, position=_rank) == (
+        "low",
+        "mid",
+        "high",
+    )
+
+
+def test_values_by_position_refuses_a_shared_position() -> None:
+    with pytest.raises(ValueError, match="assigned more than once"):
+        values_by_position(mapping=frozendict({"a": "low", "b": "low"}), position=_rank)

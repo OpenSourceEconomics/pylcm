@@ -161,16 +161,11 @@ type ProjectionOperands = frozendict[str, PytreeValue]
 # projection operands, source states, period, age and physical frames.
 type AvailableOperands = frozendict[str, PytreeValue]
 
-type QAndFArg = (
-    EconFunctionArg
-    | frozendict[RegimeName, FloatND]
-    | frozendict[RegimeName, frozendict[QualifiedName, ParamsLeaf]]
-    | frozendict[QueryKey, QueryArguments]
-    | StaticWidth
-)
 # The arguments a Q-and-F reader receives by name. Python collects **kwargs in a
 # dict, so a caller freezes them before handing them on.
-type QAndFKwargs = frozendict[ReferenceName, QAndFArg] | EconFunctionKwargs
+type QAndFKwargs = frozendict[ReferenceName, PytreeValue] | EconFunctionKwargs
+# One argument of a Q-and-F reader: any value of a query's or a cell's arguments.
+type QAndFArg = PytreeValue
 
 # A value tree as the engine hands it to JAX: arrays and Python scalars at the
 # leaves, nested in tuples and frozen string-keyed mappings. The beartype claw

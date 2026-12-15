@@ -30,7 +30,7 @@ from _lcm.simulation.program_types import (
     CONDITIONAL_VALUE,
     DECISION_VALUE,
 )
-from _lcm.typing import PytreeValue, QAndFKwargs
+from _lcm.typing import PytreeValue
 from lcm.typing import BoolND, FloatND, IntND, ScalarFloat
 
 # What the taste-shock lookup publishes, in the order its body returns them.
@@ -88,7 +88,7 @@ class HouseholdTasteShockLookup:
         weights = _stacked_pareto_weights(
             pareto_weights=self.pareto_weights,
             members=self.members,
-            states_actions_params=cast("QAndFKwargs", frozendict(kwargs)),
+            states_actions_params=frozendict(kwargs),
         )
         scale = cast("ScalarFloat", kwargs[TASTE_SHOCK_SCALE_PARAM])
         values, _dissolution = decider_smoothed_readout(

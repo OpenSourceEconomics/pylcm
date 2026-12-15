@@ -32,7 +32,6 @@ from _lcm.typing import (
     FlatRegimeParams,
     PytreeChild,
     PytreeValue,
-    QAndFKwargs,
     RegimeName,
 )
 from _lcm.utils.containers import unique_in_order
@@ -133,9 +132,11 @@ def declare_finite_replay_programs(regime: Regime) -> Regime:
             reads=decision.requirements.value_reads, core_key=POLICY_RANK
         )
         reference_names = unique_in_order(
-            read.source.argument
-            for read in value_reads
-            if read.source.argument not in (None, "next_regime_to_V_arr")
+            tuple(
+                read.source.argument
+                for read in value_reads
+                if read.source.argument not in (None, "next_regime_to_V_arr")
+            )
         )
         ranking[period] = _program(
             name=POLICY_RANK,
@@ -309,7 +310,7 @@ class _Rank:
                 arguments.pop("next_regime_to_V_arr"), leaf=jax.Array
             ),
             # What remains after the pops are the declared reference channels.
-            referenced_value_kwargs=cast("QAndFKwargs", frozendict(arguments)),
+            referenced_value_kwargs=frozendict(arguments),
             bound_summary=True,
         )
         actions, values = ranked.output if isinstance(ranked, BoundedResult) else ranked

@@ -146,7 +146,7 @@ def _greedy_orders(
     orders = [tuple(ir.actions)] + [complete(a) for a in ir.actions]
     return tuple(
         o
-        for o in unique_in_order(o for o in orders if o is not None)
+        for o in unique_in_order(tuple(o for o in orders if o is not None))
         if algebra.order_conflict(nesting=nesting, order=o) is None
     )
 

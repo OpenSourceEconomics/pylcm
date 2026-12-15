@@ -399,7 +399,7 @@ def _concatenate_and_filter(
 
     # Extra shock columns can vary by period. Give them a stable display
     # order after the common columns and declared state and action layouts.
-    keys = unique_in_order(key for key in layout if key in host_chunks) + tuple(
+    keys = unique_in_order(tuple(key for key in layout if key in host_chunks)) + tuple(
         sorted(set(host_chunks).difference(layout))
     )
     lengths = tuple(len(chunk) for chunk in mask_chunks)

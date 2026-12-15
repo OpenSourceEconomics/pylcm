@@ -762,10 +762,8 @@ def _constructor_container_children(value: object) -> tuple[object, ...]:  # noq
         # Compare bindings by key identity while retaining both original objects.
         return tuple(
             item
-            for pair in by_position(
-                items=iter(value.items()), position=lambda pair: id(pair[0])
-            )
-            for item in pair
+            for key in by_position(items=frozenset(value), position=id)
+            for item in (key, value[key])
         )
     if isinstance(value, set | frozenset):
         return tuple(sorted(value, key=id))
@@ -1582,15 +1580,17 @@ class Model:
             # The residual stays in place. Fixed components become broadcast
             # states in first declaration order across the regime ID axis.
             fixed_names = unique_in_order(
-                name
-                for regime_name in by_position(
-                    items=regimes, position=regime_names_to_ids.__getitem__
+                tuple(
+                    name
+                    for regime_name in by_position(
+                        items=regimes, position=regime_names_to_ids.__getitem__
+                    )
+                    for name in (
+                        *model_order.states,
+                        *declared_shock_regimes[regime_name].state_order,
+                    )
+                    if name in splits
                 )
-                for name in (
-                    *model_order.states,
-                    *declared_shock_regimes[regime_name].state_order,
-                )
-                if name in splits
             )
             model_order = dataclasses.replace(
                 model_order,
@@ -6105,7 +6105,7 @@ class Model:
             names.extend(
                 name for name in physical if name not in self._node_state_names
             )
-        return unique_in_order(iter(names))
+        return unique_in_order(tuple(names))
 
     @beartype(conf=SIMULATION_INPUT_CONF)
     def initial_state_bounds(
@@ -6228,7 +6228,7 @@ class Model:
             not in regime.active_periods
         ):
             valued = unique_in_order(
-                step // self._time.n_stages for step in regime.active_periods
+                tuple(step // self._time.n_stages for step in regime.active_periods)
             )
             msg = (
                 f"State grid period must be an integer at which regime "
@@ -7172,7 +7172,7 @@ def _shock_timing(
         local = post_decision_order.get(name, ())
         shocks = post_decision_shocks.get(name, {})
         integrated = unique_in_order(
-            group_of[shock] for shock in local if shock in shocks
+            tuple(group_of[shock] for shock in local if shock in shocks)
         ) + tuple(state for state in local if state not in shocks)
         timing[name] = (axis, integrated)
     return frozendict(timing)

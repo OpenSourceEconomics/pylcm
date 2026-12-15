@@ -2038,30 +2038,32 @@ def _get_pointwise_gated_interpolator(
     )
     hidden = {EDGE_CHANNELS_ARG, *reader_names, *resolved_landing}
     outer_arg_names = unique_in_order(
-        name
-        for name in (
-            *interpolator_args,
-            *(
-                landing_names.get(arg, arg)
-                for arg in combine_args
-                if arg not in context_args
-            ),
-            *(
-                landing_names[arg]
-                for reader in projected_readers
-                for arg in reader.state_args
-            ),
-            *(
-                arg
-                for reader in projected_readers
-                for arg in reader.other_args
-                if arg not in context_args
-            ),
-            *(("period",) if context_args else ()),
-            *(resolver_arg_names if resolved_landing else ()),
-            *landing_counter_args,
+        tuple(
+            name
+            for name in (
+                *interpolator_args,
+                *(
+                    landing_names.get(arg, arg)
+                    for arg in combine_args
+                    if arg not in context_args
+                ),
+                *(
+                    landing_names[arg]
+                    for reader in projected_readers
+                    for arg in reader.state_args
+                ),
+                *(
+                    arg
+                    for reader in projected_readers
+                    for arg in reader.other_args
+                    if arg not in context_args
+                ),
+                *(("period",) if context_args else ()),
+                *(resolver_arg_names if resolved_landing else ()),
+                *landing_counter_args,
+            )
+            if name not in hidden
         )
-        if name not in hidden
     )
 
     return _PointwiseGatedInterpolator(

@@ -2428,10 +2428,14 @@ def _nbegm_query_evaluator_targets(
         functions=functions, budget_target=budget_target
     )
     source_variables = unique_in_order(
-        schedule.variable for schedule in schedules if schedule.variable != liquid_name
+        tuple(
+            schedule.variable
+            for schedule in schedules
+            if schedule.variable != liquid_name
+        )
     )
     case_targets = unique_in_order(
-        piece.predicate_name for piece in registry.piece_sets
+        tuple(piece.predicate_name for piece in registry.piece_sets)
     )
     case_threshold_targets = []
     for piece in registry.piece_sets:
@@ -3143,7 +3147,7 @@ def _resolve_gated_edge(
     # re-derive what those consumers hold.
     reference_regimes = tuple(
         regime_name
-        for regime_name in unique_in_order(leg.fallback.regime for leg in legs)
+        for regime_name in unique_in_order(tuple(leg.fallback.regime for leg in legs))
         if regime_name != target_name
     )
     return ResolvedGatedEdge(

@@ -534,7 +534,7 @@ class ResolvedGatedEdge:
         depends on, so a target no reference names stays out of it and costs
         nothing.
         """
-        return unique_in_order(leg.fallback.regime for leg in self.legs)
+        return unique_in_order(tuple(leg.fallback.regime for leg in self.legs))
 
     def fold_at(self, *, period: int) -> CompiledEdgeFold:
         """Return the continuation compiled for the period whose arrays it reads."""
@@ -1430,7 +1430,11 @@ def build_fallback_state_projector(
             inspect.signature(projection_funcs[state_name]).parameters
         )
     arg_names = unique_in_order(
-        arg for state in fallback_simulate_state_names for arg in projection_args[state]
+        tuple(
+            arg
+            for state in fallback_simulate_state_names
+            for arg in projection_args[state]
+        )
     )
 
     context_args = EDGE_PERIOD_CONTEXT_ARGS & set(arg_names)

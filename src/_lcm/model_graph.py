@@ -407,9 +407,11 @@ def _composition_action_reads(
     ):
         return (), ()
     landings = unique_in_order(
-        declaration.destinations[member].regime
-        for member in members
-        if member in declaration.destinations
+        tuple(
+            declaration.destinations[member].regime
+            for member in members
+            if member in declaration.destinations
+        )
     )
     required = tuple((regime, "Participating") for regime in landings)
     if isinstance(declaration.rule, Consent):

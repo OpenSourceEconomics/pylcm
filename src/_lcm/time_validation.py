@@ -388,7 +388,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
     if problems:
         raise ModelInitializationError(
             "The model's stages are inconsistent: "
-            + "; ".join(unique_in_order(iter(problems)))
+            + "; ".join(unique_in_order(tuple(problems)))
             + "."
         )
 

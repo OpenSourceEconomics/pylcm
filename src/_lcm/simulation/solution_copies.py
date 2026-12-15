@@ -55,7 +55,9 @@ def copy_solution_leaf(
     devices = argument_buffers.devices
     # Empty arrays still have a physical layout and need an executing device.
     if not devices:
-        devices = unique_in_order(shard.device for shard in leaf.addressable_shards)
+        devices = unique_in_order(
+            tuple(shard.device for shard in leaf.addressable_shards)
+        )
     all_devices = tuple(
         device
         for device in unique_in_order((*budget_devices, *live.devices, *devices))

@@ -487,7 +487,7 @@ def plan_period_waves(
         regime: DispatchUnit(period=period, regime=regime, programs=tuple(programs))
         for regime, programs in programs_by_regime.items()
     }
-    remaining = list(unique_in_order(node.regime for node in nodes))
+    remaining = list(unique_in_order(tuple(node.regime for node in nodes)))
     waves: list[tuple[DispatchUnit, ...]] = []
     while remaining:
         wave: list[DispatchUnit] = []

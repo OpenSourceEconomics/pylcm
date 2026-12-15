@@ -55,7 +55,7 @@ from _lcm.typing import (
     SolutionResultBoundary,
     read_only_host_array,
 )
-from _lcm.utils.containers import by_position, unique_in_order
+from _lcm.utils.containers import unique_in_order, values_by_position
 from lcm.typing import Float1D, Int1D
 lazy from _lcm.constraints.dynamic_bound import _literal_bound_isfinite
 lazy from _lcm.egm.validation_materialization import (
@@ -238,8 +238,8 @@ class SimulationEntryAllocations:
                 if path[-1] in regimes
                 else tuple(
                     regime.solution
-                    for regime in by_position(
-                        items=iter(regimes.values()),
+                    for regime in values_by_position(
+                        mapping=regimes,
                         position=lambda item: item.regime_id,
                     )
                     if any(
@@ -251,12 +251,14 @@ class SimulationEntryAllocations:
                 )
             )
             devices = unique_in_order(
-                device
-                for phase in phases
-                for device in (
-                    phase.placed_devices()
-                    if phase.sharded_state_names
-                    else phase.placed_devices()[:1]
+                tuple(
+                    device
+                    for phase in phases
+                    for device in (
+                        phase.placed_devices()
+                        if phase.sharded_state_names
+                        else phase.placed_devices()[:1]
+                    )
                 )
             )
             if not devices:

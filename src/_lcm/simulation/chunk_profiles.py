@@ -131,7 +131,12 @@ from _lcm.typing import (
     RegimeNamesToIds,
     ShapeDtypePytree,
 )
-from _lcm.utils.containers import by_position, unique_in_order, values_in_order
+from _lcm.utils.containers import (
+    by_position,
+    unique_in_order,
+    values_by_position,
+    values_in_order,
+)
 from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError
 from lcm.grids import DiscreteGrid
@@ -1086,8 +1091,8 @@ def _profile_population_roles(
                 agent_outputs=True,
             ),
         )
-    role_ids = by_position(
-        items=iter(regimes.values()), position=lambda item: item.regime_id
+    role_ids = values_by_position(
+        mapping=regimes, position=lambda item: item.regime_id
     )[0].member_names_to_ids
     roles, _ = tuple_of(
         inventory.operation(

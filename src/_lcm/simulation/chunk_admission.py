@@ -66,7 +66,7 @@ from _lcm.typing import (
     RegimeName,
     RegimeNamesToIds,
 )
-from _lcm.utils.containers import by_position, values_in_order
+from _lcm.utils.containers import values_by_position, values_in_order
 from _lcm.utils.logging import LogLevel
 from lcm.exceptions import ExecutionPlanningError
 
@@ -178,9 +178,9 @@ def prepare_simulation_chunks(
     regimes group agents by an invariant state: no candidate then exceeds the
     largest group, and each candidate is profiled for every group's chunks.
     """
-    runtime = by_position(
-        items=iter(regimes.values()), position=lambda item: item.regime_id
-    )[0].simulation.programs.executor
+    runtime = values_by_position(mapping=regimes, position=lambda item: item.regime_id)[
+        0
+    ].simulation.programs.executor
     if (
         not isinstance(runtime, SimulationRuntime)
         or runtime.execution.device_memory_bytes is None
@@ -1004,8 +1004,8 @@ def _common_axes(
     axes: dict[str, ReducedAxis | TiledOutputAxis] = {}
     reduced: list[str] = []
     tiled: list[str] = []
-    for regime in by_position(
-        items=iter(regimes.values()), position=lambda item: item.regime_id
+    for regime in values_by_position(
+        mapping=regimes, position=lambda item: item.regime_id
     ):
         programs = regime.simulation.programs
         for family in (

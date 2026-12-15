@@ -94,7 +94,12 @@ from _lcm.typing import (
     frozen_host_array,
     read_only_host_array,
 )
-from _lcm.utils.containers import by_position, invert_regime_ids, values_in_order
+from _lcm.utils.containers import (
+    by_position,
+    invert_regime_ids,
+    values_by_position,
+    values_in_order,
+)
 from _lcm.utils.dispatchers import map_over_leading_axis
 from _lcm.utils.error_messages import format_messages
 from _lcm.utils.functools import get_union_of_args
@@ -1335,9 +1340,9 @@ def _initial_own_member(
     """
     regime_ids = initial_conditions["regime_id"]
     role_ids = (
-        by_position(
-            items=iter(regimes.values()), position=lambda regime: regime.regime_id
-        )[0].member_names_to_ids
+        values_by_position(mapping=regimes, position=lambda regime: regime.regime_id)[
+            0
+        ].member_names_to_ids
         if regimes
         else frozendict()
     )
@@ -1354,7 +1359,7 @@ def _initial_own_member(
         name: codes for name, codes in all_member_codes.items() if NO_ROLE not in codes
     }
     collective_names = by_position(
-        items=iter(member_codes), position=lambda name: regimes[name].regime_id
+        items=frozenset(member_codes), position=lambda name: regimes[name].regime_id
     )
     role_routing = frozenset(
         {
@@ -1373,8 +1378,8 @@ def _initial_own_member(
             )
         }
     )
-    reachability = by_position(
-        items=iter(regimes.values()), position=lambda item: item.regime_id
+    reachability = values_by_position(
+        mapping=regimes, position=lambda item: item.regime_id
     )[0].simulation.reachability
     starts_needing_a_role = {
         name: sorted(

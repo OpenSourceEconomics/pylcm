@@ -845,12 +845,14 @@ def _categorical_names(
         if isinstance(law, Discrete)
     )
     return unique_in_order(
-        shock
-        for name in source_order
-        for shock in actors[name]
-        .simulation.composition_queries[period]
-        .original_physical_names
-        if shock in categorical
+        tuple(
+            shock
+            for name in source_order
+            for shock in actors[name]
+            .simulation.composition_queries[period]
+            .original_physical_names
+            if shock in categorical
+        )
     )
 
 

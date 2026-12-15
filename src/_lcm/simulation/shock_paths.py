@@ -393,15 +393,18 @@ def _shock_declarations(
             )
         local_grid = post_decision_shocks.get(regime_name, {}).get(name, grid)
         local_reads = unique_in_order(
-            (step, landing_step(ages=ages, step=step, target=target))
-            for step in simulation_periods
-            if step < regime.simulation.reachability.n_steps - 1
-            for target in regime.simulation.reachability.targets(
-                step=step, source=regime_name
+            tuple(
+                (step, landing_step(ages=ages, step=step, target=target))
+                for step in simulation_periods
+                if step < regime.simulation.reachability.n_steps - 1
+                for target in regime.simulation.reachability.targets(
+                    step=step, source=regime_name
+                )
+                if target in regime.simulation.transition_plans
+                and name not in regimes[target].simulation.grids
+                and f"next_{name}"
+                in regime.simulation.transition_plans[target].lotteries
             )
-            if target in regime.simulation.transition_plans
-            and name not in regimes[target].simulation.grids
-            and f"next_{name}" in regime.simulation.transition_plans[target].lotteries
         )
         if local_grid is not None and local_reads:
             declarations.append((regime_name, local_grid, tuple(local_reads), False))

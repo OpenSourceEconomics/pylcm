@@ -84,12 +84,14 @@ _PROFILED_HELPER_MUTATIONS = {
         "src/_lcm/simulation/entry_allocations.py",
         (
             "devices = unique_in_order(\n"
-            "                device\n"
-            "                for phase in phases\n"
-            "                for device in (\n"
-            "                    phase.placed_devices()\n"
-            "                    if phase.sharded_state_names\n"
-            "                    else phase.placed_devices()[:1]\n"
+            "                tuple(\n"
+            "                    device\n"
+            "                    for phase in phases\n"
+            "                    for device in (\n"
+            "                        phase.placed_devices()\n"
+            "                        if phase.sharded_state_names\n"
+            "                        else phase.placed_devices()[:1]\n"
+            "                    )\n"
             "                )\n"
             "            )"
         ),

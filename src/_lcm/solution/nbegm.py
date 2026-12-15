@@ -3724,7 +3724,7 @@ def _continuation_branch_classes(
         tuple(binding[name] for name in continuation_action_names)
         for binding in branch_bindings
     ]
-    distinct = list(unique_in_order(iter(keys)))
+    distinct = list(unique_in_order(tuple(keys)))
     class_of_branch = tuple(distinct.index(key) for key in keys)
     representatives = tuple(keys.index(key) for key in distinct)
     return class_of_branch, representatives

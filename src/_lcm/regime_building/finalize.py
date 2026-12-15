@@ -564,12 +564,14 @@ def _compose_case_piece_outputs(
     # Each step reads the functions as updated by the steps before it.
     updated = dict(functions)
     producer_names = unique_in_order(
-        name
-        for piece_set in registry.piece_sets
-        for name in (
-            piece_set.predicate_name,
-            piece_set.when_func,
-            piece_set.otherwise_func,
+        tuple(
+            name
+            for piece_set in registry.piece_sets
+            for name in (
+                piece_set.predicate_name,
+                piece_set.when_func,
+                piece_set.otherwise_func,
+            )
         )
     )
     for name in producer_names:

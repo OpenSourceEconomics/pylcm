@@ -92,7 +92,6 @@ from _lcm.typing import (
     FlatRegimeParams,
     ProjectionOperands,
     PytreeValue,
-    QAndFKwargs,
     QueryArguments,
     QueryKey,
     QueryLandingCheck,
@@ -658,7 +657,7 @@ def _graph_order(
             {
                 name: tuple(
                     by_position(
-                        items=iter(set(node.inputs.values())),
+                        items=frozenset(node.inputs.values()),
                         position=positions.__getitem__,
                     )
                 )
@@ -1141,7 +1140,7 @@ def build_policy_query_kernel(
         row_batch=row_batch,
     )
     table_order = unique_in_order(
-        OUTSIDE_PROGRAM + stored[name].label for name in order if name in stored
+        tuple(OUTSIDE_PROGRAM + stored[name].label for name in order if name in stored)
     )
     # The chunk loop takes each table's values and support under these names.
     table_arguments = {
@@ -2462,11 +2461,8 @@ def _active_query_cell(
             feasibility=feasible,
             weights=_evaluate_pareto_weights(
                 pareto_weights=pareto_weights,
-                states_actions_params=cast(
-                    "QAndFKwargs",
-                    frozendict(
-                        {name: arguments[name] for name in pareto_weights.arg_names}
-                    ),
+                states_actions_params=frozendict(
+                    {name: arguments[name] for name in pareto_weights.arg_names}
                 ),
             ),
             action_axes=axes,
@@ -2604,7 +2600,7 @@ def _landing_support(
     if plan is None:
         return has_action(frozendict({})), jnp.asarray(a=True)
     physical, factors, valid = plan.realise_nodes(
-        arguments=cast("QAndFKwargs", frozendict(operands)),
+        arguments=frozendict(operands),
         group_params=cast("AdmittedGroupParams", operands[CURRENT_IID_ARGUMENT]),
         node_operands=cast("NodeOperands", operands[CURRENT_IID_NODES_ARGUMENT]),
         indices=cast("IntND", operands[CURRENT_IID_ROWS_ARGUMENT]),
@@ -2754,7 +2750,7 @@ def _taste_weights(*, node: QueryNode, arguments: QueryArguments) -> FloatND:
     return _stacked_pareto_weights(
         pareto_weights=context.pareto_weights,
         members=context.members,
-        states_actions_params=cast("QAndFKwargs", frozendict(arguments)),
+        states_actions_params=frozendict(arguments),
     )
 
 

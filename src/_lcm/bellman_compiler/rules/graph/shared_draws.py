@@ -105,7 +105,7 @@ class _Injecting:
 
 def _rename_draws(*, ir: BellmanIR, rename: frozendict[VarName, VarName]) -> None:
     def renamed(names: tuple[VarName, ...]) -> tuple[VarName, ...]:
-        return unique_in_order(rename.get(n, n) for n in names)
+        return unique_in_order(tuple(rename.get(n, n) for n in names))
 
     for f in ir.factors:
         if f.block is None:
