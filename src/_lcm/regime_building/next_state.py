@@ -2,7 +2,7 @@
 
 import inspect
 import operator
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast, no_type_check
 
@@ -56,7 +56,7 @@ def get_next_state_function_for_solution(
     *,
     transitions: frozendict[TransitionFunctionName, TransitionFunction],
     functions: EconFunctionsMapping,
-    targets: Sequence[TransitionFunctionName] | None = None,
+    targets: tuple[TransitionFunctionName, ...] | None = None,
 ) -> NextStateSolutionFunction:
     """Get function that computes the next states during the solution.
 

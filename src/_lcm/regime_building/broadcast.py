@@ -31,9 +31,9 @@ identity.
 """
 
 import inspect
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal, TypedDict, cast, no_type_check
+from typing import Literal, cast, no_type_check
 
 from dags import get_ancestors
 
@@ -112,14 +112,15 @@ class ModelSlotOrder:
     constraints: tuple[FunctionName, ...] = ()
 
 
-class ModelSlots(TypedDict, total=False):
+@dataclass(frozen=True, kw_only=True)
+class ModelSlots:
     """The model-level slots, each with the type its `Model` argument declares."""
 
-    functions: frozendict[FunctionName, FunctionEntry]
-    constraints: frozendict[FunctionName, ConstraintEntry]
-    states: frozendict[StateName, StateEntry]
-    state_transitions: frozendict[StateName, StateTransitionEntry]
-    actions: frozendict[ActionName, ActionEntry]
+    functions: frozendict[FunctionName, FunctionEntry] = frozendict()
+    constraints: frozendict[FunctionName, ConstraintEntry] = frozendict()
+    states: frozendict[StateName, StateEntry] = frozendict()
+    state_transitions: frozendict[StateName, StateTransitionEntry] = frozendict()
+    actions: frozendict[ActionName, ActionEntry] = frozendict()
 
 
 def merge_model_slots(
@@ -163,7 +164,7 @@ def merge_model_slots(
         masked_states = frozenset(
             name
             for name, value in user_regime.states.items()
-            if value is None and name in model_slots.get("states", frozendict())
+            if value is None and name in model_slots.states
         )
         functions, function_errors = _merged_slot(
             slot_name="functions",
@@ -176,9 +177,7 @@ def merge_model_slots(
             model_slot=frozendict(
                 {
                     name: value
-                    for name, value in model_slots.get(
-                        "functions", frozendict()
-                    ).items()
+                    for name, value in model_slots.functions.items()
                     if name not in household
                 }
             ),
@@ -187,13 +186,13 @@ def merge_model_slots(
             slot_name="constraints",
             regime_name=regime_name,
             regime_slot=frozendict(user_regime.constraints),
-            model_slot=model_slots.get("constraints", frozendict()),
+            model_slot=model_slots.constraints,
         )
         states, state_errors = _merged_slot(
             slot_name="states",
             regime_name=regime_name,
             regime_slot=frozendict(user_regime.states),
-            model_slot=model_slots.get("states", frozendict()),
+            model_slot=model_slots.states,
         )
         state_transitions, state_transition_errors = _merged_slot(
             slot_name="state_transitions",
@@ -204,7 +203,7 @@ def merge_model_slots(
             model_slot=(
                 frozendict()
                 if laws[regime_name].terminal
-                else model_slots.get("state_transitions", frozendict())
+                else model_slots.state_transitions
             ),
             dropped=masked_states,
         )
@@ -212,7 +211,7 @@ def merge_model_slots(
             slot_name="actions",
             regime_name=regime_name,
             regime_slot=frozendict(user_regime.actions),
-            model_slot=model_slots.get("actions", frozendict()),
+            model_slot=model_slots.actions,
         )
         state_order = tuple(
             name
@@ -289,10 +288,7 @@ def merge_model_slots(
             ).lower_joint_normal_processes()
             merged_regimes[regime_name] = merged
             broadcast_variables[regime_name] = frozenset(
-                (
-                    set(model_slots.get("states", frozendict()))
-                    | set(model_slots.get("actions", frozendict()))
-                )
+                (set(model_slots.states) | set(model_slots.actions))
                 & (set(merged.states) | set(merged.actions))
             )
 
@@ -1137,7 +1133,7 @@ def _state_conditioned_names(
 
 
 def states_read_through_their_draw(
-    *, regime: UserRegime, reads: Collection[str]
+    *, regime: UserRegime, reads: frozenset[str]
 ) -> frozenset[StateName]:
     """Collect the random states whose next-period draw is among `reads`.
 
@@ -1574,11 +1570,11 @@ def _model_slot_value_errors(*, model_slots: ModelSlots) -> tuple[str, ...]:
     merge-specific vocabulary is checked here.
     """
     slots: tuple[tuple[str, frozendict[str, SlotEntry]], ...] = (
-        ("functions", model_slots.get("functions", frozendict())),
-        ("constraints", model_slots.get("constraints", frozendict())),
-        ("states", model_slots.get("states", frozendict())),
-        ("state_transitions", model_slots.get("state_transitions", frozendict())),
-        ("actions", model_slots.get("actions", frozendict())),
+        ("functions", model_slots.functions),
+        ("constraints", model_slots.constraints),
+        ("states", model_slots.states),
+        ("state_transitions", model_slots.state_transitions),
+        ("actions", model_slots.actions),
     )
     return tuple(
         f"Model-level {slot_name}['{name}'] cannot be `None` — masks are regime-level."

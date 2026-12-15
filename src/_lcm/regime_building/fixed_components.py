@@ -20,7 +20,7 @@ from dags import concatenate_functions
 
 from _lcm.grids.categorical import categorical
 from _lcm.identity_transition import _IdentityTransition
-from _lcm.regime_building.broadcast import ModelSlotOrder, merge_model_slots
+from _lcm.regime_building.broadcast import ModelSlotOrder, ModelSlots, merge_model_slots
 from _lcm.regime_building.value_adapter import DeclaredDerivedCategoricals
 from _lcm.regime_law import RegimeLaws
 from _lcm.simulation.initial_conditions import MISSING_CAT_CODE
@@ -212,13 +212,13 @@ def factor_fixed_components(
         model_order=model_order,
         user_regimes=regimes,
         laws=laws,
-        model_slots={
-            "states": states,
-            "state_transitions": state_transitions,
-            "functions": functions,
-            "constraints": constraints,
-            "actions": actions,
-        },
+        model_slots=ModelSlots(
+            states=states,
+            state_transitions=state_transitions,
+            functions=functions,
+            constraints=constraints,
+            actions=actions,
+        ),
     )
     occupied = (
         set(states)

@@ -11,7 +11,7 @@ separate lets this module stay free of any dependency on the user-facing
 `Regime`.
 """
 
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from typing import Literal, TypeAliasType, cast
 
 from dags.tree import QNAME_DELIMITER
@@ -38,7 +38,7 @@ def collect_state_transitions(
     *,
     states: RegimeStates,
     state_transitions: RegimeStateTransitions,
-    joint_output_names: Collection[StateName] = (),
+    joint_output_names: frozenset[StateName] = frozenset(),
     phase: Literal["solve", "simulate"] | None = None,
 ) -> frozendict[TransitionFunctionName, UserFunction | Phased]:
     """Collect state transition functions from `state_transitions`.

@@ -649,8 +649,8 @@ class RegimePhaseSpec:
 def _split_functions(
     *, user_regime: Regime
 ) -> tuple[
-    dict[FunctionName, UserFunction],
-    dict[FunctionName, UserFunction],
+    frozendict[FunctionName, UserFunction],
+    frozendict[FunctionName, UserFunction],
     tuple[str, ...],
 ]:
     """Split `functions` into per-phase mappings, validating each variant.
@@ -681,7 +681,7 @@ def _split_functions(
         elif value is not None:
             # `None` masks a model-level entry; bound at model build.
             errors.append(f"functions['{name}'] must be a callable, got {value!r}.")
-    return solve_functions, simulate_functions, tuple(errors)
+    return frozendict(solve_functions), frozendict(simulate_functions), tuple(errors)
 
 
 def _split_states(

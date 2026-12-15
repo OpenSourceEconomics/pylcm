@@ -1,7 +1,6 @@
 """Render solver capability tables without constructing or solving a model."""
 
 import argparse
-from collections.abc import Sequence
 from pathlib import Path
 
 from lcm import LinSpacedGrid
@@ -70,7 +69,13 @@ def render_solver_tables(*, solvers: tuple[tuple[str, Solver], ...]) -> str:
             ]
         )
     return "\n\n".join(
-        [_BEGIN, _table(descriptions), "## Execution axes", _table(axes), _END]
+        [
+            _BEGIN,
+            _table(tuple(tuple(row) for row in descriptions)),
+            "## Execution axes",
+            _table(tuple(tuple(row) for row in axes)),
+            _END,
+        ]
     )
 
 
@@ -108,7 +113,7 @@ def _names(names: tuple[str, ...]) -> str:
     return ", ".join(f"`{name}`" for name in names) or "—"
 
 
-def _table(rows: Sequence[Sequence[str]]) -> str:
+def _table(rows: tuple[tuple[str, ...], ...]) -> str:
     escaped = [
         [cell.replace("|", "\\|").replace("\n", " ") for cell in row] for row in rows
     ]

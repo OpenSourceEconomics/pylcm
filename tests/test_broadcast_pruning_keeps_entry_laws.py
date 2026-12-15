@@ -9,13 +9,12 @@ not a change of the transition structure.
 """
 
 from collections.abc import Mapping
-from typing import Unpack
+from typing import TypedDict, Unpack
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.regime_building.broadcast import ModelSlots
 from lcm import (
     AgeGrid,
     DiscreteGrid,
@@ -26,8 +25,15 @@ from lcm import (
     categorical,
     fixed_transition,
 )
-from lcm.regime import RegimeReplacement
-from lcm.typing import FloatND, ScalarInt, StateName
+from lcm.regime import (
+    ActionEntry,
+    ConstraintEntry,
+    FunctionEntry,
+    RegimeReplacement,
+    StateEntry,
+    StateTransitionEntry,
+)
+from lcm.typing import ActionName, FloatND, FunctionName, ScalarInt, StateName
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -105,7 +111,17 @@ def _entry_targets(*, regime: Regime, state_name: StateName) -> set[str]:
     return set(law)
 
 
-def _build(*, regimes: dict[str, Regime], **model_slots: Unpack[ModelSlots]) -> Model:
+class _ModelSlotKwargs(TypedDict, total=False):
+    functions: Mapping[FunctionName, FunctionEntry]
+    constraints: Mapping[FunctionName, ConstraintEntry]
+    states: Mapping[StateName, StateEntry]
+    state_transitions: Mapping[StateName, StateTransitionEntry]
+    actions: Mapping[ActionName, ActionEntry]
+
+
+def _build(
+    *, regimes: dict[str, Regime], **model_slots: Unpack[_ModelSlotKwargs]
+) -> Model:
     return Model(
         regimes=regimes,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),

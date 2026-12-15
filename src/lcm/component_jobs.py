@@ -91,7 +91,14 @@ from _lcm.solution.component_fragments import (
     write_json_atomically,
 )
 from _lcm.transition_checks import validate_transitions
-from _lcm.typing import FlatParams, FrozenJSONValue, InitialConditions, JSONValue
+from _lcm.typing import (
+    FlatParams,
+    FrozenJSONValue,
+    InitialConditions,
+    JSONValue,
+    frozen_host_array,
+    read_only_host_array,
+)
 from _lcm.utils.containers import freeze_json, thaw_json
 from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError, SolutionIntegrityError
@@ -1041,11 +1048,11 @@ def _simulate_job(
     return selection.retained, FragmentPanel(
         n_agents=cast("int", plan.n_agents),
         agent_batch_size=int(cast("int", result._agent_batch_size)),  # noqa: SLF001
-        rows=np.asarray(rows, dtype=np.int64),
+        rows=frozen_host_array(np.array(rows, dtype=np.int64)),
         regimes=regimes,
         leaves=frozendict(
             {
-                address: np.asarray(leaf)
+                address: read_only_host_array(value=leaf)
                 for (address, _), leaf in zip(entries, host_leaves, strict=True)
             }
         ),

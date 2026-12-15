@@ -111,7 +111,6 @@ from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import KernelOutput
 from lcm.typing import (
-    BoolND,
     FloatND,
     IntND,
     ScalarBool,
@@ -404,7 +403,7 @@ class GridSearch(Solver):
                     _fail_if_decoupled_route_is_unsupported(
                         context=context, Q_and_F=Q_and_F
                     )
-                    program_functions[q_id] = get_decoupled_max_Q_over_a(
+                    reducer = get_decoupled_max_Q_over_a(
                         Q_and_F=Q_and_F,
                         batch_sizes=common_kwargs["batch_sizes"],
                         action_names=action_names,
@@ -420,13 +419,13 @@ class GridSearch(Solver):
                         pareto_weights=context.pareto_weights,
                     )
                 elif landing_checks_of(Q_and_F):
-                    program_functions[q_id] = get_landing_counting_max_Q_over_a(
+                    reducer = get_landing_counting_max_Q_over_a(
                         **common_kwargs,
                         n_discrete_action_axes=n_discrete_action_axes,
                         has_taste_shocks=context.has_taste_shocks,
                     )
                 elif action_partition_mesh is not None:
-                    program_functions[q_id] = get_action_partitioned_max_Q_over_a(
+                    reducer = get_action_partitioned_max_Q_over_a(
                         Q_and_F=Q_and_F,
                         batch_sizes=common_kwargs["batch_sizes"],
                         action_names=action_names,
@@ -441,7 +440,7 @@ class GridSearch(Solver):
                         pareto_weights=context.pareto_weights,
                     )
                 else:
-                    program_functions[q_id] = (
+                    reducer = (
                         get_streaming_max_Q_over_a(
                             **common_kwargs,
                             current_iid_plan=current_iid_plan,
@@ -457,10 +456,8 @@ class GridSearch(Solver):
                             current_iid_plan=current_iid_plan,
                         )
                     )
-                reducer = program_functions[q_id]
                 counted = CountedGridSearch(
-                    function=cast("Callable[..., tuple[FloatND, BoolND]]", reducer),  # noqa: IMM008 - compiled program: the Q reducer returns value and feasibility
-                    current_iid=current_iid_plan is not None,
+                    function=reducer, current_iid=current_iid_plan is not None
                 )
                 program_functions[q_id] = with_signature(
                     LandingCountedGridSearch(counted=counted)
@@ -471,12 +468,13 @@ class GridSearch(Solver):
                 )
             n_runtime_bounds = len(runtime_bound_specs(function=Q_and_F))
             if n_runtime_bounds and q_id not in flattened_bound_programs:
-                reducer = program_functions[q_id]
+                counted_program = program_functions[q_id]
                 program_functions[q_id] = with_signature(
                     _FlattenBoundedGridSearch(
-                        function=reducer, landings=bool(landing_checks_of(Q_and_F))
+                        function=counted_program,
+                        landings=bool(landing_checks_of(Q_and_F)),
                     ),
-                    args=list(inspect.signature(reducer).parameters),
+                    args=list(inspect.signature(counted_program).parameters),
                     enforce=False,
                 )
                 flattened_bound_programs.add(q_id)

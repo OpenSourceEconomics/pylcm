@@ -42,7 +42,14 @@ from _lcm.persistence.solution import (
     _require_nonnegative_exact_int,
     _require_positive_exact_int,
 )
-from _lcm.typing import FrozenJSONValue, JSONValue, ReadOnlyHostArray, RegimeName
+from _lcm.typing import (
+    FrozenJSONValue,
+    JSONValue,
+    ReadOnlyHostArray,
+    ReadOnlyRowHostArray,
+    RegimeName,
+    frozen_host_array,
+)
 from _lcm.utils.containers import freeze_json, thaw_json
 from lcm.exceptions import SolutionIntegrityError
 
@@ -73,13 +80,13 @@ class FragmentPanel:
     agent_batch_size: int
     """Rows of every chunk the job dispatched."""
 
-    rows: np.ndarray
+    rows: ReadOnlyRowHostArray
     """Original rows the job simulated, ascending."""
 
     regimes: tuple[tuple[RegimeName, tuple[int, ...]], ...]
     """Each regime of the raw results and its periods, in their order."""
 
-    leaves: frozendict[LeafAddress, np.ndarray]
+    leaves: frozendict[LeafAddress, ReadOnlyHostArray]
     """Per `(regime, period, field, key)`, the rows of one raw-result leaf.
 
     `key` names an entry of a mapping field (`actions`, `states`) and is `None`
@@ -630,16 +637,18 @@ def _read_panel(
     listed: set[str],  # noqa: IMM001 - ledger: gains one dataset name per leaf; a frozenset per leaf would be quadratic
 ) -> FragmentPanel:
     """Read and verify a fragment's simulated rows."""
-    rows = _read_leaf(
+    stored_rows = _read_leaf(
         path=path,
         file=file,
         entry=_require_exact_dict(value=entry["rows"], label="raw rows"),
         listed=listed,
     )
-    if rows.ndim != 1 or rows.dtype != np.dtype(np.int64):
+    if stored_rows.ndim != 1 or stored_rows.dtype != np.dtype(np.int64):
         msg = f"Fragment {path.name} requires one-dimensional int64 original rows."
         raise SolutionIntegrityError(msg)
-    leaves: dict[LeafAddress, np.ndarray] = {}
+    # Already int64, so `astype` returns the same read-only array.
+    rows = frozen_host_array(stored_rows.astype(np.int64, copy=False))
+    leaves: dict[LeafAddress, ReadOnlyHostArray] = {}
     layouts: dict[LeafAddress, frozendict[str, JSONValue]] = {}
     for leaf in _exact_objects(value=entry["leaves"], label="raw leaves"):
         identity = _require_exact_dict(value=leaf["identity"], label="raw leaf address")

@@ -24,7 +24,6 @@ from _lcm.current_iid import (
     CellArgmaxOutput,
     CellMaxOutput,
     CurrentIIDDrawOutput,
-    CurrentIIDMaxOutput,
     CurrentIIDPlan,
 )
 from _lcm.execution.placement import ACTION_PARTITION_AXIS
@@ -47,7 +46,7 @@ from _lcm.solution.action_streaming import (
     build_partitioned_streaming_max_Q_over_a,
     build_streaming_collective_max_Q_over_a,
 )
-from _lcm.solution.feasibility import BoundedResult
+from _lcm.solution.feasibility import BoundedMaxOutput, BoundedResult, MaxOutput
 from _lcm.typing import (
     ActionName,
     ArgmaxQOverAFunction,
@@ -68,13 +67,6 @@ from lcm.typing import BoolND, FloatND, IntND, ReferenceName, ScalarFloat
 # Flat param name of the EV1 taste-shock scale (template pseudo-function entry).
 TASTE_SHOCK_SCALE_PARAM = "taste_shocks__scale"
 
-type MaxOutput = FloatND | tuple[FloatND, BoolND] | CurrentIIDMaxOutput
-type BoundedMaxOutput = (
-    MaxOutput
-    | CellMaxOutput
-    | BoundedResult[MaxOutput]
-    | BoundedResult[CurrentIIDMaxOutput]
-)
 type ArgmaxOutput = tuple[IntND, FloatND]
 type BoundedArgmaxOutput = (
     ArgmaxOutput | BoundedResult[ArgmaxOutput] | CurrentIIDDrawOutput

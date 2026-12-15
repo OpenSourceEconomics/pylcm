@@ -4426,7 +4426,7 @@ def _build_target_continuation(
         next_states=get_next_state_function_for_solution(
             functions=functions,
             transitions=bundle,
-            targets=[
+            targets=(
                 *(
                     key
                     for key in bundle
@@ -4437,7 +4437,7 @@ def _build_target_continuation(
                     )
                 ),
                 *averaged_inputs,
-            ],
+            ),
         ),
         lottery_weights=lottery_weights,
         joint_lottery_weights=_get_joint_weights_function(

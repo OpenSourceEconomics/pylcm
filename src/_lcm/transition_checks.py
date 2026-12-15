@@ -1117,7 +1117,7 @@ def _build_off_grid_cell(
     next_inputs = get_next_state_function_for_solution(
         transitions=bundle,
         functions=functions,
-        targets=[*lotteries, *support_names],
+        targets=(*lotteries, *support_names),
     )
     weights = get_next_stochastic_weights_function(
         regime_name=target,

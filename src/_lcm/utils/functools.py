@@ -83,17 +83,23 @@ class ComposedProjection:
             for name in inspect.signature(self.function).parameters
             if name in self.projection
         }
-        contexts = cast(
-            "dict[str,frozendict[ReferenceName,PytreeValue]]",
-            operands.get(self.context_argument, {}),
+        contexts = operands.get(self.context_argument, frozendict())
+        source_context = (
+            contexts.get(self.source, frozendict())
+            if isinstance(contexts, frozendict)
+            else None
         )
+        if not isinstance(source_context, frozendict):
+            msg = (
+                f"The physical contexts in {self.context_argument!r} must map each "
+                "producing query to a frozendict of its operands."
+            )
+            raise TypeError(msg)
         return cast(
             "UserFunctionResult",
             call_with_declared_arguments(
                 function=self.function,
-                operands=frozendict(
-                    {**operands, **mapped, **contexts.get(self.source, {})}
-                ),
+                operands=frozendict({**operands, **mapped, **source_context}),
             ),
         )
 

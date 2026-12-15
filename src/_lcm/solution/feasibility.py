@@ -717,16 +717,23 @@ def output_channels(*, evaluated: PytreeValue, count: int) -> tuple[PytreeValue,
     return tuple(evaluated)
 
 
+# What a max-Q-over-actions reducer returns: the value alone, the value with
+# feasibility, or both with the current law's integrity flag, each possibly
+# carrying its bound summaries.
+type MaxOutput = FloatND | tuple[FloatND, BoolND] | tuple[FloatND, BoolND, ScalarBool]
+type BoundedMaxOutput = (
+    MaxOutput
+    | BoundedResult[tuple[FloatND, BoolND]]
+    | BoundedResult[MaxOutput]
+    | BoundedResult[tuple[FloatND, BoolND, ScalarBool]]
+)
+
+
 @dataclass(frozen=True, kw_only=True, eq=False)
 class CountedGridSearch:
     """Reduce canonical feasibility and final values inside the admitted program."""
 
-    function: Callable[
-        ...,
-        tuple[FloatND, BoolND]
-        | tuple[FloatND, BoolND, ScalarBool]
-        | BoundedResult[tuple[FloatND, BoolND]],
-    ]
+    function: Callable[..., BoundedMaxOutput]
     current_iid: bool = False
     """Consume and reduce the current-law integrity leaf independently of F."""
 

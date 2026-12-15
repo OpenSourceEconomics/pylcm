@@ -1602,13 +1602,13 @@ class Model:
                     *(f"{name}_fixed" for name in fixed_names),
                 ),
             )
-        model_slots: ModelSlots = {
-            "functions": frozendict(factored_functions),
-            "constraints": frozendict(constraints),
-            "states": frozendict(factored_states),
-            "state_transitions": frozendict(state_transitions),
-            "actions": frozendict(actions),
-        }
+        model_slots = ModelSlots(
+            functions=frozendict(factored_functions),
+            constraints=frozendict(constraints),
+            states=frozendict(factored_states),
+            state_transitions=frozendict(state_transitions),
+            actions=frozendict(actions),
+        )
         validate_model_slots(model_slots=model_slots)
         merged_regimes, broadcast_variables = merge_model_slots(
             model_order=model_order,

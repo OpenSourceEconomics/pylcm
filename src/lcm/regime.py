@@ -754,7 +754,7 @@ class Regime:
                 result[name] = cast("UserFunction", spec.solve)
         result |= cast("Mapping[str, UserFunction]", self.decomposed_constraints)
         if law is None or not law.terminal:
-            joint_output_names = {
+            joint_output_names = frozenset(
                 state_name
                 for kernels in self.joint_transitions.values()
                 for raw in kernels.values()
@@ -764,7 +764,7 @@ class Regime:
                     else raw,
                 )
                 for state_name in cast("JointTransition", joint).outputs
-            }
+            )
             collected = collect_state_transitions(
                 states=frozendict(self.states),
                 state_transitions=frozendict(
@@ -808,8 +808,8 @@ class Regime:
         return frozendict(result)
 
     def _augment_phase_functions(
-        self, functions: dict[FunctionName, UserFunction]
-    ) -> dict[FunctionName, UserFunction]:
+        self, functions: frozendict[FunctionName, UserFunction]
+    ) -> frozendict[FunctionName, UserFunction]:
         """Add internal functions required by a specialized regime declaration."""
         return functions
 

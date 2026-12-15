@@ -2058,13 +2058,13 @@ def _collect_all_functions_for_template(
         if isinstance(spec, Phased) and callable(spec.solve):
             result[name] = cast("UserFunction", spec.solve)
     if not law.terminal:
-        joint_output_names = {
+        joint_output_names = frozenset(
             output_name
             for kernels in user_regime.joint_transitions.values()
             for raw in kernels.values()
             for joint in _joint_variants(raw)
             for output_name in joint.outputs
-        }
+        )
         result |= collect_state_transitions(
             states=frozendict(user_regime.states),
             state_transitions=frozendict(

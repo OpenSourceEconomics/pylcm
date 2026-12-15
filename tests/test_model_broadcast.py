@@ -9,7 +9,7 @@ declarations are never pruned.
 """
 
 from collections.abc import Callable, Mapping
-from typing import Unpack
+from typing import TypedDict, Unpack
 
 import jax.numpy as jnp
 import pytest
@@ -31,10 +31,24 @@ from lcm import (
     fixed_transition,
 )
 from lcm.exceptions import ExecutionPlanningError, ModelInitializationError
+from lcm.regime import (
+    ActionEntry,
+    ConstraintEntry,
+    FunctionEntry,
+    RegimeReplacement,
+    StateEntry,
+    StateTransitionEntry,
+)
 from lcm.regime import Regime as UserRegime
-from lcm.regime import RegimeReplacement, StateEntry
 from lcm.transition import AgeSpecializedFunction
-from lcm.typing import FloatND, FunctionName, RegimeName, ScalarInt
+from lcm.typing import (
+    ActionName,
+    FloatND,
+    FunctionName,
+    RegimeName,
+    ScalarInt,
+    StateName,
+)
 
 
 @categorical(ordered=False)
@@ -175,7 +189,10 @@ def test_merging_preserves_declared_axes_when_regime_storage_is_reversed() -> No
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
     )
     merged, _ = merge_model_slots(
-        user_regimes=regimes, laws=laws, model_slots={}, model_order=ModelSlotOrder()
+        user_regimes=regimes,
+        laws=laws,
+        model_slots=ModelSlots(),
+        model_order=ModelSlotOrder(),
     )
     assert merged["dead"].state_order == ("z", "a")
     assert merged["dead"].action_order == ("effort", "choice")
@@ -207,23 +224,23 @@ def test_merge_model_slots_composes_each_slot_from_both_levels() -> None:
         regimes=frozendict(regimes),
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
     )
-    model_slots: ModelSlots = {
-        "functions": frozendict({"bonus": _bonus, "income": _income}),
-        "constraints": frozendict({"below_cap": _below_cap}),
-        "states": frozendict(
+    model_slots = ModelSlots(
+        functions=frozendict({"bonus": _bonus, "income": _income}),
+        constraints=frozendict({"below_cap": _below_cap}),
+        states=frozendict(
             {
                 "skill": DiscreteGrid(category_class=_Skill),
                 "health": DiscreteGrid(category_class=_Skill),
             }
         ),
-        "state_transitions": frozendict(
+        state_transitions=frozendict(
             {
                 "skill": fixed_transition("skill"),
                 "health": fixed_transition("health"),
             }
         ),
-        "actions": frozendict({"effort": DiscreteGrid(category_class=_Skill)}),
-    }
+        actions=frozendict({"effort": DiscreteGrid(category_class=_Skill)}),
+    )
 
     merged, broadcast = merge_model_slots(
         user_regimes=frozendict(regimes),
@@ -551,7 +568,12 @@ def test_model_broadcast_solves_and_simulates() -> None:
     assert values.tolist() == [0, 1, 0, 1]
 
 
-class _BroadcastModelKwargs(ModelSlots, total=False):
+class _BroadcastModelKwargs(TypedDict, total=False):
+    functions: Mapping[FunctionName, FunctionEntry]
+    constraints: Mapping[FunctionName, ConstraintEntry]
+    states: Mapping[StateName, StateEntry]
+    state_transitions: Mapping[StateName, StateTransitionEntry]
+    actions: Mapping[ActionName, ActionEntry]
     regimes: Mapping[RegimeName, UserRegime]
     execution_config: ExecutionConfig
     output_only_functions: tuple[FunctionName, ...]

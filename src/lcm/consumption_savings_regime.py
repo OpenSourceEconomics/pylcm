@@ -236,8 +236,8 @@ class _EGMFamilyRegime(Regime):
     liquid: LiquidMargin
 
     def _augment_phase_functions(
-        self, functions: dict[FunctionName, UserFunction]
-    ) -> dict[FunctionName, UserFunction]:
+        self, functions: frozendict[FunctionName, UserFunction]
+    ) -> frozendict[FunctionName, UserFunction]:
         """Make a directly named liquid state available at the solver's DAG seam."""
         if self.liquid.resources_name != self.liquid.state:
             return functions
@@ -268,16 +268,23 @@ class _EGMFamilyRegime(Regime):
         )(_DirectResources(state=state))
         direct_resources.__dict__["_lcm_internal_no_params"] = True
 
-        augmented = {
-            **functions,
-            _DIRECT_RESOURCES_FUNCTION: cast("UserFunction", direct_resources),
-        }
-        if post_decision is not None and state in signature(post_decision).parameters:
-            augmented[post_decision_name] = rename_arguments(
-                post_decision,
-                mapper={state: _DIRECT_RESOURCES_FUNCTION},
-            )
-        return augmented
+        renamed = (
+            {
+                post_decision_name: rename_arguments(
+                    post_decision, mapper={state: _DIRECT_RESOURCES_FUNCTION}
+                )
+            }
+            if post_decision is not None
+            and state in signature(post_decision).parameters
+            else {}
+        )
+        return frozendict(
+            {
+                **functions,
+                _DIRECT_RESOURCES_FUNCTION: cast("UserFunction", direct_resources),
+                **renamed,
+            }
+        )
 
     def __post_init__(self) -> None:
         self._fail_if_local_liquid_state_is_not_continuous()

@@ -3,11 +3,13 @@ import re
 from functools import partial
 
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from jax import vmap
 from numpy.testing import assert_array_almost_equal as aaae
 
 from _lcm.utils.functools import (
+    ComposedProjection,
     _split_bound_arguments,
     all_as_kwargs,
     allow_args,
@@ -15,7 +17,7 @@ from _lcm.utils.functools import (
     convert_kwargs_to_args,
     get_union_of_args,
 )
-from lcm.typing import IntND
+from lcm.typing import FloatND, IntND
 
 
 def test_positional_forwarding_follows_the_signature() -> None:
@@ -292,3 +294,38 @@ def test_allow_args_signature_change() -> None:
     assert parameters["a"].kind == inspect.Parameter.POSITIONAL_ONLY
     assert parameters["b"].kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert parameters["c"].kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
+
+
+def _double_wealth(*, wealth: FloatND, shock: FloatND) -> FloatND:
+    return 2 * wealth + shock
+
+
+def _wealth_from_state(*, state: FloatND) -> FloatND:
+    return state
+
+
+def _projection() -> ComposedProjection:
+    return ComposedProjection(
+        projection=frozendict({"wealth": _wealth_from_state}),
+        function=_double_wealth,
+        source="producer",
+        context_argument="physical_contexts",
+    )
+
+
+def test_composed_projection_reads_its_source_physical_frame() -> None:
+    result = _projection()(
+        state=jnp.asarray(1.0),
+        physical_contexts=frozendict(
+            {"producer": frozendict({"shock": jnp.asarray(0.5)})}
+        ),
+    )
+    np.testing.assert_array_equal(np.asarray(result), 2.5)
+
+
+def test_composed_projection_refuses_contexts_that_are_not_frozen_frames() -> None:
+    with pytest.raises(TypeError, match="must map each producing query"):
+        _projection()(
+            state=jnp.asarray(1.0),
+            physical_contexts=frozendict({"producer": {"shock": jnp.asarray(0.5)}}),
+        )
