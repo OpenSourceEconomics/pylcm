@@ -435,7 +435,6 @@ def _same_native_wire(
 
     public_fields = {
         '_lcm.regime_building.schedules._PeriodDispatch': frozenset({'cases', 'case_names', 'case_by_period'}),
-        '_lcm.regime_building.schedules._Constant': frozenset({'value'}),
         '_lcm.regime_building.schedules._ProbabilityConstant': frozenset({'value'}),
         '_lcm.regime_building.transition_support._SupportedStochasticTransition': frozenset({'func', 'targets', 'fixed_component'}),
         'lcm.transition.StochasticTransition': frozenset({'func', 'fixed_component'}),

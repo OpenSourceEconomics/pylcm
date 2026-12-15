@@ -18,7 +18,6 @@ NATIVE_INPUT_TYPES = frozenset({
     '_lcm.regime_building.value_adapter.ValueAdapter',
     '_lcm.output_roles.InRole',
     '_lcm.regime_building.schedules._PeriodDispatch',
-    '_lcm.regime_building.schedules._Constant',
     '_lcm.regime_building.schedules._ProbabilityConstant',
     '_lcm.regime_building.transition_support._SupportedStochasticTransition',
     'lcm.transition.StochasticTransition',
@@ -53,10 +52,6 @@ _AUTHORITIES = frozendict({
         ('2729d4d1fa92d4a54c267e22684fe5da35c887002eebedac5cb53b3078165eb9',
          ('3c08c1c74bd5f6f61fb1d9d4507dc68006e1fed19b5132ab5d8cdac9891a7d37',
           '5d426d8fa08163bc76ffaf1de0765890c863adf5694bef13a75d1916f3f6f483')),
-    ),
-    '_lcm.regime_building.schedules._Constant': (
-        'fe6981c389240bef8b46ba9708461d971ccae11c7196c488181ae7327eeb09f3',
-        ('a6d5b3e9a861607d4e77f1b686e54ef817811db3b30dc8dbe474fd433ca6c64e',),
     ),
     '_lcm.regime_building.schedules._ProbabilityConstant': (
         '6fa244c9f417ab0ad7bdf9b4d8c9d93f7dadeef8a4eb61c3f3dbe8baa36bb38d',
@@ -136,9 +131,6 @@ _SCHEDULE_CALLS = frozendict({
          '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
         ('5d426d8fa08163bc76ffaf1de0765890c863adf5694bef13a75d1916f3f6f483',
          '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
-    }),
-    '_lcm.regime_building.schedules._Constant': frozenset({
-        ('a6d5b3e9a861607d4e77f1b686e54ef817811db3b30dc8dbe474fd433ca6c64e', '704df376d94dc6edb0d84f0902332f4c2f7ffd0813b85be19506ef538701ee1b'),
     }),
     '_lcm.regime_building.schedules._ProbabilityConstant': frozenset({
         *((file, 'a505af976343ae3f8570648b9c1239d616c3f98ec1118f9180f60cfc552d703e')

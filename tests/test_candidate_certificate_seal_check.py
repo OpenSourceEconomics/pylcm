@@ -21,6 +21,8 @@ from tests.candidate_certificate.generate_sources import sha256_file
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCRIPT = _REPO_ROOT / "tests" / "candidate_certificate" / "check_seals.py"
 _DRIFTED_SOURCE = "src/_lcm/logsum.py"
+_AUTHORITY_SOURCE = "src/_lcm/output_roles.py"
+_CONTRACT = "src/_lcm_regime_finder/current_api_contract.py"
 
 
 def _run(*args: str, repo_root: Path) -> subprocess.CompletedProcess[str]:
@@ -98,6 +100,7 @@ def test_fix_leaves_a_clean_tree_untouched() -> None:
         for path in (
             _REPO_ROOT / "tests/candidate_certificate/sources.json",
             _REPO_ROOT / "tests/candidate_certificate/direct_flow.py",
+            _REPO_ROOT / _CONTRACT,
         )
     }
 
@@ -105,3 +108,43 @@ def test_fix_leaves_a_clean_tree_untouched() -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert {path: path.read_bytes() for path in before} == before
+
+
+def test_a_stale_authority_file_pin_fails_and_fix_repins_it(
+    certified_tree: Path,
+) -> None:
+    """A regime-finder class pin beside an edited file fails, and `--fix` repins it."""
+    edited = certified_tree / _AUTHORITY_SOURCE
+    edited.write_text(
+        edited.read_text(encoding="utf-8") + "\n# A comment moves the file pin.\n",
+        encoding="utf-8",
+    )
+    digest = sha256_file(edited)
+
+    result = _run(repo_root=certified_tree)
+
+    assert result.returncode == 1
+    assert "authority file pin mismatch for _lcm.output_roles.InRole" in result.stdout
+    assert digest in result.stdout
+
+    fixed = _run("--fix", repo_root=certified_tree)
+
+    assert fixed.returncode == 0, fixed.stdout + fixed.stderr
+    assert f"'{digest}'" in (certified_tree / _CONTRACT).read_text(encoding="utf-8")
+
+
+def test_a_changed_authority_class_source_is_not_resealed(
+    certified_tree: Path,
+) -> None:
+    """An edit inside a pinned class needs review, so `--fix` leaves it failing."""
+    edited = certified_tree / _AUTHORITY_SOURCE
+    text = edited.read_text(encoding="utf-8")
+    edited.write_text(
+        text.replace("class InRole(", "class InRole(  # reviewed\n    ", 1),
+        encoding="utf-8",
+    )
+
+    fixed = _run("--fix", repo_root=certified_tree)
+
+    assert fixed.returncode == 2
+    assert "_lcm.output_roles.InRole: class source changed" in fixed.stdout

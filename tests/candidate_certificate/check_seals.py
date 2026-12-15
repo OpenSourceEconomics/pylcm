@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Check that both candidate-certificate seal files match the tree, or repair them.
 
+It also checks the file digests the regime finder pins beside each native class
+source in `current_api_contract.py`; `--fix` updates a stale one when the class
+source itself is unchanged.
+
 The certificate pins every certified source by digest twice: the generated
 inventory `sources.json` and the hand-maintained `_SOURCE_SEALS` map in
 `direct_flow.py`. Editing a certified source leaves both stale, and the certificate
@@ -24,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import importlib.util
 import json
 import re
@@ -115,7 +120,136 @@ def check(*, repo_root: Path) -> tuple[list[str], list[str]]:
     result = direct_flow.verify_direct_candidate_flow(repo_root=root)
     for error in result["errors"]:
         (seal_errors if _SEAL_MISMATCH.match(error) else other_errors).append(error)
-    return seal_errors, other_errors
+    pin_errors, unrepairable, _replacements = check_authority_pins(repo_root=root)
+    return seal_errors + pin_errors, other_errors + unrepairable
+
+
+CONTRACT_PATH = "src/_lcm_regime_finder/current_api_contract.py"
+type _Pinned = str | tuple[_Pinned, ...]
+
+
+def _pinned_value(*, node: ast.expr, names: dict[str, _Pinned]) -> _Pinned:
+    """Evaluate a pin literal: a string, a tuple of pins, or a module constant."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Tuple):
+        return tuple(_pinned_value(node=item, names=names) for item in node.elts)
+    if isinstance(node, ast.Name) and node.id in names:
+        return names[node.id]
+    raise ValueError(f"{CONTRACT_PATH}: an authority pin is not a literal")
+
+
+def _authority_pins(*, text: str) -> dict[str, _Pinned]:
+    """Read `_AUTHORITIES` without importing the regime finder."""
+    names: dict[str, _Pinned] = {}
+    pins: dict[str, _Pinned] = {}
+    for statement in ast.parse(text).body:
+        if not (
+            isinstance(statement, ast.Assign)
+            and len(statement.targets) == 1
+            and isinstance(statement.targets[0], ast.Name)
+        ):
+            continue
+        target = statement.targets[0].id
+        value = statement.value
+        if target == "_AUTHORITIES":
+            if not (
+                isinstance(value, ast.Call)
+                and len(value.args) == 1
+                and isinstance(value.args[0], ast.Dict)
+            ):
+                raise ValueError(f"{CONTRACT_PATH}: `_AUTHORITIES` is not one dict")
+            for key, item in zip(value.args[0].keys, value.args[0].values, strict=True):
+                if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+                    raise ValueError(
+                        f"{CONTRACT_PATH}: an authority name is not a string"
+                    )
+                pins[key.value] = _pinned_value(node=item, names=names)
+        elif isinstance(value, ast.Constant | ast.Tuple):
+            try:
+                names[target] = _pinned_value(node=value, names=names)
+            except ValueError:
+                continue
+    return pins
+
+
+def _class_digests(*, root: Path, name: str) -> tuple[str, str] | None:
+    """The digests `inspect_authority` takes: class source and its whole file."""
+    parts = name.split(".")
+    for cut in range(len(parts) - 1, 0, -1):
+        path = (root / "src").joinpath(*parts[:cut]).with_suffix(".py")
+        if path.is_file():
+            break
+    else:
+        return None
+    data = path.read_bytes().replace(b"\r\n", b"\n")
+    text = data.decode("utf-8")
+    body = ast.parse(text).body
+    node: ast.ClassDef | None = None
+    for part in parts[cut:]:
+        node = next(
+            (n for n in body if isinstance(n, ast.ClassDef) and n.name == part), None
+        )
+        if node is None:
+            return None
+        body = node.body
+    if node is None or node.end_lineno is None:
+        return None
+    start = min([node.lineno, *(item.lineno for item in node.decorator_list)])
+    source = "".join(text.splitlines(keepends=True)[start - 1 : node.end_lineno])
+    return (
+        hashlib.sha256(source.strip().encode()).hexdigest(),
+        hashlib.sha256(data).hexdigest(),
+    )
+
+
+def check_authority_pins(
+    *, repo_root: Path
+) -> tuple[list[str], list[str], dict[str, str]]:
+    """Check the regime finder's class authority pins against the tree.
+
+    Return the file-pin mismatches, the errors a reseal cannot repair, and the
+    replacements `--fix` applies: a stale file digest, pinned alone beside an
+    unchanged class source, becomes the file's current digest.
+    """
+    root = repo_root.resolve()
+    seal_errors: list[str] = []
+    other_errors: list[str] = []
+    replacements: dict[str, str] = {}
+    pins = _authority_pins(text=(root / CONTRACT_PATH).read_text(encoding="utf-8"))
+    for name in sorted(pins):
+        entry = pins[name]
+        variants = (entry,) if isinstance(entry[0], str) else entry
+        digests = _class_digests(root=root, name=name)
+        if digests is None:
+            other_errors.append(f"{CONTRACT_PATH}: {name}: no such class in the tree")
+            continue
+        source, file = digests
+        matching = [variant for variant in variants if variant[0] == source]
+        if not matching:
+            other_errors.append(
+                f"{CONTRACT_PATH}: {name}: class source changed to {source}; "
+                "review its native contract and repin it by hand"
+            )
+            continue
+        if any(file in variant[1] for variant in matching):
+            continue
+        seal_errors.append(
+            f"{CONTRACT_PATH}: authority file pin mismatch for {name}: "
+            f"expected one of {sorted(matching[0][1])}, got {file}"
+        )
+        pinned = matching[0][1]
+        if len(matching) == 1 and len(pinned) == 1:
+            stale = pinned[0]
+            if not isinstance(stale, str):
+                msg = f"{CONTRACT_PATH}: {name}: a file pin is not a digest"
+                raise TypeError(msg)
+            replacements[stale] = file
+        else:
+            other_errors.append(
+                f"{CONTRACT_PATH}: {name}: several file pins; add {file} by hand"
+            )
+    return seal_errors, other_errors, replacements
 
 
 def _source_seal_key(
@@ -190,6 +324,15 @@ def fix(*, repo_root: Path) -> list[str]:
     if updated != original:
         seal_map_path.write_text(updated, encoding="utf-8")
         rewritten.append(DIRECT_FLOW_PATH)
+
+    _pin_errors, _unrepairable, replacements = check_authority_pins(repo_root=root)
+    if replacements:
+        contract_path = root / CONTRACT_PATH
+        contract = contract_path.read_text(encoding="utf-8")
+        for stale in sorted(replacements):
+            contract = contract.replace(f"'{stale}'", f"'{replacements[stale]}'")
+        contract_path.write_text(contract, encoding="utf-8")
+        rewritten.append(CONTRACT_PATH)
     return rewritten
 
 

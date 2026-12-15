@@ -155,7 +155,6 @@ def as_leaf(
 
 
 __all__ = [
-    "LeafEntry",
     "MappingLeaf",
     "SequenceLeaf",
     "TimeVarying",
