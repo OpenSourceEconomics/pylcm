@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal, cast
 
+import cloudpickle
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -41,7 +42,7 @@ from _lcm.regime_building.Q_and_F import (
     _CollectiveQAndF,
     _TerminalCollectiveQAndF,
 )
-from _lcm.solution.fingerprint import _semantic_fingerprint
+from _lcm.solution.fingerprint import _semantic_fingerprint, fingerprint_model_structure
 from _lcm.typing import FlatParams, PytreeValue, QueryArguments, QueryKey
 from lcm import (
     AgeGrid,
@@ -1619,6 +1620,20 @@ def _run_chunk_program(kernel: _PolicyQueryKernel) -> None:
     jax.block_until_ready(jax.jit(program.function)(bank=jnp.zeros((2, 1)), **operands))
 
 
+def _owner_identity(
+    *, model: lcm.Model, owner: _CollectiveQAndF | _TerminalCollectiveQAndF
+) -> tuple[str, str, int]:
+    """The model structure fingerprint, the owner's own fingerprint and hash."""
+    structure = fingerprint_model_structure(
+        ages=model._time,
+        regimes=model._regimes,
+        user_regimes=model._user_regimes,
+        laws=model._graph.laws,
+        regime_names_to_ids=model.regime_names_to_ids,
+    )
+    return structure, _semantic_fingerprint(owner), hash(owner)
+
+
 def test_the_kernel_owns_its_shared_evaluations_and_releases_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1635,11 +1650,16 @@ def test_the_kernel_owns_its_shared_evaluations_and_releases_them(
     assert isinstance(kernel, _PolicyQueryKernel)
     canonical = kernel.definitions[kernel.root].context.Q_and_F_functions[0]
     assert isinstance(canonical, _CollectiveQAndF | _TerminalCollectiveQAndF)
+    identity = _owner_identity(model=model, owner=canonical)
     _run_chunk_program(kernel)
     built = canonical.shared_evaluations.entries
     assert built
     _run_chunk_program(kernel)
     assert canonical.shared_evaluations.entries == built
+    assert _owner_identity(model=model, owner=canonical) == identity
+    assert replace(canonical).shared_evaluations.entries == frozendict()
+    restored = cloudpickle.loads(cloudpickle.dumps(canonical))
+    assert restored.shared_evaluations.entries == frozendict()
 
     released = [weakref.ref(evaluation) for evaluation in built.values()]
     del model, kernel, canonical, built

@@ -1,6 +1,12 @@
+import copy
+import pickle
+from functools import partial
+
+import cloudpickle
 import pytest
 
 from _lcm.utils.containers import (
+    SharedCache,
     ensure_containers_are_immutable,
     find_duplicates,
     key_by_names,
@@ -124,3 +130,18 @@ def test_key_by_names_pairs_values_with_names_in_order() -> None:
 def test_key_by_names_rejects_a_length_mismatch() -> None:
     with pytest.raises(ValueError, match="zip"):
         key_by_names(names=("a", "b"), values=(1,))
+
+
+def test_a_shared_cache_pickles_and_copies_as_an_empty_cache() -> None:
+    """A cache belongs to the process that filled it, never to a copy or pickle."""
+    cache: SharedCache[str, int] = SharedCache()
+    cache.get_or_build(key="a", build=partial(int, 1))
+    for copied in (
+        pickle.loads(pickle.dumps(cache)),
+        cloudpickle.loads(cloudpickle.dumps(cache)),
+        copy.copy(cache),
+        copy.deepcopy(cache),
+    ):
+        assert copied is not cache
+        assert copied.entries == frozendict()
+    assert cache.entries == frozendict({"a": 1})

@@ -20,6 +20,7 @@ import weakref
 from dataclasses import replace
 from functools import partial
 
+import cloudpickle
 import jax.numpy as jnp
 import numpy as np
 from numpy.testing import assert_array_almost_equal as aaae
@@ -42,6 +43,7 @@ from _lcm.simulation.gated_routing import (
 )
 from _lcm.solution.backward_induction import solve
 from _lcm.solution.contract import values_not_on_disk
+from _lcm.solution.fingerprint import _semantic_fingerprint
 from _lcm.typing import PeriodToRegimeToVArr, QualifiedName, RegimeNamesToIds
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.functools import get_union_of_args
@@ -503,6 +505,8 @@ def test_the_edge_owns_its_population_calls_and_releases_them() -> None:
         regimes=regimes, flat_params=flat_params, solution=solution
     )
     edge = regimes["src"].gated_edges["target"]
+    identity = (_semantic_fingerprint(edge), hash(edge))
+    twin = replace(edge)
     route = partial(
         _route_both_households,
         regimes=regimes,
@@ -518,6 +522,11 @@ def test_the_edge_owns_its_population_calls_and_releases_them() -> None:
     }
     route()
     assert edge.population_calls.entries == built
+    assert (_semantic_fingerprint(edge), hash(edge)) == (identity)
+    assert edge == twin
+    assert replace(edge).population_calls.entries == frozendict()
+    restored = cloudpickle.loads(cloudpickle.dumps(edge))
+    assert restored.population_calls.entries == frozendict()
 
     released = [weakref.ref(call) for call in built.values()]
     del regimes, edge, route, built, mappings, solution

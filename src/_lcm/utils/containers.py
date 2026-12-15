@@ -174,6 +174,14 @@ class SharedCache[K, V]:
         self._entries: frozendict[K, V] = frozendict()
         self._lock = threading.Lock()
 
+    def __reduce__(self) -> tuple[type[SharedCache], tuple[()]]:
+        """Copy or pickle as an empty cache.
+
+        The entries are compiled programs of this process, often closing over
+        weak references; a copy or a pickle rebuilds them on first use.
+        """
+        return (SharedCache, ())
+
     def __len__(self) -> int:
         return len(self._entries)
 

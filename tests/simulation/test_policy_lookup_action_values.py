@@ -1172,7 +1172,7 @@ def test_a_restored_model_starts_with_empty_derived_caches() -> None:
     for attribute in DERIVED_CACHES.values():
         assert attribute not in state
         assert getattr(model, attribute)
-        assert getattr(restored, attribute) == {}
+        assert getattr(restored, attribute).entries == frozendict()
 
 
 @pytest.mark.parametrize("kind", DERIVED_CACHES)
