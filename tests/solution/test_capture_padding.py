@@ -19,6 +19,7 @@ import jax
 import numpy as np
 import pytest
 
+from _lcm.engine import placed_devices_for_ids
 from _lcm.execution.output_layout import PlannedCore
 from _lcm.persistence.io import _Picklable
 from _lcm.solution import (
@@ -165,13 +166,22 @@ def _capture(
     return np.asarray(solution.values[period][regime])
 
 
+def recorded_devices(*, directory: Path) -> tuple[jax.Device, ...]:
+    """The devices a capture recorded, in recorded order, whatever JAX shows."""
+    layouts = period_replay._require_period_layouts(
+        payload=period_replay._load_capture_payload(directory=directory),
+        directory=directory,
+    )
+    return placed_devices_for_ids(submesh_device_ids=layouts.device_ids)
+
+
 def _replay(*, route: str, directory: Path) -> np.ndarray:
     if route == "logical":
         return np.asarray(replay_period(directory=directory).output.value)
     if route == "layout":
         return np.asarray(
             period_replay.replay_period_on_recorded_layout(
-                directory=directory, devices=tuple(jax.devices()[:1])
+                directory=directory, devices=recorded_devices(directory=directory)
             ).output.value
         )
     return np.asarray(

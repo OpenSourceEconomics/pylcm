@@ -21,6 +21,7 @@ from dataclasses import replace
 from functools import partial
 
 import cloudpickle
+import jax
 import jax.numpy as jnp
 import numpy as np
 from numpy.testing import assert_array_almost_equal as aaae
@@ -302,16 +303,23 @@ def _fold_output(
         flat_params=flat_params,
     )
     edge = regimes["src"].gated_edges["target"]
-    supplied = {
-        **base_state_action_spaces["target"].states,
-        **flat_params["src"],
-        "period": jnp.int32(1),
-        "age": jnp.asarray(_AGES.period_to_age(1)),
-    }
+    # The engine folds on the target's device, where its declared reads bring
+    # every operand; with several devices the regimes' values sit on different
+    # ones, so this hand-assembled fold brings its operands there itself.
+    (target_device,) = substituted["target"].sharding.device_set
+    supplied = jax.device_put(
+        {
+            **base_state_action_spaces["target"].states,
+            **flat_params["src"],
+            "period": jnp.int32(1),
+            "age": jnp.asarray(_AGES.period_to_age(1)),
+        },
+        target_device,
+    )
     engine_values = {
         **supplied,
-        EDGE_REF_V_ARG: frozendict(solution[1]),
-        EDGE_REF_PARAMS_ARG: flat_params,
+        EDGE_REF_V_ARG: jax.device_put(frozendict(solution[1]), target_device),
+        EDGE_REF_PARAMS_ARG: jax.device_put(flat_params, target_device),
     }
     edge_fold = edge.fold_at(period=1).combine
     combine = edge_fold.combine

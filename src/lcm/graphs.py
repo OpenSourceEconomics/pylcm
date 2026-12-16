@@ -6,6 +6,8 @@ from pathlib import Path
 from networkx import DiGraph
 
 from _lcm.time import landing_step, period_of_step
+from _lcm.typing import FrozenJSONValue
+from _lcm.utils.containers import freeze_json
 from _lcm_regime_finder.layout_search import analyze_layouts as _analyze_layouts
 from _lcm_regime_finder.records import JSONValue
 from lcm.model import Model
@@ -168,7 +170,7 @@ def find_regimes(
     *,
     facts_backend: FactsBackend,
     output: Path | None = None,
-) -> dict[str, JSONValue]:  # noqa: IMM001 - public JSON report returned fresh per call; freezing it is left to the owner (findings (d))
+) -> frozendict[str, FrozenJSONValue]:
     """Search and check the layout curve of a constructed model.
 
     The search uses the original solve and simulate declarations and grid sizes.
@@ -184,7 +186,9 @@ def find_regimes(
         output: Optional new directory for the HTML and JSON reports.
 
     Returns:
-        The analysis report: the layout curve, its check and the recommendation.
+        The analysis report: the layout curve, its check and the recommendation, as
+        a frozen JSON tree (`frozendict` objects, `tuple` arrays). `json.dumps`
+        serializes it as it is.
 
     Raises:
         FileExistsError: If the requested report directory already exists.
@@ -194,7 +198,7 @@ def find_regimes(
     if output is not None:
         output.mkdir(parents=True)
         write_production_report(report, output)
-    return report
+    return freeze_json(report)
 
 
 # keyword-only-exempt: primary-argument=model
@@ -204,7 +208,7 @@ def layout_curve(
     facts_backend: FactsBackend,
     limits: Mapping[str, int | float] | None = None,
     price: Iterable[dict[str, JSONValue]] = (),
-) -> dict[str, JSONValue]:  # noqa: IMM001 - public JSON record returned fresh per call; freezing it is left to the owner (findings (d))
+) -> frozendict[str, FrozenJSONValue]:
     """Run the Supplement's layout search alone and return its layout curve.
 
     There is no source check, no layout check and no recommendation; use
@@ -223,9 +227,11 @@ def layout_curve(
             `statuses`.
 
     Returns:
-        The `supplement-layout-curve/v1` record with its phase timings.
+        The `supplement-layout-curve/v1` record with its phase timings, as a frozen
+        JSON tree (`frozendict` objects, `tuple` arrays). `json.dumps` serializes it
+        as it is.
 
     """
-    return _analyze_layouts(
-        model, facts_backend=facts_backend, limits=limits, price=price
+    return freeze_json(
+        _analyze_layouts(model, facts_backend=facts_backend, limits=limits, price=price)
     )

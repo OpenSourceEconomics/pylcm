@@ -1572,11 +1572,6 @@ class _CanonicalRegimeBuilder:
             period_regimes=self.period_regimes,
             state_action_space=self.state_action_spaces[regime_name],
             submesh_device_ids=self.placement.devices_for(regime_name=regime_name),
-            regimes_on_other_devices=frozenset(
-                name
-                for name, ids in self.placement.device_ids_by_regime.items()
-                if ids != self.placement.devices_for(regime_name=regime_name)
-            ),
             axis_widths=self._widths_for(regime_name=regime_name),
             device_memory_bytes=self.device_memory_bytes,
             sharded_state_names=self.sharded_state_names_by_regime[regime_name],
@@ -4452,7 +4447,6 @@ def _prepare_solution_phase(
     period_regimes: PeriodRegimes | None = None,
     state_action_space: StateActionSpace,
     submesh_device_ids: tuple[int, ...],
-    regimes_on_other_devices: frozenset[RegimeName],
     axis_widths: frozendict[str, int],
     device_memory_bytes: int | None,
     sharded_state_names: frozenset[StateName],
@@ -4540,7 +4534,6 @@ def _prepare_solution_phase(
         period_regimes=period_regimes,
         state_action_space=state_action_space,
         submesh_device_ids=submesh_device_ids,
-        regimes_on_other_devices=regimes_on_other_devices,
         axis_widths=axis_widths,
         device_memory_bytes=device_memory_bytes,
         sharded_state_names=sharded_state_names,
@@ -4594,7 +4587,6 @@ def _prepare_numerical_solution_phase(
     period_regimes: PeriodRegimes | None = None,
     state_action_space: StateActionSpace,
     submesh_device_ids: tuple[int, ...],
-    regimes_on_other_devices: frozenset[RegimeName],
     axis_widths: frozendict[str, int],
     device_memory_bytes: int | None,
     sharded_state_names: frozenset[StateName],
@@ -4965,7 +4957,6 @@ def _prepare_numerical_solution_phase(
         Q_and_F_functions=Q_and_F_functions,
         grids=all_grids[regime_name],
         submesh_device_ids=submesh_device_ids,
-        regimes_on_other_devices=regimes_on_other_devices,
         sharded_state_names=sharded_state_names,
         action_partitions=action_partitions,
         axis_widths=axis_widths,
@@ -5649,7 +5640,14 @@ def _build_egm_child_carry_producer(
         )
         if not variables.state_names:
             producer = get_stateless_terminal_carry_producer()
-            template = build_template_egm_carry(n_rows=N_STATELESS_CARRY_ROWS)
+            template = shard_carry_template(
+                state_order=(),
+                template=build_template_egm_carry(n_rows=N_STATELESS_CARRY_ROWS),
+                grids=grids,
+                sharded_state_names=sharded_state_names,
+                leading_axis_names=(),
+                devices=devices,
+            )
         elif (
             len(continuous_state_names) >= 1
             and has_only_fixed_discrete_states

@@ -1,6 +1,7 @@
 """Editable temporal graph views preserve canonical declaration metadata."""
 
 import inspect
+import json
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from importlib import import_module
@@ -14,6 +15,7 @@ import pytest
 
 from _lcm.reachability import EdgeStatus
 from _lcm.typing import JSONValue
+from _lcm.utils.containers import thaw_json
 from _lcm_regime_finder.layout_search import analyze_layouts
 from _lcm_regime_finder.production import recommend
 from lcm import (
@@ -29,7 +31,12 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.graphs import analyze_regime_structure, find_regimes, layout_curve
+from lcm.graphs import (
+    LinearRegimeCostModel,
+    analyze_regime_structure,
+    find_regimes,
+    layout_curve,
+)
 from lcm.processes import (
     RouwenhorstAR1Process,
     StateConditioned,
@@ -116,13 +123,30 @@ def test_find_regimes_checks_a_native_model(period_model: Model) -> None:
     """The public checker accepts a Model without evaluating its utility."""
     report = find_regimes(period_model, facts_backend="metadata")
     layers = report["layers"]
-    assert isinstance(layers, dict)
+    assert isinstance(layers, frozendict)
     assert layers["layout_check"] == "PASS"
+
+
+def test_reports_are_frozen_json_trees(period_model: Model) -> None:
+    """Reports cannot be edited in place, and `json.dumps` takes them as they are."""
+    report = find_regimes(period_model, facts_backend="metadata")
+    curve = layout_curve(period_model, facts_backend="metadata")
+    recommendation = LinearRegimeCostModel(
+        reference_scales=(1, 2, 3)
+    ).as_recommendation()
+
+    for record in (report, curve, recommendation):
+        assert isinstance(record, frozendict)
+        assert json.loads(json.dumps(record)) == thaw_json(record)
+    assert isinstance(report["layers"], frozendict)
+    assert isinstance(curve["curve"], tuple)
+    assert recommendation["reference"] == {"work": 1, "storage": 2, "clarity": 3}
+    assert isinstance(recommendation["reference"], frozendict)
 
 
 def test_layout_curve_runs_the_layout_search_alone(*, period_model: Model) -> None:
     """The public entry point returns the layout search's own record."""
-    curve = layout_curve(period_model, facts_backend="metadata")
+    curve = thaw_json(layout_curve(period_model, facts_backend="metadata"))
     expected = analyze_layouts(period_model, facts_backend="metadata")
     assert isinstance(curve, dict)
     assert {"curve", "lower_bound", "finest_count"} <= curve.keys()
@@ -453,14 +477,14 @@ def test_analysis_preserves_source_only_conditional_draw(
     )
     report = find_regimes(model, facts_backend=facts_backend)
     analysis = report["analysis"]
-    assert isinstance(analysis, dict)
+    assert isinstance(analysis, frozendict)
     declarations = analysis["declarations"]
-    assert isinstance(declarations, dict)
+    assert isinstance(declarations, frozendict)
     cells = declarations["cells"]
-    assert isinstance(cells, list)
+    assert isinstance(cells, tuple)
     source = next(cell for cell in _records(cells) if cell["regime"] == "alive")
     interfaces = analysis["interfaces"]
-    assert isinstance(interfaces, dict)
+    assert isinstance(interfaces, frozendict)
     identifier = source["id"]
     assert isinstance(identifier, str)
     options = _records(_record(interfaces[identifier])["options"])
@@ -483,13 +507,13 @@ def test_analysis_preserves_conditioned_current_shock(
         facts_backend=facts_backend,
     )
     analysis = report["analysis"]
-    assert isinstance(analysis, dict)
+    assert isinstance(analysis, frozendict)
     declarations = analysis["declarations"]
-    assert isinstance(declarations, dict)
+    assert isinstance(declarations, frozendict)
     cells = declarations["cells"]
-    assert isinstance(cells, list)
+    assert isinstance(cells, tuple)
     interfaces = analysis["interfaces"]
-    assert isinstance(interfaces, dict)
+    assert isinstance(interfaces, frozendict)
     alive = [cell for cell in _records(cells) if cell["regime"] == "alive"]
     assert alive
     for cell in alive:

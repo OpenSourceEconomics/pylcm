@@ -1084,9 +1084,9 @@ _EAGER_PLACEMENT_MUTATIONS = {
     ),
     "eager_core:output_repaired_after_execution": (
         "src/_lcm/execution/eager_core.py",
-        "                        return self.function(**placed)",
+        "                        output = self.function(**placed)",
         (
-            "                        return jax.device_put(self.funct"
+            "                        output = jax.device_put(self.funct"
             "ion(**placed), jax.devices()[0])"
         ),
     ),

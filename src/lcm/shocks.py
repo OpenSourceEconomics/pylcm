@@ -51,6 +51,7 @@ from lcm.typing import (
 lazy from _lcm.shock_nodes import resolve_nodes
 lazy from _lcm.shock_quantile import mixture_quantile
 lazy from _lcm.solution.fingerprint import _semantic_fingerprint
+lazy from _lcm.typing import read_only_host_array
 
 type ShockName = str
 type ShockGroupName = str
@@ -76,10 +77,14 @@ class BaseInnovations:
     """
 
     values: FloatND | IntND | HostArray
-    """Scalar cell, entry vector, or common/agent-specific dated input array."""
+    """Scalar cell, entry vector, or common/agent-specific dated input array.
+
+    A NumPy array is stored as a read-only copy unless it already refuses writes.
+    """
 
     def __post_init__(self) -> None:
         _validate_override_array(values=self.values)
+        _own_host_values(record=self)
         if self.values.dtype.kind != "f":
             raise ShockDeclarationError(
                 "Base innovations require floating-point coordinates."
@@ -96,10 +101,20 @@ class PhysicalValues:
     """
 
     values: FloatND | IntND | HostArray
-    """Physical values; categorical observations use integer category codes."""
+    """Physical values; categorical observations use integer category codes.
+
+    A NumPy array is stored as a read-only copy unless it already refuses writes.
+    """
 
     def __post_init__(self) -> None:
         _validate_override_array(values=self.values)
+        _own_host_values(record=self)
+
+
+def _own_host_values(*, record: BaseInnovations | PhysicalValues) -> None:
+    """Keep a NumPy input as an array no caller can write, nor the record's reader."""
+    if isinstance(record.values, np.ndarray):
+        object.__setattr__(record, "values", read_only_host_array(value=record.values))
 
 
 def _validate_override_array(*, values: FloatND | IntND | HostArray) -> None:

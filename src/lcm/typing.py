@@ -220,11 +220,11 @@ type UserParams = Mapping[str, UserParamsNode]
 # declaration path does — a joint kernel's `support`/`probabilities` role, or an
 # `edges` slot's target or route — before rendered annotation
 # leaves. The `edges` branch maps each source regime to its slots.
-type _UserFacingTemplateNode = str | dict[str, _UserFacingTemplateNode]  # noqa: IMM002 - `get_params_template` returns fresh plain dicts the caller fills in, by contract
-type UserFacingRegimeParamsTemplate = dict[  # noqa: IMM002 - `get_params_template` returns fresh plain dicts the caller fills in, by contract
+type _UserFacingTemplateNode = str | dict[str, _UserFacingTemplateNode]  # noqa: IMM002 - owner decision: `get_params_template` returns fresh plain dicts for the user to fill in
+type UserFacingRegimeParamsTemplate = dict[  # noqa: IMM002 - owner decision: `get_params_template` returns fresh plain dicts for the user to fill in
     FunctionName | RegimeName, dict[str, _UserFacingTemplateNode]
 ]
-type UserFacingParamsTemplate = dict[  # noqa: IMM002 - `get_params_template` returns fresh plain dicts the caller fills in, by contract
+type UserFacingParamsTemplate = dict[  # noqa: IMM002 - owner decision: `get_params_template` returns fresh plain dicts for the user to fill in
     RegimeName,
     UserFacingRegimeParamsTemplate | dict[ParameterName, str],
 ]

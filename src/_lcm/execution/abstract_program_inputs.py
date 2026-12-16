@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import jax
 
 from _lcm.execution.core_program import (
+    CoreExecutionDisposition,
     MaterializedCoreProgram,
     ValueRead,
     _validate_transfer_argument_metadata,
@@ -14,6 +15,63 @@ from _lcm.execution.value_transfer import ResolvedValueTransfer
 from _lcm.typing import PytreeValue, RegimeName, ShapeDtypePytree
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
+
+
+def planned_for_reads_across_devices(
+    *,
+    program: MaterializedCoreProgram,
+    execution_sharding: jax.sharding.Sharding,
+    consumer: tuple[RegimeName, int, str],
+) -> MaterializedCoreProgram:
+    """Return the program planned when a declared read crosses devices.
+
+    The engine plans the transfers of a planned program's reads. A dense program
+    whose body streams nothing is the same program run at its one full width, so a
+    dense program that reads a value stored on other devices than its own is
+    planned, with no reason, and its reads get their transfers. The decision
+    rests on the devices each read's stored value sits on, so one device never
+    promotes anything. A host-driven program's loop dispatches it repeatedly and
+    cannot take a planned transfer: such a read is refused, naming the regime,
+    core, period, read and both device lists.
+
+    Raises:
+        ExecutionPlanningError: A host-driven program reads across devices.
+
+    """
+    if program.disposition is CoreExecutionDisposition.PLANNED:
+        return program
+    execution_ids = sorted(device.id for device in execution_sharding.device_set)
+    crossing = tuple(
+        (read, stored_ids)
+        for read in program.requirements.value_reads
+        if (
+            stored_ids := sorted(
+                device.id
+                for device in _value_read_argument_leaf(
+                    program=program, read=read
+                ).sharding.device_set
+            )
+        )
+        != execution_ids
+    )
+    if not crossing:
+        return program
+    if program.disposition is CoreExecutionDisposition.HOST_DRIVEN:
+        regime_name, period, core_name = consumer
+        read, stored_ids = crossing[0]
+        msg = (
+            f"Regime {regime_name!r}, core {core_name!r}, period {period} runs on "
+            f"devices {execution_ids} and has disposition 'host_driven', but it "
+            f"reads {read.target!r} on devices {stored_ids}. A host loop dispatches "
+            "the program repeatedly, and the engine plans a transfer across "
+            "devices for a single dispatch only."
+        )
+        raise ExecutionPlanningError(msg)
+    return replace(
+        program,
+        disposition=CoreExecutionDisposition.PLANNED,
+        disposition_reason=None,
+    )
 
 
 def abstract_program_inputs(
@@ -76,7 +134,9 @@ def abstract_program_inputs(
         lambda leaf: replacements.get(id(leaf), leaf), arguments
     )
     _fail_if_operand_is_off_the_execution_devices(
-        arguments=required, execution_sharding=execution_sharding, consumer=consumer
+        arguments=required,
+        execution_sharding=execution_sharding,
+        consumer=consumer,
     )
     return replace(program, arguments=required)
 

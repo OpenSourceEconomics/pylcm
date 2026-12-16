@@ -22,10 +22,12 @@ from _lcm.execution.core_program import (
     CoreProgramGraphAware,
     MaterializedCoreProgram,
     SolveBuildContext,
+    _value_read_argument_leaf,
     core_program_graph,
     materialize_core_program,
     resolve_core_program,
 )
+from _lcm.execution.value_transfer import ValueTransferKind, resolve_value_transfer
 from _lcm.solution.contract import PeriodKernel
 from _lcm.typing import PytreeValue
 from lcm import ExecutionConfig, Model
@@ -91,8 +93,22 @@ def _run(
     cell_width: int | None = None,
 ) -> tuple[PytreeValue, ...]:
     materialized = _materialize(kernel=kernel, context=context, name=name)
+    # One device holds every target carry: each declared read is an aligned copy.
+    transfers = tuple(
+        resolve_value_transfer(
+            target=read.target,
+            source=read.source,
+            kind=ValueTransferKind.ALIGNED_LOCAL,
+            stored_template=(
+                leaf := _value_read_argument_leaf(program=materialized, read=read)
+            ),
+            source_sharding=leaf.sharding,
+        )
+        for read in materialized.requirements.value_reads
+    )
     resolved = resolve_core_program(
         program=materialized,
+        input_transfer_plan=transfers,
         tile_widths=frozendict(
             {
                 axis.name: min(cell_width, axis.extent)

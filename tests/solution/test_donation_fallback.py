@@ -45,6 +45,7 @@ def test_runtime_ownership_falls_back_without_compiling_or_consuming_the_source(
             backward_induction._CoreTriple,
             tuple[backward_induction.ResolvedDonation, ...],
         ],
+        backward_induction.BufferRegistry,
     ]:
         unit = kwargs["unit"]
         programs = kwargs["compiled_programs"]
@@ -62,17 +63,26 @@ def test_runtime_ownership_falls_back_without_compiling_or_consuming_the_source(
                     assert not array.is_deleted()
                     held.append((array, np.asarray(array).copy()))
                     if conflict == "shared":
-                        registry.register(array=array, artifact=("external", triple))
+                        registry = registry.with_registered(
+                            array=array, artifact=("external", triple)
+                        )
                         assert ("external", triple) in registry.artifacts_sharing(
                             array=array
                         )
                         assert buffer_identity(array=array)
                     else:
-                        registry.declare_not_produced(tree=(array,))
+                        registry = registry.with_not_produced(tree=(array,))
                         assert registry.is_not_produced(array=array)
                 touched.append(triple)
         monkeypatch.setattr(jax.stages.Lowered, "compile", forbid_compilation)
-        cores, donations = select(**kwargs)
+        cores, donations, registry = select(
+            compiled_programs=programs,
+            unit=unit,
+            inputs=kwargs["inputs"],
+            templates=kwargs["templates"],
+            registry=registry,
+            logger=kwargs["logger"],
+        )
         for triple in touched:
             core = cores[triple[2]]
             assert core is programs.donation_fallbacks[triple]
@@ -83,7 +93,7 @@ def test_runtime_ownership_falls_back_without_compiling_or_consuming_the_source(
             )
             assert donations[triple] == ()
             observed.append((unit.period, core.donated_arguments))
-        return cores, donations
+        return cores, donations, registry
 
     monkeypatch.setattr(
         backward_induction, "_select_runtime_donation_cores", with_physical_conflict

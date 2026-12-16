@@ -36,11 +36,15 @@ pytestmark = pytest.mark.usefixtures("x64_enabled")
 
 ALIVE_0 = ("alive", 0, "main")
 DEAD_3 = ("dead", 3, "main")
-# Between the `alive` period-1 pair at width 2 (29732 reservation plus 1592
-# resident bytes, admitted) and the period-0 pair at width 2 (29732 plus 1720,
-# refused); width 1 (24572 plus 1720) fits. The reservations are XLA's compiled
-# memory analysis, so they move with the installed jaxlib.
-_PAIR_REJECTS_ALIVE_0 = 31388
+# Between the `alive` period-1 pair at width 2 (29732 reservation plus 1392
+# resident bytes, admitted) and the period-0 pair at width 2 (29732 plus 1520,
+# refused); width 1 fits. The reservations are XLA's compiled memory analysis,
+# so they move with the installed jaxlib. The resident bytes leave out the
+# target carries the kernel declares as aligned reads: the reservation already
+# holds them as compiler inputs.
+_PAIR_REJECTS_ALIVE_0 = 31188
+# Below the smallest resident total of any `alive` core (1136 bytes at period 2).
+_RESIDENCY_FILLS_THE_BUDGET = 1100
 
 
 class _Captured(TypedDict, total=False):
@@ -273,4 +277,6 @@ def test_bounded_search_refuses_by_naming_the_evaluation_budget_it_spent() -> No
 def test_bounded_search_names_a_core_whose_residency_already_fills_the_budget() -> None:
     """A core with no room for any workspace is refused by name, not searched."""
     with pytest.raises(ExecutionPlanningError, match="reach the budget"):
-        _solve_with(execution_config=_bounded(device_memory_bytes=1500))
+        _solve_with(
+            execution_config=_bounded(device_memory_bytes=_RESIDENCY_FILLS_THE_BUDGET)
+        )

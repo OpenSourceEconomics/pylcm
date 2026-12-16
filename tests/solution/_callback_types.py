@@ -308,6 +308,7 @@ type RetireDonatedInputsResult = tuple[
     frozendict[backward_induction.RegimeName, backward_induction.FloatND],
     frozendict[backward_induction.RegimeName, backward_induction.ContinuationPayload],
     frozendict[backward_induction._EdgeKey, backward_induction.FloatND],
+    backward_induction.BufferRegistry,
 ]
 
 

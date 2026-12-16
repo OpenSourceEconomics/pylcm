@@ -1,13 +1,13 @@
 """Immutable results and supported linear costs for regime-structure analysis."""
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
 
 from _lcm.typing import FrozenJSONValue, JSONValue
-from _lcm.utils.containers import freeze_json, unique_in_order
+from _lcm.utils.containers import freeze_json, thaw_json, unique_in_order
 from lcm.typing import ActionName, RegimeName, StateName
 lazy from _lcm_regime_finder.production_render import write_production_report
 
@@ -59,21 +59,24 @@ class LinearRegimeCostModel:
             msg = "minimum_improvement must be finite and in [0, 1)."
             raise ValueError(msg)
 
-    def as_recommendation(self) -> dict[str, JSONValue]:  # noqa: IMM001 - public JSON record returned fresh per call; freezing it is left to the owner (findings (d))
+    def as_recommendation(self) -> frozendict[str, FrozenJSONValue]:
         """Return the search objective, including its recommendation preferences."""
-        result: dict[str, JSONValue] = {
-            "weights": {
-                "work": self.work_weight,
-                "storage": self.storage_weight,
-                "clarity": self.complexity_weight,
-            },
-            "minimum_improvement": self.minimum_improvement,
-        }
-        if self.reference_scales is not None:
-            result["reference"] = dict(
-                zip(_COST_FEATURES, self.reference_scales, strict=True)
+        weights = frozendict(
+            work=self.work_weight,
+            storage=self.storage_weight,
+            clarity=self.complexity_weight,
+        )
+        if self.reference_scales is None:
+            return frozendict(
+                weights=weights, minimum_improvement=self.minimum_improvement
             )
-        return result
+        return frozendict(
+            weights=weights,
+            minimum_improvement=self.minimum_improvement,
+            reference=frozendict(
+                zip(_COST_FEATURES, self.reference_scales, strict=True)
+            ),
+        )
 
 
 @dataclass(frozen=True)
@@ -179,7 +182,7 @@ class RegimeAnalysisResult:
 
     def to_dict(self) -> dict[str, JSONValue]:  # noqa: IMM001 - the explicit conversion to a detached plain-dict report
         """Return a detached JSON-serializable report."""
-        return {key: _thaw(value) for key, value in self.data.items()}
+        return {key: thaw_json(value) for key, value in self.data.items()}
 
     def write_report(self, directory: str | Path) -> None:
         """Write HTML, graphs and JSON to a new directory.
@@ -190,14 +193,6 @@ class RegimeAnalysisResult:
         output = Path(directory)
         output.mkdir(parents=True)
         write_production_report(self.to_dict(), output)
-
-
-def _thaw(value: JSONValue) -> JSONValue:
-    if isinstance(value, Mapping):
-        return {key: _thaw(item) for key, item in value.items()}
-    if isinstance(value, Sequence) and not isinstance(value, str):
-        return [_thaw(item) for item in value]
-    return value
 
 
 def _mapping(value: FrozenJSONValue) -> frozendict[str, FrozenJSONValue]:

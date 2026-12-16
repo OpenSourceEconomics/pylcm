@@ -3,8 +3,13 @@
 import dataclasses
 import functools
 import gc
+import os
+import subprocess
+import sys
+import textwrap
 import weakref
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import NoReturn, cast
 
 import jax
@@ -307,3 +312,60 @@ def test_internal_eager_builder_requires_exact_abstract_declared_inputs(
             execution_sharding=target,
             internal_input_templates=frozendict(templates),
         )
+
+
+_CONSTANT_OUTPUT_SCRIPT = textwrap.dedent(
+    """
+    import jax
+    import jax.numpy as jnp
+
+    from _lcm.execution.eager_core import make_eager_core
+    from tests.execution.test_eager_core import eager_program
+
+    assert jax.device_count() == 2, jax.devices()
+    device_0, device_1 = jax.devices()
+
+
+    def constant() -> jax.Array:
+        return jnp.full((3,), 2.0)
+
+
+    adapter = make_eager_core(
+        program=eager_program(function=constant, arguments={}),
+        execution_sharding=jax.sharding.SingleDeviceSharding(device_1),
+    )
+    output = adapter()
+    print("OUTPUT", output.committed, sorted(d.id for d in output.devices()))
+    try:
+        jax.device_put(jnp.ones(3), device_0) + output
+    except ValueError as error:
+        print("MIXED-REFUSED", type(error).__name__)
+    """
+)
+
+
+def test_a_constant_eager_output_is_committed_to_the_cores_device() -> None:
+    """A constant output stays on the core's device; it never moves implicitly.
+
+    An eager body runs under its core's default device, where a constant is born
+    uncommitted, and JAX would move an uncommitted array to whatever committed
+    operand it later meets. Committed to the core's device, it is refused instead.
+    """
+    env = {
+        **os.environ,
+        "XLA_FLAGS": "--xla_force_host_platform_device_count=2",
+        "JAX_NUM_CPU_DEVICES": "2",
+        "JAX_PLATFORMS": "cpu",
+    }
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _CONSTANT_OUTPUT_SCRIPT],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[2],
+        env=env,
+        check=False,
+        timeout=600,
+    )
+    assert result.returncode == 0, result.stderr[-4000:] + result.stdout[-2000:]
+    assert "OUTPUT True [1]" in result.stdout, result.stdout[-2000:]
+    assert "MIXED-REFUSED ValueError" in result.stdout, result.stdout[-2000:]

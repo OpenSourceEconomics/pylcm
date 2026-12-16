@@ -13,7 +13,7 @@ from collections.abc import Callable, Hashable, Iterable, Mapping
 from typing import Protocol, TypeVar, cast, overload, runtime_checkable
 
 from _lcm.typing import FrozenJSONValue, JSONValue
-from lcm.params import LeafEntry, UserMappingLeaf, UserSequenceLeaf
+from lcm.params import LeafEntry, UserLeafEntry, UserMappingLeaf, UserSequenceLeaf
 from lcm.phased import Phased
 from lcm.typing import ScalarInt
 
@@ -238,7 +238,7 @@ def first_non_none(*args: T | None) -> T:
 
 
 @overload
-def _make_immutable(value: LeafEntry) -> LeafEntry: ...
+def _make_immutable(value: UserLeafEntry) -> LeafEntry: ...
 @overload
 def _make_immutable(value: _ContainerValue) -> _ContainerValue: ...
 def _make_immutable(value: _ContainerValue) -> _ContainerValue:

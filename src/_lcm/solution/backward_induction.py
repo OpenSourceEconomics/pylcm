@@ -47,7 +47,10 @@ from _lcm.engine import (
     _build_regime_sharding,
     placed_devices_for_ids,
 )
-from _lcm.execution.abstract_program_inputs import abstract_program_inputs
+from _lcm.execution.abstract_program_inputs import (
+    abstract_program_inputs,
+    planned_for_reads_across_devices,
+)
 from _lcm.execution.compiler_inputs import compiler_input_paths
 from _lcm.execution.compiler_memory import (
     compiler_memory_bytes,
@@ -724,12 +727,13 @@ def solve(  # noqa: C901, PLR0912, PLR0915
     # computed; before the last period there are none.
     next_regime_to_V_arr: frozendict[RegimeName, FloatND] = frozendict({})
     next_edge_to_V_arr: frozendict[_EdgeKey, FloatND] = frozendict({})
-    buffer_registry = BufferRegistry()
+    # The registry is a value this loop alone holds: every call that changes it
+    # returns the next one, which the loop rebinds here.
     # The continuation templates live for the whole solve and stand in the carry
     # mapping wherever a key's buffer has gone — a period that rolls one forward
     # unchanged, a released key, a donated one. Declaring them here makes that a
     # property of the buffer rather than of each release decision.
-    buffer_registry.declare_not_produced(
+    buffer_registry = BufferRegistry().with_not_produced(
         tree=(
             flat_params,
             _base_space_arrays(spaces=base_state_action_spaces),
@@ -883,7 +887,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     next_regime_to_continuation=next_regime_to_continuation,
                     next_edge_to_V_arr=next_edge_to_V_arr,
                 )
-                register_rolled_inputs(
+                buffer_registry = register_rolled_inputs(
                     inputs=period_inputs,
                     next_period=step + 1,
                     ledger=input_liveness,
@@ -919,7 +923,6 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     )
                 )
                 period_transfer_cache = PeriodTransferCache(
-                    registry=buffer_registry,
                     consumer_counts=shared_transfer_counts,
                     release_enabled=enable_jit,
                     logger=logger,
@@ -959,7 +962,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                             regime_name=regime_name,
                             period=step,
                         )
-                        selected_cores, selected_donations = (
+                        selected_cores, selected_donations, buffer_registry = (
                             _select_runtime_donation_cores(
                                 compiled_programs=compiled_programs,
                                 unit=unit,
@@ -1223,7 +1226,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         # axis is compared as the dispatch actually saw it, and
                         # including this period's own values, which a
                         # same-period-ref regime reads.
-                        buffer_registry.declare_passed_through(
+                        buffer_registry = buffer_registry.with_passed_through(
                             inputs=(
                                 _states_for_period(
                                     regime=regime,
@@ -1239,6 +1242,12 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                             ),
                             outputs=dispatch_outputs,
                         )
+                        # The shared transfer copies this unit's cores made are
+                        # registered now that the unit has returned; `put` already
+                        # waited for each of them.
+                        buffer_registry = period_transfer_cache.registered_into(
+                            registry=buffer_registry
+                        )
                         # The result keeps these payloads, and what would make them
                         # independent runs only once the period is finished — after the
                         # releases below. Two
@@ -1246,7 +1255,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         # addressed at one of them to reach the other, so every
                         # retained channel is declared before this period's first
                         # release.
-                        buffer_registry.declare_not_produced(
+                        buffer_registry = buffer_registry.with_not_produced(
                             tree=(
                                 frozendict(period_retained_continuations),
                                 frozendict(period_replay_artifacts),
@@ -1265,6 +1274,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                             next_regime_to_V_arr,
                             next_regime_to_continuation,
                             next_edge_to_V_arr,
+                            buffer_registry,
                         ) = _retire_donated_inputs(
                             donated_inputs=donated_inputs,
                             dispatch=(step, regime_name),
@@ -1294,9 +1304,11 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         for key in regime_shared_transfer_keys.get(
                             unit.regime, frozenset()
                         ):
-                            period_transfer_cache.commit_consumer(
-                                key=key, pending_outputs=wave_pending_outputs
-                            )
+                            buffer_registry = period_transfer_cache.commit_consumer(
+                                key=key,
+                                pending_outputs=wave_pending_outputs,
+                                registry=buffer_registry,
+                            ).registry
                         for closed in input_liveness.commit_successful_dispatch(
                             dispatch=(step, unit.regime)
                         ):
@@ -1307,6 +1319,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         next_regime_to_V_arr,
                         next_regime_to_continuation,
                         next_edge_to_V_arr,
+                        buffer_registry,
                     ) = _release_closed_period_inputs(
                         ledger=input_liveness,
                         registry=buffer_registry,
@@ -1388,7 +1401,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 # argument whenever the shardings already agree. Its grids and params
                 # need no mention — those are declared for the whole solve before the
                 # first dispatch.
-                buffer_registry.declare_passed_through(
+                buffer_registry = buffer_registry.with_passed_through(
                     inputs=(
                         next_edge_to_V_arr,
                         period_values,
@@ -1414,6 +1427,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     next_regime_to_V_arr,
                     next_regime_to_continuation,
                     next_edge_to_V_arr,
+                    buffer_registry,
                 ) = _release_closed_period_inputs(
                     ledger=input_liveness,
                     registry=buffer_registry,
@@ -2958,35 +2972,38 @@ def _select_runtime_donation_cores(
 ) -> tuple[
     frozendict[str, PlannedCore],
     frozendict[_CoreTriple, tuple[ResolvedDonation, ...]],
+    BufferRegistry,
 ]:
-    """Use an already-admitted ordinary core when actual ownership bars donation."""
+    """Use an already-admitted ordinary core when actual ownership bars donation.
+
+    Also returns the registry with every input kept for a buffer no executable
+    produced held as an owner of that declaration.
+    """
     cores = dict(compiled_programs.executables[(unit.regime, unit.period)])
     decisions: dict[_CoreTriple, tuple[ResolvedDonation, ...]] = {}
     for name in unit.programs:
         triple = (unit.regime, unit.period, name)
         donations = compiled_programs.donations.get(triple, ())
-        reasons = tuple(
-            reason
-            for donation in donations
-            if donation.donated
-            for artifact in donation.artifacts
-            if (
-                reason := _donation_ownership_refusal(
+        reasons: list[str] = []
+        for donation in donations:
+            if not donation.donated:
+                continue
+            for artifact in donation.artifacts:
+                reason, registry = _donation_ownership_refusal(
                     artifact=artifact,
                     inputs=inputs,
                     templates=templates,
                     registry=registry,
                 )
-            )
-            is not None
-        )
+                if reason is not None:
+                    reasons.append(reason)
         if reasons:
             cores[name] = compiled_programs.donation_fallbacks[triple]
             decisions[triple] = ()
             logger.debug("donation withheld at %r: %s", triple, "; ".join(reasons))
         else:
             decisions[triple] = donations
-    return frozendict(cores), frozendict(decisions)
+    return frozendict(cores), frozendict(decisions), registry
 
 
 def _donation_ownership_refusal(
@@ -2995,19 +3012,29 @@ def _donation_ownership_refusal(
     inputs: SolveInputMappings[FloatND],
     templates: SolveInputMappings[ValueTemplate],
     registry: BufferRegistry,
-) -> str | None:
-    """Explain an actual input's ownership conflict without consuming the input."""
+) -> tuple[str | None, BufferRegistry]:
+    """Explain an actual input's ownership conflict without consuming the input.
+
+    The registry comes back unchanged except for an input kept because no
+    executable produced its buffer, which becomes a holder of that declaration.
+    """
     array = locate_artifact(inputs=inputs, artifact=artifact)
     if not isinstance(array, jax.Array) or array is locate_artifact(
         inputs=templates, artifact=artifact
     ):
-        return f"{artifact!r} is not a solve input of its own"
+        return f"{artifact!r} is not a solve input of its own", registry
     if registry.is_not_produced(array=array):
-        return f"{artifact!r} has a buffer no compiled executable produced"
+        return (
+            f"{artifact!r} has a buffer no compiled executable produced",
+            registry.with_holder(array=array),
+        )
     partners = registry.artifacts_sharing(array=array) - {artifact}
     if partners:
-        return f"{artifact!r} has a buffer {sorted(partners, key=repr)!r} still name"
-    return None
+        return (
+            f"{artifact!r} has a buffer {sorted(partners, key=repr)!r} still name",
+            registry,
+        )
+    return None, registry
 
 
 def _build_planned_input_liveness(
@@ -3133,8 +3160,11 @@ def _release_closed_period_inputs(
     frozendict[RegimeName, FloatND],
     frozendict[RegimeName, ContinuationPayload],
     frozendict[_EdgeKey, FloatND],
+    BufferRegistry,
 ]:
     """Release every candidate the period's inputs still hold and substitute it.
+
+    Returns the three mappings and the registry the releases leave behind.
 
     Candidates are the keys the period's commits closed since the last call, each
     with the dispatch that closed it; the caller passes each once, so a key is
@@ -3156,6 +3186,7 @@ def _release_closed_period_inputs(
             inputs.next_regime_to_V_arr,
             inputs.next_regime_to_continuation,
             inputs.next_edge_to_V_arr,
+            registry,
         )
     located: dict[Hashable, jax.Array] = {}
     by_dispatch: dict[_InputDispatch, list[ValueArtifactAddress]] = {}
@@ -3173,7 +3204,7 @@ def _release_closed_period_inputs(
         located[artifact] = array
         by_dispatch.setdefault(dispatch, []).append(artifact)
     for dispatch, artifacts in by_dispatch.items():
-        for record in release_closed_artifacts(
+        outcome = release_closed_artifacts(
             ledger=ledger,
             registry=registry,
             artifacts=tuple(artifacts),
@@ -3182,7 +3213,9 @@ def _release_closed_period_inputs(
             closing_dispatch=dispatch,
             logger=logger,
             before_delete=before_delete,
-        ):
+        )
+        registry = outcome.registry
+        for record in outcome.records:
             released_artifact = cast("ValueArtifactAddress", record.artifact)
             if locate_artifact(inputs=inputs, artifact=released_artifact) is not None:
                 inputs = substitute_artifact(
@@ -3192,6 +3225,7 @@ def _release_closed_period_inputs(
         inputs.next_regime_to_V_arr,
         inputs.next_regime_to_continuation,
         inputs.next_edge_to_V_arr,
+        registry,
     )
 
 
@@ -3308,6 +3342,7 @@ def _retire_donated_inputs(
     frozendict[RegimeName, FloatND],
     frozendict[RegimeName, ContinuationPayload],
     frozendict[_EdgeKey, FloatND],
+    BufferRegistry,
 ]:
     """Forget every donated buffer and put its template leaf in the mappings.
 
@@ -3325,10 +3360,11 @@ def _retire_donated_inputs(
             inputs.next_regime_to_V_arr,
             inputs.next_regime_to_continuation,
             inputs.next_edge_to_V_arr,
+            registry,
         )
     jax.block_until_ready(tuple(pending_outputs))
     for donated in donated_inputs:
-        registry.forget_identity(identity=donated.identity)
+        registry = registry.without_identity(identity=donated.identity)
         if not donated.array.is_deleted():
             if before_delete is not None:
                 before_delete(arrays=(donated.array,))
@@ -3359,6 +3395,7 @@ def _retire_donated_inputs(
         inputs.next_regime_to_V_arr,
         inputs.next_regime_to_continuation,
         inputs.next_edge_to_V_arr,
+        registry,
     )
 
 
@@ -3471,7 +3508,7 @@ def _retained_solution_artifacts(
     key names a payload that appears in no rolling input mapping, so there is no
     address for the ledger to retain on its behalf. That those payloads can
     still *share a buffer* with a releasable leaf is a physical question, and
-    `BufferRegistry.declare_passed_through` answers it at each dispatch.
+    `BufferRegistry.with_passed_through` answers it at each dispatch.
     """
     values = tuple(
         ValueArtifactAddress(
@@ -8376,6 +8413,11 @@ def _prepare_abstract_program(
     value_axis_names: frozendict[RegimeName, tuple[StateName, ...]] = frozendict({}),
 ) -> tuple[MaterializedCoreProgram, tuple[ResolvedValueTransfer, ...]]:
     """Resolve one core's exact read destinations before enumerating widths."""
+    program = planned_for_reads_across_devices(
+        program=program,
+        execution_sharding=source_value_template.sharding,
+        consumer=source,
+    )
     transfers = (
         _resolve_value_input_transfer_plan(
             program=program,

@@ -131,14 +131,11 @@ if TYPE_CHECKING:
     # One `initial_nodes` entry's coordinate selector, and one legacy exact pair.
     type InitialSelector = AgeSelector | PeriodSelector
     type _InitialPair = tuple[UserAge | float, RegimeName]
-    # One entry's regime names as the user declares them: public vocabulary.
-    type DeclaredRegimeNames = RegimeName | Sequence[RegimeName]
 else:
     # A malformed `initial_nodes` entry reaches the normalizers, whose checks
     # refuse it with a model error naming it rather than a type violation.
     type InitialSelector = object
     type _InitialPair = object
-    type DeclaredRegimeNames = object
 
 
 _INITIAL_NODE_ARITY = 2
@@ -152,20 +149,6 @@ def initial_node_entries(
     `InitialNodes` explicitly names the model's age or period coordinate. Legacy
     exact pairs and bare selector mappings remain age-only inputs. Each entry
     pairs a selector with the regime names it starts, as a tuple.
-    """
-    return tuple(
-        (selector, _entry_names(value))
-        for selector, value in _declared_entries(initial_nodes=initial_nodes, kind=kind)
-    )
-
-
-def _declared_entries(
-    *, initial_nodes: UserInitialNodes, kind: str
-) -> tuple[tuple[InitialSelector, DeclaredRegimeNames], ...]:
-    """Read exact-pair or selector-mapping entries as the user declared them.
-
-    Each entry's regime names are returned as declared, for `_entry_names` to
-    check.
     """
     if isinstance(initial_nodes, InitialNodes):
         selected = initial_nodes.by_age if kind == "age" else initial_nodes.by_period
@@ -185,20 +168,36 @@ def _declared_entries(
             raise ModelInitializationError(
                 "`initial_nodes` must name at least one starting pair."
             )
-        entries = tuple(_initial_node_pair(pair) for pair in initial_nodes)
-    elif isinstance(initial_nodes, Mapping) and initial_nodes:
-        entries = tuple(initial_nodes.items())  # noqa: MOR002 - the user's declaration of initial nodes
-        if any(isinstance(selector, PeriodRange | Periods) for selector, _ in entries):
-            raise ModelInitializationError(
-                "Age initial-node mappings cannot use period selectors."
-            )
-    else:
+        pairs = tuple(_initial_node_pair(pair) for pair in initial_nodes)
+        return tuple((age, (name,)) for age, name in pairs)
+    if not isinstance(initial_nodes, Mapping) or not initial_nodes:
         raise ModelInitializationError(
             "`initial_nodes` must be a nonempty mapping from age selectors to "
             f"regime names, e.g. `{{25: ('single', 'couple')}}`; got "
             f"{initial_nodes!r}."
         )
-    return entries
+    declared = tuple(initial_nodes.items())  # noqa: MOR002 - the user's declaration of initial nodes
+    if any(isinstance(selector, PeriodRange | Periods) for selector, _ in declared):
+        raise ModelInitializationError(
+            "Age initial-node mappings cannot use period selectors."
+        )
+    entries: list[tuple[InitialSelector, tuple[RegimeName, ...]]] = []
+    for selector, value in declared:
+        # A value the type check sampled past may be neither; it is refused below.
+        names = (
+            (value,)
+            if isinstance(value, str)
+            else tuple(value)
+            if isinstance(value, Sequence)
+            else ()
+        )
+        if not names or not all(isinstance(name, str) for name in names):
+            raise ModelInitializationError(
+                "`initial_nodes` names regimes by a name or a nonempty sequence of "
+                f"names; got {value!r}."
+            )
+        entries.append((selector, names))
+    return tuple(entries)
 
 
 def _initial_node_pair(pair: _InitialPair) -> tuple[InitialSelector, RegimeName]:
@@ -221,19 +220,3 @@ def _initial_node_pair(pair: _InitialPair) -> tuple[InitialSelector, RegimeName]
             f"`initial_nodes` pair must name one regime; got {pair!r}."
         )
     return age, name
-
-
-def _entry_names(value: DeclaredRegimeNames) -> tuple[str, ...]:
-    """Check one entry's regime names as declared and return them as a tuple."""
-    if isinstance(value, str):
-        return (value,)
-    if (
-        isinstance(value, Sequence)
-        and value
-        and all(isinstance(name, str) for name in value)
-    ):
-        return tuple(value)
-    raise ModelInitializationError(
-        "`initial_nodes` names regimes by a name or a nonempty sequence of "
-        f"names; got {value!r}."
-    )

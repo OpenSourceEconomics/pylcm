@@ -16,6 +16,7 @@ import pytest
 
 from _lcm.execution.core_program import CoreBuildContext, solve_context
 from _lcm.execution.donation import DonatedBuffer, ResolvedDonation
+from _lcm.execution.liveness import PlannedInputLiveness
 from _lcm.execution.scheduler import BufferRegistry, DispatchUnit, shard_identities
 from _lcm.execution.value_transfer import ValueArtifactAddress, ValueArtifactKind
 from _lcm.solution import backward_induction
@@ -341,7 +342,7 @@ def test_a_buffer_no_executable_produced_is_not_donated() -> None:
     """A buffer the model owns is refused however the ledger reads its key."""
     value = jnp.arange(3.0)
     registry = BufferRegistry()
-    registry.declare_not_produced(tree=(value,))
+    registry = registry.with_not_produced(tree=(value,))
 
     with pytest.raises(ExecutionPlanningError, match="no compiled executable produced"):
         _locate_donated(
@@ -357,7 +358,7 @@ def test_a_buffer_a_second_key_still_names_is_not_donated() -> None:
     """A key the ledger did not close keeps the buffer its partner would donate."""
     value = jnp.arange(3.0)
     registry = BufferRegistry()
-    registry.register(array=value, artifact="another_key")
+    registry = registry.with_registered(array=value, artifact="another_key")
 
     with pytest.raises(ExecutionPlanningError, match="still name"):
         _locate_donated(
@@ -369,33 +370,23 @@ def test_a_buffer_a_second_key_still_names_is_not_donated() -> None:
         )
 
 
-class _SnapshottingRegistry(BufferRegistry):
-    """A registry that snapshots its declared set after each declaration."""
-
-    def __init__(self) -> None:
-        """Start with no snapshot and record this instance for the test."""
-        super().__init__()
-        self.snapshots: list[frozenset[tuple[int, int]]] = []
-        _REGISTRIES.append(self)
-
-    def declare_not_produced(self, *, tree: FootprintTree) -> None:
-        """Declare, then record the shards declared at that moment."""
-        super().declare_not_produced(tree=tree)
-        self.snapshots.append(declared_shards(registry=self))
-
-
-_REGISTRIES: list[_SnapshottingRegistry] = []
-
-
 def test_the_input_templates_are_declared_before_the_first_dispatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """No solve-lifetime template buffer is a release candidate at any period."""
-    _REGISTRIES.clear()
-    monkeypatch.setattr(backward_induction, "BufferRegistry", _SnapshottingRegistry)
+    snapshots: list[frozenset[tuple[int, int]]] = []
+    with_not_produced = BufferRegistry.with_not_produced
+
+    # keyword-only-exempt: primary-argument=self
+    def snapshotting(self: BufferRegistry, *, tree: FootprintTree) -> BufferRegistry:
+        declared = with_not_produced(self, tree=tree)
+        snapshots.append(declared_shards(registry=declared))
+        return declared
+
+    monkeypatch.setattr(BufferRegistry, "with_not_produced", snapshotting)
     _solve(solver=_DonatingCounterSolver())
 
-    assert shard_identities(array=_TEMPLATES[-1].count) <= _REGISTRIES[0].snapshots[0]
+    assert shard_identities(array=_TEMPLATES[-1].count) <= snapshots[0]
 
 
 def test_the_donation_set_is_part_of_the_lowering_key() -> None:
@@ -454,3 +445,38 @@ def test_a_plan_donating_one_artifact_at_two_widths_of_one_program_is_accepted()
         )
         is None
     )
+
+
+def test_two_solves_cannot_observe_each_others_registrations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each solve starts from an empty registry value and threads only its own."""
+    register = backward_induction.register_rolled_inputs
+    seen: list[list[BufferRegistry]] = []
+    produced: list[list[BufferRegistry]] = []
+
+    def recording(
+        *,
+        inputs: SolveInputMappings,
+        next_period: int,
+        ledger: PlannedInputLiveness,
+        registry: BufferRegistry,
+    ) -> BufferRegistry:
+        returned = register(
+            inputs=inputs, next_period=next_period, ledger=ledger, registry=registry
+        )
+        seen[-1].append(registry)
+        produced[-1].append(returned)
+        return returned
+
+    monkeypatch.setattr(backward_induction, "register_rolled_inputs", recording)
+    for _ in range(2):
+        seen.append([])
+        produced.append([])
+        _solve(solver=_DonatingCounterSolver())
+
+    first_solve_values = {id(registry) for registry in produced[0] + seen[0]}
+    assert (
+        [not solve[0].keys_by_shard for solve in seen],
+        first_solve_values.isdisjoint(id(registry) for registry in seen[1]),
+    ) == ([True, True], True)

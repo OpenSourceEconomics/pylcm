@@ -93,6 +93,11 @@ artifact channels of `KernelOutput`. For example, publish a continuation with
 `ActionOutput(actions=frozendict({"consumption": values}))`. Use tuples for ordered axis
 names and frozensets for unordered artifact requirements.
 
+A NumPy array in `KernelOutput.value` or `ActionOutput.actions` must refuse writes: mark
+it read-only with `array.setflags(write=False)` before returning it, or return a JAX
+array. PyLCM refuses a writable NumPy array there with a `TypeError` rather than copying
+it, since value arrays can be large.
+
 ```python
 import dataclasses
 
@@ -441,6 +446,15 @@ pinned to one device is not, so any read whose two ends are not both mesh-named 
 copy onto the required placement, whether the stored value was sharded or not. A pair
 that agrees on mesh and axes while differing in some other attribute takes the
 conservative reading — a recorded representation change, not a silent no-op.
+
+The engine plans these operators whatever the program's disposition. With several
+devices, regimes active in the same period may run on different devices, and a read of a
+value stored on devices other than the reading program's is then one of the copies
+above. A `DENSE` program that makes such a read is executed as a `PLANNED` program
+without axes: the same body at its one full width, with its reads transferred, so a
+solver declares its reads and nothing more. A `HOST_DRIVEN` program's loop dispatches it
+repeatedly, so its read across devices is refused while the period is planned, with an
+`ExecutionPlanningError` that names the regime, the core, the read and both device sets.
 
 The table is total over the layout pairs the planner produces, so a declared read always
 has exactly one operator. The last row is the one pair no single collective serves: two

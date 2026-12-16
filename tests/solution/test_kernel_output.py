@@ -152,8 +152,16 @@ def test_kernel_output_is_public_dependency_safe_and_defensively_immutable() -> 
     with pytest.raises(TypeError):
         output.continuations[key] = "changed"  # ty: ignore[invalid-assignment]
 
-    numpy_output = KernelOutput(value=np.asarray([2.0], dtype=np.float32))
-    assert isinstance(numpy_output.value, np.ndarray)
+    numpy_value = np.asarray([2.0], dtype=np.float32)
+    numpy_value.setflags(write=False)
+    numpy_output = KernelOutput(value=numpy_value)
+    assert numpy_output.value is numpy_value
+
+
+def test_kernel_output_refuses_a_writable_numpy_value() -> None:
+    """A solver keeps no write access to a value pylcm reads; pylcm does not copy."""
+    with pytest.raises(TypeError, match=r"KernelOutput\.value.*setflags"):
+        KernelOutput(value=np.asarray([2.0], dtype=np.float32))
 
 
 def test_kernel_output_value_annotation_matches_runtime_float_contract() -> None:
@@ -240,8 +248,10 @@ def test_the_consumer_reads_the_declared_continuation() -> None:
 
 
 def test_the_consumer_normalizes_an_accepted_numpy_value_to_jax() -> None:
+    value = np.asarray([3.0], dtype=np.float32)
+    value.setflags(write=False)
     output = KernelOutput(
-        value=np.asarray([3.0], dtype=np.float32),
+        value=value,
         continuations=frozendict({EGM_CONTINUATION: _carry()}),
     )
 

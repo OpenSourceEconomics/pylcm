@@ -700,16 +700,21 @@ def _same_exact_artifact_contract(  # noqa: C901, PLR0911, PLR0912
                 return False
         return not unmatched
     if _is_exact_tuple(actual) and _is_exact_tuple(expected):
-        return len(actual) == len(expected) and all(
+        actual_entries: tuple[ArtifactContractValue, ...] = actual
+        expected_entries: tuple[ArtifactContractValue, ...] = expected
+        return len(actual_entries) == len(expected_entries) and all(
             _same_exact_artifact_contract(
                 actual=actual_item,
                 expected=expected_item,
                 _active_pairs=_active_pairs,
             )
-            for actual_item, expected_item in zip(actual, expected, strict=True)
+            for actual_item, expected_item in zip(
+                actual_entries, expected_entries, strict=True
+            )
         )
     if _is_exact_frozenset(actual) and _is_exact_frozenset(expected):
-        unmatched = list(expected)
+        expected_members: frozenset[ArtifactContractValue] = expected
+        unmatched = list(expected_members)
         for actual_item in actual:
             for index, expected_item in enumerate(unmatched):
                 if _same_exact_artifact_contract(

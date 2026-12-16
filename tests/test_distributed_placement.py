@@ -49,7 +49,7 @@ from _lcm.execution.runtime_sharding import runtime_shardings_match
 from _lcm.execution.scheduler import (
     BufferRegistry,
     PeriodTransferCache,
-    ReleaseRecord,
+    ReleaseOutcome,
     shares_a_buffer,
 )
 from _lcm.execution.value_transfer import (
@@ -240,7 +240,6 @@ class _WaveArguments(TypedDict, closed=True):
 
 
 class _CacheArguments(TypedDict, closed=True):
-    registry: scheduler.BufferRegistry
     consumer_counts: frozendict[tuple[Hashable, Hashable], int]
     release_enabled: NotRequired[bool]
     logger: NotRequired[logging.Logger]
@@ -1362,13 +1361,19 @@ class _RecordingTransferCache(PeriodTransferCache):
             self.log.copies.append(array)
 
     def commit_consumer(
-        self, *, key: tuple[Hashable, Hashable], pending_outputs: tuple[jax.Array, ...]
-    ) -> tuple[ReleaseRecord, ...]:
+        self,
+        *,
+        key: tuple[Hashable, Hashable],
+        pending_outputs: tuple[jax.Array, ...],
+        registry: BufferRegistry,
+    ) -> ReleaseOutcome:
         """Commit, then record whether the period's copy is already deleted."""
-        records = super().commit_consumer(key=key, pending_outputs=pending_outputs)
+        outcome = super().commit_consumer(
+            key=key, pending_outputs=pending_outputs, registry=registry
+        )
         if self.log.copies:
             self.log.deleted_after_commit.append(self.log.copies[-1].is_deleted())
-        return records
+        return outcome
 
 
 class _RecordingTransferCacheFactory:
@@ -1994,7 +1999,6 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
         core = dataclasses.replace(
             core,
             transfer_cache=PeriodTransferCache(
-                registry=BufferRegistry(),
                 consumer_counts=frozendict({(address, required): 1}),
             ),
         )

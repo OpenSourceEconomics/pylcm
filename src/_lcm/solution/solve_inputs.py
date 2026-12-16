@@ -150,15 +150,15 @@ def register_rolled_inputs(
     next_period: int,
     ledger: PlannedInputLiveness,
     registry: BufferRegistry,
-) -> None:
-    """Register every known artifact key of the mappings on its current buffer.
+) -> BufferRegistry:
+    """Return `registry` with every known artifact key of the mappings registered.
 
-    Called once per period, after the roll and before the first dispatch, so a
-    buffer the roll carried forward is known under its new key before any count
-    on its old key can close.
+    Each key is registered on its current buffer. Called once per period, after
+    the roll and before the first dispatch, so a buffer the roll carried forward
+    is known under its new key before any count on its old key can close.
     """
     for regime_name, value in inputs.next_regime_to_V_arr.items():
-        _register_known(
+        registry = _register_known(
             registry=registry,
             ledger=ledger,
             array=value,
@@ -169,7 +169,7 @@ def register_rolled_inputs(
             ),
         )
     for (source_name, target_name), value in inputs.next_edge_to_V_arr.items():
-        _register_known(
+        registry = _register_known(
             registry=registry,
             ledger=ledger,
             array=value,
@@ -187,7 +187,7 @@ def register_rolled_inputs(
         if not isinstance(artifact_key, ArtifactKey):
             continue
         for leaf_path, leaf in payload.leaves().items():
-            _register_known(
+            registry = _register_known(
                 registry=registry,
                 ledger=ledger,
                 array=leaf,
@@ -199,6 +199,7 @@ def register_rolled_inputs(
                     leaf_path=leaf_path,
                 ),
             )
+    return registry
 
 
 def _register_known(
@@ -207,11 +208,12 @@ def _register_known(
     ledger: PlannedInputLiveness,
     array: ContinuationLeaf,
     artifact: ValueArtifactAddress,
-) -> None:
+) -> BufferRegistry:
     """Register actual arrays only when the ledger plans their artifact key."""
     if not ledger.is_known(artifact=artifact):
-        return
+        return registry
     if not isinstance(array, jax.Array):
         raise TypeError("Runtime continuation storage requires actual arrays.")
-    if not array.is_deleted():
-        registry.register(array=array, artifact=artifact)
+    if array.is_deleted():
+        return registry
+    return registry.with_registered(array=array, artifact=artifact)

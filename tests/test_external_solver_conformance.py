@@ -3,6 +3,10 @@
 import ast
 import dataclasses
 import functools
+import os
+import subprocess
+import sys
+import textwrap
 from collections.abc import Callable
 from pathlib import Path
 from typing import NotRequired, Unpack, cast
@@ -2689,10 +2693,161 @@ def test_declared_value_reads_feed_the_core_the_stored_next_values() -> None:
         )
 
 
+_TWO_DEVICE_SCRIPT = textwrap.dedent(
+    """
+    import dataclasses
+    import sys
+
+    import jax
+    import numpy as np
+
+    from lcm.exceptions import ExecutionPlanningError
+    from lcm.solvers import CoreExecutionDisposition
+    from tests import test_external_solver_conformance as t
+    from tests.conformance_solver import TargetValueSolver
+
+    n_devices, out = int(sys.argv[1]), sys.argv[2]
+    disposition = CoreExecutionDisposition(sys.argv[3])
+    assert jax.device_count() == n_devices, jax.devices()
+
+
+    class FixedDispositionSolver(TargetValueSolver):
+        # Declares its reads and gives every program one disposition, whatever
+        # the placement: nothing else.
+        def build_period_kernels(self, *, context):
+            kernels = super().build_period_kernels(context=context)
+            fixed = {
+                period: dataclasses.replace(
+                    kernel,
+                    programs=type(kernel.programs)(
+                        {
+                            name: dataclasses.replace(
+                                program,
+                                disposition=disposition,
+                                disposition_reason="one_row_per_state_node",
+                            )
+                            for name, program in kernel.programs.items()
+                        }
+                    ),
+                )
+                for period, kernel in kernels.period_kernels.items()
+            }
+            return dataclasses.replace(
+                kernels, period_kernels=type(kernels.period_kernels)(fixed)
+            )
+
+
+    model = t._model(solver=FixedDispositionSolver())
+    placed = {
+        name: model._regimes[name].solution.submesh_device_ids
+        for name in ("active", "retired")
+    }
+    if n_devices > 1:
+        # The condition under test: `active` reads `retired` on another device.
+        assert placed["active"] != placed["retired"], placed
+    try:
+        solution = model.solve(params=t._PARAMS, log_level="off")
+    except ExecutionPlanningError as error:
+        print("REFUSED", error)
+        raise SystemExit(0)
+    np.savez(
+        out,
+        **{
+            f"{period}/{regime}": np.asarray(value)
+            for period, by_regime in solution.values.items()
+            for regime, value in by_regime.items()
+        },
+    )
+    print("PLACED-OK", placed)
+    """
+)
+
+
+def _solve_in_child(
+    *, n_devices: int, out: Path, disposition: CoreExecutionDisposition
+) -> subprocess.CompletedProcess[str]:
+    env = {
+        **os.environ,
+        "XLA_FLAGS": f"--xla_force_host_platform_device_count={n_devices}",
+        "JAX_NUM_CPU_DEVICES": str(n_devices),
+        "JAX_PLATFORMS": "cpu",
+    }
+    result = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-c",
+            _TWO_DEVICE_SCRIPT,
+            str(n_devices),
+            str(out),
+            disposition.value,
+        ],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        check=False,
+        timeout=600,
+    )
+    assert result.returncode == 0, result.stderr[-4000:] + result.stdout[-2000:]
+    return result
+
+
+def _stored(path: Path) -> dict[str, np.ndarray]:
+    with np.load(path, allow_pickle=False) as stored:
+        return {key: stored[key] for key in stored.files}
+
+
+def test_a_dense_read_of_a_target_on_another_device_matches_one_device(
+    tmp_path: Path,
+) -> None:
+    """A dense program that only declares its read is served across devices.
+
+    `active` reads `retired`'s value from another device; the engine plans that
+    transfer whatever the program's disposition, and the solved values are
+    bitwise those of one device.
+    """
+    dense = CoreExecutionDisposition.DENSE
+    _solve_in_child(n_devices=1, out=tmp_path / "one.npz", disposition=dense)
+    result = _solve_in_child(n_devices=2, out=tmp_path / "two.npz", disposition=dense)
+    assert "PLACED-OK" in result.stdout, result.stdout[-2000:]
+    reference = _stored(tmp_path / "one.npz")
+    placed = _stored(tmp_path / "two.npz")
+    assert placed.keys() == reference.keys()
+    for key, expected in reference.items():
+        np.testing.assert_array_equal(placed[key], expected, err_msg=key)
+
+
+def test_a_host_driven_read_of_a_target_on_another_device_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A host loop's repeated dispatches cannot take a planned transfer."""
+    result = _solve_in_child(
+        n_devices=2,
+        out=tmp_path / "two.npz",
+        disposition=CoreExecutionDisposition.HOST_DRIVEN,
+    )
+    assert (
+        "REFUSED Regime 'active', core 'values', period 0 runs on devices [0] and "
+        "has disposition 'host_driven', but it reads "
+    ) in result.stdout, result.stdout[-2000:]
+    assert "on devices [1]" in result.stdout, result.stdout[-2000:]
+
+
 def test_solver_output_requires_immutable_actions() -> None:
     """Reject mutable actions before returning a replay result."""
     with pytest.raises(TypeError):
         ActionOutput(actions=cast("frozendict[str, FloatND]", {}))
+
+
+def test_solver_output_refuses_a_writable_numpy_action() -> None:
+    """A writable action array is refused with what the solver author must do."""
+    read_only = np.asarray([0.5])
+    read_only.setflags(write=False)
+    ActionOutput(actions=frozendict({"consumption": read_only}))
+    with pytest.raises(
+        TypeError, match=r"ActionOutput\.actions\['consumption'\].*setflags"
+    ):
+        ActionOutput(actions=frozendict({"consumption": np.asarray([0.5])}))
 
 
 def test_kernel_output_requires_immutable_replay() -> None:

@@ -1004,3 +1004,33 @@ def test_complete_mixed_runtime_mask_uses_current_law_parameters() -> None:
             jnp.stack(tuple(physical[name] for name in group.order)),
             2 * jnp.asarray(scales),
         )
+
+
+@pytest.mark.parametrize("record", [sh.BaseInnovations, sh.PhysicalValues])
+def test_typed_payload_keeps_a_read_only_copy_of_a_numpy_array(
+    record: type[sh.BaseInnovations | sh.PhysicalValues],
+) -> None:
+    """A write to the caller's array cannot reach the record, nor one to its own."""
+    supplied = np.asarray([0.25, 0.75])
+    wrapped = record(values=supplied)
+    supplied[0] = 0.5
+
+    values = wrapped.values
+    assert isinstance(values, np.ndarray)
+    np.testing.assert_array_equal(values, [0.25, 0.75])
+    assert supplied.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        values[0] = 0.0
+
+
+def test_law_keeps_no_reference_to_a_caller_numpy_array() -> None:
+    """A fixed law parameter is stored as floats, detached from the caller's array."""
+    probs = np.asarray([0.25, 0.75])
+    sigma = np.asarray(0.5)
+    discrete = sh.Discrete(categories=Offer, probs=probs)
+    normal = sh.Normal(mu=0.0, sigma=sigma)
+    probs[0] = 0.5
+    sigma[...] = 2.0
+
+    assert discrete.probs == (0.25, 0.75)
+    assert normal.sigma == 0.5

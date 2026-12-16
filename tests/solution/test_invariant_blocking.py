@@ -21,7 +21,11 @@ import pytest
 from _lcm.engine import SolutionPhase
 from _lcm.execution.core_program import ReducedAxis, TiledOutputAxis, core_program_graph
 from _lcm.execution.execution_plan import CorePlanRecord
-from _lcm.execution.scheduler import PeriodTransferCache, ReleaseRecord
+from _lcm.execution.scheduler import (
+    BufferRegistry,
+    PeriodTransferCache,
+    ReleaseOutcome,
+)
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.solution import backward_induction
 from _lcm.state_action_space import StateActionSpace
@@ -890,15 +894,23 @@ def test_a_type_view_two_carriers_share_is_released_after_the_second_commit(
         *,
         key: tuple[Hashable, Hashable],
         pending_outputs: tuple[jax.Array, ...],
-    ) -> tuple[ReleaseRecord, ...]:
-        released = commit(self, key=key, pending_outputs=pending_outputs)
-        commits.append((key, len(released)))
+        registry: BufferRegistry,
+    ) -> ReleaseOutcome:
+        released = commit(
+            self, key=key, pending_outputs=pending_outputs, registry=registry
+        )
+        commits.append((key, len(released.records)))
         return released
 
     monkeypatch.setattr(PeriodTransferCache, "commit_consumer", observed)
-    _two_carrier_model(execution_config=_blocked()).solve(
-        params=_two_carrier_params(), log_level="off"
-    )
+    # One device: the carriers share a layout, so each type's view is one copy
+    # both read. On several devices they sit on different devices and each
+    # reads its own copy, which no shared-transfer commit counts.
+    _two_carrier_model(
+        execution_config=ExecutionConfig(
+            invariant_block_widths={"pref_type": 1}, devices=(0,)
+        )
+    ).solve(params=_two_carrier_params(), log_level="off")
 
     by_view: dict[tuple[Hashable, Hashable], list[int]] = {}
     for key, n_released in commits:

@@ -47,6 +47,7 @@ from _lcm.simulation.residency import (
     union_buffer_footprints,
 )
 from _lcm.simulation.solution_copies import copy_solution_leaf
+from _lcm.solution.continuation_target import TransitionTargetParamsReader
 from _lcm.solution.host_values import StoredPolicies, StoredValues
 from _lcm.typing import (
     FlatEdgeParams,
@@ -299,17 +300,31 @@ class SimulationEntryAllocations:
         self.solve_parameter_views = frozendict()
         self._set_stage(name="query_solve_params", tree=self.solve_parameter_views)
         for owner, regime in regimes.items():
-            namespaces = frozenset(
+            query_namespaces = frozenset(
                 name
                 for kernel in regime.solution.period_kernels.values()
                 for program in core_program_graph(kernel=kernel).values()
                 for name in query_parameter_namespaces(builder=program.argument_builder)
             )
+            devices = _parameter_devices(regime=regime)
+            # A reader of its transition targets' params needs each target's
+            # root on its own devices; a target placed elsewhere is copied here.
+            target_namespaces = frozenset(
+                name
+                for kernel in regime.solution.period_kernels.values()
+                for program in core_program_graph(kernel=kernel).values()
+                if isinstance(
+                    builder := program.argument_builder, TransitionTargetParamsReader
+                )
+                for name in builder.transition_target_names
+                if _parameter_devices(regime=regimes[name]) != devices
+            )
+            namespaces = query_namespaces | target_namespaces
             if not namespaces:
                 continue
             parameters = dict(flat_params)
             namespace_values = dict(flat_namespaces(flat_params))
-            for name in namespaces & regimes.keys():
+            for name in query_namespaces & regimes.keys():
                 parameters[name] = frozendict(
                     {
                         **regimes[name].solution.resolved_fixed_params,
@@ -327,9 +342,6 @@ class SimulationEntryAllocations:
             originals = self._publish_query_view(
                 owner=owner, parameters=frozendict(parameters), edges=frozendict(edges)
             )
-            devices = regime.solution.placed_devices()
-            if not regime.solution.sharded_state_names:
-                devices = devices[:1]
             for path, values in tuple(flat_namespaces(originals)):
                 if path[-1] not in namespaces:
                     continue
@@ -683,6 +695,12 @@ def _pad_initial_leaf(*, array: jax.Array, pad: int) -> jax.Array:
     """Duplicate the last row with the existing repeat and concatenate operations."""
     pad_block = jnp.repeat(array[-1:], pad, axis=0)
     return jnp.concatenate([array, pad_block], axis=0)
+
+
+def _parameter_devices(*, regime: Regime) -> tuple[jax.Device, ...]:
+    """Return the devices a regime's parameter roots are committed to."""
+    devices = regime.solution.placed_devices()
+    return devices if regime.solution.sharded_state_names else devices[:1]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

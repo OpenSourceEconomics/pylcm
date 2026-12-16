@@ -1,5 +1,6 @@
 """Intrinsic process dependencies and query identity survive graph-only scope."""
 
+import json
 from copy import deepcopy
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
@@ -854,7 +855,8 @@ def source_only_draw_report() -> dict[str, JSONValue]:
         fixed_params={"discount_factor": 1.0},
         enable_jit=False,
     )
-    return find_regimes(model, facts_backend="metadata")
+    # The report is frozen; the test edits a plain copy of its declarations.
+    return json.loads(json.dumps(find_regimes(model, facts_backend="metadata")))
 
 
 def _create_source_only_draw_capture(*, axis: StateName) -> dict[str, JSONValue]:

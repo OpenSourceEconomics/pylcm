@@ -1205,8 +1205,8 @@ def test_derived_program_is_chosen_under_the_model_lock_and_dispatched_outside_i
 
 @pytest.mark.parametrize(
     "outputs",
-    [jnp.zeros(2), (jnp.zeros(2), np.zeros(2)), ((jnp.zeros(2),),)],
-    ids=["array", "host_array_item", "nested_tuple"],
+    [jnp.zeros(2), (jnp.zeros(2), np.float64(0.0)), ((jnp.zeros(2),),)],
+    ids=["array", "host_scalar_item", "nested_tuple"],
 )
 def test_a_lookup_program_output_that_is_no_flat_tuple_of_arrays_is_refused(
     outputs: PytreeValue,

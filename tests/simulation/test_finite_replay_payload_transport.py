@@ -49,6 +49,28 @@ class _Call:
     n_agents: int
 
 
+def _own_copy(leaf: PytreeValue) -> PytreeValue:
+    if isinstance(leaf, jax.Array):
+        return jax.device_put(leaf, may_alias=False)
+    return leaf
+
+
+def _retained(arguments: CoreArguments) -> CoreArguments:
+    """Keep the call's operands alive past the period that owns them.
+
+    A value read from a regime on another device reaches the dispatch as a
+    transfer copy the engine releases once the period's last reader commits, so
+    a later re-dispatch holds its own copy. The payload stays the dispatched
+    object: its leaves are what the correspondence checks compare.
+    """
+    return frozendict(
+        {
+            name: value if name == "payload" else jax.tree.map(_own_copy, value)
+            for name, value in arguments.items()
+        }
+    )
+
+
 @dataclass(frozen=True, kw_only=True, eq=False)
 class _RecordingRuntime(SimulationRuntime):
     calls: list[_Call] = field(default_factory=list)
@@ -78,7 +100,7 @@ class _RecordingRuntime(SimulationRuntime):
             self.calls.append(
                 _Call(
                     program=program,
-                    arguments=arguments,
+                    arguments=_retained(arguments),
                     result=result,
                     n_agents=n_agents,
                 )

@@ -176,7 +176,10 @@ def _save_cpu_checkpoint(
     placement = cpu
     if named:
         placement = jax.sharding.NamedSharding(
-            jax.sharding.Mesh(np.asarray(jax.local_devices(backend="cpu")), ("agent",)),
+            # Two agent rows divide across at most two devices.
+            jax.sharding.Mesh(
+                np.asarray(jax.local_devices(backend="cpu")[:2]), ("agent",)
+            ),
             jax.sharding.PartitionSpec("agent", None),
         )
     # The regime's one member `"self"` is the trailing value axis.

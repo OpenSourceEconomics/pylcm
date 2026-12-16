@@ -121,10 +121,30 @@ class _EagerCore:
             with jax.default_device(self.device):
                 if self.mesh is not None:
                     with jax.set_mesh(self.mesh):
-                        return self.function(**placed)
-                return self.function(**placed)
+                        output = self.function(**placed)
+                else:
+                    output = self.function(**placed)
         finally:
             placement.results = frozendict()
+        # A leaf the body built from constants alone is born uncommitted on the
+        # default device, and JAX would move it to whatever committed operand it
+        # meets later: commit it to the core's placement, so it never leaves
+        # without a declared read.
+        if not any(
+            isinstance(leaf, jax.Array) and not leaf.committed
+            for leaf in jax.tree.leaves(output)
+        ):
+            return output
+        return jax.tree.map(self._committed, output)
+
+    def _committed[Leaf](self, leaf: Leaf) -> Leaf | jax.Array:
+        """Return `leaf` committed to the core's placement, replicated on a mesh."""
+        if not isinstance(leaf, jax.Array) or leaf.committed:
+            return leaf
+        return jax.device_put(
+            leaf,
+            self.device if self.mesh is None else jax.NamedSharding(self.mesh, jax.P()),
+        )
 
     def place_operand(
         self, *, value: PytreeValue, template: jax.ShapeDtypeStruct

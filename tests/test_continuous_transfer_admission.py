@@ -28,7 +28,6 @@ from _lcm.execution.footprint import ResidentInventory, concrete_device_bytes
 from _lcm.execution.output_layout import VALUE, PlannedCore, resolve_output_layout
 from _lcm.execution.pending_work import PendingSolveWork
 from _lcm.execution.scheduler import (
-    BufferRegistry,
     PeriodTransferCache,
     shares_a_buffer,
 )
@@ -215,7 +214,6 @@ def _core(*, case: _Case, owner: PendingSolveWork, shared: bool) -> PlannedCore:
     transfer = case.transfers[0]
     cache = (
         PeriodTransferCache(
-            registry=BufferRegistry(),
             consumer_counts=frozendict(
                 {(transfer.target, transfer.source_sharding): 1}
             ),

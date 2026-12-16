@@ -6,6 +6,8 @@ target regime each active period continues into, and bind or admit the union
 of the source's and target's flat params in the kernel build.
 """
 
+from typing import Protocol, runtime_checkable
+
 from dags.tree import qname_from_tree_path
 
 from _lcm.params.edges import regime_kernel_params
@@ -50,6 +52,19 @@ def period_to_continuation_target(
             raise RegimeInitializationError(msg)
         result[period] = reached[0]
     return frozendict(result)
+
+
+@runtime_checkable
+class TransitionTargetParamsReader(Protocol):
+    """An argument builder that passes its transition targets' params to its core.
+
+    Its program reads `union_free_params` over `transition_target_names`, so a
+    target's parameter root is an operand of the reader's core. Where the target
+    runs on other devices, the reader needs its own copy of that root.
+    """
+
+    transition_target_names: tuple[RegimeName, ...]
+    """Names of the regime's transition targets, whose params are unioned in."""
 
 
 def union_free_params(

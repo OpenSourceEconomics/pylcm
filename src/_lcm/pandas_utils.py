@@ -94,9 +94,11 @@ from lcm.typing import (
 _JOINT_TRANSITION_ROLE_PARAM_QNAME_DEPTH = 4
 
 # A params node between broadcast and canonicalization: a user-form leaf or
-# mapping, or an entry a leaf holds, with every Series and `TimeVarying`
-# replaced by its JAX array.
-type _ConvertedParamsNode = UserParamsNode | LeafEntry | ValueND
+# mapping, an entry a leaf holds, or a frozen level of converted nodes (the
+# `edges` level), with every Series and `TimeVarying` replaced by its JAX array.
+type _ConvertedParamsNode = (
+    UserParamsNode | LeafEntry | ValueND | frozendict[str, _ConvertedParamsNode]
+)
 
 # A regime slot whose callable may read a parameter: a function, a `ByAge`
 # schedule of laws, or a `Phased` pair of those.

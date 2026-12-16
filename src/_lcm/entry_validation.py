@@ -26,6 +26,7 @@ from types import NoneType, UnionType
 from typing import (
     Annotated,
     Any,
+    Protocol,
     TypeAliasType,
     Union,
     get_args,
@@ -352,8 +353,20 @@ def _hint_name(hint: object) -> str:  # noqa: PAN001 - any annotation object
     return re.sub(r"\b(?:\w+\.)+(\w+)", r"\1", repr(hint))
 
 
+class EntryCheck(Protocol):
+    """A check of a call's bound arguments, run before the call itself."""
+
+    def __call__(
+        self,
+        *,
+        arguments: frozendict[str, object],  # noqa: PAN001 - the bound arguments, any values
+        signature: inspect.Signature,
+    ) -> None:
+        """Raise on a wrong entry of `arguments`, read against `signature`."""
+
+
 def checked_first[**P, R](
-    check: Callable[[frozendict[str, object]], None],  # noqa: PAN001 - the bound arguments, any values
+    check: EntryCheck,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """Run `check` on a call's bound arguments before the call itself.
 
@@ -361,8 +374,9 @@ def checked_first[**P, R](
     wrapper samples one item and refuses it with its own message.
 
     Args:
-        check: Receives the bound arguments by parameter name and raises on a
-            wrong entry.
+        check: Receives the bound arguments by parameter name and the decorated
+            function's own signature, read once here, and raises on a wrong
+            entry.
 
     Returns:
         A decorator for the function whose calls `check` precedes.
@@ -381,7 +395,7 @@ def checked_first[**P, R](
             except TypeError:
                 # A call the signature cannot take raises its own error below.
                 return function(*args, **kwargs)
-            check(arguments)
+            check(arguments=arguments, signature=signature)
             return function(*args, **kwargs)
 
         return call_checked_first
@@ -409,7 +423,12 @@ def check_fields_first[C: type[DataclassInstance]](
     def decorate(cls: C) -> C:
         hints = {item.name: item.type for item in dataclasses.fields(cls)}
 
-        def check(arguments: frozendict[str, object]) -> None:  # noqa: PAN001 - any supplied values
+        def check(
+            *,
+            arguments: frozendict[str, object],  # noqa: PAN001 - any supplied values
+            signature: inspect.Signature,
+        ) -> None:
+            del signature  # the fields' annotations are the declared types
             if messages := tuple(
                 message
                 for name in fields
@@ -431,18 +450,18 @@ def check_fields_first[C: type[DataclassInstance]](
 
 def fail_if_arguments_mistyped(
     *,
-    declared_by: Callable[..., object],  # noqa: PAN001 - any callable
+    signature: inspect.Signature,
     label: str,
     error: type[Exception],
     arguments: frozendict[str, object],  # noqa: PAN001 - any supplied argument
 ) -> None:
     """Raise `error` naming every wrong entry of the given call arguments.
 
-    Each argument is held to the annotation of the same-named parameter of
-    `declared_by`, the callable that receives it as the user wrote it; the
+    Each argument is held to the annotation of the same-named parameter in
+    `signature`, that of the callable receiving it as the user wrote it; the
     messages follow its parameter order.
     """
-    parameters = inspect.signature(declared_by).parameters
+    parameters = signature.parameters
     if unknown := frozenset(arguments) - frozenset(parameters):
         msg = f"{label} has no parameter {sorted(unknown)}"
         raise TypeError(msg)

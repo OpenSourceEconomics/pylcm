@@ -1610,3 +1610,28 @@ def test_nbegm_temporal_probe_respects_specialized_period_groups(
 class _ClockKwargs(TypedDict):
     ages: NotRequired[lcm.AgeGrid]
     n_periods: NotRequired[int]
+
+
+def test_time_varying_keeps_a_read_only_copy_of_a_numpy_array() -> None:
+    """A write to the caller's array cannot reach the record, nor one to its own."""
+    supplied = np.asarray([1.0, 2.0])
+    declared = lcm.TimeVarying(values=supplied, periods=(0, 1))
+    supplied[0] = 5.0
+
+    values = declared.values
+    assert isinstance(values, np.ndarray)
+    np.testing.assert_array_equal(values, [1.0, 2.0])
+    assert supplied.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        values[0] = 3.0
+
+
+def test_time_varying_profile_is_read_only() -> None:
+    """A profile gathered from a NumPy table is stored read-only."""
+    declared = lcm.TimeVarying.from_profile(
+        values=np.asarray([1.0, 2.0]), labels=("a", "b"), period_to_label={0: "b"}
+    )
+
+    values = declared.values
+    assert isinstance(values, np.ndarray)
+    assert not values.flags.writeable

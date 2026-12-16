@@ -25,6 +25,7 @@ from _lcm.execution.core_program import (
     materialize_core_program,
 )
 from _lcm.execution.output_layout import VALUE, OutputRoleTree, StateAxesLeading
+from _lcm.execution.value_transfer import ValueArtifactKind, ValueInputChannel
 from _lcm.solution.nbegm import _RideAlongNBEGMPeriodKernel
 from _lcm.typing import PytreeValue
 from lcm import ExecutionConfig
@@ -146,15 +147,23 @@ def test_the_graph_publishes_exactly_a_values_only_main_and_a_replay_program() -
         SIMULATION_POLICY: NBEGMGridPolicy
     }
     assert graph["replay"].replaces_program == "main"
-    for program in graph.values():
+    for name, program in graph.items():
         assert program.disposition is CoreExecutionDisposition.PLANNED
         assert program.disposition_reason is None
         assert program.requirements.axis_names == (CELL_AXIS,)
-        # A planned program's declared read is resolved into a transfer, and
-        # replacing a leaf inside a carry needs a pytree reconstruction the
-        # transfer runtime does not perform. The carry rows this kernel reads
-        # are therefore not declared here.
-        assert program.requirements.value_reads == ()
+        # Each program declares one read per published leaf of a reachable
+        # target's carry, so the transfer plan places every carry on the
+        # reading regime's devices.
+        reads = program.requirements.value_reads
+        assert reads
+        assert {read.target.kind for read in reads} == {
+            ValueArtifactKind.CONTINUATION_LEAF
+        }
+        assert {read.source.channel for read in reads} == {
+            ValueInputChannel.CONTINUATION_LEAF
+        }
+        assert {read.source.core_key for read in reads} == {name}
+        assert len({read.target for read in reads}) == len(reads)
 
 
 def _carry_role_leaves(roles: EGMCarry) -> dict[str, StateAxesLeading | None]:

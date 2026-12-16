@@ -755,24 +755,42 @@ def _check_approved_artifact_containers(
 
 
 def _validate_axes_and_leaves(
-    *, axes: tuple[AxisAuthority, ...], leaves: frozendict[TreePath, LeafAuthority]
+    *,
+    axes: tuple[AxisAuthority, ...],
+    leaves: frozendict[TreePath, LeafAuthority],
 ) -> None:
-    """Bind every leaf dimension to one exact named authoritative axis."""
-    axes_by_name = {axis.name: axis for axis in axes}
+    """Bind every leaf dimension to one exact named authoritative axis.
+
+    Every leaf is checked. The refusal names each defective leaf's first defect,
+    in the sorted order of the messages, so it does not depend on the order in
+    which `leaves` was written.
+    """
+    axes_by_name = frozendict({axis.name: axis for axis in axes})
     if len(axes_by_name) != len(axes):
         raise ValueError("ArtifactAuthority axis names must be unique.")
-    for leaf in leaves.values():
-        for size, axis_name in zip(leaf.shape, leaf.axis_names, strict=True):
-            axis = axes_by_name.get(axis_name)
-            if axis is None:
-                raise ValueError(
-                    f"Artifact leaf {leaf.path!r} names undeclared axis {axis_name!r}."
-                )
-            if axis.length != size:
-                raise ValueError(
-                    f"Artifact axis {axis_name!r} has length {axis.length}; leaf "
-                    f"{leaf.path!r} requires {size}."
-                )
+    defects = frozenset(
+        _leaf_axis_defect(leaf=leaf, axes_by_name=axes_by_name)
+        for leaf in leaves.values()
+    )
+    messages = sorted(defect for defect in defects if defect is not None)
+    if messages:
+        raise ValueError(" ".join(messages))
+
+
+def _leaf_axis_defect(
+    *, leaf: LeafAuthority, axes_by_name: frozendict[str, AxisAuthority]
+) -> str | None:
+    """Return the first dimension of `leaf` its named axis does not admit."""
+    for size, axis_name in zip(leaf.shape, leaf.axis_names, strict=True):
+        axis = axes_by_name.get(axis_name)
+        if axis is None:
+            return f"Artifact leaf {leaf.path!r} names undeclared axis {axis_name!r}."
+        if axis.length != size:
+            return (
+                f"Artifact axis {axis_name!r} has length {axis.length}; leaf "
+                f"{leaf.path!r} requires {size}."
+            )
+    return None
 
 
 def _payload_has_runtime_type(
@@ -810,11 +828,15 @@ def _copy_artifact_array_leaf(
         )
         if to_device:
             source_sharding = source_sharding.with_memory_kind("device")
+        # Without a target, `device_put` copies onto the leaf's own placement:
+        # an uncommitted leaf an eager core left on a non-default device stays
+        # on that device and uncommitted, where `jnp.array` would move it to
+        # the default device.
         copied = (
             (
                 jax.device_put(leaf, source_sharding)
                 if to_device
-                else jax.numpy.array(leaf, copy=True)
+                else jax.device_put(leaf, may_alias=False)
             )
             if array_copier is None
             else array_copier(leaf=leaf, label=label)

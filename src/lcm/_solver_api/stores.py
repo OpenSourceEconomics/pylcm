@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from typing import (
     TYPE_CHECKING,
     Annotated,
-    TypeGuard,
     cast,
 )
 
@@ -52,7 +51,6 @@ if TYPE_CHECKING:
         | frozendict[int, frozendict[RegimeName, _ValueEntry]]
     )
     type _ArtifactEntriesInput = frozendict[ArtifactRef, ArtifactPayload | _LazyEntry]
-    type _ValueStepInput = _ValueEntry | frozendict[RegimeName, _ValueEntry]
 else:
     # Solved models return JAX arrays. A store can also hold a NumPy value
     # until archive validation reports an unsupported dtype, such as longdouble.
@@ -72,8 +70,6 @@ else:
     # Validate the container before sampling could inspect an untrusted key.
     type _ValueEntriesInput = object
     type _ArtifactEntriesInput = object
-    # `_is_value_step` itself judges a step's entry, whatever was supplied.
-    type _ValueStepInput = object
 
 
 @beartype(conf=SOLVER_API_CONF)
@@ -147,13 +143,6 @@ class _ValueStepView(Mapping[RegimeName, FloatND]):
         if type(regime) is not str or not regime:
             return False
         return regime in self.store._regimes_by_step[self.step]  # noqa: SLF001
-
-
-def _is_value_step(
-    value: _ValueStepInput,
-) -> TypeGuard[frozendict[RegimeName, _ValueEntry]]:
-    """Return whether a nested store entry is exactly one step's regime table."""
-    return type(value) is frozendict
 
 
 @beartype(conf=SOLVER_API_CONF)
@@ -258,7 +247,10 @@ class ValueStore(Mapping[int, _ValueStepView]):
         else:
             for step, regime_to_value in items:
                 exact_step = _require_exact_value_step(step)
-                if not _is_value_step(regime_to_value):
+                if (
+                    not isinstance(regime_to_value, frozendict)
+                    or type(regime_to_value) is not frozendict
+                ):
                     raise TypeError(
                         f"ValueStore step {exact_step} must map to a frozendict of "
                         "regime names to values."

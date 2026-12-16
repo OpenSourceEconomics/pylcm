@@ -246,7 +246,9 @@ class _CounterSolver(Solver):
     def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
         """Declare one dense program per active period, reading the count leaf."""
         regime_name = context.regime_name
-        template = _ReadableCounter(count=jnp.zeros(()))
+        template = context.place_on_regime_devices(
+            template=_ReadableCounter(count=jnp.zeros(()))
+        )
         kernels = {}
         for period in context.regimes_to_active_periods[regime_name]:
             program = CoreProgram(

@@ -8,7 +8,11 @@ regime that declares `GridSearch` switched to `FactoredGridSearch`. Both are sol
 import contextlib
 import dataclasses
 import functools
+import os
 import pickle
+import subprocess
+import sys
+import textwrap
 from collections.abc import Callable, Generator, Hashable, Mapping
 from pathlib import Path
 from typing import Concatenate, Literal, cast
@@ -2246,3 +2250,70 @@ def test_a_draw_whose_mixed_weight_underflows_still_reads_minus_inf() -> None:
         tables.contract(weights=(mixed,), x=values, out_axes=())
     )
     assert expectation.value == -jnp.inf
+
+
+_TWO_DEVICE_SCRIPT = textwrap.dedent(
+    """
+    import sys
+
+    import jax
+    import numpy as np
+
+    from tests.solution import test_factored_grid_search as t
+    from tests.test_models import factored_grid_search_models as fm
+
+    n_devices, out = int(sys.argv[1]), sys.argv[2]
+    assert jax.device_count() == n_devices, jax.devices()
+    with t._factored_regimes():
+        model, params = fm.divorce_model("actions_stay")
+    placed = {
+        name: model._regimes[name].solution.submesh_device_ids
+        for name in ("couple", "single_her")
+    }
+    if n_devices > 1:
+        # The condition under test: `couple` reads the value of a regime on
+        # another device.
+        assert placed["couple"] != placed["single_her"], placed
+    values = t._values(model=model, params=params)
+    np.savez(out, **{f"{period}/{regime}": v for (period, regime), v in values.items()})
+    print("PLACED-OK", placed)
+    """
+)
+
+
+def _values_in_child(*, n_devices: int, out: Path) -> dict[str, np.ndarray]:
+    env = {
+        **os.environ,
+        "XLA_FLAGS": f"--xla_force_host_platform_device_count={n_devices}",
+        "JAX_NUM_CPU_DEVICES": str(n_devices),
+        "JAX_PLATFORMS": "cpu",
+    }
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _TWO_DEVICE_SCRIPT, str(n_devices), str(out)],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[2],
+        env=env,
+        check=False,
+        timeout=600,
+    )
+    assert result.returncode == 0, result.stderr[-4000:] + result.stdout[-2000:]
+    assert "PLACED-OK" in result.stdout, result.stdout[-2000:]
+    with np.load(out, allow_pickle=False) as stored:
+        return {key: stored[key] for key in stored.files}
+
+
+def test_a_read_of_a_value_on_another_device_matches_one_device(
+    *, tmp_path: Path
+) -> None:
+    """A factored regime reads a target placed on another device, as on one device.
+
+    On two devices the co-active `couple` and `single_her` take different devices,
+    so the value `couple` reads reaches it through a planned transfer, and the
+    solved values are bitwise those of one device.
+    """
+    reference = _values_in_child(n_devices=1, out=tmp_path / "one.npz")
+    placed = _values_in_child(n_devices=2, out=tmp_path / "two.npz")
+    assert placed.keys() == reference.keys()
+    for key, expected in reference.items():
+        np.testing.assert_array_equal(placed[key], expected, err_msg=key)

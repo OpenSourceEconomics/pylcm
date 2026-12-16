@@ -62,8 +62,22 @@ def _calls(*, source: PythonSource, name: str) -> bool:
 
 
 def _reaches_public_model(*, source: PythonSource) -> bool:
-    """Recognize a call to `Model`, plain or as an attribute."""
-    return _calls(source=source, name="Model")
+    """Recognize a call to `Model`, plain, as an attribute or bound by `partial`."""
+    if _calls(source=source, name="Model"):
+        return True
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.Call)
+            and (getattr(node.func, "id", None) or getattr(node.func, "attr", None))
+            == "partial"
+            and node.args
+            and (
+                getattr(node.args[0], "id", None) or getattr(node.args[0], "attr", None)
+            )
+            == "Model"
+        ):
+            return True
+    return False
 
 
 #: What a module writes when it exercises the collective / gated-edge surface.
@@ -183,6 +197,9 @@ def test_the_census_reads_syntax_not_text(
         ("Model(regimes={})", True),
         ("lcm.Model(regimes={})", True),
         ("build_model(regimes={})", False),
+        ("partial(Model, regimes={})", True),
+        ("functools.partial(lcm.Model, regimes={})", True),
+        ("partial(build_model, regimes={})", False),
         ('"""Builds no Model, only mentions one."""', False),
     ],
 )

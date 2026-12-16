@@ -948,6 +948,18 @@ def test_collect_array_tree_leaf_sizes_orders_leaves_by_size_descending() -> Non
     assert [(leaf.shape, leaf.n_bytes) for leaf in leaves] == [((100,), 400), ((2,), 8)]
 
 
+def test_collect_array_tree_leaf_sizes_ranks_ties_by_path() -> None:
+    """Equal sizes are ranked by path, not by the order the tree was written in."""
+    tree = {
+        "regime_B": {"v": jnp.zeros((2,), dtype=jnp.float32)},
+        "regime_A": {"v": jnp.zeros((2,), dtype=jnp.float32)},
+    }
+
+    leaves = _collect_array_tree_leaf_sizes(tree=tree)
+
+    assert [leaf.path for leaf in leaves] == ["regime_A.v", "regime_B.v"]
+
+
 def test_collect_array_tree_leaf_sizes_returns_a_tuple() -> None:
     """The leaf records come back as an immutable sequence."""
     tree = {"regime_A": {"big": jnp.zeros((2,), dtype=jnp.float32)}}

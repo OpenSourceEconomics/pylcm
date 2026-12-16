@@ -426,7 +426,10 @@ class _CountingSolver(Solver):
         return SolutionKernels(
             period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
-                template=_Counter(count=jnp.zeros(())), artifact_key=_COUNTER
+                template=context.place_on_regime_devices(
+                    template=_Counter(count=jnp.zeros(()))
+                ),
+                artifact_key=_COUNTER,
             ),
             replay_route=DeclaredReplay.GRID_RECOMPUTATION,
         )
@@ -644,7 +647,10 @@ class _MislabellingSolver(Solver):
         return SolutionKernels(
             period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
-                template=_Counter(count=jnp.zeros(())), artifact_key=_COUNTER
+                template=context.place_on_regime_devices(
+                    template=_Counter(count=jnp.zeros(()))
+                ),
+                artifact_key=_COUNTER,
             ),
             replay_route=DeclaredReplay.GRID_RECOMPUTATION,
         )
@@ -698,7 +704,9 @@ class _ValueOnlySolver(WealthSolver):
         return dataclasses.replace(
             kernels,
             continuation_spec=ContinuationSpec(
-                template=_ValueOnlyPayload(rows=_WEALTH.to_jax()),
+                template=context.place_on_regime_devices(
+                    template=_ValueOnlyPayload(rows=_WEALTH.to_jax())
+                ),
                 artifact_key=EGM_CONTINUATION,
             ),
         )
@@ -728,7 +736,9 @@ class _OpaqueSolver(WealthSolver):
         return dataclasses.replace(
             kernels,
             continuation_spec=ContinuationSpec(
-                template=_UnreadableCarry(count=jnp.asarray(0.0)),
+                template=context.place_on_regime_devices(
+                    template=_UnreadableCarry(count=jnp.asarray(0.0))
+                ),
                 artifact_key=EGM_CONTINUATION,
             ),
         )

@@ -42,6 +42,18 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `lcm.regime.decompose_functions` always returns a new `frozendict`. A mapping
   without a `CollectiveUtility` comes back with the same entries rather than as
   the object passed in.
+- `lcm.graphs.find_regimes`, `lcm.graphs.layout_curve` and
+  `LinearRegimeCostModel.as_recommendation` return frozen JSON trees: `frozendict`
+  objects and `tuple` arrays. Reading and `json.dumps` work as before. Code that
+  edits a report in place, or tests for `dict` or `list`, must work on a copy instead,
+  for example `json.loads(json.dumps(report))`; `RegimeAnalysisResult.to_dict` still
+  returns plain dicts.
+- `BaseInnovations`, `PhysicalValues`, `TimeVarying`, `CapturedPeriodReplay` and
+  `PeriodCaptureRecord` store a NumPy array as a read-only copy, unless it already
+  refuses writes. A later write to the caller's array no longer reaches the record,
+  and writing to the stored array raises `ValueError`. Code that changed a record
+  through its array must build a new record. Fixed law parameters (`Normal`,
+  `Discrete`, ...) were already stored as floats.
 
 ### A kernel names the order of its programs; solvers hand over frozendicts
 
@@ -65,6 +77,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `frozendict`s, construct a `SolveBuildContext` where a kernel built a
   `CoreBuildContext`, and read the state-action space and ages in an argument builder
   through `solve_context`.
+- In solver API version 6, `KernelOutput` and `ActionOutput` refuse a writable NumPy
+  array as the value or an action, with a `TypeError`; they do not copy it. Migration:
+  call `array.setflags(write=False)` on a NumPy array before returning it, or return a
+  JAX array. JAX arrays are unaffected.
+- `SolverBuildContext.regimes_on_other_devices` is removed. The engine now plans a
+  read of a value stored on other devices itself, so a solver only declares its reads
+  and no longer needs to know which regimes run elsewhere. A custom solver that read
+  the field drops that code.
 - A `ConditionalAction`'s `active_when` reaches the model fingerprint by name: two
   declarations that list the same conditions in another order have the same
   fingerprint.

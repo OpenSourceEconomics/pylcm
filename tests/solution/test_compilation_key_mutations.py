@@ -460,15 +460,23 @@ def _keys_in_fresh_process(
 ) -> dict[str, str]:
     """Solve the identity toy in a new interpreter and return its keys by `repr`.
 
-    The baseline pins the x64 flag off, so a module imported earlier in this
-    interpreter that exports `JAX_ENABLE_X64` cannot reach the child.
+    The baseline pins the x64 flag off and one host device, so a module
+    imported earlier in this interpreter that exports `JAX_ENABLE_X64`, or a
+    run that forces several host devices, cannot reach the child.
     """
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", _DUMP_KEYS, json.dumps(config)],
         capture_output=True,
         text=True,
         cwd=_REPO_ROOT,
-        env={**os.environ, "JAX_PLATFORMS": "cpu", "JAX_ENABLE_X64": "0", **env},
+        env={
+            **os.environ,
+            "JAX_PLATFORMS": "cpu",
+            "JAX_ENABLE_X64": "0",
+            "XLA_FLAGS": "--xla_force_host_platform_device_count=1",
+            "JAX_NUM_CPU_DEVICES": "1",
+            **env,
+        },
         check=False,
         timeout=600,
     )
@@ -498,7 +506,10 @@ def test_lowering_keys_spell_no_object_address_or_callable() -> None:
 _FRESH_PROCESS_MUTATIONS = [
     pytest.param({"JAX_ENABLE_X64": "1"}, {}, id="jax_enable_x64"),
     pytest.param(
-        {"XLA_FLAGS": "--xla_force_host_platform_device_count=2"},
+        {
+            "XLA_FLAGS": "--xla_force_host_platform_device_count=2",
+            "JAX_NUM_CPU_DEVICES": "2",
+        },
         {"devices": (0, 1)},
         id="device_count",
     ),

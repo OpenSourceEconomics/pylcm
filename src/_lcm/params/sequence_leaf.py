@@ -2,7 +2,7 @@
 
 import jax
 
-from lcm.params import LeafEntry, UserSequenceLeaf
+from lcm.params import UserLeafEntry, UserSequenceLeaf
 
 
 class SequenceLeaf(UserSequenceLeaf):
@@ -21,7 +21,7 @@ class SequenceLeaf(UserSequenceLeaf):
 
     __slots__ = ()
 
-    def __init__(self, data: tuple[LeafEntry, ...]) -> None:
+    def __init__(self, data: tuple[UserLeafEntry, ...]) -> None:
         super().__init__(data)
 
 

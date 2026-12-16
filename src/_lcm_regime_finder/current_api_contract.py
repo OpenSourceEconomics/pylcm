@@ -69,7 +69,7 @@ _AUTHORITIES = frozendict({
     ),
     'lcm.temporal._TemporalDecorator': (
         'ae9c6cbeb2d0d37169d22fc388ce6f246c5cd67c5010fc07cfdc7bd27f403ba2',
-        ('d8e47ec1c3d1d3202ab2654d8e3c8022a5dc86f1668d35c66bb810d99c962249',),
+        ('22b576e43e953a9a6cc247de9032f58c517d199aace2b80c175fab4a542a3f3b',),
     ),
     '_lcm.regime_building.value_adapter.ValueAdapter': (
         ('23a580f312bb25e5eab9352cfb7b3d8a273d5abc0d03f228c7fcf9cfb316f057',
@@ -125,7 +125,7 @@ _CONVERTER_SOURCES = frozendict({
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
 })
 _CONVERTER_FILE = 'aaac9a8cfceeebf3d1e52fcfbf23b86a12f0b1bc3049ef4bb7db8a8ded2af786'
-_TEMPORAL_FILE = 'd8e47ec1c3d1d3202ab2654d8e3c8022a5dc86f1668d35c66bb810d99c962249'
+_TEMPORAL_FILE = '22b576e43e953a9a6cc247de9032f58c517d199aace2b80c175fab4a542a3f3b'
 _TEMPORAL_FACTORY = 'd02518d4dc773dfd14f399d4dba039cc188240313946a1d8e3b47b0d9b426100'
 _TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
 _TEMPORAL_CODE_CONTRACT = 'source-bound-native-temporal-template/v1'
@@ -554,7 +554,7 @@ def inspect_native_first_array_return(
         return None
     try:
         source = Path(filename).read_bytes().replace(b'\r\n', b'\n')
-        if hashlib.sha256(source).hexdigest() != '83e36ccf04d8753ccb4ef6a15ab275be08676a27108bf2ef16eb1c600dc94a54':
+        if hashlib.sha256(source).hexdigest() != '581ff6f28b29a4a056bb072579518709555fb1b4a55bf6bd547690b1aa327bc7':
             return None
         evaluator = _native_array_alias_evaluator(alias, native_typing, source, filename, name='ValueND', dtype_name='Shaped')
         if evaluator is None:
@@ -853,7 +853,7 @@ def inspect_native_floatnd_alias(value: object) -> dict[str, JSONValue] | None:
     try:
         source, file_hash = _source_file(filename)
         _, array_hash = _source_file(array_filename)
-        if (file_hash not in {'83e36ccf04d8753ccb4ef6a15ab275be08676a27108bf2ef16eb1c600dc94a54',
+        if (file_hash not in {'581ff6f28b29a4a056bb072579518709555fb1b4a55bf6bd547690b1aa327bc7',
                              '5335c3c4cdfdcc48c231bd7ba3e44285d93be331242d77404d7778f977fe6c99'}
                 or array_hash != 'e63908f56c995f24cbed97d9ba820c8b5fd98bc0301dfb4095cde3ab7d5dd1e4'):
             return None

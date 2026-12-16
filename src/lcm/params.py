@@ -21,7 +21,7 @@ from lcm.temporal import (
 lazy from _lcm.entry_validation import fail_if_mistyped
 lazy from _lcm.params.mapping_leaf import MappingLeaf
 lazy from _lcm.params.sequence_leaf import SequenceLeaf
-lazy from _lcm.utils.containers import _make_immutable, ensure_containers_are_immutable
+lazy from _lcm.utils.containers import _make_immutable
 lazy from lcm.exceptions import InvalidParamsError
 
 if TYPE_CHECKING:
@@ -29,13 +29,20 @@ if TYPE_CHECKING:
     from lcm.typing import UserParamsLeaf, UserParamsNode
 
     # One entry of a params leaf as a model author writes it, before
-    # `ensure_containers_are_immutable` freezes it.
-    type LeafEntry = (  # noqa: IMM002 - an entry as a model author writes it; split into an input and a frozen alias is listed for the owner
+    # `_make_immutable` freezes it.
+    type UserLeafEntry = (
         UserParamsNode
         | PytreeChild
-        | dict[str, LeafEntry]
+        | Mapping[str, UserLeafEntry]
+        | Sequence[UserLeafEntry]
+    )
+    # One entry of a params leaf as a leaf stores it: mappings are `frozendict`,
+    # lists are tuples.
+    type LeafEntry = (
+        UserParamsLeaf
+        | PytreeChild
         | frozendict[str, LeafEntry]
-        | Sequence[LeafEntry]
+        | tuple[LeafEntry, ...]
     )
 else:
     # `lcm.typing` imports this module before it defines `UserParamsLeaf`, and
@@ -43,6 +50,7 @@ else:
     # unsupported entry. JAX can reconstruct a leaf with opaque placeholder
     # children.
     type UserParamsLeaf = object
+    type UserLeafEntry = object
     type LeafEntry = object
 
 
@@ -70,8 +78,10 @@ class UserMappingLeaf:
         """Frozen named entries, or the engine's constant probe."""
         return self._data
 
-    def __init__(self, data: Mapping[str, LeafEntry]) -> None:
-        self._data = ensure_containers_are_immutable(data)
+    def __init__(self, data: Mapping[str, UserLeafEntry]) -> None:
+        self._data = frozendict(
+            {key: _make_immutable(value) for key, value in data.items()}
+        )
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({dict(self.data)!r})"
@@ -105,7 +115,7 @@ class UserSequenceLeaf:
         """The immutable sequence captured at construction."""
         return self._data
 
-    def __init__(self, data: Sequence[LeafEntry]) -> None:
+    def __init__(self, data: Sequence[UserLeafEntry]) -> None:
         self._data = tuple(_make_immutable(v) for v in data)
 
     def __repr__(self) -> str:

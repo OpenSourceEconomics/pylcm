@@ -3,6 +3,7 @@
 import dataclasses
 import functools
 import hashlib
+import inspect
 import logging
 import os
 import threading
@@ -1003,7 +1004,11 @@ _VALUES_RETAINED_ON_THE_HOST = BackwardInductionResult(
 )
 
 
-def _fail_if_model_entries_mistyped(arguments: frozendict[str, object]) -> None:  # noqa: PAN001 - any supplied values
+def _fail_if_model_entries_mistyped(
+    *,
+    arguments: frozendict[str, object],  # noqa: PAN001 - any supplied values
+    signature: inspect.Signature,
+) -> None:
     """Refuse a wrong entry of a `Model` argument, before beartype samples one."""
     for names, error in (
         (
@@ -1025,7 +1030,7 @@ def _fail_if_model_entries_mistyped(arguments: frozendict[str, object]) -> None:
         ),
     ):
         fail_if_arguments_mistyped(
-            declared_by=Model.__init__,
+            signature=signature,
             label="Model",
             error=error,
             arguments=frozendict(
@@ -7187,7 +7192,7 @@ def _readable_template(node: RegimeParamsTemplateNode) -> _UserFacingTemplateNod
 
 def _note_near_miss_params(
     *,
-    template: dict[str, _UserFacingTemplateNode],  # noqa: IMM001 - fills the plain-dict template `get_params_template` returns by contract
+    template: dict[str, _UserFacingTemplateNode],  # noqa: IMM001 - owner decision: fills the plain-dict template `get_params_template` returns for the user to fill in
     candidates: frozendict[ReferenceName, str],
 ) -> None:
     """Note arguments close to a regime's vocabulary in the display template."""

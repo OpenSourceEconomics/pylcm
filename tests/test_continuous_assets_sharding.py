@@ -157,6 +157,7 @@ class _CachePutArguments(TypedDict, closed=True):
 class _CacheCommitArguments(TypedDict, closed=True):
     key: tuple[Hashable, Hashable]
     pending_outputs: tuple[jax.Array, ...]
+    registry: scheduler.BufferRegistry
 
 
 class _ReleaseArguments(TypedDict, closed=True):
@@ -1321,7 +1322,7 @@ def test_shared_native_all_gather_releases_after_both_consumers_are_ready(  # no
 
     def observe_commit(
         self: scheduler.PeriodTransferCache, **kwargs: Unpack[_CacheCommitArguments]
-    ) -> tuple[scheduler.ReleaseRecord, ...]:
+    ) -> scheduler.ReleaseOutcome:
         selected = (
             tracked
             and self is tracked["cache"]
@@ -1347,7 +1348,7 @@ def test_shared_native_all_gather_releases_after_both_consumers_are_ready(  # no
 
     def observe_release(
         **kwargs: Unpack[_ReleaseArguments],
-    ) -> tuple[scheduler.ReleaseRecord, ...]:
+    ) -> scheduler.ReleaseOutcome:
         selected = (
             tracked
             and any(

@@ -26,7 +26,10 @@ import jax
 import numpy as np
 
 from _lcm.engine import Regime, StateActionSpace, _RegimeSharding
-from _lcm.execution.abstract_program_inputs import abstract_program_inputs
+from _lcm.execution.abstract_program_inputs import (
+    abstract_program_inputs,
+    planned_for_reads_across_devices,
+)
 from _lcm.execution.core_program import (
     CoreExecutionDisposition,
     MaterializedCoreProgram,
@@ -441,6 +444,13 @@ def _compile_cores_for_one_period(
         source_value_template = kernel_kwargs.next_regime_to_V_arr[
             kernel_kwargs.regime_name
         ]
+        # The solve planned this program for its reads across devices; so does
+        # the replay, before the recorded plan is restored against it.
+        materialized = planned_for_reads_across_devices(
+            program=materialized,
+            execution_sharding=source_value_template.sharding,
+            consumer=(kernel_kwargs.regime_name, period, core_name),
+        )
         input_transfer_plan = (
             _restore_input_transfer_plan(
                 program=materialized,

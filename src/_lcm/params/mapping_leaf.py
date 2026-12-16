@@ -4,7 +4,7 @@ from collections.abc import Iterator, Mapping
 
 import jax
 
-from lcm.params import LeafEntry, UserMappingLeaf
+from lcm.params import UserLeafEntry, UserMappingLeaf
 
 
 class _ConstantKeyMapping[V](Mapping[str, V]):
@@ -45,7 +45,7 @@ class MappingLeaf(UserMappingLeaf):
 
     __slots__ = ()
 
-    def __init__(self, data: frozendict[str, LeafEntry]) -> None:
+    def __init__(self, data: frozendict[str, UserLeafEntry]) -> None:
         super().__init__(data)
 
 

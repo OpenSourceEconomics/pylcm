@@ -370,7 +370,7 @@ def test_a_retained_dissolution_flag_is_declared_on_its_own_buffer() -> None:
     registry = BufferRegistry()
     flag = jnp.zeros((3,), dtype=jnp.bool_)
 
-    registry.declare_not_produced(tree=(frozendict({"couple": flag}),))
+    registry = registry.with_not_produced(tree=(frozendict({"couple": flag}),))
 
     assert registry.is_not_produced(array=flag)
 
@@ -381,7 +381,7 @@ def test_a_retained_diagnostic_payload_is_declared_on_its_own_buffers() -> None:
     leaf = jnp.arange(3.0)
     payload = {"working": _diagnostics_carrying(leaf=leaf)}
 
-    registry.declare_not_produced(
+    registry = registry.with_not_produced(
         tree=backward_induction._diagnostic_arrays(diagnostics=tuple(payload.values()))
     )
 
@@ -470,7 +470,7 @@ def test_every_diagnostics_field_is_declared_before_a_release_or_donation() -> N
     registry = BufferRegistry()
     payload = _diagnostics_with_distinct_leaves()
 
-    registry.declare_not_produced(
+    registry = registry.with_not_produced(
         tree=backward_induction._diagnostic_arrays(diagnostics=(payload,))
     )
 
@@ -485,8 +485,8 @@ def test_both_diagnostic_routes_declare_the_same_buffers() -> None:
     payload = _diagnostics_with_distinct_leaves()
     walked, enumerated = BufferRegistry(), BufferRegistry()
 
-    walked.declare_not_produced(tree=(frozendict({"working": payload}),))
-    enumerated.declare_not_produced(
+    walked = walked.with_not_produced(tree=(frozendict({"working": payload}),))
+    enumerated = enumerated.with_not_produced(
         tree=backward_induction._diagnostic_arrays(diagnostics=(payload,))
     )
 
@@ -507,11 +507,11 @@ def test_both_diagnostic_routes_leave_one_declaration_per_buffer() -> None:
     registry = BufferRegistry()
     payload = _diagnostics_with_distinct_leaves()
 
-    registry.declare_not_produced(
+    registry = registry.with_not_produced(
         tree=backward_induction._diagnostic_arrays(diagnostics=(payload,))
     )
-    registry.declare_not_produced(tree=(frozendict({"working": payload}),))
+    registry = registry.with_not_produced(tree=(frozendict({"working": payload}),))
 
-    assert [len(declaring) for declaring in registry._unproduced_shards.values()] == [
+    assert [len(declaring) for declaring in registry.unproduced_shards.values()] == [
         1
     ] * len(dataclasses.fields(payload))

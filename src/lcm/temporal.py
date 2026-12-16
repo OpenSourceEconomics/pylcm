@@ -15,7 +15,7 @@ from _lcm.beartype_conf import PARAMS_CONF
 from _lcm.entry_validation import check_fields_first
 from lcm.exceptions import InvalidParamsError
 from lcm.typing import AgeLabel, PeriodLabel, ValueND
-lazy from _lcm.typing import EconFunctionArg
+lazy from _lcm.typing import EconFunctionArg, frozen_host_array, read_only_host_array
 lazy from lcm.typing import Period
 
 # The static labels of a `TimeVarying`: its periods and its ages, one of them set.
@@ -34,7 +34,10 @@ class TimeVarying:
     """
 
     values: ValueND | np.ndarray
-    """Numeric values whose leading dimension matches the supplied coordinates."""
+    """Numeric values whose leading dimension matches the supplied coordinates.
+
+    A NumPy array is stored as a read-only copy unless it already refuses writes.
+    """
 
     # Coordinates are validated deterministically in preflight, including rows
     # outside the model grid; the type check samples one entry of each tuple.
@@ -57,6 +60,8 @@ class TimeVarying:
             raise ValueError(
                 "TimeVarying leading axis length must match its coordinate labels."
             )
+        if isinstance(self.values, np.ndarray):
+            object.__setattr__(self, "values", read_only_host_array(value=self.values))
 
     @classmethod
     def from_profile[P: PeriodLabel, A: AgeLabel](
@@ -113,8 +118,10 @@ class TimeVarying:
             dtype=np.intp,
         )
         # A NumPy profile keeps its dtype, so model validation sees the exact values.
+        # A fresh NumPy gather is marked read-only here, so the record stores it
+        # without a second copy.
         gathered = (
-            np.take(values, indices, axis=0)
+            frozen_host_array(np.take(values, indices, axis=0))
             if isinstance(values, np.ndarray)
             else jnp.take(values, indices, axis=0)
         )

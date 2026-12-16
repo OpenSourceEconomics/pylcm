@@ -1867,14 +1867,14 @@ def _disjoint_device_shared_transfer() -> tuple[
     )
     key = (transfer.target, transfer.source_sharding)
     registry = BufferRegistry()
-    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 2}))
+    cache = PeriodTransferCache(consumer_counts=frozendict({key: 2}))
     arguments = frozendict({"next_regime_to_V_arr": frozendict({"target": stored})})
     apply_value_transfer_plan(arguments=arguments, plan=(transfer,), cache=cache)
     copy = cache.get(transfer=transfer)
     if copy is None:
         msg = "The shared transfer plan produced no cached copy."
         raise RuntimeError(msg)
-    return registry, cache, key, copy
+    return cache.registered_into(registry=registry), cache, key, copy
 
 
 @_skip_pytest_parallel
@@ -1890,7 +1890,11 @@ def test_a_disjoint_device_shared_copy_survives_its_first_consumers_commit() -> 
     """The copy stays alive while a second declared consumer has not yet committed."""
     _registry, cache, key, copy = _disjoint_device_shared_transfer()
 
-    cache.commit_consumer(key=key, pending_outputs=())
+    cache.commit_consumer(
+        key=key,
+        pending_outputs=(),
+        registry=cache.registered_into(registry=BufferRegistry()),
+    )
 
     assert not copy.is_deleted()
 
@@ -1901,9 +1905,17 @@ def test_a_disjoint_device_shared_copy_is_deleted_after_its_last_consumers_commi
 ):
     """The copy is released once every declared consumer has committed."""
     _registry, cache, key, copy = _disjoint_device_shared_transfer()
-    cache.commit_consumer(key=key, pending_outputs=())
+    cache.commit_consumer(
+        key=key,
+        pending_outputs=(),
+        registry=cache.registered_into(registry=BufferRegistry()),
+    )
 
-    cache.commit_consumer(key=key, pending_outputs=())
+    cache.commit_consumer(
+        key=key,
+        pending_outputs=(),
+        registry=cache.registered_into(registry=BufferRegistry()),
+    )
 
     assert copy.is_deleted()
 
@@ -1935,7 +1947,7 @@ def test_a_wider_replicated_copy_of_a_declared_array_is_not_produced() -> None:
     """Declaring an array also covers a wider copy that reused one of its shards."""
     stored, wider = _single_device_value_and_wider_replicated_copy()
     registry = BufferRegistry()
-    registry.declare_not_produced(tree=stored)
+    registry = registry.with_not_produced(tree=stored)
 
     assert registry.is_not_produced(array=wider)
 
@@ -1945,7 +1957,7 @@ def test_a_wider_replicated_output_of_a_declared_input_is_not_produced() -> None
     """An output reusing one shard of an input is not a buffer a dispatch produced."""
     stored, wider = _single_device_value_and_wider_replicated_copy()
     registry = BufferRegistry()
-    registry.declare_passed_through(inputs=stored, outputs=wider)
+    registry = registry.with_passed_through(inputs=stored, outputs=wider)
 
     assert registry.is_not_produced(array=wider)
 
@@ -1955,29 +1967,10 @@ def test_two_keys_on_one_shared_shard_are_partners() -> None:
     """A key on any shard of a buffer is a partner of every key on that shard."""
     stored, wider = _single_device_value_and_wider_replicated_copy()
     registry = BufferRegistry()
-    registry.register(array=stored, artifact="stored")
-    registry.register(array=wider, artifact="wider")
+    registry = registry.with_registered(array=stored, artifact="stored")
+    registry = registry.with_registered(array=wider, artifact="wider")
 
     assert registry.artifacts_sharing(array=stored) == frozenset({"stored", "wider"})
-
-
-class _FreedShardRegistry(BufferRegistry):
-    """A registry that records the shards of every buffer a release frees.
-
-    `release_closed_artifacts` forgets a buffer immediately before deleting it,
-    so the recorded shards are exactly the ones the release hands back to the
-    runtime, in the order it frees them.
-    """
-
-    def __init__(self) -> None:
-        """Start with an empty release record."""
-        super().__init__()
-        self.freed: list[tuple[int, int]] = []
-
-    def forget(self, *, array: jax.Array) -> None:
-        """Record the shards this buffer occupies, then drop its keys."""
-        self.freed.extend(sorted(shard_identities(array=array)))
-        super().forget(array=array)
 
 
 @_skip_pytest_parallel
@@ -1987,14 +1980,30 @@ class _FreedShardRegistry(BufferRegistry):
     ids=["narrow first", "wide first"],
 )
 def test_a_release_frees_every_shard_of_two_sharing_keys_exactly_once(
-    order: tuple[str, str],
+    *, order: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The freed shards are the union of the eligible buffers', each freed once."""
+    """The freed shards are the union of the eligible buffers', each freed once.
+
+    `release_closed_artifacts` forgets a buffer immediately before deleting it,
+    so the shards recorded there are exactly the ones the release hands back to
+    the runtime, in the order it frees them.
+    """
     stored, wider = _single_device_value_and_wider_replicated_copy()
     expected = sorted(shard_identities(array=stored) | shard_identities(array=wider))
-    registry = _FreedShardRegistry()
-    registry.register(array=stored, artifact="stored")
-    registry.register(array=wider, artifact="wider")
+    freed: list[tuple[int, int]] = []
+    without_buffer = BufferRegistry.without_buffer
+
+    # keyword-only-exempt: primary-argument=self
+    def recording_without_buffer(
+        self: BufferRegistry, *, array: jax.Array
+    ) -> BufferRegistry:
+        freed.extend(sorted(shard_identities(array=array)))
+        return without_buffer(self, array=array)
+
+    monkeypatch.setattr(BufferRegistry, "without_buffer", recording_without_buffer)
+    registry = BufferRegistry()
+    registry = registry.with_registered(array=stored, artifact="stored")
+    registry = registry.with_registered(array=wider, artifact="wider")
     ledger = PlannedInputLiveness(
         dispatch_accesses=frozendict({"d": ("stored", "wider")})
     )
@@ -2010,7 +2019,7 @@ def test_a_release_frees_every_shard_of_two_sharing_keys_exactly_once(
         logger=logging.getLogger("lcm.tests.distributed"),
     )
 
-    assert registry.freed == expected
+    assert freed == expected
 
 
 @_skip_pytest_parallel
@@ -2018,8 +2027,8 @@ def test_a_shard_two_eligible_keys_share_is_released_once() -> None:
     """Two keys on one shard name one release, not one release each."""
     stored, wider = _single_device_value_and_wider_replicated_copy()
     registry = BufferRegistry()
-    registry.register(array=stored, artifact="stored")
-    registry.register(array=wider, artifact="wider")
+    registry = registry.with_registered(array=stored, artifact="stored")
+    registry = registry.with_registered(array=wider, artifact="wider")
     ledger = PlannedInputLiveness(
         dispatch_accesses=frozendict({"d": ("stored", "wider")})
     )
@@ -2033,6 +2042,6 @@ def test_a_shard_two_eligible_keys_share_is_released_once() -> None:
         pending_outputs=(),
         closing_dispatch="d",
         logger=logging.getLogger("lcm.tests.distributed"),
-    )
+    ).records
 
     assert tuple(record.artifact for record in records) == ("stored", "wider")

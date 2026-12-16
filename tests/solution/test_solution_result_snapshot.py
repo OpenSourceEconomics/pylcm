@@ -42,6 +42,8 @@ from lcm.solver_api import (
     ArtifactKey,
     ArtifactRef,
     ArtifactStore,
+    AxisAuthority,
+    AxisRole,
     CategoryDomain,
     LeafAuthority,
     LeafDescriptor,
@@ -1349,3 +1351,31 @@ def test_captured_mapping_copy_is_read_only() -> None:
         snapshot_value=int,
     )
     assert type(copied) is frozendict
+
+
+def test_axis_check_names_every_defective_leaf_whatever_the_mapping_order() -> None:
+    """The refusal does not depend on the order in which the leaves were written."""
+    axes = (AxisAuthority(name="wealth", length=3, role=AxisRole.STATE),)
+    short = LeafAuthority(
+        path=("short",),
+        runtime_type=jax.Array,
+        shape=(2,),
+        dtype="float32",
+        axis_names=("wealth",),
+    )
+    undeclared = LeafAuthority(
+        path=("undeclared",),
+        runtime_type=jax.Array,
+        shape=(3,),
+        dtype="float32",
+        axis_names=("age",),
+    )
+    messages = set()
+    for ordered in ((short, undeclared), (undeclared, short)):
+        with pytest.raises(ValueError, match="requires 2") as error:
+            authority_module._validate_axes_and_leaves(
+                axes=axes, leaves=frozendict({leaf.path: leaf for leaf in ordered})
+            )
+        messages.add(str(error.value))
+    (message,) = messages
+    assert "undeclared axis 'age'" in message

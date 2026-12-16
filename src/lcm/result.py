@@ -1,6 +1,7 @@
 """User-facing `SimulationResult` with deferred DataFrame computation."""
 
 import gc
+import inspect
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -51,8 +52,13 @@ _SAVED_RESULT_FORMAT_VERSION = 1
 _FORMAT_VERSION_FILE = "format_version"
 
 
-def _fail_if_a_target_name_is_mistyped(arguments: frozendict[str, object]) -> None:  # noqa: PAN001 - any supplied values
+def _fail_if_a_target_name_is_mistyped(
+    *,
+    arguments: frozendict[str, object],  # noqa: PAN001 - any supplied values
+    signature: inspect.Signature,
+) -> None:
     """Refuse a wrong target name, before beartype samples one."""
+    del signature  # the target names have one declared type
     for name in ("additional_targets", "df_additional_targets"):
         if name in arguments:
             fail_if_mistyped(
@@ -731,22 +737,18 @@ def _collect_array_tree_leaf_sizes(
 ) -> tuple[_ArrayTreeLeaf, ...]:
     """Walk `tree` and return one `_ArrayTreeLeaf` per `jax.Array` leaf.
 
-    Results come back sorted by `n_bytes` descending so callers can log the
-    biggest offenders first, ties by path. Non-array leaves are skipped silently —
-    orbax serialises only the array entries.
+    Results come back sorted by `n_bytes` descending, equal sizes by path, so
+    callers can log the biggest offenders first. Non-array leaves are skipped
+    silently — orbax serialises only the array entries.
     """
     leaves = _walk_tree(node=tree, path_parts=())
-    return tuple(sorted(leaves, key=_size_then_path))
-
-
-def _size_then_path(leaf: _ArrayTreeLeaf) -> tuple[int, str]:
-    return -leaf.n_bytes, leaf.path
+    return tuple(sorted(leaves, key=lambda leaf: (-leaf.n_bytes, leaf.path)))
 
 
 def _walk_tree(
     *, node: _CheckpointTree, path_parts: tuple[str, ...]
 ) -> frozenset[_ArrayTreeLeaf]:
-    """Return the `jax.Array` leaves below `node`."""
+    """Return the `jax.Array` leaves below `node`; each has its own path."""
     if isinstance(node, jax.Array):
         return frozenset(
             {
@@ -755,7 +757,7 @@ def _walk_tree(
                     shape=tuple(node.shape),
                     dtype=node.dtype,
                     n_bytes=int(node.size) * node.dtype.itemsize,
-                ),
+                )
             }
         )
     if isinstance(node, Mapping):

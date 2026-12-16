@@ -127,6 +127,7 @@ def _refusal(*, build: Callable[[], Model]) -> str:
 class _ExecutionOptions(TypedDict, total=False):
     action_partitions: Mapping[RegimeName, int]
     axis_widths: Mapping[str, int]
+    devices: tuple[int, ...]
 
 
 def _many_actions(**config: Unpack[_ExecutionOptions]) -> Model:
@@ -165,7 +166,7 @@ _REFUSALS = {
         "no regime is named 'nowhere'",
     ),
     "more_devices_than_visible": (
-        lambda: _many_actions(action_partitions={"working": 2}),
+        lambda: _many_actions(action_partitions={"working": 2}, devices=(0,)),
         "regime 'working' (2 partitions) needs 2 devices, but the model may use 1",
     ),
     "terminal_regime": (
@@ -218,7 +219,9 @@ def test_an_unserved_request_is_refused_before_anything_is_built(case: str) -> N
 
 def test_a_refusal_names_every_failed_condition_and_the_remedy() -> None:
     message = _refusal(
-        build=lambda: _many_actions(action_partitions={"dead": 3, "nowhere": 2})
+        build=lambda: _many_actions(
+            action_partitions={"dead": 3, "nowhere": 2}, devices=(0,)
+        )
     )
 
     assert [

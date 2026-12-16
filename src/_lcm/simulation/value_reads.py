@@ -98,6 +98,8 @@ class PeriodSimulationReads:
         self._pending_units = frozenset(reads_by_unit)
         self._release_enabled = release_enabled
         self._before_transfer = before_transfer
+        # A registry value this owner alone holds, rebound to what each change
+        # returns; no cache or release keeps a reference to it.
         self._registry = BufferRegistry()
         self._caches: frozendict[_CopyKey, PeriodTransferCache] = frozendict()
         self._units_by_key: frozendict[_CopyKey, frozenset[RegimeName]] = frozendict()
@@ -164,7 +166,6 @@ class PeriodSimulationReads:
             )
             self._units_by_key = self._units_by_key | {key: units}
             cache = PeriodTransferCache(
-                registry=self._registry,
                 consumer_counts=frozendict({key: len(units)}),
                 release_enabled=self._release_enabled,
             )
@@ -175,7 +176,7 @@ class PeriodSimulationReads:
         )
         self._source_values = self._source_values | {read.target: value}
         self.generation += 1
-        self._registry.declare_not_produced(tree=value)
+        self._registry = self._registry.with_not_produced(tree=value)
         copied = cache.get(transfer=transfer)
         if copied is None:
             if (
@@ -185,6 +186,7 @@ class PeriodSimulationReads:
                 self._before_transfer(transfer=transfer, live_values=self.live_values)
             copied = apply_value_transfer(value=value, transfer=transfer)
             cache.put(transfer=transfer, array=copied, stored=value)
+            self._registry = cache.registered_into(registry=self._registry)
             self._copied_values = self._copied_values | {key: copied}
             self.generation += 1
         self._add_input(unit=unit, copied=copied)
@@ -193,10 +195,9 @@ class PeriodSimulationReads:
     def commit(self, *, unit: RegimeName, outputs: FootprintTree) -> None:
         """Retain the whole result/carry tree before closing this regime's reads."""
         self._check_open_unit(unit=unit)
-        self._registry.declare_passed_through(
+        self._registry = self._registry.with_passed_through(
             inputs=self._inputs_by_unit.get(unit, ()), outputs=outputs
-        )
-        self._registry.declare_not_produced(tree=outputs)
+        ).with_not_produced(tree=outputs)
         self._pending_outputs = (
             *self._pending_outputs,
             *(leaf for leaf in jax.tree.leaves(outputs) if isinstance(leaf, jax.Array)),
@@ -204,12 +205,16 @@ class PeriodSimulationReads:
         jax.block_until_ready(outputs)
         for key, cache in self._caches.items():
             if unit in self._units_by_key[key]:
-                cache.commit_consumer(key=key, pending_outputs=self._pending_outputs)
+                self._registry = cache.commit_consumer(
+                    key=key,
+                    pending_outputs=self._pending_outputs,
+                    registry=self._registry,
+                ).registry
         for key, ledger in self._host_ledgers.items():
             if unit in ledger.pending_dispatches:
                 closed = ledger.commit_successful_dispatch(dispatch=unit)
                 if self._release_enabled:
-                    release_closed_artifacts(
+                    self._registry = release_closed_artifacts(
                         ledger=ledger,
                         registry=self._registry,
                         artifacts=closed,
@@ -217,7 +222,7 @@ class PeriodSimulationReads:
                         pending_outputs=self._pending_outputs,
                         closing_dispatch=unit,
                         logger=_logger,
-                    )
+                    ).registry
         self._pending_units = self._pending_units - {unit}
         self._inputs_by_unit = frozendict(
             {name: held for name, held in self._inputs_by_unit.items() if name != unit}
@@ -307,7 +312,7 @@ class PeriodSimulationReads:
             # Give each artifact its own ready device buffer before registration.
             copied = uploaded.copy()
             copied.block_until_ready()
-            self._registry.register(array=copied, artifact=key)
+            self._registry = self._registry.with_registered(array=copied, artifact=key)
             self._host_ledgers = self._host_ledgers | {key: ledger}
             self._copied_values = self._copied_values | {key: copied}
         self._source_values = self._source_values | {read.target: value}

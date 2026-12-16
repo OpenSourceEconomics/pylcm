@@ -45,6 +45,7 @@ from lcm.typing import (
     UserParams,
 )
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
+from tests.solution.test_capture_padding import recorded_devices
 
 pytestmark = pytest.mark.coverage(backends=("cpu",), precisions="both")
 
@@ -649,7 +650,7 @@ def test_period_inspection_reports_no_age(
         period_replay.replay_period(directory=directory)
         if surface == "logical"
         else period_replay.replay_period_on_recorded_layout(
-            directory=directory, devices=tuple(jax.devices())
+            directory=directory, devices=recorded_devices(directory=directory)
         )
     )
     assert replay.period == 1

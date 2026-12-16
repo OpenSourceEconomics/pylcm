@@ -2,10 +2,12 @@
 
 import re
 
+import numpy as np
 import pytest
 
 from _lcm.solution import public_period_replay
 from _lcm.utils.containers import freeze_json
+from lcm.period_capture import CapturedPeriodReplay, PeriodCaptureRecord
 
 _SHARDING = {
     "kind": "named",
@@ -113,3 +115,42 @@ def test_call_policy_validator_names_an_unknown_key() -> None:
         public_period_replay._parse_call_policy(
             freeze_json({**_CALL_POLICY, "unknown": 1})
         )
+
+
+def test_captured_replay_keeps_a_read_only_copy_of_a_numpy_value() -> None:
+    """A write to the producer's array cannot reach the record, nor one to its own."""
+    produced = np.asarray([1.0, 2.0])
+    replay = CapturedPeriodReplay(
+        value=produced,
+        reference_matches=None,
+        optimized_hlo_matches=True,
+        in_context_seconds=None,
+        replay_seconds=0.0,
+        capture=PeriodCaptureRecord(
+            metadata=frozendict({}), reference=None, in_context_seconds=None
+        ),
+    )
+    produced[0] = 5.0
+
+    value = replay.value
+    assert isinstance(value, np.ndarray)
+    np.testing.assert_array_equal(value, [1.0, 2.0])
+    assert produced.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        value[0] = 3.0
+
+
+def test_capture_record_keeps_a_read_only_copy_of_its_reference() -> None:
+    """A write to the loader's array cannot reach the record, nor one to its own."""
+    loaded = np.asarray([1.0, 2.0])
+    record = PeriodCaptureRecord(
+        metadata=frozendict({}), reference=loaded, in_context_seconds=1.0
+    )
+    loaded[0] = 5.0
+
+    reference = record.reference
+    assert reference is not None
+    np.testing.assert_array_equal(reference, [1.0, 2.0])
+    assert loaded.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        reference[0] = 3.0
