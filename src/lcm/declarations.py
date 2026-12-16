@@ -82,7 +82,7 @@ def _get_model_declarations(
     structure: PreparedModelStructure,
     graph: ModelGraph,
     n_steps: int,
-    declared_regimes: Mapping[RegimeName, Regime],
+    declared_regimes: frozendict[RegimeName, Regime],
 ) -> ModelDeclarations:
     regimes = frozendict(
         {

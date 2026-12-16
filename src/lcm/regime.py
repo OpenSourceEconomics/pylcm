@@ -19,6 +19,7 @@ from beartype import beartype
 import lcm.solvers as _solvers
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.constraints.processed import ConstraintLike
+from _lcm.entry_validation import check_fields_first
 from _lcm.grids import Grid
 from _lcm.post_decision_bound import _PostDecisionLowerBound
 from _lcm.processes.joint_normal_lowering import lower_joint_normal_processes
@@ -48,7 +49,10 @@ from lcm.transition import (
 )
 from lcm.typing import UserFunction
 lazy from _lcm.constraints.dynamic_bound import get_floor_node, get_floor_source
-lazy from _lcm.constraints.processed import normalize_constraints
+lazy from _lcm.constraints.processed import (
+    normalize_constraints,
+    resolved_constraint_declarations,
+)
 lazy from _lcm.user_regime_validation import validate_regime
 lazy from lcm.condition import Ref
 
@@ -85,7 +89,7 @@ type FunctionEntry = UserFunction | Phased | CollectiveUtility | None
 type ConstraintEntry = ConstraintLike | Phased | None
 
 
-class _SlotsBesideFunctions(TypedDict, total=False):
+class _SlotsBesideFunctions(TypedDict, total=False):  # noqa: IMM005 - types `**other_slots` per keyword (PEP 692 `Unpack`); Python passes keyword arguments as a dict
     """The replaceable slots other than `functions`, each with its declared type.
 
     `Regime.with_engine_functions` writes `functions` itself and takes these
@@ -121,11 +125,11 @@ class RegimeReplacement(_SlotsBesideFunctions, total=False):
     are not among them.
     """
 
-    functions: Mapping[FunctionName, FunctionEntry]
+    functions: Mapping[FunctionName, FunctionEntry]  # noqa: IMM001 - a field of the `Unpack` keyword type of `Regime.replace`, the user's input
 
 
 def _declaration_order[V](
-    *, slot: Mapping[str, V], order: tuple[str, ...]
+    *, slot: frozendict[str, V], order: tuple[str, ...]
 ) -> tuple[str, ...]:
     """Use an explicit layout on any mapping, or capture a fresh declaration."""
     if not order:
@@ -137,6 +141,25 @@ def _declaration_order[V](
     return order
 
 
+@check_fields_first(
+    fields=(
+        "states",
+        "state_transitions",
+        "joint_transitions",
+        "actions",
+        "functions",
+        "constraints",
+        "output_only_functions",
+        "derived_categoricals",
+        "koopmans_aggregator",
+        "certainty_equivalent",
+        "shocks",
+        "state_order",
+        "action_order",
+        "constraint_order",
+    ),
+    error=RegimeInitializationError,
+)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class Regime:
@@ -453,17 +476,19 @@ class Regime:
         object.__setattr__(
             self,
             "state_order",
-            _declaration_order(slot=self.states, order=self.state_order),
+            _declaration_order(slot=frozendict(self.states), order=self.state_order),
         )
         object.__setattr__(
             self,
             "action_order",
-            _declaration_order(slot=self.actions, order=self.action_order),
+            _declaration_order(slot=frozendict(self.actions), order=self.action_order),
         )
         object.__setattr__(
             self,
             "constraint_order",
-            _declaration_order(slot=self.constraints, order=self.constraint_order),
+            _declaration_order(
+                slot=frozendict(self.constraints), order=self.constraint_order
+            ),
         )
         self._lower_collective_utility()
         self._fail_if_egm_solver_has_no_margin_declaration()
@@ -573,9 +598,8 @@ class Regime:
         margin = getattr(self, "liquid", None)
         if margin is not None:
             normalized = normalize_constraints(
-                constraints=cast(
-                    "frozendict[FunctionName, ConstraintLike]",
-                    self.decomposed_constraints,
+                constraints=resolved_constraint_declarations(
+                    constraints=self.decomposed_constraints
                 )
             )
             for name, constraint in normalized.items():
@@ -795,9 +819,8 @@ class Regime:
             elif transition is not None:
                 result["next_regime"] = cast("UserFunction", transition)
         normalized = normalize_constraints(
-            constraints=cast(
-                "frozendict[FunctionName, ConstraintLike]",
-                self.decomposed_constraints,
+            constraints=resolved_constraint_declarations(
+                constraints=self.decomposed_constraints
             )
         )
         for name, constraint in normalized.items():
@@ -815,8 +838,8 @@ class Regime:
 
     def _restore_floor_sources(
         self,
-        engine_functions: Mapping[FunctionName, UserFunction | Phased | None],
-    ) -> Mapping[FunctionName, UserFunction | Phased | None]:
+        engine_functions: frozendict[FunctionName, UserFunction | Phased | None],
+    ) -> frozendict[FunctionName, UserFunction | Phased | None]:
         """Keep original declarations behind the engine's scalar checked views."""
         restored = dict(engine_functions)
         for name, producer in engine_functions.items():
@@ -874,7 +897,7 @@ class Regime:
                 or does not reproduce what the resulting regime decomposes to.
         """
         declaration = self.functions.get("utility")
-        engine_functions = self._restore_floor_sources(engine_functions)
+        engine_functions = self._restore_floor_sources(frozendict(engine_functions))
         expected_function_names = frozenset(engine_functions)
         generated = {
             f"{name}_lower"
@@ -1020,7 +1043,7 @@ class Regime:
 
 def decompose_functions(
     functions: Mapping[FunctionName, FunctionEntry],
-) -> Mapping[FunctionName, UserFunction | Phased | None]:
+) -> frozendict[FunctionName, UserFunction | Phased | None]:
     """Replace a `CollectiveUtility` by one utility entry per member.
 
     Args:
@@ -1032,12 +1055,17 @@ def decompose_functions(
         declaration's `tie_order` so that the result does not depend on
         the order the entries reached the regime in. A member whose body
         is delegated keeps the entry the mapping already carries. A mapping
-        declaring no `CollectiveUtility` is returned unchanged, which makes the
-        transformation idempotent.
+        declaring no `CollectiveUtility` is returned with the same entries, which
+        makes the transformation idempotent.
     """
     declaration = functions.get("utility")
     if not isinstance(declaration, CollectiveUtility):
-        return cast("Mapping[FunctionName, UserFunction | Phased | None]", functions)
+        return frozendict(
+            {
+                name: cast("UserFunction | Phased | None", func)
+                for name, func in functions.items()
+            }
+        )
     member_entries = {f"utility_{member}" for member in declaration.utilities}
     decomposed: dict[FunctionName, UserFunction | Phased | None] = {
         name: cast("UserFunction | Phased | None", func)

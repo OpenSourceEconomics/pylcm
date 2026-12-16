@@ -63,12 +63,26 @@ class PlanOptions:
     memory_budget: int = 4 * 2**30
 
     elimination_order: frozendict[RegimeName, tuple[VarName, ...]] | None = None
-    """Per regime: the order actions (and, optionally, draws) are eliminated in."""
+    """Per regime: the order actions (and, optionally, draws) are eliminated in.
+
+    A test instrument production never sets: forcing an action or draw order lets
+    tests reach plans the planner does not choose on small models.
+    """
 
     store: tuple[StepId, ...] = ()
-    """Steps forced out of every loop."""
+    """Steps forced out of every loop.
+
+    A test instrument production never sets: storing a step outside the loops lets
+    tests reach plans the planner does not choose on small models.
+    """
 
     disable_rules: tuple[rules.RuleName, ...] = ()
+    """Rules the planner may not apply.
+
+    Production disables all of them only for the brute-force fallback; disabling
+    some is a test instrument that lets tests reach plans the planner does not choose
+    on small models.
+    """
 
     force_rules: tuple[rules.RuleName, ...] = ()
     """Optional rules applied even when they are not cheaper."""
@@ -77,7 +91,11 @@ class PlanOptions:
     """Functions whose bodies are not read for facts."""
 
     schedule: frozendict[RegimeName, Schedule] | None = None
-    """Per regime: a schedule that overrides the memory-driven ones."""
+    """Per regime: a schedule that overrides the memory-driven ones.
+
+    A test instrument production never sets: forcing loops or a streamed max step
+    lets tests reach plans the planner does not choose on small models.
+    """
 
     semiring: Semiring = MAX_PLUS
 
@@ -89,11 +107,7 @@ class PlanOptions:
 
     @property
     def enabled(self) -> frozenset[rules.RuleName]:
-        """Return the rules not disabled."""
-        unknown = set(self.disable_rules) - set(rules.ALL_RULES)
-        if unknown:
-            msg = f"unknown rules {sorted(unknown)}"
-            raise rules.IllegalOverrideError(msg)
+        """Return the rules not disabled (`RuleName` admits only known rules)."""
         return frozenset(rules.ALL_RULES) - frozenset(self.disable_rules)
 
 

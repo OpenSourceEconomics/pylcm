@@ -233,12 +233,13 @@ repos:
       # Mutable containers at engine boundaries, mutable module and instance
       # state, untyped ContextVars, TypedDicts, casts to frozendict/tuple/frozenset
       # and stored or cached writable NumPy arrays (IMM001-IMM012, see the module
-      # docstring).
+      # docstring). Over `src/lcm` too: its private modules fully, its public
+      # modules except for the public-input positions the module docstring names.
       - id: immutable-boundaries
         name: engine boundaries carry immutable containers
         entry: pixi run -e type-checking python -m tests.ci.immutable_boundaries
         language: system
-        files: ^src/_lcm/.*\.py$
+        files: ^src/(_lcm|lcm)/.*\.py$
         require_serial: true
       # Whole-repository analysis: a change in one file can orphan code in another.
       - id: dead-code

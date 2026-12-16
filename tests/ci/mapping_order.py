@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import TypeIs
 
 from tests.ci.precise_annotations import _comments, _noqa_reason
+from tests.ci.source_paths import SourcePathError, expand_source_paths, usage_error
 
 type SourceText = str
 
@@ -156,9 +157,16 @@ def find_mapping_order_violations(
 def main(
     *, paths: Iterable[Path], iteration_files: re.Pattern[str] = _EVERY_FILE
 ) -> int:
-    """Print every violation and a count per rule; return the exit status."""
+    """Print every violation and a count per rule; return the exit status.
+
+    A directory is walked for `.py` files; an argument naming none exits 2.
+    """
+    try:
+        sources = expand_source_paths(paths=paths, suffixes=frozenset({".py"}))
+    except SourcePathError as error:
+        return usage_error(error)
     violations = find_mapping_order_violations(
-        paths=paths, iteration_files=iteration_files
+        paths=sources, iteration_files=iteration_files
     )
     if not violations:
         return 0

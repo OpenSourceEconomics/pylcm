@@ -8,12 +8,11 @@ package does not re-export them.
 """
 
 import functools
-from collections.abc import Mapping
 
 # `_lcm.typing` imports this module (through `_lcm.beartype_conf`), and no
 # runtime check reads the exception attributes, so the alias is imported for
 # type checking only.
-lazy from _lcm.typing import JSONValue, PeriodToRegimeToVArr
+lazy from _lcm.typing import FrozenJSONValue, PeriodToRegimeToVArr
 lazy from lcm.typing import RegimeName
 
 
@@ -36,7 +35,7 @@ class InvalidValueFunctionError(PyLCMError):
     """
 
     partial_solution: PeriodToRegimeToVArr | None = None
-    diagnostics: Mapping[str, JSONValue] | None = None
+    diagnostics: frozendict[str, FrozenJSONValue] | None = None
     regime_name: RegimeName | None = None
 
 

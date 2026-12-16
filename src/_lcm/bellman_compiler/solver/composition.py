@@ -46,7 +46,6 @@ from _lcm.bellman_compiler.ir.graph import (
     BellmanIR,
     Period,
     VarName,
-    carries_member_axis,
 )
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import evaluate
@@ -840,9 +839,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             prefix="composition_action__counterparty",
             through=through_root,
         )
-        if carries_member_axis(other.members):
-            msg = f"{root_ctx.regime}: a counterparty of several members"
-            raise NotRepresentable(msg)
+        # pylcm refuses a counterparty of several members (`Consent` needs singletons)
         keep = (CURRENT_DRAW,) if draws else ()
         stay = compile_sub(
             ctx=root_ctx, periods=periods, targets=targets, keep=keep, budget=budget

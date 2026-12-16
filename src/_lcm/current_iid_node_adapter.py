@@ -51,7 +51,8 @@ from _lcm.typing import (
     frozen_host_array,
     read_only_host_array,
 )
-from _lcm.utils.containers import SharedCache, by_position
+from _lcm.utils.containers import by_position
+from _lcm.utils.shared_cache import SharedCache
 from lcm._solver_api.contract import ValueArraySchema
 from lcm._solver_api.identity import AxisDescriptor, AxisRole
 from lcm._solver_api.result import SolutionResult

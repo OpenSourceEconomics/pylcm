@@ -7,7 +7,7 @@ from tests.ci.engine_mapping_annotations import (
     check,
     count_source,
 )
-from tests.ci.precise_annotations import SourceText
+from tests.ci.precise_annotations import CHECKED_FROZENDICT_ALIAS, SourceText
 
 IMPORT = "from collections.abc import Mapping\n"
 
@@ -267,3 +267,24 @@ def test_keyword_cast_rejects_exemptions() -> None:
         (2,),
         ("2: EMA002 engine mapping annotations cannot be exempted",),
     )
+
+
+@pytest.mark.parametrize(
+    ("definition", "lines"),
+    [
+        pytest.param(CHECKED_FROZENDICT_ALIAS, (), id="the-checked-frozendict-alias"),
+        pytest.param(
+            "LooseDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]",
+            (4,),
+            id="another-name",
+        ),
+    ],
+)
+def test_only_the_checked_frozendict_alias_may_name_mapping(
+    *, definition: str, lines: tuple[int, ...]
+) -> None:
+    source = (
+        "from collections.abc import Mapping\nfrom typing import Annotated\n"
+        f"from beartype.vale import IsInstance\n{definition}\n"
+    )
+    assert count_source(source=source).lines == lines

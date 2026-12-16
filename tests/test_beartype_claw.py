@@ -18,6 +18,7 @@ import ast
 import importlib
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
@@ -25,13 +26,16 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from beartype import beartype
 from beartype.door import is_bearable
+from beartype.roar import BeartypeCallHintParamViolation
 from jaxtyping import Int, Scalar
 
 import _lcm
 import lcm
 from _lcm.optimization.golden_section import maximize_golden_section
 from _lcm.regime_building.max_Q_over_a import get_argmax_and_max_Q_over_a
+from _lcm.typing import CheckedFrozenDict
 from lcm import AgeGrid, LinSpacedGrid, Model
 from lcm.exceptions import (
     GridInitializationError,
@@ -265,4 +269,69 @@ def test_linspaced_grid_with_bad_arg_raises_project_exception() -> None:
             start="not a number",  # ty: ignore[invalid-argument-type]
             stop=10.0,
             n_points=3,
+        )
+
+
+@beartype
+def _takes_plain_frozendict(value: frozendict[str, int]) -> None:
+    """Accept a mapping under beartype's plain `frozendict` hint."""
+
+
+@beartype
+def _takes_checked_frozendict(value: CheckedFrozenDict[str, int]) -> None:
+    """Accept a mapping under the entry-checking alias."""
+
+
+@beartype
+def _takes_nested_checked_frozendict(
+    value: CheckedFrozenDict[str, CheckedFrozenDict[str, int]],
+) -> None:
+    """Accept a two-level mapping under the entry-checking alias at both levels."""
+
+
+# Every entry of each mapping is wrong, so beartype's one sampled entry is always
+# a wrong one.
+_WRONG_MAPPINGS = [
+    pytest.param(frozendict({0: 1, 1: 2}), id="wrong-key-type"),
+    pytest.param(frozendict({"a": "b", "c": "d"}), id="wrong-value-type"),
+    pytest.param({"a": 1}, id="not-a-frozendict"),
+]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=pytest.fail.Exception,
+    reason=(
+        "beartype/beartype#783: beartype checks a `frozendict[K, V]` hint for the "
+        "container only. When this test passes, the locked beartype checks entries: "
+        "replace `CheckedFrozenDict` in `_lcm.typing` by plain `frozendict[K, V]`."
+    ),
+)
+def test_plain_frozendict_hint_still_skips_its_entries() -> None:
+    """Canary for the upstream gap behind `CheckedFrozenDict`."""
+    with pytest.raises(BeartypeCallHintParamViolation):
+        _takes_plain_frozendict(frozendict({"a": "b"}))  # ty: ignore[invalid-argument-type]
+
+
+def test_checked_frozendict_accepts_a_frozendict_of_the_named_types() -> None:
+    _takes_checked_frozendict(frozendict({"a": 1}))
+
+
+@pytest.mark.parametrize("value", _WRONG_MAPPINGS)
+def test_checked_frozendict_refuses_a_wrong_entry_or_container(
+    value: Mapping[str | int, int | str],
+) -> None:
+    with pytest.raises(BeartypeCallHintParamViolation):
+        _takes_checked_frozendict(value)  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize("value", _WRONG_MAPPINGS)
+def test_checked_frozendict_checks_a_nested_level(
+    value: Mapping[str | int, int | str],
+) -> None:
+    """Nested in itself, the alias still checks the inner mapping's entries."""
+    _takes_nested_checked_frozendict(frozendict({"a": frozendict({"b": 1})}))
+    with pytest.raises(BeartypeCallHintParamViolation):
+        _takes_nested_checked_frozendict(
+            frozendict({"a": value, "b": value})  # ty: ignore[invalid-argument-type]
         )

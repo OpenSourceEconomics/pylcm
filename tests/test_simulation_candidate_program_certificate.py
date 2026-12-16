@@ -621,8 +621,8 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "foreign_model:owner_persisted_in_memo": (
         "src/lcm/model.py",
-        "consumed_views[memo_key] = resolved",
-        "consumed_views[memo_key] = (resolved, entry_allocations)",
+        "{memo_key: resolved}",
+        "{memo_key: (resolved, entry_allocations)}",
     ),
     "foreign_model:artifact_route_guard_bypassed": (
         "src/lcm/model.py",
@@ -905,13 +905,13 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "foreign_store:flat_coordinate_dependency_omitted": (
         "src/lcm/_solver_api/stores.py",
-        "value=value,\n                    array_copier=array_copier,",
-        "value=value,\n                    array_copier=None,",
+        "value=value,\n                    copier=array_copier,",
+        "value=value,\n                    copier=None,",
     ),
     "foreign_store:nested_coordinate_dependency_omitted": (
         "src/lcm/_solver_api/stores.py",
-        "value=value,\n                        array_copier=array_copier,",
-        "value=value,\n                        array_copier=None,",
+        "value=value,\n                        copier=array_copier,",
+        "value=value,\n                        copier=None,",
     ),
     "foreign_store:materialize_dependency_omitted": (
         "src/lcm/_solver_api/stores.py",

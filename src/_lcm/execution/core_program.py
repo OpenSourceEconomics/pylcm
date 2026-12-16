@@ -33,6 +33,7 @@ from _lcm.time import TimeAxis
 from _lcm.typing import (
     ActionName,
     ArgumentTree,
+    CheckedFrozenDict,
     FlatEdgeParams,
     FlatRegimeParams,
     ParamsLeaf,
@@ -998,13 +999,19 @@ def _snapshot_and_validate_graph(
     if not graph:
         msg = "A period kernel must declare at least one core program."
         raise ValueError(msg)
+    invalid_names = sorted(
+        repr(name) for name in graph if not isinstance(name, str) or not name
+    )
+    if invalid_names:
+        msg = (
+            "A core-program graph name must be a non-empty string; got "
+            f"{', '.join(invalid_names)}."
+        )
+        raise TypeError(msg)
     order = _resolved_order(names=frozenset(graph), order=order)
     snapshot = frozendict((name, graph[name]) for name in order)
     for name in order:
         program = snapshot[name]
-        if not isinstance(name, str) or not name:
-            msg = f"A core-program graph name must be a non-empty string; got {name!r}."
-            raise TypeError(msg)
         if not isinstance(program, CoreProgram):
             msg = f"Core-program graph entry {name!r} is not a CoreProgram."
             raise TypeError(msg)
@@ -1256,14 +1263,28 @@ def _validate_disposition_reason(
         raise ValueError(msg)
 
 
+def build_core_arguments(
+    *, program_name: str, builder: CoreArgumentBuilder, context: CoreBuildContext
+) -> CheckedFrozenDict[ReferenceName, ArgumentTree]:
+    """Call a solver's argument builder and refuse a result that is no argument map.
+
+    A solver built the result, so its return hint checks an entry as well as the
+    container (see `CheckedFrozenDict`).
+    """
+    arguments = builder(context)
+    if type(arguments) is not frozendict:
+        msg = f"CoreProgram {program_name!r} argument_builder must return a frozendict."
+        raise TypeError(msg)
+    return arguments
+
+
 def materialize_core_program(
     *, program: CoreProgram, context: CoreBuildContext
 ) -> MaterializedCoreProgram:
     """Build and validate one program's exact dynamic argument mapping."""
-    arguments = program.argument_builder(context)
-    if type(arguments) is not frozendict:
-        msg = f"CoreProgram {program.name!r} argument_builder must return a frozendict."
-        raise TypeError(msg)
+    arguments = build_core_arguments(
+        program_name=program.name, builder=program.argument_builder, context=context
+    )
     materialized = MaterializedCoreProgram(
         name=program.name,
         function=program.function,

@@ -6,8 +6,10 @@ import struct
 from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
+from threading import Lock
 from typing import (
     TYPE_CHECKING,
+    TypeGuard,
     cast,
 )
 
@@ -67,9 +69,12 @@ else:
     # here.
     type ArtifactContractValue = object
 
-_TRUSTED_ARTIFACT_STATIC_DATACLASSES: list[
-    tuple[type[ArtifactRecord], tuple[str, ...]]
-] = []
+# Registered at import time by engine modules; a frozen snapshot that a
+# registration replaces under the lock, so a reader never sees a partial update.
+_TRUSTED_ARTIFACT_STATIC_DATACLASSES_LOCK = Lock()
+_TRUSTED_ARTIFACT_STATIC_DATACLASSES: tuple[
+    tuple[type[ArtifactRecord], tuple[str, ...]], ...
+] = ()
 _INERT_ARTIFACT_STATIC_SCALAR_TYPES = (
     type(None),
     bool,
@@ -79,6 +84,24 @@ _INERT_ARTIFACT_STATIC_SCALAR_TYPES = (
     str,
     bytes,
 )
+
+
+# `type(x) is C` excludes subclasses, so an exact container in a value grammar
+# `T | C[T]` is its `C[T]` member; the checker cannot express an exact type and
+# widens the check through protocol members of `T`.
+def _is_exact_tuple[T](value: T | tuple[T, ...]) -> TypeGuard[tuple[T, ...]]:
+    """Return whether `value` is exactly a tuple, without running its class code."""
+    return type(value) is tuple
+
+
+def _is_exact_frozenset[T](value: T | frozenset[T]) -> TypeGuard[frozenset[T]]:
+    """Return whether `value` is exactly a frozenset, without running its class code."""
+    return type(value) is frozenset
+
+
+def _is_exact_frozendict[T](value: T | frozendict[T, T]) -> TypeGuard[frozendict[T, T]]:
+    """Return whether `value` is exactly a frozendict, running none of its code."""
+    return type(value) is frozendict
 
 
 def _artifact_static_metadata_field_names(
@@ -95,6 +118,7 @@ def _register_artifact_static_metadata_dataclass(
     *, cls: type[ArtifactRecord], field_names: tuple[str, ...]
 ) -> None:
     """Register one engine-owned frozen dataclass for inert metadata snapshots."""
+    global _TRUSTED_ARTIFACT_STATIC_DATACLASSES  # noqa: PLW0603 - snapshot replaced under the lock
     params = getattr(cls, "__dataclass_params__", None)
     if not dataclasses.is_dataclass(cls) or params is None or not params.frozen:
         raise TypeError(
@@ -109,19 +133,26 @@ def _register_artifact_static_metadata_dataclass(
         raise ValueError(
             "Artifact static metadata registration fields differ from class."
         )
-    previous = _artifact_static_metadata_field_names(cls)
-    if previous is not None and previous != field_names:
-        raise ValueError(
-            "Artifact static metadata class has conflicting registrations."
-        )
-    if previous is None:
-        _TRUSTED_ARTIFACT_STATIC_DATACLASSES.append((cls, field_names))
+    with _TRUSTED_ARTIFACT_STATIC_DATACLASSES_LOCK:
+        previous = _artifact_static_metadata_field_names(cls)
+        if previous is not None and previous != field_names:
+            raise ValueError(
+                "Artifact static metadata class has conflicting registrations."
+            )
+        if previous is None:
+            _TRUSTED_ARTIFACT_STATIC_DATACLASSES = (
+                *_TRUSTED_ARTIFACT_STATIC_DATACLASSES,
+                (cls, field_names),
+            )
 
 
 def _snapshot_inert_pytree_metadata(  # noqa: C901
-    *, value: ArtifactValue, active_ids: set[int] | None = None
+    *, value: ArtifactValue, active_ids: frozenset[int] = frozenset()
 ) -> InertMetadata:
-    """Own one closed-grammar static value without reducers or user constructors."""
+    """Own one closed-grammar static value without reducers or user constructors.
+
+    `active_ids` holds the containers on the descent path.
+    """
     value_type = type(value)
     if any(value_type is allowed for allowed in _INERT_ARTIFACT_STATIC_SCALAR_TYPES):
         return cast("InertMetadata", value)
@@ -148,38 +179,33 @@ def _snapshot_inert_pytree_metadata(  # noqa: C901
             "Artifact PyTree static metadata has unsupported exact type "
             f"{value_type.__name__!r}."
         )
-    if active_ids is None:
-        active_ids = set()
     marker = id(value)
     if marker in active_ids:
         raise TypeError("Artifact PyTree static metadata must be acyclic.")
-    active_ids.add(marker)
-    try:
-        if value_type is tuple:
-            return tuple(
-                _snapshot_inert_pytree_metadata(value=item, active_ids=active_ids)
-                for item in cast("tuple[ArtifactValue, ...]", value)
-            )
-        if value_type is frozenset:
-            return frozenset(
-                _snapshot_inert_pytree_metadata(value=item, active_ids=active_ids)
-                for item in cast("frozenset[ArtifactValue]", value)
-            )
-        if field_names is None:
-            raise TypeError("Artifact static metadata registration disappeared.")
-        owned = object.__new__(value_type)
-        for name in field_names:
-            object.__setattr__(
-                owned,
-                name,
-                _snapshot_inert_pytree_metadata(
-                    value=object.__getattribute__(value, name),
-                    active_ids=active_ids,
-                ),
-            )
-        return cast("ArtifactRecord", owned)
-    finally:
-        active_ids.remove(marker)
+    inner = active_ids | {marker}
+    if _is_exact_tuple(value):
+        return tuple(
+            _snapshot_inert_pytree_metadata(value=item, active_ids=inner)
+            for item in value
+        )
+    if _is_exact_frozenset(value):
+        return frozenset(
+            _snapshot_inert_pytree_metadata(value=item, active_ids=inner)
+            for item in value
+        )
+    if field_names is None:
+        raise TypeError("Artifact static metadata registration disappeared.")
+    owned = object.__new__(value_type)
+    for name in field_names:
+        object.__setattr__(
+            owned,
+            name,
+            _snapshot_inert_pytree_metadata(
+                value=object.__getattribute__(value, name),
+                active_ids=inner,
+            ),
+        )
+    return cast("ArtifactRecord", owned)
 
 
 def _same_inert_pytree_metadata(  # noqa: C901, PLR0911
@@ -208,21 +234,18 @@ def _same_inert_pytree_metadata(  # noqa: C901, PLR0911
             actual_fraction.numerator == expected_fraction.numerator
             and actual_fraction.denominator == expected_fraction.denominator
         )
-    if actual_type is tuple:
-        actual_tuple = cast("tuple[ArtifactValue, ...]", actual)
-        expected_tuple = cast("tuple[InertMetadata, ...]", expected)
-        return len(actual_tuple) == len(expected_tuple) and all(
+    # The exact types are equal here; each is narrowed on its own for the checker.
+    if _is_exact_tuple(actual) and _is_exact_tuple(expected):
+        return len(actual) == len(expected) and all(
             _same_inert_pytree_metadata(
                 actual=actual_item,
                 expected=expected_item,
             )
-            for actual_item, expected_item in zip(
-                actual_tuple, expected_tuple, strict=True
-            )
+            for actual_item, expected_item in zip(actual, expected, strict=True)
         )
-    if actual_type is frozenset:
-        unmatched = list(cast("frozenset[InertMetadata]", expected))
-        for actual_item in cast("frozenset[ArtifactValue]", actual):
+    if _is_exact_frozenset(actual) and _is_exact_frozenset(expected):
+        unmatched = list(expected)
+        for actual_item in actual:
             for index, expected_item in enumerate(unmatched):
                 if _same_inert_pytree_metadata(
                     actual=actual_item,
@@ -592,9 +615,12 @@ def _same_exact_artifact_contract(  # noqa: C901, PLR0911, PLR0912
     *,
     actual: ArtifactContractValue,
     expected: ArtifactContractValue,
-    _active_pairs: set[tuple[int, int]] | None = None,
+    _active_pairs: frozenset[tuple[int, int]] = frozenset(),
 ) -> bool:
-    """Compare the closed artifact contract without weak or user-defined equality."""
+    """Compare the closed artifact contract without weak or user-defined equality.
+
+    `_active_pairs` holds the compared pairs on the descent path.
+    """
     actual_type = type(actual)
     expected_type = type(expected)
     if actual_type is not expected_type:
@@ -641,82 +667,68 @@ def _same_exact_artifact_contract(  # noqa: C901, PLR0911, PLR0912
         and field_names is None
     ):
         return False
-    if _active_pairs is None:
-        _active_pairs = set()
     marker = (id(actual), id(expected))
     if marker in _active_pairs:
         return False
-    _active_pairs.add(marker)
-    try:
-        if actual_type is frozendict:
-            actual_items = tuple(
-                cast(  # noqa: MOR002 - pairs are matched regardless of order
-                    "frozendict[ArtifactContractValue, ArtifactContractValue]",
-                    actual,
-                ).items()
-            )
-            unmatched = list(
-                cast(  # noqa: MOR002 - pairs are matched regardless of order
-                    "frozendict[ArtifactContractValue, ArtifactContractValue]",
-                    expected,
-                ).items()
-            )
-            if len(actual_items) != len(unmatched):
+    _active_pairs = _active_pairs | {marker}
+    # The exact types are equal here; each is narrowed on its own for the checker.
+    if _is_exact_frozendict(actual) and _is_exact_frozendict(expected):
+        # Own names: `expected` is a tuple or frozenset in the branches below.
+        actual_mapping, expected_mapping = actual, expected
+        actual_items = tuple(
+            actual_mapping.items()  # noqa: MOR002 - pairs are matched regardless of order
+        )
+        unmatched = list(
+            expected_mapping.items()  # noqa: MOR002 - pairs are matched regardless of order
+        )
+        if len(actual_items) != len(unmatched):
+            return False
+        for actual_key, actual_value in actual_items:
+            for index, (expected_key, expected_value) in enumerate(unmatched):
+                if _same_exact_artifact_contract(
+                    actual=actual_key,
+                    expected=expected_key,
+                    _active_pairs=_active_pairs,
+                ) and _same_exact_artifact_contract(
+                    actual=actual_value,
+                    expected=expected_value,
+                    _active_pairs=_active_pairs,
+                ):
+                    unmatched.pop(index)
+                    break
+            else:
                 return False
-            for actual_key, actual_value in actual_items:
-                for index, (expected_key, expected_value) in enumerate(unmatched):
-                    if _same_exact_artifact_contract(
-                        actual=actual_key,
-                        expected=expected_key,
-                        _active_pairs=_active_pairs,
-                    ) and _same_exact_artifact_contract(
-                        actual=actual_value,
-                        expected=expected_value,
-                        _active_pairs=_active_pairs,
-                    ):
-                        unmatched.pop(index)
-                        break
-                else:
-                    return False
-            return not unmatched
-        if actual_type is tuple:
-            actual_tuple = cast("tuple[ArtifactContractValue, ...]", actual)
-            expected_tuple = cast("tuple[ArtifactContractValue, ...]", expected)
-            return len(actual_tuple) == len(expected_tuple) and all(
-                _same_exact_artifact_contract(
+        return not unmatched
+    if _is_exact_tuple(actual) and _is_exact_tuple(expected):
+        return len(actual) == len(expected) and all(
+            _same_exact_artifact_contract(
+                actual=actual_item,
+                expected=expected_item,
+                _active_pairs=_active_pairs,
+            )
+            for actual_item, expected_item in zip(actual, expected, strict=True)
+        )
+    if _is_exact_frozenset(actual) and _is_exact_frozenset(expected):
+        unmatched = list(expected)
+        for actual_item in actual:
+            for index, expected_item in enumerate(unmatched):
+                if _same_exact_artifact_contract(
                     actual=actual_item,
                     expected=expected_item,
                     _active_pairs=_active_pairs,
-                )
-                for actual_item, expected_item in zip(
-                    actual_tuple,
-                    expected_tuple,
-                    strict=True,
-                )
-            )
-        if actual_type is frozenset:
-            unmatched = list(cast("frozenset[ArtifactContractValue]", expected))
-            for actual_item in cast("frozenset[ArtifactContractValue]", actual):
-                for index, expected_item in enumerate(unmatched):
-                    if _same_exact_artifact_contract(
-                        actual=actual_item,
-                        expected=expected_item,
-                        _active_pairs=_active_pairs,
-                    ):
-                        unmatched.pop(index)
-                        break
-                else:
-                    return False
-            return not unmatched
-        if field_names is None:
-            return False
-        return all(
-            _same_exact_artifact_contract(
-                actual=object.__getattribute__(actual, name),
-                expected=object.__getattribute__(expected, name),
-                _active_pairs=_active_pairs,
-            )
-            for name in field_names
+                ):
+                    unmatched.pop(index)
+                    break
+            else:
+                return False
+        return not unmatched
+    if field_names is None:
+        return False
+    return all(
+        _same_exact_artifact_contract(
+            actual=object.__getattribute__(actual, name),
+            expected=object.__getattribute__(expected, name),
+            _active_pairs=_active_pairs,
         )
-    finally:
-        _active_pairs.remove(marker)
+        for name in field_names
+    )

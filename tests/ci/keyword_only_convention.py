@@ -10,6 +10,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from tests.ci.source_paths import SourcePathError, expand_source_paths, usage_error
+
 type SourceText = str
 type QualifiedName = str
 
@@ -419,8 +421,18 @@ def _render_violation(violation: KeywordOnlyViolation) -> str:
 
 
 def main(*, paths: Iterable[Path]) -> int:
-    """Print violations for pre-commit and return its process exit status."""
-    violations = find_keyword_only_violations(paths=paths)
+    """Print violations for pre-commit and return its process exit status.
+
+    A directory is walked for `.py`, `.md` and notebook files; an argument naming
+    none exits 2.
+    """
+    try:
+        sources = expand_source_paths(
+            paths=paths, suffixes=frozenset({".py", ".md", ".ipynb"})
+        )
+    except SourcePathError as error:
+        return usage_error(error)
+    violations = find_keyword_only_violations(paths=sources)
     for violation in violations:
         sys.stdout.write(f"{_render_violation(violation)}\n")
     return int(bool(violations))

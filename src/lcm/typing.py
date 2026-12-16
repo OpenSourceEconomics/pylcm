@@ -63,14 +63,16 @@ type PeriodLabel = int | np.integer
 type AgeLabel = int | float | Fraction | np.integer | np.floating
 type TimeLabel = PeriodLabel | AgeLabel
 
-from lcm.params import TimeVarying, UserMappingLeaf, UserSequenceLeaf  # noqa: E402
 
-
+# The parameter wrappers' entry check imports this protocol, so define it first.
 @runtime_checkable
 class DataclassInstance(Protocol):
     """An instance of any dataclass."""
 
-    __dataclass_fields__: ClassVar[dict[str, Field[object]]]  # noqa: PAN001 - a dataclass field may hold any value
+    __dataclass_fields__: ClassVar[dict[str, Field[object]]]  # noqa: PAN001, IMM001 - a dataclass field may hold any value; Python's dataclass protocol stores the fields in a dict
+
+
+from lcm.params import TimeVarying, UserMappingLeaf, UserSequenceLeaf  # noqa: E402
 
 
 @runtime_checkable
@@ -218,11 +220,11 @@ type UserParams = Mapping[str, UserParamsNode]
 # declaration path does — a joint kernel's `support`/`probabilities` role, or an
 # `edges` slot's target or route — before rendered annotation
 # leaves. The `edges` branch maps each source regime to its slots.
-type _UserFacingTemplateNode = str | dict[str, _UserFacingTemplateNode]
-type UserFacingRegimeParamsTemplate = dict[
+type _UserFacingTemplateNode = str | dict[str, _UserFacingTemplateNode]  # noqa: IMM002 - `get_params_template` returns fresh plain dicts the caller fills in, by contract
+type UserFacingRegimeParamsTemplate = dict[  # noqa: IMM002 - `get_params_template` returns fresh plain dicts the caller fills in, by contract
     FunctionName | RegimeName, dict[str, _UserFacingTemplateNode]
 ]
-type UserFacingParamsTemplate = dict[
+type UserFacingParamsTemplate = dict[  # noqa: IMM002 - `get_params_template` returns fresh plain dicts the caller fills in, by contract
     RegimeName,
     UserFacingRegimeParamsTemplate | dict[ParameterName, str],
 ]

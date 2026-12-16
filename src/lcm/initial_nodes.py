@@ -75,7 +75,13 @@ class InitialNodes:
                     _fail_if_invalid_age_selector(selector)
             except RegimeInitializationError as error:
                 raise ModelInitializationError(str(error)) from error
-            names = (value,) if isinstance(value, str) else tuple(value)
+            names = (
+                (value,)
+                if isinstance(value, str)
+                else tuple(value)
+                if isinstance(value, Sequence | AbstractSet)
+                else ()
+            )
             if not names or any(
                 not isinstance(name, str) or not name for name in names
             ):
@@ -125,11 +131,14 @@ if TYPE_CHECKING:
     # One `initial_nodes` entry's coordinate selector, and one legacy exact pair.
     type InitialSelector = AgeSelector | PeriodSelector
     type _InitialPair = tuple[UserAge | float, RegimeName]
+    # One entry's regime names as the user declares them: public vocabulary.
+    type DeclaredRegimeNames = RegimeName | Sequence[RegimeName]
 else:
     # A malformed `initial_nodes` entry reaches the normalizers, whose checks
     # refuse it with a model error naming it rather than a type violation.
     type InitialSelector = object
     type _InitialPair = object
+    type DeclaredRegimeNames = object
 
 
 _INITIAL_NODE_ARITY = 2
@@ -152,8 +161,12 @@ def initial_node_entries(
 
 def _declared_entries(
     *, initial_nodes: UserInitialNodes, kind: str
-) -> tuple[tuple[InitialSelector, RegimeName | Sequence[RegimeName]], ...]:
-    """Read exact-pair or selector-mapping entries as the user declared them."""
+) -> tuple[tuple[InitialSelector, DeclaredRegimeNames], ...]:
+    """Read exact-pair or selector-mapping entries as the user declared them.
+
+    Each entry's regime names are returned as declared, for `_entry_names` to
+    check.
+    """
     if isinstance(initial_nodes, InitialNodes):
         selected = initial_nodes.by_age if kind == "age" else initial_nodes.by_period
         if selected is None:
@@ -210,7 +223,8 @@ def _initial_node_pair(pair: _InitialPair) -> tuple[InitialSelector, RegimeName]
     return age, name
 
 
-def _entry_names(value: str | Sequence[str]) -> tuple[str, ...]:
+def _entry_names(value: DeclaredRegimeNames) -> tuple[str, ...]:
+    """Check one entry's regime names as declared and return them as a tuple."""
     if isinstance(value, str):
         return (value,)
     if (

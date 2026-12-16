@@ -128,10 +128,18 @@ class Schedule:
     """(axis, width), outermost first."""
 
     stream: tuple[StepId, int] | None = None
-    """A max step and the block width over its action."""
+    """A max step and the block width over its action.
+
+    Only the `PlanOptions.schedule` test instrument sets it, so tests can reach
+    streamed plans the planner does not choose on small models.
+    """
 
     store: frozenset[StepId] = frozenset()
-    """Steps forced out of every loop."""
+    """Steps forced out of every loop.
+
+    Only the `PlanOptions.store` test instrument fills it, so tests can reach plans
+    the planner does not choose on small models.
+    """
 
     def describe(self) -> str:
         """Return the schedule in one line."""

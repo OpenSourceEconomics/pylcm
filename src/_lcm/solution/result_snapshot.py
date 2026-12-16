@@ -584,7 +584,7 @@ def _validate_authority_copy(
         raise TypeError("Artifact applicability and requiredness must be exact bools.")
     if descriptor.required is not required:
         raise ValueError("Artifact descriptive requiredness differs from authority.")
-    _validate_axes_and_leaves(axes=axes, leaves=leaves.values())
+    _validate_axes_and_leaves(axes=axes, leaves=leaves)
 
 
 def _snapshot_value_array_schema(schema: ValueArraySchema) -> ValueArraySchema:

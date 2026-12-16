@@ -6,11 +6,13 @@ from dataclasses import dataclass
 from beartype import beartype
 
 from _lcm.beartype_conf import MODEL_CONF
+from _lcm.entry_validation import check_fields_first
 from _lcm.typing import JSONValue, LoweringDescriptor
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import RegimeName
 
 
+@check_fields_first(fields=("widths",), error=ExecutionPlanningError)
 @beartype(conf=MODEL_CONF)
 @dataclass(frozen=True, kw_only=True)
 class PeriodCandidate:

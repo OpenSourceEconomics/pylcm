@@ -4,10 +4,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
 
+from _lcm.entry_validation import check_fields_first
 from lcm.exceptions import GridInitializationError
 from lcm.typing import StateName
 
 
+@check_fields_first(fields=("by",), error=GridInitializationError)
 @dataclass(frozen=True, kw_only=True)
 class StateConditioned:
     r"""A process parameter conditioned on a discrete state of the same regime.

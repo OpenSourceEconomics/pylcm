@@ -83,7 +83,7 @@ def test_a_regime_declaring_no_household_is_left_alone() -> None:
     """A singleton regime's functions pass through unchanged."""
     raw = {"utility": _u_f, "helper": _budget}
 
-    assert decompose_functions(raw) is raw
+    assert decompose_functions(raw) == raw
 
 
 def test_decomposing_functions_twice_changes_nothing() -> None:

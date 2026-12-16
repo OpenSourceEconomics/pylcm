@@ -97,7 +97,7 @@ def _executable_cache_size(*, model: Model) -> int:
     gives the total distinct-executable count a complete cold dispatch reads
     memory for exactly once.
     """
-    (regimes,) = model._simulate_runtime_regimes.values()
+    (regimes,) = model._simulate_runtime_regimes.entries.values()
     regime = next(iter(regimes.values()))
     executor = regime.simulation.programs.executor
     assert isinstance(executor, runtime.SimulationRuntime)

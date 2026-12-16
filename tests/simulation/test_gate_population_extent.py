@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from _lcm.simulation.gated_routing import population_call, split_population_call_args
-from _lcm.utils.containers import SharedCache
+from _lcm.utils.shared_cache import SharedCache
 from lcm.typing import BoolND, FloatND
 
 

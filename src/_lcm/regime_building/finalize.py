@@ -49,8 +49,9 @@ from _lcm.user_regime_validation import (
     _validate_completeness,
     inherits_shipped_form,
 )
-from _lcm.utils.containers import SharedCache, unique_in_order
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.error_messages import format_messages
+from _lcm.utils.shared_cache import SharedCache
 from lcm.case_piece import CaseBoundary
 from lcm.collective import CollectiveUtility
 from lcm.composition_actions import CompositionAction, Consent, MutualConsent

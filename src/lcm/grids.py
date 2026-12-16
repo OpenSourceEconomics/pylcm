@@ -23,6 +23,7 @@ from beartype import beartype
 from _lcm.axis_boundaries import BoundaryOwner
 from _lcm.beartype_conf import GRID_CONF
 from _lcm.dtypes import canonical_float_dtype
+from _lcm.entry_validation import fail_if_mistyped
 from _lcm.grids import coordinates as grid_coordinates
 from _lcm.grids.base import UserVector, fail_if_not_a_numeric_vector
 from _lcm.grids.categorical import DataclassInstance, categorical
@@ -517,6 +518,12 @@ class ConditionalAction(ContinuousGrid):
         active_when: Mapping[ActionName, UserDiscreteValues],
         inactive_value: float,
     ) -> None:
+        fail_if_mistyped(
+            label="ConditionalAction.active_when",
+            value=active_when,
+            hint=Mapping[ActionName, UserDiscreteValues],
+            error=GridInitializationError,
+        )
         _fail_if_grid_is_not_plain(grid=grid)
         conditions = normalize_conditions(
             active_when=frozendict(

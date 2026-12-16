@@ -176,12 +176,10 @@ class _Kernel:
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,  # noqa: ARG002
-        edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,
+        # the kernel signature: `Model` refuses a regime with gated edges, so pylcm
+        # passes none here
+        edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,  # noqa: ARG002
     ) -> KernelOutput:
-        if edge_regime_to_V_arr is not None:
-            raise UnsupportedModelError(
-                regime=self.lazy.build.regime_name, reason="gated regime edges"
-            )
         context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,

@@ -2,23 +2,74 @@
 
 import dataclasses
 import inspect
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from fractions import Fraction
+from functools import partial
 
 import cloudpickle
+import jax.numpy as jnp
 import numpy as np
 import pytest
 from beartype.roar import BeartypeCallHintViolation
+from jax import Array
 from pydantic import ValidationError
 
 from _lcm.egm.branch_aggregation import UniformObservedFixedCost
 from _lcm.egm.outer_search import AdaptiveOuterMesh
 from _lcm.input_validation import format_validation_error
 from _lcm.solution.dcegm import DCEGM, ExactEnvelope, FUESEnvelope, RFCEnvelope
-from lcm import LinSpacedGrid
-from lcm.exceptions import RegimeInitializationError
+from _lcm.time import Stages
+from lcm import (
+    AdditiveShockTransition,
+    ByAge,
+    CollectiveUtility,
+    CompositeState,
+    CompositionAction,
+    ConditionalAction,
+    Counterparty,
+    Destination,
+    DiscreteGrid,
+    Gate,
+    InitialNodes,
+    JointNormalIIDProcess,
+    JointTransition,
+    LinSpacedGrid,
+    MemberRoute,
+    Model,
+    ParetoObjective,
+    PCOnWeight,
+    PeriodCandidate,
+    Periods,
+    ProjectedRegimeValue,
+    Regime,
+    StateConditioned,
+    StochasticTransition,
+    TimeVarying,
+    Transition,
+    categorical,
+    category_with,
+    characteristics,
+)
+from lcm.characteristics import CharacteristicValue
+from lcm.exceptions import (
+    CategoricalDefinitionError,
+    ExecutionPlanningError,
+    GridInitializationError,
+    InvalidAdditionalTargetsError,
+    InvalidInitialConditionsError,
+    InvalidParamsError,
+    InvalidSimulationInputError,
+    ModelInitializationError,
+    RegimeInitializationError,
+    ShockDeclarationError,
+)
 from lcm.execution import ExecutionConfig, WidthSearchPolicy
+from lcm.params import as_leaf
+from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
+from lcm.solvers import SolutionResult
+from lcm.typing import FloatND, ScalarInt
 
 _GRID = LinSpacedGrid(start=0.0, stop=1.0, n_points=5)
 
@@ -362,3 +413,878 @@ def test_record_signature_hides_validators(*, record: type[_Built]) -> None:
     text = str(inspect.signature(record))
     assert "Annotated" not in text
     assert "Validator" not in text
+
+
+# --- Every entry of a declared mapping or tuple --------------------------------
+#
+# beartype checks a `Mapping[K, V]` argument by its first entry only and a tuple
+# by one item drawn at random (beartype/beartype#783), so each mapping case below
+# puts the wrong entry after correct ones, and each tuple case puts it first, in
+# the middle and last. The expected message names the argument and the entry;
+# beartype's own message has neither form, so a case passes only through the
+# entry point's own check, which runs before beartype's.
+
+type _WrongEntry = int | str | LinSpacedGrid
+
+
+def _with_key[K, V](*, entries: Mapping[K, V], key: int, value: V) -> Mapping[K, V]:
+    """Return `entries` with one more entry under a key of the wrong type."""
+    return {**entries, key: value}  # ty: ignore[invalid-explicit-return]
+
+
+def _with_value[K, V](
+    *, entries: Mapping[K, V], key: K, value: _WrongEntry
+) -> Mapping[K, V]:
+    """Return `entries` with one more entry holding a value of the wrong type."""
+    return {**entries, key: value}  # ty: ignore[invalid-explicit-return]
+
+
+def _with_item[T](*, items: tuple[T, ...], item: _WrongEntry, at: int) -> tuple[T, ...]:
+    """Return `items` with the item at position `at` replaced by a wrong one."""
+    return (*items[:at], item, *items[at + 1 :])  # ty: ignore[invalid-explicit-return]
+
+
+@categorical(ordered=False)
+class _EntryRegimeId:
+    alive: ScalarInt
+    dead: ScalarInt
+
+
+@categorical(ordered=False)
+class _EntryHealth:
+    bad: ScalarInt
+    good: ScalarInt
+
+
+def _entry_utility(*, wealth: float, consumption: float) -> float:
+    return wealth + consumption
+
+
+def _entry_terminal_utility() -> float:
+    return 0.0
+
+
+def _next_wealth(*, wealth: float, consumption: float) -> float:
+    return wealth - consumption
+
+
+def _positive_wealth(wealth: float) -> bool:
+    return wealth > 0
+
+
+def _wealth_projection(wealth: float) -> float:
+    return wealth
+
+
+_WEALTH = LinSpacedGrid(start=1.0, stop=10.0, n_points=3)
+_CONSUMPTION = LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
+_HEALTH = DiscreteGrid(category_class=_EntryHealth)
+_DEAD = Regime(functions={"utility": _entry_terminal_utility})
+_alive = partial(
+    Regime,
+    states={"wealth": _WEALTH},
+    actions={"consumption": _CONSUMPTION},
+    state_transitions={"wealth": _next_wealth},
+    functions={"utility": _entry_utility},
+)
+_model = partial(
+    Model,
+    regimes={"alive": _alive(), "dead": _DEAD},
+    regime_id_class=_EntryRegimeId,
+    n_periods=3,
+    initial_nodes=InitialNodes(by_period={0: "alive"}),
+    edges={"alive": {"dead": Periods(values=(0, 1))}},
+)
+_NAMES = ("n0", "n1", "n2", "n3", "n4")
+_CODES = (0, 1, 2, 3, 4)
+# First, middle and last position of `_NAMES` and `_CODES`.
+_POSITIONS = (
+    pytest.param(0, id="first"),
+    pytest.param(2, id="middle"),
+    pytest.param(4, id="last"),
+)
+_ROUTE = MemberRoute(
+    target_member="f",
+    fallback=ProjectedRegimeValue(regime="r", projection={"w": _wealth_projection}),
+)
+_DESTINATION = Destination(regime="r", projection={})
+_RULE = PCOnWeight(state="mu", increasing_favours="f")
+_GATE = Gate(predicate=_positive_wealth, routes={})
+_SELECTOR = Periods(values=(0,))
+_NORMAL = Normal(mu=0.0, sigma=1.0)
+_ROW: frozendict[str, frozendict[str, CharacteristicValue]] = frozendict(
+    bad=frozendict(x=1)
+)
+_COLUMNS = characteristics(
+    category_class=_EntryHealth, by_category={"bad": {"x": 1}, "good": {"x": 2}}
+)
+
+_WRONG_ENTRIES = (
+    # Regime
+    pytest.param(
+        partial(
+            _alive,
+            state_transitions=_with_key(
+                entries={"wealth": _next_wealth}, key=1, value=_next_wealth
+            ),
+        ),
+        RegimeInitializationError,
+        "Regime.state_transitions has the key 1",
+        id="regime-state-transitions-key",
+    ),
+    pytest.param(
+        partial(
+            _alive,
+            states={"wealth": _WEALTH, "other": _WEALTH},
+            state_transitions=_with_value(
+                entries={"wealth": _next_wealth}, key="other", value=3
+            ),
+        ),
+        RegimeInitializationError,
+        r"Regime.state_transitions\['other'\] is 3",
+        id="regime-state-transitions-value",
+    ),
+    pytest.param(
+        partial(
+            _alive,
+            state_transitions={
+                "wealth": _with_value(
+                    entries={"dead": _next_wealth}, key="alive", value=3
+                )
+            },
+        ),
+        RegimeInitializationError,
+        r"Regime.state_transitions\['wealth'\]\['alive'\] is 3",
+        id="regime-state-transitions-per-target-value",
+    ),
+    pytest.param(
+        partial(
+            _alive,
+            derived_categoricals=_with_key(
+                entries={"h": _HEALTH}, key=1, value=_HEALTH
+            ),
+        ),
+        RegimeInitializationError,
+        "Regime.derived_categoricals has the key 1",
+        id="regime-derived-categoricals-key",
+    ),
+    pytest.param(
+        partial(
+            _alive,
+            derived_categoricals=_with_value(
+                entries={"h": _HEALTH}, key="k", value=_CONSUMPTION
+            ),
+        ),
+        RegimeInitializationError,
+        r"Regime.derived_categoricals\['k'\] is LinSpacedGrid",
+        id="regime-derived-categoricals-value",
+    ),
+    # Model
+    pytest.param(
+        partial(
+            _model,
+            regimes=_with_key(
+                entries={"alive": _alive(), "dead": _DEAD}, key=3, value=_DEAD
+            ),
+        ),
+        ModelInitializationError,
+        r"Model\(regimes=...\) has the key 3",
+        id="model-regimes-key",
+    ),
+    pytest.param(
+        partial(
+            _model,
+            regimes=_with_value(entries={"alive": _alive()}, key="dead", value="dead"),
+        ),
+        ModelInitializationError,
+        r"Model\(regimes=...\)\['dead'\] is 'dead'",
+        id="model-regimes-value",
+    ),
+    pytest.param(
+        partial(
+            _model,
+            functions=_with_key(
+                entries={"h": _wealth_projection}, key=1, value=_wealth_projection
+            ),
+        ),
+        RegimeInitializationError,
+        r"Model\(functions=...\) has the key 1",
+        id="model-functions-key",
+    ),
+    pytest.param(
+        partial(
+            _model,
+            constraints=_with_key(
+                entries={"c": _positive_wealth}, key=1, value=_positive_wealth
+            ),
+        ),
+        RegimeInitializationError,
+        r"Model\(constraints=...\) has the key 1",
+        id="model-constraints-key",
+    ),
+    pytest.param(
+        partial(
+            _model,
+            constraints=_with_value(entries={"c": _positive_wealth}, key="d", value=3),
+        ),
+        RegimeInitializationError,
+        r"Model\(constraints=...\)\['d'\] is 3",
+        id="model-constraints-value",
+    ),
+    pytest.param(
+        partial(
+            _model, states=_with_key(entries={"w2": _WEALTH}, key=1, value=_WEALTH)
+        ),
+        RegimeInitializationError,
+        r"Model\(states=...\) has the key 1",
+        id="model-states-key",
+    ),
+    pytest.param(
+        partial(
+            _model,
+            actions=_with_key(entries={"a2": _CONSUMPTION}, key=1, value=_CONSUMPTION),
+        ),
+        RegimeInitializationError,
+        r"Model\(actions=...\) has the key 1",
+        id="model-actions-key",
+    ),
+    pytest.param(
+        partial(
+            _model,
+            state_transitions=_with_key(
+                entries={"w2": _next_wealth}, key=1, value=_next_wealth
+            ),
+        ),
+        RegimeInitializationError,
+        r"Model\(state_transitions=...\) has the key 1",
+        id="model-state-transitions-key",
+    ),
+    pytest.param(
+        partial(
+            _model,
+            state_transitions=_with_value(
+                entries={"w2": _next_wealth}, key="w3", value=3
+            ),
+        ),
+        RegimeInitializationError,
+        r"Model\(state_transitions=...\)\['w3'\] is 3",
+        id="model-state-transitions-value",
+    ),
+    pytest.param(
+        partial(
+            _model,
+            derived_categoricals=_with_value(
+                entries={"h": _HEALTH}, key="k", value=_CONSUMPTION
+            ),
+        ),
+        RegimeInitializationError,
+        r"Model\(derived_categoricals=...\)\['k'\] is LinSpacedGrid",
+        id="model-derived-categoricals-value",
+    ),
+    pytest.param(
+        partial(
+            _model,
+            fixed_params=_with_key(entries={"discount_factor": 0.5}, key=1, value=0.5),
+        ),
+        InvalidParamsError,
+        "params has the key 1",
+        id="model-fixed-params-key",
+    ),
+    # Declarations
+    pytest.param(
+        partial(
+            StateConditioned, on="h", by=_with_key(entries={"a": 0.5}, key=1, value=0.5)
+        ),
+        GridInitializationError,
+        "StateConditioned.by has the key 1",
+        id="state-conditioned-by-key",
+    ),
+    pytest.param(
+        partial(
+            CompositeState,
+            members=("a", "b"),
+            start_codes=_with_key(entries={"a": (0,)}, key=1, value=(0,)),
+        ),
+        ModelInitializationError,
+        "CompositeState.start_codes has the key 1",
+        id="composite-state-start-codes-key",
+    ),
+    pytest.param(
+        partial(
+            AdditiveShockTransition,
+            base="b",
+            shock="s",
+            conditioners=_with_key(entries={"x": (0,)}, key=1, value=(0,)),
+        ),
+        RegimeInitializationError,
+        "AdditiveShockTransition.conditioners has the key 1",
+        id="additive-shock-conditioners-key",
+    ),
+    pytest.param(
+        partial(
+            AdditiveShockTransition,
+            base="b",
+            shock="s",
+            conditioners=_with_value(entries={"x": (0,)}, key="y", value="z"),
+        ),
+        RegimeInitializationError,
+        r"AdditiveShockTransition.conditioners\['y'\] is 'z'",
+        id="additive-shock-conditioners-value",
+    ),
+    pytest.param(
+        partial(
+            ConditionalAction,
+            grid=_CONSUMPTION,
+            active_when=_with_key(
+                entries={"a": _EntryHealth.good}, key=1, value=_EntryHealth.good
+            ),
+            inactive_value=0.0,
+        ),
+        GridInitializationError,
+        "ConditionalAction.active_when has the key 1",
+        id="conditional-action-active-when-key",
+    ),
+    pytest.param(
+        partial(
+            ConditionalAction,
+            grid=_CONSUMPTION,
+            active_when=_with_value(
+                entries={"a": _EntryHealth.good}, key="b", value="x"
+            ),
+            inactive_value=0.0,
+        ),
+        GridInitializationError,
+        r"ConditionalAction.active_when\['b'\] is 'x'",
+        id="conditional-action-active-when-value",
+    ),
+    pytest.param(
+        partial(
+            characteristics,
+            category_class=_EntryHealth,
+            by_category=frozendict(_with_key(entries=_ROW, key=1, value=_ROW["bad"])),
+        ),
+        CategoricalDefinitionError,
+        r"characteristics\(by_category=...\) has the key 1",
+        id="characteristics-by-category-key",
+    ),
+    pytest.param(
+        partial(
+            category_with,
+            frozendict(
+                _with_key(entries={"x": _COLUMNS["x"]}, key=1, value=_COLUMNS["x"])
+            ),
+            x=1,
+        ),
+        CategoricalDefinitionError,
+        r"category_with\(columns=...\) has the key 1",
+        id="category-with-columns-key",
+    ),
+    pytest.param(
+        partial(
+            category_with,
+            frozendict(_with_value(entries={"x": _COLUMNS["x"]}, key="y", value="z")),
+            x=1,
+        ),
+        CategoricalDefinitionError,
+        r"category_with\(columns=...\)\['y'\] is 'z'",
+        id="category-with-columns-value",
+    ),
+    pytest.param(
+        partial(
+            ParetoObjective, weights=_with_key(entries={"f": 1.0}, key=1, value=1.0)
+        ),
+        RegimeInitializationError,
+        "ParetoObjective.weights has the key 1",
+        id="pareto-weights-key",
+    ),
+    pytest.param(
+        partial(
+            ParetoObjective, weights=_with_value(entries={"f": 1.0}, key="m", value="x")
+        ),
+        RegimeInitializationError,
+        r"ParetoObjective.weights\['m'\] is 'x'",
+        id="pareto-weights-value",
+    ),
+    pytest.param(
+        partial(
+            ProjectedRegimeValue,
+            regime="r",
+            projection=_with_key(
+                entries={"w": _wealth_projection}, key=1, value=_wealth_projection
+            ),
+        ),
+        RegimeInitializationError,
+        "ProjectedRegimeValue.projection has the key 1",
+        id="projected-value-projection-key",
+    ),
+    pytest.param(
+        partial(
+            ProjectedRegimeValue,
+            regime="r",
+            projection=_with_value(entries={"w": _wealth_projection}, key="v", value=3),
+        ),
+        RegimeInitializationError,
+        r"ProjectedRegimeValue.projection\['v'\] is 3",
+        id="projected-value-projection-value",
+    ),
+    pytest.param(
+        partial(
+            CollectiveUtility,
+            utilities=_with_value(
+                entries={"f": _entry_terminal_utility}, key="m", value=3
+            ),
+            tie_order=("f", "m"),
+        ),
+        RegimeInitializationError,
+        r"CollectiveUtility.utilities\['m'\] is 3",
+        id="collective-utilities-value",
+    ),
+    pytest.param(
+        partial(
+            Gate,
+            predicate=_positive_wealth,
+            routes=_with_key(entries={"f": _ROUTE}, key=1, value=_ROUTE),
+        ),
+        RegimeInitializationError,
+        "Gate.routes has the key 1",
+        id="gate-routes-key",
+    ),
+    pytest.param(
+        partial(
+            Gate,
+            predicate=_positive_wealth,
+            routes=_with_value(entries={"f": _ROUTE}, key="m", value=3),
+        ),
+        RegimeInitializationError,
+        r"Gate.routes\['m'\] is 3",
+        id="gate-routes-value",
+    ),
+    pytest.param(
+        partial(
+            Destination,
+            regime="r",
+            projection=_with_key(
+                entries={"w": _wealth_projection}, key=1, value=_wealth_projection
+            ),
+        ),
+        RegimeInitializationError,
+        "Destination.projection has the key 1",
+        id="destination-projection-key",
+    ),
+    pytest.param(
+        partial(
+            Counterparty,
+            regime="r",
+            role="f",
+            projection=_with_key(
+                entries={"w": _wealth_projection}, key=1, value=_wealth_projection
+            ),
+        ),
+        RegimeInitializationError,
+        "Counterparty.projection has the key 1",
+        id="counterparty-projection-key",
+    ),
+    pytest.param(
+        partial(
+            CompositionAction,
+            rule=_RULE,
+            destinations=_with_key(
+                entries={"f": _DESTINATION}, key=1, value=_DESTINATION
+            ),
+        ),
+        RegimeInitializationError,
+        "CompositionAction.destinations has the key 1",
+        id="composition-destinations-key",
+    ),
+    pytest.param(
+        partial(
+            CompositionAction,
+            rule=_RULE,
+            destinations=_with_value(entries={"f": _DESTINATION}, key="m", value=3),
+        ),
+        RegimeInitializationError,
+        r"CompositionAction.destinations\['m'\] is 3",
+        id="composition-destinations-value",
+    ),
+    pytest.param(
+        partial(
+            Transition,
+            targets=_with_key(entries={"a": _SELECTOR}, key=1, value=_SELECTOR),
+            law=_positive_wealth,
+        ),
+        RegimeInitializationError,
+        "Transition.targets has the key 1",
+        id="transition-targets-key",
+    ),
+    pytest.param(
+        partial(
+            Transition,
+            targets=_with_value(entries={"a": _SELECTOR}, key="b", value="x"),
+            law=_positive_wealth,
+        ),
+        RegimeInitializationError,
+        r"Transition.targets\['b'\] is 'x'",
+        id="transition-targets-value",
+    ),
+    pytest.param(
+        partial(
+            Transition,
+            targets={"a": _SELECTOR, "b": _SELECTOR},
+            law=_positive_wealth,
+            gates=_with_value(entries={"a": _GATE}, key="b", value=3),
+        ),
+        RegimeInitializationError,
+        r"Transition.gates\['b'\] is 3",
+        id="transition-gates-value",
+    ),
+    pytest.param(
+        partial(
+            Transition,
+            targets={"a": _SELECTOR, "b": _SELECTOR},
+            law=_positive_wealth,
+            roles=_with_key(entries={"a": "f"}, key=1, value="m"),
+        ),
+        RegimeInitializationError,
+        "Transition.roles has the key 1",
+        id="transition-roles-key",
+    ),
+    pytest.param(
+        partial(ByAge, cases=_with_value(entries={0: "A"}, key=1, value=3)),
+        RegimeInitializationError,
+        r"ByAge\(cases=...\)\[1\] is 3",
+        id="by-age-cases-value",
+    ),
+    pytest.param(
+        partial(
+            ByAge,
+            cases={0: _with_value(entries={"A": _positive_wealth}, key="B", value="x")},
+        ),
+        RegimeInitializationError,
+        r"ByAge\(cases=...\)\[0\]\['B'\] is 'x'",
+        id="by-age-cases-per-target-value",
+    ),
+    pytest.param(
+        partial(
+            InitialNodes, by_period=_with_value(entries={0: "alive"}, key=1, value=3)
+        ),
+        ModelInitializationError,
+        "`InitialNodes.by_period` requires nonempty regime names; got 3",
+        id="initial-nodes-by-period-value",
+    ),
+    pytest.param(
+        partial(
+            ShockGroup,
+            shocks=_with_key(entries={"a": _NORMAL}, key=1, value=_NORMAL),
+            order=("a", "b"),
+            nodes=Product(a=GaussHermite(n=3)),
+        ),
+        ShockDeclarationError,
+        "ShockGroup.shocks has the key 1",
+        id="shock-group-shocks-key",
+    ),
+    pytest.param(
+        partial(
+            PeriodCandidate,
+            regime="alive",
+            step=0,
+            core="c",
+            widths=frozendict(_with_key(entries={"agent": 8}, key=1, value=8)),
+        ),
+        ExecutionPlanningError,
+        "PeriodCandidate.widths has the key 1",
+        id="period-candidate-widths-key",
+    ),
+    pytest.param(
+        partial(
+            _model,
+            edges={
+                "alive": _with_value(
+                    entries={"dead": _SELECTOR}, key="alive", value="x"
+                )
+            },
+        ),
+        ModelInitializationError,
+        r"Model\(edges=...\)\['alive'\]\['alive'\] is 'x'",
+        id="model-edges-target-value",
+    ),
+    pytest.param(
+        partial(as_leaf, _with_key(entries={"a": 1.0}, key=1, value=2.0)),
+        InvalidParamsError,
+        r"as_leaf\(data=...\) has the key 1",
+        id="as-leaf-key",
+    ),
+)
+
+
+def _second_stage_regimes(regimes: tuple[str, ...]) -> Stages:
+    return (("a", ("alive",)), ("b", regimes))
+
+
+def _start_codes_of_b(codes: tuple[int, ...]) -> Mapping[str, tuple[int, ...]]:
+    return {"a": (0,), "b": codes}
+
+
+def _joint_transition(*, output_order: tuple[str, ...]) -> JointTransition:
+    return JointTransition(
+        support_size=2,
+        support={"h": jnp.array([0, 1])},
+        probabilities=_joint_probabilities,
+        outputs=dict.fromkeys(_NAMES, _wealth_projection),
+        output_order=output_order,
+    )
+
+
+def _joint_probabilities() -> FloatND:
+    return jnp.array([0.5, 0.5])
+
+
+# (build, argument, wrap, items, wrong item, error, label of the tuple)
+_WRONG_ITEMS = (
+    pytest.param(
+        _alive,
+        "shocks",
+        None,
+        _NAMES,
+        1,
+        RegimeInitializationError,
+        r"Regime.shocks",
+        id="regime-shocks",
+    ),
+    pytest.param(
+        _alive,
+        "output_only_functions",
+        None,
+        _NAMES,
+        1,
+        RegimeInitializationError,
+        r"Regime.output_only_functions",
+        id="regime-output-only-functions",
+    ),
+    pytest.param(
+        _model,
+        "output_only_functions",
+        None,
+        _NAMES,
+        1,
+        RegimeInitializationError,
+        r"Model\(output_only_functions=...\)",
+        id="model-output-only-functions",
+    ),
+    pytest.param(
+        _model,
+        "stages",
+        _second_stage_regimes,
+        _NAMES,
+        3,
+        ModelInitializationError,
+        r"Model\(stages=...\)\[1\]\[1\]",
+        id="model-stages",
+    ),
+    pytest.param(
+        partial(CompositeState, members=("a", "b")),
+        "start_codes",
+        _start_codes_of_b,
+        _CODES,
+        "x",
+        ModelInitializationError,
+        r"CompositeState.start_codes\['b'\]",
+        id="composite-state-start-codes",
+    ),
+    pytest.param(
+        partial(
+            CompositionAction,
+            rule=_RULE,
+            destinations={"f": _DESTINATION, "m": _DESTINATION},
+        ),
+        "observes",
+        None,
+        _NAMES,
+        1,
+        RegimeInitializationError,
+        r"CompositionAction.observes",
+        id="composition-observes",
+    ),
+    pytest.param(
+        partial(TimeVarying, values=np.arange(5.0)),
+        "periods",
+        None,
+        _CODES,
+        "x",
+        InvalidParamsError,
+        r"TimeVarying.periods",
+        id="time-varying-periods",
+    ),
+    pytest.param(
+        partial(JointNormalIIDProcess, n_points=3, gauss_hermite=True),
+        "states",
+        None,
+        _NAMES,
+        1,
+        GridInitializationError,
+        r"JointNormalIIDProcess.states",
+        id="joint-normal-states",
+    ),
+    pytest.param(
+        partial(StochasticTransition, func=_positive_wealth),
+        "fixed_component",
+        None,
+        _CODES,
+        "x",
+        RegimeInitializationError,
+        r"StochasticTransition.fixed_component",
+        id="stochastic-transition-fixed-component",
+    ),
+    pytest.param(
+        _joint_transition,
+        "output_order",
+        None,
+        _NAMES,
+        1,
+        RegimeInitializationError,
+        r"JointTransition.output_order",
+        id="joint-transition-output-order",
+    ),
+)
+
+
+@pytest.mark.parametrize("at", _POSITIONS)
+@pytest.mark.parametrize(
+    ("build", "argument", "wrap", "items", "wrong", "error", "label"), _WRONG_ITEMS
+)
+def test_a_wrong_tuple_item_is_refused_by_name_at_any_position(
+    *,
+    build: Callable[..., object],  # noqa: PAN001 - each case builds a different public object
+    argument: str,
+    wrap: Callable[[tuple[str | int, ...]], object] | None,  # noqa: PAN001 - nests the tuple where the argument holds it
+    items: tuple[str | int, ...],
+    wrong: _WrongEntry,
+    error: type[Exception],
+    label: str,
+    at: int,
+) -> None:
+    tuple_ = _with_item(items=items, item=wrong, at=at)
+    with pytest.raises(error, match=rf"{label}\[{at}\] is {re.escape(repr(wrong))} "):
+        build(**{argument: tuple_ if wrap is None else wrap(tuple_)})
+
+
+@pytest.mark.parametrize(("build", "error", "match"), _WRONG_ENTRIES)
+def test_a_wrong_entry_after_the_first_is_refused_by_name(
+    *,
+    build: Callable[[], object],  # noqa: PAN001 - each case builds a different public object
+    error: type[Exception],
+    match: str,
+) -> None:
+    with pytest.raises(error, match=match):
+        build()
+
+
+@pytest.fixture(scope="module")
+def solved() -> tuple[Model, SolutionResult]:
+    model = _model()
+    return model, model.solve(params={"discount_factor": 0.9}, log_level="off")
+
+
+_INITIAL = {
+    "wealth": jnp.array([5.0]),
+    "regime_id": jnp.array([0]),
+    "period": jnp.array([0]),
+}
+
+
+def test_solve_refuses_a_wrong_params_key_after_the_first(
+    *, solved: tuple[Model, SolutionResult]
+) -> None:
+    model, _ = solved
+    with pytest.raises(InvalidParamsError, match="params has the key 1"):
+        model.solve(
+            params=_with_key(entries={"discount_factor": 0.9}, key=1, value=0.9),
+            log_level="off",
+        )
+
+
+@pytest.mark.parametrize(
+    ("initial_conditions", "match"),
+    [
+        pytest.param(
+            _with_key(entries=_INITIAL, key=1, value=jnp.array([0])),
+            "initial_conditions has the key 1",
+            id="key",
+        ),
+        pytest.param(
+            _with_value(entries=_INITIAL, key="x", value="y"),
+            r"initial_conditions\['x'\] is 'y'",
+            id="value",
+        ),
+    ],
+)
+def test_simulate_refuses_a_wrong_initial_condition_after_the_first(
+    *,
+    solved: tuple[Model, SolutionResult],
+    initial_conditions: Mapping[str, Array],
+    match: str,
+) -> None:
+    model, solution = solved
+    with pytest.raises(InvalidInitialConditionsError, match=match):
+        model.simulate(
+            params={"discount_factor": 0.9},
+            initial_conditions=initial_conditions,
+            solution=solution,
+            log_level="off",
+            seed=0,
+        )
+    with pytest.raises(InvalidInitialConditionsError, match=match):
+        model.validate_initial_conditions(
+            params={"discount_factor": 0.9}, initial_conditions=initial_conditions
+        )
+
+
+@pytest.mark.parametrize(
+    ("states", "match"),
+    [
+        pytest.param(
+            _with_key(
+                entries={"wealth": jnp.array([5.0])}, key=1, value=jnp.array([1.0])
+            ),
+            "states has the key 1",
+            id="key",
+        ),
+        pytest.param(
+            _with_value(entries={"wealth": jnp.array([5.0])}, key="x", value="y"),
+            r"states\['x'\] is 'y'",
+            id="value",
+        ),
+    ],
+)
+def test_lookup_policy_refuses_a_wrong_state_after_the_first(
+    *,
+    solved: tuple[Model, SolutionResult],
+    states: Mapping[str, Array],
+    match: str,
+) -> None:
+    model, solution = solved
+    with pytest.raises(InvalidSimulationInputError, match=match):
+        model.lookup_policy(
+            params={"discount_factor": 0.9},
+            solution=solution,
+            period=0,
+            regime_name="alive",
+            states=states,
+        )
+
+
+@pytest.mark.parametrize("at", _POSITIONS)
+def test_to_dataframe_refuses_a_wrong_target_name(
+    *, solved: tuple[Model, SolutionResult], at: int
+) -> None:
+    model, solution = solved
+    result = model.simulate(
+        params={"discount_factor": 0.9},
+        initial_conditions=_INITIAL,
+        solution=solution,
+        log_level="off",
+        seed=0,
+    )
+    with pytest.raises(
+        InvalidAdditionalTargetsError, match=rf"additional_targets\[{at}\] is 1 "
+    ):
+        result.to_dataframe(additional_targets=_with_item(items=_NAMES, item=1, at=at))

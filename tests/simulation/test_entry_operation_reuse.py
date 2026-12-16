@@ -192,7 +192,7 @@ def test_model_pickle_resets_entry_executables() -> None:
     restored = cloudpickle.loads(cloudpickle.dumps(model))
     assert restored._simulate_entry_operations is not model._simulate_entry_operations
     assert restored._simulate_entry_operations.cache == {}
-    assert restored._simulate_runtime_regimes == {}
+    assert not restored._simulate_runtime_regimes.entries
     with count_compile_requests() as counts:
         result = restored.simulate(
             params=params, initial_conditions=initial, log_level="off"

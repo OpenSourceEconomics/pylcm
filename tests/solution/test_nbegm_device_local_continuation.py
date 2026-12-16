@@ -68,11 +68,19 @@ _SCRIPT = textwrap.dedent(
             for leaf in jax.tree.leaves(carry)
             if isinstance(leaf.sharding, jax.NamedSharding)
         )
+        # Described, not copied: the solve released the recorded carry after
+        # its last declared read, and lowering needs only its layout.
         replicated = jax.NamedSharding(mesh, jax.P())
         return {
             **arguments,
             "next_regime_to_continuation": jax.tree.map(
-                lambda leaf: jax.device_put(leaf, replicated), carry
+                lambda leaf: jax.ShapeDtypeStruct(
+                    leaf.shape,
+                    leaf.dtype,
+                    weak_type=leaf.weak_type,
+                    sharding=replicated,
+                ),
+                carry,
             ),
         }
 

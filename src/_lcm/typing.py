@@ -7,19 +7,20 @@ they are re-exported here so engine-internal code can import everything from
 `_lcm.typing`.
 """
 
-from collections.abc import Hashable, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from typing import (
     TYPE_CHECKING,
     Annotated,
     Literal,
     Protocol,
+    TypeVar,
     runtime_checkable,
 )
 
 import jax
 import numpy as np
 import numpy.typing as npt
-from beartype.vale import Is
+from beartype.vale import Is, IsInstance
 from jax import Array
 from jaxtyping import Int, Key
 
@@ -80,6 +81,25 @@ type LandingCheck = tuple[RegimeName, StateName] | QueryLandingCheck
 # `"utility__risk_aversion"`. Flat params are keyed by these names, while a
 # `ParameterName` names one parameter on its own.
 type QualifiedName = str
+
+# A `frozendict` whose entries beartype checks, for the places where a mapping
+# someone else built enters the engine (what a solver hands over). beartype checks
+# a `frozendict[K, V]` hint for the container type only, never a key or a value
+# (beartype/beartype#783); it checks one sampled entry of a `Mapping[K, V]`, and
+# `IsInstance[frozendict]` keeps the container a `frozendict`. ty reads the plain
+# `frozendict[K, V]`, so the value keeps hashing and `|`. Replace every use by
+# plain `frozendict[K, V]` once the locked beartype checks entries;
+# `test_plain_frozendict_hint_still_skips_its_entries` fails then.
+if TYPE_CHECKING:
+    type CheckedFrozenDict[K, V] = frozendict[K, V]
+else:
+    # A `TypeVar` alias, not a `type` statement: beartype checks nothing below a
+    # `type` alias subscripted with another subscripted `type` alias, so
+    # `CheckedFrozenDict[str, CheckedFrozenDict[str, int]]` would lose its inner
+    # level. Subscripting this one substitutes at once.
+    _K = TypeVar("_K")
+    _V = TypeVar("_V")
+    CheckedFrozenDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]
 
 type RegimeNamesToIds = frozendict[RegimeName, ScalarInt]
 type RegimeIdsToNames = frozendict[int, RegimeName]

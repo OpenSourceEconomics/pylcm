@@ -49,6 +49,11 @@ type _StandIn = jax.ShapeDtypeStruct | SimulationPolicy
 # onto the device before the reader has requested it.
 type StoredValues = PeriodToRegimeToVArr
 type StoredPolicies = PeriodToRegimeToSimulationPolicy
+# What `stored_form` returns: the stored policies, or a period table of lazy
+# read-through regime maps.
+type StoredPolicyForm = (
+    StoredPolicies | frozendict[int, _LazyReadMapping[RegimeName, SimulationPolicy]]
+)
 
 if TYPE_CHECKING:
     type DeclaredValues = (
@@ -418,7 +423,7 @@ def policy_read_view(
 
 def stored_form(
     values: StoredPolicies,
-) -> StoredPolicies | frozendict[int, _LazyReadMapping[RegimeName, SimulationPolicy]]:
+) -> StoredPolicyForm:
     """Return a read-through view's stored contents for a host-side check.
 
     Host-memory arrays come as they are; a lazy entry is read onto the CPU device

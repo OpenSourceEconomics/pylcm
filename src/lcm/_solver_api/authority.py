@@ -4,7 +4,7 @@ canonicalization, and lazy canonical entries."""
 import dataclasses
 import functools
 import weakref
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from threading import RLock
@@ -24,6 +24,7 @@ from beartype import beartype
 from lcm._solver_api.beartype_conf import SOLVER_API_CONF
 from lcm._solver_api.contract import (
     _artifact_static_metadata_field_names,
+    _is_exact_tuple,
     _same_exact_artifact_contract,
     _same_inert_pytree_metadata,
     _snapshot_inert_pytree_metadata,
@@ -281,7 +282,7 @@ class ArtifactAuthority:
             raise ValueError(
                 "Artifact descriptive requiredness differs from authority."
             )
-        _validate_axes_and_leaves(axes=axes, leaves=leaves.values())
+        _validate_axes_and_leaves(axes=axes, leaves=leaves)
 
         template = self.template
         template_snapshot: _CanonicalArtifactTemplate | None = None
@@ -332,7 +333,11 @@ class ArtifactAuthority:
         """Return an unbound field copy that cannot inherit private authority."""
         return _copy_artifact_authority_without_binding(authority=self)
 
-    def __deepcopy__(self, memo: dict[int, object], /) -> ArtifactAuthority:
+    def __deepcopy__(
+        self,
+        memo: dict[int, object],  # noqa: IMM001 - signature fixed by the copy protocol
+        /,
+    ) -> ArtifactAuthority:
         """Return a detached but unbound copy without invoking plugin callbacks."""
         canonical = _restore_artifact_authority_from_pickle(
             _artifact_authority_pickle_state(authority=self)
@@ -375,11 +380,25 @@ def _sealed_mapping[K, V](value: frozendict[K, V]) -> frozendict[K, V]:
     return value
 
 
+# Both registries are frozen snapshots that writers replace under the lock, so a
+# reader never sees one mid-update. The lock stays reentrant: a weakref callback
+# runs at collection time, which can come while this thread holds it.
 _ARTIFACT_AUTHORITY_TEMPLATE_LOCK = RLock()
-_ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS: dict[int, _ArtifactAuthorityTemplateBinding] = {}
-_ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING: dict[
+_ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS: frozendict[
+    int, _ArtifactAuthorityTemplateBinding
+] = frozendict()
+_ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING: frozendict[
     int, weakref.ReferenceType[ArtifactAuthority]
-] = {}
+] = frozendict()
+
+
+def _without_identity[V](
+    *, registry: frozendict[int, V], identity: int
+) -> frozendict[int, V]:
+    """Return `registry` without the entry of `identity`."""
+    return frozendict(
+        {key: value for key, value in registry.items() if key != identity}
+    )
 
 
 # keyword-only-exempt: library-callback=weakref.ref
@@ -387,10 +406,13 @@ def _discard_initializing_identity(
     dead_ref: weakref.ReferenceType[ArtifactAuthority], *, identity: int
 ) -> None:
     """Forget an initializing authority identity once its referent is collected."""
+    global _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING  # noqa: PLW0603 - snapshot replaced under the lock
     with _ARTIFACT_AUTHORITY_TEMPLATE_LOCK:
         current_ref = _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING.get(identity)
         if current_ref is dead_ref:
-            del _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING[identity]
+            _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING = _without_identity(
+                registry=_ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING, identity=identity
+            )
 
 
 # keyword-only-exempt: library-callback=weakref.ref
@@ -398,14 +420,18 @@ def _discard_binding_identity(
     dead_ref: weakref.ReferenceType[ArtifactAuthority], *, identity: int
 ) -> None:
     """Forget a template binding once the authority it belongs to is collected."""
+    global _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS  # noqa: PLW0603 - snapshot replaced under the lock
     with _ARTIFACT_AUTHORITY_TEMPLATE_LOCK:
         current = _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS.get(identity)
         if current is not None and current.authority_ref is dead_ref:
-            del _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS[identity]
+            _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS = _without_identity(
+                registry=_ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS, identity=identity
+            )
 
 
 def _assert_artifact_authority_unbound(authority: ArtifactAuthority) -> None:
     """Reject constructor re-entry before touching any caller-replaced field."""
+    global _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING  # noqa: PLW0603 - snapshot replaced under the lock
     identity = id(authority)
     with _ARTIFACT_AUTHORITY_TEMPLATE_LOCK:
         current = _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS.get(identity)
@@ -421,9 +447,16 @@ def _assert_artifact_authority_unbound(authority: ArtifactAuthority) -> None:
                 "Artifact authority identity collides with live initialization."
             )
 
-        _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING[identity] = weakref.ref(
-            authority,
-            functools.partial(_discard_initializing_identity, identity=identity),
+        _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING = (
+            _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING
+            | {
+                identity: weakref.ref(
+                    authority,
+                    functools.partial(
+                        _discard_initializing_identity, identity=identity
+                    ),
+                )
+            }
         )
 
 
@@ -434,6 +467,8 @@ def _bind_artifact_authority_template(
     public_template_leaves: tuple[jax.Array, ...],
 ) -> None:
     """Bind one authority identity exactly once outside caller-visible fields."""
+    global _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS  # noqa: PLW0603 - snapshot replaced under the lock
+    global _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING  # noqa: PLW0603 - snapshot replaced under the lock
     if type(authority) is not ArtifactAuthority:
         raise TypeError("Only an exact ArtifactAuthority can own a template binding.")
     if snapshot is not None and type(snapshot) is not _CanonicalArtifactTemplate:
@@ -469,8 +504,12 @@ def _bind_artifact_authority_template(
                 "Artifact authority identity collides with live initialization."
             )
         if initializing is not None:
-            del _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING[identity]
-        _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS[identity] = binding
+            _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING = _without_identity(
+                registry=_ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING, identity=identity
+            )
+        _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS = (
+            _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS | {identity: binding}
+        )
 
 
 @runtime_checkable
@@ -598,15 +637,19 @@ def _collect_container_types(  # noqa: C901
     path: TreePath,
     leaf_offset: int,
     leaf_paths: tuple[TreePath, ...],
-    containers: dict[TreePath, ArtifactRuntimeType],
-) -> int:
-    """Record one PyTree node's container class and descend into its children."""
+    containers: frozendict[TreePath, ArtifactRuntimeType],
+) -> tuple[int, frozendict[TreePath, ArtifactRuntimeType]]:
+    """Record one PyTree node's container class and descend into its children.
+
+    Return the leaf offset after the node and `containers` with the node's
+    containers added.
+    """
     children = node.children()
     node_data = node.node_data()
     if node_data is None:
         if children or node.num_leaves != 1:
             raise TypeError("Artifact PyTree exposes an invalid numerical leaf.")
-        return leaf_offset + 1
+        return leaf_offset + 1, containers
     if (
         type(node_data) is not tuple
         or not node_data
@@ -623,18 +666,18 @@ def _collect_container_types(  # noqa: C901
             )
         for index, child in enumerate(children):
             child_path = (*path, f"pytree-child:{index}")
-            leaf_offset = _collect_container_types(
+            leaf_offset, containers = _collect_container_types(
                 leaf_paths=leaf_paths,
                 containers=containers,
                 node=child,
                 path=child_path,
                 leaf_offset=leaf_offset,
             )
-        return leaf_offset
+        return leaf_offset, containers
 
     if path in containers:
         raise TypeError(f"Artifact PyTree container path {path!r} is ambiguous.")
-    containers[path] = runtime_type
+    containers = containers | {path: runtime_type}
     for index, child in enumerate(children):
         child_leaves = child.num_leaves
         if child_leaves == 0:
@@ -647,28 +690,30 @@ def _collect_container_types(  # noqa: C901
                 raise TypeError(
                     "Artifact PyTree paths do not identify every container child."
                 )
-        leaf_offset = _collect_container_types(
+        leaf_offset, containers = _collect_container_types(
             leaf_paths=leaf_paths,
             containers=containers,
             node=child,
             path=child_path,
             leaf_offset=leaf_offset,
         )
-    return leaf_offset
+    return leaf_offset, containers
 
 
 def _container_types_from_tree(
     *, tree: jax.tree_util.PyTreeDef, leaf_paths: tuple[TreePath, ...]
 ) -> frozendict[TreePath, ArtifactRuntimeType]:
     """Derive exact container classes from a PyTreeDef and its ordered leaf paths."""
-    containers: dict[TreePath, ArtifactRuntimeType] = {}
-
-    consumed = _collect_container_types(
-        leaf_paths=leaf_paths, containers=containers, node=tree, path=(), leaf_offset=0
+    consumed, containers = _collect_container_types(
+        leaf_paths=leaf_paths,
+        containers=frozendict(),
+        node=tree,
+        path=(),
+        leaf_offset=0,
     )
     if consumed != len(leaf_paths):
         raise TypeError("Artifact PyTree paths do not cover its leaves exactly.")
-    return frozendict(containers)
+    return containers
 
 
 def _same_container_runtime_types(
@@ -710,13 +755,13 @@ def _check_approved_artifact_containers(
 
 
 def _validate_axes_and_leaves(
-    *, axes: tuple[AxisAuthority, ...], leaves: Iterable[LeafAuthority]
+    *, axes: tuple[AxisAuthority, ...], leaves: frozendict[TreePath, LeafAuthority]
 ) -> None:
     """Bind every leaf dimension to one exact named authoritative axis."""
     axes_by_name = {axis.name: axis for axis in axes}
     if len(axes_by_name) != len(axes):
         raise ValueError("ArtifactAuthority axis names must be unique.")
-    for leaf in leaves:
+    for leaf in leaves.values():
         for size, axis_name in zip(leaf.shape, leaf.axis_names, strict=True):
             axis = axes_by_name.get(axis_name)
             if axis is None:
@@ -1011,9 +1056,8 @@ def _artifact_leaf_slot_from_callback_token(
     *,
     token: _ArtifactLeafToken,
     tokens: tuple[_ArtifactLeafToken, ...],
-    seen: list[int],
 ) -> _ArtifactLeafSlot:
-    """Validate one opaque callback token and record its exact leaf slot."""
+    """Validate one opaque callback token and return its exact leaf slot."""
     if (
         type(token.index) is not int
         or token.index < 0
@@ -1021,7 +1065,6 @@ def _artifact_leaf_slot_from_callback_token(
         or token is not tokens[token.index]
     ):
         raise TypeError("Artifact unflatten callback forged a leaf token.")
-    seen[token.index] += 1
     return _ArtifactLeafSlot(index=token.index)
 
 
@@ -1042,87 +1085,110 @@ def _artifact_static_plan_from_callback_value(
     return _ArtifactStaticPlan(value=static_value, validate_payload=False)
 
 
-def _construction_plan_from_callback_value(
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _CallbackPlan:
+    """One callback value's construction plan and what its walk met."""
+
+    plan: _ConstructionPlan
+    encountered_ids: frozenset[int]
+    """Identities of every non-empty container met so far, to refuse aliasing."""
+    slots: tuple[int, ...]
+    """The leaf slots met inside the value, in walk order."""
+
+
+def _construction_plan_from_callback_value(  # noqa: C901
     *,
     value: ArtifactValue,
     tokens: tuple[_ArtifactLeafToken, ...],
-    seen: list[int],
-    active_ids: set[int],
-    encountered_ids: set[int],
-) -> _ConstructionPlan:
-    """Own one callback result while retaining no callback-returned reference."""
+    active_ids: frozenset[int],
+    encountered_ids: frozenset[int],
+) -> _CallbackPlan:
+    """Own one callback result while retaining no callback-returned reference.
+
+    `active_ids` holds the containers on the descent path, `encountered_ids` every
+    non-empty container met before this value.
+    """
     value_type = type(value)
     if value_type is _ArtifactLeafToken:
-        return _artifact_leaf_slot_from_callback_token(
+        slot = _artifact_leaf_slot_from_callback_token(
             token=cast("_ArtifactLeafToken", value),
             tokens=tokens,
-            seen=seen,
+        )
+        return _CallbackPlan(
+            plan=slot, encountered_ids=encountered_ids, slots=(slot.index,)
         )
 
     static_plan = _artifact_static_plan_from_callback_value(value=value)
     if static_plan is not None:
-        return static_plan
+        return _CallbackPlan(
+            plan=static_plan, encountered_ids=encountered_ids, slots=()
+        )
 
-    if value_type is tuple:
+    if _is_exact_tuple(value):
         marker = id(value)
         if value and marker in encountered_ids:
             raise TypeError("Artifact construction graph must not alias containers.")
         if value:
-            encountered_ids.add(marker)
+            encountered_ids = encountered_ids | {marker}
         if marker in active_ids:
             raise TypeError("Artifact construction graph must be acyclic.")
-        active_ids.add(marker)
-        try:
-            return _ArtifactTuplePlan(
-                children=tuple(
-                    _construction_plan_from_callback_value(
-                        value=child,
-                        tokens=tokens,
-                        seen=seen,
-                        active_ids=active_ids,
-                        encountered_ids=encountered_ids,
-                    )
-                    for child in cast("tuple[ArtifactValue, ...]", value)
-                )
+        children: tuple[_ConstructionPlan, ...] = ()
+        slots: tuple[int, ...] = ()
+        for child in value:
+            walked = _construction_plan_from_callback_value(
+                value=child,
+                tokens=tokens,
+                active_ids=active_ids | {marker},
+                encountered_ids=encountered_ids,
             )
-        finally:
-            active_ids.remove(marker)
+            children = (*children, walked.plan)
+            encountered_ids = walked.encountered_ids
+            slots = (*slots, *walked.slots)
+        return _CallbackPlan(
+            plan=_ArtifactTuplePlan(children=children),
+            encountered_ids=encountered_ids,
+            slots=slots,
+        )
 
     if _frozen_dataclass_layout(value_type) is not None:
         marker = id(value)
         if marker in encountered_ids:
             raise TypeError("Artifact construction graph must not alias containers.")
-        encountered_ids.add(marker)
+        encountered_ids = encountered_ids | {marker}
         if marker in active_ids:
             raise TypeError("Artifact construction graph must be acyclic.")
-        active_ids.add(marker)
-        try:
-            fields = tuple(
+        fields: tuple[_ArtifactDataclassFieldPlan, ...] = ()
+        slots = ()
+        for name, stored_in_dict, field_value in _artifact_dataclass_field_values(
+            value
+        ):
+            walked = _construction_plan_from_callback_value(
+                value=field_value,
+                tokens=tokens,
+                active_ids=active_ids | {marker},
+                encountered_ids=encountered_ids,
+            )
+            fields = (
+                *fields,
                 _ArtifactDataclassFieldPlan(
-                    name=name,
-                    stored_in_dict=stored_in_dict,
-                    value=_construction_plan_from_callback_value(
-                        value=field_value,
-                        tokens=tokens,
-                        seen=seen,
-                        active_ids=active_ids,
-                        encountered_ids=encountered_ids,
-                    ),
-                )
-                for name, stored_in_dict, field_value in (
-                    _artifact_dataclass_field_values(value)
-                )
+                    name=name, stored_in_dict=stored_in_dict, value=walked.plan
+                ),
             )
-            return _ArtifactDataclassPlan(
-                runtime_type=value_type,
-                fields=fields,
-            )
-        finally:
-            active_ids.remove(marker)
+            encountered_ids = walked.encountered_ids
+            slots = (*slots, *walked.slots)
+        return _CallbackPlan(
+            plan=_ArtifactDataclassPlan(runtime_type=value_type, fields=fields),
+            encountered_ids=encountered_ids,
+            slots=slots,
+        )
 
-    return _ArtifactStaticPlan(
-        value=_snapshot_inert_pytree_metadata(value=value),
-        validate_payload=False,
+    return _CallbackPlan(
+        plan=_ArtifactStaticPlan(
+            value=_snapshot_inert_pytree_metadata(value=value),
+            validate_payload=False,
+        ),
+        encountered_ids=encountered_ids,
+        slots=(),
     )
 
 
@@ -1160,8 +1226,8 @@ def _mark_static_provenance_node(
     if node_type is _ArtifactTuplePlan:
         tuple_plan = cast("_ArtifactTuplePlan", node)
         source_children = (
-            cast("tuple[ArtifactValue, ...]", source)
-            if type(source) is tuple and len(source) == len(tuple_plan.children)
+            source
+            if _is_exact_tuple(source) and len(source) == len(tuple_plan.children)
             else None
         )
         return _ArtifactTuplePlan(
@@ -1255,36 +1321,36 @@ def _compile_artifact_construction_plan(
         raise TypeError(
             "Artifact template unflatten callback returned a different payload type."
         )
-    seen = [0] * len(tokens)
-    plan = _construction_plan_from_callback_value(
+    walked = _construction_plan_from_callback_value(
         value=candidate,
         tokens=tokens,
-        seen=seen,
-        active_ids=set(),
-        encountered_ids=set(),
+        active_ids=frozenset(),
+        encountered_ids=frozenset(),
     )
-    if any(count != 1 for count in seen):
+    if sorted(walked.slots) != list(range(len(tokens))):
         raise TypeError(
             "Artifact unflatten callback must preserve every leaf token exactly once."
         )
     return _mark_artifact_static_provenance(
-        plan=plan,
+        plan=walked.plan,
         payload=declaration_payload,
     )
 
 
 @beartype(conf=SOLVER_API_CONF)
 def _snapshot_plan_node(  # noqa: C901, PLR0912
-    *, node: _ConstructionPlan, seen: list[int], active_ids: set[int]
-) -> _ConstructionPlan:
-    """Validate and copy one plan node; `seen` counts every leaf slot met."""
+    *, node: _ConstructionPlan, leaf_count: int, active_ids: frozenset[int]
+) -> tuple[_ConstructionPlan, tuple[int, ...]]:
+    """Validate and copy one plan node; also return every leaf slot it holds.
+
+    `active_ids` holds the plan nodes on the descent path.
+    """
     node_type = type(node)
     if node_type is _ArtifactLeafSlot:
         slot = cast("_ArtifactLeafSlot", node)
-        if type(slot.index) is not int or slot.index < 0 or slot.index >= len(seen):
+        if type(slot.index) is not int or slot.index < 0 or slot.index >= leaf_count:
             raise TypeError("Artifact construction plan has an invalid leaf slot.")
-        seen[slot.index] += 1
-        return _ArtifactLeafSlot(index=slot.index)
+        return _ArtifactLeafSlot(index=slot.index), (slot.index,)
     if node_type is _ArtifactStaticPlan:
         static = cast("_ArtifactStaticPlan", node)
         if type(static.validate_payload) is not bool:
@@ -1294,7 +1360,7 @@ def _snapshot_plan_node(  # noqa: C901, PLR0912
         return _ArtifactStaticPlan(
             value=_snapshot_inert_pytree_metadata(value=static.value),
             validate_payload=static.validate_payload,
-        )
+        ), ()
     if node_type is _ArtifactTuplePlan:
         tuple_plan = cast("_ArtifactTuplePlan", node)
         if type(tuple_plan.children) is not tuple:
@@ -1302,16 +1368,15 @@ def _snapshot_plan_node(  # noqa: C901, PLR0912
         marker = id(node)
         if marker in active_ids:
             raise TypeError("Artifact construction plan must be acyclic.")
-        active_ids.add(marker)
-        try:
-            return _ArtifactTuplePlan(
-                children=tuple(
-                    _snapshot_plan_node(seen=seen, active_ids=active_ids, node=child)
-                    for child in tuple_plan.children
-                )
+        children = tuple(
+            _snapshot_plan_node(
+                leaf_count=leaf_count, active_ids=active_ids | {marker}, node=child
             )
-        finally:
-            active_ids.remove(marker)
+            for child in tuple_plan.children
+        )
+        return _ArtifactTuplePlan(
+            children=tuple(child for child, _ in children)
+        ), tuple(slot for _, slots in children for slot in slots)
     if node_type is _ArtifactDataclassPlan:
         dataclass_plan = cast("_ArtifactDataclassPlan", node)
         if not isinstance(dataclass_plan.runtime_type, type):
@@ -1325,39 +1390,38 @@ def _snapshot_plan_node(  # noqa: C901, PLR0912
         marker = id(node)
         if marker in active_ids:
             raise TypeError("Artifact construction plan must be acyclic.")
-        active_ids.add(marker)
-        try:
-            copied_fields: list[_ArtifactDataclassFieldPlan] = []
-            for field_plan, expected_name, expected_storage in zip(
-                dataclass_plan.fields,
-                field_names,
-                stored_in_dict,
-                strict=True,
+        copied_fields: list[_ArtifactDataclassFieldPlan] = []
+        slots: list[int] = []
+        for field_plan, expected_name, expected_storage in zip(
+            dataclass_plan.fields,
+            field_names,
+            stored_in_dict,
+            strict=True,
+        ):
+            if (
+                type(field_plan) is not _ArtifactDataclassFieldPlan
+                or field_plan.name != expected_name
+                or type(field_plan.stored_in_dict) is not bool
+                or field_plan.stored_in_dict is not expected_storage
             ):
-                if (
-                    type(field_plan) is not _ArtifactDataclassFieldPlan
-                    or field_plan.name != expected_name
-                    or type(field_plan.stored_in_dict) is not bool
-                    or field_plan.stored_in_dict is not expected_storage
-                ):
-                    raise TypeError(
-                        "Artifact dataclass plan fields differ from exact storage."
-                    )
-                copied_fields.append(
-                    _ArtifactDataclassFieldPlan(
-                        name=expected_name,
-                        stored_in_dict=expected_storage,
-                        value=_snapshot_plan_node(
-                            seen=seen, active_ids=active_ids, node=field_plan.value
-                        ),
-                    )
+                raise TypeError(
+                    "Artifact dataclass plan fields differ from exact storage."
                 )
-            return _ArtifactDataclassPlan(
-                runtime_type=dataclass_plan.runtime_type,
-                fields=tuple(copied_fields),
+            copied, field_slots = _snapshot_plan_node(
+                leaf_count=leaf_count,
+                active_ids=active_ids | {marker},
+                node=field_plan.value,
             )
-        finally:
-            active_ids.remove(marker)
+            copied_fields.append(
+                _ArtifactDataclassFieldPlan(
+                    name=expected_name, stored_in_dict=expected_storage, value=copied
+                )
+            )
+            slots.extend(field_slots)
+        return _ArtifactDataclassPlan(
+            runtime_type=dataclass_plan.runtime_type,
+            fields=tuple(copied_fields),
+        ), tuple(slots)
     raise TypeError("Artifact construction plan contains an unsupported node.")
 
 
@@ -1366,11 +1430,10 @@ def _snapshot_artifact_construction_plan(
     *, plan: _ConstructionPlan, leaf_count: int
 ) -> _ConstructionPlan:
     """Validate and detach one closed construction plan without plugin callbacks."""
-    seen = [0] * leaf_count
-    active_ids: set[int] = set()
-
-    copied = _snapshot_plan_node(seen=seen, active_ids=active_ids, node=plan)
-    if any(count != 1 for count in seen):
+    copied, slots = _snapshot_plan_node(
+        leaf_count=leaf_count, active_ids=frozenset(), node=plan
+    )
+    if sorted(slots) != list(range(leaf_count)):
         raise TypeError(
             "Artifact construction plan must contain every leaf slot exactly once."
         )
@@ -1476,46 +1539,69 @@ def _reconstruct_artifact_from_plan(
     return cast("ArtifactPayload", _reconstruct_plan_node(leaves=leaves, node=plan))
 
 
-@dataclass(slots=True, kw_only=True)
-class _LeafExtraction:
-    """Working state of one callback-free leaf extraction."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ExtractedLeaves:
+    """What one leaf-extraction walk met."""
 
-    seen: list[int]
-    """Number of times each leaf slot has been met."""
-    extracted: list[ArtifactValue | Literal[_MissingLeaf.MISSING]]
-    """Leaf value per slot, `missing` until the slot is met."""
-    missing: Literal[_MissingLeaf.MISSING]
-    """Sentinel for a slot no payload field has filled."""
-    active_ids: set[int]
-    """Identities of containers on the current descent path."""
-    encountered_ids: set[int]
-    """Identities of every non-empty container met, to refuse aliasing."""
-    validate_static: bool
-    """Whether static metadata is compared against its binding."""
+    encountered_ids: frozenset[int]
+    """Identities of every non-empty container met so far, to refuse aliasing."""
+    leaves: tuple[tuple[int, ArtifactValue], ...]
+    """Each leaf slot met, with its value, in walk order."""
+
+
+def _checked_field_pairs(
+    *,
+    actual_fields: tuple[tuple[str, bool, ArtifactValue], ...],
+    expected_fields: tuple[_ArtifactDataclassFieldPlan, ...],
+) -> Iterator[tuple[ArtifactValue, _ConstructionPlan]]:
+    """Yield each field value with its plan, checking each field as it is reached."""
+    for (name, stored_in_dict, field_value), expected_field in zip(
+        actual_fields, expected_fields, strict=True
+    ):
+        if (
+            type(expected_field) is not _ArtifactDataclassFieldPlan
+            or name != expected_field.name
+            or stored_in_dict is not expected_field.stored_in_dict
+        ):
+            raise TypeError(
+                "Artifact template dataclass fields differ from its binding."
+            )
+        yield field_value, expected_field.value
 
 
 def _extract_plan_leaves(  # noqa: C901, PLR0912
-    *, value: ArtifactValue, node: _ConstructionPlan, state: _LeafExtraction
-) -> None:
-    """Walk one payload node against its plan node, collecting leaves in `state`."""
+    *,
+    value: ArtifactValue,
+    node: _ConstructionPlan,
+    leaf_count: int,
+    validate_static: bool,
+    active_ids: frozenset[int],
+    encountered_ids: frozenset[int],
+) -> _ExtractedLeaves:
+    """Walk one payload node against its plan node and return the leaves met.
+
+    `active_ids` holds the containers on the descent path, `encountered_ids` every
+    non-empty container met before this node; `validate_static` says whether
+    static metadata is compared against its binding.
+    """
     node_type = type(node)
     if node_type is _ArtifactLeafSlot:
         index = cast("_ArtifactLeafSlot", node).index
-        if type(index) is not int or index < 0 or index >= len(state.seen):
+        if type(index) is not int or index < 0 or index >= leaf_count:
             raise TypeError("Artifact construction plan has an invalid leaf slot.")
-        state.seen[index] += 1
-        state.extracted[index] = value
-        return
+        return _ExtractedLeaves(
+            encountered_ids=encountered_ids, leaves=((index, value),)
+        )
     if node_type is _ArtifactStaticPlan:
         static = cast("_ArtifactStaticPlan", node)
         if (
-            state.validate_static or static.validate_payload
+            validate_static or static.validate_payload
         ) and not _same_inert_pytree_metadata(
             actual=value,
             expected=static.value,
         ):
             raise TypeError("Artifact PyTree static metadata differs from its binding.")
-        return
+        return _ExtractedLeaves(encountered_ids=encountered_ids, leaves=())
 
     marker = id(value)
     if node_type is _ArtifactTuplePlan:
@@ -1523,29 +1609,24 @@ def _extract_plan_leaves(  # noqa: C901, PLR0912
             raise TypeError(
                 "Artifact template tuple structure differs from its binding."
             )
-        if value and marker in state.encountered_ids:
+        if value and marker in encountered_ids:
             raise TypeError("Artifact template graph must not alias containers.")
         if value:
-            state.encountered_ids.add(marker)
-    elif marker in state.encountered_ids:
+            encountered_ids = encountered_ids | {marker}
+    elif marker in encountered_ids:
         raise TypeError("Artifact template graph must not alias containers.")
     else:
-        state.encountered_ids.add(marker)
-    if marker in state.active_ids:
+        encountered_ids = encountered_ids | {marker}
+    if marker in active_ids:
         raise TypeError("Artifact template construction graph must be acyclic.")
-    state.active_ids.add(marker)
-    try:
-        if node_type is _ArtifactTuplePlan:
-            children = cast("_ArtifactTuplePlan", node).children
-            if type(value) is not tuple or len(value) != len(children):
-                raise TypeError(
-                    "Artifact template tuple structure differs from its binding."
-                )
-            for child_value, child_plan in zip(
-                cast("tuple[ArtifactValue, ...]", value), children, strict=True
-            ):
-                _extract_plan_leaves(state=state, value=child_value, node=child_plan)
-            return
+    if node_type is _ArtifactTuplePlan:
+        children = cast("_ArtifactTuplePlan", node).children
+        if not _is_exact_tuple(value) or len(value) != len(children):
+            raise TypeError(
+                "Artifact template tuple structure differs from its binding."
+            )
+        pairs = tuple(zip(value, children, strict=True))
+    else:
         if node_type is not _ArtifactDataclassPlan:
             raise TypeError("Artifact construction plan contains an unsupported node.")
         dataclass_plan = cast("_ArtifactDataclassPlan", node)
@@ -1558,25 +1639,22 @@ def _extract_plan_leaves(  # noqa: C901, PLR0912
             raise TypeError(
                 "Artifact template dataclass fields differ from its binding."
             )
-        for actual_field, expected_field in zip(
-            actual_fields,
-            dataclass_plan.fields,
-            strict=True,
-        ):
-            name, stored_in_dict, field_value = actual_field
-            if (
-                type(expected_field) is not _ArtifactDataclassFieldPlan
-                or name != expected_field.name
-                or stored_in_dict is not expected_field.stored_in_dict
-            ):
-                raise TypeError(
-                    "Artifact template dataclass fields differ from its binding."
-                )
-            _extract_plan_leaves(
-                state=state, value=field_value, node=expected_field.value
-            )
-    finally:
-        state.active_ids.remove(marker)
+        pairs = _checked_field_pairs(
+            actual_fields=actual_fields, expected_fields=dataclass_plan.fields
+        )
+    leaves: list[tuple[int, ArtifactValue]] = []
+    for child_value, child_plan in pairs:
+        walked = _extract_plan_leaves(
+            value=child_value,
+            node=child_plan,
+            leaf_count=leaf_count,
+            validate_static=validate_static,
+            active_ids=active_ids | {marker},
+            encountered_ids=encountered_ids,
+        )
+        encountered_ids = walked.encountered_ids
+        leaves.extend(walked.leaves)
+    return _ExtractedLeaves(encountered_ids=encountered_ids, leaves=tuple(leaves))
 
 
 def _artifact_leaf_values_from_plan(
@@ -1587,23 +1665,20 @@ def _artifact_leaf_values_from_plan(
     validate_static: bool = True,
 ) -> tuple[ArtifactValue, ...]:
     """Extract ordered numerical fields through a sealed callback-free plan."""
-    missing = _MissingLeaf.MISSING
-    state = _LeafExtraction(
-        seen=[0] * leaf_count,
-        extracted=[missing] * leaf_count,
-        missing=missing,
-        active_ids=set(),
-        encountered_ids=set(),
+    walked = _extract_plan_leaves(
+        value=payload,
+        node=plan,
+        leaf_count=leaf_count,
         validate_static=validate_static,
+        active_ids=frozenset(),
+        encountered_ids=frozenset(),
     )
-
-    _extract_plan_leaves(state=state, value=payload, node=plan)
-    extracted = tuple(leaf for leaf in state.extracted if leaf is not missing)
-    if any(count != 1 for count in state.seen) or len(extracted) != leaf_count:
+    by_slot = dict(walked.leaves)
+    if len(walked.leaves) != leaf_count or len(by_slot) != leaf_count:
         raise TypeError(
             "Artifact template must expose every bound numerical field exactly once."
         )
-    return extracted
+    return tuple(by_slot[index] for index in range(leaf_count))
 
 
 def _validate_artifact_value_against_plan(
@@ -2031,7 +2106,7 @@ def _validate_artifact_authority_declarations(  # noqa: C901, PLR0912
         raise TypeError("Artifact applicability and requiredness must be exact bools.")
     if descriptor.required is not required:
         raise ValueError("Artifact descriptive requiredness differs from authority.")
-    _validate_axes_and_leaves(axes=axes, leaves=leaves.values())
+    _validate_axes_and_leaves(axes=axes, leaves=leaves)
 
 
 def _artifact_authority_from_template_snapshot(

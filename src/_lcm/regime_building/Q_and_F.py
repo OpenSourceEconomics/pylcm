@@ -101,10 +101,11 @@ from _lcm.typing import (
     TransitionFunctionName,
     TransitionFunctionsMapping,
 )
-from _lcm.utils.containers import SharedCache, unique_in_order
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.functools import get_union_of_args
+from _lcm.utils.shared_cache import SharedCache
 from _lcm.zero_safe import (
     scaled_joint_weight,
     zero_safe_weighted_term,

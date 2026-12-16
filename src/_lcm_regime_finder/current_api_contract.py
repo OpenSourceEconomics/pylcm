@@ -27,7 +27,7 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = 'fd24c0546f43dd2e825c05d8e477b783b7c05f552bddfadaf8bea64c126be608'
+_TRANSITION_FILE = '2a53d01fc8bf47cd4595ea2319527c28c8ad78158f20d8e950358339df2d949b'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`; the
@@ -64,18 +64,19 @@ _AUTHORITIES = frozendict({
         ('40b09a4e739186e8e0cbbd7b0f249309e198b4183ed5465facc20c3d5411d690',),
     ),
     'lcm.transition.StochasticTransition': (
-        'a5abf1139bbcd62bccf43d2531ecd849532da5712519cfdebe005e3fa46970d8',
+        'ef299661593ce47d2eb81e289670e0e2ad42a16025747f6dbf9bf53c82020407',
         (_TRANSITION_FILE,),
     ),
     'lcm.temporal._TemporalDecorator': (
         'ae9c6cbeb2d0d37169d22fc388ce6f246c5cd67c5010fc07cfdc7bd27f403ba2',
-        ('f77240585c442ef52a3966de97a5fd2d4ba1d03a47c6fb1a286044ee61729eee',),
+        ('d8e47ec1c3d1d3202ab2654d8e3c8022a5dc86f1668d35c66bb810d99c962249',),
     ),
     '_lcm.regime_building.value_adapter.ValueAdapter': (
         ('23a580f312bb25e5eab9352cfb7b3d8a273d5abc0d03f228c7fcf9cfb316f057',
          ('1c6b01ae4b8b785ede75b72778292fe43c1f8b7a15da05d4053957f7988b52e8',
           '02253c66a4e8e3418f4302994f3baba69d5cbdb9ada4b51aae85babed3509279',
-          '6b61c1555294edd1251709de1a6e3a98bee71bdbadc6675132ea003c098dfa35')),
+          '6b61c1555294edd1251709de1a6e3a98bee71bdbadc6675132ea003c098dfa35',
+          'a4f434fb66144e1a7dd7431ba55b4999a621f425c4453c8553ef042092fb0b9e')),
         ('46d796380a1afe65bf0c94fe9264db510394599c4a34f2adcfd949e94849c5b5',
          ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',)),
     ),
@@ -94,7 +95,7 @@ _AUTHORITIES = frozendict({
     # The finder reads `targets`, `law`, `gates` and `arrivals` of this class;
     # `validate_original_types` refuses a non-empty `roles`.
     "lcm.transition.Transition": (
-        "15a71ffc7516ce6bcc9d5c8accf1a7fdfef89a352d2a84ba655e6d5b6203fcec",
+        "4b80315625e27acc492d183d57d33e9d0eb684192080ef1684b81f2bb720f26e",
         (_TRANSITION_FILE,),
     ),
 })
@@ -106,6 +107,8 @@ _NATIVE_CALL_SOURCES = frozendict({
         ('02253c66a4e8e3418f4302994f3baba69d5cbdb9ada4b51aae85babed3509279',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('6b61c1555294edd1251709de1a6e3a98bee71bdbadc6675132ea003c098dfa35',
+         'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
+        ('a4f434fb66144e1a7dd7431ba55b4999a621f425c4453c8553ef042092fb0b9e',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',
          '991053e32d97e7ea21bf0cb93648389d63d2cb6133e858de90074786457ed618'),
@@ -122,7 +125,7 @@ _CONVERTER_SOURCES = frozendict({
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
 })
 _CONVERTER_FILE = 'aaac9a8cfceeebf3d1e52fcfbf23b86a12f0b1bc3049ef4bb7db8a8ded2af786'
-_TEMPORAL_FILE = 'f77240585c442ef52a3966de97a5fd2d4ba1d03a47c6fb1a286044ee61729eee'
+_TEMPORAL_FILE = 'd8e47ec1c3d1d3202ab2654d8e3c8022a5dc86f1668d35c66bb810d99c962249'
 _TEMPORAL_FACTORY = 'd02518d4dc773dfd14f399d4dba039cc188240313946a1d8e3b47b0d9b426100'
 _TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
 _TEMPORAL_CODE_CONTRACT = 'source-bound-native-temporal-template/v1'

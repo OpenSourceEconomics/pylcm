@@ -884,6 +884,14 @@ class _ScalarActionReader:
         fallback_actions: frozendict[ActionName, jax.Array],  # noqa: ARG002
     ) -> ActionOutput:
         """Return the selected scalar without Python data dependence."""
+        if self.kind == "wrong_key_type":
+            return ActionOutput(
+                actions=cast("frozendict[str, float]", frozendict({0: 0.5}))
+            )
+        if self.kind == "wrong_value_type":
+            return ActionOutput(
+                actions=cast("frozendict[str, float]", frozendict({"consumption": "x"}))
+            )
         values = {
             "finite": jnp.asarray(0.5),
             "nan": jnp.asarray(jnp.nan),
@@ -1239,6 +1247,29 @@ def test_external_reader_rejects_non_finite_actions_with_validation_off(
             solution=solution,
             log_level="off",
             runtime_checks=False,
+        )
+
+
+@pytest.mark.parametrize(
+    ("kind", "match"),
+    [
+        ("wrong_key_type", r"incompatible action names"),
+        ("wrong_value_type", r"cannot be converted.*'consumption'"),
+    ],
+)
+def test_external_reader_actions_with_a_wrongly_typed_entry_are_refused(
+    *, kind: str, match: str
+) -> None:
+    """The engine checks every entry of a reader's actions before scoring them."""
+    model = _model(solver=_ScalarActionSolver(kind=kind))
+    solution = _solve(model=model)
+
+    with pytest.raises(InvalidSimulationInputError, match=match):
+        model.simulate(
+            params=_PARAMS,
+            initial_conditions=_initial_conditions(),
+            solution=solution,
+            log_level="off",
         )
 
 

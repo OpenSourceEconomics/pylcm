@@ -120,6 +120,16 @@ def test_age_grid_non_increasing_values_raises() -> None:
         AgeGrid(exact_values=(18, 20, 19))
 
 
+def test_age_grid_empty_values_raises() -> None:
+    with pytest.raises(GridInitializationError, match="cannot be empty"):
+        AgeGrid(exact_values=())
+
+
+def test_age_grid_invalid_step_format_raises() -> None:
+    with pytest.raises(GridInitializationError, match="Invalid step format"):
+        AgeGrid(start=18, inclusive_stop=21, step="X")
+
+
 def test_age_grid_step_size_not_divisible_raises() -> None:
     """Test that step size must divide evenly into the range."""
     with pytest.raises(GridInitializationError, match="does not divide evenly"):

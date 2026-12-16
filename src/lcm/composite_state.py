@@ -3,10 +3,12 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from _lcm.entry_validation import check_fields_first
 from lcm.exceptions import ModelInitializationError
 from lcm.typing import StateName
 
 
+@check_fields_first(fields=("members", "start_codes"), error=ModelInitializationError)
 @dataclass(frozen=True, kw_only=True)
 class CompositeState:
     """Replace the axes of member states by one axis over their reachable tuples.

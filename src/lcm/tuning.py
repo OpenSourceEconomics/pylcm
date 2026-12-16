@@ -384,7 +384,7 @@ def _evaluate_candidate(
     baseline_model: Model,
     params: UserParams,
     baseline_widths: tuple[str, ...],
-    baseline_values: Mapping[tuple[int, str], np.ndarray],
+    baseline_values: frozendict[tuple[int, str], np.ndarray],
     allowed_gap: int | None,
     budget_seconds: float,
     clock: Callable[[], float],
@@ -596,16 +596,17 @@ class _CompiledLabels(logging.Handler):
     def __init__(self, *, collect_programs: bool) -> None:
         super().__init__(level=logging.INFO)
         self.collect_programs = collect_programs
-        self.labels: set[str] = set()
-        self.programs: list[jax.stages.Compiled] = []
+        # `emit` replaces both with a grown copy; the handler is their one owner.
+        self.labels: frozenset[str] = frozenset()
+        self.programs: tuple[jax.stages.Compiled, ...] = ()
 
     def emit(self, record: logging.LogRecord) -> None:
         if record.msg != _COMPILED_LINE or not isinstance(record.args, tuple):
             return
-        self.labels.add(str(record.args[0]))
+        self.labels = self.labels | {str(record.args[0])}
         program = getattr(record, _COMPILED_PROGRAM_ATTRIBUTE, None)
         if self.collect_programs and program is not None:
-            self.programs.append(program)
+            self.programs = (*self.programs, program)
 
 
 def _prepare(
@@ -663,8 +664,8 @@ def _solve_values(
 
 def _ulp_gap(
     *,
-    expected: Mapping[tuple[int, str], np.ndarray],
-    got: Mapping[tuple[int, str], np.ndarray],
+    expected: frozendict[tuple[int, str], np.ndarray],
+    got: frozendict[tuple[int, str], np.ndarray],
 ) -> int | None:
     """Return the largest element gap in ULP; `None` when not comparable.
 
@@ -746,11 +747,11 @@ def _settings_key(
 
 # A tuning-record value on its way to JSON: a JSON value, or a dataclass, enum or
 # read-only mapping that `_jsonable` encodes further.
-type _RecordValue = JSONValue | DataclassInstance | Enum | Mapping[str, _RecordValue]
+type _RecordValue = JSONValue | DataclassInstance | Enum | Mapping[str, _RecordValue]  # noqa: IMM002 - what `json.dumps` hands its `default` hook and takes back
 
 
 def _jsonable(
-    value: DataclassInstance | Enum | Mapping[str, _RecordValue],
+    value: DataclassInstance | Enum | Mapping[str, _RecordValue],  # noqa: IMM001 - the `default` hook of `json.dumps`, handed any unencoded object
 ) -> _RecordValue:
     """Encode the record's dataclasses, enums and read-only mappings."""
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -768,7 +769,7 @@ def _jsonable(
 
 # The records as `json.loads` returns them: lists and dicts, which `from_json`
 # freezes into the tuples and read-only mappings the dataclasses hold.
-class _SettingsKeyJSON(TypedDict):
+class _SettingsKeyJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` returns, decoded at once into frozen records
     """A `SettingsKey` as `TunedSettings.to_json` writes it."""
 
     model_structure: str
@@ -787,7 +788,7 @@ class _SettingsKeyJSON(TypedDict):
     xla_flags: str
 
 
-class _CandidateOutcomeJSON(TypedDict):
+class _CandidateOutcomeJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` returns, decoded at once into frozen records
     """A `CandidateOutcome` as `TunedSettings.to_json` writes it."""
 
     index: int
@@ -798,7 +799,7 @@ class _CandidateOutcomeJSON(TypedDict):
     materialised_gather_fusions: NotRequired[int | None]
 
 
-class _TunedSettingsJSON(TypedDict):
+class _TunedSettingsJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` returns, decoded at once into frozen records
     """A `TunedSettings` record as `TunedSettings.to_json` writes it."""
 
     key: _SettingsKeyJSON
@@ -849,7 +850,7 @@ def _decode_candidate_outcome(raw: _CandidateOutcomeJSON) -> CandidateOutcome:
 
 
 def _decode_axis_widths(
-    raw: Mapping[str, int | Mapping[RegimeName, int]],
+    raw: Mapping[str, int | Mapping[RegimeName, int]],  # noqa: IMM001 - a dict `json.loads` returns, frozen here
 ) -> frozendict[str, AxisWidth]:
     """Freeze decoded axis widths the way `ExecutionConfig` stores them."""
     return frozendict(

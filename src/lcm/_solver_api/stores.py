@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import (
     TYPE_CHECKING,
     Annotated,
+    TypeGuard,
     cast,
 )
 
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
         | frozendict[int, frozendict[RegimeName, _ValueEntry]]
     )
     type _ArtifactEntriesInput = frozendict[ArtifactRef, ArtifactPayload | _LazyEntry]
+    type _ValueStepInput = _ValueEntry | frozendict[RegimeName, _ValueEntry]
 else:
     # Solved models return JAX arrays. A store can also hold a NumPy value
     # until archive validation reports an unsupported dtype, such as longdouble.
@@ -70,6 +72,8 @@ else:
     # Validate the container before sampling could inspect an untrusted key.
     type _ValueEntriesInput = object
     type _ArtifactEntriesInput = object
+    # `_is_value_step` itself judges a step's entry, whatever was supplied.
+    type _ValueStepInput = object
 
 
 @beartype(conf=SOLVER_API_CONF)
@@ -145,29 +149,37 @@ class _ValueStepView(Mapping[RegimeName, FloatND]):
         return regime in self.store._regimes_by_step[self.step]  # noqa: SLF001
 
 
+def _is_value_step(
+    value: _ValueStepInput,
+) -> TypeGuard[frozendict[RegimeName, _ValueEntry]]:
+    """Return whether a nested store entry is exactly one step's regime table."""
+    return type(value) is frozendict
+
+
 @beartype(conf=SOLVER_API_CONF)
-def _admit_value_entry(
+def _value_coordinate(
     *,
     step: int,
     regime: RegimeName,
     value: _ValueEntry,
-    entries: dict[_ValueCoordinate, _LazyEntry],
-    regimes_by_step: dict[int, list[RegimeName]],
-    array_copier: _ArrayCopier | None = None,
-) -> None:
-    """Check one raw coordinate exactly and for uniqueness, then own its value."""
-    coordinate = (
+) -> _ValueCoordinate:
+    """Check one raw coordinate and the type of its value exactly."""
+    del value
+    return (
         _require_exact_value_step(step),
         _require_exact_regime_name(regime),
     )
-    if coordinate in entries:
-        raise ValueError(f"ValueStore coordinate {coordinate!r} appears twice.")
-    entries[coordinate] = (
+
+
+def _owned_value_entry(
+    *, value: _ValueEntry, array_copier: _ArrayCopier | None
+) -> _LazyEntry:
+    """Own one checked value; a foreign lazy entry is kept as it is."""
+    return (
         value
         if isinstance(value, _LazyEntry) and type(value) is not _CanonicalValueEntry
         else _canonical_value_entry(value=value, array_copier=array_copier)
     )
-    regimes_by_step.setdefault(coordinate[0], []).append(coordinate[1])
 
 
 @beartype(conf=SOLVER_API_CONF)
@@ -218,39 +230,48 @@ class ValueStore(Mapping[int, _ValueStepView]):
         entries: dict[_ValueCoordinate, _LazyEntry] = {}
         regimes_by_step: dict[int, list[RegimeName]] = {}
 
+        def admit(
+            *,
+            step: int,
+            regime: RegimeName,
+            value: _ValueEntry,
+            copier: _ArrayCopier | None,
+        ) -> None:
+            # Writes only the two locals above; checks the coordinate for
+            # uniqueness before owning the value.
+            coordinate = _value_coordinate(step=step, regime=regime, value=value)
+            if coordinate in entries:
+                raise ValueError(f"ValueStore coordinate {coordinate!r} appears twice.")
+            entries[coordinate] = _owned_value_entry(value=value, array_copier=copier)
+            regimes_by_step.setdefault(coordinate[0], []).append(coordinate[1])
+
         if all(is_flat):
             for coordinate, value in items:
                 if len(coordinate) != 2:  # noqa: PLR2004
                     raise ValueError("A ValueStore coordinate must have two entries.")
-                _admit_value_entry(
-                    entries=entries,
-                    regimes_by_step=regimes_by_step,
+                admit(
                     step=coordinate[0],
                     regime=coordinate[1],
                     value=value,
-                    array_copier=array_copier,
+                    copier=array_copier,
                 )
         else:
             for step, regime_to_value in items:
                 exact_step = _require_exact_value_step(step)
-                if type(regime_to_value) is not frozendict:
+                if not _is_value_step(regime_to_value):
                     raise TypeError(
                         f"ValueStore step {exact_step} must map to a frozendict of "
                         "regime names to values."
                     )
                 for regime, value in _traverse_public_mapping_items(
-                    mapping=cast(
-                        "frozendict[RegimeName, _ValueEntry]", regime_to_value
-                    ),
+                    mapping=regime_to_value,
                     label=f"ValueStore step {exact_step} entries",
                 ):
-                    _admit_value_entry(
-                        entries=entries,
-                        regimes_by_step=regimes_by_step,
+                    admit(
                         step=exact_step,
                         regime=regime,
                         value=value,
-                        array_copier=array_copier,
+                        copier=array_copier,
                     )
         object.__setattr__(self, "_entries", frozendict(entries))
         object.__setattr__(

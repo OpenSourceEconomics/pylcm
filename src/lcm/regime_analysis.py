@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
 
-from _lcm.typing import JSONValue
-from _lcm.utils.containers import unique_in_order
+from _lcm.typing import FrozenJSONValue, JSONValue
+from _lcm.utils.containers import freeze_json, unique_in_order
 from lcm.typing import ActionName, RegimeName, StateName
 lazy from _lcm_regime_finder.production_render import write_production_report
 
@@ -59,7 +59,7 @@ class LinearRegimeCostModel:
             msg = "minimum_improvement must be finite and in [0, 1)."
             raise ValueError(msg)
 
-    def as_recommendation(self) -> dict[str, JSONValue]:
+    def as_recommendation(self) -> dict[str, JSONValue]:  # noqa: IMM001 - public JSON record returned fresh per call; freezing it is left to the owner (findings (d))
         """Return the search objective, including its recommendation preferences."""
         result: dict[str, JSONValue] = {
             "weights": {
@@ -175,9 +175,9 @@ class RegimeAnalysisResult:
     """Recursively immutable detailed report and source records."""
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "data", _mapping(_freeze(self.data)))
+        object.__setattr__(self, "data", freeze_json(self.data))
 
-    def to_dict(self) -> dict[str, JSONValue]:
+    def to_dict(self) -> dict[str, JSONValue]:  # noqa: IMM001 - the explicit conversion to a detached plain-dict report
         """Return a detached JSON-serializable report."""
         return {key: _thaw(value) for key, value in self.data.items()}
 
@@ -192,14 +192,6 @@ class RegimeAnalysisResult:
         write_production_report(self.to_dict(), output)
 
 
-def _freeze(value: JSONValue) -> JSONValue:
-    if isinstance(value, Mapping):
-        return frozendict({key: _freeze(item) for key, item in value.items()})
-    if isinstance(value, Sequence) and not isinstance(value, str):
-        return tuple(_freeze(item) for item in value)
-    return value
-
-
 def _thaw(value: JSONValue) -> JSONValue:
     if isinstance(value, Mapping):
         return {key: _thaw(item) for key, item in value.items()}
@@ -208,29 +200,29 @@ def _thaw(value: JSONValue) -> JSONValue:
     return value
 
 
-def _mapping(value: JSONValue) -> Mapping[str, JSONValue]:
-    if not isinstance(value, Mapping):
+def _mapping(value: FrozenJSONValue) -> frozendict[str, FrozenJSONValue]:
+    if not isinstance(value, frozendict):
         msg = "Analysis record must be a mapping."
         raise TypeError(msg)
     return value
 
 
-def _rows(value: JSONValue) -> tuple[Mapping[str, JSONValue], ...]:
-    if not isinstance(value, Sequence) or isinstance(value, str):
+def _rows(value: FrozenJSONValue) -> tuple[frozendict[str, FrozenJSONValue], ...]:
+    if not isinstance(value, tuple):
         msg = "Analysis rows must be a sequence."
         raise TypeError(msg)
     return tuple(_mapping(item) for item in value)
 
 
-def _integer(value: JSONValue) -> int:
+def _integer(value: FrozenJSONValue) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         msg = "Structural costs must be nonnegative integers."
         raise ValueError(msg)
     return value
 
 
-def _sequence(value: JSONValue) -> Sequence[JSONValue]:
-    if not isinstance(value, Sequence) or isinstance(value, str):
+def _sequence(value: FrozenJSONValue) -> tuple[FrozenJSONValue, ...]:
+    if not isinstance(value, tuple):
         msg = "Analysis rows must be a sequence."
         raise TypeError(msg)
     return value
@@ -241,9 +233,10 @@ def result_from_report(
     report: Mapping[str, JSONValue], *, cost_model: LinearRegimeCostModel
 ) -> RegimeAnalysisResult:
     """Build a stable typed view without changing the independently checked report."""
-    analysis = _mapping(report.get("analysis", {}))
-    declarations = _mapping(analysis.get("declarations", {}))
-    cells = {str(cell["id"]): cell for cell in _rows(declarations.get("cells", []))}
+    report = freeze_json(report)
+    analysis = _mapping(report.get("analysis", frozendict()))
+    declarations = _mapping(analysis.get("declarations", frozendict()))
+    cells = {str(cell["id"]): cell for cell in _rows(declarations.get("cells", ()))}
     by_place = {
         (_integer(cell["period"]), str(cell["regime"])): identifier
         for identifier, cell in cells.items()
@@ -254,7 +247,7 @@ def result_from_report(
         return str(cell.get("age") if cell.get("age") is not None else cell["period"])
 
     def layout_blocks(
-        layout: Sequence[Mapping[str, JSONValue]],
+        layout: tuple[frozendict[str, FrozenJSONValue], ...],
     ) -> tuple[RegimeBlock, ...]:
         result = []
         for group in layout:
@@ -302,7 +295,7 @@ def result_from_report(
     original_cost = report.get("original_cost")
     groups: dict[str, list[str]] = {}
     regime_order: list[str] = []
-    for cell in _rows(declarations.get("cells", [])):
+    for cell in _rows(declarations.get("cells", ())):
         regime_name = str(cell["regime"])
         if regime_name not in groups:
             regime_order.append(regime_name)
@@ -349,15 +342,23 @@ def result_from_report(
         ("Retain the supplied model unchanged.",),
     )
     layouts = report.get("layouts")
-    points = _rows(_mapping(layouts).get("curve", [])) if layouts is not None else ()
+    points = _rows(_mapping(layouts).get("curve", ())) if layouts is not None else ()
     checks = (
         RegimeCheck(
             "source_semantics",
-            str(_mapping(report.get("semantic_check", {})).get("status", "NOT_RUN")),
+            str(
+                _mapping(report.get("semantic_check", frozendict())).get(
+                    "status", "NOT_RUN"
+                )
+            ),
         ),
         RegimeCheck(
             "layout_check",
-            str(_mapping(report.get("layout_check", {})).get("status", "NOT_RUN")),
+            str(
+                _mapping(report.get("layout_check", frozendict())).get(
+                    "status", "NOT_RUN"
+                )
+            ),
         ),
     )
     candidates = tuple(
@@ -375,7 +376,7 @@ def result_from_report(
         )
         for point in points
     )
-    chosen = _mapping(report.get("recommendation", {}))
+    chosen = _mapping(report.get("recommendation", frozendict()))
     recommendation = (
         candidates[_integer(chosen["curve_index"])]
         if chosen.get("operation") == "layout"
@@ -388,7 +389,9 @@ def result_from_report(
         recommendation=recommendation,
         checks=tuple(
             RegimeCheck(key, str(value))
-            for key, value in sorted(_mapping(report.get("layers", {})).items())
+            for key, value in sorted(
+                _mapping(report.get("layers", frozendict())).items()
+            )
         ),
         cost_model=cost_model,
         facts_backend=cast("FactsBackend", report["facts_backend"]),

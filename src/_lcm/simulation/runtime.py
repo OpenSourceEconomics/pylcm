@@ -20,6 +20,7 @@ from _lcm.execution.core_program import (
     MaterializedCoreProgram,
     TiledOutputAxis,
     _value_read_argument_leaf,
+    build_core_arguments,
     materialize_core_program,
     resolve_core_program,
 )
@@ -323,8 +324,8 @@ class SimulationRuntime:
 
         Three guards keep the reuse exact. The record must have been published
         for this very `CoreProgram` object, so a rebuilt period program cannot
-        inherit a predecessor's preparation. The builder must return a
-        `frozendict`, as required by `materialize_core_program`. Finally, the
+        inherit a predecessor's preparation. The builder's result passes
+        `build_core_arguments`, as in `materialize_core_program`. Finally, the
         placed operands must carry exactly the abstract signature the cached
         executable was compiled for — which also settles the donation-candidate
         check, since that reads only the argument names the signature pins. Any
@@ -333,15 +334,11 @@ class SimulationRuntime:
         route = self._routes.get(key)
         if route is None or route.source_program is not program:
             return None
-        built = route.argument_builder(
-            _build_context(arguments=arguments, period=period)
+        built = build_core_arguments(
+            program_name=program.name,
+            builder=route.argument_builder,
+            context=_build_context(arguments=arguments, period=period),
         )
-        if type(built) is not frozendict:
-            msg = (
-                f"CoreProgram {program.name!r} argument_builder must return a "
-                "frozendict."
-            )
-            raise TypeError(msg)
         placed = place_simulation_arguments(
             arguments=built,
             agent_arg_names=route.agent_arg_names,

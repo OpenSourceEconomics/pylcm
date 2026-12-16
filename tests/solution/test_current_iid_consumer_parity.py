@@ -1200,7 +1200,7 @@ def test_nested_egm_refuses_a_shock_entering_utility(*, solver: str) -> None:
             **{
                 field.name: getattr(declarations, field.name)
                 for field in fields(declarations)
-                if field.init and field.name != "regimes"
+                if field.init and field.name not in ("regimes", "_slot_order")
             },
             regimes={**declarations.regimes, "child": child},
         )
@@ -1556,7 +1556,7 @@ def test_declared_shock_solves_nested_egm_on_the_node_axis(*, solver: str) -> No
         **{
             field.name: getattr(declarations, field.name)
             for field in fields(declarations)
-            if field.init and field.name != "regimes"
+            if field.init and field.name not in ("regimes", "_slot_order")
         },
         regimes={**declarations.regimes, "child": child},
     )
@@ -1603,7 +1603,7 @@ def test_finite_nnbegm_extrapolates_a_draw_beyond_its_outer_nodes() -> None:
         **{
             field.name: getattr(declarations, field.name)
             for field in fields(declarations)
-            if field.init and field.name not in ("regimes", "shocks")
+            if field.init and field.name not in ("regimes", "shocks", "_slot_order")
         },
         regimes={**declarations.regimes, "child": _finite_nnbegm_child()},
         shocks={
@@ -1711,7 +1711,13 @@ def _finite_nnbegm_model(*, with_parent: bool) -> Model:
             for field in fields(declarations)
             if field.init
             and field.name
-            not in ("regimes", "edges", "initial_nodes", "regime_id_class")
+            not in (
+                "regimes",
+                "edges",
+                "initial_nodes",
+                "regime_id_class",
+                "_slot_order",
+            )
         },
         regimes=regimes,
         edges=edges,

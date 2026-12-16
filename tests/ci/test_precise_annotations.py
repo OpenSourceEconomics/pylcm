@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from tests.ci.precise_annotations import (
+    CHECKED_FROZENDICT_ALIAS,
     AnnotationViolation,
     find_annotation_violations,
     main,
@@ -989,6 +990,30 @@ def test_find_annotation_violations_reports_aliases_bound_to_any(
     ]
 
 
+@pytest.mark.parametrize(
+    ("definition", "expected"),
+    [
+        pytest.param(CHECKED_FROZENDICT_ALIAS, [], id="the-checked-frozendict-alias"),
+        pytest.param(
+            "LooseDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]",
+            [(4, "PAN007", "type-alias")],
+            id="another-name",
+        ),
+    ],
+)
+def test_only_the_checked_frozendict_alias_may_skip_the_type_statement(
+    *, tmp_path: Path, definition: str, expected: list[tuple[int, str, str]]
+) -> None:
+    """The entry-checking alias passes; any other assigned alias is reported."""
+    text = (
+        "from collections.abc import Mapping\nfrom typing import Annotated\n"
+        f"from beartype.vale import IsInstance\n{definition}\n"
+    )
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert _summarize(find_annotation_violations(paths=[source])) == expected
+
+
 @pytest.mark.parametrize(("text", "expected"), QUALIFIED_SPELLINGS)
 def test_find_annotation_violations_reports_qualified_spellings(
     *, tmp_path: Path, text: str, expected: list[tuple[int, str, str]]
@@ -1408,3 +1433,30 @@ def test_binding_and_call_form_invariance(
     path.write_text(source_code)
     violations = find_annotation_violations(paths=[path])
     assert tuple(violation.code for violation in violations) == expected_codes
+
+
+def test_main_walks_a_directory_for_its_sources(
+    *, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A directory argument checks every source below it, never passes unread."""
+    package = tmp_path / "package" / "nested"
+    package.mkdir(parents=True)
+    (package / "module.py").write_text("value: object\n")
+
+    exit_code = main(paths=[tmp_path / "package"])
+
+    assert exit_code == 1
+    assert "PAN001" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["empty", "missing"])
+def test_main_refuses_an_argument_that_names_no_source(
+    *, tmp_path: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An empty directory or a missing path is a usage error, not a clean run."""
+    (tmp_path / "empty").mkdir()
+
+    exit_code = main(paths=[tmp_path / name])
+
+    assert exit_code == 2
+    assert name in capsys.readouterr().err

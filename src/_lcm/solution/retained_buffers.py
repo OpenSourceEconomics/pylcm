@@ -148,7 +148,7 @@ def retained_solution_buffers(
             solution.diagnostics,
             solution._artifact_authority,  # noqa: SLF001
             solution._engine_view,  # noqa: SLF001
-            frozendict(solution._consumed_views),  # noqa: SLF001
+            solution._consumed_views,  # noqa: SLF001
         )
     )
 

@@ -145,7 +145,7 @@ class SimulationBuildContext:
 class ActionOutput:
     """Named action arrays returned by an external replay reader."""
 
-    actions: frozendict[
+    actions: frozendict[  # noqa: IMM011 - plugin-built solver-API envelope; engine reads it once through `jnp.asarray`
         ActionName, ValueND | npt.NDArray[np.generic] | np.generic | float | int | bool
     ]
     """Immutable mapping of action names to their scalar or per-agent values."""
@@ -381,7 +381,7 @@ class KernelOutput:
     until that payload is represented as a public artifact.
     """
 
-    value: FloatND | Float[np.ndarray, "*shape"]
+    value: FloatND | Float[np.ndarray, "*shape"]  # noqa: IMM011 - plugin-built solver-API envelope; its beartype entry type is the solver boundary
     """The regime's value-function array on its exogenous state grid."""
 
     continuations: frozendict[ArtifactKey, UncheckedArtifact] = frozendict({})

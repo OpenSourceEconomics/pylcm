@@ -20,6 +20,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import pytest
+from beartype.roar import BeartypeCallHintParamViolation
 
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend import codegen
@@ -31,6 +32,8 @@ from _lcm.bellman_compiler.ir import params as ir_params
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
 from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.primitives import tables
+from _lcm.bellman_compiler.rules.graph import split_reads
+from _lcm.bellman_compiler.rules.plan import elimination_order
 from _lcm.bellman_compiler.solver import (
     adapter,
     admission,
@@ -47,24 +50,45 @@ from _lcm.regime_building.age_normalization import PeriodizedEconFunction
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import ModelTime
 from _lcm.typing import ArgumentTree, EconFunctionArg
-from lcm import ExecutionConfig, LinSpacedGrid, Model, Regime
+from lcm import (
+    AgeGrid,
+    DiscreteGrid,
+    ExecutionConfig,
+    LinSpacedGrid,
+    Model,
+    Phased,
+    PowerMean,
+    Regime,
+)
 from lcm import shocks as lcm_shocks
 from lcm.composition_actions import (
     CompositionAction,
+    Consent,
     MutualConsent,
     PCOnWeight,
     Transfer,
 )
 from lcm.exceptions import (
     InvalidRegimeTransitionProbabilitiesError,
+    ModelInitializationError,
+    RegimeInitializationError,
     ShockDeclarationError,
     UnsupportedModelError,
 )
+from lcm.koopmans_aggregation import CESAggregator
 from lcm.persistence import load_solution, save_solution
 from lcm.shocks import MonteCarlo
 from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import FactoredGridSearch, GridSearch
-from lcm.typing import ContinuousAction, FloatND, RegimeName, UserParams, ValueND
+from lcm.typing import (
+    ContinuousAction,
+    DiscreteState,
+    FloatND,
+    RegimeName,
+    UserParams,
+    UserParamsNode,
+    ValueND,
+)
 from tests.conftest import X64_ENABLED, assert_agrees_to_ulp
 from tests.test_models import factored_grid_search_models as fm
 from tests.test_models import processes
@@ -958,6 +982,461 @@ def test_declaration_refusals_need_no_second_device(
     reason = model_context.unsupported_reason(change(builds["couple"]))
     assert reason is not None
     assert match in reason
+
+
+def _off_grid_raise() -> ModelAndParams:
+    """A wealth grid that raises off the grid, which needs `GridSearch`'s counts."""
+    wealth = LinSpacedGrid(start=1.0, stop=10.0, n_points=8, off_grid="raise")
+    return fm._model(alive=fm._alive(wealth=wealth)), fm._interest_params()
+
+
+def _target_solved_by_dcegm() -> ModelAndParams:
+    """Grid-search working life whose retirement target is solved by DC-EGM."""
+    from lcm_examples import iskhakov_et_al_2017 as isk  # noqa: PLC0415
+
+    ages = AgeGrid(start=40, inclusive_stop=90, step="10Y")
+    model = Model(
+        edges=isk.get_edges(ages=ages),
+        regimes={
+            "working_life": isk.working_life,
+            "retirement": isk.dcegm_retirement,
+            "dead": isk.dead,
+        },
+        ages=ages,
+        regime_id_class=isk.RegimeId,
+        initial_nodes={40: "working_life"},
+    )
+    return model, isk.get_params(n_periods=6)
+
+
+def _expected_utility_aggregator(
+    *, utility: FloatND, CE: FloatND, discount_factor: FloatND
+) -> FloatND:
+    return utility + discount_factor * CE
+
+
+def _custom_aggregator() -> ModelAndParams:
+    """A user's own Koopmans aggregator, though it is the expected-utility one."""
+    alive = dataclasses.replace(
+        fm._alive(), koopmans_aggregator=_expected_utility_aggregator
+    )
+    return fm._model(alive=alive), fm._interest_params()
+
+
+def _current_and_post_decision_shocks() -> ModelAndParams:
+    """A birth lottery (a post-decision shock) and a current income shock."""
+    model, params = fm.joint_transition_model("literal")
+    group, law = fm._shock_groups()["lognormal"]
+    alive = dataclasses.replace(
+        model.user_regimes["alive"],
+        shocks=("risk",),
+        state_transitions={"wealth": law},
+    )
+    return fm._model(alive=alive, shocks={"risk": group}), params
+
+
+@pytest.mark.parametrize(
+    ("build", "match"),
+    [
+        (_off_grid_raise, "off_grid='raise'"),
+        (_target_solved_by_dcegm, "reads retirement, solved by"),
+        (_current_and_post_decision_shocks, "current-period and post-decision shocks"),
+        (_custom_aggregator, "a custom Koopmans aggregator"),
+    ],
+    ids=[
+        "off_grid_raise",
+        "target_solved_by_dcegm",
+        "current_and_post_decision",
+        "custom_aggregator",
+    ],
+)
+def test_a_declaration_the_solver_does_not_lower_is_refused_when_the_model_is_built(
+    *, build: Callable[[], ModelAndParams], match: str
+) -> None:
+    """`Model(...)` raises `UnsupportedModelError` naming the construct."""
+    with _factored_regimes(), pytest.raises(UnsupportedModelError, match=match):
+        build()
+
+
+def _household_with_taste_shocks() -> ModelAndParams:
+    """The taste-shock toy as a household of two in which one member decides."""
+    from tests.test_models import taste_shocks_toy  # noqa: PLC0415
+
+    return (
+        taste_shocks_toy.get_household_model(weights={"x": 1.0, "y": 0.0}),
+        taste_shocks_toy.get_household_params(scale=0.5),
+    )
+
+
+def _couple_with_ces_aggregator() -> ModelAndParams:
+    """The couple combining utility and continuation by a CES aggregator."""
+    model, params = fm.couple_model(weights={"her": 0.6, "him": 0.4})
+    regimes = dict(model.user_regimes)
+    regimes["couple"] = dataclasses.replace(
+        regimes["couple"], koopmans_aggregator=CESAggregator()
+    )
+    model = Model(
+        regimes=regimes,
+        ages=fm.AGES,
+        regime_id_class=fm.CoupleRegimeId,
+        initial_nodes={fm.AGES.exact_values[0]: "couple"},
+        edges={"couple": {"couple": (0, 1), "retired": (2,)}},
+    )
+    couple = cast("Mapping[str, UserParamsNode]", params["couple"])
+    aggregator = {"intertemporal_elasticity_of_substitution": 0.5}
+    return model, {**params, "couple": {**couple, "koopmans_aggregator": aggregator}}
+
+
+def _taste_shocks_with_ces_aggregator() -> ModelAndParams:
+    """The taste-shock toy combining utility and continuation by a CES aggregator."""
+    from tests.test_models import taste_shocks_toy as toy  # noqa: PLC0415
+
+    model = Model(
+        edges={"alive": {"done": 40}},
+        regimes={
+            "alive": dataclasses.replace(
+                toy.alive, koopmans_aggregator=CESAggregator()
+            ),
+            "done": toy.done,
+        },
+        ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
+        regime_id_class=toy.ToyRegimeId,
+        initial_nodes={40: "alive"},
+    )
+    params = toy.get_params(scale=0.5)
+    alive = cast("Mapping[str, UserParamsNode]", params["alive"])
+    aggregator = {"intertemporal_elasticity_of_substitution": 0.5}
+    return model, {**params, "alive": {**alive, "koopmans_aggregator": aggregator}}
+
+
+@pytest.mark.parametrize(
+    ("build", "match"),
+    [
+        (_household_with_taste_shocks, "taste shocks in a regime with several members"),
+        (_couple_with_ces_aggregator, "certainty equivalent in a regime with several"),
+        (_taste_shocks_with_ces_aggregator, "with current shocks or taste shocks"),
+    ],
+    ids=["household_taste_shocks", "household_ces", "taste_shocks_ces"],
+)
+def test_a_construct_found_in_the_lowering_is_refused_at_the_first_solve(
+    *, build: Callable[[], ModelAndParams], match: str
+) -> None:
+    """The first solve raises `UnsupportedModelError` naming the construct."""
+    with _factored_regimes():
+        model, params = build()
+    with pytest.raises(UnsupportedModelError, match=match):
+        model.solve(params=params, log_level="off")
+
+
+def _phased_projection(
+    regimes: frozendict[RegimeName, Regime],
+) -> frozendict[RegimeName, Regime]:
+    """Her landing wealth declared per phase."""
+    couple = regimes["couple"]
+    declaration = cast("CompositionAction", couple.composition_action)
+    her = declaration.destinations["her"]
+    phased = Phased(solve=her.projection, simulate=her.projection)
+    destinations = {
+        **declaration.destinations,
+        "her": dataclasses.replace(her, projection=phased),
+    }
+    action = dataclasses.replace(declaration, destinations=destinations)
+    return regimes | {"couple": dataclasses.replace(couple, composition_action=action)}
+
+
+def _clipped_landing_grid(
+    regimes: frozendict[RegimeName, Regime],
+) -> frozendict[RegimeName, Regime]:
+    """Her single wealth grid clips states that leave it."""
+    single = regimes["single_her"]
+    wealth = LinSpacedGrid(start=0.4, stop=10.0, n_points=8, off_grid="clip_state")
+    return regimes | {"single_her": single.replace(states={"wealth": wealth})}
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        (_phased_projection, "a Phased projection"),
+        (_clipped_landing_grid, "off_grid='clip_state'"),
+    ],
+    ids=["phased_projection", "clipped_landing_grid"],
+)
+def test_a_divorce_the_kernel_does_not_lower_is_refused(
+    *,
+    change: Callable[[frozendict[RegimeName, Regime]], frozendict[RegimeName, Regime]],
+    match: str,
+) -> None:
+    """A per-phase projection and a landing grid that clips are named as refusals."""
+    model, _ = fm.divorce_model("actions_stay")
+    reason = composition.unsupported_composition(
+        regime="couple",
+        user_regimes=change(model.user_regimes),
+        ages=ModelTime(n_steps=4),
+    )
+    assert reason is not None
+    assert match in reason
+
+
+def test_a_divorce_into_a_regime_the_ir_does_not_lower_is_refused_when_built() -> None:
+    """Her single regime declares its own aggregator: the couple is refused by `Model`.
+
+    Her regime keeps `GridSearch`; only the couple, whose divorce lowers her problem,
+    takes the factored solver.
+    """
+    model, _ = fm.divorce_model("actions_stay")
+    regimes = dict(model.user_regimes)
+    regimes["single_her"] = dataclasses.replace(
+        regimes["single_her"], koopmans_aggregator=_expected_utility_aggregator
+    )
+    with (
+        _factored_regimes(only=frozenset({"couple"})),
+        pytest.raises(
+            UnsupportedModelError,
+            match="single_her: declares a custom Koopmans aggregator",
+        ),
+    ):
+        Model(
+            regimes=regimes,
+            ages=fm.AGES,
+            regime_id_class=fm.DivorceRegimeId,
+            initial_nodes={fm.AGES.exact_values[0]: "couple"},
+            edges={
+                "couple": {"couple": (0, 1), "retired": (2,)},
+                "single_her": {"single_her": (0, 1), "dead": (2,)},
+                "single_him": {"single_him": (0, 1), "dead": (2,)},
+            },
+        )
+
+
+def _negative_pareto_weight() -> None:
+    fm.couple_model(weights={"her": -0.5, "him": 1.5})
+
+
+def _all_zero_pareto_weights() -> None:
+    fm.couple_model(weights={"her": 0.0, "him": 0.0})
+
+
+def _own_state_without_law() -> None:
+    fm._model(alive=dataclasses.replace(fm._alive(), state_transitions={}))
+
+
+def _flag_utility(*, flag: DiscreteState) -> FloatND:
+    return jnp.asarray(flag, dtype=float)
+
+
+def _target_state_without_law() -> None:
+    dead = Regime(
+        states={"flag": DiscreteGrid(category_class=fm.Health)},
+        functions={"utility": _flag_utility},
+    )
+    Model(
+        regimes={"alive": fm._alive(), "dead": dead},
+        ages=fm.AGES,
+        regime_id_class=fm.RegimeId,
+        initial_nodes={fm.AGES.exact_values[0]: "alive"},
+        edges=fm.ALIVE_EDGES,
+    )
+
+
+def _couple_into_a_single() -> None:
+    model, _ = fm.couple_model(weights={"her": 0.6, "him": 0.4})
+    retired = Regime(
+        states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8)},
+        functions={"utility": fm._bequest_her},
+    )
+    Model(
+        regimes={**model.user_regimes, "retired": retired},
+        ages=fm.AGES,
+        regime_id_class=fm.CoupleRegimeId,
+        initial_nodes={fm.AGES.exact_values[0]: "couple"},
+        edges={"couple": {"couple": (0, 1), "retired": (2,)}},
+    )
+
+
+def _formation_with_a_couple_as_counterparty() -> None:
+    from lcm_examples import collective_household as ch  # noqa: PLC0415
+
+    model = ch.get_model(n_periods=4)
+    regimes = dict(model.user_regimes)
+    single = regimes["single_f"]
+    declaration = cast("CompositionAction", single.composition_action)
+    consent = declaration.rule
+    assert isinstance(consent, Consent)
+    counterparty = dataclasses.replace(consent.counterparty, regime="couple")
+    rule = dataclasses.replace(consent, counterparty=counterparty)
+    regimes["single_f"] = dataclasses.replace(
+        single, composition_action=dataclasses.replace(declaration, rule=rule)
+    )
+    Model(
+        regimes=regimes,
+        ages=model.ages,
+        regime_id_class=ch.RegimeId,
+        initial_nodes={0: ("couple", "single_f", "single_m")},
+        edges=model.edges,
+        shocks=model.shocks,
+    )
+
+
+@pytest.mark.parametrize(
+    ("build", "expected", "match"),
+    [
+        (_negative_pareto_weight, RegimeInitializationError, "non-negative"),
+        (_all_zero_pareto_weights, RegimeInitializationError, "positive total"),
+        (_own_state_without_law, RegimeInitializationError, "entry in state_trans"),
+        (_target_state_without_law, ModelInitializationError, "no entry law"),
+        (_couple_into_a_single, NotImplementedError, "identical `members` tuple"),
+        (
+            _formation_with_a_couple_as_counterparty,
+            RegimeInitializationError,
+            "singleton source and counterparty",
+        ),
+    ],
+    ids=[
+        "negative_pareto_weight",
+        "all_zero_pareto_weights",
+        "own_state_without_law",
+        "target_state_without_law",
+        "couple_into_a_single",
+        "couple_as_counterparty",
+    ],
+)
+def test_a_declaration_pylcm_refuses_never_reaches_the_lowering(
+    *, build: Callable[[], None], expected: type[Exception], match: str
+) -> None:
+    """pylcm's own checks refuse these when `Model` builds, before any lowering."""
+    with _factored_regimes(), pytest.raises(expected, match=match):
+        build()
+
+
+def test_a_nonlinear_certainty_equivalent_is_lowered_with_joint_reads_only() -> None:
+    """Split reads are offered only for the linear expectation."""
+    enabled = frozenset(rules.ALL_RULES)
+    assert split_reads.alternatives(
+        enabled=enabled, certainty_equivalent=PowerMean()
+    ) == (False,)
+    assert split_reads.alternatives(enabled=enabled, certainty_equivalent=None) == (
+        True,
+        False,
+    )
+
+
+def test_an_unknown_rule_name_is_refused_when_the_options_are_built() -> None:
+    """`PlanOptions` takes only the rules the planner knows."""
+    with pytest.raises(BeartypeCallHintParamViolation, match="disable_rules"):
+        PlanOptions(disable_rules=("no_such_rule",))  # ty: ignore[invalid-argument-type] - an unknown rule is the refused input
+
+
+def test_a_formation_into_a_couple_the_kernel_does_not_lower_is_refused() -> None:
+    """A single's formation reads the couple's divorce; a refused divorce refuses it."""
+    from lcm_examples import collective_household  # noqa: PLC0415
+
+    regimes = collective_household.get_model(n_periods=4).user_regimes
+    couple = regimes["couple"]
+    declaration = cast("CompositionAction", couple.composition_action)
+    consent = MutualConsent(
+        transfer=Transfer(
+            name="share",
+            candidates=LinSpacedGrid(start=0.0, stop=1.0, n_points=3),
+            default=fm.half,
+            increasing_favours="f",
+        )
+    )
+    divorce = dataclasses.replace(declaration, rule=consent)
+    reason = composition.unsupported_composition(
+        regime="single_f",
+        user_regimes=regimes
+        | {"couple": dataclasses.replace(couple, composition_action=divorce)},
+        ages=ModelTime(n_steps=4),
+    )
+    assert reason is not None
+    assert "its formation reads a couple with" in reason
+    assert "MutualConsent" in reason
+
+
+def test_plan_overrides_that_change_the_bellman_equation_are_refused(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An elimination order or a loop that is not exact raises `IllegalOverrideError`.
+
+    The taste-shock toy reduces consumption by a max inside the smoothed max over
+    work, and the two do not commute; its wealth grid has six points.
+    """
+    from tests.test_models import taste_shocks_toy  # noqa: PLC0415
+
+    admitted = _record_admitted(monkeypatch)
+    with _factored_regimes():
+        model = taste_shocks_toy.get_model()
+    model.solve(params=taste_shocks_toy.get_params(scale=0.5), log_level="off")
+    ir = next(group.plan.ir for group in admitted if group.regime == "alive")
+    assert set(ir.actions) == {"consumption", "work"}
+    assert elimination_order.check_order(ir=ir, order=("consumption", "work")) == (
+        (),
+        ("consumption", "work"),
+    )
+    with pytest.raises(rules.IllegalOverrideError, match="unknown variables"):
+        elimination_order.check_order(ir=ir, order=("consumption", "work", "colour"))
+    with pytest.raises(rules.IllegalOverrideError, match="must contain every action"):
+        elimination_order.check_order(ir=ir, order=("consumption",))
+    with pytest.raises(rules.IllegalOverrideError, match="do not commute"):
+        elimination_order.check_order(ir=ir, order=("work", "consumption"))
+    rules.check_schedule(ir=ir, schedule=Schedule(loops=(("wealth", 3),)))
+    with pytest.raises(rules.IllegalOverrideError, match="reduce it inside the loop"):
+        rules.check_schedule(ir=ir, schedule=Schedule(loops=(("consumption", 1),)))
+    with pytest.raises(rules.IllegalOverrideError, match="does not divide"):
+        rules.check_schedule(ir=ir, schedule=Schedule(loops=(("wealth", 4),)))
+
+
+def _stream_first_step(*, monkeypatch: pytest.MonkeyPatch, max_step: bool) -> None:
+    """Force every group to stream its first max step, or its first other step."""
+
+    def streamed(
+        *,
+        ctx: ModelContext,
+        regime: RegimeName,
+        periods: tuple[int, ...],
+        targets: tuple[RegimeName, ...],
+        opts: PlanOptions,
+        log: Callable[[str], None] | None = None,
+    ) -> CompiledGroup:
+        group = _COMPILE_GROUP(
+            ctx=ctx, regime=regime, periods=periods, targets=targets, opts=opts, log=log
+        )
+        step = next(
+            (s for s in group.plan.steps if (s.kind == "max") == max_step), None
+        )
+        if step is None:
+            return group
+        forced = dataclasses.replace(
+            opts, schedule=frozendict({regime: Schedule(stream=(step.id, 1))})
+        )
+        return _COMPILE_GROUP(
+            ctx=ctx,
+            regime=regime,
+            periods=periods,
+            targets=targets,
+            opts=forced,
+            log=log,
+        )
+
+    monkeypatch.setattr(program, "compile_group", streamed)
+
+
+@pytest.mark.parametrize(
+    ("case", "max_step", "match"),
+    [
+        ("couple_pareto_weights", True, "streamed max over a regime with several"),
+        ("mortality", False, "has no stream rule"),
+    ],
+)
+def test_a_streamed_step_the_primitives_cannot_stream_is_refused(
+    *, case: str, max_step: bool, match: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A schedule streaming a members' max, or a step that is no max, raises."""
+    _stream_first_step(monkeypatch=monkeypatch, max_step=max_step)
+    with _factored_regimes():
+        model, params = CASES[case]()
+    with pytest.raises(NotImplementedError, match=match):
+        model.solve(params=params, log_level="off")
 
 
 @pytest.mark.parametrize(

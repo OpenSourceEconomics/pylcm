@@ -297,3 +297,32 @@ def test_cli_reports_violations_for_pre_commit(
         f"{source}:1: KWO001 noncompliant: "
         "make positional parameters keyword-only: left, right\n"
     )
+
+
+def test_main_walks_a_directory_for_its_sources(
+    *, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A directory argument checks every source below it, never passes unread."""
+    package = tmp_path / "package" / "nested"
+    package.mkdir(parents=True)
+    (package / "module.py").write_text(
+        "def noncompliant(left, right):\n    return left + right\n"
+    )
+
+    exit_code = main(paths=[tmp_path / "package"])
+
+    assert exit_code == 1
+    assert "KWO001" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["empty", "missing"])
+def test_main_refuses_an_argument_that_names_no_source(
+    *, tmp_path: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An empty directory or a missing path is a usage error, not a clean run."""
+    (tmp_path / "empty").mkdir()
+
+    exit_code = main(paths=[tmp_path / name])
+
+    assert exit_code == 2
+    assert name in capsys.readouterr().err

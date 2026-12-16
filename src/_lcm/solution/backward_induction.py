@@ -8409,6 +8409,7 @@ def _prepare_abstract_program(
             program=program,
             transfers=transfers,
             execution_sharding=source_value_template.sharding,
+            consumer=source,
         ),
         transfers,
     )

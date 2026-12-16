@@ -35,6 +35,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `frozendict`. A subclass that overrides either method annotates `params` as
   `frozendict[str, FloatND]` (or `Mapping[str, FloatND]`) and must not modify it.
 
+### Public records type their frozen mappings as `frozendict`
+
+- `InvalidValueFunctionError.diagnostics` and `Realisation.values` are typed as
+  the `frozendict`s they already held. Code that only reads them is unaffected.
+- `lcm.regime.decompose_functions` always returns a new `frozendict`. A mapping
+  without a `CollectiveUtility` comes back with the same entries rather than as
+  the object passed in.
+
 ### A kernel names the order of its programs; solvers hand over frozendicts
 
 - A period kernel with several core programs implements `core_program_order()`,
@@ -129,6 +137,18 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   argument and the regimes that declare it, also when `fixed_params` supplies the name.
 - Gate predicates and route projections keep reading such a name as an edge parameter:
   they run on the target's grid, not the source's.
+
+### Every entry of a mapping or tuple you pass is checked
+
+- The type annotations of `Model`, `Regime`, the declaration classes, `solve`,
+  `simulate`, `lookup_policy`, `to_dataframe` and `as_leaf` were enforced only for the
+  first entry of a mapping and one entry of a tuple. A wrong entry elsewhere could pass
+  unnoticed, as a `LinSpacedGrid` in `derived_categoricals` did, or fail later inside
+  pylcm. Every entry is now checked when the object is created or the method is
+  called. The error names the argument and the key or position, and has the type the
+  entry point already raises, for example `RegimeInitializationError` for a `Regime`.
+- `category_with` checks that every key of `columns` is a string and every value a
+  NumPy array.
 
 ### Fan, Seshadri and Taber (2024) and Hurst, Keys, Seru and Vavra (2016) as examples in two regime layouts
 

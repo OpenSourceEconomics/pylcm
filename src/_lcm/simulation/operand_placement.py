@@ -2,7 +2,7 @@
 
 import dataclasses
 import math
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Protocol, TypeIs, runtime_checkable
 
 import jax
@@ -21,6 +21,7 @@ from _lcm.simulation.residency import (
 from _lcm.simulation.value_placement import simulation_value_sharding
 from _lcm.typing import (
     ArgumentTree,
+    DataclassInstance,
     DeviceTree,
     FlatParams,
     FlatRegimeParams,
@@ -39,6 +40,25 @@ type _ProcessParameter = ValueND | HostArray | np.generic | int | float | comple
 # process-grid parameter, alone or in its parameter mapping.
 type _OperandValue = (
     ArgumentTree | _ProcessParameter | frozendict[str, _ProcessParameter]
+)
+
+# A numeric leaf that placement turns into a device array.
+type _NumericOperand = jax.Array | HostArray | np.generic | bool | int | float | complex
+
+# Metadata a dataclass operand may carry in a field beside its arrays, which passes
+# through placement unchanged:
+# - `str`: a kind tag, such as `CurrentIIDOverride.kind`;
+# - `tuple[str, ...]`: variable names, such as `NBEGMGridPolicy.state_names`;
+# - `PyTreeDef`: a reconstruction structure, such as `ReplayPayload.structure`;
+# - `None`: an absent array, such as `NBEGMGridPolicy.branch_value`.
+type _FieldMetadata = str | tuple[str, ...] | jax.tree_util.PyTreeDef | None
+
+# A dataclass field after placement: a placed tree, or metadata kept as it is.
+type _PlacedField = (
+    PlacedTree
+    | _FieldMetadata
+    | tuple[_PlacedField, ...]
+    | frozendict[str, _PlacedField]
 )
 
 if TYPE_CHECKING:
@@ -129,6 +149,7 @@ def place_simulation_arguments(
                     agent_sharding if name in agent_arg_names else shared_sharding
                 ),
                 protected=_paths_below(paths=protected, segment=name),
+                path=(name,),
             )
             for name, value in arguments.items()
         }
@@ -234,13 +255,11 @@ def _require_operand_headroom(
     for name, tree in arguments.items():
         sharding = agent_sharding if name in agent_arg_names else shared_sharding
         for leaf in _operand_leaves(
-            tree=tree, protected=_paths_below(paths=protected, segment=name)
+            tree=tree,
+            protected=_paths_below(paths=protected, segment=name),
+            path=(name,),
         ):
             if isinstance(leaf, jax.Array) and leaf.sharding == sharding:
-                continue
-            if not isinstance(
-                leaf, jax.Array | np.ndarray | np.generic | bool | int | float | complex
-            ):
                 continue
             byte_count = _required_operand_bytes(leaf=leaf, sharding=sharding)
             source_devices = (
@@ -275,7 +294,7 @@ def agent_operand_sharding(*, devices: tuple[jax.Device, ...]) -> jax.sharding.S
 
 def _required_operand_bytes(
     *,
-    leaf: jax.Array | HostArray | np.generic | bool | int | float | complex,
+    leaf: _NumericOperand,
     sharding: jax.sharding.Sharding,
 ) -> int:
     """Size canonical numeric payloads without materializing a device array.
@@ -300,27 +319,56 @@ def _required_operand_bytes(
 
 
 def _operand_leaves(
-    *, tree: _Operand, protected: frozenset[tuple[str | int, ...]]
-) -> Iterator[_Operand]:
-    """Walk the same operand containers while leaving addressed values untouched."""
+    *,
+    tree: _Operand | _FieldMetadata,
+    protected: frozenset[tuple[str | int, ...]],
+    path: tuple[str | int, ...],
+    owner: tuple[str, str] | None = None,
+) -> Iterator[_NumericOperand]:
+    """Yield the numeric leaves placement moves, refusing what placement refuses.
+
+    The walk classifies containers and leaves exactly as `_place_operand_tree` and
+    `_place_dataclass_field` do; addressed values are not walked. `path` is the
+    tree's argument path, named in a refusal.
+    """
     if () in protected:
         return
-    if isinstance(tree, Mapping):
-        children = tree.items()
-    elif isinstance(tree, tuple):
-        children = enumerate(tree)
+    if owner is not None and _is_field_metadata(tree):
+        return
+    if isinstance(tree, frozendict):
+        for key, value in tree.items():
+            yield from _operand_leaves(
+                tree=value,
+                protected=_paths_below(paths=protected, segment=key),
+                path=(*path, key),
+                owner=owner,
+            )
+        return
+    if isinstance(tree, tuple):
+        children = tuple((index, value, owner) for index, value in enumerate(tree))
     elif dataclasses.is_dataclass(tree) and not isinstance(tree, type):
-        children = (
-            (field.name, getattr(tree, field.name))
+        children = tuple(
+            (
+                field.name,
+                getattr(tree, field.name),
+                (type(tree).__qualname__, field.name),
+            )
             for field in dataclasses.fields(tree)
             if field.init
         )
-    else:
+    elif _is_array(tree) or (owner is None and _is_scalar(tree)):
         yield tree
         return
-    for name, value in children:
+    elif _is_kept_leaf(tree):
+        return
+    else:
+        raise _unplaceable(leaf=tree, path=path, owner=owner)
+    for name, value, child_owner in children:
         yield from _operand_leaves(
-            tree=value, protected=_paths_below(paths=protected, segment=name)
+            tree=value,
+            protected=_paths_below(paths=protected, segment=name),
+            path=(*path, name),
+            owner=child_owner,
         )
 
 
@@ -336,21 +384,27 @@ def _place_operand_tree(
     tree: _Operand,
     sharding: jax.sharding.Sharding,
     protected: frozenset[tuple[str | int, ...]],
+    path: tuple[str | int, ...],
 ) -> PlacedTree:
-    """Rebuild only operand containers around the explicitly protected leaves."""
+    """Rebuild only operand containers around the explicitly protected leaves.
+
+    The containers are tuples, frozendicts and dataclasses; any other mapping is
+    refused like an unknown leaf, naming the argument path.
+    """
     if () in protected:
         if not _is_placed_tree(tree):
             raise ExecutionPlanningError(
                 "An addressed value read must already be a device tree."
             )
         return tree
-    if isinstance(tree, Mapping):
+    if isinstance(tree, frozendict):
         return frozendict(
             {
                 key: _place_operand_tree(
                     tree=value,
                     sharding=sharding,
                     protected=_paths_below(paths=protected, segment=key),
+                    path=(*path, key),
                 )
                 for key, value in tree.items()
             }
@@ -361,60 +415,83 @@ def _place_operand_tree(
                 tree=value,
                 sharding=sharding,
                 protected=_paths_below(paths=protected, segment=index),
+                path=(*path, index),
             )
             for index, value in enumerate(tree)
         )
     if dataclasses.is_dataclass(tree) and not isinstance(tree, type):
-        if isinstance(tree, ReplayPayload):
-            arrays = _place_operand_tree(
-                tree=tree.arrays,
-                sharding=sharding,
-                protected=_paths_below(paths=protected, segment="arrays"),
-            )
-            if not _is_payload_arrays(arrays):
-                raise ExecutionPlanningError(
-                    "Placing a replay payload must keep its tuple of arrays."
-                )
-            placed_tree = _unflatten_payload(structure=tree.structure, arrays=arrays)
-        else:
-            placed_tree = dataclasses.replace(
-                tree,
-                **{
-                    field.name: _place_dataclass_field(
-                        value=getattr(tree, field.name),
-                        sharding=sharding,
-                        protected=_paths_below(paths=protected, segment=field.name),
-                    )
-                    for field in dataclasses.fields(tree)
-                    if field.init
-                },
-            )
-        return placed_tree
-    return _place_operand_leaf(leaf=tree, sharding=sharding)
+        return _place_dataclass(
+            tree=tree, sharding=sharding, protected=protected, path=path
+        )
+    if _is_array(tree) or _is_scalar(tree):
+        return _place_operand_leaf(leaf=tree, sharding=sharding)
+    if _is_kept_leaf(tree):
+        return tree
+    raise _unplaceable(leaf=tree, path=path, owner=None)
 
 
-def _place_dataclass_field[Value](
+def _place_dataclass(
     *,
-    value: Value,
+    tree: DataclassInstance,
     sharding: jax.sharding.Sharding,
     protected: frozenset[tuple[str | int, ...]],
-) -> Value | PlacedTree:
-    """Place one dataclass field's operand leaves; its metadata passes through.
+    path: tuple[str | int, ...],
+) -> DataclassInstance:
+    """Rebuild a dataclass operand around its placed fields.
 
-    A dataclass node is opaque to `PlacedTree`, so its fields may also carry
-    metadata such as names, which stays as it is.
+    A replay payload is rebuilt from its placed arrays through its own structure.
+    """
+    if isinstance(tree, ReplayPayload):
+        arrays = _place_operand_tree(
+            tree=tree.arrays,
+            sharding=sharding,
+            protected=_paths_below(paths=protected, segment="arrays"),
+            path=(*path, "arrays"),
+        )
+        if not _is_payload_arrays(arrays):
+            raise ExecutionPlanningError(
+                "Placing a replay payload must keep its tuple of arrays."
+            )
+        return _unflatten_payload(structure=tree.structure, arrays=arrays)
+    return dataclasses.replace(
+        tree,
+        **{
+            field.name: _place_dataclass_field(
+                value=getattr(tree, field.name),
+                sharding=sharding,
+                protected=_paths_below(paths=protected, segment=field.name),
+                path=(*path, field.name),
+                owner=(type(tree).__qualname__, field.name),
+            )
+            for field in dataclasses.fields(tree)
+            if field.init
+        },
+    )
+
+
+def _place_dataclass_field(
+    *,
+    value: _Operand | _FieldMetadata,
+    sharding: jax.sharding.Sharding,
+    protected: frozenset[tuple[str | int, ...]],
+    path: tuple[str | int, ...],
+    owner: tuple[str, str],
+) -> _PlacedField:
+    """Place one dataclass field's arrays; its recognised metadata passes through.
+
+    A dataclass node is opaque to `PlacedTree`, so a field may also carry
+    `_FieldMetadata`. A field places only arrays and descends only into tuples,
+    frozendicts and nested dataclasses: a Python or NumPy scalar, a list, a dict,
+    a set or any other value is refused, naming the dataclass and field.
     """
     if () in protected:
-        return value
-    if isinstance(value, tuple):
-        return tuple(
-            _place_dataclass_field(
-                value=item,
-                sharding=sharding,
-                protected=_paths_below(paths=protected, segment=index),
+        if not _is_placed_tree(value):
+            raise ExecutionPlanningError(
+                "An addressed value read must already be a device tree."
             )
-            for index, item in enumerate(value)
-        )
+        return value
+    if _is_field_metadata(value) or _is_kept_leaf(value):
+        return value
     if isinstance(value, frozendict):
         return frozendict(
             {
@@ -422,29 +499,30 @@ def _place_dataclass_field[Value](
                     value=item,
                     sharding=sharding,
                     protected=_paths_below(paths=protected, segment=key),
+                    path=(*path, key),
+                    owner=owner,
                 )
                 for key, item in value.items()
             }
         )
-    if (
-        value is None
-        or isinstance(
-            value,
-            jax.Array
-            | jax.ShapeDtypeStruct
-            | np.ndarray
-            | np.generic
-            | bool
-            | int
-            | float
-            | complex
-            | MappingLeaf
-            | SequenceLeaf,
+    if isinstance(value, tuple):
+        return tuple(
+            _place_dataclass_field(
+                value=item,
+                sharding=sharding,
+                protected=_paths_below(paths=protected, segment=index),
+                path=(*path, index),
+                owner=owner,
+            )
+            for index, item in enumerate(value)
         )
-        or (dataclasses.is_dataclass(value) and not isinstance(value, type))
-    ):
-        return _place_operand_tree(tree=value, sharding=sharding, protected=protected)
-    return value
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return _place_operand_tree(
+            tree=value, sharding=sharding, protected=protected, path=path
+        )
+    if _is_array(value):
+        return _place_operand_leaf(leaf=value, sharding=sharding)
+    raise _unplaceable(leaf=value, path=path, owner=owner)
 
 
 def _is_payload_arrays(
@@ -455,36 +533,74 @@ def _is_payload_arrays(
     )
 
 
-def _place_operand_leaf(
-    *, leaf: _Operand, sharding: jax.sharding.Sharding
-) -> PlacedTree:
-    """Move a numeric leaf while preserving already-correct buffers and metadata."""
-    if isinstance(leaf, jax.Array) and leaf.sharding == sharding:
-        return leaf
-    if isinstance(
-        leaf, jax.Array | np.ndarray | np.generic | bool | int | float | complex
-    ):
-        return jax.device_put(leaf, sharding)
-    if leaf is None or isinstance(
+def _is_array(leaf: _Operand | _FieldMetadata) -> TypeIs[jax.Array | HostArray]:
+    return isinstance(leaf, jax.Array | np.ndarray)
+
+
+def _is_scalar(
+    leaf: _Operand | _FieldMetadata,
+) -> TypeIs[np.generic | bool | int | float | complex]:
+    """Whether a leaf is a numeric scalar, placed only outside a dataclass."""
+    return isinstance(leaf, np.generic | bool | int | float | complex)
+
+
+def _is_kept_leaf(
+    leaf: _Operand | _FieldMetadata,
+) -> TypeIs[jax.ShapeDtypeStruct | MappingLeaf | SequenceLeaf | None]:
+    return leaf is None or isinstance(
         leaf, jax.ShapeDtypeStruct | MappingLeaf | SequenceLeaf
-    ):
-        return leaf
-    raise ExecutionPlanningError(
-        f"Simulation operand placement cannot place a {type(leaf).__name__} leaf."
     )
 
 
-def _is_placed_tree(tree: _Operand) -> TypeIs[PlacedTree]:
+def _is_field_metadata(value: _Operand | _FieldMetadata) -> TypeIs[_FieldMetadata]:
+    return (
+        value is None
+        or isinstance(value, str | jax.tree_util.PyTreeDef)
+        or (isinstance(value, tuple) and all(isinstance(item, str) for item in value))
+    )
+
+
+def _unplaceable(
+    *,
+    leaf: _Operand | _FieldMetadata,
+    path: tuple[str | int, ...],
+    owner: tuple[str, str] | None,
+) -> ExecutionPlanningError:
+    if owner is None:
+        return ExecutionPlanningError(
+            f"Simulation operand placement cannot place a {type(leaf).__name__} "
+            f"at argument path {path!r}: an argument tree holds arrays, scalars, "
+            "shape-dtype templates, params leaves and None in tuples, frozendicts "
+            "and dataclasses."
+        )
+    class_name, field_name = owner
+    return ExecutionPlanningError(
+        f"Simulation operand placement cannot place a {type(leaf).__name__} in "
+        f"field {field_name!r} of the dataclass {class_name} at argument path "
+        f"{path!r}: a dataclass operand "
+        "field holds arrays, shape-dtype templates, params leaves, nested "
+        "tuples, frozendicts or dataclasses of these, or metadata (a str, a tuple "
+        "of str, a PyTreeDef or None)."
+    )
+
+
+def _place_operand_leaf(
+    *, leaf: _NumericOperand, sharding: jax.sharding.Sharding
+) -> jax.Array:
+    """Move a numeric leaf, preserving an already-correct buffer by identity."""
+    if isinstance(leaf, jax.Array) and leaf.sharding == sharding:
+        return leaf
+    return jax.device_put(leaf, sharding)
+
+
+def _is_placed_tree(tree: _Operand | _FieldMetadata) -> TypeIs[PlacedTree]:
     """Whether a tree's leaves are all device arrays or pass-through leaves."""
     if isinstance(tree, frozendict):
         return all(_is_placed_tree(value) for value in tree.values())
     if isinstance(tree, tuple):
         return all(_is_placed_tree(value) for value in tree)
     return (
-        tree is None
-        or isinstance(
-            tree,
-            jax.Array | jax.ShapeDtypeStruct | MappingLeaf | SequenceLeaf,
-        )
+        isinstance(tree, jax.Array)
+        or _is_kept_leaf(tree)
         or (dataclasses.is_dataclass(tree) and not isinstance(tree, type))
     )

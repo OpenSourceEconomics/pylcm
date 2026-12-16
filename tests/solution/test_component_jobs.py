@@ -28,6 +28,7 @@ from _lcm.solution.component_fragments import read_fragment, write_fragment
 from _lcm.typing import FlatParams, InitialConditions, PytreeValue
 from _lcm.utils.containers import freeze_json
 from lcm import InvariantBlockSchedule, Model
+from lcm.component_jobs import ComponentJobPlan, _planned_population
 from lcm.exceptions import ExecutionPlanningError, SolutionIntegrityError
 from lcm.result import SimulationResult
 from lcm.shocks import PhysicalValues, SimulationInitialConditionsInput
@@ -1237,3 +1238,23 @@ def test_collector_refuses_another_ambient_jax_execution(
             )
     finally:
         jax.config.update(config_name, original)
+
+
+def test_collecting_a_simulation_needs_the_planned_population(tmp_path: Path) -> None:
+    """A plan whose seed says it simulates but that lacks its population is refused."""
+    plan = ComponentJobPlan(
+        directory=tmp_path,
+        plan_id="plan",
+        digest="0" * 64,
+        state_name="code",
+        codes=(0,),
+        jobs=((0,),),
+        identity=frozendict({}),
+        seed=1,
+        n_agents=None,
+        initial_conditions_sha256=None,
+        job_rows_sha256=None,
+        code_counts=None,
+    )
+    with pytest.raises(SolutionIntegrityError, match="does not simulate"):
+        _planned_population(plan=plan)

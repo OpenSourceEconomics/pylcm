@@ -40,6 +40,11 @@ from _lcm.engine import (
     UnsupportedReplayRoute,
     placed_devices_for_ids,
 )
+from _lcm.entry_validation import (
+    checked_first,
+    fail_if_arguments_mistyped,
+    fail_if_mistyped,
+)
 from _lcm.execution.core_program import CoreProgram, core_program_graph
 from _lcm.execution.execution_plan import (
     ResolvedExecution,
@@ -50,7 +55,6 @@ from _lcm.execution.execution_plan import (
     visible_device_pool_limits,
 )
 from _lcm.execution.footprint import layout_footprint
-from _lcm.execution.output_layout import OutputRoleLeaf
 from _lcm.grids import Grid
 from _lcm.grids.categorical import get_category_codes, validate_category_class
 from _lcm.grids.continuous import fail_if_invalid_supplied_points
@@ -266,7 +270,7 @@ from _lcm.solution.generation import (
     canonical_generation_roots,
     canonical_parameter_schema,
 )
-from _lcm.solution.host_values import stored_form
+from _lcm.solution.host_values import StoredPolicyForm, stored_form
 from _lcm.solution.lower_candidate import lower_period_candidate
 from _lcm.solution.lowering_descriptors import describe_lowering_value
 from _lcm.solution.model_authority import (
@@ -343,7 +347,6 @@ from _lcm.user_regime_validation import (
     validate_regimes,
 )
 from _lcm.utils.containers import (
-    SharedCache,
     by_position,
     ensure_containers_are_immutable,
     key_by_names,
@@ -355,6 +358,7 @@ from _lcm.utils.logging import (
     get_call_logger,
     get_logger,
 )
+from _lcm.utils.shared_cache import SharedCache
 from _lcm.value_grid_inputs import (
     encode_grid_values,
     encode_initial_values,
@@ -375,6 +379,7 @@ from lcm.exceptions import (
     InvalidValueFunctionError,
     ModelInitializationError,
     NoFeasibleActionError,
+    RegimeInitializationError,
     UnsupportedOperationError,
 )
 from lcm.execution import ExecutionConfig, InvariantBlockSchedule
@@ -548,7 +553,7 @@ class _ReplayPayloadSource(Protocol):
         """Return the payload stored at `ref` in the form `authority` declares."""
 
 
-class _PickledModel(TypedDict):
+class _PickledModel(TypedDict):  # noqa: IMM005 - the state dict of the pickle protocol (`__getstate__` and `__setstate__`)
     _constructor_inputs: NotRequired[_ModelConstructorInputs | None]
     _declaration_preparation: NotRequired[_ModelDeclarationPreparation | None]
     _initial_generation_key: NotRequired[str | None]
@@ -604,7 +609,9 @@ class _PickledModel(TypedDict):
 _DECLARED_AUTHORITY_CACHE_SIZE = 4
 
 
-def _solve_programs(*, regimes: Mapping[RegimeName, Regime]) -> Iterator[CoreProgram]:
+def _solve_programs(
+    *, regimes: frozendict[RegimeName, Regime]
+) -> Iterator[CoreProgram]:
     """Yield every core program the solve phase of every regime declares."""
     for regime in regimes.values():
         for kernel in regime.solution.period_kernels.values():
@@ -612,7 +619,7 @@ def _solve_programs(*, regimes: Mapping[RegimeName, Regime]) -> Iterator[CorePro
 
 
 def _simulation_programs(
-    *, regimes: Mapping[RegimeName, Regime]
+    *, regimes: frozendict[RegimeName, Regime]
 ) -> Iterator[CoreProgram]:
     """Yield every core program the simulation phase of every regime declares."""
     for regime in regimes.values():
@@ -784,7 +791,7 @@ class _ConstructorContainerBinding:
 class _ConstructorNumericBinding:
     """Original supported mutable host leaf and its captured semantic bytes."""
 
-    owner: np.ndarray
+    owner: np.ndarray  # noqa: IMM011 - the user's own array, kept to detect a later write to it (binding seal)
     digest: str
 
 
@@ -838,19 +845,19 @@ class _ModelConstructorInputs:
     ages: AgeGrid | None = None
     n_periods: int | None = None
     stages: Stages | None = None
-    regimes: Mapping[RegimeName, UserRegime]
+    regimes: frozendict[RegimeName, UserRegime]
     regime_id_class: type[DataclassInstance]
-    shocks: Mapping[ShockGroupName, ShockGroup] = frozendict({})
+    shocks: frozendict[ShockGroupName, ShockGroup] = frozendict({})
     enable_jit: bool = True
     durable_identity: bool = True
     fixed_params: UserParams = frozendict({})
-    derived_categoricals: Mapping[FunctionName, DiscreteGrid] = frozendict({})
-    functions: Mapping[FunctionName, FunctionEntry] = frozendict({})
-    constraints: Mapping[FunctionName, ConstraintEntry] = frozendict({})
+    derived_categoricals: frozendict[FunctionName, DiscreteGrid] = frozendict({})
+    functions: frozendict[FunctionName, FunctionEntry] = frozendict({})
+    constraints: frozendict[FunctionName, ConstraintEntry] = frozendict({})
     output_only_functions: tuple[FunctionName, ...] = ()
-    states: Mapping[StateName, StateEntry] = frozendict({})
-    state_transitions: Mapping[StateName, StateTransitionEntry] = frozendict({})
-    actions: Mapping[ActionName, ActionEntry] = frozendict({})
+    states: frozendict[StateName, StateEntry] = frozendict({})
+    state_transitions: frozendict[StateName, StateTransitionEntry] = frozendict({})
+    actions: frozendict[ActionName, ActionEntry] = frozendict({})
     koopmans_aggregator: UserFunction = LinearAggregator()
     certainty_equivalent: CertaintyEquivalent = LinearExpectation()
     execution_config: ExecutionConfig = dataclasses.field(
@@ -858,9 +865,11 @@ class _ModelConstructorInputs:
     )
     initial_nodes: UserInitialNodes
     edges: DeclaredModelEdges
-    composite_states: Mapping[StateName, CompositeState] = frozendict({})
+    composite_states: frozendict[StateName, CompositeState] = frozendict({})
 
-    _slot_order: ModelSlotOrder = dataclasses.field(init=False)
+    _slot_order: ModelSlotOrder
+    """The authored order of `states`, `actions` and `constraints`, read before
+    the caller freezes them."""
     _container_bindings: tuple[
         _ConstructorContainerBinding
         | _ConstructorNumericBinding
@@ -872,31 +881,11 @@ class _ModelConstructorInputs:
     )
 
     def __post_init__(self) -> None:
-        """Retain and seal declaration bindings without copying numerical operands."""
-        object.__setattr__(
-            self,
-            "_slot_order",
-            ModelSlotOrder(
-                states=tuple(self.states),  # noqa: MOR002 - public declaration boundary
-                actions=tuple(self.actions),  # noqa: MOR002 - public declaration boundary
-                constraints=tuple(self.constraints),  # noqa: MOR002 - public declaration boundary
-            ),
-        )
-        for name in (
-            "regimes",
-            "shocks",
-            "fixed_params",
-            "derived_categoricals",
-            "functions",
-            "constraints",
-            "states",
-            "state_transitions",
-            "actions",
-            "composite_states",
-        ):
-            object.__setattr__(
-                self, name, ensure_containers_are_immutable(getattr(self, name))
-            )
+        """Retain and seal declaration bindings without copying numerical operands.
+
+        The caller freezes every mapping slot and records the authored slot order;
+        the edges are snapshotted here.
+        """
         object.__setattr__(self, "edges", snapshot_transition_containers(self.edges))
         inputs = tuple(
             getattr(self, item.name)
@@ -981,7 +970,7 @@ class _ModelDeclarationPreparation:
     prepared_structure: PreparedModelStructure
     fixed_params: UserParams
     params_already_consumed: frozenset[str]
-    targets_by_regime: Mapping[RegimeName, frozenset[RegimeName]]
+    targets_by_regime: frozendict[RegimeName, frozenset[RegimeName]]
     execution_config: ExecutionConfig
     enable_jit: bool
 
@@ -1012,6 +1001,37 @@ _VALUES_RETAINED_ON_THE_HOST = BackwardInductionResult(
     value_functions=frozendict({}),
     simulation_policies=frozendict({}),
 )
+
+
+def _fail_if_model_entries_mistyped(arguments: frozendict[str, object]) -> None:  # noqa: PAN001 - any supplied values
+    """Refuse a wrong entry of a `Model` argument, before beartype samples one."""
+    for names, error in (
+        (
+            ("stages", "regimes", "shocks", "edges", "composite_states"),
+            ModelInitializationError,
+        ),
+        # The regime slots broadcast into every regime and keep its error type.
+        (
+            (
+                "derived_categoricals",
+                "functions",
+                "constraints",
+                "output_only_functions",
+                "states",
+                "state_transitions",
+                "actions",
+            ),
+            RegimeInitializationError,
+        ),
+    ):
+        fail_if_arguments_mistyped(
+            declared_by=Model.__init__,
+            label="Model",
+            error=error,
+            arguments=frozendict(
+                {name: arguments[name] for name in names if name in arguments}
+            ),
+        )
 
 
 class Model:
@@ -1167,7 +1187,7 @@ class Model:
     They are no states of that regime; an initial value given for one is dropped
     unless another regime keeps the state.
     """
-    _shock_timing: Mapping[RegimeName, ShockTiming]
+    _shock_timing: frozendict[RegimeName, ShockTiming]
     """Per regime, which shocks carry an axis and which are integrated out."""
     _post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]]
     """Each regime's post-decision shocks, retained for path validation."""
@@ -1193,10 +1213,10 @@ class Model:
 
     """Runtime-only declaration custody before a genuine execution is installed."""
 
-    _simulate_runtime_regimes: dict[int, frozendict[RegimeName, Regime]]
+    _simulate_runtime_regimes: SharedCache[int, frozendict[RegimeName, Regime]]
     """Program executors shared by calls with the same outer agent shape."""
 
-    _shock_path_runtime_regimes: dict[
+    _shock_path_runtime_regimes: SharedCache[
         tuple[
             int,
             frozenset[StateName],
@@ -1227,6 +1247,7 @@ class Model:
     """Lookup decisions streaming restricted action grids, derived once per source
     program and extents; released with the model."""
 
+    @checked_first(_fail_if_model_entries_mistyped)
     @beartype(conf=MODEL_CONF)
     def __init__(
         self,
@@ -1354,25 +1375,30 @@ class Model:
             ages=ages,
             n_periods=n_periods,
             stages=stages,
-            regimes=regimes,
+            regimes=ensure_containers_are_immutable(regimes),
             regime_id_class=regime_id_class,
-            shocks=shocks,
+            shocks=ensure_containers_are_immutable(shocks),
             enable_jit=enable_jit,
             durable_identity=durable_identity,
-            fixed_params=fixed_params,
-            derived_categoricals=derived_categoricals,
-            functions=functions,
-            constraints=constraints,
+            fixed_params=ensure_containers_are_immutable(fixed_params),
+            derived_categoricals=ensure_containers_are_immutable(derived_categoricals),
+            functions=ensure_containers_are_immutable(functions),
+            constraints=ensure_containers_are_immutable(constraints),
             output_only_functions=output_only_functions,
-            states=states,
-            state_transitions=state_transitions,
-            actions=actions,
+            states=ensure_containers_are_immutable(states),
+            state_transitions=ensure_containers_are_immutable(state_transitions),
+            actions=ensure_containers_are_immutable(actions),
             koopmans_aggregator=koopmans_aggregator,
             certainty_equivalent=certainty_equivalent,
             execution_config=execution_config,
             initial_nodes=initial_nodes,
             edges=edges,
-            composite_states=composite_states,
+            composite_states=ensure_containers_are_immutable(composite_states),
+            _slot_order=ModelSlotOrder(
+                states=tuple(states),  # noqa: MOR002 - public declaration boundary
+                actions=tuple(actions),  # noqa: MOR002 - public declaration boundary
+                constraints=tuple(constraints),  # noqa: MOR002 - public declaration boundary
+            ),
         )
         prepared = self._constructor_inputs.prepare(model=self)
         self._declaration_preparation = prepared
@@ -1399,25 +1425,25 @@ class Model:
         ages: AgeGrid | None = None,
         n_periods: int | None = None,
         stages: Stages | None = None,
-        regimes: Mapping[RegimeName, UserRegime],
+        regimes: frozendict[RegimeName, UserRegime],
         regime_id_class: type[DataclassInstance],
-        shocks: Mapping[ShockGroupName, ShockGroup] = frozendict({}),
+        shocks: frozendict[ShockGroupName, ShockGroup] = frozendict({}),
         enable_jit: bool = True,
         durable_identity: bool = True,
         fixed_params: UserParams = frozendict({}),
-        derived_categoricals: Mapping[FunctionName, DiscreteGrid] = frozendict({}),
-        functions: Mapping[FunctionName, FunctionEntry] = frozendict({}),
-        constraints: Mapping[FunctionName, ConstraintEntry] = frozendict({}),
+        derived_categoricals: frozendict[FunctionName, DiscreteGrid] = frozendict({}),
+        functions: frozendict[FunctionName, FunctionEntry] = frozendict({}),
+        constraints: frozendict[FunctionName, ConstraintEntry] = frozendict({}),
         output_only_functions: tuple[FunctionName, ...] = (),
-        states: Mapping[StateName, StateEntry] = frozendict({}),
-        state_transitions: Mapping[StateName, StateTransitionEntry] = frozendict({}),
-        actions: Mapping[ActionName, ActionEntry] = frozendict({}),
+        states: frozendict[StateName, StateEntry] = frozendict({}),
+        state_transitions: frozendict[StateName, StateTransitionEntry] = frozendict({}),
+        actions: frozendict[ActionName, ActionEntry] = frozendict({}),
         koopmans_aggregator: UserFunction = LinearAggregator(),
         certainty_equivalent: CertaintyEquivalent = LinearExpectation(),
         execution_config: ExecutionConfig = ExecutionConfig(),  # noqa: B008
         initial_nodes: UserInitialNodes,
         edges: DeclaredModelEdges,
-        composite_states: Mapping[StateName, CompositeState] = frozendict({}),
+        composite_states: frozendict[StateName, CompositeState] = frozendict({}),
     ) -> _ModelDeclarationPreparation:
         """Normalize real declarations; this boundary publishes no Model programs."""
         derived_categoricals = frozendict(derived_categoricals)
@@ -1521,8 +1547,8 @@ class Model:
                 },
             }
         )
-        self._simulate_runtime_regimes = {}
-        self._shock_path_runtime_regimes = {}
+        self._simulate_runtime_regimes = SharedCache()
+        self._shock_path_runtime_regimes = SharedCache()
         self._simulate_entry_operations = ProfiledSimulationOperations()
         self._simulate_compile_lock = threading.Lock()
         self._kept_parts_programs = SharedCache()
@@ -1540,7 +1566,7 @@ class Model:
         # Validation is a pure function of the sealed model and these params,
         # so a repeat with identical params cannot raise; failures are never
         # recorded, so every invalid call raises afresh.
-        self._validated_selection_params: set[str] = set()
+        self._validated_selection_params: frozenset[str] = frozenset()
         # Fusion verdicts read off compiled solve programs; warm solves reuse the
         # executables, so they reuse the verdicts instead of re-reading the HLO.
         self._gather_checks = GatherChecks()
@@ -2255,9 +2281,8 @@ class Model:
                                 targets={
                                     target: (
                                         Periods(
-                                            values=cast(
-                                                "tuple[int, ...]",
-                                                tuple(sorted(source_ages)),
+                                            values=tuple(
+                                                int(age) for age in sorted(source_ages)
                                             )
                                         )
                                         if self.ages is None
@@ -2307,11 +2332,13 @@ class Model:
                 array_recorder=numeric_roots.append,
                 shock_groups=self.shocks,
                 shock_fixed_params=_float_role_identity(
-                    fixed_params={
-                        name: value
-                        for name, value in self.fixed_params.items()
-                        if name in self.shocks
-                    },
+                    fixed_params=frozendict(
+                        {
+                            name: value
+                            for name, value in self.fixed_params.items()
+                            if name in self.shocks
+                        }
+                    ),
                     roles=self._shock_registry.param_roles,
                 ),
             )
@@ -2450,7 +2477,7 @@ class Model:
         self._post_decision_state_names = state.get(
             "_post_decision_state_names", frozenset()
         )
-        self._shock_timing = state.get("_shock_timing", frozendict({}))
+        self._shock_timing = frozendict(state.get("_shock_timing", frozendict({})))
         self._post_decision_shocks = state.get("_post_decision_shocks", frozendict({}))
         self._process_code_reads = state.get("_process_code_reads", frozendict({}))
         self._fixed_component_splits = frozendict(
@@ -2477,8 +2504,8 @@ class Model:
         self._declaration_preparation = state.get("_declaration_preparation")
         self._constructor_inputs = state.get("_constructor_inputs")
         self._identity_process_id = os.getpid()
-        self._simulate_runtime_regimes = {}
-        self._shock_path_runtime_regimes = {}
+        self._simulate_runtime_regimes = SharedCache()
+        self._shock_path_runtime_regimes = SharedCache()
         self._simulate_entry_operations = ProfiledSimulationOperations()
         self._simulate_compile_lock = threading.Lock()
         self._kept_parts_programs = SharedCache()
@@ -2491,7 +2518,7 @@ class Model:
         self._gather_checks = GatherChecks()
         self._solve_executable_cache = ExecutableCache()
         self._structural_blueprints = StructuralBlueprintCache()
-        self._validated_selection_params = set()
+        self._validated_selection_params = frozenset()
         self._solution_param_projection = solution_param_projection(self._regimes)
         stored_structure = state.get("_model_structure_fingerprint")
         self._seal()
@@ -3392,13 +3419,14 @@ class Model:
         """
         key = compile_batch_size
         with self._simulate_compile_lock:
-            if key not in self._simulate_runtime_regimes:
-                self._simulate_runtime_regimes[key] = bind_simulation_runtime(
+            return self._simulate_runtime_regimes.get_or_build(
+                key=key,
+                build=lambda: bind_simulation_runtime(
                     regimes=self._regimes,
                     execution=self._execution,
                     enable_jit=self.enable_jit,
-                )
-            return self._simulate_runtime_regimes[key]
+                ),
+            )
 
     def _shock_path_regimes_for_shape(
         self,
@@ -3427,14 +3455,15 @@ class Model:
             frozenset(param_names.items()),
         )
         with self._simulate_compile_lock:
-            if key not in self._shock_path_runtime_regimes:
-                self._shock_path_runtime_regimes[key] = bind_shock_path_programs(
+            return self._shock_path_runtime_regimes.get_or_build(
+                key=key,
+                build=lambda: bind_shock_path_programs(
                     regimes=regimes,
                     supplied=supplied,
                     targeted_supplied_states=targeted,
                     param_names=param_names,
-                )
-            return self._shock_path_runtime_regimes[key]
+                ),
+            )
 
     def _open_entry_allocations(
         self,
@@ -3586,7 +3615,11 @@ class Model:
                 )
             finally:
                 entry_allocations.release_foreign_copies()
-        consumed_views[memo_key] = resolved
+        object.__setattr__(
+            solution,
+            "_consumed_views",
+            solution._consumed_views | {memo_key: resolved},  # noqa: SLF001
+        )
         return resolved
 
     def _consume_owned_solution(
@@ -3764,7 +3797,7 @@ class Model:
             raise InvalidSimulationInputError(
                 "SolutionResult artifact descriptors differ from model authority."
             )
-        expected_coverage = set(authority.values)
+        expected_coverage = frozenset(authority.values)
         value_store = solution.values  # noqa: PD011
         expected_periods = {period for period, _regime_name in expected_coverage}
         actual_periods = set(value_store)
@@ -3776,14 +3809,14 @@ class Model:
                 f"model: missing={missing}, unexpected={unexpected}."
             )
             raise InvalidSimulationInputError(msg)
-        actual_coverage = set(cast("ValueStore", value_store)._entries)  # noqa: SLF001
+        actual_coverage = frozenset(cast("ValueStore", value_store)._entries)  # noqa: SLF001
         self._check_solution_result_coverage(
             actual_coverage=actual_coverage,
             expected_coverage=expected_coverage,
             label="value",
         )
         self._check_solution_result_coverage(
-            actual_coverage=set(metadata.value_schemas),
+            actual_coverage=frozenset(metadata.value_schemas),
             expected_coverage=expected_coverage,
             label="value schema",
         )
@@ -4053,7 +4086,7 @@ class Model:
         *,
         solution: SolutionResult,
         metadata: SolutionMetadata,
-        expected_coverage: set[tuple[int, RegimeName]],
+        expected_coverage: frozenset[tuple[int, RegimeName]],
         authority: SolutionAuthority,
     ) -> None:
         """Reject malformed coordinates, versions, and channels."""
@@ -4260,8 +4293,8 @@ class Model:
     @staticmethod
     def _check_solution_result_coverage(
         *,
-        actual_coverage: set[tuple[int, RegimeName]],
-        expected_coverage: set[tuple[int, RegimeName]],
+        actual_coverage: frozenset[tuple[int, RegimeName]],
+        expected_coverage: frozenset[tuple[int, RegimeName]],
         label: str,
     ) -> None:
         """Reject missing or unexpected coordinates in one result store."""
@@ -4279,7 +4312,7 @@ class Model:
         *,
         metadata: SolutionMetadata,
         authority: SolutionAuthority,
-        expected_coverage: set[tuple[int, RegimeName]],
+        expected_coverage: frozenset[tuple[int, RegimeName]],
         values: PeriodToRegimeToVArr,
     ) -> None:
         """Check the canonical value snapshot against model-owned schemas."""
@@ -4511,7 +4544,9 @@ class Model:
         *,
         solution: SolutionResult,
         authority: SolutionAuthority,
-        policies: Mapping[int, Mapping[RegimeName, ArtifactPayload]],
+        policies: (
+            StoredPolicyForm | frozendict[int, frozendict[RegimeName, ArtifactPayload]]
+        ),
         values: PeriodToRegimeToVArr,
     ) -> None:
         """Require each solver decision that cannot be reconstructed from values."""
@@ -4766,6 +4801,12 @@ class Model:
             optionally with additional_targets.
 
         """
+        fail_if_mistyped(
+            label="initial_conditions",
+            value=initial_conditions,
+            hint=SimulationInitialConditionsInput,
+            error=InvalidInitialConditionsError,
+        )
         self._check_identity_runtime()
         seed = canonicalize_simulation_seed(seed=seed, name="seed")
         taste_shock_seed = canonicalize_simulation_seed(
@@ -5585,6 +5626,12 @@ class Model:
                 `simulate` instead.
 
         """
+        fail_if_mistyped(
+            label="states",
+            value=states,
+            hint=PolicyStates,
+            error=InvalidSimulationInputError,
+        )
         self._check_identity_runtime()
         solution = self._node_axis_solution(solution=solution)
         regime = self._regimes.get(regime_name)
@@ -5608,11 +5655,11 @@ class Model:
             else value_grids_by_regime(self._user_regimes)[regime_name]
         )
         states = _encode_lookup_values(
-            given=states, value_grids=value_grids, kind="state"
+            given=frozendict(states), value_grids=value_grids, kind="state"
         )
         if action_grids is not None:
             action_grids = _encode_lookup_values(
-                given=action_grids, value_grids=value_grids, kind="action"
+                given=frozendict(action_grids), value_grids=value_grids, kind="action"
             )
         allocations = self._open_entry_allocations(
             params=params, inputs=(states, action_grids), solution=solution
@@ -5782,7 +5829,7 @@ class Model:
         )
         _fail_if_off_grid(
             kind="action",
-            given=action_grids or {},
+            given=frozendict(action_grids or {}),
             declared=base.actions,
             require_all=False,
             check_range=True,
@@ -5917,11 +5964,9 @@ class Model:
                     cache=self._action_extent_programs,
                 )
             )
-        outputs = cast(
-            "tuple[jax.Array, ...]",
+        outputs = _array_outputs(
             consume_runtime_bound_outputs(
-                outputs=cast(
-                    "tuple[jax.Array, ...]",
+                outputs=_array_outputs(
                     executor.dispatch(
                         program=program,
                         period=period,
@@ -5959,11 +6004,11 @@ class Model:
             # that row here.
             outputs = tuple(output[None] for output in outputs)
         # Both lookup programs publish a flat tuple, one role per output.
-        roles = tuple(
-            role
-            for role in cast("tuple[str | OutputRoleLeaf, ...]", program.output_roles)
-            if isinstance(role, str)
-        )
+        flat_roles = program.output_roles
+        if not isinstance(flat_roles, tuple):
+            msg = "A policy lookup program must publish a flat tuple of output roles."
+            raise TypeError(msg)
+        roles = tuple(role for role in flat_roles if isinstance(role, str))
         by_role = dict(zip(roles, outputs, strict=True))
         # A taste-shock regime draws its discrete action, so the lookup decodes
         # the continuous action attaining each combination's `Qc` instead.
@@ -5998,8 +6043,7 @@ class Model:
                 flat_indices=indices, grids=lookup_grids
             )
         else:
-            decoded_values = cast(
-                "tuple[FloatND | IntND, ...]",
+            decoded_values = _array_outputs(
                 allocations.operations.dispatch(
                     function=_lookup_values_from_indices,
                     arguments=frozendict(
@@ -6387,6 +6431,12 @@ class Model:
         use_categorical_codes: bool = False,
     ) -> tuple[InitialConditions, FlatParams, SuppliedEntryFrames]:
         """Canonicalize public feasibility inputs without allocation accounting."""
+        fail_if_mistyped(
+            label="initial_conditions",
+            value=initial_conditions,
+            hint=SimulationInitialConditionsInput,
+            error=InvalidInitialConditionsError,
+        )
         self._check_identity_runtime()
         initial_conditions, current_entries, current_paths, _ = (
             split_current_iid_inputs(
@@ -6644,7 +6694,7 @@ class Model:
             validate_regime_selection(
                 regimes=self._regimes, flat_params=flat_params, ages=self._time
             )
-        self._validated_selection_params.add(digest)
+        self._validated_selection_params = self._validated_selection_params | {digest}
 
     # keyword-only-exempt: primary-argument=params
     def _process_params(
@@ -6756,11 +6806,13 @@ class Model:
                 resolve_group_params(
                     registry=self._shock_registry,
                     params=group_params,
-                    fixed_params={
-                        name: value
-                        for name, value in self.fixed_params.items()
-                        if name in self.shocks
-                    },
+                    fixed_params=frozendict(
+                        {
+                            name: value
+                            for name, value in self.fixed_params.items()
+                            if name in self.shocks
+                        }
+                    ),
                 ),
             )
             correlation_support = {
@@ -6995,10 +7047,23 @@ def _fail_if_policy_lookup_unsupported(
         raise InvalidSimulationInputError(msg)
 
 
+def _array_outputs(value: PytreeValue) -> tuple[jax.Array, ...]:
+    """Return a program's outputs, which must be a flat tuple of arrays."""
+    arrays = (
+        tuple(item for item in value if isinstance(item, jax.Array))
+        if isinstance(value, tuple)
+        else ()
+    )
+    if not isinstance(value, tuple) or len(arrays) != len(value):
+        msg = "A policy lookup program must return a flat tuple of arrays."
+        raise TypeError(msg)
+    return arrays
+
+
 def _encode_lookup_values(
     *,
-    given: Mapping[str, jax.Array],
-    value_grids: Mapping[str, DiscreteGrid],
+    given: frozendict[str, jax.Array],
+    value_grids: frozendict[str, DiscreteGrid],
     kind: str,
 ) -> frozendict[str, jax.Array]:
     """Replace the values of value-grid variables in a policy lookup by codes."""
@@ -7022,8 +7087,8 @@ def _encode_lookup_values(
 def _fail_if_off_grid(
     *,
     kind: str,
-    given: Mapping[str, ValueND],
-    declared: Mapping[str, jax.Array],
+    given: frozendict[str, ValueND],
+    declared: frozendict[str, jax.Array],
     require_all: bool,
     check_range: bool,
 ) -> None:
@@ -7071,8 +7136,8 @@ def _missing_policy_message(
 
 def _float_role_identity(
     *,
-    fixed_params: Mapping[ShockGroupName, UserParamsNode],
-    roles: Mapping[ShockGroupName, Mapping[ParameterName, NumericRole]],
+    fixed_params: frozendict[ShockGroupName, UserParamsNode],
+    roles: frozendict[ShockGroupName, frozendict[ParameterName, NumericRole]],
 ) -> frozendict[ShockGroupName, UserParamsNode]:
     """Write each fixed float-role group leaf as the float its value denotes.
 
@@ -7122,8 +7187,8 @@ def _readable_template(node: RegimeParamsTemplateNode) -> _UserFacingTemplateNod
 
 def _note_near_miss_params(
     *,
-    template: dict[str, _UserFacingTemplateNode],
-    candidates: Mapping[ReferenceName, str],
+    template: dict[str, _UserFacingTemplateNode],  # noqa: IMM001 - fills the plain-dict template `get_params_template` returns by contract
+    candidates: frozendict[ReferenceName, str],
 ) -> None:
     """Note arguments close to a regime's vocabulary in the display template."""
     for arg_name, node in template.items():
@@ -7150,9 +7215,9 @@ type ShockTiming = tuple[tuple[str, ...], tuple[str, ...]]
 
 def _shock_timing(
     *,
-    regimes: Mapping[RegimeName, UserRegime],
-    groups: Mapping[ShockGroupName, ShockGroup],
-    post_decision_shocks: Mapping[RegimeName, Mapping[ShockName, _IIDProcess]],
+    regimes: frozendict[RegimeName, UserRegime],
+    groups: frozendict[ShockGroupName, ShockGroup],
+    post_decision_shocks: frozendict[RegimeName, frozendict[ShockName, _IIDProcess]],
     post_decision_order: frozendict[RegimeName, tuple[StateName, ...]],
 ) -> frozendict[RegimeName, ShockTiming]:
     """Name, per regime, the shocks carrying an axis and those integrated out."""
@@ -7179,7 +7244,7 @@ def _shock_timing(
 
 
 def _get_param_name_candidates(
-    regimes: Mapping[RegimeName, UserRegime],
+    regimes: frozendict[RegimeName, UserRegime],
 ) -> frozendict[RegimeName, frozendict[ReferenceName, str]]:
     """Keep each regime's declared state, action and callable names for typo notes."""
     return frozendict(
@@ -7215,7 +7280,7 @@ def _validate_sharded_state_capability(
     *,
     user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
-    model_states: Mapping[StateName, StateEntry],
+    model_states: frozendict[StateName, StateEntry],
     sharded_states: frozenset[StateName],
 ) -> StateName | None:
     """Keep discrete sharding and validate the bounded continuous GridSearch route.
@@ -7394,7 +7459,7 @@ def _with_action_partition_ceilings(
 def _fail_if_a_sharded_state_is_pruned(
     *,
     user_regimes: frozendict[RegimeName, FinalizedUserRegime],
-    pruned_variables: Mapping[RegimeName, frozenset[str]],
+    pruned_variables: frozendict[RegimeName, frozenset[str]],
     sharded_states: frozenset[StateName],
 ) -> None:
     """Refuse a sharded state that no regime at all carries.
@@ -7731,7 +7796,10 @@ def _read_only_host_inputs[
         jax.Array | np.ndarray | ShockOverride,
         jax.Array | np.ndarray,
     )
-](*, inputs: Mapping[StateName, Value]) -> frozendict[StateName, Value]:
+](
+    *,
+    inputs: Mapping[StateName, Value],  # noqa: IMM001 - entry freezer: takes the caller's raw inputs and returns them frozen
+) -> frozendict[StateName, Value]:
     """Replace each caller NumPy array in `inputs` by a read-only copy.
 
     A tagged shock value carries its array as a pytree leaf, so it is copied

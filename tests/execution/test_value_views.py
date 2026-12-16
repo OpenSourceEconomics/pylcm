@@ -898,6 +898,7 @@ def test_an_abstract_view_input_has_the_consumer_shape() -> None:
         ),
         transfers=(transfer,),
         execution_sharding=_single(),
+        consumer=("working", 3, "main"),
     )
 
     branch = described.arguments["next_regime_to_V_arr"]

@@ -97,9 +97,10 @@ from _lcm.typing import (
     QueryLandingCheck,
     ShapeDtypePytree,
 )
-from _lcm.utils.containers import SharedCache, by_position, unique_in_order
+from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap, vary_carry_like_body
+from _lcm.utils.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError, UnsupportedOperationError
 from lcm.grids import DiscreteGrid
 from lcm.shocks import MonteCarlo, QuasiMonteCarlo, ShockGroupName, ShockName

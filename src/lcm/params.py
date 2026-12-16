@@ -18,9 +18,11 @@ from lcm.temporal import (
     UnlabelledTimeParameterWarning,
     time_varying_params,
 )
+lazy from _lcm.entry_validation import fail_if_mistyped
 lazy from _lcm.params.mapping_leaf import MappingLeaf
 lazy from _lcm.params.sequence_leaf import SequenceLeaf
 lazy from _lcm.utils.containers import _make_immutable, ensure_containers_are_immutable
+lazy from lcm.exceptions import InvalidParamsError
 
 if TYPE_CHECKING:
     from _lcm.typing import PytreeChild
@@ -28,7 +30,7 @@ if TYPE_CHECKING:
 
     # One entry of a params leaf as a model author writes it, before
     # `ensure_containers_are_immutable` freezes it.
-    type LeafEntry = (
+    type LeafEntry = (  # noqa: IMM002 - an entry as a model author writes it; split into an input and a frozen alias is listed for the owner
         UserParamsNode
         | PytreeChild
         | dict[str, LeafEntry]
@@ -61,10 +63,10 @@ class UserMappingLeaf:
     """
 
     __slots__ = ("_data",)
-    _data: Mapping[str, LeafEntry]
+    _data: Mapping[str, LeafEntry]  # noqa: IMM001 - a frozendict, or the solver's read-only constant-key probe (`_ConstantKeyMapping`)
 
     @property
-    def data(self) -> Mapping[str, LeafEntry]:
+    def data(self) -> Mapping[str, LeafEntry]:  # noqa: IMM001 - a frozendict, or the solver's read-only constant-key probe
         """Frozen named entries, or the engine's constant probe."""
         return self._data
 
@@ -146,6 +148,12 @@ def as_leaf(
     output of `cast_params_to_canonical_dtypes`.
 
     """
+    fail_if_mistyped(
+        label="as_leaf(data=...)",
+        value=data,
+        hint=Mapping[str, UserParamsLeaf] | Sequence[UserParamsLeaf],
+        error=InvalidParamsError,
+    )
     if isinstance(data, Mapping):
         return UserMappingLeaf(dict(data))
     if isinstance(data, Sequence):

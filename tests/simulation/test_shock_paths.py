@@ -1236,7 +1236,7 @@ def test_missing_entry_column_reports_the_same_error_with_and_without_paths(
 
 def _runtime_cache_sizes(model: Model) -> tuple[int, ...]:
     sizes = []
-    for regimes in model._simulate_runtime_regimes.values():
+    for regimes in model._simulate_runtime_regimes.entries.values():
         executor = next(iter(regimes.values())).simulation.programs.executor
         assert isinstance(executor, SimulationRuntime)
         sizes.append(len(executor.cache))

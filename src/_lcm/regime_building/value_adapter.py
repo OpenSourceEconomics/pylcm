@@ -36,8 +36,8 @@ from _lcm.regime_building.schedules import RegimeTransitionLaw
 from _lcm.regime_law import RegimeLaw, RegimeLaws
 from _lcm.typing import AgeValue, EconFunctionArg, FunctionName, RegimeName
 from _lcm.utils.ast_inspection import value_indexed_arrays
-from _lcm.utils.containers import SharedCache
 from _lcm.utils.functools import is_user_function
+from _lcm.utils.shared_cache import SharedCache
 from lcm.collective import CollectiveUtility, ProjectedRegimeValue
 from lcm.condition import Condition
 from lcm.decoupled import Decoupled

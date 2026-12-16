@@ -16,6 +16,7 @@ from typing import Literal
 from beartype import beartype
 
 from _lcm.beartype_conf import REGIME_CONF
+from _lcm.entry_validation import check_fields_first
 from _lcm.typing import RegimeName, StateName
 from _lcm.utils.containers import ensure_containers_are_immutable
 from lcm.exceptions import GateReadsValueError, RegimeInitializationError
@@ -25,6 +26,7 @@ from lcm.typing import MemberName, UserFunction
 type ParetoNormalization = Literal["pointwise", "none"]
 
 
+@check_fields_first(fields=("weights",), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class ParetoObjective:
@@ -86,6 +88,7 @@ class ParetoObjective:
             raise ValueError(msg)
 
 
+@check_fields_first(fields=("projection",), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class ProjectedRegimeValue:
@@ -127,6 +130,7 @@ class ProjectedRegimeValue:
         )
 
 
+@check_fields_first(fields=("utilities", "tie_order"), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class CollectiveUtility:
@@ -276,6 +280,7 @@ class MemberRoute:
         return isinstance(self.fallback, Phased)
 
 
+@check_fields_first(fields=("routes",), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class Gate:

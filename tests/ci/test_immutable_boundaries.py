@@ -6,9 +6,11 @@ from tests.ci.immutable_boundaries import (
     WRITABLE_ARRAY_NAMES,
     BoundaryViolation,
     find_boundary_violations,
+    is_public_module,
     main,
     writable_array_names,
 )
+from tests.ci.precise_annotations import CHECKED_FROZENDICT_ALIAS
 
 REFUSED = (
     pytest.param(
@@ -675,6 +677,59 @@ def test_engine_array_aliases_match_the_engine_typing_module() -> None:
     assert writable_array_names(source=source) == WRITABLE_ARRAY_NAMES
 
 
+_CHECKED_IMPORTS = (
+    "from collections.abc import Mapping\nfrom typing import Annotated, TypeVar\n"
+    "from beartype.vale import Is, IsInstance\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("definition", "expected"),
+    [
+        pytest.param(
+            CHECKED_FROZENDICT_ALIAS,
+            [],
+            id="the-checked-frozendict-alias",
+        ),
+        pytest.param(
+            "LooseDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]",
+            [(4, "IMM002")],
+            id="another-name",
+        ),
+        pytest.param(
+            "CheckedFrozenDict = Annotated[Mapping[_K, _V], IsInstance[dict]]",
+            [(4, "IMM002")],
+            id="another-container",
+        ),
+        pytest.param(
+            "CheckedFrozenDict = Annotated[Mapping[_K, _V], Is[bool]]",
+            [(4, "IMM002")],
+            id="another-validator",
+        ),
+        pytest.param(
+            "type CheckedFrozenDict[K, V] = Annotated[Mapping[K, V], "
+            "IsInstance[frozendict]]",
+            [(4, "IMM002")],
+            id="a-type-statement",
+        ),
+    ],
+)
+def test_only_the_exact_checked_frozendict_alias_may_name_mapping(
+    *, tmp_path: Path, definition: str, expected: list[tuple[int, str]]
+) -> None:
+    """The entry-checking alias passes; any other `Mapping` alias is reported."""
+    text = f"{_CHECKED_IMPORTS}{definition}\n"
+
+    assert _summarize(_violations(tmp_path=tmp_path, text=text)) == expected
+
+
+def test_the_checked_frozendict_alias_is_defined_in_the_engine_typing_module() -> None:
+    """The exempt spelling is the one `_lcm/typing.py` defines."""
+    source = (Path(__file__).parents[2] / "src/_lcm/typing.py").read_text()
+
+    assert f"\n    {CHECKED_FROZENDICT_ALIAS}\n" in source
+
+
 def test_noqa_with_reason_silences_the_finding(tmp_path: Path) -> None:
     """`# noqa: IMMxxx - <reason>` on the reported line silences that code."""
     text = "_CACHE = {}  # noqa: IMM004 - filled under a lock by `register`\n"
@@ -712,6 +767,164 @@ def test_unused_noqa_is_reported(tmp_path: Path) -> None:
     text = "_NAMES = ('a',)  # noqa: IMM004 - stale\n"
 
     assert _summarize(_violations(tmp_path=tmp_path, text=text)) == [(1, "IMM006")]
+
+
+DATACLASS = "from dataclasses import dataclass, field\n"
+ABCS = "from collections.abc import Mapping, Sequence\n"
+
+PUBLIC_INPUTS = (
+    pytest.param(
+        ABCS + "def f(*, a: dict[str, int], b: Mapping[str, int]) -> None: ...\n",
+        id="public-function-params",
+    ),
+    pytest.param(
+        ABCS + "class C:\n"
+        "    def __init__(self, a: list[int], b: Sequence[int]) -> None: ...\n"
+        "    def run(self, *, c: set[int]) -> None: ...\n",
+        id="public-method-and-init-params",
+    ),
+    pytest.param(
+        DATACLASS + ABCS + "@dataclass(frozen=True)\n"
+        "class C:\n    a: Mapping[str, int]\n    b: Sequence[int] = ()\n",
+        id="public-dataclass-abstract-init-fields",
+    ),
+    pytest.param(
+        DATACLASS + "import numpy as np\n@dataclass(frozen=True)\n"
+        "class C:\n    a: np.ndarray\n",
+        id="public-dataclass-writable-array-init-field",
+    ),
+    pytest.param(
+        ABCS + "from collections.abc import Set as AbstractSet\n"
+        "type UserInput = Mapping[str, int] | AbstractSet[int]\n",
+        id="public-alias-abstract",
+    ),
+)
+
+PUBLIC_MODULE_STILL_CHECKED = (
+    pytest.param(
+        "def f() -> dict[str, int]: ...\n", [(1, "IMM001")], id="public-return"
+    ),
+    pytest.param(
+        ABCS + "class C:\n    def get(self) -> Mapping[str, int]: ...\n",
+        [(3, "IMM001")],
+        id="public-method-return",
+    ),
+    pytest.param(
+        ABCS + "def _f(*, a: Mapping[str, int]) -> None: ...\n",
+        [(2, "IMM001")],
+        id="private-function-param",
+    ),
+    pytest.param(
+        ABCS + "class _C:\n    def run(self, *, a: Mapping[str, int]) -> None: ...\n",
+        [(3, "IMM001")],
+        id="param-of-method-of-private-class",
+    ),
+    pytest.param(
+        ABCS + "def f() -> None:\n    def g(*, a: Mapping[str, int]) -> None: ...\n",
+        [(3, "IMM001")],
+        id="param-of-nested-function",
+    ),
+    pytest.param(
+        DATACLASS + "@dataclass(frozen=True)\nclass C:\n    a: dict[str, int]\n",
+        [(4, "IMM001")],
+        id="public-dataclass-mutable-field",
+    ),
+    pytest.param(
+        DATACLASS + ABCS + "@dataclass(frozen=True)\nclass C:\n"
+        "    a: Mapping[str, int] = field(init=False)\n",
+        [(5, "IMM001")],
+        id="public-dataclass-non-init-field",
+    ),
+    pytest.param(
+        DATACLASS + ABCS + "@dataclass(frozen=True)\nclass C:\n"
+        "    _a: Mapping[str, int]\n",
+        [(5, "IMM001")],
+        id="public-dataclass-private-field",
+    ),
+    pytest.param(
+        ABCS + "class C:\n    a: Mapping[str, int]\n",
+        [(3, "IMM001")],
+        id="plain-class-attribute",
+    ),
+    pytest.param(
+        "import numpy as np\nclass C:\n    a: np.ndarray\n",
+        [(3, "IMM011")],
+        id="plain-class-writable-array",
+    ),
+    pytest.param(
+        "type UserInput = dict[str, int]\n", [(1, "IMM002")], id="mutable-alias"
+    ),
+    pytest.param(
+        ABCS + "type _Input = Mapping[str, int]\n", [(2, "IMM002")], id="private-alias"
+    ),
+    pytest.param(
+        ABCS + "X: Mapping[str, int] = frozendict()\n",
+        [(2, "IMM001")],
+        id="module-variable",
+    ),
+)
+
+
+@pytest.mark.parametrize("text", PUBLIC_INPUTS)
+def test_public_input_in_a_public_lcm_module_passes(
+    *, tmp_path: Path, text: str
+) -> None:
+    """A public `src/lcm` module may type its public inputs as callers pass them."""
+    source = _write_module(tmp_path=tmp_path, parts=("src", "lcm", "public.py"))
+    source.write_text(text)
+
+    assert find_boundary_violations(paths=[source]) == ()
+
+
+@pytest.mark.parametrize("text", PUBLIC_INPUTS)
+def test_public_input_rule_does_not_reach_private_or_engine_modules(
+    *, tmp_path: Path, text: str
+) -> None:
+    """A private module of `src/lcm`, and every `src/_lcm` module, get no exemption."""
+    sources = tuple(
+        _write_module(tmp_path=tmp_path, parts=parts)
+        for parts in (
+            ("src", "lcm", "_private.py"),
+            ("src", "lcm", "_package", "public.py"),
+            ("src", "_lcm", "public.py"),
+        )
+    )
+    for source in sources:
+        source.write_text(text)
+
+    assert all(find_boundary_violations(paths=[source]) for source in sources)
+
+
+@pytest.mark.parametrize(("text", "expected"), PUBLIC_MODULE_STILL_CHECKED)
+def test_a_public_lcm_module_is_checked_outside_its_public_inputs(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str]]
+) -> None:
+    """Returns, private callables and other attributes are checked as in the engine."""
+    source = _write_module(tmp_path=tmp_path, parts=("src", "lcm", "public.py"))
+    source.write_text(text)
+
+    assert _summarize(find_boundary_violations(paths=[source])) == expected
+
+
+@pytest.mark.parametrize(
+    ("parts", "public"),
+    [
+        (("src", "lcm", "model.py"), True),
+        (("src", "lcm", "__init__.py"), True),
+        (("repo", "src", "lcm", "sub", "__init__.py"), True),
+        (("src", "lcm", "_compilation_cache.py"), False),
+        (("src", "lcm", "_solver_api", "authority.py"), False),
+        (("src", "lcm", "_solver_api", "__init__.py"), False),
+        (("src", "_lcm", "model.py"), False),
+        (("lcm", "model.py"), False),
+        (("tests", "lcm", "model.py"), False),
+    ],
+)
+def test_public_module_is_a_module_of_src_lcm_without_private_parts(
+    *, parts: tuple[str, ...], public: bool
+) -> None:
+    """Only a path below `src/lcm` with no underscore part is a public module."""
+    assert is_public_module(Path(*parts)) is public
 
 
 def test_main_prints_path_line_column_code_and_message(
@@ -760,9 +973,42 @@ def _write(*, tmp_path: Path, text: str) -> Path:
     return source
 
 
+def _write_module(*, tmp_path: Path, parts: tuple[str, ...]) -> Path:
+    source = tmp_path.joinpath(*parts)
+    source.parent.mkdir(parents=True, exist_ok=True)
+    return source
+
+
 def _violations(*, tmp_path: Path, text: str) -> tuple[BoundaryViolation, ...]:
     return find_boundary_violations(paths=[_write(tmp_path=tmp_path, text=text)])
 
 
 def _summarize(violations: tuple[BoundaryViolation, ...]) -> list[tuple[int, str]]:
     return [(violation.line, violation.code) for violation in violations]
+
+
+def test_main_walks_a_directory_for_its_sources(
+    *, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A directory argument checks every source below it, never passes unread."""
+    package = tmp_path / "package" / "nested"
+    package.mkdir(parents=True)
+    (package / "module.py").write_text("def f(x: list[int]) -> dict[str, int]: ...\n")
+
+    exit_code = main(paths=[tmp_path / "package"], summary=False)
+
+    assert exit_code == 1
+    assert "IMM001" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["empty", "missing"])
+def test_main_refuses_an_argument_that_names_no_source(
+    *, tmp_path: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An empty directory or a missing path is a usage error, not a clean run."""
+    (tmp_path / "empty").mkdir()
+
+    exit_code = main(paths=[tmp_path / name], summary=False)
+
+    assert exit_code == 2
+    assert name in capsys.readouterr().err

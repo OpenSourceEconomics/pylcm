@@ -1,8 +1,8 @@
 """Check that no mutable or abstract container crosses a boundary in the engine.
 
-Inside `src/_lcm` a value that crosses a function, class or module boundary is a
-`tuple`, `frozenset` or `frozendict`; a mutable container may live only inside
-one function body. The rules:
+Inside `src/_lcm` and `src/lcm` a value that crosses a function, class or module
+boundary is a `tuple`, `frozenset` or `frozendict`; a mutable container may live
+only inside one function body. The rules:
 
 - `IMM001`: an annotation that names a refused container anywhere inside it, on
   a function or method parameter, a return, a type-parameter bound or default, a
@@ -61,13 +61,36 @@ same module registers as a JAX pytree callback (`register_pytree_node` or
 `register_pytree_with_keys`, the function itself or a `functools.partial` of
 it), whose children JAX hands over as any iterable; `Iterator`, `Generator`
 and their async forms are one-shot streams and are never refused. Their
-arguments are checked like any other.
+arguments are checked like any other. One alias may name `Mapping`: the exact
+runtime definition of `CheckedFrozenDict` in `_lcm.typing`, which beartype reads
+as a `frozendict` with checked entries and ty as `frozendict[K, V]`.
 
 An annotation is read the way `precise_annotations` reads it: a string is
 parsed as the type it spells, `Annotated` and jaxtyping dtypes contribute only
 their first argument, `Literal` and `type[...]` contribute nothing. `*args`,
 `**kwargs` and local variables are not boundaries. `IMM001` does not look at
 NumPy arrays; `IMM011` and `IMM012` do.
+
+The public modules of `src/lcm` (no part of the path below `src/lcm` starts
+with an underscore, `__init__.py` aside) take what users write, and freeze it
+where it enters. There, and only there, three positions are exempt:
+
+- a parameter of a public callable, which may name any container: a function
+  at module level or a method of a public class, whose name is public or a
+  dunder, in a public class nested only in public classes;
+- an init field of a public dataclass (a decorator whose name ends in
+  `dataclass`), which may name the abstract containers but no mutable one, and
+  a writable array type (`IMM011`): the field is a constructor parameter, typed
+  as what the caller passes, and its class freezes the value;
+- a public `type` alias at module level, which may name the abstract containers
+  but no mutable one: the vocabulary of those parameters and fields.
+
+In the last two, `Set` counts as `collections.abc.Set`, an abstract container,
+since ruff refuses `typing.Set`.
+
+Returns, other attributes, module variables and every private function or
+class of those modules are checked as in the engine, and so is every module of
+`src/lcm` whose path has an underscore part.
 
 An annotation is reported once, at its start, naming every refused container
 in it. A deliberate finding takes `# noqa: IMMxxx - <reason>` on the reported
@@ -83,6 +106,7 @@ from pathlib import Path
 from typing import Literal
 
 from tests.ci.precise_annotations import (
+    CHECKED_FROZENDICT_ALIAS,
     SourceText,
     _cast_target,
     _comments,
@@ -94,6 +118,7 @@ from tests.ci.precise_annotations import (
     _noqa_reason,
     _type_children,
 )
+from tests.ci.source_paths import SourcePathError, expand_source_paths, usage_error
 
 _MUTABLE = frozenset(
     {
@@ -122,6 +147,9 @@ _MUTABLE = frozenset(
 _PYTREE_REGISTRATIONS = frozenset({"register_pytree_node", "register_pytree_with_keys"})
 _ABSTRACT = frozenset({"AbstractSet", "Collection", "Iterable", "Mapping", "Sequence"})
 _REFUSED = _MUTABLE | _ABSTRACT
+# Where the abstract containers are allowed, `Set` is `collections.abc.Set`:
+# ruff (UP006, UP035) already refuses `typing.Set`.
+_ABSTRACT_ALLOWED = _ABSTRACT | {"Set"}
 _NO_ARGUMENTS_READ = frozenset({"type", "Type"})
 _IMMUTABLE = frozenset({"FrozenSet", "Tuple", "frozendict", "frozenset", "tuple"})
 _TYPING_MODULES = frozenset({"typing", "typing_extensions"})
@@ -211,13 +239,46 @@ def find_boundary_violations(*, paths: Iterable[Path]) -> tuple[BoundaryViolatio
         )
         for path in paths
         if path.suffix == ".py"
-        for finding in _findings_for_source(source=path.read_text(encoding="utf-8"))
+        for finding in _findings_for_source(
+            source=path.read_text(encoding="utf-8"), public=is_public_module(path)
+        )
     )
 
 
+def is_public_module(path: Path) -> bool:
+    """Return whether `path` is a public module of `src/lcm`.
+
+    That is a module below `src/lcm` none of whose path parts below `src/lcm`
+    starts with an underscore; `__init__.py` is the package's own module.
+    """
+    parts = path.parts
+    starts = [
+        index + 2
+        for index in range(len(parts) - 1)
+        if parts[index : index + 2] == ("src", "lcm")
+    ]
+    if not starts:
+        return False
+    below = parts[starts[-1] :]
+    if below and below[-1] == "__init__.py":
+        below = below[:-1]
+    return all(not part.startswith("_") for part in below)
+
+
+def _is_public_name(name: str) -> bool:
+    return not name.startswith("_") or (name.startswith("__") and name.endswith("__"))
+
+
 def main(*, paths: Iterable[Path], summary: bool) -> int:
-    """Print every violation, or with `summary` the counts; return the exit status."""
-    violations = find_boundary_violations(paths=paths)
+    """Print every violation, or with `summary` the counts; return the exit status.
+
+    A directory is walked for `.py` files; an argument naming none exits 2.
+    """
+    try:
+        sources = expand_source_paths(paths=paths, suffixes=frozenset({".py"}))
+    except SourcePathError as error:
+        return usage_error(error)
+    violations = find_boundary_violations(paths=sources)
     if not violations:
         return 0
     if summary:
@@ -239,10 +300,12 @@ def main(*, paths: Iterable[Path], summary: bool) -> int:
     return 1
 
 
-def _findings_for_source(*, source: SourceText) -> list[_Finding]:
+def _findings_for_source(*, source: SourceText, public: bool) -> list[_Finding]:
     comments = _comments(source=source)
     tree = ast.parse(source)
-    raw = tuple(_raw_findings(tree=tree, names=_imported_names(tree=tree)))
+    raw = tuple(
+        _raw_findings(tree=tree, names=_imported_names(tree=tree), public=public)
+    )
     reported = {(finding.line, finding.code) for finding in raw}
     findings = [
         _Finding(
@@ -276,7 +339,9 @@ def _findings_for_source(*, source: SourceText) -> list[_Finding]:
     )
 
 
-def _raw_findings(*, tree: ast.Module, names: _Names) -> Iterator[_Finding]:
+def _raw_findings(
+    *, tree: ast.Module, names: _Names, public: bool
+) -> Iterator[_Finding]:
     yield from _module_state(statements=tree.body, names=names)
     yield from _scope(
         statements=tree.body,
@@ -285,6 +350,7 @@ def _raw_findings(*, tree: ast.Module, names: _Names) -> Iterator[_Finding]:
         arrays=_array_names(tree=tree, names=names, known=WRITABLE_ARRAY_NAMES),
         receiver=None,
         callbacks=_pytree_callbacks(tree=tree, names=names),
+        public=public,
     )
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and _is_typing_cast(node=node.func, names=names):
@@ -388,12 +454,16 @@ def _scope(
     arrays: frozenset[str],
     receiver: str | None,
     callbacks: frozenset[str] = frozenset(),
+    public: bool = False,
+    fields: bool = False,
 ) -> Iterator[_Finding]:
     """Walk one module, class or function body.
 
     `kind` names the scope, `arrays` the names of writable array types,
-    `receiver` the first parameter of the method whose body this is, and
-    `callbacks` the module-level functions registered as JAX pytree callbacks.
+    `receiver` the first parameter of the method whose body this is,
+    `callbacks` the module-level functions registered as JAX pytree callbacks,
+    `public` whether the scope is a public module of `src/lcm` or a public class
+    in one, and `fields` whether it is the body of such a public dataclass.
     """
     for statement in statements:
         if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
@@ -403,15 +473,32 @@ def _scope(
                 arrays=arrays,
                 method=kind == "class",
                 pytree_callback=kind == "module" and statement.name in callbacks,
+                public=public and _is_public_name(statement.name),
             )
         elif isinstance(statement, ast.ClassDef):
-            yield from _class(node=statement, names=names, arrays=arrays)
+            yield from _class(
+                node=statement,
+                names=names,
+                arrays=arrays,
+                public=public and _is_public_name(statement.name),
+            )
         elif isinstance(statement, ast.TypeAlias):
             yield from _type_params(params=statement.type_params, names=names)
-            yield from _alias(node=statement, value=statement.value, names=names)
+            yield from _alias(
+                node=statement,
+                value=statement.value,
+                names=names,
+                abstract=public
+                and kind == "module"
+                and _is_public_name(statement.name.id),
+            )
         elif isinstance(statement, ast.AnnAssign):
             yield from _annotated_assignment(
-                node=statement, names=names, kind=kind, arrays=arrays
+                node=statement,
+                names=names,
+                kind=kind,
+                arrays=arrays,
+                field=fields and _is_init_field(node=statement, names=names),
             )
         elif isinstance(statement, ast.Assign):
             yield from _assignment(node=statement, names=names, kind=kind)
@@ -427,7 +514,33 @@ def _scope(
                     arrays=arrays,
                     receiver=receiver,
                     callbacks=callbacks,
+                    public=public,
+                    fields=fields,
                 )
+
+
+def _is_init_field(*, node: ast.AnnAssign, names: _Names) -> bool:
+    """Return whether a class-body annotation is a public dataclass init field."""
+    if not (isinstance(node.target, ast.Name) and _is_public_name(node.target.id)):
+        return False
+    if _head_name(
+        node=node.annotation.value
+        if isinstance(node.annotation, ast.Subscript)
+        else node.annotation,
+        names=names,
+    ) in {"ClassVar", "InitVar"}:
+        return False
+    value = node.value
+    return not (
+        isinstance(value, ast.Call)
+        and _call_head(node=value, names=names) == "field"
+        and any(
+            keyword.arg == "init"
+            and isinstance(keyword.value, ast.Constant)
+            and keyword.value.value is False
+            for keyword in value.keywords
+        )
+    )
 
 
 def _instance_attributes(
@@ -469,12 +582,14 @@ def _function(
     arrays: frozenset[str],
     method: bool,
     pytree_callback: bool = False,
+    public: bool = False,
 ) -> Iterator[_Finding]:
     """Check a function.
 
     `method` says whether a class body defines it, `pytree_callback` whether its
     module registers it as a JAX pytree callback, whose parameters may then be an
-    outermost `Iterable`.
+    outermost `Iterable`, and `public` whether it is a public callable of a
+    public module of `src/lcm`, whose parameters are not checked.
     """
     yield from _type_params(params=node.type_params, names=names)
     arguments = node.args
@@ -501,7 +616,11 @@ def _function(
         if method and positional and "staticmethod" not in decorators
         else None
     )
-    for argument in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs):
+    for argument in (
+        ()
+        if public
+        else (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs)
+    ):
         yield from _annotation(
             node=argument.annotation,
             names=names,
@@ -531,14 +650,31 @@ def _writable_arrays(*, node: ast.expr, names: _Names, arrays: frozenset[str]) -
 
 
 def _class(
-    *, node: ast.ClassDef, names: _Names, arrays: frozenset[str]
+    *, node: ast.ClassDef, names: _Names, arrays: frozenset[str], public: bool
 ) -> Iterator[_Finding]:
+    """Check a class; `public` says whether it is public in a public module."""
     if any(_head_name(node=base, names=names) == "TypedDict" for base in node.bases):
         yield _typed_dict(node=node)
         return
     yield from _type_params(params=node.type_params, names=names)
+    dataclass = any(
+        (
+            _head_name(
+                node=decorator.func if isinstance(decorator, ast.Call) else decorator,
+                names=names,
+            )
+            or ""
+        ).endswith("dataclass")
+        for decorator in node.decorator_list
+    )
     yield from _scope(
-        statements=node.body, names=names, kind="class", arrays=arrays, receiver=None
+        statements=node.body,
+        names=names,
+        kind="class",
+        arrays=arrays,
+        receiver=None,
+        public=public,
+        fields=public and dataclass,
     )
 
 
@@ -566,8 +702,18 @@ def _type_params(*, params: list[ast.type_param], names: _Names) -> Iterator[_Fi
 
 
 def _annotated_assignment(
-    *, node: ast.AnnAssign, names: _Names, kind: _Scope, arrays: frozenset[str]
+    *,
+    node: ast.AnnAssign,
+    names: _Names,
+    kind: _Scope,
+    arrays: frozenset[str],
+    field: bool = False,
 ) -> Iterator[_Finding]:
+    """Check an annotated assignment.
+
+    `field` marks a public dataclass init field, which may name the abstract
+    containers and a writable array type.
+    """
     if _head_name(node=node.annotation, names=names) == "TypeAlias":
         if node.value is not None:
             yield from _alias(node=node, value=node.value, names=names)
@@ -581,8 +727,9 @@ def _annotated_assignment(
         names=names,
         what=f"{what} `{_target_name(node.target)}`",
         outer_iterable=False,
+        abstract=field,
     )
-    if attribute or kind == "class":
+    if (attribute or kind == "class") and not field:
         writable = _writable_arrays(node=node.annotation, names=names, arrays=arrays)
         if writable:
             yield _Finding(
@@ -651,8 +798,15 @@ def _context_variable(
         )
 
 
-def _alias(*, node: ast.stmt, value: ast.expr, names: _Names) -> Iterator[_Finding]:
-    heads = _refused_heads(node=value, names=names, outer_iterable=False)
+def _alias(
+    *, node: ast.stmt, value: ast.expr, names: _Names, abstract: bool = False
+) -> Iterator[_Finding]:
+    """Check an alias; `abstract` allows the abstract containers."""
+    if ast.unparse(node) == CHECKED_FROZENDICT_ALIAS:
+        return
+    heads = _refused_heads(
+        node=value, names=names, outer_iterable=False, abstract=abstract
+    )
     if heads:
         yield _Finding(
             line=node.lineno,
@@ -714,11 +868,19 @@ def _module_state(*, statements: list[ast.stmt], names: _Names) -> Iterator[_Fin
 
 
 def _annotation(
-    *, node: ast.expr | None, names: _Names, what: str, outer_iterable: bool
+    *,
+    node: ast.expr | None,
+    names: _Names,
+    what: str,
+    outer_iterable: bool,
+    abstract: bool = False,
 ) -> Iterator[_Finding]:
+    """Check one annotation; `abstract` allows the abstract containers."""
     if node is None:
         return
-    heads = _refused_heads(node=node, names=names, outer_iterable=outer_iterable)
+    heads = _refused_heads(
+        node=node, names=names, outer_iterable=outer_iterable, abstract=abstract
+    )
     if heads:
         yield _Finding(
             line=node.lineno,
@@ -728,9 +890,20 @@ def _annotation(
         )
 
 
-def _refused_heads(*, node: ast.expr, names: _Names, outer_iterable: bool) -> str:
-    """Return the refused containers in a type expression as "`a`, `b`", or ""."""
-    found = tuple(dict.fromkeys(_refused(node=node, names=names, top=outer_iterable)))
+def _refused_heads(
+    *, node: ast.expr, names: _Names, outer_iterable: bool, abstract: bool = False
+) -> str:
+    """Return the refused containers in a type expression as "`a`, `b`", or "".
+
+    With `abstract`, only the mutable containers are refused.
+    """
+    found = tuple(
+        dict.fromkeys(
+            head
+            for head in _refused(node=node, names=names, top=outer_iterable)
+            if not (abstract and head in _ABSTRACT_ALLOWED)
+        )
+    )
     return ", ".join(f"`{name}`" for name in found)
 
 

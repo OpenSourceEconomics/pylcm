@@ -183,10 +183,10 @@ class AgeGrid:
             raise ValueError(msg) from None
 
     @functools.cached_property
-    def _age_to_period_map(self) -> dict[int | float, int]:
+    def _age_to_period_map(self) -> frozendict[int | float, int]:
         if self._is_integer:
-            return {int(v): i for i, v in enumerate(self._exact_values)}
-        return {float(v): i for i, v in enumerate(self._exact_values)}
+            return frozendict({int(v): i for i, v in enumerate(self._exact_values)})
+        return frozendict({float(v): i for i, v in enumerate(self._exact_values)})
 
     def get_periods_where(
         self, predicate: Callable[[int | float], bool]

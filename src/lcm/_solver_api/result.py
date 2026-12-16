@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
-    cast,
+    TypeGuard,
 )
 
 import numpy as np
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from lcm.model import _ResolvedSolution
 
     type _EngineView = OwnedSolutionView
-    type _ConsumedViews = dict[tuple[str, str], _ResolvedSolution]
+    type _ConsumedViews = frozendict[tuple[str, str], _ResolvedSolution]
     type _SolutionValuesInput = (
         frozendict[int, frozendict[RegimeName, FloatND]] | ValueStore
     )
@@ -51,6 +51,17 @@ else:
     # hash an unvalidated omission key.
     type _SolutionValuesInput = object
     type _SolutionOmissionsInput = object
+
+
+def _is_value_table(
+    values: _SolutionValuesInput,
+) -> TypeGuard[frozendict[int, frozendict[RegimeName, FloatND]]]:
+    """Return whether `values` is exactly the nested table form of the input.
+
+    `ValueStore` is a `Mapping`, so the checker cannot rule it out of an exact
+    `frozendict` check by itself.
+    """
+    return type(values) is frozendict
 
 
 @beartype(conf=SOLVER_API_CONF)
@@ -94,13 +105,14 @@ class SolutionResult:
     built it in this process; `None` for every other provenance and for any
     copy made through `dataclasses.replace`."""
     _consumed_views: _ConsumedViews = field(
-        default_factory=dict,
+        default=frozendict(),
         init=False,
         repr=False,
         compare=False,
     )
     """Validated engine views keyed by the consuming model and parameters, so a
-    result from elsewhere is validated and materialized once per consumer."""
+    result from elsewhere is validated and materialized once per consumer. A
+    consumer replaces the snapshot with one that adds its entry."""
 
     def __post_init__(self) -> None:
         for field_name, store in (
@@ -113,12 +125,10 @@ class SolutionResult:
                 raise TypeError(
                     f"SolutionResult.{field_name} must be an exact ArtifactStore."
                 )
-        if type(self.values) is frozendict:
-            values = cast(
-                "frozendict[int, frozendict[RegimeName, FloatND]]", self.values
-            )
+        values = self.values
+        if _is_value_table(values):
             object.__setattr__(self, "values", ValueStore(values))
-        elif type(self.values) is not ValueStore:
+        elif type(values) is not ValueStore:
             raise TypeError("SolutionResult.values must be a ValueStore or frozendict.")
         omissions: dict[ArtifactRef, OmissionReason] = {}
         for raw_ref, reason in _traverse_public_mapping_items(

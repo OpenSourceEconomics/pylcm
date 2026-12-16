@@ -1,7 +1,6 @@
 """User-facing `SimulationResult` with deferred DataFrame computation."""
 
 import gc
-import operator
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -16,6 +15,7 @@ import orbax.checkpoint as ocp
 import pandas as pd
 
 from _lcm.engine import PERSISTED_FIELD_NAMES, PeriodRegimeSimulationData, Regime
+from _lcm.entry_validation import checked_first, fail_if_mistyped
 from _lcm.regime_building.collective import NO_ROLE
 from _lcm.simulation.additional_targets import (
     _collect_all_available_targets,
@@ -34,19 +34,33 @@ from _lcm.typing import (
     ArrayTree,
     FlatParams,
     PeriodToRegimeToVArr,
+    ReadOnlyHostArray,
     RegimeName,
     StateName,
+    read_only_host_array,
 )
 from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.stores import ValueStore, ValueStoreBoundary
 from lcm.typing import BoolND, FloatND, FunctionName
-lazy from lcm.exceptions import IncompatibleSolutionError
+lazy from lcm.exceptions import IncompatibleSolutionError, InvalidAdditionalTargetsError
 lazy from lcm.solver_api import SolutionResult
 
 # Version of the directory layout `SimulationResult.save` writes and its readers
 # read, stored in the file `_FORMAT_VERSION_FILE` at the directory root.
 _SAVED_RESULT_FORMAT_VERSION = 1
 _FORMAT_VERSION_FILE = "format_version"
+
+
+def _fail_if_a_target_name_is_mistyped(arguments: frozendict[str, object]) -> None:  # noqa: PAN001 - any supplied values
+    """Refuse a wrong target name, before beartype samples one."""
+    for name in ("additional_targets", "df_additional_targets"):
+        if name in arguments:
+            fail_if_mistyped(
+                label=name,
+                value=arguments[name],
+                hint=Sequence[FunctionName],
+                error=InvalidAdditionalTargetsError,
+            )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -192,7 +206,7 @@ class SimulationResult:
         self._dissolution_fallbacks: tuple[DissolutionFallback, ...] = ()
         # The original rows of a simulation of selected codes, which holds
         # those rows alone; `None` for a simulation of the whole population.
-        self._agent_rows: np.ndarray | None = None
+        self._agent_rows: ReadOnlyHostArray | None = None
         self._metadata = _compute_metadata(
             regimes=regimes,
             raw_results=raw_results,
@@ -308,6 +322,7 @@ class SimulationResult:
         """
         return self._available_targets
 
+    @checked_first(_fail_if_a_target_name_is_mistyped)
     def to_dataframe(
         self,
         *,
@@ -371,6 +386,7 @@ class SimulationResult:
 
         return df
 
+    @checked_first(_fail_if_a_target_name_is_mistyped)
     def save(
         self,
         *,
@@ -592,7 +608,11 @@ class SimulationResult:
         )
         instance._available_targets = tuple(metadata.available_targets)  # noqa: SLF001
         instance._agent_batch_size = metadata.agent_batch_size  # noqa: SLF001
-        instance._agent_rows = metadata.agent_rows  # noqa: SLF001
+        instance._agent_rows = (  # noqa: SLF001
+            None
+            if metadata.agent_rows is None
+            else read_only_host_array(value=metadata.agent_rows)
+        )
         instance._solution = None  # noqa: SLF001
         instance._durable_identity = True  # noqa: SLF001
         instance._plan_summary = None  # noqa: SLF001
@@ -635,7 +655,7 @@ class _SavedMetadata:
     agent_batch_size: int | None = None
     """Agent chunk size from `simulate`, reused to bound `to_dataframe` targets."""
 
-    agent_rows: np.ndarray | None = None
+    agent_rows: np.ndarray | None = None  # noqa: IMM011 - a pickle archive record: NumPy unpickles an array writable; `load` freezes it
     """Original rows of a simulation of selected codes; `None` for the whole
     population."""
 
@@ -702,49 +722,54 @@ def _coerce_jax_scalar_for_arrow[T](value: T) -> T | bool | int | float:
 
 # The tree orbax saves and restores: plain dicts with array leaves, read as
 # mappings.
-type _CheckpointTree = ArrayTree | Mapping[str, _CheckpointTree]
+type _CheckpointTree = ArrayTree | Mapping[str, _CheckpointTree]  # noqa: IMM002 - orbax saves and restores plain-dict trees
 
 
 def _collect_array_tree_leaf_sizes(
     *,
-    tree: Mapping[str, _CheckpointTree],
+    tree: Mapping[str, _CheckpointTree],  # noqa: IMM001 - orbax saves and restores plain-dict trees
 ) -> tuple[_ArrayTreeLeaf, ...]:
     """Walk `tree` and return one `_ArrayTreeLeaf` per `jax.Array` leaf.
 
     Results come back sorted by `n_bytes` descending so callers can log the
-    biggest offenders first. Non-array leaves are skipped silently — orbax
-    serialises only the array entries.
+    biggest offenders first, ties by path. Non-array leaves are skipped silently —
+    orbax serialises only the array entries.
     """
-    leaves: list[_ArrayTreeLeaf] = []
-    _walk_tree(node=tree, path_parts=(), leaves=leaves)
-    return tuple(sorted(leaves, key=operator.attrgetter("n_bytes"), reverse=True))
+    leaves = _walk_tree(node=tree, path_parts=())
+    return tuple(sorted(leaves, key=_size_then_path))
+
+
+def _size_then_path(leaf: _ArrayTreeLeaf) -> tuple[int, str]:
+    return -leaf.n_bytes, leaf.path
 
 
 def _walk_tree(
-    *,
-    node: _CheckpointTree,
-    path_parts: tuple[str, ...],
-    leaves: list[_ArrayTreeLeaf],
-) -> None:
-    """Recursively collect `jax.Array` leaves into `leaves`."""
+    *, node: _CheckpointTree, path_parts: tuple[str, ...]
+) -> frozenset[_ArrayTreeLeaf]:
+    """Return the `jax.Array` leaves below `node`."""
     if isinstance(node, jax.Array):
-        leaves.append(
-            _ArrayTreeLeaf(
-                path=".".join(path_parts),
-                shape=tuple(node.shape),
-                dtype=node.dtype,
-                n_bytes=int(node.size) * node.dtype.itemsize,
-            )
+        return frozenset(
+            {
+                _ArrayTreeLeaf(
+                    path=".".join(path_parts),
+                    shape=tuple(node.shape),
+                    dtype=node.dtype,
+                    n_bytes=int(node.size) * node.dtype.itemsize,
+                ),
+            }
         )
-        return
     if isinstance(node, Mapping):
-        for key, value in node.items():
-            _walk_tree(node=value, path_parts=(*path_parts, str(key)), leaves=leaves)
+        return frozenset(
+            leaf
+            for key, value in node.items()
+            for leaf in _walk_tree(node=value, path_parts=(*path_parts, str(key)))
+        )
+    return frozenset()
 
 
 def _log_top_array_tree_leaves(
     *,
-    tree: Mapping[str, _CheckpointTree],
+    tree: Mapping[str, _CheckpointTree],  # noqa: IMM001 - orbax saves and restores plain-dict trees
     top_k: int,
     label: str,
 ) -> None:
@@ -813,7 +838,7 @@ def _load_period_to_regime_to_V_arr(
     return _array_tree_to_period_V(array_tree)
 
 
-def _restore_array_tree(*, input_dir: Path) -> Mapping[str, _CheckpointTree]:
+def _restore_array_tree(*, input_dir: Path) -> Mapping[str, _CheckpointTree]:  # noqa: IMM001 - orbax restores a plain-dict tree
     """Restore recorded placements using explicit CPU backend device lookup."""
     checkpointer = ocp.StandardCheckpointer()
 
@@ -852,7 +877,7 @@ def _restore_array_tree(*, input_dir: Path) -> Mapping[str, _CheckpointTree]:
 
 def _raw_results_to_array_tree(
     raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
-) -> dict[str, _CheckpointTree]:
+) -> dict[str, _CheckpointTree]:  # noqa: IMM001 - orbax saves plain-dict trees
     """Convert raw results into a plain-dict tree of JAX arrays.
 
     Periods are stringified so orbax can use them as path components.
@@ -892,7 +917,7 @@ def _array_tree_to_raw_results(
 
 
 def _restored_period_data(
-    tree: Mapping[str, _CheckpointTree],
+    tree: Mapping[str, _CheckpointTree],  # noqa: IMM001 - a level of the plain-dict tree orbax restores
 ) -> PeriodRegimeSimulationData:
     """Rebuild one period's simulation data from its restored checkpoint level.
 
@@ -917,7 +942,9 @@ def _restored_period_data(
     )
 
 
-def _restored_level(node: _CheckpointTree) -> Mapping[str, _CheckpointTree]:
+def _restored_level(
+    node: _CheckpointTree,
+) -> Mapping[str, _CheckpointTree]:  # noqa: IMM001 - a level of the plain-dict tree orbax restores
     """Return one mapping level of a restored checkpoint tree."""
     if not isinstance(node, Mapping):
         msg = f"Checkpoint holds {type(node).__name__} where a mapping was saved"
@@ -942,7 +969,7 @@ def _restored_arrays(node: _CheckpointTree) -> frozendict[str, jax.Array]:
 
 def _period_V_to_array_tree(
     period_to_regime_to_V_arr: PeriodToRegimeToVArr,
-) -> dict[str, dict[RegimeName, FloatND]]:
+) -> dict[str, dict[RegimeName, FloatND]]:  # noqa: IMM001 - orbax saves plain-dict trees
     """Convert the per-period V-array dict into orbax-friendly form.
 
     Periods are stringified so orbax can use them as path components. A value
@@ -984,7 +1011,7 @@ def _host_or_device_value(
 
 
 def _array_tree_to_period_V(
-    tree: Mapping[str, _CheckpointTree],
+    tree: Mapping[str, _CheckpointTree],  # noqa: IMM001 - the plain-dict tree orbax restores
 ) -> frozendict[int, frozendict[RegimeName, FloatND]]:
     """Inverse of `_period_V_to_array_tree`."""
     return frozendict(
@@ -996,7 +1023,7 @@ def _array_tree_to_period_V(
 
 
 def _frozen_targets(
-    targets: Sequence[FunctionName] | Literal["all"] | None,
+    targets: Sequence[FunctionName] | Literal["all"] | None,  # noqa: IMM001 - entry freezer: takes the caller's raw value and returns it frozen
 ) -> tuple[FunctionName, ...] | str | None:
     """Freeze a public target sequence; a string or `None` passes unchanged."""
     return targets if targets is None or isinstance(targets, str) else tuple(targets)

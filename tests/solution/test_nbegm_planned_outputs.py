@@ -21,6 +21,7 @@ _SCRIPT = textwrap.dedent(
 
     assert jax.device_count() == 2, jax.devices()
 
+    from _lcm.execution import value_transfer
     from _lcm.solution import backward_induction
     from _lcm.solution import nbegm as solvers
     from tests.test_models import nbegm_ride_along_toy as toy
@@ -43,7 +44,19 @@ _SCRIPT = textwrap.dedent(
         recorded.append(arguments)
         return arguments
 
+    delivered = []
+    original_transfer = value_transfer.apply_value_transfer
+
+    def record_transfer(*, value, transfer, on_materialized=None):
+        copied = original_transfer(
+            value=value, transfer=transfer, on_materialized=on_materialized
+        )
+        if transfer.source.source_regime == "alive":
+            delivered.append((transfer, copied))
+        return copied
+
     backward_induction._match_continuation_template_sharding = match_is_identity
+    value_transfer.apply_value_transfer = record_transfer
     solvers._RideAlongArgumentBuilder.__call__ = record_arguments
 
     model = toy.build_model(
@@ -61,11 +74,26 @@ _SCRIPT = textwrap.dedent(
         assert "kind" in tuple(value.sharding.spec), value.sharding.spec
 
     assert recorded, "no ride-along program was lowered or run"
+    mesh = recorded[0]["kind"].sharding.mesh
+    moved = {
+        (transfer.target.regime, transfer.target.leaf_path)
+        for transfer, copied in delivered
+        if transfer.target.kind is value_transfer.ValueArtifactKind.CONTINUATION_LEAF
+    }
+    for transfer, copied in delivered:
+        assert isinstance(copied.sharding, jax.NamedSharding), copied.sharding
+        assert copied.sharding.mesh == mesh
     for arguments in recorded:
-        mesh = arguments["kind"].sharding.mesh
-        for leaf in jax.tree.leaves(arguments["next_regime_to_continuation"]):
-            assert isinstance(leaf.sharding, jax.NamedSharding), leaf.sharding
-            assert leaf.sharding.mesh == mesh
+        assert arguments["kind"].sharding.mesh == mesh
+        for name, carry in arguments["next_regime_to_continuation"].items():
+            for path, leaf in carry.leaves().items():
+                on_mesh = (
+                    isinstance(leaf.sharding, jax.NamedSharding)
+                    and leaf.sharding.mesh == mesh
+                )
+                assert on_mesh or (name, path) in moved, (name, path, leaf.sharding)
+    # The terminal regime's carry is born on one device: the instrument fires.
+    assert any(name == "dead" for name, _ in moved), sorted(moved)
     print("PLANNED-OUTPUTS-OK", len(recorded))
     """
 )
@@ -76,8 +104,8 @@ def test_ride_along_outputs_are_published_without_any_placement_repair() -> None
 
     The legacy value repair is never reached, the continuation roll finds every
     carry leaf already on its template's sharding, every published value array of
-    the ride-along regime is sharded over `kind`, and the builder places every
-    carry leaf it hands the program on the co-map mesh.
+    the ride-along regime is sharded over `kind`, and every carry leaf the builder
+    hands the program off the co-map mesh reaches it through a planned transfer.
     """
     env = {
         **os.environ,

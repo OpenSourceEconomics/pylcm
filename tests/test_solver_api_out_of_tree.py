@@ -13,13 +13,14 @@ import dataclasses
 import functools
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Hashable, Mapping
 from pathlib import Path
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from beartype.roar import BeartypeCallHintParamViolation
 
 from lcm import (
     AgeGrid,
@@ -909,3 +910,21 @@ def test_a_solver_declaring_unsupported_replay_solves_but_refuses_to_simulate() 
     message = str(excinfo.value)
     assert "'alive'" in message
     assert "_UnsupportedReplaySolver" in message
+
+
+@pytest.mark.parametrize(
+    "period_group_keys",
+    [
+        frozendict({"0": "group", "1": "group"}),
+        frozendict({0: ["group"], 1: ["group"]}),
+    ],
+    ids=["wrong-key-type", "wrong-value-type"],
+)
+def test_solution_kernels_refuse_a_wrongly_typed_mapping_entry(
+    period_group_keys: frozendict[int, Hashable],
+) -> None:
+    """Every entry of a mapping a solver hands over in `SolutionKernels` is checked."""
+    with pytest.raises(BeartypeCallHintParamViolation):
+        SolutionKernels(
+            period_kernels=frozendict({}), period_group_keys=period_group_keys
+        )

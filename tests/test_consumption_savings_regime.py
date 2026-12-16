@@ -30,6 +30,7 @@ from lcm.consumption_savings_regime import (
     outer_unchanged,
 )
 from lcm.exceptions import RegimeInitializationError
+from lcm.phased import Phased
 from lcm.solvers import (
     DCEGM,
     EGM,
@@ -43,6 +44,7 @@ from lcm.solvers import (
     TwoMarginSolver,
 )
 from lcm.typing import (
+    BoolND,
     ContinuousAction,
     ContinuousState,
     FloatND,
@@ -502,3 +504,20 @@ def test_an_endogenous_grid_solver_refuses_a_slot_keyed_by_member(
         ),
     ):
         _key_by_member(regime=regime, slot=slot)
+
+
+def _consumption_within_wealth(
+    *, consumption: ContinuousAction, wealth: ContinuousState
+) -> BoolND:
+    return consumption <= wealth
+
+
+def test_a_phased_constraint_is_refused_where_the_regime_reads_its_margin() -> None:
+    """A margin regime reads its constraints as declarations at construction."""
+    phased = Phased(
+        solve=_consumption_within_wealth, simulate=_consumption_within_wealth
+    )
+    with pytest.raises(
+        RegimeInitializationError, match="not resolved to a declaration"
+    ):
+        _regime().replace(constraints={"within_wealth": phased})

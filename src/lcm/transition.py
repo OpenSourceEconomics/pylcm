@@ -24,6 +24,7 @@ from jax.tree_util import PyTreeDef
 
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.dtypes import as_canonical_float, name_of
+from _lcm.entry_validation import check_fields_first, fail_if_mistyped
 from _lcm.grids.continuous import ContinuousGrid
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, step_count
@@ -174,7 +175,7 @@ else:
 
 # A value a declaration snapshot copies: a law or an edges declaration, or a part
 # of one.
-type _Snapshottable = (
+type _Snapshottable = (  # noqa: IMM002 - what `snapshot_transition_containers` takes and returns; every mapping it returns is a `frozendict`
     _DeclaredTransitionLaw
     | ModelEdges
     | Transition
@@ -185,6 +186,9 @@ type _Snapshottable = (
 )
 
 
+@check_fields_first(
+    fields=("targets", "gates", "roles"), error=RegimeInitializationError
+)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class Transition:
@@ -328,6 +332,7 @@ def law_names_its_targets(law: _DeclaredTransitionLaw) -> bool:
     return isinstance(law, Mapping | str)
 
 
+@check_fields_first(fields=("fixed_component",), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class StochasticTransition:
@@ -461,7 +466,7 @@ def stochastic_transition(
 
 # A literal joint support as a user writes it: a JAX pytree whose mapping and
 # list nodes `JointTransition` freezes on construction.
-type LiteralJointSupport = (
+type LiteralJointSupport = (  # noqa: IMM002 - a literal joint support as a user writes it, lists included; `JointTransition` freezes it
     PytreeValue
     | Mapping[str, LiteralJointSupport]
     | list[LiteralJointSupport]
@@ -498,6 +503,7 @@ def _literal_joint_support_schema(
     return tree, schema
 
 
+@check_fields_first(fields=("output_order",), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class JointTransition:
@@ -866,6 +872,12 @@ class ByAge:
         cases: Mapping[K, _DeclaredCaseLaw],
         default: _DeclaredCaseLaw | Literal[_Missing.MISSING] = _Missing.MISSING,
     ) -> None:
+        fail_if_mistyped(
+            label=f"{type(self).__name__}(cases=...)",
+            value=cases,
+            hint=Mapping[_DeclaredSelector, _DeclaredCaseLaw],
+            error=RegimeInitializationError,
+        )
         if not cases and default is _Missing.MISSING:
             raise RegimeInitializationError("`ByAge` needs at least one case.")
         for law in (
@@ -1002,8 +1014,10 @@ class ByAge:
             )
         period_by_age = _period_by_age(ages)
         if self._until is not None:
-            law_by_period = _resolve_until(
-                until=self._until, ages=ages, period_by_age=period_by_age
+            law_by_period: dict[int, AgeCaseLaw] = dict(
+                _resolve_until(
+                    until=self._until, ages=ages, period_by_age=period_by_age
+                )
             )
         else:
             law_by_period = {}
@@ -1252,7 +1266,7 @@ def _select_periods(
     *,
     selector: _DeclaredSelector,
     ages: TimeAxis,
-    period_by_age: Mapping[AgeLabel, int],
+    period_by_age: frozendict[AgeLabel, int],
 ) -> tuple[int, ...]:
     """Return the periods an exact selector names; off-grid points raise."""
     if isinstance(selector, AgeRange | PeriodRange):
@@ -1286,8 +1300,8 @@ def _resolve_until(
     *,
     until: _Until,
     ages: TimeAxis,
-    period_by_age: Mapping[AgeLabel, int],
-) -> dict[int, AgeCaseLaw]:
+    period_by_age: frozendict[AgeLabel, int],
+) -> frozendict[int, AgeCaseLaw]:
     """Resolve `ByAge.until` into per-period laws."""
     boundary, start = until.stop_age_exclusive, until.start_age_inclusive
     for name, value in (
@@ -1311,4 +1325,6 @@ def _resolve_until(
             f"`ByAge.until` start_age_inclusive {start} is not before "
             f"stop_age_exclusive {boundary}."
         )
-    return dict.fromkeys(range(first, stop - 1), until.law) | {stop - 1: until.then}
+    return frozendict(
+        dict.fromkeys(range(first, stop - 1), until.law) | {stop - 1: until.then}
+    )

@@ -417,3 +417,30 @@ def _summarize(
         (violation.line, violation.code, violation.construct)
         for violation in violations
     ]
+
+
+def test_main_walks_a_directory_for_its_sources(
+    *, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A directory argument checks every source below it, never passes unread."""
+    package = tmp_path / "package" / "nested"
+    package.mkdir(parents=True)
+    (package / "module.py").write_text("t = list(m.keys())\n")
+
+    exit_code = main(paths=[tmp_path / "package"])
+
+    assert exit_code == 1
+    assert "MOR002" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["empty", "missing"])
+def test_main_refuses_an_argument_that_names_no_source(
+    *, tmp_path: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An empty directory or a missing path is a usage error, not a clean run."""
+    (tmp_path / "empty").mkdir()
+
+    exit_code = main(paths=[tmp_path / name])
+
+    assert exit_code == 2
+    assert name in capsys.readouterr().err

@@ -6,11 +6,14 @@ engine-internal continuation builder can both import it without an import cycle.
 """
 
 import inspect
+from collections.abc import Mapping
 
 import numpy as np
 
 from _lcm.dtypes import as_canonical_float
+from _lcm.entry_validation import fail_if_mistyped
 from _lcm.typing import FunctionName
+from lcm.exceptions import RegimeInitializationError
 from lcm.typing import ContinuousState, FloatND
 
 
@@ -61,6 +64,13 @@ class AdditiveShockTransition:
         conditioners: dict[FunctionName, tuple[int | bool, ...]]
         | frozendict[FunctionName, tuple[int | bool, ...]] = frozendict(),
     ) -> None:
+        # The body converts NumPy integers and Booleans too, so they pass here.
+        fail_if_mistyped(
+            label="AdditiveShockTransition.conditioners",
+            value=conditioners,
+            hint=Mapping[FunctionName, tuple[int | bool | np.integer | np.bool_, ...]],
+            error=RegimeInitializationError,
+        )
         self.base = base
         self.shock = shock
         self.conditioners = frozendict(
@@ -82,7 +92,7 @@ class AdditiveShockTransition:
             ],
             return_annotation=ContinuousState,
         )
-        self.__annotations__ = {
+        self.__annotations__ = {  # noqa: IMM009 - Python reads a callable's `__annotations__` as a dict
             base: FloatND,
             shock: FloatND,
             "return": ContinuousState,

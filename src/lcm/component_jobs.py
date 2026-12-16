@@ -250,8 +250,7 @@ def plan_component_jobs(
         raise ExecutionPlanningError(msg)
     if initial_conditions is None:
         flat_params = model._process_params(params)  # noqa: SLF001
-        job_rows_sha256 = None
-        code_counts = None
+        planned_rows = None
     else:
         canonical, flat_params, supplied_frames = model._canonical_feasibility_inputs(  # noqa: SLF001
             initial_conditions=initial_conditions, params=params
@@ -262,7 +261,7 @@ def plan_component_jobs(
                 "tagged current IID inputs are not represented by their population "
                 "digest and worker transport."
             )
-        job_rows_sha256, code_counts = _planned_rows(
+        planned_rows = _planned_rows(
             model=model,
             jobs=jobs,
             codes=codes,
@@ -281,15 +280,15 @@ def plan_component_jobs(
             "codes": list(codes),
             "jobs": [list(job) for job in jobs],
             "simulation": None
-            if initial_conditions is None
+            if initial_conditions is None or planned_rows is None
             else {
                 "seed": seed,
                 "n_agents": n_agents,
                 "initial_conditions_sha256": _initial_conditions_sha256(
                     initial_conditions=initial_conditions
                 ),
-                "job_rows_sha256": list(cast("tuple[str, ...]", job_rows_sha256)),
-                "code_counts": list(cast("tuple[int, ...]", code_counts)),
+                "job_rows_sha256": list(planned_rows[0]),
+                "code_counts": list(planned_rows[1]),
             },
         },
     )
@@ -492,12 +491,17 @@ def run_component_job(
                 }
             ),
             coordinates=retained.coordinates,
-            # Jobs run with device value storage only, so every block is NumPy.
+            # Jobs run with device value storage only, so every block is already
+            # NumPy and `np.asarray` returns it unchanged.
             values=frozendict(
                 {
-                    code: cast(
-                        "frozendict[Coordinate, np.ndarray]",
-                        retained.host_blocks(code=code),
+                    code: frozendict(
+                        {
+                            coordinate: np.asarray(block)
+                            for coordinate, block in retained.host_blocks(
+                                code=code
+                            ).items()
+                        }
                     )
                     for code in codes
                 }
@@ -599,10 +603,12 @@ def collect_component_jobs(
         call_id=None,
     )
     # DeclaredAuthority.values is a coordinate mapping, not a pandas object.
-    value_dtypes = {
-        coordinate: descriptor.dtype
-        for coordinate, descriptor in preparation.declared_authority.values.items()  # noqa: PD011
-    }
+    value_dtypes = frozendict(
+        {
+            coordinate: descriptor.dtype
+            for coordinate, descriptor in preparation.declared_authority.values.items()  # noqa: PD011
+        }
+    )
     _retain_fragments(
         retained=schedule.retained,
         fragments=fragments,
@@ -677,7 +683,7 @@ def _split_codes(
             f"n_jobs={n_jobs!r}, assignment={assignment!r}."
         )
         raise ExecutionPlanningError(msg)
-    if n_jobs is not None:
+    if assignment is None:
         if type(n_jobs) is not int or not 1 <= n_jobs <= len(codes):
             msg = (
                 f"n_jobs={n_jobs} must be at least one and at most {len(codes)}, "
@@ -688,7 +694,7 @@ def _split_codes(
             tuple(int(code) for code in part)
             for part in np.array_split(np.asarray(codes), n_jobs)
         )
-    jobs = cast("tuple[tuple[int, ...], ...]", assignment)
+    jobs = assignment
     if any(type(code) is not int for job in jobs for code in job):
         msg = "Every assignment code must be an exact original integer code."
         raise ExecutionPlanningError(msg)
@@ -716,33 +722,39 @@ def _split_codes(
     return tuple(tuple(code for code in codes if code in job) for job in jobs)
 
 
-def _identity(*, model: Model, flat_params: FlatParams) -> dict[str, JSONValue]:
+def _identity(
+    *, model: Model, flat_params: FlatParams
+) -> frozendict[str, FrozenJSONValue]:
     """Return what every job and the collector must reproduce exactly."""
     execution = model._execution  # noqa: SLF001
-    return {
-        "model_fingerprint": model._model_fingerprint(flat_params=flat_params),  # noqa: SLF001
-        "params_fingerprint": model._params_fingerprint(flat_params=flat_params),  # noqa: SLF001
-        "flat_params_sha256": fingerprint_flat_params(flat_params),
-        "program_fingerprint": model._program_fingerprint(flat_params=flat_params),  # noqa: SLF001
-        "precision": "float64" if jax.config.read("jax_enable_x64") else "float32",
-        "pylcm_version": _version.__version__,
-        "pylcm_source_sha256": _pylcm_source_sha256(),
-        "solve_config": {
-            "invariant_block_widths": dict(
-                sorted(execution.invariant_block_widths.items())
-            ),
-            "invariant_block_schedule": execution.invariant_block_schedule.value,
-            "sharded_states": sorted(execution.sharded_states),
-            "axis_widths": dict(sorted(execution.axis_widths.items())),
-            "axis_widths_by_regime": {
-                regime: dict(sorted(widths.items()))
-                for regime, widths in sorted(execution.axis_widths_by_regime.items())
+    return freeze_json(
+        {
+            "model_fingerprint": model._model_fingerprint(flat_params=flat_params),  # noqa: SLF001
+            "params_fingerprint": model._params_fingerprint(flat_params=flat_params),  # noqa: SLF001
+            "flat_params_sha256": fingerprint_flat_params(flat_params),
+            "program_fingerprint": model._program_fingerprint(flat_params=flat_params),  # noqa: SLF001
+            "precision": "float64" if jax.config.read("jax_enable_x64") else "float32",
+            "pylcm_version": _version.__version__,
+            "pylcm_source_sha256": _pylcm_source_sha256(),
+            "solve_config": {
+                "invariant_block_widths": dict(
+                    sorted(execution.invariant_block_widths.items())
+                ),
+                "invariant_block_schedule": execution.invariant_block_schedule.value,
+                "sharded_states": sorted(execution.sharded_states),
+                "axis_widths": dict(sorted(execution.axis_widths.items())),
+                "axis_widths_by_regime": {
+                    regime: dict(sorted(widths.items()))
+                    for regime, widths in sorted(
+                        execution.axis_widths_by_regime.items()
+                    )
+                },
+                "covered_axes": sorted(execution.covered_axes),
+                "simulation_sharding": execution.simulation_sharding,
+                "donate_buffers": execution.donate_buffers,
             },
-            "covered_axes": sorted(execution.covered_axes),
-            "simulation_sharding": execution.simulation_sharding,
-            "donate_buffers": execution.donate_buffers,
-        },
-    }
+        }
+    )
 
 
 @functools.cache
@@ -783,7 +795,7 @@ def _fail_if_identity_differs(
     *,
     model: Model,
     plan: ComponentJobPlan,
-    identity: Mapping[str, JSONValue],
+    identity: frozendict[str, FrozenJSONValue],
     source: PlanParticipant,
 ) -> None:
     """Refuse a model, parameters or build that do not reproduce the plan's."""
@@ -933,32 +945,36 @@ def _job_row_checksum(*, job: int, codes: tuple[int, ...], rows: np.ndarray) -> 
     )
 
 
-def _execution_record(*, model: Model, log_level: LogLevel) -> dict[str, JSONValue]:
+def _execution_record(
+    *, model: Model, log_level: LogLevel
+) -> frozendict[str, FrozenJSONValue]:
     """Record the actual compiler, execution mode, native build and device budget."""
     execution = model._execution  # noqa: SLF001
     devices = [device for device in jax.devices() if device.id in execution.device_ids]
     native_manifest = _installed_native_directory() / "native-manifest.json"
-    return {
-        "backend": jax.default_backend(),
-        "device_kinds": sorted({device.device_kind for device in devices}),
-        "n_devices": len(execution.device_ids),
-        "device_memory_bytes": execution.device_memory_bytes,
-        "jax_version": jax.__version__,
-        "jaxlib_version": jaxlib.__version__,
-        "xla_flags": os.environ.get("XLA_FLAGS", ""),
-        "log_level": log_level,
-        "enable_jit": model.enable_jit,
-        "jax_disable_jit": bool(jax.config.jax_disable_jit),
-        "jax_default_prng_impl": jax.config.jax_default_prng_impl,
-        "jax_random_seed_offset": jax.config.jax_random_seed_offset,
-        "jax_threefry_partitionable": jax.config.jax_threefry_partitionable,
-        "action_partitions": dict(sorted(execution.action_partitions.items())),
-        "native_build_fingerprint": (
-            json.loads(native_manifest.read_bytes())["fingerprint"]
-            if native_manifest.is_file()
-            else None
-        ),
-    }
+    return freeze_json(
+        {
+            "backend": jax.default_backend(),
+            "device_kinds": sorted({device.device_kind for device in devices}),
+            "n_devices": len(execution.device_ids),
+            "device_memory_bytes": execution.device_memory_bytes,
+            "jax_version": jax.__version__,
+            "jaxlib_version": jaxlib.__version__,
+            "xla_flags": os.environ.get("XLA_FLAGS", ""),
+            "log_level": log_level,
+            "enable_jit": model.enable_jit,
+            "jax_disable_jit": bool(jax.config.jax_disable_jit),
+            "jax_default_prng_impl": jax.config.jax_default_prng_impl,
+            "jax_random_seed_offset": jax.config.jax_random_seed_offset,
+            "jax_threefry_partitionable": jax.config.jax_threefry_partitionable,
+            "action_partitions": dict(sorted(execution.action_partitions.items())),
+            "native_build_fingerprint": (
+                json.loads(native_manifest.read_bytes())["fingerprint"]
+                if native_manifest.is_file()
+                else None
+            ),
+        }
+    )
 
 
 def _solve_job(
@@ -1058,7 +1074,7 @@ def _simulate_job(
         ),
         layouts=frozendict(
             {
-                address: frozendict(_leaf_layout(leaf=leaf, devices=devices))
+                address: _leaf_layout(leaf=leaf, devices=devices)
                 for address, leaf in entries
             }
         ),
@@ -1084,7 +1100,7 @@ def _data_leaves(
 
 
 def _complete_fragments(
-    *, plan: ComponentJobPlan, execution: Mapping[str, JSONValue]
+    *, plan: ComponentJobPlan, execution: frozendict[str, FrozenJSONValue]
 ) -> tuple[Fragment, ...]:
     """Return one verified fragment per job, in job order.
 
@@ -1179,7 +1195,7 @@ def _complete_fragments(
 
 
 def _fail_if_execution_differs(
-    *, fragments: tuple[Fragment, ...], execution: Mapping[str, JSONValue]
+    *, fragments: tuple[Fragment, ...], execution: frozendict[str, FrozenJSONValue]
 ) -> None:
     """Require all workers to reproduce the collector's admitted execution."""
     executions = {
@@ -1210,7 +1226,7 @@ def _retain_fragments(
     retained: RetainedComponentValues,
     fragments: tuple[Fragment, ...],
     plan: ComponentJobPlan,
-    value_dtypes: Mapping[Coordinate, str],
+    value_dtypes: frozendict[Coordinate, str],
 ) -> None:
     """Hand every code's verified blocks to the retention, in grid order.
 
@@ -1240,6 +1256,25 @@ def _retain_fragments(
         retained.retain_host(code=code, blocks=blocks, coordinates=coordinates)
 
 
+def _planned_population(
+    *, plan: ComponentJobPlan
+) -> tuple[int, tuple[str, ...], tuple[int, ...]]:
+    """Return a simulating plan's agent count, job row digests and code counts.
+
+    Raises:
+        SolutionIntegrityError: The plan does not simulate.
+
+    """
+    if (
+        plan.n_agents is None
+        or plan.job_rows_sha256 is None
+        or plan.code_counts is None
+    ):
+        msg = f"The component plan in {plan.directory} does not simulate."
+        raise SolutionIntegrityError(msg)
+    return plan.n_agents, plan.job_rows_sha256, plan.code_counts
+
+
 def _collected_simulation(
     *,
     model: Model,
@@ -1247,7 +1282,7 @@ def _collected_simulation(
     plan: ComponentJobPlan,
     fragments: tuple[Fragment, ...],
     solution: SolutionResult,
-    value_dtypes: Mapping[Coordinate, str],
+    value_dtypes: frozendict[Coordinate, str],
 ) -> SimulationResult:
     """Restore every job's rows to one panel of the whole population.
 
@@ -1263,7 +1298,7 @@ def _collected_simulation(
     if len(panels) != len(fragments):
         msg = "Every fragment of a simulating plan holds a panel; one does not."
         raise SolutionIntegrityError(msg)
-    job_rows_sha256 = cast("tuple[str, ...]", plan.job_rows_sha256)
+    n_agents, job_rows_sha256, counts = _planned_population(plan=plan)
     for fragment, panel in zip(fragments, panels, strict=True):
         if (
             _job_row_checksum(job=fragment.job, codes=fragment.codes, rows=panel.rows)
@@ -1271,7 +1306,6 @@ def _collected_simulation(
         ):
             msg = f"Job {fragment.job} holds rows other than its planned original rows."
             raise SolutionIntegrityError(msg)
-        counts = cast("tuple[int, ...]", plan.code_counts)
         planned = sum(counts[plan.codes.index(code)] for code in fragment.codes)
         if len(panel.rows) != planned:
             msg = (
@@ -1279,7 +1313,6 @@ def _collected_simulation(
                 f"{planned} agents the plan counts for codes {fragment.codes!r}."
             )
             raise SolutionIntegrityError(msg)
-    n_agents = cast("int", plan.n_agents)
     rows = np.concatenate([panel.rows for panel in panels])
     covered = np.zeros(n_agents, dtype=np.int64)
     np.add.at(covered, rows[(rows >= 0) & (rows < n_agents)], 1)
@@ -1333,7 +1366,14 @@ def _collected_simulation(
             regime: frozendict(
                 {
                     period: _rebuild_data(
-                        fields_by_name=fields_by_cell.get((regime, period), {})
+                        fields_by_name=frozendict(
+                            {
+                                name: frozendict(keyed)
+                                for name, keyed in fields_by_cell.get(
+                                    (regime, period), {}
+                                ).items()
+                            }
+                        )
                     )
                     for period in periods
                 }
@@ -1387,9 +1427,8 @@ def _reference_shardings(
             on the selected devices, or does not fit its leaf.
 
     """
-    n_chunks = sum(
-        -(-count // width) for count in cast("tuple[int, ...]", plan.code_counts)
-    )
+    _, _, counts = _planned_population(plan=plan)
+    n_chunks = sum(-(-count // width) for count in counts)
     template = populated[0]
     if n_chunks > 1:
         host = chunk_host_device(
@@ -1440,7 +1479,7 @@ def _selected_devices(*, model: Model) -> tuple[jax.Device, ...]:
 
 def _leaf_layout(
     *, leaf: ValueND, devices: tuple[jax.Device, ...]
-) -> dict[str, JSONValue]:
+) -> frozendict[str, JSONValue]:
     """Describe one raw leaf's layout in positions of the selected devices.
 
     A layout on devices outside the selection or of an unsupported sharding is
@@ -1449,14 +1488,16 @@ def _leaf_layout(
     sharding = leaf.sharding
     position = {device: index for index, device in enumerate(devices)}
     if not sharding.device_set <= set(devices):
-        return {"kind": "outside_selection"}
+        return frozendict({"kind": "outside_selection"})
     if jax.sharding.is_single_device_sharding(sharding):
         (device,) = sharding.device_set
-        return {
-            "kind": "single_device",
-            "device": position[device],
-            "memory_kind": sharding.memory_kind,
-        }
+        return frozendict(
+            {
+                "kind": "single_device",
+                "device": position[device],
+                "memory_kind": sharding.memory_kind,
+            }
+        )
     if isinstance(sharding, jax.sharding.NamedSharding):
         mesh = sharding.mesh
         spec: list[JSONValue] = []
@@ -1468,20 +1509,22 @@ def _leaf_layout(
             ):
                 spec.append(list(entry))
             else:
-                return {"kind": "unsupported", "sharding": repr(sharding)}
-        return {
-            "kind": "named",
-            "mesh_shape": [int(size) for size in mesh.devices.shape],
-            "mesh_devices": [position[device] for device in mesh.devices.flat],
-            "axis_names": [str(name) for name in mesh.axis_names],
-            "spec": spec,
-            "memory_kind": sharding.memory_kind,
-        }
-    return {"kind": "unsupported", "sharding": type(sharding).__name__}
+                return frozendict({"kind": "unsupported", "sharding": repr(sharding)})
+        return frozendict(
+            {
+                "kind": "named",
+                "mesh_shape": [int(size) for size in mesh.devices.shape],
+                "mesh_devices": [position[device] for device in mesh.devices.flat],
+                "axis_names": [str(name) for name in mesh.axis_names],
+                "spec": spec,
+                "memory_kind": sharding.memory_kind,
+            }
+        )
+    return frozendict({"kind": "unsupported", "sharding": type(sharding).__name__})
 
 
 def _sharding_from_layout(
-    *, layout: Mapping[str, JSONValue], devices: tuple[jax.Device, ...]
+    *, layout: frozendict[str, JSONValue], devices: tuple[jax.Device, ...]
 ) -> jax.sharding.Sharding:
     """Rebuild a recorded layout on the selected devices.
 
@@ -1547,7 +1590,7 @@ def _validate_raw_fields(
     *,
     model: Model,
     panels: tuple[FragmentPanel, ...],
-    value_dtypes: Mapping[Coordinate, str],
+    value_dtypes: frozendict[Coordinate, str],
 ) -> None:
     """Require model-owned raw cells, names and fixed-field representations."""
     regimes = model._regimes  # noqa: SLF001
@@ -1613,7 +1656,7 @@ def _validate_raw_fields(
 
 
 def _rebuild_data(
-    *, fields_by_name: Mapping[str, Mapping[str | None, jax.Array]]
+    *, fields_by_name: frozendict[str, frozendict[str | None, jax.Array]]
 ) -> PeriodRegimeSimulationData:
     """Rebuild one regime-period's raw result from its collected leaves.
 
@@ -1625,5 +1668,11 @@ def _rebuild_data(
         keyed = fields_by_name.get(
             PERSISTED_FIELD_NAMES.get(field.name, field.name), {}
         )
-        values[field.name] = keyed[None] if None in keyed else frozendict(keyed)
+        values[field.name] = (
+            keyed[None]
+            if None in keyed
+            else frozendict(
+                {key: leaf for key, leaf in keyed.items() if key is not None}
+            )
+        )
     return PeriodRegimeSimulationData(**values)  # ty: ignore[invalid-argument-type]

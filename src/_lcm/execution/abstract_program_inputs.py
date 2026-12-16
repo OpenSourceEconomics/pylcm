@@ -11,7 +11,8 @@ from _lcm.execution.core_program import (
     _value_read_argument_leaf,
 )
 from _lcm.execution.value_transfer import ResolvedValueTransfer
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue, RegimeName, ShapeDtypePytree
+from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
 
 
@@ -20,6 +21,7 @@ def abstract_program_inputs(
     program: MaterializedCoreProgram,
     transfers: tuple[ResolvedValueTransfer, ...],
     execution_sharding: jax.sharding.Sharding,
+    consumer: tuple[RegimeName, int, str],
 ) -> MaterializedCoreProgram:
     """Replace every occurrence with exact shape, weak type and required layout.
 
@@ -27,6 +29,11 @@ def abstract_program_inputs(
     reside incidentally on another device; like concrete lowering, they use the
     source execution mesh, replicated until an actual input layout says otherwise.
     Declared reads always use their resolved transfer destination.
+
+    Only a declared read moves a value between devices. A committed operand
+    that is not on the execution devices, such as an undeclared read of a
+    continuation another regime published on its own devices, is refused,
+    naming the reading regime, period and core in `consumer`.
 
     Each occurrence gets its own descriptor, even when original leaves alias.
     Resolving the existing declared locator on that tree identifies the exact
@@ -68,7 +75,31 @@ def abstract_program_inputs(
     required: frozendict[ReferenceName, ShapeDtypePytree] = jax.tree.map(
         lambda leaf: replacements.get(id(leaf), leaf), arguments
     )
+    _fail_if_operand_is_off_the_execution_devices(
+        arguments=required, execution_sharding=execution_sharding, consumer=consumer
+    )
     return replace(program, arguments=required)
+
+
+def _fail_if_operand_is_off_the_execution_devices(
+    *,
+    arguments: frozendict[ReferenceName, ShapeDtypePytree],
+    execution_sharding: jax.sharding.Sharding,
+    consumer: tuple[RegimeName, int, str],
+) -> None:
+    """Refuse an operand that no planned transfer brings to the execution devices."""
+    execution_ids = sorted(device.id for device in execution_sharding.device_set)
+    for path, leaf in jax.tree_util.tree_leaves_with_path(arguments):
+        leaf_ids = sorted(device.id for device in leaf.sharding.device_set)
+        if leaf_ids != execution_ids:
+            regime_name, period, core_name = consumer
+            msg = (
+                f"Regime {regime_name!r}, core {core_name!r}, period {period} runs "
+                f"on devices {execution_ids}, but its argument "
+                f"{jax.tree_util.keystr(path)} is on devices {leaf_ids} and no "
+                "declared value read plans its transfer."
+            )
+            raise ExecutionPlanningError(msg)
 
 
 @dataclass(frozen=True, kw_only=True)

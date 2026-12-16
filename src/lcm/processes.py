@@ -33,6 +33,7 @@ from beartype import beartype
 from jax.scipy.stats.norm import cdf
 
 from _lcm.beartype_conf import GRID_CONF
+from _lcm.entry_validation import check_fields_first
 from _lcm.grids.base import UserVector, fail_if_not_a_numeric_vector
 from _lcm.processes.ar1 import (
     TransitionRule,
@@ -749,6 +750,7 @@ class TauchenNormalMixtureAR1Process(_AR1Process):
         return params["mu"] + sealed(params["rho"] * current_value) + eps
 
 
+@check_fields_first(fields=("states", "n_points"), error=GridInitializationError)
 @beartype(conf=GRID_CONF)
 @dataclass(frozen=True, kw_only=True)
 class JointNormalIIDProcess:

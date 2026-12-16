@@ -24,6 +24,7 @@ from jaxtyping import Float, Num
 
 from _lcm.beartype_conf import SHOCK_CONF
 from _lcm.dtypes import CanonicalArrayWriter
+from _lcm.entry_validation import check_fields_first
 from _lcm.grids.categorical import DataclassInstance
 from _lcm.probability import is_represented_zero
 from _lcm.processes.base import sealed
@@ -408,7 +409,7 @@ class Realisation(NamedTuple):
     authorizing a consumer to replace an invalid economic operand with zero.
     """
 
-    values: Mapping[ShockName, FloatND | IntND]
+    values: frozendict[ShockName, FloatND | IntND]
     weights: FloatND
     valid: BoolND
 
@@ -443,6 +444,7 @@ jax.tree_util.register_dataclass(
 )
 
 
+@check_fields_first(fields=("shocks", "order"), error=ShockDeclarationError)
 @beartype(conf=SHOCK_CONF)
 @dataclass(frozen=True, kw_only=True)
 class ShockGroup:
@@ -606,7 +608,10 @@ class ShockGroup:
         named innovation, irrespective of its physical value or category code.
         """
         return self._realise(
-            base_nodes=base_nodes, params=params, inputs=inputs, nodes=None
+            base_nodes=base_nodes,
+            params=frozendict(params),
+            inputs=frozendict(inputs),
+            nodes=None,
         )[0]
 
     def realise(
@@ -618,7 +623,10 @@ class ShockGroup:
     ) -> Realisation:
         """Evaluate all quadrature nodes, enumerating discrete outcomes exactly."""
         return self._realise(
-            base_nodes=nodes.base_nodes, params=params, inputs=inputs, nodes=nodes
+            base_nodes=nodes.base_nodes,
+            params=frozendict(params),
+            inputs=frozendict(inputs),
+            nodes=nodes,
         )[0]
 
     def bind_correlation(
@@ -655,7 +663,7 @@ class ShockGroup:
         return support
 
     def _has_identity_correlation(
-        self, *, params: Mapping[ParameterName, LawInput]
+        self, *, params: frozendict[ParameterName, LawInput]
     ) -> bool | BoolND:
         """Prove exact identity at the current binding, without admitting a factor.
 
@@ -682,7 +690,7 @@ class ShockGroup:
     def _correlation_factor(
         self,
         *,
-        params: Mapping[ParameterName, LawInput],
+        params: frozendict[ParameterName, LawInput],
         admitted_correlation_support: BoolND | None = None,
     ) -> tuple[FloatND, BoolND]:
         """Share the admitted active-precision factor between forward and inverse."""
@@ -721,8 +729,8 @@ class ShockGroup:
         self,
         *,
         base_nodes: FloatND,
-        params: Mapping[ParameterName, LawInput],
-        inputs: Mapping[ReferenceName, LawInput],
+        params: frozendict[ParameterName, LawInput],
+        inputs: frozendict[ReferenceName, LawInput],
         nodes: NodeSet | None,
         admitted_correlation_support: BoolND | None = None,
         scalar_cell_group: ShockGroupName | None = None,
@@ -745,16 +753,18 @@ class ShockGroup:
         values: dict[ShockName, FloatND | IntND] = {}
         cell_shape: tuple[int, ...] = ()
         for column, (name, law) in enumerate(_ordered_laws(group=self)):
-            parameters = {
-                item.name: _resolve_parameter(
-                    value=getattr(law, item.name),
-                    name=f"{name}__{item.name}",
-                    params=params,
-                    inputs=inputs,
-                )
-                for item in fields(law)
-                if item.name != "categories"
-            }
+            parameters = frozendict(
+                {
+                    item.name: _resolve_parameter(
+                        value=getattr(law, item.name),
+                        name=f"{name}__{item.name}",
+                        params=params,
+                        inputs=inputs,
+                    )
+                    for item in fields(law)
+                    if item.name != "categories"
+                }
+            )
             if scalar_cell_group is not None:
                 _check_scalar_law_parameters(
                     parameters=parameters, group_name=scalar_cell_group, shock_name=name
@@ -776,9 +786,9 @@ class ShockGroup:
                 ) from error
             valid &= _law_validity(law=law, parameters=parameters)
             if nodes is not None and not isinstance(law, Discrete):
-                parameters = {
-                    key: value[..., None] for key, value in parameters.items()
-                }
+                parameters = frozendict(
+                    {key: value[..., None] for key, value in parameters.items()}
+                )
             coordinate = base[..., column]
             if isinstance(law, Discrete):
                 probs = parameters["probs"]
@@ -841,7 +851,7 @@ class ShockGroup:
             group=self,
             states=states,
             actions=actions,
-            functions=functions,
+            functions=frozendict(functions),
             shock_names=shock_names,
             downstream_nodes=downstream_nodes,
         )
@@ -883,7 +893,7 @@ def _dependency_order(  # noqa: C901 - traverse named callable and lookup depend
     group: ShockGroup,
     states: frozenset[StateName],
     actions: frozenset[ActionName],
-    functions: Mapping[FunctionName, LawCallable],
+    functions: frozendict[FunctionName, LawCallable],
     shock_names: frozenset[ShockName] = frozenset(),
     downstream_nodes: frozenset[FunctionName] = frozenset(),
 ) -> tuple[tuple[ReferenceName, ...], tuple[FunctionName, ...]]:
@@ -992,8 +1002,8 @@ def _resolve_parameter(
     *,
     value: LawParameter,
     name: ParameterName,
-    params: Mapping[ParameterName, LawInput],
-    inputs: Mapping[ReferenceName, LawInput],
+    params: frozendict[ParameterName, LawInput],
+    inputs: frozendict[ReferenceName, LawInput],
 ) -> FloatND:
     if value is None:
         if name not in params:
@@ -1032,14 +1042,16 @@ def _resolve_parameter(
 
 
 def _validate_fixed_law(law: _Law) -> None:
-    numeric = {
-        item.name: jnp.asarray(getattr(law, item.name), dtype=jnp.result_type(0.0))
-        for item in fields(law)
-        if item.name != "categories"
-        and getattr(law, item.name) is not None
-        and not callable(getattr(law, item.name))
-        and not isinstance(getattr(law, item.name), StateConditioned)
-    }
+    numeric = frozendict(
+        {
+            item.name: jnp.asarray(getattr(law, item.name), dtype=jnp.result_type(0.0))
+            for item in fields(law)
+            if item.name != "categories"
+            and getattr(law, item.name) is not None
+            and not callable(getattr(law, item.name))
+            and not isinstance(getattr(law, item.name), StateConditioned)
+        }
+    )
     if len(numeric) == len(fields(law)) - isinstance(law, Discrete) and not bool(
         np.asarray(_law_validity(law=law, parameters=numeric))
     ):
@@ -1053,7 +1065,7 @@ def _validate_fixed_law(law: _Law) -> None:
 
 def _check_scalar_law_parameters(
     *,
-    parameters: Mapping[ParameterName, FloatND],
+    parameters: frozendict[ParameterName, FloatND],
     group_name: str,
     shock_name: ShockName,
 ) -> None:
@@ -1068,7 +1080,9 @@ def _check_scalar_law_parameters(
             )
 
 
-def _law_validity(*, law: _Law, parameters: Mapping[ParameterName, FloatND]) -> BoolND:
+def _law_validity(
+    *, law: _Law, parameters: frozendict[ParameterName, FloatND]
+) -> BoolND:
     valid = jnp.ones((), dtype=bool)
     for value in parameters.values():
         valid &= jnp.all(jnp.isfinite(value))
@@ -1123,7 +1137,7 @@ def _sample_discrete(*, coordinate: FloatND, probs: FloatND) -> tuple[IntND, Boo
 
 
 def _continuous_value(
-    *, law: _Law, coordinate: FloatND, parameters: Mapping[ParameterName, FloatND]
+    *, law: _Law, coordinate: FloatND, parameters: frozendict[ParameterName, FloatND]
 ) -> tuple[FloatND, BoolND]:
     if isinstance(law, Uniform):
         value = (

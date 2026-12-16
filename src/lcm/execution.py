@@ -64,7 +64,7 @@ type _DeviceMemoryBytes = Annotated[
 ]
 
 # A width is per-regime exactly when it is a mapping.
-type _AxisWidth = Annotated[
+type _AxisWidth = Annotated[  # noqa: IMM002 - pydantic validation schema of the public input field `axis_widths`
     Annotated[_PositiveCount, Tag("width")]
     | Annotated[Mapping[NonEmptyName, _PositiveCount], MinLen(1), Tag("per_regime")],
     Discriminator(
@@ -102,7 +102,7 @@ class WidthSearchPolicy:
     seed: Literal["conservative", "widest"] = "conservative"
     """Start from the conservative bootstrap anchor, or from the widest candidate."""
     hints: Mapping[NonEmptyName, Mapping[NonEmptyName, _PositiveCount]] = field(
-        default_factory=dict
+        default_factory=frozendict
     )
     """Regime name to a width mapping tried first; an incompatible hint is skipped."""
 
@@ -191,7 +191,7 @@ class ExecutionConfig:
     checks every requirement and the error lists what a rejected model violates.
     """
 
-    axis_widths: Mapping[NonEmptyName, _AxisWidth] = field(default_factory=dict)
+    axis_widths: Mapping[NonEmptyName, _AxisWidth] = field(default_factory=frozendict)
     """Planner axis name to the block width it is compiled at; empty means planned.
 
     A width takes one of two forms, and the two may be mixed across axes:
@@ -207,7 +207,7 @@ class ExecutionConfig:
     """
 
     axis_width_ceilings: Mapping[NonEmptyName, _PositiveCount] = field(
-        default_factory=dict
+        default_factory=frozendict
     )
     """Planner axis name to the widest block it may be compiled at; empty means none.
 
@@ -238,7 +238,7 @@ class ExecutionConfig:
     """
 
     invariant_block_widths: Mapping[NonEmptyName, _PositiveCount] = field(
-        default_factory=dict
+        default_factory=frozendict
     )
     """Invariant state to the number of its codes solved at once; empty blocks none.
 
@@ -334,7 +334,7 @@ class ExecutionConfig:
     """
 
     action_partitions: Mapping[NonEmptyName, _PositiveCount] = field(
-        default_factory=dict
+        default_factory=frozendict
     )
     """Regime name to the number of devices sharing its action product; empty
     shares none.
@@ -468,7 +468,7 @@ def _fail_if_value_storage_invalid(
 
 
 def _frozen_nested(
-    mapping: Mapping[str, int | Mapping[str, int]],
+    mapping: Mapping[str, int | Mapping[str, int]],  # noqa: IMM001 - entry freezer: takes a public field's raw value and returns it frozen
 ) -> frozendict[str, int | frozendict[str, int]]:
     """Copy a validated mapping, and each mapping value, into read-only mappings."""
     return frozendict(

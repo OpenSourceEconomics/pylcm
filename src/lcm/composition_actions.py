@@ -7,6 +7,7 @@ from typing import Literal
 from beartype import beartype
 
 from _lcm.beartype_conf import REGIME_CONF
+from _lcm.entry_validation import check_fields_first
 from _lcm.grids.base import Grid
 from _lcm.grids.continuous import ContinuousGrid
 from _lcm.utils.containers import ensure_containers_are_immutable
@@ -17,6 +18,7 @@ from lcm.shocks import MonteCarlo, QuasiMonteCarlo
 from lcm.typing import MemberName, RegimeName, StateName, UserFunction
 
 
+@check_fields_first(fields=("projection",), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class Destination:
@@ -45,6 +47,7 @@ class Destination:
         object.__setattr__(self, "projection", _freeze_projection(self.projection))
 
 
+@check_fields_first(fields=("projection",), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class Counterparty:
@@ -216,6 +219,9 @@ class MutualConsent:
 type CompositionRule = PCOnActions | PCOnWeight | MutualConsent | Consent
 
 
+@check_fields_first(
+    fields=("destinations", "observes"), error=RegimeInitializationError
+)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class CompositionAction:
@@ -272,8 +278,8 @@ class CompositionAction:
 
 
 def _freeze_projection(
-    projection: Mapping[StateName, UserFunction] | Phased,
-) -> Mapping[StateName, UserFunction] | Phased:
+    projection: Mapping[StateName, UserFunction] | Phased,  # noqa: IMM001 - entry freezer: takes the public field's raw value and returns it frozen
+) -> frozendict[StateName, UserFunction] | Phased:
     """Snapshot both phase maps rather than retaining mutable phase leaves."""
     if isinstance(projection, Phased):
         if not isinstance(projection.solve, Mapping) or not isinstance(

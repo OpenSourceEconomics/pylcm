@@ -2,7 +2,9 @@
 
 The public API may accept Mapping. Engine code can use the ABC for runtime
 checks or as a base class, but cannot annotate a value with it or suppress
-this check. Include casts, aliases and generated signature annotations.
+this check. Include casts, aliases and generated signature annotations. The one
+exception is `CheckedFrozenDict`'s exact runtime definition in `_lcm.typing`,
+through which beartype checks a frozendict's entries.
 """
 
 import ast
@@ -13,6 +15,7 @@ from pathlib import Path
 
 from tests.ci.precise_annotations import (
     _TYPE_PARAMETER_FACTORIES,
+    CHECKED_FROZENDICT_ALIAS,
     SourceText,
     _cast_target,
     _comments,
@@ -102,6 +105,8 @@ def _annotations(*, tree: ast.Module, names: _Names) -> Iterator[ast.expr]:
 def _assignment_annotations(
     *, node: ast.Assign | ast.AnnAssign, names: _Names
 ) -> Iterator[ast.expr]:
+    if ast.unparse(node) == CHECKED_FROZENDICT_ALIAS:
+        return
     if isinstance(node, ast.AnnAssign):
         yield node.annotation
         if (

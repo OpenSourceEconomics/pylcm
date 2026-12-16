@@ -85,8 +85,6 @@ from _lcm.materialization import DatedGenerationMaterializer
 from _lcm.params.edges import regime_kernel_params
 from _lcm.post_decision_bound import PostDecisionBoundSpec
 from _lcm.solution.continuation_reads import (
-    continuation_leaf_reads,
-    published_continuation_templates,
     rekeyed_value_reads,
 )
 from _lcm.solution.contract import (
@@ -126,6 +124,7 @@ from _lcm.solution.nbegm import (
     _RideAlongNBEGMPeriodKernel,
     _validate_nbegm_case_piece_declarations,
     proved_post_decision_of,
+    ride_along_carry_reads,
 )
 from _lcm.solution.negm import (
     OUTER_CANDIDATE_AXIS,
@@ -2534,7 +2533,7 @@ def _with_declared_nested_reads(
     )
     return replace(
         kernel,
-        keeper_value_reads=_role_carry_reads(
+        keeper_value_reads=ride_along_carry_reads(
             inner=kernel.keeper_kernel,
             context=context,
             period=period,
@@ -2542,7 +2541,7 @@ def _with_declared_nested_reads(
             core_key="keeper",
             reachable=reachable,
         ),
-        adjuster_value_reads=_role_carry_reads(
+        adjuster_value_reads=ride_along_carry_reads(
             inner=kernel.adjuster_kernel,
             context=context,
             period=period,
@@ -2550,37 +2549,6 @@ def _with_declared_nested_reads(
             core_key="adjuster",
             reachable=reachable,
         ),
-    )
-
-
-def _role_carry_reads(
-    *,
-    inner: _RideAlongNBEGMPeriodKernel,
-    context: SolverBuildContext,
-    period: int,
-    regime_name: RegimeName,
-    core_key: str,
-    reachable: frozenset[RegimeName],
-) -> tuple[ValueRead, ...]:
-    """Return one inner role's read per published leaf of its reachable targets."""
-    return tuple(
-        read
-        for target, template in published_continuation_templates(
-            continuation_specs=context.continuation_specs,
-            targets=tuple(
-                name
-                for name in context.regime_names_by_id
-                if name in inner.stateful_targets and name in reachable
-            ),
-        )
-        for read in continuation_leaf_reads(
-            template=template,
-            artifact_key=EGM_CONTINUATION,
-            target=target,
-            source_regime=regime_name,
-            source_period=period,
-            core_key=core_key,
-        )
     )
 
 

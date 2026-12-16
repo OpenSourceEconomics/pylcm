@@ -50,7 +50,7 @@ from _lcm.solution.contract import SolverBuildContext
 from _lcm.solution.grid_search import GridSearch
 from _lcm.time import landing_step, period_of_step
 from _lcm.typing import PytreeValue, QualifiedName, QueryKey
-from _lcm.utils.containers import SharedCache, by_position, unique_in_order
+from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.functools import (
     ComposedProjection,
     NamedOperand,
@@ -58,6 +58,7 @@ from _lcm.utils.functools import (
 from _lcm.utils.functools import (
     call_with_declared_arguments as _call,
 )
+from _lcm.utils.shared_cache import SharedCache
 from lcm.composition_actions import (
     CompositionAction,
     Consent,

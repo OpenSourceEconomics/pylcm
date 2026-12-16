@@ -168,7 +168,7 @@ def find_regimes(
     *,
     facts_backend: FactsBackend,
     output: Path | None = None,
-) -> dict[str, JSONValue]:
+) -> dict[str, JSONValue]:  # noqa: IMM001 - public JSON report returned fresh per call; freezing it is left to the owner (findings (d))
     """Search and check the layout curve of a constructed model.
 
     The search uses the original solve and simulate declarations and grid sizes.
@@ -204,7 +204,7 @@ def layout_curve(
     facts_backend: FactsBackend,
     limits: Mapping[str, int | float] | None = None,
     price: Iterable[dict[str, JSONValue]] = (),
-) -> dict[str, JSONValue]:
+) -> dict[str, JSONValue]:  # noqa: IMM001 - public JSON record returned fresh per call; freezing it is left to the owner (findings (d))
     """Run the Supplement's layout search alone and return its layout curve.
 
     There is no source check, no layout check and no recommendation; use

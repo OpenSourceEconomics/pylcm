@@ -35,7 +35,7 @@ from _lcm.simulation.program_types import (
 from _lcm.simulation.programs import KeptPartsPrograms, with_kept_action_parts
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.typing import PytreeValue
-from _lcm.utils.containers import SharedCache
+from _lcm.utils.shared_cache import SharedCache
 from lcm import (
     AgeGrid,
     DiscreteGrid,
@@ -1201,3 +1201,16 @@ def test_derived_program_is_chosen_under_the_model_lock_and_dispatched_outside_i
     monkeypatch.setattr(SimulationRuntime, "dispatch", observed_dispatch)
     lookup_deriving(solved=solved, kind=kind)
     assert (locked_when_derived, set(locked_when_dispatched)) == ([True], {False})
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [jnp.zeros(2), (jnp.zeros(2), np.zeros(2)), ((jnp.zeros(2),),)],
+    ids=["array", "host_array_item", "nested_tuple"],
+)
+def test_a_lookup_program_output_that_is_no_flat_tuple_of_arrays_is_refused(
+    outputs: PytreeValue,
+) -> None:
+    """The lookup reads its programs' outputs positionally, so it refuses others."""
+    with pytest.raises(TypeError, match="flat tuple of arrays"):
+        lcm.model._array_outputs(outputs)

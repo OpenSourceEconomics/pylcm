@@ -10,6 +10,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from beartype.roar import BeartypeCallHintViolation
 
 import _lcm.simulation.runtime as runtime_module
 from _lcm.execution.core_program import (
@@ -419,6 +420,7 @@ class _RecordingArguments:
 
     calls: list[int]
     mutable_on_repeat: bool = False
+    on_repeat: CoreArguments | None = None
     agent_arg_names: tuple[ReferenceName, ...] = ("state",)
 
     def __call__(self, context: CoreBuildContext) -> CoreArguments:
@@ -430,6 +432,8 @@ class _RecordingArguments:
                 "CoreArguments",
                 dict(context.call_arguments),
             )
+        if self.on_repeat is not None and len(self.calls) > 1:
+            return self.on_repeat
         return context.call_arguments
 
 
@@ -464,6 +468,33 @@ def test_prepared_route_rejects_mutable_builder_results() -> None:
         runtime.dispatch(program=program, arguments=arguments, period=0, n_agents=7)
 
     assert calls == [0, 0]
+
+
+@pytest.mark.parametrize(
+    "on_repeat",
+    [
+        cast("CoreArguments", frozendict({0: jnp.arange(7.0)})),
+        cast("CoreArguments", frozendict({"state": "not an argument tree"})),
+    ],
+    ids=["wrong-key-type", "wrong-value-type"],
+)
+def test_prepared_route_checks_the_entries_a_builder_returns(
+    on_repeat: CoreArguments,
+) -> None:
+    """A cache hit checks the rebuilt arguments entry-wise, not only as a container.
+
+    Every entry is wrong, so beartype's one sampled entry is always a wrong one.
+    """
+    runtime = _runtime()
+    program = dataclasses.replace(
+        _program(), argument_builder=_RecordingArguments(calls=[], on_repeat=on_repeat)
+    )
+    arguments = frozendict({"state": jnp.arange(7.0)})
+    runtime.dispatch(program=program, arguments=arguments, period=0, n_agents=7)
+    assert runtime.routes
+
+    with pytest.raises(BeartypeCallHintViolation):
+        runtime.dispatch(program=program, arguments=arguments, period=0, n_agents=7)
 
 
 def test_prepared_program_dispatch_uses_the_cached_executable() -> None:

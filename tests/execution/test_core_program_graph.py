@@ -10,8 +10,10 @@ from typing import cast
 import jax
 import jax.numpy as jnp
 import pytest
+from beartype.roar import BeartypeCallHintViolation
 
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
@@ -656,3 +658,70 @@ def test_native_graph_rejects_two_replays_replacing_one_values_program() -> None
         core_program_graph(
             kernel=_NativeKernel(graph=graph, order=("values", "replay-a", "replay-b"))
         )
+
+
+# Each mapping below is wrong in every entry, so beartype's one sampled entry is
+# always a wrong one and the refusal does not depend on which entry it samples.
+
+
+def _arguments_keyed_by_position(_context: CoreBuildContext) -> CoreArguments:
+    return cast("CoreArguments", frozendict({0: jnp.asarray(1.0)}))
+
+
+def _arguments_holding_text(_context: CoreBuildContext) -> CoreArguments:
+    return cast("CoreArguments", frozendict({"value": "not an argument tree"}))
+
+
+@pytest.mark.parametrize(
+    "builder",
+    [_arguments_keyed_by_position, _arguments_holding_text],
+    ids=["wrong-key-type", "wrong-value-type"],
+)
+def test_materialization_checks_the_entries_a_builder_returns(
+    builder: Callable[[CoreBuildContext], CoreArguments],
+) -> None:
+    """A builder's arguments are checked entry-wise, not only as a container."""
+    program = dataclasses.replace(_native_program(), argument_builder=builder)
+
+    with pytest.raises(BeartypeCallHintViolation):
+        materialize_core_program(program=program, context=_context())
+
+
+@pytest.mark.parametrize(
+    ("graph", "error", "match"),
+    [
+        (frozendict({0: _native_program()}), TypeError, "non-empty string"),
+        (frozendict({"main": "not a program"}), TypeError, "is not a CoreProgram"),
+    ],
+    ids=["wrong-key-type", "wrong-value-type"],
+)
+def test_native_graph_refuses_wrongly_typed_entries(
+    *, graph: frozendict[str, CoreProgram], error: type[Exception], match: str
+) -> None:
+    """The engine's own graph check refuses each entry before anything reads it."""
+    with pytest.raises(error, match=match):
+        core_program_graph(kernel=_NativeKernel(graph=graph))
+
+
+@pytest.mark.parametrize(
+    ("payload_types", "match"),
+    [
+        (frozendict({"tests.core_program.main": jax.Array}), "exact ArtifactKey"),
+        (
+            frozendict({ArtifactKey(type_id="tests.core_program.main"): "Array"}),
+            "must be types",
+        ),
+    ],
+    ids=["wrong-key-type", "wrong-value-type"],
+)
+def test_retained_payload_types_refuse_wrongly_typed_entries(
+    *, payload_types: frozendict[ArtifactKey, type[jax.Array]], match: str
+) -> None:
+    """The engine's own declaration check refuses each payload-type entry."""
+    program = dataclasses.replace(
+        _scoped_program(name="main", scope=ProgramScope.ARTIFACT),
+        retained_artifact_payload_types=payload_types,
+    )
+
+    with pytest.raises(TypeError, match=match):
+        core_program_graph(kernel=_NativeKernel(graph={"main": program}))

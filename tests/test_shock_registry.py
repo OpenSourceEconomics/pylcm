@@ -578,7 +578,9 @@ def _fixed_luck_group(*, p_good: float) -> ShockGroup:
 
 def test_phased_shock_group_is_refused() -> None:
     """A group declaration has one law; `Phased` around a group is refused."""
-    with pytest.raises(ModelInitializationError, match=r"parameter shocks=.*Phased"):
+    with pytest.raises(
+        ModelInitializationError, match=r"Model\(shocks=...\)\[.fortune.\] is Phased"
+    ):
         _model(
             shocks={  # ty: ignore[invalid-argument-type]
                 "fortune": Phased(

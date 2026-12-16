@@ -447,7 +447,7 @@ class _Lowering:
             ir.declared_scopes = ir.declared_scopes | {"o0": ws}
             ir.outer = (CURRENT_DRAW,)
         agg, ce = (None, None) if ctx.terminal else aggregation(ctx)
-        self._check_aggregation(agg=agg, ce=ce)
+        self._check_aggregation(agg=agg)
         if ctx.terminal or not self.targets:
             if not ctx.terminal:
                 ir.notes = (
@@ -499,12 +499,7 @@ class _Lowering:
                 "constant weights are lowered)"
             )
             raise NotRepresentable(msg)
-        declared = weights.declared()
-        if not all(float(declared[m]) >= 0 for m in members) or not (
-            sum(float(declared[m]) for m in members) > 0
-        ):
-            msg = f"{regime}: Pareto weights {dict(declared)} are not a weighting"
-            raise NotRepresentable(msg)
+        # pylcm refuses negative and all-zero weights when the regime is declared
         computed = weights.compute()
         ir.members = members
         ir.pareto = tuple(float(computed[m]) for m in members)
@@ -583,12 +578,7 @@ class _Lowering:
             fid: self.declared(name=name, block=block)
         }
 
-    def _check_aggregation(
-        self,
-        *,
-        agg: Callable[..., FloatND] | None,
-        ce: CertaintyEquivalent | None,
-    ) -> None:
+    def _check_aggregation(self, *, agg: Callable[..., FloatND] | None) -> None:
         if agg is None:
             return
         regime = self.ctx.regime
@@ -607,12 +597,8 @@ class _Lowering:
         if not self.targets:
             msg = f"{regime}: a nonlinear aggregator in a period without targets"
             raise NotRepresentable(msg)
-        if ce is not None and self.split_reads:
-            msg = (
-                f"{regime}: a nonlinear certainty equivalent reads V' at every node "
-                "jointly (split_reads refused)"
-            )
-            raise NotRepresentable(msg)
+        # a nonlinear certainty equivalent reads V' jointly: `split_reads.alternatives`
+        # offers no split lowering for it
 
     def _aggregator(
         self,
@@ -861,9 +847,7 @@ class _Lowering:
                 ir.axis_order += (d,)
                 read_axes.append(d)
                 continue
-            if name not in self.funcs:
-                msg = f"{target}.{ts}: no law of motion in {ctx.regime}"
-                raise NotRepresentable(msg)
+            # pylcm refuses a target state without a law (or entry law) at build
             origin = self.bodies[name].origin
             if (
                 origin is not None
@@ -985,14 +969,8 @@ class _Lowering:
         """Add a target's continuation read."""
         tctx = self.ctx.targets[target]
         if ir.collective:
-            # each member reads its own slot of the target's value: the targets of a
-            # regime with several members have its members (pylcm checks it)
-            if tctx.members != ir.members:
-                msg = (
-                    f"{ir.regime}: target {target} has the members {tctx.members}, "
-                    f"not {ir.members}"
-                )
-                raise NotRepresentable(msg)
+            # each member reads its own slot of the target's value: pylcm refuses a
+            # target of a regime with several members that has other members
             read_axes = (*read_axes, MEMBER)
         plain = tuple(
             a

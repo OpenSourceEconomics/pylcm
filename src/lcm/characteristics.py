@@ -8,11 +8,14 @@ characteristics against its categorical class and returns one array per
 characteristic, indexed by code. `category_with` maps characteristics back to a code.
 """
 
+from collections.abc import Mapping
+
 import jax.numpy as jnp
 import numpy as np
 from beartype import beartype
 
 from _lcm.beartype_conf import CATEGORICAL_CONF
+from _lcm.entry_validation import fail_if_mistyped
 from _lcm.grids.categorical import get_category_codes, validate_category_class
 from _lcm.grids.discrete import MISSING_CAT_CODE
 from _lcm.typing import DataclassInstance
@@ -29,18 +32,21 @@ _INT32_MAX = int(np.iinfo(np.int32).max)
 _FLOAT32_MAX = float(np.finfo(np.float32).max)
 
 
-# Model authors can use dictionary literals for the table and each row.
-type _CategoryRow = (
-    dict[str, CharacteristicValue] | frozendict[str, CharacteristicValue]
-)
-type _CategoryRows = dict[str, _CategoryRow] | frozendict[str, _CategoryRow]
+# The table frozen at entry: category name to its row of characteristics.
+type _CategoryRows = frozendict[str, frozendict[str, CharacteristicValue]]
 
 
 @beartype(conf=CATEGORICAL_CONF)
 def characteristics(
     *,
     category_class: type[DataclassInstance],
-    by_category: _CategoryRows,
+    # Model authors can use dictionary literals for the table and each row.
+    by_category: (
+        dict[str, dict[str, CharacteristicValue] | frozendict[str, CharacteristicValue]]
+        | frozendict[
+            str, dict[str, CharacteristicValue] | frozendict[str, CharacteristicValue]
+        ]
+    ),
 ) -> frozendict[str, np.ndarray]:
     """Check a table of category characteristics and return it by code.
 
@@ -86,26 +92,36 @@ def characteristics(
             characteristic mixes types, or two categories share all characteristics.
 
     """
+    # The keys only: each row's entries get the table's own messages below.
+    fail_if_mistyped(
+        label="characteristics(by_category=...)",
+        value=by_category,
+        hint=Mapping[str, object],
+        error=CategoricalDefinitionError,
+    )
     class_errors = validate_category_class(category_class)
     if class_errors:
         raise CategoricalDefinitionError(format_messages(class_errors))
 
+    rows: _CategoryRows = frozendict(
+        {case: frozendict(row) for case, row in by_category.items()}
+    )
     codes = get_category_codes(category_class)
     cases = tuple(sorted(codes, key=lambda name: int(codes[name])))
-    if set(cases) != set(by_category):
+    if set(cases) != set(rows):
         raise CategoricalDefinitionError(
             f"The table must list exactly the categories {list(cases)}, "
-            f"but lists {sorted(by_category)}."
+            f"but lists {sorted(rows)}."
         )
     # At the table boundary, canonicalize labels independently of row order.
-    names = tuple(sorted(by_category[cases[0]]))
-    errors = _check_rows(by_category=by_category, cases=cases, names=names)
+    names = tuple(sorted(rows[cases[0]]))
+    errors = _check_rows(by_category=rows, cases=cases, names=names)
     if errors:
         raise CategoricalDefinitionError(format_messages(errors))
 
     columns = {}
     for name in names:
-        values = [by_category[case][name] for case in cases]
+        values = [rows[case][name] for case in cases]
         dtype = bool if isinstance(values[0], bool) else np.int32
         if isinstance(values[0], float):
             dtype = np.float64
@@ -147,6 +163,17 @@ def category_with(
             neither a Python int/bool nor a bool/signed-integer array.
 
     """
+    # Plain checks: a model function calls this, and its fingerprint reads the code.
+    for name, column in columns.items():
+        if not isinstance(name, str):
+            msg = f"category_with(columns=...) has the key {name!r}; keys are str."
+            raise CategoricalDefinitionError(msg)
+        if not isinstance(column, np.ndarray):
+            msg = (
+                f"category_with(columns=...)[{name!r}] is {column!r}; it must be "
+                "a NumPy array, as `characteristics` returns it."
+            )
+            raise CategoricalDefinitionError(msg)
     names = _get_identifying_names(columns=columns, given=tuple(sorted(query)))
     values = tuple(
         (name, _prepare_value(name=name, value=query[name])) for name in names

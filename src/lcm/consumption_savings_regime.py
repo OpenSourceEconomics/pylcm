@@ -83,7 +83,7 @@ class NetOfAdjustmentCost:
         if duplicates:
             raise RegimeInitializationError(
                 "NetOfAdjustmentCost names must be pairwise distinct; repeated "
-                f"names: {duplicates}."
+                f"names: {list(duplicates)}."
             )
 
 
@@ -120,11 +120,11 @@ class LiquidMargin:
             names.append(self.resources_name)
         if isinstance(self.resources, NetOfAdjustmentCost):
             names.extend((self.resources.before_cost, self.resources.cost))
-        duplicates = _repeated_names(names)
+        duplicates = _repeated_names(tuple(names))
         if duplicates:
             raise RegimeInitializationError(
                 "LiquidMargin names must be pairwise distinct; repeated names: "
-                f"{duplicates}."
+                f"{list(duplicates)}."
             )
 
 
@@ -219,11 +219,11 @@ class OuterContinuousMargin:
         names = [self.state, self.action, self.post_decision_state]
         if self.no_adjustment != outer_unchanged:
             names.append(self.no_adjustment)
-        duplicates = _repeated_names(names)
+        duplicates = _repeated_names(tuple(names))
         if duplicates:
             raise RegimeInitializationError(
                 "OuterContinuousMargin names must be pairwise distinct; repeated "
-                f"names: {duplicates}."
+                f"names: {list(duplicates)}."
             )
 
 
@@ -332,7 +332,7 @@ class _EGMFamilyRegime(Regime):
                 f"{sorted(missing_values)}."
             )
 
-    def _liquid_finalization_errors(self) -> list[str]:
+    def _liquid_finalization_errors(self) -> tuple[str, ...]:
         messages: list[str] = []
         state = self.states.get(self.liquid.state)
         state = state.solve if isinstance(state, Phased) else state
@@ -359,10 +359,10 @@ class _EGMFamilyRegime(Regime):
                 f"liquid.post_decision_state {self.liquid.post_decision_state!r} "
                 "must name an assembled regime function"
             )
-        return messages
+        return tuple(messages)
 
     def _validate_finalized_structure(self, *, regime_name: RegimeName) -> None:
-        messages = tuple(self._liquid_finalization_errors())
+        messages = self._liquid_finalization_errors()
         if messages:
             raise RegimeInitializationError(
                 f"In EGM-family regime {regime_name!r}: {format_messages(messages)}"
@@ -495,7 +495,7 @@ class NestedConsumptionSavingsRegime(_EGMFamilyRegime):
             )
 
     def _validate_finalized_structure(self, *, regime_name: RegimeName) -> None:
-        messages = self._liquid_finalization_errors()
+        messages = list(self._liquid_finalization_errors())
         outer = self.outer_continuous
         state = self.states.get(outer.state)
         state = state.solve if isinstance(state, Phased) else state
@@ -615,9 +615,9 @@ def _bound_liquid_margin(liquid: LiquidMargin) -> _BoundLiquidMargin:
     )
 
 
-def _repeated_names(names: list[str] | tuple[str, ...]) -> list[str]:
+def _repeated_names(names: tuple[str, ...]) -> tuple[str, ...]:
     """Return the names occurring more than once, in a deterministic order."""
-    return sorted(find_duplicates(names))
+    return tuple(sorted(find_duplicates(names)))
 
 
 def _composition_rule_message(

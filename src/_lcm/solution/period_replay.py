@@ -460,6 +460,7 @@ def _compile_cores_for_one_period(
                 program=materialized,
                 transfers=input_transfer_plan,
                 execution_sharding=source_value_template.sharding,
+                consumer=(kernel_kwargs.regime_name, period, core_name),
             )
         resolved = _resolve_program_for_execution(
             program=materialized,

@@ -35,6 +35,7 @@ from dags.tree import QNAME_DELIMITER, qname_from_tree_path, tree_path_from_qnam
 from jax import Array
 
 from _lcm.dtypes import CanonicalArrayWriter, safe_to_float_dtype, safe_to_int_dtype
+from _lcm.entry_validation import fail_if_mistyped
 from _lcm.params.edges import EDGES, user_path
 from _lcm.params.mapping_leaf import MappingLeaf
 from _lcm.params.numeric_roles import NumericRole
@@ -109,6 +110,9 @@ def broadcast_to_template(
         InvalidNameError: On ambiguous multi-level specification.
 
     """
+    fail_if_mistyped(
+        label="params", value=params, hint=UserParams, error=InvalidParamsError
+    )
     template_flat = flatten_regime_namespace(template)
     params_flat = flatten_regime_namespace(params)
 

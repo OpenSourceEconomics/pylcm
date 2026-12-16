@@ -6,13 +6,13 @@ import cloudpickle
 import pytest
 
 from _lcm.utils.containers import (
-    SharedCache,
     ensure_containers_are_immutable,
     find_duplicates,
     key_by_names,
     values_by_position,
     values_in_order,
 )
+from _lcm.utils.shared_cache import SharedCache
 
 
 def test_ensure_containers_are_immutable_simple_dict() -> None:

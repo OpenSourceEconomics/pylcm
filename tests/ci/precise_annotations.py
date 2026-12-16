@@ -16,6 +16,9 @@ name rebound in an enclosing function or class is an ordinary name there:
 - `PAN007`: a type alias not written as a `type X = ...` statement;
 - `PAN008`: a `# noqa` naming a `PAN` code that its line does not report.
 
+The runtime definition of `CheckedFrozenDict` in `_lcm.typing`, spelled exactly
+as `CHECKED_FROZENDICT_ALIAS`, is no `type` statement and is not reported.
+
 Two placements are exempt by rule:
 
 - `object` in a parameter whose type the data model fixes: every parameter of a
@@ -40,6 +43,8 @@ from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
+
+from tests.ci.source_paths import SourcePathError, expand_source_paths, usage_error
 
 type SourceText = str
 
@@ -104,6 +109,13 @@ _FIRST_ARGUMENT_ONLY = frozenset(
     }
 )
 _TYPE_PARAMETER_FACTORIES = frozenset({"TypeVar", "ParamSpec", "TypeVarTuple"})
+# `_lcm.typing`'s runtime definition of `CheckedFrozenDict`, spelled exactly. It is
+# the one alias that may skip the `type` statement and, in the engine, name
+# `Mapping`: beartype checks a `frozendict`'s entries only through it
+# (beartype/beartype#783), and ty reads it as `frozendict[K, V]`.
+CHECKED_FROZENDICT_ALIAS = (
+    "CheckedFrozenDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]"
+)
 _MAPPING_HEADS = frozenset(
     {
         "Mapping",
@@ -293,8 +305,18 @@ def find_annotation_violations(
 
 
 def main(*, paths: Iterable[Path]) -> int:
-    """Print every violation and a count per rule; return the exit status."""
-    violations = find_annotation_violations(paths=paths)
+    """Print every violation and a count per rule; return the exit status.
+
+    A directory is walked for `.py` files and notebooks; an argument naming none
+    exits 2.
+    """
+    try:
+        sources = expand_source_paths(
+            paths=paths, suffixes=frozenset({".py", ".ipynb"})
+        )
+    except SourcePathError as error:
+        return usage_error(error)
+    violations = find_annotation_violations(paths=sources)
     if not violations:
         return 0
     for violation in violations:
@@ -475,6 +497,8 @@ class _AnnotationVisitor(ast.NodeVisitor):
         for annotation in _generated_annotations(node):
             self._check_type(node=annotation, construct="generated")
         target = node.targets[0] if len(node.targets) == 1 else None
+        if ast.unparse(node) == CHECKED_FROZENDICT_ALIAS:
+            return
         if (
             not self._scopes
             and isinstance(target, ast.Name)

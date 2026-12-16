@@ -141,6 +141,7 @@ from _lcm.execution.core_program import (
     ReducedAxis,
     SolveBuildContext,
     TiledOutputAxis,
+    ValueRead,
     _CheckedCoreVariant,
     bind_core_program_fixed_params,
     solve_context,
@@ -166,6 +167,7 @@ from _lcm.solution.continuation_arguments import (
 from _lcm.solution.continuation_reads import (
     continuation_leaf_reads,
     published_continuation_template,
+    published_continuation_templates,
     with_continuation_leaf_reads,
 )
 from _lcm.solution.continuation_target import (
@@ -269,8 +271,6 @@ from lcm.solver_api import (
 from lcm.typing import (
     ActionName,
     BoolND,
-    ContinuousState,
-    DiscreteState,
     Float1D,
     FloatND,
     FunctionName,
@@ -848,11 +848,15 @@ class NBEGM(OneMarginSolver):
             period_kernels=frozendict(
                 {
                     period: _with_nbegm_scalar_carry_reads(
-                        kernel=_with_ride_marginal_reads(
-                            kernel=kernel,
+                        kernel=_with_ride_along_carry_reads(
+                            kernel=_with_ride_marginal_reads(
+                                kernel=kernel,
+                                context=context,
+                                period=period,
+                                adapted=adapted,
+                            ),
                             context=context,
                             period=period,
-                            adapted=adapted,
                         ),
                         context=context,
                         period=period,
@@ -1706,7 +1710,6 @@ class NBEGM(OneMarginSolver):
                         regime_name=context.regime_name,
                         transition_target_names=transition_target_names,
                         stateful_targets=frozenset(plan.stateful_targets),
-                        co_map_state_names=statics.co_map_state_names,
                         n_intervals=(
                             statics.n_intervals
                             if statics.continuation_reads_liquid
@@ -2392,9 +2395,9 @@ class _RideAlongArgumentBuilder:
     """Build the ride-along programs' arguments for lowering and execution.
 
     Both programs take the state grids, the carries of this period's stateful
-    targets placed on the co-map mesh, the free params of the regime and of its
-    transition targets, and the period and age. No target value array is read: the
-    continuation is interpolated from the carries alone.
+    targets where their regimes published them, the free params of the regime and
+    of its transition targets, and the period and age. No target value array is
+    read: the continuation is interpolated from the carries alone.
     """
 
     regime_name: RegimeName
@@ -2405,10 +2408,6 @@ class _RideAlongArgumentBuilder:
 
     stateful_targets: frozenset[RegimeName]
     """Carry keys the programs read; the rolling carry is filtered to these."""
-
-    co_map_state_names: tuple[StateName, ...]
-    """Distributed ride states co-mapped with the child carry (a leading prefix of
-    the ride axes), or empty when no ride state is distributed."""
 
     n_intervals: int
     """Number of declared continuation intervals, or zero on a smooth route."""
@@ -2430,8 +2429,7 @@ class _RideAlongArgumentBuilder:
                 **states,
                 **state_action_space.discrete_actions,
                 **interval_arguments,
-                "next_regime_to_continuation": self._co_map_carry(
-                    states=states,
+                "next_regime_to_continuation": self._read_carries(
                     next_regime_to_continuation=context.next_regime_to_continuation,
                 ),
                 **union_free_params(
@@ -2444,22 +2442,16 @@ class _RideAlongArgumentBuilder:
             }
         )
 
-    def _co_map_carry(
+    def _read_carries(
         self,
         *,
-        states: frozendict[StateName, ContinuousState | DiscreteState],
         next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
     ) -> frozendict[RegimeName, EGMCarry]:
-        """Filter the carry to this period's targets and place it on the co-map mesh.
+        """Filter the carry to this period's targets.
 
-        With a distributed ride state the programs run on the co-map mesh, and every
-        committed argument has to live there. A target whose carry lacks the
-        co-mapped axis — a terminal carry that does not depend on the distributed
-        state — is produced on a single device, so it is replicated onto the mesh
-        (lowering template and runtime value alike, so the compiled-for input
-        sharding and the argument agree). Leaves already on the mesh, sharded per
-        slice or replicated, pass through; without a distributed ride state the
-        filtered carry is returned as is.
+        Each carry stays where its regime published it: a target on other
+        devices reaches the programs' devices through its declared value read,
+        a planned and admitted transfer, never through a copy made here.
         """
         selected = _carry_subset(
             next_regime_to_continuation=next_regime_to_continuation,
@@ -2472,53 +2464,7 @@ class _RideAlongArgumentBuilder:
                     "NB ride-along projected child readers are not installed."
                 )
             ordinary[name] = payload
-        carry = frozendict(ordinary)
-        co_map_sharding = self._co_map_sharding(states=states)
-        if co_map_sharding is None:
-            return carry
-        replicated = jax.NamedSharding(mesh=co_map_sharding.mesh, spec=jax.P())
-        return jax.tree.map(
-            functools.partial(
-                _place_on_co_map_mesh, mesh=co_map_sharding.mesh, replicated=replicated
-            ),
-            carry,
-        )
-
-    def _co_map_sharding(
-        self, *, states: frozendict[StateName, ContinuousState | DiscreteState]
-    ) -> jax.NamedSharding | None:
-        """Sharding of the flattened ride-cell axis over the co-mapped states.
-
-        The co-mapped ride states are a leading prefix of the ride axes, so a
-        per-cell array is sharded along the flattened leading ride-cell axis (one
-        block per device). Returns `None` when no ride state is distributed.
-        """
-        co_map_state_names = self.co_map_state_names
-        if not co_map_state_names:
-            return None
-        leading_sharding = getattr(states[co_map_state_names[0]], "sharding", None)
-        if not isinstance(leading_sharding, jax.NamedSharding):
-            return None
-        axes: str | tuple[str, ...] = (
-            co_map_state_names[0]
-            if len(co_map_state_names) == 1
-            else co_map_state_names
-        )
-        return jax.NamedSharding(mesh=leading_sharding.mesh, spec=jax.P(axes))
-
-
-# keyword-only-exempt: library-callback=jax.tree.map
-def _place_on_co_map_mesh(
-    leaf: PytreeValue,
-    *,
-    mesh: jax.sharding.Mesh | jax.sharding.AbstractMesh,
-    replicated: jax.NamedSharding,
-) -> PytreeValue:
-    """Replicate a carry leaf onto the co-map mesh unless it already lives there."""
-    leaf_sharding = getattr(leaf, "sharding", None)
-    if isinstance(leaf_sharding, jax.NamedSharding) and leaf_sharding.mesh == mesh:
-        return leaf
-    return jax.device_put(leaf, replicated)
+        return frozendict(ordinary)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -7797,6 +7743,80 @@ def _with_ride_marginal_reads(
                 }
             ),
         ),
+    )
+
+
+def _with_ride_along_carry_reads(
+    *, kernel: PeriodKernel, context: SolverBuildContext, period: int
+) -> PeriodKernel:
+    """Declare the carry leaves a top-level ride-along kernel reads.
+
+    Both programs read the carries of the period's reachable stateful targets
+    through `next_regime_to_continuation`. Declaring one read per published leaf
+    puts every carry on the transfer plan, so a target placed on other devices
+    reaches the reading regime's devices through a planned, admitted copy. The
+    marginal-leaf route declares its own reads.
+    """
+    if not isinstance(kernel, _RideAlongNBEGMPeriodKernel) or _rides_marginal_leaf(
+        kernel=kernel, context=context
+    ):
+        return kernel
+    reachable = frozenset(
+        ()
+        if period == context.solution_reachability.n_steps - 1
+        else context.solution_reachability.targets(
+            step=period, source=context.regime_name
+        )
+    )
+    return replace(
+        kernel,
+        _core_programs=with_continuation_leaf_reads(
+            programs=kernel.core_programs(),
+            reads_by_core_key=frozendict(
+                {
+                    name: ride_along_carry_reads(
+                        inner=kernel,
+                        context=context,
+                        period=period,
+                        regime_name=kernel.regime_name,
+                        core_key=name,
+                        reachable=reachable,
+                    )
+                    for name in kernel.core_programs()
+                }
+            ),
+        ),
+    )
+
+
+def ride_along_carry_reads(
+    *,
+    inner: _RideAlongNBEGMPeriodKernel,
+    context: SolverBuildContext,
+    period: int,
+    regime_name: RegimeName,
+    core_key: str,
+    reachable: frozenset[RegimeName],
+) -> tuple[ValueRead, ...]:
+    """Return one read per published leaf of a ride-along kernel's reachable targets."""
+    return tuple(
+        read
+        for target, template in published_continuation_templates(
+            continuation_specs=context.continuation_specs,
+            targets=tuple(
+                name
+                for name in context.regime_names_by_id
+                if name in inner.stateful_targets and name in reachable
+            ),
+        )
+        for read in continuation_leaf_reads(
+            template=template,
+            artifact_key=EGM_CONTINUATION,
+            target=target,
+            source_regime=regime_name,
+            source_period=period,
+            core_key=core_key,
+        )
     )
 
 

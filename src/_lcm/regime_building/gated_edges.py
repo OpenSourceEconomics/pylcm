@@ -86,8 +86,9 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionName,
 )
-from _lcm.utils.containers import SharedCache, unique_in_order
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.functools import get_union_of_args
+from _lcm.utils.shared_cache import SharedCache
 from lcm.exceptions import ModelInitializationError
 from lcm.typing import (
     BoolND,

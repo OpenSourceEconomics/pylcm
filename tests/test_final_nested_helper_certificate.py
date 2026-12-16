@@ -89,7 +89,6 @@ _BODY_OWNERS = {
         "_NNBEGMPeriodKernel._solve_adjuster_node",
         "_FiniteNNBEGMPeriodKernel._solve_outer",
         "_AdaptiveNNBEGMPeriodKernel._solve_outer",
-        "_role_carry_reads",
         "_AdaptiveNodeSolver.__call__",
     ),
     "src/_lcm/solution/dcegm.py": (
@@ -99,6 +98,7 @@ _BODY_OWNERS = {
         "_strip_nested_feasibility",
     ),
     "src/_lcm/solution/nbegm.py": (
+        "ride_along_carry_reads",
         "_ride_along_output_roles",
         "_nbegm_bounded_output_roles",
         "_with_nbegm_scalar_output_roles",

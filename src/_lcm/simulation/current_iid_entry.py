@@ -368,7 +368,7 @@ class SuppliedEntryFrames:
             ):
                 # Runtime correlation is judged by the admitted scalar producer
                 # with this invocation's operands, never by a cached host proof.
-                identity = binding.group._has_identity_correlation(params={})  # noqa: SLF001 - fixed metadata proof only
+                identity = binding.group._has_identity_correlation(params=frozendict())  # noqa: SLF001 - fixed metadata proof only
                 if (not isinstance(identity, bool) or not identity) and len(
                     names
                 ) != len(binding.group.shocks):
@@ -479,7 +479,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
             )
             and (
                 binding.group.correlation is None
-                or not binding.group._has_identity_correlation(params={})  # noqa: SLF001 - fixed metadata determines whether supplied columns need seeded completion
+                or not binding.group._has_identity_correlation(params=frozendict())  # noqa: SLF001 - fixed metadata determines whether supplied columns need seeded completion
             )
             for binding in plan.bindings.values()
         )

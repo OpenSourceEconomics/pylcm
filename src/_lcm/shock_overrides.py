@@ -515,10 +515,11 @@ def _law_parameters(
         for item in fields(law)
         if item.name != "categories"
     }
+    frozen = frozendict(parameters)
     _check_scalar_law_parameters(
-        parameters=parameters, group_name="supplied", shock_name=name
+        parameters=frozen, group_name="supplied", shock_name=name
     )
-    return frozendict(parameters)
+    return frozen
 
 
 def _forward_supplied_law(

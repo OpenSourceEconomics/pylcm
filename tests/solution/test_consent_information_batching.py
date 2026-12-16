@@ -18,7 +18,7 @@ import pytest
 
 from _lcm import policy_queries, query_information
 from _lcm.typing import PytreeValue
-from _lcm.utils.containers import SharedCache
+from _lcm.utils.shared_cache import SharedCache
 from lcm import (
     CollectiveUtility,
     CompositionAction,

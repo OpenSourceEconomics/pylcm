@@ -25,11 +25,16 @@ from lcm._solver_api.identity import (
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import CanonicalArrayWriter, FloatND
 lazy from _lcm.persistence.solution import _LazyHdf5Entry
+lazy from _lcm.typing import ReadOnlyHostArray
 
 # One numerical solution value: a device or host array, a NumPy scalar, or a real
 # Python number.
 type _SolutionValue = (
     jax.Array | npt.NDArray[np.generic] | np.generic | bool | int | float
+)
+# One owned copy of a solution value; its host arrays are read-only.
+type _OwnedSolutionValue = (
+    jax.Array | ReadOnlyHostArray | np.generic | bool | int | float
 )
 
 
@@ -283,7 +288,7 @@ def _copy_solution_value(
     value: UncheckedArtifact | _LazyEntry,
     label: str,
     array_copier: _ArrayCopier | None = None,
-) -> _SolutionValue:
+) -> _OwnedSolutionValue:
     """Copy one numerical value without changing its concrete representation."""
     if isinstance(value, jax.Array):
         if array_copier is None:
@@ -316,7 +321,7 @@ def _copy_solution_value(
 class _CanonicalValueEntry(_LazyEntry):
     """Private numerical state that returns a fresh value on every read."""
 
-    value: _SolutionValue
+    value: _OwnedSolutionValue
 
     @property
     def load_state(self) -> LoadState:
@@ -325,12 +330,14 @@ class _CanonicalValueEntry(_LazyEntry):
 
     def materialize(
         self, *, template: UncheckedArtifact | None = None
-    ) -> _SolutionValue:
+    ) -> _OwnedSolutionValue:
         """Return an independent numerical value."""
         del template
         return self._fresh()
 
-    def _fresh(self, *, array_copier: _ArrayCopier | None = None) -> _SolutionValue:
+    def _fresh(
+        self, *, array_copier: _ArrayCopier | None = None
+    ) -> _OwnedSolutionValue:
         """Copy with an optional call-local allocator, without storing it."""
         if array_copier is None:
             return _copy_solution_value(value=self.value, label="Owned solution value")
