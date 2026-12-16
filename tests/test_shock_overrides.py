@@ -1011,7 +1011,7 @@ def test_typed_payload_keeps_a_read_only_copy_of_a_numpy_array(
     record: type[sh.BaseInnovations | sh.PhysicalValues],
 ) -> None:
     """A write to the caller's array cannot reach the record, nor one to its own."""
-    supplied = np.asarray([0.25, 0.75])
+    supplied = np.asarray([0.25, 0.75], dtype=jnp.zeros(()).dtype)
     wrapped = record(values=supplied)
     supplied[0] = 0.5
 

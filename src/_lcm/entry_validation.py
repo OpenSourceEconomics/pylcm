@@ -32,6 +32,7 @@ from typing import (
     get_args,
     get_origin,
     no_type_check,
+    runtime_checkable,
 )
 
 import numpy as np
@@ -353,6 +354,7 @@ def _hint_name(hint: object) -> str:  # noqa: PAN001 - any annotation object
     return re.sub(r"\b(?:\w+\.)+(\w+)", r"\1", repr(hint))
 
 
+@runtime_checkable
 class EntryCheck(Protocol):
     """A check of a call's bound arguments, run before the call itself."""
 
