@@ -35,6 +35,7 @@ from _lcm.execution.scheduler import BufferRegistry, PeriodTransferCache
 from _lcm.execution.value_transfer import (
     CoordinateSelection,
     ResolvedValueTransfer,
+    SharedTransferCopy,
     TransferStageKind,
     ValueArtifactAddress,
     ValueArtifactKind,
@@ -611,11 +612,21 @@ def test_a_shared_cache_serves_each_type_its_own_block() -> None:
         for code in (0, 1)
     )
     cache = _cache(transfers=(first, second), counts=(1, 1))
+    cache, first_copy = _single_copy(cache=cache, transfer=first, stored=stored)
+    cache, second_copy = _single_copy(cache=cache, transfer=second, stored=stored)
+    shared = frozendict(
+        {
+            first: SharedTransferCopy(stored=stored, copy=first_copy),
+            second: SharedTransferCopy(stored=stored, copy=second_copy),
+        }
+    )
 
     delivered = tuple(
         _delivered(
             arguments=apply_value_transfer_plan(
-                arguments=_arguments(stored=stored), plan=(transfer,), cache=cache
+                arguments=_arguments(stored=stored),
+                plan=(transfer,),
+                shared_copies=shared,
             )
         ).tobytes()
         for transfer in (first, second)
@@ -631,20 +642,19 @@ def test_a_parameter_change_is_never_served_a_stale_block() -> None:
     old = _stored(values=old_values, sharding=_single())
     new = _stored(values=new_values, sharding=_single())
     transfer = _selected_transfer(stored=old, code=1, copy=True, reused=True)
-    apply_value_transfer_plan(
-        arguments=_arguments(stored=old),
-        plan=(transfer,),
+    _single_copy(
         cache=_cache(transfers=(transfer,), counts=(1,), generation="old"),
+        transfer=transfer,
+        stored=old,
     )
     compiled_before = _compiled_selections()
 
-    delivered = _delivered(
-        arguments=apply_value_transfer_plan(
-            arguments=_arguments(stored=new),
-            plan=(transfer,),
-            cache=_cache(transfers=(transfer,), counts=(1,), generation="new"),
-        )
+    _cache_after, copied = _single_copy(
+        cache=_cache(transfers=(transfer,), counts=(1,), generation="new"),
+        transfer=transfer,
+        stored=new,
     )
+    delivered = np.asarray(copied)
 
     assert (delivered.tobytes(), _compiled_selections()) == (
         new_values[1].tobytes(),
@@ -658,15 +668,15 @@ def test_a_selected_copy_is_released_only_after_its_last_consumer() -> None:
     transfer = _selected_transfer(stored=stored, code=1, copy=True, reused=True)
     key = transfer_result_key(transfer=transfer)
     cache = _cache(transfers=(transfer,), counts=(2,))
-    copied = _single_copy(cache=cache, transfer=transfer, stored=stored)
+    cache, copied = _single_copy(cache=cache, transfer=transfer, stored=stored)
 
-    cache.commit_consumer(
+    cache = cache.with_committed_consumer(
         key=key,
         pending_outputs=(),
         registry=cache.registered_into(registry=BufferRegistry()),
-    )
+    ).cache
     alive_after_first = not copied.is_deleted()
-    cache.commit_consumer(
+    cache.with_committed_consumer(
         key=key,
         pending_outputs=(),
         registry=cache.registered_into(registry=BufferRegistry()),
@@ -685,10 +695,10 @@ def test_type_copies_are_released_on_their_own_schedules() -> None:
         for code in (0, 1)
     )
     cache = _cache(transfers=(first, second), counts=(2, 1))
-    first_copy = _single_copy(cache=cache, transfer=first, stored=stored)
-    second_copy = _single_copy(cache=cache, transfer=second, stored=stored)
+    cache, first_copy = _single_copy(cache=cache, transfer=first, stored=stored)
+    cache, second_copy = _single_copy(cache=cache, transfer=second, stored=stored)
 
-    cache.commit_consumer(
+    cache.with_committed_consumer(
         key=transfer_result_key(transfer=second),
         pending_outputs=(),
         registry=cache.registered_into(registry=BufferRegistry()),
@@ -702,16 +712,11 @@ def _single_copy(
     cache: PeriodTransferCache,
     transfer: ResolvedValueTransfer,
     stored: jax.Array,
-) -> jax.Array:
-    arguments = apply_value_transfer_plan(
-        arguments=_arguments(stored=stored), plan=(transfer,), cache=cache
-    )
-    branch = arguments["next_regime_to_V_arr"]
-    assert isinstance(branch, Mapping)
-    copied = branch["retired"]
-    assert isinstance(copied, jax.Array)
+) -> tuple[PeriodTransferCache, jax.Array]:
+    """Make one shared copy the way the solve loop does, and hold it in `cache`."""
+    copied = apply_value_transfer(value=stored, transfer=transfer)
     assert copied is not stored
-    return copied
+    return cache.with_copy(transfer=transfer, array=copied, stored=stored), copied
 
 
 def test_the_selection_and_the_copy_are_both_handed_to_the_completion_owner() -> None:
@@ -982,7 +987,7 @@ def _direct_transfer(
 
 
 def _sole_reader_ledger() -> PlannedInputLiveness:
-    return PlannedInputLiveness(
+    return PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(3, "working"): (_ARTIFACT,)})
     )
 
@@ -1050,12 +1055,12 @@ def test_an_owner_read_through_two_views_outlives_the_first_reader() -> None:
         )
         for code in (0, 1)
     )
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict(
             {(3, read.source.core_key): (read.target,) for read in view_reads}
         )
     )
 
-    ledger.commit_successful_dispatch(dispatch=(3, "type_0"))
+    ledger, _ = ledger.with_committed(dispatch=(3, "type_0"))
 
     assert ledger.is_release_eligible(artifact=_ARTIFACT) is False

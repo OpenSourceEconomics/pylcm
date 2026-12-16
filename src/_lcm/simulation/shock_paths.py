@@ -244,7 +244,7 @@ def fail_if_a_held_process_code_is_off_node(
     holders: Bool1D,
     where: str,
     memory: SimulationMemory | None,
-) -> None:
+) -> SimulationMemory | None:
     """Refuse a simulated process value off the nodes of the regime reading its code.
 
     Whatever produced the value (an entry law, a joint transition, a gate's
@@ -262,28 +262,29 @@ def fail_if_a_held_process_code_is_off_node(
         where: Where the values arise, named in the error.
         memory: The simulation's workspace budget, if any.
 
+    Returns:
+        The memory holding the counts.
+
     Raises:
         InvalidStateTransitionError: If a holder's value is none of the nodes.
 
     """
     read = tuple(name for name in state_order if name in processes and name in states)
     if not read:
-        return
-    counts = jax.device_get(
-        run_simulation_operation(
-            memory=memory,
-            function=_count_off_node_holders,
-            arguments=frozendict(
-                {
-                    "values": tuple(states[name] for name in read),
-                    "nodes": tuple(_process_nodes(processes[name]) for name in read),
-                    "holders": holders,
-                }
-            ),
-            agent_arg_names=("values", "holders"),
-        )
+        return memory
+    counts, memory = run_simulation_operation(
+        memory=memory,
+        function=_count_off_node_holders,
+        arguments=frozendict(
+            {
+                "values": tuple(states[name] for name in read),
+                "nodes": tuple(_process_nodes(processes[name]) for name in read),
+                "holders": holders,
+            }
+        ),
+        agent_arg_names=("values", "holders"),
     )
-    for name, count in zip(read, counts, strict=True):
+    for name, count in zip(read, jax.device_get(counts), strict=True):
         if int(count):
             _fail_if_off_node(
                 values=np.asarray(states[name])[np.asarray(holders, dtype=bool)],
@@ -293,6 +294,7 @@ def fail_if_a_held_process_code_is_off_node(
                 where=f"process '{name}' {where}",
                 remedy="Keep the law or projection producing it on the nodes.",
             )
+    return memory
 
 
 def _count_off_node_holders(

@@ -47,7 +47,7 @@ def test_run_simulation_operation_reads_points_committed_to_one_device() -> None
     points = jax.device_put(jnp.array([0.0, 1.5, 3.0]), jax.devices()[0])
     assert len(values.sharding.device_set) == 2
     assert points.sharding.device_set == {jax.devices()[0]}
-    count = run_simulation_operation(
+    count, _ = run_simulation_operation(
         memory=None,
         function=_count_below_last_point,
         arguments=frozendict({"values": values, "points": points, "agents": agents}),
@@ -62,7 +62,7 @@ def test_run_simulation_producer_reads_points_committed_to_one_device() -> None:
     values = jax.device_put(jnp.array([0.5, 2.0, 3.5, 1.0, 4.0, 2.5]), sharding)
     agents = jax.device_put(jnp.array([True, True, False, True, True, True]), sharding)
     points = jax.device_put(jnp.array([0.0, 1.5, 3.0]), jax.devices()[0])
-    count = run_simulation_producer(
+    count, _ = run_simulation_producer(
         memory=None,
         function=_count_below_last_point,
         arguments=frozendict({"values": values, "points": points, "agents": agents}),
@@ -75,7 +75,7 @@ def test_run_simulation_operation_keeps_sharded_outputs_sharded() -> None:
     sharding = _agent_sharding()
     values = jax.device_put(jnp.arange(6.0), sharding)
     offset = jax.device_put(jnp.asarray(10.0), jax.devices()[1])
-    shifted = run_simulation_operation(
+    shifted, _ = run_simulation_operation(
         memory=None,
         function=lambda *, values, offset: values + offset,
         arguments=frozendict({"values": values, "offset": offset}),
@@ -98,7 +98,7 @@ def test_run_simulation_operation_reuses_the_replica_of_a_live_operand() -> None
             memory=None,
             function=_return_points,
             arguments=frozendict({"values": values, "points": points}),
-        )
+        )[0]
         for _ in range(2)
     )
     assert first is second
@@ -125,7 +125,7 @@ def test_run_simulation_operation_passes_uncommitted_operands_through() -> None:
     values = jax.device_put(jnp.arange(6.0), _agent_sharding())
     points = jnp.array([0.0, 1.5, 3.0])
     assert not points.committed
-    returned = run_simulation_operation(
+    returned, _ = run_simulation_operation(
         memory=None,
         function=_return_points,
         arguments=frozendict({"values": values, "points": points}),

@@ -290,7 +290,7 @@ def _plan_resident_bytes(
 
 def test_a_retained_value_stays_resident_for_every_earlier_period() -> None:
     """Retained outputs accumulate backward, so period 0 sees every later value."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict(
             {
                 (2, "a"): (),
@@ -324,7 +324,7 @@ def test_a_retained_value_stays_resident_for_every_earlier_period() -> None:
 
 def test_a_released_artifact_leaves_the_footprint_after_its_last_consumer() -> None:
     """An unretained input is gone once the unit that reads it has committed."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(2, "a"): (), (1, "a"): ("leaf2",), (0, "a"): ()})
     )
     resident = _plan_resident_bytes(
@@ -345,7 +345,7 @@ def test_a_released_artifact_leaves_the_footprint_after_its_last_consumer() -> N
 
 def test_a_pinned_artifact_stays_resident_after_its_last_consumer() -> None:
     """A pin names consumers no dispatch declares, so zero does not release."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(1, "a"): ("leaf1",), (0, "a"): ()}),
         pinned_artifacts=("leaf1",),
     )
@@ -366,7 +366,7 @@ def test_a_pinned_artifact_stays_resident_after_its_last_consumer() -> None:
 
 def test_an_alias_group_is_resident_until_its_last_member_closes() -> None:
     """One rolled buffer is released only when every key on it reaches zero."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(1, "a"): ("rolled",), (0, "a"): ("root",)}),
         aliases=frozendict({"rolled": "root"}),
     )
@@ -387,7 +387,7 @@ def test_an_alias_group_is_resident_until_its_last_member_closes() -> None:
 
 def test_two_keys_of_one_alias_group_are_sized_as_one_buffer() -> None:
     """One shared buffer costs its largest key's bytes, never their sum."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(1, "a"): (), (0, "a"): ("rolled", "root")}),
         aliases=frozendict({"rolled": "root"}),
     )
@@ -410,7 +410,7 @@ def test_two_keys_of_one_alias_group_are_sized_as_one_buffer() -> None:
 
 def test_a_shared_buffer_is_sized_once_and_gone_after_its_last_consumer() -> None:
     """The one buffer both keys name costs its largest key until both close."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict(
             {(2, "a"): (), (1, "a"): ("rolled", "root"), (0, "a"): ()}
         ),
@@ -436,7 +436,7 @@ def test_a_shared_buffer_is_sized_once_and_gone_after_its_last_consumer() -> Non
 
 def test_a_shared_buffer_is_sized_per_device_by_the_key_present_there() -> None:
     """Each device pays its largest present key: both on one, one on the other."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict(
             {
                 (1, "producer"): (),
@@ -482,7 +482,7 @@ def test_a_shared_buffer_is_sized_per_device_by_the_key_present_there() -> None:
 
 def test_a_concurrent_unit_on_the_same_device_counts_its_outputs() -> None:
     """Two units of one wave on one device each see the other's outputs."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(0, "a"): (), (0, "b"): ()}),
         retained_artifacts=("Va", "Vb"),
     )
@@ -507,7 +507,7 @@ def test_a_concurrent_unit_on_the_same_device_counts_its_outputs() -> None:
 
 def test_a_concurrent_unit_on_another_device_counts_nothing() -> None:
     """Disjoint submeshes share no allocator, so a neighbour adds no bytes."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(0, "a"): (), (0, "b"): ()}),
         retained_artifacts=("Va", "Vb"),
     )
@@ -549,7 +549,7 @@ def test_a_concurrent_unit_on_another_device_counts_nothing() -> None:
 
 def test_a_sharded_unit_reports_the_busiest_of_its_devices() -> None:
     """A unit on several devices is bounded by the device with the most resident."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(1, "single"): (), (0, "sharded"): ()}),
         retained_artifacts=("V1", "S"),
     )
@@ -586,7 +586,7 @@ def test_a_sharded_unit_reports_the_busiest_of_its_devices() -> None:
 
 def test_a_fold_output_enters_the_footprint_at_its_period_end() -> None:
     """A gated continuation folded at a period is resident for the period below."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict(
             {
                 (1, "tgt"): (),
@@ -613,7 +613,7 @@ def test_a_fold_output_enters_the_footprint_at_its_period_end() -> None:
 
 def test_an_artifact_without_a_footprint_occupies_nothing() -> None:
     """A key the ledger counts but no template sizes adds no bytes."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(1, "a"): (), (0, "a"): ()}),
         retained_artifacts=("scalar",),
     )
@@ -638,7 +638,7 @@ def test_a_unit_of_an_unknown_period_is_refused() -> None:
         _plan_resident_bytes(
             waves_by_period=frozendict({1: ((_unit(period=0, regime="a"),),)}),
             fold_dispatches=frozendict({}),
-            ledger=PlannedInputLiveness(dispatch_accesses=frozendict({})),
+            ledger=PlannedInputLiveness.declared(dispatch_accesses=frozendict({})),
             footprints=frozendict({}),
         )
 
@@ -649,7 +649,9 @@ def test_a_footprint_the_ledger_does_not_know_is_refused() -> None:
         _plan_resident_bytes(
             waves_by_period=frozendict({0: ((_unit(period=0, regime="a"),),)}),
             fold_dispatches=frozendict({}),
-            ledger=PlannedInputLiveness(dispatch_accesses=frozendict({(0, "a"): ()})),
+            ledger=PlannedInputLiveness.declared(
+                dispatch_accesses=frozendict({(0, "a"): ()})
+            ),
             footprints=frozendict({"stray": _footprint(size=1)}),
         )
 
@@ -660,14 +662,16 @@ def test_a_unit_whose_dispatch_the_ledger_does_not_plan_is_refused() -> None:
         _plan_resident_bytes(
             waves_by_period=frozendict({0: ((_unit(period=0, regime="unplanned"),),)}),
             fold_dispatches=frozendict({}),
-            ledger=PlannedInputLiveness(dispatch_accesses=frozendict({(0, "a"): ()})),
+            ledger=PlannedInputLiveness.declared(
+                dispatch_accesses=frozendict({(0, "a"): ()})
+            ),
             footprints=frozendict({}),
         )
 
 
 def test_a_buffer_the_unit_is_handed_as_an_argument_is_not_charged() -> None:
     """A compiler peak counts an executable's arguments, so the walk must not."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(1, "a"): (), (0, "a"): ("V1",)}),
         retained_artifacts=("V1",),
     )
@@ -688,7 +692,7 @@ def test_a_buffer_the_unit_is_handed_as_an_argument_is_not_charged() -> None:
 
 def test_a_buffer_another_unit_is_handed_stays_charged() -> None:
     """Only the measured unit's own arguments leave its number."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(1, "a"): (), (0, "a"): ("V1",), (0, "b"): ()}),
         retained_artifacts=("V1",),
     )
@@ -712,7 +716,7 @@ def test_a_buffer_another_unit_is_handed_stays_charged() -> None:
 
 def test_an_argument_on_another_device_leaves_that_devices_charge_standing() -> None:
     """A buffer is only free where the unit is actually handed it."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(1, "a"): (), (0, "a"): ("rolled", "root")}),
         aliases=frozendict({"rolled": "root"}),
         retained_artifacts=("root",),

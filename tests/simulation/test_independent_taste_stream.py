@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.program_types import SimulationPrograms
 from _lcm.simulation.random import canonicalize_simulation_seed
 from _lcm.simulation.random_address import RandomAddress
@@ -81,7 +82,7 @@ def _initial_conditions(*, count: int = 24) -> dict[str, jax.Array]:
 
 def _capture_decision_keys(*, monkeypatch: pytest.MonkeyPatch) -> list[np.ndarray]:
     captured: list[np.ndarray] = []
-    original = simulation.execute_simulation_program
+    original = simulation.execute_unit_program
 
     def record(
         *,
@@ -90,7 +91,8 @@ def _capture_decision_keys(*, monkeypatch: pytest.MonkeyPatch) -> list[np.ndarra
         period: int,
         arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         n_agents: int,
-    ) -> PytreeValue:
+        memory: SimulationMemory | None,
+    ) -> tuple[PytreeValue, SimulationMemory | None]:
         if family == "decision" and "taste_shock_key" in arguments:
             captured.append(
                 np.array(
@@ -106,9 +108,10 @@ def _capture_decision_keys(*, monkeypatch: pytest.MonkeyPatch) -> list[np.ndarra
             period=period,
             arguments=arguments,
             n_agents=n_agents,
+            memory=memory,
         )
 
-    monkeypatch.setattr(simulation, "execute_simulation_program", record)
+    monkeypatch.setattr(simulation, "execute_unit_program", record)
     return captured
 
 

@@ -13,6 +13,7 @@ from pandas.testing import assert_frame_equal
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from _lcm.engine import Regime
 from _lcm.execution.core_program import CoreProgram
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.typing import (
     ActionName,
@@ -55,15 +56,21 @@ class _FiniteReplayArguments(TypedDict):
 
 
 def _legacy_finite_replay(
-    *, n_agents: int, **arguments: Unpack[_FiniteReplayArguments]
-) -> tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND]:
+    *,
+    n_agents: int,
+    memory: SimulationMemory | None,
+    **arguments: Unpack[_FiniteReplayArguments],
+) -> tuple[
+    tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND],
+    SimulationMemory | None,
+]:
     """Use the unchanged pre-program coordinator as the comparison route."""
     actions, values = _replay._replay_nnbegm_candidates(
         optimal_actions=frozendict({}),
         action_names=arguments["regime"].simulation.action_names,
         **arguments,
     )
-    return actions, values, jnp.zeros(n_agents, dtype=bool)
+    return (actions, values, jnp.zeros(n_agents, dtype=bool)), memory
 
 
 def test_finite_replay_dispatches_reconstruction_and_ranking_programs(

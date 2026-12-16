@@ -34,7 +34,7 @@ def _forbid_concrete[Ignored](*_args: Ignored, **_kwargs: Ignored) -> Never:
 
 def _memory(*, inputs: FootprintTree, budget: int) -> SimulationMemory:
     devices = (jax.devices()[0],)
-    return SimulationMemory(
+    return SimulationMemory.open(
         budget_bytes=budget,
         devices=devices,
         agent_devices=devices,
@@ -57,7 +57,9 @@ def test_starting_periods_are_admitted_before_allocation(
         with pytest.raises(ExecutionPlanningError):
             _compute_starting_periods(initial_ages=initial, ages=ages, memory=memory)
     generous = _memory(inputs=(initial, ages.values), budget=1_000_000)
-    actual = _compute_starting_periods(initial_ages=initial, ages=ages, memory=generous)
+    actual, _ = _compute_starting_periods(
+        initial_ages=initial, ages=ages, memory=generous
+    )
     np.testing.assert_array_equal(actual, [0, 2, 1])
     assert actual.dtype == jnp.int32
     np.testing.assert_array_equal(initial, [18.0, 20.0, 19.0])
@@ -82,7 +84,7 @@ def test_default_roles_are_admitted_before_allocation(
                 memory=memory,
             )
     generous = _memory(inputs=initial, budget=1_000_000)
-    actual = _initial_own_member(
+    actual, _ = _initial_own_member(
         initial_conditions=initial,
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,

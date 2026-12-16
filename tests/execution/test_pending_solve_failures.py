@@ -71,7 +71,7 @@ def test_nested_immutable_copy_is_matched_in_keyword_relative_compiler_paths(
             core_key="main", value_template=template, state_order=(), output_roles=VALUE
         ),
         input_transfer_plan=(transfer,),
-        pending_work=owner,
+        _pending_work=owner,
     )
     wait = jax.block_until_ready
     waits: list[PytreeValue] = []
@@ -118,7 +118,7 @@ def test_full_output_tree_is_owned_before_layout_failure(
         name="main",
         tile_widths=frozendict({}),
         layout=layout,
-        pending_work=owner,
+        _pending_work=owner,
     )
     call = jax.stages.Compiled.__call__
     returned: list[jax.Array] = []
@@ -192,7 +192,7 @@ def test_failed_call_keeps_the_returned_copy_until_owner_close(
         input_transfer_plan=(transfer, transfer)
         if fail_at == "transfer_plan"
         else (transfer,),
-        pending_work=owner,
+        _pending_work=owner,
     )
     put = jax.device_put
     call = jax.stages.Compiled.__call__

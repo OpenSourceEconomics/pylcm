@@ -2078,7 +2078,7 @@ def _original_schedule(source, dates):
                 if selects(selector, period): admitted_starts.update((period, name) for name in names)
     regimes = source.get("regimes", source.get("user_regimes", {}))
     admitted = set(admitted_starts)
-    pending = list(admitted)
+    pending = sorted(admitted)
     edges = set()
     gates = []
     original_laws = {}
@@ -2103,11 +2103,11 @@ def _original_schedule(source, dates):
                     law = law_at(data.get("law"), side, period)
                     if law is None: targets = []
                     elif isinstance(law, str): targets = [law]
-                    elif isinstance(law, dict) and "kind" not in law: targets = set(law)
+                    elif isinstance(law, dict) and "kind" not in law: targets = sorted(law)
                     else: raise ValueError("Original numerical routing law lacks declared targets")
                 gate_map = _independent_gate_map(data, "gates", "arrivals")
             elif isinstance(entry, dict) and "kind" not in entry:
-                targets = {target for target, selector in entry.items() if selects(selector, period)}
+                targets = sorted(target for target, selector in entry.items() if selects(selector, period))
                 gate_map = {}
             else: raise ValueError("Unsupported original graph schedule declaration")
             for target in targets:
@@ -2124,7 +2124,7 @@ def _original_schedule(source, dates):
                             if short(fallback) != "ProjectedRegimeValue":
                                 raise ValueError("Original fallback has no supported physical-transfer contract")
                             additions.add((period + 1, fields(fallback)["regime"]))
-        for addition in additions - admitted:
+        for addition in sorted(additions - admitted):
             admitted.add(addition); pending.append(addition)
     return admitted, edges, admitted_starts, gates, original_laws
 

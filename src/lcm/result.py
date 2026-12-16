@@ -196,6 +196,9 @@ class SimulationResult:
         agent_batch_size: int | None = None,
         nested_policy_regimes: frozenset[RegimeName] = frozenset(),
         randomness: frozendict[str, str] = frozendict({}),
+        plan_summary: SimulationPlanSummary | None = None,
+        dissolution_fallbacks: tuple[DissolutionFallback, ...] = (),
+        agent_rows: ReadOnlyHostArray | None = None,
     ) -> None:
         self._raw_results = raw_results
         self._regimes = regimes
@@ -208,11 +211,12 @@ class SimulationResult:
         self._agent_batch_size = agent_batch_size
         self._solution: SolutionResult | None = None
         self._durable_identity = True
-        self._plan_summary: SimulationPlanSummary | None = None
-        self._dissolution_fallbacks: tuple[DissolutionFallback, ...] = ()
+        # Diagnostics of the call that built this result; not saved.
+        self._plan_summary = plan_summary
+        self._dissolution_fallbacks = dissolution_fallbacks
         # The original rows of a simulation of selected codes, which holds
         # those rows alone; `None` for a simulation of the whole population.
-        self._agent_rows: ReadOnlyHostArray | None = None
+        self._agent_rows = agent_rows
         self._metadata = _compute_metadata(
             regimes=regimes,
             raw_results=raw_results,
@@ -300,12 +304,22 @@ class SimulationResult:
 
     @property
     def state_names(self) -> tuple[StateName, ...]:
-        """Names of all state variables (union across regimes)."""
+        """Names of all state variables, in declared order.
+
+        A regime lists its states as it declares them: model-level states first,
+        then its own in `Regime.state_order`. The regimes are read in the order of
+        their ids (`regime_names`), and a name that several regimes declare keeps
+        the place of its first occurrence. A result read back with `load` has
+        the names it was saved with.
+        """
         return self._metadata.state_names
 
     @property
     def action_names(self) -> tuple[ActionName, ...]:
-        """Names of all action variables (union across regimes)."""
+        """Names of all action variables, in declared order.
+
+        The rule of `state_names`, with `Regime.action_order`.
+        """
         return self._metadata.action_names
 
     @property
@@ -323,7 +337,8 @@ class SimulationResult:
         """Names of all available additional targets.
 
         These can be passed to `to_dataframe(additional_targets=...)`. Includes utility
-        functions, auxiliary functions, and constraints from all regimes.
+        functions, auxiliary functions, and constraints from all regimes, sorted
+        by name: a regime declares no order for its functions.
 
         """
         return self._available_targets
@@ -342,7 +357,8 @@ class SimulationResult:
             additional_targets: Targets to compute. Can be:
                 - None (default): No additional targets
                 - Sequence[FunctionName]: Specific target names to compute
-                - "all": Compute all available targets (see `available_targets`)
+                - "all": Compute all available targets (see `available_targets`);
+                  their columns are sorted by name
                 Targets can be any function defined in a regime. Each target is
                 computed for the regimes where it exists; rows from regimes without
                 that target will have NaN. The result's saved outer chunk extent
@@ -363,7 +379,14 @@ class SimulationResult:
                 - `"all"`: emit every solved period (the absorbing representation).
 
         Returns:
-            DataFrame with simulation results.
+            DataFrame with simulation results. Its columns are, in this order:
+            `agent_id`, `period`, `stage` (a model with stages), `regime_name`,
+            `own_member` (a model with a collective regime), `value`, the
+            `value_<member>` columns, the states in `state_names` order, the
+            actions in `action_names` order, then the further columns such as
+            `nested_policy_fallback` and `age`, and last the additional targets.
+            Targets that one regime computes keep the order in which they were
+            requested. Select columns by name, not by position.
 
         """
         resolved_targets = _resolve_targets(
@@ -742,7 +765,11 @@ def _collect_array_tree_leaf_sizes(
     silently — orbax serialises only the array entries.
     """
     leaves = _walk_tree(node=tree, path_parts=())
-    return tuple(sorted(leaves, key=lambda leaf: (-leaf.n_bytes, leaf.path)))
+    return tuple(sorted(leaves, key=_size_then_path))  # noqa: MOR006 - ties are broken by the unique path
+
+
+def _size_then_path(leaf: _ArrayTreeLeaf) -> tuple[int, str]:
+    return -leaf.n_bytes, leaf.path
 
 
 def _walk_tree(

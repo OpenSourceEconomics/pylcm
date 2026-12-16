@@ -211,7 +211,7 @@ def test_public_seedless_partial_frames_keep_original_rows_clock_and_fresh_param
             initial_conditions=initial, params=params
         )
         assert supplied is not None
-        direct = supplied.physical_inputs(
+        direct, _ = supplied.physical_inputs(
             regime=model._regimes["alive"],
             regime_name="alive",
             initial_states=canonical,

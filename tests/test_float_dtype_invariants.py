@@ -63,7 +63,7 @@ def test_build_initial_states_casts_user_int_to_canonical(x64_disabled: None) ->
             "age": jnp.asarray([18, 18], dtype=jnp.int32),
         }
     )
-    states_per_regime = build_initial_states(
+    states_per_regime, _ = build_initial_states(
         initial_states=initial_states,
         regimes=model._regimes,
     )
@@ -76,7 +76,7 @@ def test_build_initial_states_missing_continuous_fallback_dtype_is_canonical(
     """A missing continuous state falls back to a canonical-dtype array."""
     model = get_model(n_periods=3)
     # Supply a placeholder state to set n_agents without touching `wealth`.
-    states_per_regime = build_initial_states(
+    states_per_regime, _ = build_initial_states(
         initial_states=frozendict({"placeholder": jnp.asarray([0.0, 0.0])}),
         regimes=model._regimes,
     )
@@ -92,7 +92,7 @@ def test_build_initial_states_missing_continuous_fallback_values_are_nan(
     with zeros (or anything else representable) pass; assert the values.
     """
     model = get_model(n_periods=3)
-    states_per_regime = build_initial_states(
+    states_per_regime, _ = build_initial_states(
         initial_states=frozendict({"placeholder": jnp.asarray([0.0, 0.0])}),
         regimes=model._regimes,
     )

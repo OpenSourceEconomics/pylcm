@@ -38,7 +38,7 @@ from _lcm.execution.value_transfer import (
     ValueConsumerAddress,
     ValueInputChannel,
     ValueTransferKind,
-    apply_value_transfer_plan,
+    apply_value_transfer,
 )
 from _lcm.grids import categorical
 from _lcm.params.edges import regime_kernel_params
@@ -1785,7 +1785,8 @@ def shared_transfer_executions() -> list[tuple[int, ValueArtifactAddress]]:
     """Solve the partially distributed model once, recording each shared-transfer copy.
 
     Module-scoped so the two tests reading this fixture's result do not each
-    pay for a separate solve of the same model.
+    pay for a separate solve of the same model. The solve loop makes the shared
+    copies; a transfer that delivers the stored buffer makes none.
     """
     from _lcm.execution import value_transfer  # noqa: PLC0415
 
@@ -1798,7 +1799,7 @@ def shared_transfer_executions() -> list[tuple[int, ValueArtifactAddress]]:
         transfer: value_transfer.ResolvedValueTransfer,
         on_materialized: MaterializedTransferObserver | None = None,
     ) -> jax.Array:
-        if transfer.reused_by_several_consumers:
+        if transfer.reused_by_several_consumers and not transfer.delivers_stored_buffer:
             executed.append((transfer.source.source_period, transfer.target))
         return real(value=value, transfer=transfer, on_materialized=on_materialized)
 
@@ -1835,7 +1836,7 @@ def _disjoint_device_shared_transfer() -> tuple[
     """Drive a two-consumer shared transfer whose copy shares no source buffer.
 
     Drives the exact `PeriodTransferCache` / `BufferRegistry` /
-    `apply_value_transfer_plan` machinery a solve dispatches through, by hand,
+    `apply_value_transfer` machinery a solve dispatches through, by hand,
     with a stored value placed on this file's fourth real CPU device and a
     required layout replicated over the other three — disjoint device sets, so
     the copy shares no buffer with its source. A solve reaches the same shape
@@ -1868,12 +1869,8 @@ def _disjoint_device_shared_transfer() -> tuple[
     key = (transfer.target, transfer.source_sharding)
     registry = BufferRegistry()
     cache = PeriodTransferCache(consumer_counts=frozendict({key: 2}))
-    arguments = frozendict({"next_regime_to_V_arr": frozendict({"target": stored})})
-    apply_value_transfer_plan(arguments=arguments, plan=(transfer,), cache=cache)
-    copy = cache.get(transfer=transfer)
-    if copy is None:
-        msg = "The shared transfer plan produced no cached copy."
-        raise RuntimeError(msg)
+    copy = apply_value_transfer(value=stored, transfer=transfer)
+    cache = cache.with_copy(transfer=transfer, array=copy, stored=stored)
     return cache.registered_into(registry=registry), cache, key, copy
 
 
@@ -1890,7 +1887,7 @@ def test_a_disjoint_device_shared_copy_survives_its_first_consumers_commit() -> 
     """The copy stays alive while a second declared consumer has not yet committed."""
     _registry, cache, key, copy = _disjoint_device_shared_transfer()
 
-    cache.commit_consumer(
+    cache.with_committed_consumer(
         key=key,
         pending_outputs=(),
         registry=cache.registered_into(registry=BufferRegistry()),
@@ -1905,13 +1902,13 @@ def test_a_disjoint_device_shared_copy_is_deleted_after_its_last_consumers_commi
 ):
     """The copy is released once every declared consumer has committed."""
     _registry, cache, key, copy = _disjoint_device_shared_transfer()
-    cache.commit_consumer(
+    cache = cache.with_committed_consumer(
         key=key,
         pending_outputs=(),
         registry=cache.registered_into(registry=BufferRegistry()),
-    )
+    ).cache
 
-    cache.commit_consumer(
+    cache.with_committed_consumer(
         key=key,
         pending_outputs=(),
         registry=cache.registered_into(registry=BufferRegistry()),
@@ -2004,10 +2001,10 @@ def test_a_release_frees_every_shard_of_two_sharing_keys_exactly_once(
     registry = BufferRegistry()
     registry = registry.with_registered(array=stored, artifact="stored")
     registry = registry.with_registered(array=wider, artifact="wider")
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({"d": ("stored", "wider")})
     )
-    ledger.commit_successful_dispatch(dispatch="d")
+    ledger, _ = ledger.with_committed(dispatch="d")
 
     release_closed_artifacts(
         ledger=ledger,
@@ -2029,10 +2026,10 @@ def test_a_shard_two_eligible_keys_share_is_released_once() -> None:
     registry = BufferRegistry()
     registry = registry.with_registered(array=stored, artifact="stored")
     registry = registry.with_registered(array=wider, artifact="wider")
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({"d": ("stored", "wider")})
     )
-    ledger.commit_successful_dispatch(dispatch="d")
+    ledger, _ = ledger.with_committed(dispatch="d")
 
     records = release_closed_artifacts(
         ledger=ledger,

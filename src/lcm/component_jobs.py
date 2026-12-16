@@ -1344,10 +1344,11 @@ def _collected_simulation(
         msg = "The jobs' panels disagree in regimes, periods, leaves or dtypes."
         raise SolutionIntegrityError(msg)
     template = populated[0]
+    (width,) = widths
     shardings = _reference_shardings(
         model=model,
         plan=plan,
-        width=next(iter(widths)),
+        width=width,
         populated=populated,
     )
     fields_by_cell: dict[

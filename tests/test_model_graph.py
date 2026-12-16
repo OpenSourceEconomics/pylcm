@@ -26,7 +26,8 @@ from lcm.exceptions import (
 from lcm.initial_nodes import UserInitialNodes
 from lcm.regime import Regime
 from lcm.transition import ModelEdges
-from lcm.typing import FloatND, RegimeName, ScalarInt
+from lcm.typing import DataclassInstance, FloatND, RegimeName, ScalarInt
+from tests.hash_seed import run_with_hash_seed
 from tests.test_models import n_nbegm_toy
 
 
@@ -604,3 +605,94 @@ def test_law_whose_only_carrier_is_fixed_at_zero_probability_is_kept() -> None:
         enable_jit=False,
     )
     assert model.graph.solution.targets(step=0, source="work") == ("realized",)
+
+
+@categorical(ordered=False)
+class _ManyTargetsRegimeId:
+    work: ScalarInt
+    delta: ScalarInt
+    alpha: ScalarInt
+    charlie: ScalarInt
+    bravo: ScalarInt
+    realized: ScalarInt
+
+
+_PRUNED_TARGETS = ("delta", "alpha", "charlie", "bravo")
+
+
+@categorical(ordered=False)
+class _ManyTargetsRegimeIdWithoutBravo:
+    work: ScalarInt
+    delta: ScalarInt
+    alpha: ScalarInt
+    charlie: ScalarInt
+    realized: ScalarInt
+
+
+def _many_pruned_targets_model(
+    *, regime_id_class: type[DataclassInstance] = _ManyTargetsRegimeId
+) -> Model:
+    """A source whose four fixed-zero targets are declared out of name order."""
+    regimes = _graph_regimes()
+    return Model(
+        regimes={
+            "work": regimes["work"],
+            **dict.fromkeys(_PRUNED_TARGETS, regimes["perceived"]),
+            "realized": regimes["realized"],
+        },
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=regime_id_class,
+        initial_nodes=((0, "work"),),
+        edges={
+            "work": Transition(
+                targets={**dict.fromkeys(_PRUNED_TARGETS, 0), "realized": 0},
+                law={
+                    **{
+                        name: StochasticTransition(func=_mass)
+                        for name in _PRUNED_TARGETS
+                    },
+                    "realized": StochasticTransition(func=_probability_one),
+                },
+            )
+        },
+        fixed_params={"mass": 0.0},
+        enable_jit=False,
+    )
+
+
+def test_a_removed_target_the_regime_ids_do_not_name_is_refused_with_both_lists() -> (
+    None
+):
+    """The graph stage places such a target last; the model is then refused.
+
+    So the place it took never reaches a user, and the refusal lists the fields
+    of the id class next to the regime names.
+    """
+    with pytest.raises(
+        ModelInitializationError,
+        match=(
+            r"regime_id_cls fields must match regime names\.\nGot:\n"
+            r"regime_id_cls fields:\n"
+            r"    \['alpha', 'charlie', 'delta', 'realized', 'work'\]\n"
+            r"regime names:\n"
+            r"    \['alpha', 'bravo', 'charlie', 'delta', 'realized', 'work'\]\."
+        ),
+    ):
+        _many_pruned_targets_model(regime_id_class=_ManyTargetsRegimeIdWithoutBravo)
+
+
+@pytest.mark.parametrize("hash_seed", [1, 2])
+def test_pruned_edges_list_targets_in_declared_regime_order(hash_seed: int) -> None:
+    """The removed targets of one source follow the regime ids in every process."""
+    builder = _many_pruned_targets_model.__name__
+    script = (
+        f"from tests.test_model_graph import {builder}\n"
+        f"graph = {builder}().graph\n"
+        "report({side: [list(edge) for edge in graph.pruned_edges[side]]"
+        " for side in ('solve', 'simulate')})\n"
+    )
+    expected = [[0, "work", target] for target in _PRUNED_TARGETS]
+
+    got = run_with_hash_seed(script=script, hash_seed=hash_seed)
+
+    assert got == {"solve": expected, "simulate": expected}

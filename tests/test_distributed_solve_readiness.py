@@ -95,7 +95,7 @@ def test_actual_execution_and_copy_endpoints_determine_completion(  # noqa: PLR0
         layout=resolve_output_layout(
             core_key="producer", value_template=work, state_order=(), output_roles=VALUE
         ),
-        pending_work=owner,
+        _pending_work=owner,
     )
     second = PlannedCore(
         compiled=consumer,
@@ -108,7 +108,7 @@ def test_actual_execution_and_copy_endpoints_determine_completion(  # noqa: PLR0
             output_roles=VALUE,
         ),
         input_transfer_plan=(transfer,),
-        pending_work=owner,
+        _pending_work=owner,
     )
     assert work.devices() == {first_device}
     assert source.devices() == {source_device}

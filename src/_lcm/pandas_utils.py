@@ -1830,7 +1830,8 @@ def _validate_state_columns(
     missing = expected - state_columns
     if missing:
         required_by: dict[str, list[str]] = {name: [] for name in missing}
-        for regime_name in set(initial_regimes):
+        # The regimes a message names per state: sorted at the message boundary.
+        for regime_name in sorted(set(initial_regimes)):
             for name in user_regimes[regime_name].states:
                 if name in required_by:
                     required_by[name].append(regime_name)

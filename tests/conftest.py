@@ -29,7 +29,7 @@ from _lcm.execution.pending_work import PendingSolveWork
 from _lcm.execution.value_transfer import (
     MaterializedTransferObserver,
     ResolvedValueTransfer,
-    TransferCache,
+    SharedTransferCopies,
 )
 from _lcm.gated_edge import gated_edge_from_gate
 from _lcm.params.regime_template import create_edge_vocabulary
@@ -764,7 +764,7 @@ class ExecuteWithPendingWorkKwargs(TypedDict, closed=True):
     compiled: jax.stages.Compiled
     arguments: frozendict[ReferenceName, PytreeValue]
     transfers: tuple[ResolvedValueTransfer, ...]
-    cache: TransferCache | None
+    shared_copies: SharedTransferCopies | None
     donates: bool
 
 

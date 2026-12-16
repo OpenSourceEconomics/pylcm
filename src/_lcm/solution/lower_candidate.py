@@ -9,6 +9,7 @@ from _lcm.solution.backward_induction import (
     _build_base_state_action_spaces,
     _build_continuation_templates,
     _CoreCandidate,
+    _CoreTriple,
     _count_triples_per_lowering_key,
     _donated_arguments,
     _LazyCandidateFrontier,
@@ -90,7 +91,7 @@ def lower_period_candidate(
     )
     triple = candidate.regime, candidate.step, candidate.core
     rank = _find_candidate_rank(candidate=candidate, frontier=frontier)
-    selected = frontier.candidate(triple=triple, position=rank)
+    frontier, selected = frontier.candidate(triple=triple, position=rank)
     bound = frontier.bound(selected)
     resolved = bound.resolved
     donated = _donated_arguments(donations=bound.donations)
@@ -206,13 +207,15 @@ def _initial_wave_fanout(
     if rank != 0 or execution.device_memory_bytes is not None:
         return None
     source = _RankedCandidateSource(
-        frontier=frontier,
+        frontier_lengths=frontier.frontier_lengths,
         order=frontier.order,
         positions=frozendict(dict.fromkeys(frontier.order, 0)),
     )
-    wave_candidates = {
-        triple: source.candidate(triple=triple) for triple in source.pending()
-    }
+    wave_candidates: dict[_CoreTriple, _CoreCandidate] = {}
+    for triple in source.pending():
+        frontier, wave_candidates[triple] = source.candidate(
+            frontier=frontier, triple=triple
+        )
     # The frontier's keys are read once every wave candidate is bound.
     wave_lowering_keys = frozendict(
         {

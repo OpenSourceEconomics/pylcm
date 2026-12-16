@@ -19,6 +19,7 @@ are supplied.
 import dataclasses
 import inspect
 import itertools
+import operator
 import struct
 import threading
 from collections.abc import Callable, Hashable, Mapping
@@ -65,7 +66,7 @@ from _lcm.typing import (
     ShapeDtypePytree,
     TransitionFunction,
 )
-from _lcm.utils.containers import without_key
+from _lcm.utils.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName, RegimeName, ValueND
 
@@ -120,43 +121,40 @@ class _ProfiledOperation:
         return self.memory.reservation_bytes
 
 
+def same_value[T](value: T) -> T:
+    """Return `value`; the builder of a cache entry that is already made."""
+    return value
+
+
+def store_entry[K, V](*, cache: SharedCache[K, V], key: K, value: V) -> None:
+    """Store `value` under `key`, replacing any other entry."""
+    cache.get_or_build(
+        key=key, build=partial(same_value, value), accept=partial(operator.is_, value)
+    )
+
+
 @dataclasses.dataclass(frozen=True, kw_only=True, eq=False)
 class ProfiledSimulationOperations:
     """Reuse compiled pure operations while admitting every call independently."""
 
-    _cache: frozendict[Hashable, _ProfiledOperation] = dataclasses.field(
-        default=frozendict(), init=False, repr=False
+    _cache: SharedCache[Hashable, _ProfiledOperation] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False
     )
-    _in_flight: frozendict[Hashable, Future[_ProfiledOperation]] = dataclasses.field(
-        default=frozendict(), init=False, repr=False
+    _in_flight: SharedCache[Hashable, Future[_ProfiledOperation]] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False
     )
-    _builds: frozendict[Hashable, Callable[..., PytreeValue]] = dataclasses.field(
-        default=frozendict(), init=False, repr=False
+    _builds: SharedCache[Hashable, Callable[..., PytreeValue]] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False
     )
     """Callables composed by `built`, keyed by builder and input identities."""
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock, repr=False)
-    """Writers replace the private snapshots under it; readers take a snapshot."""
+    """Makes a lookup and the registration of a compilation one step; the caches
+    replace their own snapshots, and readers take one without it."""
 
     @property
     def cache(self) -> frozendict[Hashable, _ProfiledOperation]:
         """The compiled operations published so far."""
-        return self._cache
-
-    def _store(
-        self,
-        *,
-        cache: frozendict[Hashable, _ProfiledOperation] | None = None,
-        in_flight: frozendict[Hashable, Future[_ProfiledOperation]] | None = None,
-        builds: frozendict[Hashable, Callable[..., PytreeValue]] | None = None,
-    ) -> None:
-        """Replace the given snapshots; the caller holds `lock`."""
-        for name, value in (
-            ("_cache", cache),
-            ("_in_flight", in_flight),
-            ("_builds", builds),
-        ):
-            if value is not None:
-                object.__setattr__(self, name, value)
+        return self._cache.entries
 
     def dispatch(
         self,
@@ -397,10 +395,9 @@ class ProfiledSimulationOperations:
         if built is not None:
             return cast("T", built)
         composed = builder(**inputs)
-        with self.lock:
-            if key not in self._builds:
-                self._store(builds=self._builds | {key: composed})
-            return cast("T", self._builds[key])
+        return cast(
+            "T", self._builds.get_or_build(key=key, build=partial(same_value, composed))
+        )
 
     def compile_candidate(
         self,
@@ -420,7 +417,7 @@ class ProfiledSimulationOperations:
             owns_compilation = future is None
             if future is None:
                 future = Future()
-                self._store(in_flight=self._in_flight | {key: future})
+                store_entry(cache=self._in_flight, key=key, value=future)
         if not owns_compilation:
             return future.result()
         try:
@@ -438,14 +435,12 @@ class ProfiledSimulationOperations:
             )
         except BaseException as error:
             with self.lock:
-                self._store(in_flight=without_key(mapping=self._in_flight, key=key))
+                self._in_flight.discard(selected=partial(operator.eq, key))
                 future.set_exception(error)
             raise
         with self.lock:
-            self._store(
-                cache=self._cache | {key: compiled},
-                in_flight=without_key(mapping=self._in_flight, key=key),
-            )
+            store_entry(cache=self._cache, key=key, value=compiled)
+            self._in_flight.discard(selected=partial(operator.eq, key))
             future.set_result(compiled)
         return compiled
 
@@ -457,9 +452,7 @@ class ProfiledSimulationOperations:
                 compiled=executable, widths=frozendict({})
             ),
         )
-        with self.lock:
-            if key not in self._cache:
-                self._store(cache=self._cache | {key: compiled})
+        self._cache.get_or_build(key=key, build=partial(same_value, compiled))
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

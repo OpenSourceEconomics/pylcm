@@ -1202,7 +1202,10 @@ def _validate_external_route_authorities(
         required_artifacts=requirements.required_artifacts,
         producer_payload_types=producer_payload_types,
     )
-    matching = tuple(authorities[key] for key in requirements.required_artifacts)
+    matching = tuple(
+        authorities[key]
+        for key in requirements.required_artifacts  # noqa: MOR006 - read only by the three any(...) below
+    )
     if any(
         authority.descriptor.channel is not ArtifactChannel.REPLAY
         or authority.consumer_route != identity

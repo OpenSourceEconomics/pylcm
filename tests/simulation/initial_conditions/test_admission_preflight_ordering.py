@@ -278,6 +278,8 @@ def test_skipping_either_validation_family_breaks_a_real_refusal(
         }
         error_type = InvalidInitialConditionsError
         target = "_collect_feasibility_errors"
+        # No error, no details, no memory.
+        bypassed: tuple[tuple[tuple[()], None], None] | None = ((), None), None
     else:
 
         def invalid_probabilities(health: DiscreteState) -> FloatND:
@@ -292,13 +294,14 @@ def test_skipping_either_validation_family_breaks_a_real_refusal(
         }
         error_type = InvalidStateTransitionProbabilitiesError
         target = "validate_transitions"
+        bypassed = None
 
     def assert_rejected() -> None:
         with pytest.raises(error_type):
             _validate(model=model, initial=frozendict(initial))
 
     assert_rejected()
-    monkeypatch.setattr(initial_module, target, lambda **_kwargs: None)
+    monkeypatch.setattr(initial_module, target, lambda **_kwargs: bypassed)
     with pytest.raises(pytest.fail.Exception, match="DID NOT RAISE"):
         assert_rejected()
 

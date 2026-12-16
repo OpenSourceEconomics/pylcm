@@ -166,7 +166,8 @@ def _agent_extent(
             extents.add(shape[0])
     if len(extents) != 1:
         raise ValueError("Every agent operand must have the same leading extent.")
-    return next(iter(extents))
+    (extent,) = extents
+    return extent
 
 
 # keyword-only-exempt: library-callback=jax.shard_map

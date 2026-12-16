@@ -522,7 +522,8 @@ class ShockGroup:
                 raise ShockDeclarationError(
                     "Product rules must name exactly the continuous shocks."
                 )
-            for name in continuous:
+            # Which rule is refused first: sorted at the message boundary.
+            for name in sorted(continuous):
                 uniform = isinstance(self.shocks[name], Uniform)
                 if uniform != isinstance(self.nodes.rules[name], EqualSpacedUniform):
                     raise ShockDeclarationError(

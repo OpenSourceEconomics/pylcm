@@ -605,7 +605,8 @@ def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and compo
                     f"a function name, e.g., {{'function_name': {{'{key}': type}}}}"
                 )
             if key == "composition_action":
-                for path in _leaf_paths(val):
+                # Which path is refused first: sorted at the message boundary.
+                for path in sorted(_leaf_paths(val)):
                     if errors := path_segment_name_errors(
                         kind="Composition action parameter", names=path
                     ):

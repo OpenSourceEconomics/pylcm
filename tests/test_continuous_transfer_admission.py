@@ -45,6 +45,7 @@ from _lcm.execution.workspace_planning import (
     plan_workspace,
 )
 from _lcm.solution import backward_induction
+from _lcm.solution.solve_inputs import SolveInputMappings
 from _lcm.typing import PytreeValue
 from lcm.exceptions import ExecutionPlanningError
 from tests.conftest import ApplyValueTransferKwargs
@@ -211,18 +212,8 @@ def _resident(*, case: _Case, inventory: ResidentInventory) -> int:
 
 
 def _core(*, case: _Case, owner: PendingSolveWork, shared: bool) -> PlannedCore:
-    transfer = case.transfers[0]
-    cache = (
-        PeriodTransferCache(
-            consumer_counts=frozendict(
-                {(transfer.target, transfer.source_sharding): 1}
-            ),
-            before_delete=owner.before_delete,
-        )
-        if shared
-        else None
-    )
-    return PlannedCore(
+    """The core, with its shared copy made the way the solve loop makes it."""
+    core = PlannedCore(
         compiled=case.executable,
         name="main",
         tile_widths=frozendict({}),
@@ -233,9 +224,27 @@ def _core(*, case: _Case, owner: PendingSolveWork, shared: bool) -> PlannedCore:
             output_roles=VALUE,
         ),
         input_transfer_plan=case.transfers,
-        transfer_cache=cache,
+        _pending_work=owner,
+    )
+    if not shared:
+        return core
+    transfer = case.transfers[0]
+    prepared = backward_induction._prepare_shared_transfer_copies(
+        cores=frozendict({"main": core}),
+        cache=PeriodTransferCache(
+            consumer_counts=frozendict(
+                {(transfer.target, transfer.source_sharding): 1}
+            ),
+            before_delete=owner.before_delete,
+        ),
+        inputs=SolveInputMappings(
+            next_regime_to_V_arr=frozendict({"done": case.source}),
+            next_regime_to_continuation=frozendict({}),
+            next_edge_to_V_arr=frozendict({}),
+        ),
         pending_work=owner,
     )
+    return dataclasses.replace(core, shared_copies=prepared.shared_copies)
 
 
 @pytest.mark.parametrize("shared", [False, True])
@@ -306,11 +315,15 @@ def test_pruned_full_replicas_and_scratch_have_an_exact_admission_threshold(
     assert dispatches == []
     owner = PendingSolveWork()
     try:
-        # Each consumer reads its own owner: a backend is free to back two
-        # replicas of one source with a single physical allocation, which the
-        # byte oracle then unions into one charge by construction.
+        # Unshared, each consumer reads its own owner: a backend is free to
+        # back two replicas of one source with a single physical allocation,
+        # which the byte oracle then unions into one charge by construction.
+        # Shared, both consumers read the one stored artifact the copy was
+        # made from.
         result = _core(case=case, owner=owner, shared=shared)(
-            values=frozendict({"first": case.source, "second": case.extra})
+            values=frozendict(
+                {"first": case.source, "second": case.source if shared else case.extra}
+            )
         )
         jax.block_until_ready((result, copies))
         assert dispatches == [True]

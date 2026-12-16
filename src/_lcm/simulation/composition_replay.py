@@ -33,10 +33,13 @@ from _lcm.simulation.current_iid_overrides import (
     CurrentIIDOverrides,
     gather_current_iid_overrides,
 )
-from _lcm.simulation.memory import SimulationMemory, run_simulation_operation
-from _lcm.simulation.runtime import SimulationRuntime, execute_simulation_program
+from _lcm.simulation.memory import (
+    SimulationMemory,
+    execute_unit_program,
+    read_value,
+    run_simulation_operation,
+)
 from _lcm.simulation.taste_stream import prepare_decision_taste_keys
-from _lcm.simulation.unit_executor import SimulationUnitExecutor
 from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.solution.host_values import StoredValues
 from _lcm.solution.landing_counts import fail_on_query_landings
@@ -90,9 +93,18 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         {}
     ),
 ) -> tuple[
-    StatesPerRegime, IntND, IntND, frozendict[RegimeName, PreparedCompositionDecision]
+    StatesPerRegime,
+    IntND,
+    IntND,
+    frozendict[RegimeName, PreparedCompositionDecision],
+    PeriodSimulationReads,
+    SimulationMemory | None,
 ]:
-    """Choose at entry, route simultaneously, reveal, then prepare final actions."""
+    """Choose at entry, route simultaneously, reveal, then prepare final actions.
+
+    Also returns the period's reads, holding every value the queries read, and
+    the memory holding every intermediate.
+    """
     actors = frozendict(
         {
             name: regime
@@ -101,7 +113,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         }
     )
     if not actors:
-        return states, regime_ids, roles, frozendict({})
+        return states, regime_ids, roles, frozendict({}), owner, memory
     actor_order = tuple(
         by_position(items=actors, position=lambda name: actors[name].regime_id)
     )
@@ -117,7 +129,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             "Current composition action innovations do not cover grouped agent rows."
         )
     names = frozenset(shock for _, binding in bindings for shock in binding.group.order)
-    keys = (
+    keys, memory = (
         prepare_current_iid_keys(
             names=names,
             key=key,
@@ -127,7 +139,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             memory=memory,
         )
         if isinstance(agent_slice, slice)
-        else frozendict({})
+        else (frozendict({}), memory)
     )
     taste_banks = {}
     overrides = gather_current_iid_overrides(
@@ -139,7 +151,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     for name in actor_order:
         regime = actors[name]
         if regime.has_taste_shocks and isinstance(agent_slice, slice):
-            _, taste_banks[name] = prepare_decision_taste_keys(
+            _, taste_banks[name], memory = prepare_decision_taste_keys(
                 key=key,
                 taste_key=taste_key,
                 taste_address=taste_addresses.get((period, name)),
@@ -159,10 +171,10 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         plan = regime.simulation.composition_queries[period]
         if plan.full is None:
             continue
-        holders = regime_mask(
+        holders, memory = regime_mask(
             regime_ids=regime_ids, regime_id=regime_names_to_ids[name], memory=memory
         )
-        arguments = _query_arguments(
+        arguments, owner, memory = _query_arguments(
             plan=plan,
             queries=plan.full,
             states=states[name],
@@ -171,11 +183,12 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             ages=ages,
             values=values,
             owner=owner,
+            memory=memory,
             unit=name,
             family="exit_full",
             regime=regime,
         )
-        output = _dispatch(
+        output, memory = _dispatch(
             regime=regime,
             family="exit_full",
             period=period,
@@ -213,7 +226,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         )
         frame = CurrentIIDDrawFrame(*frame_payload)
         originals[name] = (answer, frame)
-        _check_answer(
+        memory = _check_answer(
             queries=plan.full,
             answer=answer,
             frame=frame,
@@ -251,56 +264,58 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 )
             )
     decisions = frozendict({name: record[0][1] for name, record in originals.items()})
-    final_ids, final_roles, final_states, moved, paid = run_simulation_operation(
-        memory=memory,
-        function=route_original_agents,
-        arguments=frozendict(
-            {
-                "original_regime_ids": regime_ids,
-                "original_roles": roles,
-                "original_states": states,
-                "decisions": decisions,
-                "projections": frozendict(projected),
-                "adjustments": frozendict(adjustments),
-                "regime_ids": regime_names_to_ids,
-            }
-        ),
-        static_arguments=frozendict(
-            {
-                "state_updates": tuple(state_updates),
-                "routes": tuple(
-                    (
-                        route.source,
-                        route.target,
-                        route.identifier,
-                        route.source_role,
-                        route.target_role,
-                        route.projection,
-                    )
-                    for route in routes
-                ),
-            }
-        ),
-        agent_arg_names=(
-            "original_regime_ids",
-            "original_roles",
-            "original_states",
-            "decisions",
-            "projections",
-            "adjustments",
-        ),
-        agent_outputs=True,
+    (final_ids, final_roles, final_states, moved, paid), memory = (
+        run_simulation_operation(
+            memory=memory,
+            function=route_original_agents,
+            arguments=frozendict(
+                {
+                    "original_regime_ids": regime_ids,
+                    "original_roles": roles,
+                    "original_states": states,
+                    "decisions": decisions,
+                    "projections": frozendict(projected),
+                    "adjustments": frozendict(adjustments),
+                    "regime_ids": regime_names_to_ids,
+                }
+            ),
+            static_arguments=frozendict(
+                {
+                    "state_updates": tuple(state_updates),
+                    "routes": tuple(
+                        (
+                            route.source,
+                            route.target,
+                            route.identifier,
+                            route.source_role,
+                            route.target_role,
+                            route.projection,
+                        )
+                        for route in routes
+                    ),
+                }
+            ),
+            agent_arg_names=(
+                "original_regime_ids",
+                "original_roles",
+                "original_states",
+                "decisions",
+                "projections",
+                "adjustments",
+            ),
+            agent_outputs=True,
+        )
     )
     final_states = dict(final_states)
     source_order = tuple(name for name in actor_order if name in originals)
-    bases = _merge_bases(
+    bases, memory = _merge_bases(
         source_order=source_order,
         originals=frozendict(originals),
         regime_ids=regime_ids,
         regime_names_to_ids=regime_names_to_ids,
         memory=memory,
     )
-    produced = run_simulation_operation(
+    produced, memory = run_simulation_operation(
         memory=memory,
         function=_original_produced,
         arguments=frozendict(
@@ -338,7 +353,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         queries = plan.participating[name]
         # The source Full draw chose the composition action or the exact stay action
         # once. Only movers reveal and act, in the problem their move was priced at.
-        holders = run_simulation_operation(
+        holders, memory = run_simulation_operation(
             memory=memory,
             function=_moving_actor_rows,
             arguments=frozendict(
@@ -351,7 +366,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             agent_arg_names=("moved", "regime_ids"),
             agent_outputs=True,
         )
-        arguments = _query_arguments(
+        arguments, owner, memory = _query_arguments(
             plan=plan,
             queries=queries,
             states=final_states[name],
@@ -360,6 +375,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             ages=ages,
             values=values,
             owner=owner,
+            memory=memory,
             unit=name,
             family="exit_participating",
             regime=regime,
@@ -367,7 +383,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         query_taste_keys = frozendict(
             {queries.root: taste_banks[name]} if name in taste_banks else {}
         )
-        output = _dispatch(
+        output, memory = _dispatch(
             regime=regime,
             family="exit_participating",
             period=period,
@@ -415,7 +431,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             "ParticipatingCompositionOutput", output
         )
         frame = CurrentIIDDrawFrame(*frame_payload)
-        _check_answer(
+        memory = _check_answer(
             queries=queries,
             answer=answer,
             frame=frame,
@@ -427,7 +443,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             refusal="the final current-period policy has no feasible action",
         )
         if selected_states:
-            final_states[name] = run_simulation_operation(
+            final_states[name], memory = run_simulation_operation(
                 memory=memory,
                 function=apply_retained_state_updates,
                 arguments=frozendict(
@@ -445,7 +461,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         reporting_sources = {name} | {
             route.source for route in routes if route.target == name
         }
-        selected = run_simulation_operation(
+        selected, memory = run_simulation_operation(
             memory=memory,
             function=_final_decision,
             static_arguments=frozendict(
@@ -521,6 +537,8 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         final_ids,
         final_roles,
         frozendict(prepared),
+        owner,
+        memory,
     )
 
 
@@ -564,10 +582,15 @@ def _query_arguments(
     ages: TimeAxis,
     values: StoredValues,
     owner: PeriodSimulationReads,
+    memory: SimulationMemory | None,
     unit: RegimeName,
     family: str,
     regime: Regime,
-) -> frozendict[QueryKey, QueryArguments]:
+) -> tuple[
+    frozendict[QueryKey, QueryArguments], PeriodSimulationReads, SimulationMemory | None
+]:
+    """Return the query operands with every declared value read placed, the reads
+    and the memory charging them."""
     context = queries.definitions[queries.root].context
     rows = queries.arguments(
         context=SolveBuildContext(
@@ -598,11 +621,13 @@ def _query_arguments(
             raise ExecutionPlanningError(
                 "Composition action replay needs canonical regime-value query operands."
             )
-        array = owner.read(unit=unit, read=read, value=stored)
+        array, owner, memory = read_value(
+            reads=owner, memory=memory, unit=unit, read=read, value=stored
+        )
         arguments = _with_query_read(
             arguments=arguments, path=read.source.path, array=array
         )
-    return arguments
+    return arguments, owner, memory
 
 
 def _has_concrete_leaves(
@@ -669,35 +694,18 @@ def _dispatch(
     n_agents: int,
     memory: SimulationMemory | None,
     roots: PytreeValue,
-) -> PytreeValue:
-    programs = regime.simulation.programs
-    if memory is None:
-        return execute_simulation_program(
-            programs=programs,
-            family=family,
-            period=period,
-            arguments=arguments,
-            n_agents=n_agents,
-        )
-    # Native query outputs have array leaves, including resolved law operands.
-    memory.unit_inputs = cast("ArrayTree", roots)
-    executor = SimulationUnitExecutor(
-        runtime=cast("SimulationRuntime", programs.executor),
-        live_footprint=memory.budget_snapshot,
-        budget_devices=memory.devices,
-        axis_widths=memory.axis_widths,
-        on_output=memory.hold,
+) -> tuple[PytreeValue, SimulationMemory | None]:
+    if memory is not None:
+        # Native query outputs have array leaves, including resolved law operands.
+        memory = memory.with_unit_inputs(tree=cast("ArrayTree", roots))
+    return execute_unit_program(
+        programs=regime.simulation.programs,
+        family=family,
+        period=period,
+        arguments=arguments,
+        n_agents=n_agents,
+        memory=memory,
     )
-    try:
-        return execute_simulation_program(
-            programs=replace(programs, executor=executor),
-            family=family,
-            period=period,
-            arguments=arguments,
-            n_agents=n_agents,
-        )
-    finally:
-        executor.close()
 
 
 def _answer_status(
@@ -729,8 +737,8 @@ def _check_answer(
     period: int,
     states: frozendict[str, FloatND | IntND],
     refusal: str,
-) -> None:
-    invalid, empty = run_simulation_operation(
+) -> SimulationMemory | None:
+    (invalid, empty), memory = run_simulation_operation(
         memory=memory,
         function=_answer_status,
         arguments=frozendict(
@@ -754,7 +762,7 @@ def _check_answer(
             f"Regime '{regime_name}', period {period}, state {state}: {refusal}."
         )
     if queries.landing_checks:
-        totals = run_simulation_operation(
+        totals, memory = run_simulation_operation(
             memory=memory,
             function=_query_reached_landing_totals,
             arguments=frozendict({"counts": answer[4], "holders": holders}),
@@ -762,6 +770,7 @@ def _check_answer(
         fail_on_query_landings(
             totals=totals, checks=queries.landing_checks, phase="simulate"
         )
+    return memory
 
 
 def _merge_bases(
@@ -771,7 +780,7 @@ def _merge_bases(
     regime_ids: IntND,
     regime_names_to_ids: RegimeNamesToIds,
     memory: SimulationMemory | None,
-) -> frozendict[str, FloatND]:
+) -> tuple[frozendict[str, FloatND], SimulationMemory | None]:
     return run_simulation_operation(
         memory=memory,
         function=_original_bases,

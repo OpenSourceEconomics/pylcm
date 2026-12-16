@@ -1,6 +1,6 @@
 """Public `Model` methods for validating initial conditions without simulating."""
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator
 from fractions import Fraction
 from inspect import signature
 
@@ -884,8 +884,8 @@ def test_seeded_entry_preflight_and_native_replay_use_the_same_frame(
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
         memory: SimulationMemory | None,
-    ) -> Mapping[ReferenceName, FloatND | IntND]:
-        physical = produce(
+    ) -> tuple[frozendict[ReferenceName, FloatND | IntND], SimulationMemory | None]:
+        physical, memory = produce(
             self,
             regime=regime,
             regime_name=regime_name,
@@ -899,7 +899,7 @@ def test_seeded_entry_preflight_and_native_replay_use_the_same_frame(
         providers.append(self)
         for row, value in zip(indices, np.asarray(physical["eps"]), strict=True):
             observed[row] = float(value)
-        return physical
+        return physical, memory
 
     monkeypatch.setattr(SeededEntryFrames, "physical_inputs", record)
     initial = _tagged_entry_initial(model=model, value=None)
@@ -924,7 +924,7 @@ def test_seeded_entry_preflight_and_native_replay_use_the_same_frame(
     canonical, _, _ = model._canonical_feasibility_inputs(
         initial_conditions=initial, params={}
     )
-    selected = produce(
+    selected, _ = produce(
         providers[0],
         regime=model._regimes["alive"],
         regime_name="alive",
@@ -962,8 +962,8 @@ def test_jitted_entry_preflight_matches_original_native_replay(
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
         memory: SimulationMemory | None,
-    ) -> Mapping[ReferenceName, FloatND | IntND]:
-        physical = produce(
+    ) -> tuple[frozendict[ReferenceName, FloatND | IntND], SimulationMemory | None]:
+        physical, memory = produce(
             self,
             regime=regime,
             regime_name=regime_name,
@@ -976,7 +976,7 @@ def test_jitted_entry_preflight_matches_original_native_replay(
         )
         for row, value in zip(indices, np.asarray(physical["eps"]), strict=True):
             observed[row] = float(value)
-        return physical
+        return physical, memory
 
     monkeypatch.setattr(SeededEntryFrames, "physical_inputs", record)
     initial = _tagged_entry_initial(
@@ -1119,7 +1119,7 @@ def test_entry_law_context_matches_native_clock_and_period_dtype(
         seed=29,
         overrides=None,
     )
-    direct = provider.physical_inputs(
+    direct, _ = provider.physical_inputs(
         regime=model._regimes["alive"],
         regime_name="alive",
         initial_states=canonical,

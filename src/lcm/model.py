@@ -46,7 +46,11 @@ from _lcm.entry_validation import (
     fail_if_arguments_mistyped,
     fail_if_mistyped,
 )
-from _lcm.execution.core_program import CoreProgram, core_program_graph
+from _lcm.execution.core_program import (
+    CoreArguments,
+    CoreProgram,
+    core_program_graph,
+)
 from _lcm.execution.execution_plan import (
     ResolvedExecution,
     fail_if_axis_widths_name_undeclared_axes,
@@ -213,7 +217,7 @@ from _lcm.simulation.residency import (
     union_buffer_footprints,
 )
 from _lcm.simulation.result_metadata import _get_output_dtypes
-from _lcm.simulation.runtime import SimulationRuntime
+from _lcm.simulation.runtime import SimulationDispatchContext, SimulationRuntime
 from _lcm.simulation.shock_paths import (
     bind_shock_path_programs,
     fail_if_an_initial_process_code_is_off_node,
@@ -230,7 +234,6 @@ from _lcm.simulation.simulate import (
 )
 from _lcm.simulation.time_inputs import lower_initial_time
 from _lcm.simulation.transitions import create_regime_state_action_space
-from _lcm.simulation.unit_executor import SimulationUnitExecutor
 from _lcm.simulation.value_placement import simulation_value_sharding
 from _lcm.solution.artifacts import (
     OwnedSolutionView,
@@ -4849,7 +4852,7 @@ class Model:
             node_input_memory = (
                 None
                 if entry_allocations is None
-                else SimulationMemory(
+                else SimulationMemory.open(
                     budget_bytes=entry_allocations.budget_bytes,
                     devices=entry_allocations.devices,
                     agent_devices=entry_allocations.devices[:1],
@@ -4858,7 +4861,8 @@ class Model:
                     inputs=entry_allocations.snapshot(),
                 )
             )
-            initial_conditions, shock_paths, seed, node_axis_inputs = (
+            # The memory only charges the lowering; nothing reads it after.
+            (initial_conditions, shock_paths, seed, node_axis_inputs), _ = (
                 self._node_axis_adapter.lower_simulation_inputs(
                     initial_conditions=initial_conditions,
                     shock_paths=shock_paths,
@@ -4892,8 +4896,6 @@ class Model:
                     if isinstance(initial_conditions, Mapping)
                     else (),
                 )
-            if node_input_memory is not None:
-                node_input_memory.close_unit()
         initial_conditions, current_entries, current_paths, shock_paths = (
             split_current_iid_inputs(
                 initial=initial_conditions,
@@ -4949,7 +4951,7 @@ class Model:
                         )
                     process_grid_resolver.seal()
                 if entry_allocations is not None:
-                    selection_memory = SimulationMemory(
+                    selection_memory = SimulationMemory.open(
                         budget_bytes=entry_allocations.budget_bytes,
                         devices=entry_allocations.devices,
                         agent_devices=entry_allocations.devices[:1],
@@ -5887,28 +5889,38 @@ class Model:
                 allocations=allocations,
                 call_roots=(states, space.states, grids),
             )
-        unit = None
+        # A budgeted lookup dispatches its one program against the entry owner's
+        # inventory and this call's own arrays, on these devices.
+        dispatch = executor.dispatch
+        lookup_devices: _LookupDevices | None = None
         if allocations is not None and isinstance(executor, SimulationRuntime):
             call_live = functools.partial(
                 _lookup_live_footprint,
                 allocations=allocations,
                 call_roots=(states, space.states, grids, next_V, references),
             )
-            unit = SimulationUnitExecutor(
-                runtime=executor,
-                live_footprint=call_live,
-                budget_devices=resolve_budget_devices(
+            lookup_devices = _LookupDevices(
+                agent=executor.agent_devices,
+                budget=resolve_budget_devices(
                     execution_devices=executor.agent_devices, live=call_live()
                 ),
             )
-            executor = unit
+            if executor.execution.device_memory_bytes is not None:
+                dispatch = functools.partial(
+                    _dispatch_budgeted_lookup,
+                    runtime=executor,
+                    residency=SimulationDispatchContext(
+                        live_footprint=call_live,
+                        budget_devices=lookup_devices.budget,
+                    ),
+                )
         # A regime `simulate` decides from its published EGM policy is looked up
         # the same way; the grid argmax below answers only the rows whose read
         # is rejected. Restricted action grids and kept intermediates take the
         # grid argmax over the requested grid instead.
         policy_first = None
         if reads_policy_first and not keep_intermediates and action_grids is None:
-            policy_actions, policy_value, accepted = _read_egm_policy_first(
+            (policy_actions, policy_value, accepted), _ = _read_egm_policy_first(
                 regime=runtime_regime,
                 sim_policy=cast("EGMSimPolicy | NBEGMGridPolicy", sim_policy),
                 states=frozendict({name: jnp.asarray(s) for name, s in states.items()}),
@@ -5928,8 +5940,6 @@ class Model:
             # the regime's member axis.
             policy_first = (policy_actions, policy_value[..., None], accepted)
             if bool(jnp.all(policy_first[2])):
-                if unit is not None:
-                    unit.close()
                 return _trim_lookup_rows(
                     lookup=PolicyLookup(
                         action_names=space.action_names,
@@ -5946,7 +5956,7 @@ class Model:
                     ),
                     n_rows=n_query_rows,
                     allocations=allocations,
-                    unit=unit,
+                    devices=lookup_devices,
                     call_roots=(states, space.states, grids),
                 )
         # Taken after the runtime regimes above, which take the same lock, and
@@ -5972,7 +5982,7 @@ class Model:
         outputs = _array_outputs(
             consume_runtime_bound_outputs(
                 outputs=_array_outputs(
-                    executor.dispatch(
+                    dispatch(
                         program=program,
                         period=period,
                         n_agents=n_rows,
@@ -6043,7 +6053,7 @@ class Model:
             period=period,
         )
         lookup_grids = tuple(grids[name] for name in decoded_names)
-        if unit is None or allocations is None:
+        if lookup_devices is None or allocations is None:
             decoded_values = _lookup_values_from_indices(
                 flat_indices=indices, grids=lookup_grids
             )
@@ -6057,18 +6067,17 @@ class Model:
                     # The one row of a stateless query is not divisible across
                     # agent devices, so it is decoded replicated.
                     agent_arg_names=("flat_indices",) if space.states else (),
-                    devices=unit.runtime.agent_devices,
+                    devices=lookup_devices.agent,
                     live_footprint=functools.partial(
                         _lookup_live_footprint,
                         allocations=allocations,
                         call_roots=(states, space.states, grids, outputs),
                     ),
-                    budget_devices=unit.budget_devices,
+                    budget_devices=lookup_devices.budget,
                     budget_bytes=allocations.budget_bytes,
                 ),
             )
             jax.block_until_ready(decoded_values)
-            unit.close()
         value = by_role[DECISION_VALUE]
         actions = key_by_names(names=decoded_names, values=decoded_values)
         if policy_first is not None:
@@ -6096,7 +6105,7 @@ class Model:
             ),
             n_rows=n_query_rows,
             allocations=allocations,
-            unit=unit,
+            devices=lookup_devices,
             call_roots=(states, space.states, grids, outputs),
         )
 
@@ -7321,7 +7330,7 @@ def _validate_sharded_state_capability(
     )
     if len(sharded_states) != 1:
         raise ExecutionPlanningError(message)
-    name = next(iter(sharded_states))
+    (name,) = sharded_states
     grid = model_states[name]
     if not _is_concrete_sharded_grid(grid):
         raise ExecutionPlanningError(message)
@@ -7639,7 +7648,7 @@ def _fail_if_a_queried_state_has_no_feasible_action(
     empty_rows = np.flatnonzero(queried < 0)
     if empty_rows.size == 0:
         return
-    state = physical_state_at_row(
+    state, _ = physical_state_at_row(
         regime=regime,
         states=states,
         row=int(empty_rows[0]),
@@ -7653,12 +7662,47 @@ def _fail_if_a_queried_state_has_no_feasible_action(
     raise NoFeasibleActionError(msg)
 
 
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _LookupDevices:
+    """The devices one budgeted policy lookup runs on and is charged on."""
+
+    agent: tuple[jax.Device, ...]
+    """Devices the queried rows are split over."""
+    budget: tuple[jax.Device, ...]
+    """Devices whose live bytes count against the budget."""
+
+
+def _dispatch_budgeted_lookup(
+    *,
+    runtime: SimulationRuntime,
+    residency: SimulationDispatchContext,
+    program: CoreProgram,
+    arguments: CoreArguments,
+    period: int,
+    n_agents: int,
+) -> PytreeValue:
+    """Dispatch a lookup's program within the budget and finish it.
+
+    The output is complete on return, so the admissions that follow measure it
+    among the call's arrays.
+    """
+    result = runtime.dispatch(
+        program=program,
+        arguments=arguments,
+        period=period,
+        n_agents=n_agents,
+        residency=residency,
+    )
+    jax.block_until_ready(result)
+    return result
+
+
 def _trim_lookup_rows(
     *,
     lookup: PolicyLookup,
     n_rows: int | None,
     allocations: SimulationEntryAllocations | None,
-    unit: SimulationUnitExecutor | None,
+    devices: _LookupDevices | None,
     call_roots: PytreeValue,
 ) -> PolicyLookup:
     """Keep the leading `n_rows` rows of every lookup output; `None` keeps all.
@@ -7667,13 +7711,13 @@ def _trim_lookup_rows(
     """
     if n_rows is None:
         return lookup
-    if allocations is None or unit is None:
+    if allocations is None or devices is None:
         return _map_lookup_arrays(lookup=lookup, func=lambda array: array[:n_rows])
     return _admit_trimmed_lookup_rows(
         lookup=lookup,
         n_rows=n_rows,
         allocations=allocations,
-        unit=unit,
+        devices=devices,
         call_roots=call_roots,
     )
 
@@ -7683,7 +7727,7 @@ def _admit_trimmed_lookup_rows(
     lookup: PolicyLookup,
     n_rows: int,
     allocations: SimulationEntryAllocations,
-    unit: SimulationUnitExecutor,
+    devices: _LookupDevices,
     call_roots: PytreeValue,
 ) -> PolicyLookup:
     """Trim a budgeted lookup's padded rows, admitting each trimmed output first.
@@ -7704,7 +7748,7 @@ def _admit_trimmed_lookup_rows(
                 arguments=frozendict({"array": array}),
                 static_arguments=frozendict({"n_rows": n_rows}),
                 agent_arg_names=("array",),
-                devices=unit.runtime.agent_devices,
+                devices=devices.agent,
                 live_footprint=functools.partial(
                     _lookup_live_footprint,
                     allocations=allocations,
@@ -7718,7 +7762,7 @@ def _admit_trimmed_lookup_rows(
                         tuple(kept),
                     ),
                 ),
-                budget_devices=unit.budget_devices,
+                budget_devices=devices.budget,
                 budget_bytes=allocations.budget_bytes,
             ),
         )

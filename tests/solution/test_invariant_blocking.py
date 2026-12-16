@@ -24,7 +24,7 @@ from _lcm.execution.execution_plan import CorePlanRecord
 from _lcm.execution.scheduler import (
     BufferRegistry,
     PeriodTransferCache,
-    ReleaseOutcome,
+    TransferCommit,
 )
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.solution import backward_induction
@@ -886,7 +886,7 @@ def test_a_type_view_two_carriers_share_is_released_after_the_second_commit(
 ) -> None:
     """Each type's shared terminal view is freed once, by its last reader."""
     commits: list[tuple[tuple[Hashable, Hashable], int]] = []
-    commit = PeriodTransferCache.commit_consumer
+    commit = PeriodTransferCache.with_committed_consumer
 
     # keyword-only-exempt: primary-argument=self
     def observed(
@@ -895,14 +895,14 @@ def test_a_type_view_two_carriers_share_is_released_after_the_second_commit(
         key: tuple[Hashable, Hashable],
         pending_outputs: tuple[jax.Array, ...],
         registry: BufferRegistry,
-    ) -> ReleaseOutcome:
+    ) -> TransferCommit:
         released = commit(
             self, key=key, pending_outputs=pending_outputs, registry=registry
         )
-        commits.append((key, len(released.records)))
+        commits.append((key, len(released.outcome.records)))
         return released
 
-    monkeypatch.setattr(PeriodTransferCache, "commit_consumer", observed)
+    monkeypatch.setattr(PeriodTransferCache, "with_committed_consumer", observed)
     # One device: the carriers share a layout, so each type's view is one copy
     # both read. On several devices they sit on different devices and each
     # reads its own copy, which no shared-transfer commit counts.

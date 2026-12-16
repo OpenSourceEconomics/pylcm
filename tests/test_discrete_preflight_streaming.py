@@ -287,7 +287,7 @@ def test_public_enabled_and_serial_paths_keep_the_actual_memory_owner(
     monkeypatch: pytest.MonkeyPatch,
     invalid: bool,
 ) -> None:
-    """Real compact admission sees the same caller owner on invalid serial retry."""
+    """Real compact admission runs on the caller's memory, also on serial retry."""
     model = _streaming_model(invalid=invalid, budget=128 * 1024 * 1024)
     owners: list[SimulationMemory] = []
     admitted: list[SimulationMemory] = []
@@ -332,7 +332,14 @@ def test_public_enabled_and_serial_paths_keep_the_actual_memory_owner(
         model.validate_transitions(params={"discount_factor": 1.0})
     assert owners
     assert admitted
-    assert all(owner is owners[0] for owner in admitted)
+    # The memory is a value threaded through the checks: every admission runs on
+    # a successor of the caller's memory, never on a fresh one.
+    assert all(
+        memory.operations is owners[0].operations
+        and memory.inputs is owners[0].inputs
+        and memory.budget_bytes == owners[0].budget_bytes
+        for memory in admitted
+    )
 
 
 def test_zero_mass_declared_support_still_checks_its_raw_code(

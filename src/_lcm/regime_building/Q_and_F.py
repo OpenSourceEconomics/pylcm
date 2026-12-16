@@ -743,7 +743,7 @@ class _TerminalCollectiveQAndF:
     utilities_and_F: Callable[..., UtilitiesAndF]
     """Every member's utility and the shared feasibility at the cell."""
     arg_names: tuple[ReferenceName, ...]
-    """The published argument names, in order."""
+    """The published argument names, sorted by name."""
 
     @functools.cached_property
     def shared_evaluations(self) -> SharedEvaluations:
@@ -1530,7 +1530,7 @@ class _CollectiveQAndF:
     build_W_kwargs: Callable[[QAndFKwargs], EconFunctionKwargs]
     """Assembles `W`'s further arguments from the cell."""
     arg_names: tuple[ReferenceName, ...]
-    """The published argument names, in order."""
+    """The published argument names, sorted by name."""
     continuation_reads: frozenset[str] | None
     """Every argument the continuation reads from the cell, or `None` if unknown.
 
@@ -5174,7 +5174,10 @@ def _get_arg_names_of_Q_and_F(
     include: frozenset[str] = frozenset(),
     exclude: frozenset[str] = frozenset(),
 ) -> tuple[str, ...]:
-    """Get the argument names of the dependencies.
+    """Get the argument names of the dependencies, sorted by name.
+
+    The names come from several functions and from sets of parameter names, which
+    declare no common order.
 
     Args:
         deps: Tuple of dependencies.
@@ -5183,10 +5186,10 @@ def _get_arg_names_of_Q_and_F(
 
     Returns:
         The union of the argument names in deps and include, except for those in
-        exclude.
+        exclude, sorted by name.
 
     """
-    return tuple((get_union_of_args(*deps) | include) - exclude)
+    return tuple(sorted((get_union_of_args(*deps) | include) - exclude))
 
 
 def _get_joint_weights_function(

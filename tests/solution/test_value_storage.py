@@ -54,6 +54,7 @@ from _lcm.solution import backward_induction, block_major, diagnostics, host_val
 from _lcm.solution.host_values import HostValueEntry, copy_values_to_host
 from _lcm.solution.result_snapshot import own_value_store
 from _lcm.typing import (
+    ArrayTree,
     ArtifactPayload,
     JSONValue,
     PeriodToRegimeToSimulationPolicy,
@@ -115,6 +116,14 @@ _MODELS = pytest.mark.parametrize(
 
 # What a read-through view reads and hands out, for wrappers of its reads.
 type _Stored = jax.Array | SimulationPolicy | DiskValueEntry | DiskPolicyEntry
+
+
+def _has_copy(
+    *, copies: host_values._RecentDeviceCopies, period: int, regime: RegimeName
+) -> bool:
+    """Tell whether a copy of one stored value is kept or being read."""
+    kept = copies._periods.get(period)
+    return kept is not None and kept.get(regime) is not None
 
 
 def _host() -> ExecutionConfig:
@@ -283,7 +292,7 @@ def test_lookup_policy_reads_only_the_periods_it_needs(
         regime: RegimeName,
         stored: _Stored,
     ) -> jax.Array | SimulationPolicy:
-        if regime not in self._copies.get(period, {}):
+        if not _has_copy(copies=self, period=period, regime=regime):
             copied.append((period, regime))
         return read(self, period=period, regime=regime, stored=stored)
 
@@ -1945,8 +1954,8 @@ def _value_copies_while_simulating(
     def _record(
         *, copies: host_values._RecentDeviceCopies, period: int, regime: RegimeName
     ) -> None:
-        if simulating[0] != outside_the_loop and regime not in copies._copies.get(
-            period, {}
+        if simulating[0] != outside_the_loop and not _has_copy(
+            copies=copies, period=period, regime=regime
         ):
             copied.append((period, regime))
 
@@ -2024,7 +2033,9 @@ def test_several_chunks_find_each_later_period_loaded_before_it_starts(
         stored: _Stored,
     ) -> jax.Array | SimulationPolicy:
         current = step_period[0]
-        if current is not None and regime not in self._copies.get(period, {}):
+        if current is not None and not _has_copy(
+            copies=self, period=period, regime=regime
+        ):
             copied_in_a_step.append((current, period, regime))
         return read(self, period=period, regime=regime, stored=stored)
 
@@ -2037,7 +2048,7 @@ def test_several_chunks_find_each_later_period_loaded_before_it_starts(
         regime_ids: Int1D,
         own_member: Int1D,
         memory: SimulationMemory | None = None,
-    ) -> tuple[Int1D, Int1D]:
+    ) -> tuple[tuple[Int1D, Int1D], SimulationMemory | None]:
         step_period[0] = period
         return activate(
             period=period,
@@ -2438,7 +2449,7 @@ def test_the_runtime_ledger_charges_the_early_copies(
     _one_agent_per_budgeted_chunk(monkeypatch)
     events: list[tuple[str, frozenset[int]]] = []
     prefetch = simulate_module._prefetch_period_reads
-    set_attribute = SimulationMemory.__setattr__
+    with_parked = SimulationMemory.with_parked
 
     def _recording_prefetch(
         *,
@@ -2461,27 +2472,25 @@ def test_the_runtime_ledger_charges_the_early_copies(
         events.append(("early", frozenset(id(copy) for copy in copies)))
         return early
 
-    # keyword-only-exempt: library-callback=object.__setattr__
-    def _recording_setattr(
-        self: SimulationMemory,
-        name: str,
-        value: object,  # noqa: PAN001 - wraps __setattr__, which takes any value
-    ) -> None:
-        if name == "parked" and value != ():
+    # keyword-only-exempt: primary-argument=self
+    def _recording_parked(
+        self: SimulationMemory, *, tree: ArrayTree
+    ) -> SimulationMemory:
+        if tree != ():
             events.append(
                 (
                     "parked",
                     frozenset(
                         id(leaf)
-                        for leaf in jax.tree.leaves(value)
+                        for leaf in jax.tree.leaves(tree)
                         if isinstance(leaf, jax.Array)
                     ),
                 )
             )
-        set_attribute(self, name, value)
+        return with_parked(self, tree=tree)
 
     monkeypatch.setattr(simulate_module, "_prefetch_period_reads", _recording_prefetch)
-    monkeypatch.setattr(SimulationMemory, "__setattr__", _recording_setattr)
+    monkeypatch.setattr(SimulationMemory, "with_parked", _recording_parked)
     model = _three_regime_model(_budgeted(value_storage="host"))
     solution = model.solve(params=_PARAMS, log_level="off")
     model.simulate(
@@ -2993,3 +3002,29 @@ def test_a_block_major_simulation_whose_solve_fails_records_its_completed_codes(
     (name,) = _archives(tmp_path)
     assert name.endswith(".incomplete")
     assert _record_in(tmp_path / name) == record
+
+
+def test_a_fifth_period_drops_the_copies_of_the_period_read_least_recently() -> None:
+    """The view keeps four periods; re-reading one keeps it ahead of older ones."""
+    stored = frozendict(
+        {period: frozendict({"a": jnp.full(3, float(period))}) for period in range(6)}
+    )
+    view = host_values.device_read_view(values=stored)
+    copies = host_values._copies_of(view)
+    assert copies is not None
+    for period in (0, 1, 2, 3, 0, 4):
+        np.testing.assert_array_equal(view[period]["a"], np.full(3, float(period)))
+    assert [
+        _has_copy(copies=copies, period=period, regime="a") for period in range(6)
+    ] == [
+        True,
+        False,
+        True,
+        True,
+        True,
+        False,
+    ]
+    assert len(copies.held()) == host_values._CACHED_PERIODS
+    host_values.prefetch_from_view(view=view, period=5, regime="a")
+    assert not _has_copy(copies=copies, period=2, regime="a")
+    assert _has_copy(copies=copies, period=5, regime="a")

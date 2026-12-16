@@ -23,6 +23,7 @@ from lcm.typing import (
     ScalarInt,
 )
 from tests.conftest import DECIMAL_PRECISION
+from tests.hash_seed import run_with_hash_seed
 
 pytestmark = pytest.mark.coverage(backends=("cpu",), precisions="both")
 
@@ -689,7 +690,9 @@ def _correlated_pair(*, written: tuple[str, ...]) -> sh.ShockGroup:
     )
 
 
-def _model_with(group: sh.ShockGroup) -> lcm.Model:
+def _model_with(
+    *, group: sh.ShockGroup, fixed_params: dict[str, float] | None = None
+) -> lcm.Model:
     wealth = lcm.LinSpacedGrid(
         start=1.0, stop=20.0, n_points=10, off_grid="extrapolate"
     )
@@ -714,6 +717,7 @@ def _model_with(group: sh.ShockGroup) -> lcm.Model:
         regime_id_class=_OrderRegimeId,
         initial_nodes={0: "alive"},
         edges={"alive": {"alive": (0, 1), "dead": 2}},
+        fixed_params={} if fixed_params is None else fixed_params,
     )
 
 
@@ -736,10 +740,10 @@ def test_shock_order_comes_from_order_not_from_the_shocks_mapping() -> None:
             first_draws.values[name], second_draws.values[name]
         )
 
-    first_values = _model_with(first).solve(
+    first_values = _model_with(group=first).solve(
         params={"discount_factor": 0.95}, log_level="off"
     )
-    second_values = _model_with(second).solve(
+    second_values = _model_with(group=second).solve(
         params={"discount_factor": 0.95}, log_level="off"
     )
     for step, regimes in first_values.values.items():
@@ -798,3 +802,41 @@ def test_wrong_order_of_a_single_shock_is_refused() -> None:
             order=("other",),
             nodes=sh.Product(eps=sh.GaussHermite(3)),
         )
+
+
+_FIXED_MEAN_PARAMS = ("delta", "alpha", "charlie", "bravo")
+
+
+def _mean_of_four(
+    *, delta: float, alpha: float, charlie: float, bravo: float
+) -> FloatND:
+    return jnp.asarray(delta + alpha + charlie + bravo)
+
+
+def _model_with_model_level_fixed_mean_params() -> lcm.Model:
+    """A group whose callable mean reads four parameters fixed at model level."""
+    group = sh.ShockGroup(
+        shocks={
+            "income": sh.Normal(mu=_mean_of_four, sigma=0.2),
+            "bonus": sh.Normal(mu=0.0, sigma=0.1),
+        },
+        order=("income", "bonus"),
+        correlation=((1.0, 0.4), (0.4, 1.0)),
+        nodes=sh.Product(income=sh.GaussHermite(3), bonus=sh.GaussHermite(5)),
+    )
+    return _model_with(group=group, fixed_params=dict.fromkeys(_FIXED_MEAN_PARAMS, 0.0))
+
+
+@pytest.mark.parametrize("hash_seed", [1, 2])
+def test_fixed_group_params_keep_the_order_of_fixed_params(hash_seed: int) -> None:
+    """Parameters bound into a group are listed as `fixed_params` declares them."""
+    builder = _model_with_model_level_fixed_mean_params.__name__
+    script = (
+        f"from tests.test_shocks import {builder}\n"
+        f"model = {builder}()\n"
+        "report(list(model.fixed_params['pay']))\n"
+    )
+
+    got = run_with_hash_seed(script=script, hash_seed=hash_seed)
+
+    assert got == list(_FIXED_MEAN_PARAMS)

@@ -485,6 +485,16 @@ value representation read at the agent's realized resources, not the utility plu
 continuation along the replayed path; on a coarse savings grid the two can differ
 slightly in either direction.
 
+The columns come in a fixed order: `agent_id`, `period`, `stage` (with stages),
+`regime_name`, `own_member` (see below), `value` and the `value_<member>` columns, the
+states, the actions, then further columns such as `nested_policy_fallback` and `age`,
+and last the additional targets. States and actions follow the declared order: each
+regime lists the model-level names first and then its own, in `Regime.state_order` and
+`Regime.action_order`, which default to the order in which the regime's `states` and
+`actions` are written. The regimes are read in the order of their ids, and a name that
+several regimes declare keeps the place of its first occurrence. Select columns by name
+rather than by position.
+
 A model with a collective regime publishes two further things. An `own_member` column
 names the role each row occupies — in every regime, not only the collective ones,
 because a row that has left a regime with several members still has to say that it
@@ -514,8 +524,8 @@ df = result.to_dataframe(additional_targets="all")
 # The published target tuple can be passed directly
 df = result.to_dataframe(additional_targets=result.available_targets)
 
-# See what's available
-result.available_targets  # ('consumption', 'earnings', 'utility', ...)
+# See what's available, sorted by name
+result.available_targets  # ('borrowing_constraint', 'earnings', 'utility', ...)
 ```
 
 Each target is computed for regimes where it exists; rows from other regimes get NaN.
@@ -531,9 +541,9 @@ Returns discrete variables as raw integer codes instead of categorical labels.
 ### Metadata
 
 ```python
-result.regime_names  # ('retirement', 'working_life')
-result.state_names  # ('health', 'wealth')
-result.action_names  # ('consumption', 'work')
+result.regime_names  # ('working_life', 'retirement'), in the order of the regime ids
+result.state_names  # ('wealth', 'health'), in declared order
+result.action_names  # ('work', 'consumption'), in declared order
 result.n_periods  # 50
 result.n_agents  # 1000
 ```

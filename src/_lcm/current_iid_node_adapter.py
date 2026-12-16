@@ -157,8 +157,11 @@ class NodeAxisInputs:
         regime_names_to_ids: RegimeNamesToIds,
         memory: SimulationMemory | None,
         read_targets: frozendict[ShockName, tuple[int, ...]] | None = None,
-    ) -> frozendict[ShockName, FloatND]:
-        """Realise one actual period per original row, masking before the producer."""
+    ) -> tuple[frozendict[ShockName, FloatND], SimulationMemory | None]:
+        """Realise one actual period per original row, masking before the producer.
+
+        Returns the physical values with the memory holding them.
+        """
         rows = np.minimum(rows, len(self.starts) - 1)
         physical = {}
         for group_name, group in self.groups.items():
@@ -204,8 +207,9 @@ class NodeAxisInputs:
                     if isinstance(item, BaseInnovations)
                     else PhysicalValues
                 )
-            keys = {
-                name: run_simulation_producer(
+            keys = {}
+            for name in group.shocks:
+                keys[name], memory = run_simulation_producer(
                     memory=memory,
                     function=_addressed_cell_keys,
                     arguments=frozendict(
@@ -229,9 +233,7 @@ class NodeAxisInputs:
                         }
                     ),
                 )
-                for name in group.shocks
-            }
-            values, valid = run_simulation_producer(
+            (values, valid), memory = run_simulation_producer(
                 memory=memory,
                 function=_cell_program(
                     group_name=group_name,
@@ -258,7 +260,7 @@ class NodeAxisInputs:
                     "outside the law's support, or a base coordinate is not finite."
                 )
             physical.update(values)
-        return frozendict(physical)
+        return frozendict(physical), memory
 
     def transition_shocks(
         self,
@@ -272,8 +274,11 @@ class NodeAxisInputs:
         argument_names: tuple[str, ...],
         transition_plans: TargetTransitionPlans,
         memory: SimulationMemory | None,
-    ) -> frozendict[str, FloatND]:
-        """Supply destination innovations before dependent state transitions run."""
+    ) -> tuple[frozendict[str, FloatND], SimulationMemory | None]:
+        """Supply destination innovations before dependent state transitions run.
+
+        Returns the innovations with the memory holding them.
+        """
         names = tuple(
             name
             for name in argument_names
@@ -282,7 +287,7 @@ class NodeAxisInputs:
             in {shock for group in self.groups.values() for shock in group.shocks}
         )
         if not names:
-            return frozendict({})
+            return frozendict({}), memory
         rows = (
             agent_slice.rows
             if isinstance(agent_slice, AgentRows)
@@ -291,7 +296,7 @@ class NodeAxisInputs:
         targets = by_position(
             items=transition_plans, position=regime_names_to_ids.__getitem__
         )
-        physical = self.realise(
+        physical, memory = self.realise(
             key=key,
             rows=rows,
             periods=np.full(len(rows), period, dtype=np.int32),
@@ -312,7 +317,7 @@ class NodeAxisInputs:
         )
         return frozendict(
             {name: physical[name.removeprefix("supplied_shock__")] for name in names}
-        )
+        ), memory
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -504,16 +509,21 @@ class NodeAxisAdapter:
         regime_names_to_ids: RegimeNamesToIds,
         memory: SimulationMemory | None = None,
     ) -> tuple[
-        SimulationInitialConditionsInput | pd.DataFrame,
-        ShockPathsInput,
-        UserSeed,
-        NodeAxisInputs | None,
+        tuple[
+            SimulationInitialConditionsInput | pd.DataFrame,
+            ShockPathsInput,
+            UserSeed,
+            NodeAxisInputs | None,
+        ],
+        SimulationMemory | None,
     ]:
         """Keep tagged overrides until their actual node-state readers consume them.
 
         Fresh paths retain their addressed stream. Original caller buffers are
         admitted before host-bank normalization; only an entry vector and the
         active forward chunk are realized.
+
+        Returns the lowered inputs with the memory holding the realized values.
         """
         initial, entries, paths, state_paths = split_current_iid_inputs(
             initial=initial_conditions,
@@ -544,7 +554,7 @@ class NodeAxisAdapter:
         starts, _ = resolve_initial_periods(
             ages=ages, initial_ages=np.asarray(lowered["age"])
         )
-        key = create_simulation_key(seed=seed, memory=memory)
+        key, memory = create_simulation_key(seed=seed, memory=memory)
         if entries or paths:
             stored_starts = np.array(starts)
             stored_starts.flags.writeable = False
@@ -562,7 +572,7 @@ class NodeAxisAdapter:
                 )
             else:
                 ids = np.asarray(lowered["regime_id"])
-            physical = bank.realise(
+            physical, memory = bank.realise(
                 key=key,
                 rows=np.arange(len(starts)),
                 periods=np.asarray(starts),
@@ -576,7 +586,10 @@ class NodeAxisAdapter:
                 )
             else:
                 initial = {**initial, **other_entries, **physical}
-            return initial, frozendict({**state_paths, **other_paths}), seed, bank
+            return (
+                (initial, frozendict({**state_paths, **other_paths}), seed, bank),
+                memory,
+            )
         physical: dict[ShockName, FloatND] = {}
         for group_name, group in self.groups.items():
             physical.update(
@@ -591,10 +604,13 @@ class NodeAxisAdapter:
         if other_entries:
             initial = {**initial, **other_entries}
         return (
-            initial,
-            frozendict({**state_paths, **physical, **other_paths}),
-            seed,
-            None,
+            (
+                initial,
+                frozendict({**state_paths, **physical, **other_paths}),
+                seed,
+                None,
+            ),
+            memory,
         )
 
     def _hide(self, names: tuple[StateName, ...]) -> tuple[StateName, ...]:

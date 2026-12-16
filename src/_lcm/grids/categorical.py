@@ -174,7 +174,7 @@ def validate_category_class(category_class: type[DataclassInstance]) -> tuple[st
     if duplicated_values:
         error_messages.append(
             "Field values of the category_class must be unique. "
-            f"The following values are duplicated: {duplicated_values}"
+            f"The following values are duplicated: {sorted(duplicated_values)}"
         )
 
     if values_as_py != list(range(len(values_as_py))):

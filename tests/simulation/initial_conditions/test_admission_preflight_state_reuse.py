@@ -209,7 +209,9 @@ def test_every_consumed_binding_and_context_is_rechecked(
         checks._validate_state_transition_single(**replacement, summary=summary)
         assert len(evaluations) == 2
         assert len(summary._flags) == 3
-        assert summary.valid() is (changed not in ("parameter", "age", "period"))
+        assert summary.valid(memory=None)[0] is (
+            changed not in ("parameter", "age", "period")
+        )
     finally:
         summary.close()
     assert not summary._probabilities
@@ -257,7 +259,7 @@ def test_reuse_keeps_reduced_flags_without_retaining_probability_grids(
     summary = checks._ValidationSummary()
     try:
         checks._validate_state_transition_single(**arguments, summary=summary)
-        assert summary.valid()
+        assert summary.valid(memory=None)[0]
         assert summary._probabilities
         gc.collect()
         assert probabilities
@@ -287,7 +289,7 @@ def test_replaced_canonical_wrapper_is_evaluated_again(
         checks._validate_state_transition_single(**arguments, summary=summary)
         assert len(evaluations) == 2
         assert not summary._probabilities
-        assert not summary.valid()
+        assert not summary.valid(memory=None)[0]
     finally:
         summary.close()
 
@@ -312,7 +314,7 @@ def test_budgeted_preflight_admits_each_check_and_traces_the_law_once(
     )
     arguments = _arguments()
     devices = (jax.devices()[0],)
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=2**20,
         devices=devices,
         agent_devices=devices,
@@ -324,13 +326,17 @@ def test_budgeted_preflight_admits_each_check_and_traces_the_law_once(
             )
         ),
     )
-    summary = checks._ValidationSummary(memory=memory)
+    summary = checks._ValidationSummary()
     try:
-        checks._validate_state_transition_single(**arguments, summary=summary)
-        checks._validate_state_transition_single(**arguments, summary=summary)
+        memory = checks._validate_state_transition_single(
+            **arguments, summary=summary, memory=memory
+        )
+        memory = checks._validate_state_transition_single(
+            **arguments, summary=summary, memory=memory
+        )
         assert (len(admissions), len(evaluations)) == (2, 1)
         assert not summary._probabilities
-        assert summary.valid()
+        assert summary.valid(memory=memory)[0]
     finally:
         summary.close()
 
@@ -352,7 +358,7 @@ def test_close_releases_every_identity_keyed_input_owner() -> None:
         return summary
 
     summary = build_summary()
-    assert summary.valid()
+    assert summary.valid(memory=None)[0]
     gc.collect()
     assert all(reference() is not None for reference in references)
     summary.close()

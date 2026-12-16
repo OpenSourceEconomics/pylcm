@@ -61,7 +61,7 @@ from _lcm.typing import (
 )
 from _lcm.utils.containers import unique_in_order
 from _lcm.utils.error_messages import path_segment_name_errors
-from _lcm.utils.functools import get_union_of_args, is_user_function
+from _lcm.utils.functools import is_user_function
 from lcm.certainty_equivalent import CertaintyEquivalent
 from lcm.collective import Gate, ProjectedRegimeValue
 from lcm.decoupled import (
@@ -587,7 +587,7 @@ def create_variable_owners(
     owners: dict[ReferenceName, list[RegimeName]] = {}
     for regime_name in regime_names:
         regime = user_regimes[regime_name]
-        for name in regime.states.keys() | regime.actions.keys():
+        for name in unique_in_order((*regime.states, *regime.actions)):
             owners.setdefault(name, []).append(regime_name)
     return frozendict({name: tuple(names) for name, names in owners.items()})
 
@@ -814,13 +814,11 @@ def _edge_template(
             roles = demanded_roles.get(slot, roles_by_slot[slot]) - {
                 NumericRole.AS_GIVEN
             }
+            (role,) = roles if len(roles) == 1 else (NumericRole.AS_GIVEN,)
             template = _with_edge_slot(
                 template=template,
                 path=slot,
-                annotation=TemplateAnnotation(
-                    str(annotation),
-                    role=next(iter(roles)) if len(roles) == 1 else NumericRole.AS_GIVEN,
-                ),
+                annotation=TemplateAnnotation(str(annotation), role=role),
             )
     return template
 
@@ -1783,7 +1781,7 @@ def _pareto_objective_params(
                     arg: TemplateAnnotation(
                         "float", role=roles.get(arg, NumericRole.AS_GIVEN)
                     )
-                    for arg in get_union_of_args(weight)
+                    for arg in inspect.signature(weight).parameters
                     if arg not in wired
                 }
             ),

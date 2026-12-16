@@ -38,8 +38,9 @@ class NBEGMRegistry:
 
     boundaries: frozendict[FunctionName, CaseBoundary]
     """Immutable mapping of predicate name to its structured comparison."""
-    piece_sets: frozenset[PieceSet]
-    """Set of fully-covered split outputs, one per (output, predicate)."""
+    piece_sets: tuple[PieceSet, ...]
+    """Fully-covered split outputs, one per output, in the order the function
+    pool first names a piece of each."""
     piecewise_affine_schedules: frozendict[FunctionName, PiecewiseAffineMeta]
     """Schedules keyed by the producer that declares them."""
 
@@ -207,8 +208,12 @@ def _collect_piece_sets(
     *,
     functions: frozendict[FunctionName, UserFunction],
     boundaries: frozendict[FunctionName, CaseBoundary],
-) -> frozenset[PieceSet]:
-    """Group pieces by (output, predicate) and require both sides exactly once."""
+) -> tuple[PieceSet, ...]:
+    """Group pieces by (output, predicate) and require both sides exactly once.
+
+    The piece sets keep the order in which the function pool first names a piece
+    of each output: `sides` is filled in pool order.
+    """
     boundary_names_by_identity: dict[int, set[FunctionName]] = {}
     for name, boundary in boundaries.items():
         boundary_names_by_identity.setdefault(id(boundary), set()).add(name)
@@ -244,7 +249,7 @@ def _collect_piece_sets(
             raise NBEGMCaseError(msg)
         bucket[meta.side] = name
 
-    piece_sets: dict[FunctionName, PieceSet] = {}
+    piece_sets: list[PieceSet] = []
     for (output, predicate_name), bucket in sides.items():
         missing = {"when", "otherwise"} - set(bucket)
         if missing:
@@ -255,13 +260,15 @@ def _collect_piece_sets(
                 f"{side}={predicate_name})`."
             )
             raise NBEGMCaseError(msg)
-        if output in piece_sets:
+        if any(piece_set.output == output for piece_set in piece_sets):
             msg = f"Output {output!r} is split by more than one case boundary."
             raise NBEGMCaseError(msg)
-        piece_sets[output] = PieceSet(
-            output=output,
-            predicate_name=predicate_name,
-            when_func=bucket["when"],
-            otherwise_func=bucket["otherwise"],
+        piece_sets.append(
+            PieceSet(
+                output=output,
+                predicate_name=predicate_name,
+                when_func=bucket["when"],
+                otherwise_func=bucket["otherwise"],
+            )
         )
-    return frozenset(piece_sets.values())
+    return tuple(piece_sets)

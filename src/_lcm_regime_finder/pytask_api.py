@@ -356,7 +356,7 @@ def _enrich_native_grid_metadata(model, snapshot):
                   "source": "Model._declaration_preparation.prepared_structure.grid_schedule.by_period",
                   "factories_executed_by_exporter": False}
         if len(sizes) == 1:
-            original["resolved_cardinality"] = next(iter(sizes))
+            (original["resolved_cardinality"],) = sizes
             original["resolved_cardinality_source"] = record["source"]
         else:
             record["status"] = "varying native cardinalities; no common size asserted"
@@ -390,7 +390,7 @@ def _enrich_native_grid_metadata(model, snapshot):
                                    "grid_type": type(grid).__module__ + "." + type(grid).__qualname__})
             sizes = {row["size"] for row in counts}
             if len(sizes) == 1:
-                original["resolved_cardinality"] = next(iter(sizes))
+                (original["resolved_cardinality"],) = sizes
                 original["resolved_cardinality_source"] = "native canonical phase grid; native specialization shape-invariance contract"
                 observed.append({"regime": name, "state": state, "phases": counts,
                                  "source": "Model._regimes[regime].solution/simulation.grids[state]",
@@ -418,7 +418,7 @@ def _enrich_public_grid_metadata(declarations, snapshot):
             continue
         sizes = {row['size'] for row in rows}
         if len(sizes) == 1:
-            original['resolved_cardinality'] = next(iter(sizes))
+            (original['resolved_cardinality'],) = sizes
             original['resolved_cardinality_source'] = 'pylcm.Model.get_declarations/v1'
         rows.sort(key=lambda row: (row['period'], row['phase'] != 'solve', row['phase']))
         observed.append({'regime': name, 'state': state, 'periods': rows,

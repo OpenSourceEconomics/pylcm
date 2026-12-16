@@ -666,7 +666,7 @@ def resolve_demand(  # noqa: C901, PLR0915 - shared fixed point for occupancy, v
             name,
             "`initial_nodes`",
         )
-        for age, name in sorted(initial_nodes, key=repr)
+        for age, name in sorted(initial_nodes, key=repr)  # noqa: MOR006 - repr of (age, name) is injective
     )
     visited: set[tuple[int, RegimeName]] = set()
     valued: set[tuple[int, RegimeName]] = set()

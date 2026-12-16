@@ -14,7 +14,7 @@ def test_build_initial_states_single_regime(model: Model) -> None:
             "health": jnp.array([0, 1]),
         }
     )
-    result = build_initial_states(initial_states=initial, regimes=model._regimes)
+    result, _ = build_initial_states(initial_states=initial, regimes=model._regimes)
 
     assert "wealth" in result["active"]
     assert "health" in result["active"]

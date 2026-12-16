@@ -145,7 +145,7 @@ class SuppliedEntryFrames:
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
         memory: SimulationMemory | None,
-    ) -> frozendict[ReferenceName, FloatND | IntND]:
+    ) -> tuple[frozendict[ReferenceName, FloatND | IntND], SimulationMemory | None]:
         """Validate mapped observations without revealing hidden tags."""
         plan = regime.simulation.current_iid_draw_plan
         local_names = frozenset() if plan is None else frozenset(plan.physical_names)
@@ -175,7 +175,7 @@ class SuppliedEntryFrames:
                 for name in queries.definitions[queries.root].read.policy_information
                 if name in local_names
             )
-        local = self._local_physical_inputs(
+        local, memory = self._local_physical_inputs(
             regime=regime,
             regime_name=regime_name,
             initial_states=initial_states,
@@ -190,7 +190,7 @@ class SuppliedEntryFrames:
                 i for i, row in enumerate(indices) if periods[row] == period
             )
             original = tuple(indices[i] for i in positions)
-            arguments, _ = run_simulation_operation(
+            (arguments, _), memory = run_simulation_operation(
                 memory=memory,
                 function=_gather_entry_values,
                 arguments=frozendict(
@@ -203,7 +203,7 @@ class SuppliedEntryFrames:
                     }
                 ),
             )
-            source_physical, _ = run_simulation_operation(
+            (source_physical, _), memory = run_simulation_operation(
                 memory=memory,
                 function=_gather_entry_values,
                 arguments=frozendict(
@@ -237,7 +237,7 @@ class SuppliedEntryFrames:
                     periods=np.full(len(original), period, dtype=np.int32),
                 )
             else:
-                _, values = run_simulation_operation(
+                (_, values), memory = run_simulation_operation(
                     memory=memory,
                     function=_gather_entry_values,
                     arguments=frozendict(
@@ -285,36 +285,38 @@ class SuppliedEntryFrames:
                 np.stack((rows >> np.uint64(32), rows), axis=-1).astype(np.uint32)
             )
             try:
-                valid = run_simulation_producer(
+                mapped_source = frozendict(
+                    {name: source_physical[name] for name in local}
+                )
+                group_params = cast(
+                    "PytreeValue",
+                    frozendict(
+                        {
+                            group: self.flat_params.get(group, frozendict())
+                            for group in groups
+                        }
+                    ),
+                )
+                query_arguments = queries.frame_arguments(
+                    source_state_names=frozenset(regime.simulation.state_names),
+                    flat_params=self.flat_params,
+                    fixed_flat_params=fixed,
+                    ages=ages,
+                )
+                key = None
+                if isinstance(self, SeededEntryFrames):
+                    key, memory = create_simulation_key(seed=self.seed, memory=memory)
+                valid, memory = run_simulation_producer(
                     memory=memory,
                     function=operation,
                     arguments=frozendict(
                         {
                             "arguments": arguments,
-                            "source_physical": frozendict(
-                                {name: source_physical[name] for name in local}
-                            ),
+                            "source_physical": mapped_source,
                             "values": values,
-                            "group_params": cast(
-                                "PytreeValue",
-                                frozendict(
-                                    {
-                                        group: self.flat_params.get(group, frozendict())
-                                        for group in groups
-                                    }
-                                ),
-                            ),
-                            "query_arguments": queries.frame_arguments(
-                                source_state_names=frozenset(
-                                    regime.simulation.state_names
-                                ),
-                                flat_params=self.flat_params,
-                                fixed_flat_params=fixed,
-                                ages=ages,
-                            ),
-                            "key": create_simulation_key(seed=self.seed, memory=memory)
-                            if isinstance(self, SeededEntryFrames)
-                            else None,
+                            "group_params": group_params,
+                            "query_arguments": query_arguments,
+                            "key": key,
                             "rows": words,
                         }
                     ),
@@ -331,7 +333,7 @@ class SuppliedEntryFrames:
                 )
         return frozendict(
             {name: value for name, value in local.items() if name in needed}
-        )
+        ), memory
 
     def _local_physical_inputs(
         self,
@@ -344,12 +346,12 @@ class SuppliedEntryFrames:
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
         memory: SimulationMemory | None,
-    ) -> frozendict[ReferenceName, FloatND | IntND]:
+    ) -> tuple[frozendict[ReferenceName, FloatND | IntND], SimulationMemory | None]:
         """Validate every supplied local tag before any feasibility callback."""
         plan = regime.simulation.current_iid_draw_plan
         entries = self.entries
         if plan is None:
-            return frozendict({})
+            return frozendict({}), memory
         required = needed & frozenset(plan.physical_names)
         if missing := required - entries.keys():
             raise UnsupportedOperationError(
@@ -380,7 +382,7 @@ class SuppliedEntryFrames:
             arguments = frozendict(
                 {name: initial_states[name] for name in binding.state_inputs}
             )
-            gathered = run_simulation_operation(
+            gathered, memory = run_simulation_operation(
                 memory=memory,
                 function=_gather_entry_values,
                 arguments=frozendict(
@@ -412,7 +414,7 @@ class SuppliedEntryFrames:
                     kinds=kinds,
                 )
             )
-            physical, valid = run_simulation_producer(
+            (physical, valid), memory = run_simulation_producer(
                 memory=memory,
                 function=operation,
                 arguments=frozendict(
@@ -434,7 +436,7 @@ class SuppliedEntryFrames:
             result.update(
                 {name: value for name, value in physical.items() if name in needed}
             )
-        return frozendict(result)
+        return frozendict(result), memory
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -466,7 +468,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
         memory: SimulationMemory | None,
-    ) -> frozendict[ReferenceName, FloatND | IntND]:
+    ) -> tuple[frozendict[ReferenceName, FloatND | IntND], SimulationMemory | None]:
         """Validate support before constraints, using exact original-row draws."""
         plan = regime.simulation.current_iid_draw_plan
         names = frozenset() if plan is None else frozenset(plan.physical_names)
@@ -499,8 +501,8 @@ class SeededEntryFrames(SuppliedEntryFrames):
                 memory=memory,
             )
         if plan is None:
-            return frozendict({})
-        gathered = run_simulation_operation(
+            return frozendict({}), memory
+        (gathered, _), memory = run_simulation_operation(
             memory=memory,
             function=_gather_entry_values,
             arguments=frozendict(
@@ -514,7 +516,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
                     "age_values": ages.values,
                 }
             ),
-        )[0]
+        )
         local_periods = np.asarray(periods, dtype=np.int32)[np.asarray(indices)]
         values, kinds = _entry_overrides(
             bank=self.overrides
@@ -543,12 +545,13 @@ class SeededEntryFrames(SuppliedEntryFrames):
         words = frozen_host_array(
             np.stack((rows >> np.uint64(32), rows), axis=-1).astype(np.uint32)
         )
-        physical, valid = run_simulation_producer(
+        key, memory = create_simulation_key(seed=self.seed, memory=memory)
+        (physical, valid), memory = run_simulation_producer(
             memory=memory,
             function=operation,
             arguments=frozendict(
                 {
-                    "key": create_simulation_key(seed=self.seed, memory=memory),
+                    "key": key,
                     "arguments": gathered,
                     "rows": words,
                     "values": values,
@@ -571,7 +574,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
             )
         return frozendict(
             {name: value for name, value in physical.items() if name in needed}
-        )
+        ), memory
 
 
 def _entry_overrides(

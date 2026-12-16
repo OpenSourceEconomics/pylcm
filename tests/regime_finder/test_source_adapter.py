@@ -588,3 +588,33 @@ def test_regime_ids_legacy_literal_can_share_declarations(tmp_path: Path) -> Non
     assert {
         row["program"]: row["status"]["source_mode"] for row in problem["starts"]
     } == {"working_life": 0, "retirement": 1}
+
+
+_ADAPTER_CLI_SCRIPT = """
+import sys
+import tempfile
+from pathlib import Path
+
+from _lcm_regime_finder import source_adapter
+from tests.regime_finder.source_data import source_fixture_project
+
+project = source_fixture_project()
+with tempfile.TemporaryDirectory() as directory:
+    output = Path(directory) / "problem.json"
+    manifest = project / "examples/adda-source.json"
+    sys.argv = ["source_adapter", str(manifest), "--output", str(output)]
+    source_adapter.main()
+    report(output.read_text().replace(str(project), "<project>"))
+"""
+
+
+def test_the_adapter_command_writes_the_same_file_under_every_hash_seed() -> None:
+    """The written problem file has one text, whatever the interpreter's hash seed."""
+    from tests.hash_seed import run_with_hash_seed
+
+    texts = [
+        run_with_hash_seed(script=_ADAPTER_CLI_SCRIPT, hash_seed=seed)
+        for seed in (0, 1, 2, 3)
+    ]
+
+    assert all(text == texts[0] for text in texts[1:])

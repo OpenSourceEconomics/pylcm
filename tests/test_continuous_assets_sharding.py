@@ -40,6 +40,7 @@ from _lcm.regime_building.max_Q_over_a import (
 )
 from _lcm.simulation import chunk_admission
 from _lcm.simulation.chunk_planning import SimulationChunkProfile
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.operand_placement import _OperandValue
 from _lcm.simulation.residency import DeviceBufferFootprint
 from _lcm.simulation.simulate import AgentChunkInputs
@@ -163,7 +164,7 @@ class _CacheCommitArguments(TypedDict, closed=True):
 class _ReleaseArguments(TypedDict, closed=True):
     ledger: PlannedInputLiveness[Hashable, Hashable]
     registry: scheduler.BufferRegistry
-    artifacts: tuple[Hashable, ...] | frozenset[Hashable]
+    artifacts: tuple[Hashable, ...]
     arrays_by_artifact: frozendict[Hashable, jax.Array]
     pending_outputs: tuple[jax.Array, ...]
     closing_dispatch: Hashable
@@ -172,7 +173,6 @@ class _ReleaseArguments(TypedDict, closed=True):
 
 
 class _TrackedCopy(TypedDict, total=False, closed=True):
-    cache: scheduler.PeriodTransferCache
     key: tuple[ValueArtifactAddress, jax.sharding.Sharding]
     cache_key: tuple[Hashable, Hashable]
     copy: jax.Array
@@ -839,8 +839,10 @@ def _assert_seventeen_rows(
     run_chunk = simulation._simulate_agent_chunk
     padded_calls = []
 
-    def observe_chunk(*, inputs: AgentChunkInputs) -> simulation.ChunkOutcome:
-        result = run_chunk(inputs=inputs)
+    def observe_chunk(
+        *, inputs: AgentChunkInputs, memory: SimulationMemory | None
+    ) -> simulation.ChunkOutcome:
+        result = run_chunk(inputs=inputs, memory=memory)
         assert inputs.original_n_agents == 17
         assert inputs.n_agents == 24
         assert result[0]["r0"][0].V_arr.shape[0] == 24
@@ -1262,9 +1264,9 @@ def test_shared_native_all_gather_releases_after_both_consumers_are_ready(  # no
     hits = []
     barriers = []
     apply = value_transfer.apply_value_transfer
-    put = scheduler.PeriodTransferCache.put
+    with_copy = scheduler.PeriodTransferCache.with_copy
     get = scheduler.PeriodTransferCache.get
-    commit = scheduler.PeriodTransferCache.commit_consumer
+    commit = scheduler.PeriodTransferCache.with_committed_consumer
     release = scheduler.release_closed_artifacts
     wait = jax.block_until_ready
 
@@ -1274,9 +1276,9 @@ def test_shared_native_all_gather_releases_after_both_consumers_are_ready(  # no
         materializations.append((transfer.target, transfer.source_sharding))
         return result
 
-    def observe_put(
+    def observe_with_copy(
         self: scheduler.PeriodTransferCache, **kwargs: Unpack[_CachePutArguments]
-    ) -> None:
+    ) -> scheduler.PeriodTransferCache:
         transfer, copied, stored = (
             kwargs["transfer"],
             kwargs["array"],
@@ -1294,40 +1296,42 @@ def test_shared_native_all_gather_releases_after_both_consumers_are_ready(  # no
             record_property("native_all_gather_aliases_source", aliased)
             assert not aliased
             tracked.update(
-                cache=self,
                 key=(transfer.target, transfer.source_sharding),
                 # The cache keys every copy by the solve's transfer generation.
                 cache_key=value_transfer.transfer_result_key(
                     transfer=transfer,
-                    generation=self._generation,
+                    generation=self.generation,
                 ),
                 copy=copied,
                 source=stored,
                 expected=np.asarray(stored).copy(),
             )
             np.testing.assert_array_equal(copied, stored)
-        put(self, **kwargs)
+        return with_copy(self, **kwargs)
 
     def observe_get(
         self: scheduler.PeriodTransferCache, **kwargs: Unpack[_CacheGetArguments]
     ) -> jax.Array | None:
         result = get(self, **kwargs)
-        if tracked and self is tracked["cache"] and result is not None:
-            transfer = kwargs["transfer"]
-            if (transfer.target, transfer.source_sharding) == tracked["key"]:
-                assert result is tracked["copy"]
-                assert not result.is_deleted()
-                hits.append(result)
+        transfer = kwargs["transfer"]
+        if (
+            tracked
+            and result is not None
+            and value_transfer.transfer_result_key(
+                transfer=transfer, generation=self.generation
+            )
+            == tracked["cache_key"]
+            and (transfer.target, transfer.source_sharding) == tracked["key"]
+        ):
+            assert result is tracked["copy"]
+            assert not result.is_deleted()
+            hits.append(result)
         return result
 
     def observe_commit(
         self: scheduler.PeriodTransferCache, **kwargs: Unpack[_CacheCommitArguments]
-    ) -> scheduler.ReleaseOutcome:
-        selected = (
-            tracked
-            and self is tracked["cache"]
-            and kwargs["key"] == tracked["cache_key"]
-        )
+    ) -> scheduler.TransferCommit:
+        selected = tracked and kwargs["key"] == tracked["cache_key"]
         if selected:
             assert not tracked["copy"].is_deleted()
         result = commit(self, **kwargs)
@@ -1384,9 +1388,11 @@ def test_shared_native_all_gather_releases_after_both_consumers_are_ready(  # no
 
     with monkeypatch.context() as probe:
         probe.setattr(value_transfer, "apply_value_transfer", observe_apply)
-        probe.setattr(scheduler.PeriodTransferCache, "put", observe_put)
+        probe.setattr(scheduler.PeriodTransferCache, "with_copy", observe_with_copy)
         probe.setattr(scheduler.PeriodTransferCache, "get", observe_get)
-        probe.setattr(scheduler.PeriodTransferCache, "commit_consumer", observe_commit)
+        probe.setattr(
+            scheduler.PeriodTransferCache, "with_committed_consumer", observe_commit
+        )
         probe.setattr(scheduler, "release_closed_artifacts", observe_release)
         probe.setattr(jax, "block_until_ready", observe_wait)
         solution = model.solve(params={"discount_factor": 0.5}, log_level="off")

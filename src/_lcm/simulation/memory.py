@@ -4,21 +4,21 @@ The simulation loop owns the arrays. This scope retains only the current unit's
 explicit transient roots; permanent inputs and published outputs are represented
 by address metadata while their actual owners remain alive in the loop.
 
-Each owner is measured once, when it is bound, and its spans are kept in a
-call-local `OwnerLedger`. Every field assignment and every owner method advances the
-ledger's epoch, so a merged union is reused only while the recorded ownership is
-unchanged and admission always runs on the latest snapshot. Owners this scope does
-not control — a period owner's materialized reads, a caller's transient tree — are
-re-measured conservatively on every snapshot.
+The memory is a value: every change of ownership returns the next memory, which
+its caller rebinds. Each owner is measured once, when it is bound, and its spans
+are kept in the memory's `OwnerLedger`, which carries their merged union. The
+period's value reads are measured each time they change, and a caller's
+transient tree on every snapshot.
 """
 
 import weakref
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import cast
 
 import jax
 
+from _lcm.execution.core_program import CoreArguments, ValueRead
 from _lcm.execution.value_transfer import ResolvedValueTransfer
 from _lcm.simulation.host_operations import (
     ProfiledSimulationOperations,
@@ -28,6 +28,7 @@ from _lcm.simulation.operand_placement import (
     place_simulation_arguments,
     placed_concrete_arguments,
 )
+from _lcm.simulation.program_types import SimulationPrograms
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
     OwnerLedger,
@@ -36,25 +37,26 @@ from _lcm.simulation.residency import (
     resident_bytes_by_device,
     union_buffer_footprints,
 )
+from _lcm.simulation.runtime import (
+    SimulationDispatchContext,
+    SimulationRuntime,
+    execute_simulation_program,
+    simulation_family_program,
+)
 from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.typing import (
     ArrayTree,
     FootprintTree,
     PytreeByPeriod,
     PytreeValue,
+    ReadOnlyHostArray,
+    RegimeName,
 )
+from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
-
-# Fields already holding measured spans; the ledger binds them without a walk.
-_LEDGER_FOOTPRINT_FIELDS = ("inputs", "outputs", "chunk_inputs")
-
-# Fields holding live owner trees; assigning one measures it exactly once.
-_LEDGER_TREE_FIELDS = ("unit_inputs", "derived", "parked")
 
 # Owner-name family of the current unit's transient owners, released together.
 _HELD_PREFIX = "held:"
-
-type _Footprint = DeviceBufferFootprint
 
 # Shared immutable metadata for an owner set holding no device payload.
 _EMPTY_FOOTPRINT = DeviceBufferFootprint(spans=frozendict({}))
@@ -65,85 +67,82 @@ def _is_empty(*, tree: PytreeValue) -> bool:
     return type(tree) is tuple and len(tree) == 0
 
 
-@dataclass(kw_only=True)
+@dataclass(frozen=True, kw_only=True)
 class SimulationMemory:
-    """Account for retained originals, growing outputs and the current period."""
+    """Account for retained originals, growing outputs and the current period.
+
+    A value: build it with `open`; every change of ownership returns the next
+    memory, which the caller rebinds. The fields holding trees keep their arrays
+    alive for as long as the memory value that holds them; the ledger holds
+    only their measured spans.
+    """
 
     budget_bytes: int
     devices: tuple[jax.Device, ...]
     agent_devices: tuple[jax.Device, ...]
     operations: ProfiledSimulationOperations
-    inputs: DeviceBufferFootprint
-    producers: ProfiledSimulationOperations = field(
-        default_factory=ProfiledSimulationOperations, repr=False
-    )
+    producers: ProfiledSimulationOperations = field(repr=False)
     """Executables of user-law producers; a Model passes its own owner."""
-    axis_widths: frozendict[str, int] = field(default_factory=lambda: frozendict({}))
-    outputs: DeviceBufferFootprint = field(
-        default_factory=lambda: DeviceBufferFootprint(spans=frozendict({}))
-    )
-    chunk_inputs: DeviceBufferFootprint = field(
-        default_factory=lambda: DeviceBufferFootprint(spans=frozendict({}))
-    )
-    unit_inputs: ArrayTree = ()
-    derived: PytreeValue = ()
-    parked: ArrayTree = ()
-    """Carries of the chunks waiting for their turn in the current period."""
-    period_owner: PeriodSimulationReads | None = None
-    ledger: OwnerLedger = field(default_factory=OwnerLedger, repr=False)
-    """Call-local span metadata for every owner this scope binds."""
-    budget_note: str = ""
+    axis_widths: frozendict[str, int]
+    budget_note: str
     """Clause a transfer refusal appends: where the budget came from and remedies."""
+    inputs: DeviceBufferFootprint
+    outputs: DeviceBufferFootprint
+    chunk_inputs: DeviceBufferFootprint
+    unit_inputs: ArrayTree
+    derived: PytreeValue
+    parked: ArrayTree
+    """Carries of the chunks waiting for their turn in the current period."""
+    held: tuple[PytreeByPeriod, ...]
+    """Host intermediates kept alive and counted through the unit's commit."""
+    reads: PeriodSimulationReads | None
+    """The current period's value reads, as they stand."""
+    period: DeviceBufferFootprint
+    """The measured live values of `reads`."""
+    ledger: OwnerLedger = field(repr=False)
+    """Call-local span metadata for every owner this memory binds."""
 
-    def __post_init__(self) -> None:
-        """Start the call's held, period and snapshot bookkeeping empty."""
-        self._held: tuple[PytreeByPeriod, ...] = ()
-        self._period_generation: int | None = None
-        self._period_footprint = _EMPTY_FOOTPRINT
-        self._period_stable = True
-        self._snapshots: frozendict[
-            tuple[jax.Device, ...] | None, tuple[tuple[int, int | None], _Footprint]
-        ] = frozendict()
-        # The dataclass assigned the owner fields before `ledger` existed, so bind
-        # their initial values now; every later assignment goes through the hook.
-        for name in (*_LEDGER_FOOTPRINT_FIELDS, *_LEDGER_TREE_FIELDS):
-            setattr(self, name, getattr(self, name))
+    @classmethod
+    def open(
+        cls,
+        *,
+        budget_bytes: int,
+        devices: tuple[jax.Device, ...],
+        agent_devices: tuple[jax.Device, ...],
+        operations: ProfiledSimulationOperations,
+        inputs: DeviceBufferFootprint,
+        producers: ProfiledSimulationOperations | None = None,
+        axis_widths: frozendict[str, int] = frozendict({}),
+        budget_note: str = "",
+    ) -> SimulationMemory:
+        """Start a call's accounting with only its entry inputs bound.
 
-    # keyword-only-exempt: library-callback=object.__setattr__
-    def __setattr__(self, name: str, value: object) -> None:
-        """Advance the ownership epoch on every mutation of a tracked owner field.
-
-        Direct field assignment is the established way several call sites rebind
-        unit roots and entry inputs. Routing every one of them through the ledger
-        keeps a future call site from silently reusing a stale union.
+        Without `producers`, user-law producers get an executable owner of
+        their own.
         """
-        object.__setattr__(self, name, value)
-        if "ledger" not in self.__dict__:
-            return
-        if name in _LEDGER_FOOTPRINT_FIELDS:
-            self.ledger.bind(owner=name, footprint=cast("DeviceBufferFootprint", value))
-        elif name in _LEDGER_TREE_FIELDS:
-            tree = cast("PytreeValue", value)
-            if name == "unit_inputs":
-                # Rebinding the unit roots has always discarded the temporaries
-                # held since the previous rebinding; release their owners too.
-                self._held = ()
-                self.ledger.release_prefix(prefix=_HELD_PREFIX)
-            if _is_empty(tree=tree):
-                # Releasing an owner set needs no measurement, only an epoch.
-                self.ledger.bind(owner=name, footprint=_EMPTY_FOOTPRINT)
-            else:
-                self.ledger.measure(owner=name, tree=tree)
-        elif name == "period_owner":
-            self._period_generation = None
-            self._period_footprint = _EMPTY_FOOTPRINT
-            self._period_stable = True
-            self.ledger.bump()
-
-    @property
-    def residency_epoch(self) -> tuple[int, int | None]:
-        """Identify the current ownership epoch, including the period owner's."""
-        return (self.ledger.epoch, self._period_generation)
+        return cls(
+            budget_bytes=budget_bytes,
+            devices=devices,
+            agent_devices=agent_devices,
+            operations=operations,
+            producers=ProfiledSimulationOperations()
+            if producers is None
+            else producers,
+            axis_widths=axis_widths,
+            budget_note=budget_note,
+            inputs=inputs,
+            outputs=_EMPTY_FOOTPRINT,
+            chunk_inputs=_EMPTY_FOOTPRINT,
+            unit_inputs=(),
+            derived=(),
+            parked=(),
+            held=(),
+            reads=None,
+            period=_EMPTY_FOOTPRINT,
+            ledger=OwnerLedger.open(projections=(devices,)).with_bound(
+                owner="inputs", footprint=inputs
+            ),
+        )
 
     def snapshot(
         self,
@@ -151,21 +150,15 @@ class SimulationMemory:
         additional: PytreeValue = (),
         devices: tuple[jax.Device, ...] | None = None,
     ) -> DeviceBufferFootprint:
-        """Drain known transfers and inventory the current explicit live roots."""
-        period = self._period_snapshot()
-        key = self.residency_epoch
-        cached = self._snapshots.get(devices)
-        if self._period_stable and cached is not None and cached[0] == key:
-            combined = cached[1]
-        else:
-            base = self.ledger.union(devices=devices)
-            combined = (
-                base
-                if not period.spans
-                else union_buffer_footprints(footprints=(base, period), devices=devices)
+        """Inventory the current explicit live roots, and `additional` afresh."""
+        base = self.ledger.union(devices=devices)
+        combined = (
+            base
+            if not self.period.spans
+            else union_buffer_footprints(
+                footprints=(base, self.period), devices=devices
             )
-            if self._period_stable:
-                self._snapshots = self._snapshots | {devices: (key, combined)}
+        )
         if _is_empty(tree=additional):
             return combined
         jax.block_until_ready(additional)
@@ -178,32 +171,109 @@ class SimulationMemory:
         """Read current live roots while projecting retained admission metadata."""
         return self.snapshot(additional=additional, devices=self.devices)
 
-    def set_chunk_inputs(self, *, tree: PytreeValue) -> None:
-        """Replace a chunk's grids/params while its actual owners remain alive."""
-        self.chunk_inputs = measure_buffer_footprint(tree=tree)
-
-    def publish(self, *, tree: PytreeValue) -> None:
-        """Record results whose actual owners survive the period."""
-        self.outputs = union_buffer_footprints(
-            footprints=(self.outputs, measure_buffer_footprint(tree=tree))
+    def with_inputs(self, *, footprint: DeviceBufferFootprint) -> SimulationMemory:
+        """Return the memory charging `footprint` as the call's entry inputs."""
+        return replace(
+            self,
+            inputs=footprint,
+            ledger=self.ledger.with_bound(owner="inputs", footprint=footprint),
         )
 
-    def replace_outputs(self, *, tree: FootprintTree) -> None:
+    def with_chunk_inputs(self, *, tree: PytreeValue) -> SimulationMemory:
+        """Replace a chunk's grids/params while their actual owners remain alive."""
+        footprint = measure_buffer_footprint(tree=tree)
+        return replace(
+            self,
+            chunk_inputs=footprint,
+            ledger=self.ledger.with_bound(owner="chunk_inputs", footprint=footprint),
+        )
+
+    def with_published(self, *, tree: PytreeValue) -> SimulationMemory:
+        """Record results whose actual owners survive the period."""
+        footprint = union_buffer_footprints(
+            footprints=(self.outputs, measure_buffer_footprint(tree=tree))
+        )
+        return replace(
+            self,
+            outputs=footprint,
+            ledger=self.ledger.with_bound(owner="outputs", footprint=footprint),
+        )
+
+    def with_outputs(self, *, tree: FootprintTree) -> SimulationMemory:
         """Reset publication metadata after offload and release of the old owners."""
-        self.outputs = measure_buffer_footprint(tree=tree)
+        footprint = measure_buffer_footprint(tree=tree)
+        return replace(
+            self,
+            outputs=footprint,
+            ledger=self.ledger.with_bound(owner="outputs", footprint=footprint),
+        )
 
-    def set_derived(self, tree: PytreeValue) -> None:
+    def with_unit_inputs(self, *, tree: ArrayTree) -> SimulationMemory:
+        """Return the memory owning `tree` as the unit's roots.
+
+        New unit roots discard the temporaries held since the previous roots.
+        """
+        return replace(
+            self,
+            unit_inputs=tree,
+            held=(),
+            ledger=_with_tree(
+                ledger=self.ledger,
+                owner="unit_inputs",
+                tree=tree,
+                without_prefix=_HELD_PREFIX,
+            ),
+        )
+
+    def with_derived(self, *, tree: PytreeValue) -> SimulationMemory:
         """Replace the current host adapter's live derived-input snapshot."""
-        self.derived = tree
+        return replace(
+            self,
+            derived=tree,
+            ledger=_with_tree(ledger=self.ledger, owner="derived", tree=tree),
+        )
 
-    def hold(self, tree: PytreeByPeriod) -> None:
+    def with_parked(self, *, tree: ArrayTree) -> SimulationMemory:
+        """Return the memory owning the carries of the waiting chunks."""
+        return replace(
+            self,
+            parked=tree,
+            ledger=_with_tree(ledger=self.ledger, owner="parked", tree=tree),
+        )
+
+    def with_held(self, *, tree: PytreeByPeriod) -> SimulationMemory:
         """Keep host intermediates alive and counted through the unit's commit.
 
         The owner joins the unit's live list and its spans are measured once here,
         so an admission check later in the same unit never re-walks it.
         """
-        self._held = (*self._held, tree)
-        self.ledger.measure(owner=f"{_HELD_PREFIX}{len(self._held)}", tree=tree)
+        held = (*self.held, tree)
+        return replace(
+            self,
+            held=held,
+            ledger=self.ledger.with_measured(
+                owner=f"{_HELD_PREFIX}{len(held)}", tree=tree
+            ),
+        )
+
+    def with_unit_closed(self) -> SimulationMemory:
+        """Drop transient unit roots after whole-output readiness and publication."""
+        return self.with_unit_inputs(tree=()).with_derived(tree=())
+
+    def with_reads(self, *, reads: PeriodSimulationReads | None) -> SimulationMemory:
+        """Return the memory charging the live values of the period's `reads`.
+
+        Every value a read places is ready once the read returns, and every output
+        a commit retains is ready once the commit returns, so measuring them here
+        waits for nothing the reads have not already waited for.
+        """
+        if reads is None:
+            return replace(self, reads=None, period=_EMPTY_FOOTPRINT)
+        live_values = reads.live_values
+        jax.block_until_ready(live_values)
+        return replace(
+            self, reads=reads, period=measure_buffer_footprint(tree=live_values)
+        )
 
     def before_transfer(
         self, *, transfer: ResolvedValueTransfer, live_values: tuple[jax.Array, ...]
@@ -244,8 +314,8 @@ class SimulationMemory:
         agent_arg_names: tuple[ReferenceName, ...] = (),
         static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
-    ) -> T:
-        """Profile one pure host operation and own its ready result for this unit."""
+    ) -> tuple[T, SimulationMemory]:
+        """Profile one pure host operation; return it with the memory holding it."""
         result = cast(
             "T",
             self.operations.dispatch(
@@ -260,35 +330,107 @@ class SimulationMemory:
                 budget_bytes=self.budget_bytes,
             ),
         )
-        self.hold(tree=result)
-        return result
+        return result, self.with_held(tree=result)
 
-    def close_unit(self) -> None:
-        """Drop transient unit roots after whole-output readiness and publication."""
-        self.unit_inputs = ()
-        self.derived = ()
 
-    def _period_snapshot(self) -> DeviceBufferFootprint:
-        """Charge the period owner's live values, reusing only a proved generation.
+def _with_tree(
+    *,
+    ledger: OwnerLedger,
+    owner: str,
+    tree: PytreeValue,
+    without_prefix: str | None = None,
+) -> OwnerLedger:
+    """Bind one owner tree, measuring it unless it is the empty tree."""
+    if _is_empty(tree=tree):
+        # Releasing an owner set needs no measurement.
+        return ledger.with_bound(
+            owner=owner, footprint=_EMPTY_FOOTPRINT, without_prefix=without_prefix
+        )
+    return ledger.with_measured(owner=owner, tree=tree, without_prefix=without_prefix)
 
-        A period owner materializes reads, completes transfers and releases donated
-        artifacts behind this scope. It is reused only while it publishes a
-        `generation` that has not advanced; any other owner is re-measured.
-        """
-        owner = self.period_owner
-        if owner is None:
-            self._period_stable = True
-            return _EMPTY_FOOTPRINT
-        generation = getattr(owner, "generation", None)
-        self._period_stable = generation is not None
-        if self._period_stable and generation == self._period_generation:
-            return self._period_footprint
-        live_values = owner.live_values
-        jax.block_until_ready(live_values)
-        footprint = measure_buffer_footprint(tree=live_values)
-        self._period_generation = generation
-        self._period_footprint = footprint
-        return footprint
+
+def read_value(
+    *,
+    reads: PeriodSimulationReads,
+    memory: SimulationMemory | None,
+    unit: RegimeName,
+    read: ValueRead,
+    value: jax.Array | ReadOnlyHostArray,
+) -> tuple[jax.Array, PeriodSimulationReads, SimulationMemory | None]:
+    """Place one declared value read; return it with the next reads and memory.
+
+    A budgeted read checks its copy against the memory as it stands, and the
+    returned memory charges the reads that now hold the copy.
+    """
+    array, reads = reads.read(
+        unit=unit,
+        read=read,
+        value=value,
+        before_transfer=None if memory is None else memory.before_transfer,
+    )
+    return array, reads, None if memory is None else memory.with_reads(reads=reads)
+
+
+def commit_reads(
+    *,
+    reads: PeriodSimulationReads,
+    memory: SimulationMemory | None,
+    unit: RegimeName,
+    outputs: FootprintTree,
+) -> tuple[PeriodSimulationReads, SimulationMemory | None]:
+    """Close one unit's reads; return the next reads and the memory charging them."""
+    reads = reads.commit(unit=unit, outputs=outputs)
+    return reads, None if memory is None else memory.with_reads(reads=reads)
+
+
+def execute_unit_program(
+    *,
+    programs: SimulationPrograms,
+    family: str,
+    period: int,
+    arguments: CoreArguments,
+    n_agents: int,
+    memory: SimulationMemory | None,
+) -> tuple[PytreeValue, SimulationMemory | None]:
+    """Dispatch one family's program; return its output and the memory holding it.
+
+    A budgeted dispatch is admitted against the memory as it stands, finished
+    before the next one, and its output is held until the unit closes.
+    """
+    if memory is None:
+        return (
+            execute_simulation_program(
+                programs=programs,
+                family=family,
+                period=period,
+                arguments=arguments,
+                n_agents=n_agents,
+            ),
+            None,
+        )
+    runtime = programs.executor
+    if not isinstance(runtime, SimulationRuntime):
+        msg = "A budgeted simulation unit dispatches through its runtime."
+        raise ExecutionPlanningError(msg)
+    budgeted = runtime.execution.device_memory_bytes is not None
+    result = runtime.dispatch(
+        program=simulation_family_program(
+            programs=programs, family=family, period=period
+        ),
+        arguments=arguments,
+        period=period,
+        n_agents=n_agents,
+        residency=SimulationDispatchContext(
+            live_footprint=memory.budget_snapshot,
+            budget_devices=memory.devices,
+            axis_widths=memory.axis_widths,
+        )
+        if budgeted
+        else None,
+    )
+    if not budgeted:
+        return result, memory
+    return result, memory.with_held(tree=result)
 
 
 def run_simulation_operation[T: PytreeValue](
@@ -299,8 +441,8 @@ def run_simulation_operation[T: PytreeValue](
     agent_arg_names: tuple[ReferenceName, ...] = (),
     static_arguments: frozendict[str, StaticArgument] = frozendict({}),
     agent_outputs: bool = False,
-) -> T:
-    """Execute a pure operation under the current optional workspace budget.
+) -> tuple[T, SimulationMemory | None]:
+    """Execute a pure operation; return it with the memory holding it.
 
     Unbudgeted operations run eagerly, so an operand committed to one device,
     such as a grid's points, is first replicated onto the mesh of the agent
@@ -308,8 +450,11 @@ def run_simulation_operation[T: PytreeValue](
     device sets.
     """
     if memory is None:
-        return function(
-            **_replicate_onto_agent_mesh(arguments=arguments), **static_arguments
+        return (
+            function(
+                **_replicate_onto_agent_mesh(arguments=arguments), **static_arguments
+            ),
+            None,
         )
     return memory.run(
         function=function,
@@ -326,8 +471,8 @@ def run_simulation_producer[T: PytreeValue](
     function: Callable[..., T],
     arguments: frozendict[ReferenceName, PytreeValue],
     owner: ProfiledSimulationOperations | None = None,
-) -> T:
-    """Admit a model-owned producer with explicit dynamic operands and owners.
+) -> tuple[T, SimulationMemory | None]:
+    """Admit a model-owned producer; return it with the memory holding it.
 
     `owner` caches the executable, by default `memory.producers`; a producer that
     chunk admission profiles passes the runtime's operations, which hold it.
@@ -335,7 +480,7 @@ def run_simulation_producer[T: PytreeValue](
     operations do, see `run_simulation_operation`.
     """
     if memory is None:
-        return function(**_replicate_onto_agent_mesh(arguments=arguments))
+        return function(**_replicate_onto_agent_mesh(arguments=arguments)), None
     placed = placed_concrete_arguments(
         placed=place_simulation_arguments(
             arguments=arguments,
@@ -373,8 +518,7 @@ def run_simulation_producer[T: PytreeValue](
     )
     result = executable(**placed)
     jax.block_until_ready(result)
-    memory.hold(tree=result)
-    return cast("T", result)
+    return cast("T", result), memory.with_held(tree=result)
 
 
 def _replicate_onto_agent_mesh(

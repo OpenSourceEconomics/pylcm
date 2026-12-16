@@ -193,7 +193,7 @@ def _compile_solve_read(
     consumed = backward_induction._aligned_input_artifacts(metadata=metadata)
     assert consumed == (address,)
     device_ids = (jax.devices()[0].id,)
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({(1, "done"): (), (0, "acting"): consumed}),
         retained_artifacts=(address,),
     )

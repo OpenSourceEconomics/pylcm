@@ -63,12 +63,10 @@ def canonicalize_simulation_seed(
 
 def create_simulation_key(
     *, seed: int | PRNGKey, memory: SimulationMemory | None = None
-) -> PRNGKeyND:
+) -> tuple[PRNGKeyND, SimulationMemory | None]:
     """Create the initial Threefry key under the optional forward workspace budget."""
     if isinstance(seed, jax.Array):
-        if memory is not None:
-            memory.hold(tree=seed)
-        return seed
+        return seed, None if memory is None else memory.with_held(tree=seed)
     return run_simulation_operation(
         memory=memory,
         function=_create_simulation_key,
@@ -109,10 +107,11 @@ def generate_simulation_keys(
     memory: SimulationMemory | None = None,
     period: int = 0,
     addresses: frozendict[str, RandomAddress] = frozendict({}),
-) -> tuple[PRNGKeyND, frozendict[str, PRNGKeyND]]:
+) -> tuple[PRNGKeyND, frozendict[str, PRNGKeyND], SimulationMemory | None]:
     """Address each named innovation by original row and computational period.
 
-    Return the root unchanged. Binding names remain the consumer's DAG names;
+    Return the root unchanged, with the memory holding the keys. Binding names
+    remain the consumer's DAG names;
     `addresses` supplies semantic identities independent of regime qualification.
     Only this chunk's keys are constructed, and padding repeats the last real row.
     """
@@ -151,7 +150,7 @@ def generate_simulation_keys(
         words = frozen_host_array(
             np.stack((rows >> np.uint64(32), rows), axis=-1).astype(np.uint32)
         )
-        return key, run_simulation_operation(
+        keys, memory = run_simulation_operation(
             memory=memory,
             function=_generate_rowed_simulation_keys,
             arguments=frozendict(
@@ -167,11 +166,12 @@ def generate_simulation_keys(
             agent_arg_names=("rows",),
             agent_outputs=True,
         )
+        return key, keys, memory
     agent_slice = slice(0, n_initial_states) if agent_slice is None else agent_slice
     start, width = _validated_chunk_window(
         agent_slice=agent_slice, n_initial_states=n_initial_states
     )
-    return key, run_simulation_operation(
+    keys, memory = run_simulation_operation(
         memory=memory,
         function=_generate_windowed_simulation_keys,
         arguments=frozendict(
@@ -184,6 +184,7 @@ def generate_simulation_keys(
         static_arguments=frozendict({**static_arguments, "width": width}),
         agent_outputs=True,
     )
+    return key, keys, memory
 
 
 def _validated_chunk_window(

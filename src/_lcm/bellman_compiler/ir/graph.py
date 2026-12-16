@@ -405,4 +405,4 @@ class BellmanIR:
     ) -> tuple[VarName, ...]:
         """Return a scope in canonical axis order: states, actions, draws."""
         rank = {v: i for i, v in enumerate(self.axis_order)}
-        return tuple(sorted(set(scope), key=rank.__getitem__))
+        return tuple(sorted(set(scope), key=rank.__getitem__))  # noqa: MOR006 - the key is each name's own position in axis_order

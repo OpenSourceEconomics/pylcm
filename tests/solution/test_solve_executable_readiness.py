@@ -55,7 +55,7 @@ from tests.test_solver_api_out_of_tree import RegimeId as CounterRegimeId
 
 class _BindKwargs(TypedDict):
     cores: frozendict[str, backward_induction.PlannedCore]
-    cache: backward_induction.PeriodTransferCache
+    shared_copies: backward_induction.SharedTransferCopies
     pending_work: NotRequired[backward_induction.PendingSolveWork | None]
 
 
@@ -265,7 +265,7 @@ def test_public_multicore_waits_for_pending_auxiliary_before_next_core(
     host_work = np.outer(left, right)
     work = jnp.asarray(host_work).block_until_ready()
     original_call = jax.stages.Compiled.__call__
-    original_bind = backward_induction._cores_with_transfer_cache
+    original_bind = backward_induction._cores_with_shared_copies
     array_type = type(work)
     original_complete = array_type.block_until_ready
     original_complete_tree = jax.block_until_ready
@@ -308,7 +308,7 @@ def test_public_multicore_waits_for_pending_auxiliary_before_next_core(
             events.append("producer_return")
         return output
 
-    monkeypatch.setattr(backward_induction, "_cores_with_transfer_cache", bind)
+    monkeypatch.setattr(backward_induction, "_cores_with_shared_copies", bind)
     monkeypatch.setattr(jax.stages.Compiled, "__call__", observe)
     monkeypatch.setattr(array_type, "block_until_ready", complete)
     monkeypatch.setattr(jax, "block_until_ready", complete_tree)
@@ -360,7 +360,7 @@ def test_budgeted_real_donor_and_template_fallback_leave_no_stale_witness(
         initial_nodes=initial_nodes_of(model=base),
     )
     call = jax.stages.Compiled.__call__
-    bind = backward_induction._cores_with_transfer_cache
+    bind = backward_induction._cores_with_shared_copies
     donation_by_executable: dict[int, tuple[str, ...]] = {}
     dispatches: list[tuple[int, tuple[str, ...], bool]] = []
 
@@ -368,9 +368,9 @@ def test_budgeted_real_donor_and_template_fallback_leave_no_stale_witness(
         **kwargs: Unpack[_BindKwargs],
     ) -> frozendict[str, backward_induction.PlannedCore]:
         # Cached declarations never receive this solve's concrete owner.
-        assert all(core.pending_work is None for core in kwargs["cores"].values())
+        assert all(core._pending_work is None for core in kwargs["cores"].values())
         cores = bind(**kwargs)
-        assert all(core.pending_work is not None for core in cores.values())
+        assert all(core._pending_work is not None for core in cores.values())
         donation_by_executable.update(
             {id(core.compiled): core.donated_arguments for core in cores.values()}
         )
@@ -397,7 +397,7 @@ def test_budgeted_real_donor_and_template_fallback_leave_no_stale_witness(
             )
         return output
 
-    monkeypatch.setattr(backward_induction, "_cores_with_transfer_cache", observe_bind)
+    monkeypatch.setattr(backward_induction, "_cores_with_shared_copies", observe_bind)
     monkeypatch.setattr(jax.stages.Compiled, "__call__", observe_call)
     try:
         result = model.solve(params={"discount_factor": 1.0}, log_level="off")

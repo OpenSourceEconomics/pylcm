@@ -163,7 +163,7 @@ def test_budgeted_random_setup_allocates_only_inside_profiled_code(
 def test_budgeted_keys_preserve_seed_bits(seed: int) -> None:
     """Signed and high-bit seeds produce exactly the existing JAX streams."""
     devices = (jax.devices()[0],)
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=2**24,
         devices=devices,
         agent_devices=devices,
@@ -171,7 +171,7 @@ def test_budgeted_keys_preserve_seed_bits(seed: int) -> None:
         inputs=measure_buffer_footprint(tree=()),
     )
     original = jax.random.key(seed=seed)
-    created = create_simulation_key(seed=seed, memory=memory)
+    created, _ = create_simulation_key(seed=seed, memory=memory)
     np.testing.assert_array_equal(
         jax.random.key_data(created), jax.random.key_data(original)
     )
@@ -189,7 +189,7 @@ def test_cached_key_creation_is_threefry_under_every_default_prng(
 ) -> None:
     """One memory/cache owner creates the same Threefry root under every default."""
     devices = (jax.devices()[0],)
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=2**24,
         devices=devices,
         agent_devices=devices,
@@ -200,7 +200,7 @@ def test_cached_key_creation_is_threefry_under_every_default_prng(
     for implementation in implementations:
         with jax.default_prng_impl(implementation):
             expected = jax.random.key(seed=seed, impl="threefry2x32")
-            actual = create_simulation_key(seed=seed, memory=memory)
+            actual, _ = create_simulation_key(seed=seed, memory=memory)
             assert actual.dtype == expected.dtype
             np.testing.assert_array_equal(
                 jax.random.key_data(actual), jax.random.key_data(expected)
@@ -213,7 +213,7 @@ def test_cached_key_creation_follows_the_current_seed_offset(
 ) -> None:
     """Seed-offset contexts cannot reuse an executable for another offset."""
     devices = (jax.devices()[0],)
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=2**24,
         devices=devices,
         agent_devices=devices,
@@ -227,7 +227,7 @@ def test_cached_key_creation_follows_the_current_seed_offset(
             for offset in (0, 17, 0):
                 jax.config.update("jax_random_seed_offset", offset)
                 expected = jax.random.key(seed=seed, impl="threefry2x32")
-                actual = create_simulation_key(seed=seed, memory=memory)
+                actual, _ = create_simulation_key(seed=seed, memory=memory)
                 assert actual.dtype == expected.dtype
                 np.testing.assert_array_equal(
                     jax.random.key_data(actual), jax.random.key_data(expected)
@@ -256,7 +256,7 @@ def test_key_creation_refuses_seed_offset_changed_before_tracing(
 ) -> None:
     """A changed trace context cannot be cached under the snapshotted offset."""
     devices = (jax.devices()[0],)
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=2**24,
         devices=devices,
         agent_devices=devices,

@@ -24,18 +24,35 @@ from _lcm.simulation.simulate import (
 from _lcm.typing import RegimeNamesToIds
 from _lcm.utils.logging import get_logger
 from lcm import (
+    DeterministicTransition,
+    DiscreteGrid,
     LinearAggregator,
     LinearExpectation,
+    LinSpacedGrid,
     Model,
+    Transition,
+    categorical,
+    fixed_transition,
 )
 from lcm.ages import AgeGrid
 from lcm.exceptions import InvalidAdditionalTargetsError
+from lcm.regime import Regime as UserRegime
 from lcm.result import (
     SimulationResult,
     _collect_array_tree_leaf_sizes,
 )
 from lcm.solver_api import SolutionResult
-from lcm.typing import FunctionName, RegimeName, UserParams
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    FunctionName,
+    RegimeName,
+    ScalarInt,
+    UserParams,
+)
 from tests.conftest import bind_laws, build_prepared_structure
 from tests.simulation.test_runtime_helpers import bind_eager_simulation
 from tests.test_models.deterministic.regression import (
@@ -1005,3 +1022,290 @@ def test_random_experiment_metadata_survives_save_load(
     result.save(directory=directory)
     restored = SimulationResult.load(directory=directory)
     assert restored.randomness == result.randomness
+
+
+# The names of a result follow the declared order
+
+
+@categorical(ordered=False)
+class _DeclaredOrderRegimeId:
+    retirement: ScalarInt
+    working_life: ScalarInt
+
+
+@categorical(ordered=False)
+class _SingleRegimeId:
+    working_life: ScalarInt
+    retirement: ScalarInt
+
+
+@categorical(ordered=True)
+class _Work:
+    no: ScalarInt
+    yes: ScalarInt
+
+
+def _order_utility(
+    *,
+    consumption: ContinuousAction,
+    work: DiscreteAction,
+    health: ContinuousState,
+    skill: ContinuousState,
+) -> FloatND:
+    return jnp.log(consumption) - 0.5 * work * (1.5 - health) + 0.01 * skill
+
+
+def _order_earnings(*, work: DiscreteAction, skill: ContinuousState) -> FloatND:
+    return work * (1.0 + skill)
+
+
+def _order_next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction, earnings: FloatND
+) -> ContinuousState:
+    return wealth - consumption + earnings
+
+
+def _order_next_pension(*, earnings: FloatND) -> ContinuousState:
+    return 0.5 * earnings
+
+
+def _order_budget(*, wealth: ContinuousState, consumption: ContinuousAction) -> BoolND:
+    return consumption <= wealth
+
+
+def _order_utility_retired(
+    *, wealth: ContinuousState, pension: ContinuousState, health: ContinuousState
+) -> FloatND:
+    return jnp.log(wealth + pension) + 0.1 * health
+
+
+def _order_utility_bare_retired() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _order_next_regime_shared() -> ScalarInt:
+    return _DeclaredOrderRegimeId.retirement
+
+
+def _order_next_regime_single() -> ScalarInt:
+    return _SingleRegimeId.retirement
+
+
+def _unit_grid() -> LinSpacedGrid:
+    return LinSpacedGrid(start=0, stop=1, n_points=2)
+
+
+def _get_declared_order_model(*, retirement_shares_states: bool) -> Model:
+    """Two periods of work, then retirement; every name group out of the alphabet.
+
+    With `retirement_shares_states`, retirement has the lower regime id, is written
+    second, and declares `wealth` and `health` in another order than working life.
+    """
+    wealth = LinSpacedGrid(start=1, stop=5, n_points=3, off_grid="extrapolate")
+    ages = AgeGrid(start=20, inclusive_stop=21, step="Y")
+    working_life = UserRegime(
+        states={"skill": _unit_grid(), "wealth": wealth, "health": _unit_grid()},
+        state_transitions={
+            "skill": fixed_transition("skill"),
+            "wealth": _order_next_wealth,
+            "health": fixed_transition("health"),
+            **({"pension": _order_next_pension} if retirement_shares_states else {}),
+        },
+        actions={
+            "work": DiscreteGrid(category_class=_Work),
+            "consumption": LinSpacedGrid(start=0.5, stop=2, n_points=3),
+        },
+        functions={"utility": _order_utility, "earnings": _order_earnings},
+        constraints={"budget": _order_budget},
+    )
+    retirement = (
+        UserRegime(
+            states={"wealth": wealth, "pension": _unit_grid(), "health": _unit_grid()},
+            functions={"utility": _order_utility_retired},
+        )
+        if retirement_shares_states
+        else UserRegime(functions={"utility": _order_utility_bare_retired})
+    )
+    return Model(
+        edges={
+            "working_life": Transition(
+                targets={"retirement": (20,)},
+                law=DeterministicTransition(
+                    func=_order_next_regime_shared
+                    if retirement_shares_states
+                    else _order_next_regime_single
+                ),
+            )
+        },
+        regimes={"working_life": working_life, "retirement": retirement},
+        ages=ages,
+        regime_id_class=(
+            _DeclaredOrderRegimeId if retirement_shares_states else _SingleRegimeId
+        ),
+        initial_nodes={20: "working_life"},
+    )
+
+
+def _simulate_declared_order_model(
+    *, retirement_shares_states: bool
+) -> SimulationResult:
+    model = _get_declared_order_model(retirement_shares_states=retirement_shares_states)
+    return model.simulate(
+        log_level="off",
+        params={"discount_factor": 0.95},
+        initial_conditions={
+            "skill": jnp.array([0.0, 1.0]),
+            "wealth": jnp.array([2.0, 4.0]),
+            "health": jnp.array([1.0, 0.0]),
+            "age": jnp.array([20.0, 20.0]),
+            "regime_id": jnp.array([model.regime_names_to_ids["working_life"]] * 2),
+        },
+    )
+
+
+@pytest.fixture(scope="module")
+def single_regime_order_result() -> SimulationResult:
+    return _simulate_declared_order_model(retirement_shares_states=False)
+
+
+@pytest.fixture(scope="module")
+def shared_states_order_result() -> SimulationResult:
+    return _simulate_declared_order_model(retirement_shares_states=True)
+
+
+def test_result_names_follow_the_declared_order_of_one_regime(
+    single_regime_order_result: SimulationResult,
+) -> None:
+    """States and actions are listed as the regime declares them, not by alphabet."""
+    assert single_regime_order_result.state_names == ("skill", "wealth", "health")
+    assert single_regime_order_result.action_names == ("work", "consumption")
+
+
+def test_dataframe_columns_follow_the_declared_order_of_one_regime(
+    single_regime_order_result: SimulationResult,
+) -> None:
+    """The frame lists row identity, value, states, then actions, each as declared."""
+    assert tuple(single_regime_order_result.to_dataframe().columns) == (
+        "agent_id",
+        "period",
+        "regime_name",
+        "value",
+        "skill",
+        "wealth",
+        "health",
+        "work",
+        "consumption",
+        "age",
+    )
+
+
+def test_shared_states_are_listed_where_the_first_regime_by_id_declares_them(
+    shared_states_order_result: SimulationResult,
+) -> None:
+    """Regimes are read in the order of their ids; a name keeps its first place."""
+    result = shared_states_order_result
+    assert result.regime_names == ("retirement", "working_life")
+    assert result.state_names == ("wealth", "pension", "health", "skill")
+    assert result.action_names == ("work", "consumption")
+    assert tuple(result.to_dataframe().columns) == (
+        "agent_id",
+        "period",
+        "regime_name",
+        "value",
+        "wealth",
+        "pension",
+        "health",
+        "skill",
+        "work",
+        "consumption",
+        "age",
+    )
+
+
+def test_additional_targets_follow_the_declared_columns_in_request_order(
+    single_regime_order_result: SimulationResult,
+) -> None:
+    """Requested targets come after `age`, in the order they were requested."""
+    frame = single_regime_order_result.to_dataframe(
+        additional_targets=("utility", "budget", "earnings")
+    )
+    assert tuple(frame.columns)[-7:] == (
+        "health",
+        "work",
+        "consumption",
+        "age",
+        "utility",
+        "budget",
+        "earnings",
+    )
+
+
+def test_a_reloaded_result_keeps_the_declared_order(
+    *, tmp_path: Path, shared_states_order_result: SimulationResult
+) -> None:
+    """Saving and loading returns the names and columns in the order they had."""
+    result = shared_states_order_result
+    expected = result.to_dataframe()
+    result.save(directory=tmp_path / "result")
+
+    loaded = SimulationResult.load(directory=tmp_path / "result")
+
+    assert loaded.state_names == ("wealth", "pension", "health", "skill")
+    assert loaded.action_names == ("work", "consumption")
+    assert_frame_equal(loaded.to_dataframe(), expected)
+
+
+def test_model_level_states_come_before_the_states_of_the_regime() -> None:
+    """A regime lists the model-level names first, then its own as declared."""
+    ages = AgeGrid(start=20, inclusive_stop=21, step="Y")
+    working_life = UserRegime(
+        states={
+            "skill": _unit_grid(),
+            "wealth": LinSpacedGrid(
+                start=1, stop=5, n_points=3, off_grid="extrapolate"
+            ),
+        },
+        state_transitions={
+            "skill": fixed_transition("skill"),
+            "wealth": _order_next_wealth,
+        },
+        actions={
+            "work": DiscreteGrid(category_class=_Work),
+            "consumption": LinSpacedGrid(start=0.5, stop=2, n_points=3),
+        },
+        functions={"utility": _order_utility, "earnings": _order_earnings},
+        constraints={"budget": _order_budget},
+    )
+    model = Model(
+        edges={
+            "working_life": Transition(
+                targets={"retirement": (20,)},
+                law=DeterministicTransition(func=_order_next_regime_single),
+            )
+        },
+        regimes={
+            "working_life": working_life,
+            "retirement": UserRegime(
+                functions={"utility": _order_utility_bare_retired}
+            ),
+        },
+        states={"health": _unit_grid()},
+        state_transitions={"health": fixed_transition("health")},
+        ages=ages,
+        regime_id_class=_SingleRegimeId,
+        initial_nodes={20: "working_life"},
+    )
+
+    result = model.simulate(
+        log_level="off",
+        params={"discount_factor": 0.95},
+        initial_conditions={
+            "skill": jnp.array([0.0, 1.0]),
+            "wealth": jnp.array([2.0, 4.0]),
+            "health": jnp.array([1.0, 0.0]),
+            "age": jnp.array([20.0, 20.0]),
+            "regime_id": jnp.array([_SingleRegimeId.working_life] * 2),
+        },
+    )
+
+    assert result.state_names == ("health", "skill", "wealth")

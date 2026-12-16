@@ -1740,6 +1740,8 @@ class _CanonicalRegimeBuilder:
             granular_param_expansions=granular_param_expansions,
             has_taste_shocks=user_regime.taste_shocks is not None,
             certainty_equivalent=user_regime._certainty_equivalent,  # noqa: SLF001 - frozen engine view
+            declared_state_order=user_regime.state_order,
+            declared_action_order=user_regime.action_order,
             members=members,
             member_names_to_ids=member_names_to_ids,
             edge_reference_regimes=edge_reference_regimes,
@@ -3524,12 +3526,13 @@ def _fail_if_duplicate_fallback_regimes(
                 state_name: params
                 for state_name, projection in ref.projection.items()
                 if (
-                    params := [
+                    # Named in a refusal only: sorted at the message boundary.
+                    params := sorted(
                         arg
                         for arg in get_union_of_args(projection)
                         if arg not in target_state_names
                         and arg not in EDGE_PERIOD_CONTEXT_ARGS
-                    ]
+                    )
                 )
             }
             if same and not reads:
@@ -4118,7 +4121,7 @@ def _continuation_demands(
         (source, target, key)
         for source in phase_reachability.regime_names_by_id
         for key in sorted(
-            user_regimes[source].solver.required_continuation_keys,
+            user_regimes[source].solver.required_continuation_keys,  # noqa: MOR006 - the sort key is the artifact key's identity
             key=lambda key: (key.type_id, key.schema_version),
         )
         for target in phase_reachability.union_targets(source=source)
@@ -5047,13 +5050,12 @@ def _prepare_child_carry_publication(
         )
         if target == prepared.regime_name and key == EGM_CONTINUATION
     } - {None}
+    (euler_state_name,) = (
+        source_euler_state_names if len(source_euler_state_names) == 1 else (None,)
+    )
     return _build_egm_child_carry_producer(
         user_regime=prepared.user_regimes[prepared.regime_name],
-        euler_state_name=(
-            next(iter(source_euler_state_names))
-            if len(source_euler_state_names) == 1
-            else None
-        ),
+        euler_state_name=euler_state_name,
         law=prepared.laws[prepared.regime_name],
         functions=prepared.core.functions,
         variables=prepared.variables,
@@ -5847,7 +5849,8 @@ def _share_finite_nbegm_policy_floor(
             raise TypeError(
                 "Finite policy floor nodes are absent from their phase pool."
             )
-        for name in names:
+        # Which node is refused first: sorted at the message boundary.
+        for name in sorted(names):
             left = inspect.signature(canonical[name]).parameters
             actual_node = actual[name]
             if not callable(actual_node):
@@ -7765,7 +7768,8 @@ def _joint_node_annotation(
             f"Joint transition node '{kernel_name}' has inconsistent output-DAG "
             f"annotations: {sorted(map(repr, annotations))}."
         )
-    return next(iter(annotations), "Any")
+    (annotation,) = annotations or ("Any",)
+    return annotation
 
 
 def _literal_joint_support(
@@ -8247,7 +8251,7 @@ def _with_cell_param_keys(
     target_branch = edge_params_template.get(target_regime_name)
     target_branch = target_branch if isinstance(target_branch, Mapping) else {}
     mapper: dict[ParameterName, str] = {}
-    for arg in get_union_of_args(func):
+    for arg in inspect.signature(func).parameters:
         if isinstance(target_branch.get(arg), str):
             mapper[arg] = qname_from_tree_path((target_regime_name, arg))
     if not mapper:
@@ -9484,7 +9488,7 @@ def _ordered_flag_errors(
             )
             continue
 
-        is_ordered = next(iter(ordered_flags))
+        (is_ordered,) = ordered_flags
         if not is_ordered:
             continue
 
@@ -9558,7 +9562,7 @@ def _unique_topological_sort(
 ) -> tuple[str, ...] | None:
     """Return the unique topological order, or None if ambiguous or cyclic."""
     remaining = dict(in_degree)
-    queue = [n for n in all_nodes if remaining[n] == 0]
+    queue = [n for n in all_nodes if remaining[n] == 0]  # noqa: MOR006 - a second ready node returns None, so this order is never used
     result: list[str] = []
 
     while queue:

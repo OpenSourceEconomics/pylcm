@@ -13,7 +13,7 @@ from _lcm.processes.joint_normal_lowering import (
 from _lcm.regime_building.processing import compute_merged_discrete_categories
 from _lcm.time import TimeAxis, stages_per_period, step_count
 from _lcm.typing import ActionName, ProcessName, RegimeName, RegimeNamesToIds, StateName
-from _lcm.utils.containers import by_position
+from _lcm.utils.containers import by_position, unique_in_order
 from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
 from lcm.processes import JointNormalIIDProcess
@@ -32,10 +32,17 @@ class ResultMetadata:
     """Names of all regimes in the model."""
 
     state_names: tuple[StateName, ...]
-    """Sorted union of state variable names across all regimes."""
+    """State names of all regimes, in declared order.
+
+    Each regime lists its states as it declares them (`Regime.state_order`); the
+    regimes are read in `regime_names` order and a name keeps its first place.
+    """
 
     action_names: tuple[ActionName, ...]
-    """Sorted union of action variable names across all regimes."""
+    """Action names of all regimes, in declared order (`Regime.action_order`).
+
+    The regimes are read in `regime_names` order and a name keeps its first place.
+    """
 
     n_periods: int
     """Number of periods in the simulation."""
@@ -184,8 +191,14 @@ def _compute_metadata(
     # The regime ids, not the written order of `regimes`, fix the output layout.
     regime_names = tuple(simulation_output_dtypes["regime_name"].categories)
 
-    all_states: set[StateName] = set()
-    all_actions: set[ActionName] = set()
+    if regimes.keys() != set(regime_names):
+        msg = (
+            f"The simulated regimes {sorted(regimes)} are not the regimes of the "
+            f"`regime_name` column, {sorted(regime_names)}."
+        )
+        raise ValueError(msg)
+    regime_to_declared_states: dict[RegimeName, tuple[StateName, ...]] = {}
+    regime_to_declared_actions: dict[RegimeName, tuple[ActionName, ...]] = {}
     regime_to_states: dict[RegimeName, tuple[StateName, ...]] = {}
     regime_to_actions: dict[RegimeName, tuple[ActionName, ...]] = {}
 
@@ -194,16 +207,18 @@ def _compute_metadata(
     for regime_name, regime in regimes.items():
         regime_to_states[regime_name] = regime.simulation.state_names
         regime_to_actions[regime_name] = regime.simulation.action_names
-        public_states = set(regime.simulation.state_names)
-        for group, process in joint_normal_declarations(
-            regime.simulation.grids
-        ).items():
-            public_states.difference_update(
-                coordinate_names(group=group, process=process)
-            )
-            public_states.update(process.states)
-        all_states.update(public_states)
-        all_actions.update(regime.simulation.action_names)
+        regime_to_declared_states[regime_name] = _in_declared_order(
+            declared=_declared_public_states(regime),
+            published=_public_state_names(regime),
+            kind="state",
+            regime_name=regime_name,
+        )
+        regime_to_declared_actions[regime_name] = _in_declared_order(
+            declared=regime.declared_action_order,
+            published=frozenset(regime.simulation.action_names),
+            kind="action",
+            regime_name=regime_name,
+        )
         regime_to_publishes_nested_policy[regime_name] = (
             regime_name in nested_policy_regimes
         )
@@ -241,8 +256,20 @@ def _compute_metadata(
 
     return ResultMetadata(
         regime_names=regime_names,
-        state_names=tuple(sorted(all_states)),
-        action_names=tuple(sorted(all_actions)),
+        state_names=unique_in_order(
+            tuple(
+                name
+                for regime_name in regime_names
+                for name in regime_to_declared_states[regime_name]
+            )
+        ),
+        action_names=unique_in_order(
+            tuple(
+                name
+                for regime_name in regime_names
+                for name in regime_to_declared_actions[regime_name]
+            )
+        ),
         n_periods=step_count(ages) // stages_per_period(ages),
         n_agents=n_agents,
         regime_to_states=frozendict(regime_to_states),
@@ -258,6 +285,53 @@ def _compute_metadata(
         ),
         randomness=frozendict(randomness),
     )
+
+
+def _public_state_names(regime: Regime) -> frozenset[StateName]:
+    """Name the states a regime publishes: a joint law's states, not its coordinates."""
+    names = set(regime.simulation.state_names)
+    for group, process in joint_normal_declarations(regime.simulation.grids).items():
+        names.difference_update(coordinate_names(group=group, process=process))
+        names.update(process.states)
+    return frozenset(names)
+
+
+def _declared_public_states(regime: Regime) -> tuple[StateName, ...]:
+    """List a regime's declared states, a joint law's states where it is declared."""
+    joint_states = {
+        coordinate: process.states
+        for group, process in joint_normal_declarations(regime.simulation.grids).items()
+        for coordinate in coordinate_names(group=group, process=process)
+    }
+    return unique_in_order(
+        tuple(
+            public
+            for name in regime.declared_state_order
+            for public in joint_states.get(name, (name,))
+        )
+    )
+
+
+def _in_declared_order[Name: str](
+    *,
+    declared: tuple[Name, ...],
+    published: frozenset[Name],
+    kind: str,
+    regime_name: RegimeName,
+) -> tuple[Name, ...]:
+    """Return the published names in the order the regime declares them.
+
+    Raises:
+        ValueError: The regime publishes a name its declared order does not hold.
+    """
+    undeclared = published.difference(declared)
+    if undeclared:
+        msg = (
+            f"Regime '{regime_name}' publishes the {kind} names {sorted(undeclared)}, "
+            f"which its declared {kind} order {declared} does not hold."
+        )
+        raise ValueError(msg)
+    return tuple(name for name in declared if name in published)
 
 
 def _output_joint_laws(

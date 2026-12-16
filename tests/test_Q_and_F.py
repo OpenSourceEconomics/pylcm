@@ -64,6 +64,7 @@ from lcm.typing import (
     UserFunction,
 )
 from tests.conftest import bind_laws, build_prepared_structure
+from tests.hash_seed import run_with_hash_seed
 from tests.params._process_params import process_params
 from tests.single_member import SELF
 from tests.test_models.deterministic.regression import (
@@ -1353,3 +1354,32 @@ def test_a_joint_lottery_reads_its_arms_against_their_own_scales() -> None:
     rare = np.longdouble(2.0**-40)
     exact = (np.longdouble(1.0) + 5 * rare + 5 * rare) / (np.longdouble(1.0) + 2 * rare)
     np.testing.assert_allclose(float(np.asarray(got)), float(exact), rtol=1e-6)
+
+
+def _reads_out_of_name_order(*, wealth: float, age: float, delta: float) -> float:
+    return wealth + age + delta
+
+
+@pytest.mark.parametrize("hash_seed", [1, 2])
+def test_published_arg_names_of_a_collective_kernel_are_sorted(hash_seed: int) -> None:
+    """The argument names a kernel publishes are sorted by name in every process."""
+    reader = _reads_out_of_name_order.__name__
+    script = (
+        "from _lcm.regime_building.Q_and_F import _get_arg_names_of_Q_and_F\n"
+        f"from tests.test_Q_and_F import {reader}\n"
+        "report(list(_get_arg_names_of_Q_and_F(\n"
+        f"    deps=({reader},),\n"
+        "    include=frozenset({'period', 'next_regime_to_V_arr', 'charlie'}),\n"
+        ")))\n"
+    )
+
+    got = run_with_hash_seed(script=script, hash_seed=hash_seed)
+
+    assert got == [
+        "age",
+        "charlie",
+        "delta",
+        "next_regime_to_V_arr",
+        "period",
+        "wealth",
+    ]

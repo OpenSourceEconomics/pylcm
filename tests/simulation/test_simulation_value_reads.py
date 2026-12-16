@@ -1,5 +1,6 @@
 """A period's declared regime readers own only their temporary value copies."""
 
+import dataclasses
 import gc
 import importlib
 import weakref
@@ -78,18 +79,44 @@ def test_a_single_reader_releases_its_copy_but_preserves_the_original(
     """A single complete regime dispatch closes a physically distinct input copy."""
     read = _read(unit="alive")
     stored = _stored_value()
-    owner = owner_factory(
+    owner = owner_factory.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
-    copied = owner.read(unit="alive", read=read, value=stored)
-    owner.commit(unit="alive", outputs=frozendict({"actions": copied + 2}))
+    copied, owner = owner.read(unit="alive", read=read, value=stored)
+    owner = owner.commit(unit="alive", outputs=frozendict({"actions": copied + 2}))
     owner.finish()
 
     assert copied.is_deleted()
     np.testing.assert_array_equal(stored, np.array([0, 1, 2]))
+
+
+def test_each_read_and_commit_returns_the_next_value_and_keeps_the_last(
+    *, owner_factory: type[PeriodSimulationReads]
+) -> None:
+    """The reads are a value: a change returns the next one, never edits this one."""
+    read = _read(unit="alive")
+    stored = _stored_value()
+    opened = owner_factory.open(
+        period=0,
+        devices=tuple(jax.devices()[:1]),
+        reads_by_unit=frozendict({"alive": (read,)}),
+        release_enabled=False,
+    )
+    copied, after_read = opened.read(unit="alive", read=read, value=stored)
+    committed = after_read.commit(unit="alive", outputs=copied + 1)
+
+    assert opened.live_values == ()
+    assert opened.pending_units == frozenset({"alive"})
+    assert any(value is copied for value in after_read.live_values)
+    assert after_read.pending_units == frozenset({"alive"})
+    assert committed.pending_units == frozenset()
+    assert opened.generation < after_read.generation < committed.generation
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        committed.pending_units = frozenset({"alive"})  # ty: ignore[invalid-assignment]
+    committed.finish()
 
 
 def test_occurrences_share_one_copy_until_the_last_regime_commits(
@@ -100,19 +127,22 @@ def test_occurrences_share_one_copy_until_the_last_regime_commits(
     another = _read(unit="first", core="transition")
     second = _read(unit="second")
     stored = _stored_value()
-    owner = owner_factory(
+    owner = owner_factory.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"first": (first, another), "second": (second,)}),
         release_enabled=True,
     )
-    copied = owner.read(unit="first", read=first, value=stored)
-    assert owner.read(unit="first", read=first, value=stored) is copied
-    assert owner.read(unit="first", read=another, value=stored) is copied
-    owner.commit(unit="first", outputs=copied + 1)
+    copied, owner = owner.read(unit="first", read=first, value=stored)
+    placed, owner = owner.read(unit="first", read=first, value=stored)
+    assert placed is copied
+    placed, owner = owner.read(unit="first", read=another, value=stored)
+    assert placed is copied
+    owner = owner.commit(unit="first", outputs=copied + 1)
     assert not copied.is_deleted()
-    assert owner.read(unit="second", read=second, value=stored) is copied
-    owner.commit(unit="second", outputs=copied + 2)
+    placed, owner = owner.read(unit="second", read=second, value=stored)
+    assert placed is copied
+    owner = owner.commit(unit="second", outputs=copied + 2)
     owner.finish()
 
     assert copied.is_deleted()
@@ -127,19 +157,19 @@ def test_an_unused_declaration_does_not_leave_a_copy_live(
     unused = _read(unit="unused")
     used = _read(unit="used")
     stored = _stored_value()
-    owner = owner_factory(
+    owner = owner_factory.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"unused": (unused,), "used": (used,)}),
         release_enabled=True,
     )
     if unused_first:
-        owner.commit(unit="unused", outputs=())
-    copied = owner.read(unit="used", read=used, value=stored)
-    owner.commit(unit="used", outputs=copied + 1)
+        owner = owner.commit(unit="unused", outputs=())
+    copied, owner = owner.read(unit="used", read=used, value=stored)
+    owner = owner.commit(unit="used", outputs=copied + 1)
     if not unused_first:
         assert not copied.is_deleted()
-        owner.commit(unit="unused", outputs=())
+        owner = owner.commit(unit="unused", outputs=())
     owner.finish()
 
     assert copied.is_deleted()
@@ -152,15 +182,15 @@ def test_a_copy_returned_in_the_complete_output_tree_stays_readable(
     """Any published or carried output alias protects its input's physical shards."""
     read = _read(unit="alive")
     stored = _stored_value()
-    owner = owner_factory(
+    owner = owner_factory.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
-    copied = owner.read(unit="alive", read=read, value=stored)
+    copied, owner = owner.read(unit="alive", read=read, value=stored)
     output = frozendict({retained_role: frozendict({"nested": (copied,)})})
-    owner.commit(unit="alive", outputs=output)
+    owner = owner.commit(unit="alive", outputs=output)
     owner.finish()
 
     np.testing.assert_array_equal(output[retained_role]["nested"][0], [0, 1, 2])
@@ -172,14 +202,14 @@ def test_eager_mode_never_explicitly_deletes_the_copy(
     """A release-disabled owner leaves an acquired array readable after finish."""
     read = _read(unit="alive")
     stored = _stored_value()
-    owner = owner_factory(
+    owner = owner_factory.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
-    copied = owner.read(unit="alive", read=read, value=stored)
-    owner.commit(unit="alive", outputs=copied + 1)
+    copied, owner = owner.read(unit="alive", read=read, value=stored)
+    owner = owner.commit(unit="alive", outputs=copied + 1)
     owner.finish()
 
     np.testing.assert_array_equal(copied, [0, 1, 2])
@@ -191,18 +221,18 @@ def test_finish_keeps_no_concrete_array_references(
     """An eager owner keeps only metadata after its complete scope closes."""
     read = _read(unit="alive")
     stored = _stored_value()
-    owner = owner_factory(
+    owner = owner_factory.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
-    copied = owner.read(unit="alive", read=read, value=stored)
+    copied, owner = owner.read(unit="alive", read=read, value=stored)
     output = copied + 1
     references = (weakref.ref(stored), weakref.ref(copied), weakref.ref(output))
-    owner.commit(unit="alive", outputs=frozendict({"carry": (output,)}))
+    owner = owner.commit(unit="alive", outputs=frozendict({"carry": (output,)}))
     owner.finish()
-    del copied, stored, output
+    del owner, copied, stored, output
     gc.collect()
 
     assert tuple(reference() for reference in references) == (None, None, None)
@@ -223,7 +253,7 @@ def test_undeclared_reader_occurrences_are_rejected(
     """Matching the target does not authorize another core, channel or leaf."""
     read = _read(unit="alive")
     undeclared = replace(read, source=replace(read.source, **change))
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
@@ -240,13 +270,13 @@ def test_changing_the_source_array_of_an_artifact_is_rejected(
     """A cache hit cannot substitute a different equal-valued source artifact."""
     read = _read(unit="alive")
     stored = _stored_value()
-    owner = owner_factory(
+    owner = owner_factory.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
-    owner.read(unit="alive", read=read, value=stored)
+    _, owner = owner.read(unit="alive", read=read, value=stored)
 
     with pytest.raises(ExecutionPlanningError, match="source array"):
         owner.read(unit="alive", read=read, value=stored.copy())
@@ -256,7 +286,7 @@ def test_changing_the_source_array_of_an_artifact_is_rejected(
 def test_an_unknown_unit_is_rejected(*, operation: str) -> None:
     """Only the declared active regime roster can acquire or commit."""
     read = _read(unit="alive")
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
@@ -276,13 +306,13 @@ def test_an_unknown_unit_is_rejected(*, operation: str) -> None:
 def test_a_committed_unit_cannot_read_or_commit_again(*, operation: str) -> None:
     """A closed unit cannot recopy a deleted entry or decrement its count twice."""
     read = _read(unit="alive")
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
-    owner.commit(unit="alive", outputs=())
+    owner = owner.commit(unit="alive", outputs=())
 
     attempt = (
         partial(owner.read, unit="alive", read=read, value=_stored_value())
@@ -295,7 +325,7 @@ def test_a_committed_unit_cannot_read_or_commit_again(*, operation: str) -> None
 
 def test_finish_refuses_missing_commits() -> None:
     """Every active regime must commit even when it acquired no declared input."""
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": ()}),
@@ -315,7 +345,7 @@ def test_reader_addresses_match_the_declared_period_and_unit(
     misaddressed = replace(read, source=replace(read.source, **change))
 
     with pytest.raises(ExecutionPlanningError, match=r"reader.*period.*unit"):
-        PeriodSimulationReads(
+        PeriodSimulationReads.open(
             period=0,
             devices=tuple(jax.devices()[:1]),
             reads_by_unit=frozendict({"alive": (misaddressed,)}),
@@ -339,20 +369,22 @@ def test_single_and_shared_copies_keep_honest_transfer_metadata(
     first = _read(unit="first")
     second = _read(unit="second")
     stored = _stored_value()
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"first": (first,), "second": (second,)}),
         release_enabled=True,
     )
     if not shared:
-        owner.commit(unit="second", outputs=())
-    copied = owner.read(unit="first", read=first, value=stored)
-    assert owner.read(unit="first", read=first, value=stored) is copied
-    owner.commit(unit="first", outputs=copied + 1)
+        owner = owner.commit(unit="second", outputs=())
+    copied, owner = owner.read(unit="first", read=first, value=stored)
+    placed, owner = owner.read(unit="first", read=first, value=stored)
+    assert placed is copied
+    owner = owner.commit(unit="first", outputs=copied + 1)
     if shared:
-        assert owner.read(unit="second", read=second, value=stored) is copied
-        owner.commit(unit="second", outputs=copied + 2)
+        placed, owner = owner.read(unit="second", read=second, value=stored)
+        assert placed is copied
+        owner = owner.commit(unit="second", outputs=copied + 2)
     owner.finish()
 
     assert [transfer.reused_by_several_consumers for transfer in transfers] == [shared]
@@ -363,13 +395,13 @@ def test_every_output_is_ready_before_a_copy_can_be_released(
 ) -> None:
     """The release barrier includes action, state and carry leaves beyond values."""
     read = _read(unit="alive")
-    owner = owner_factory(
+    owner = owner_factory.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
-    copied = owner.read(unit="alive", read=read, value=_stored_value())
+    copied, owner = owner.read(unit="alive", read=read, value=_stored_value())
     outputs = frozendict(
         {
             "value": copied + 1,
@@ -388,7 +420,7 @@ def test_every_output_is_ready_before_a_copy_can_be_released(
 
     with monkeypatch.context() as patch:
         patch.setattr(jax, "block_until_ready", observe)
-        owner.commit(unit="alive", outputs=outputs)
+        owner = owner.commit(unit="alive", outputs=outputs)
     owner.finish()
 
     assert observed[0] == tuple(id(leaf) for leaf in jax.tree.leaves(outputs))
@@ -401,14 +433,15 @@ def test_an_aligned_read_keeps_the_original_array() -> None:
     stored = jax.device_put(
         jnp.arange(3), jax.sharding.make_single_device_sharding(jax.devices()[0])
     )
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
-    assert owner.read(unit="alive", read=read, value=stored) is stored
-    owner.commit(unit="alive", outputs=stored + 1)
+    placed, owner = owner.read(unit="alive", read=read, value=stored)
+    assert placed is stored
+    owner = owner.commit(unit="alive", outputs=stored + 1)
     owner.finish()
 
     np.testing.assert_array_equal(stored, [0, 1, 2])
@@ -420,22 +453,20 @@ def test_incomplete_finish_drops_copied_wrappers_and_closes_the_scope(
     """An interrupted scope reports its missing commit without retaining arrays."""
     read = _read(unit="alive")
     stored = _stored_value()
-    owner = owner_factory(
+    owner = owner_factory.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
-    copied = owner.read(unit="alive", read=read, value=stored)
+    copied, owner = owner.read(unit="alive", read=read, value=stored)
     reference = weakref.ref(copied)
     with pytest.raises(ExecutionPlanningError, match="uncommitted"):
         owner.finish()
-    del copied
+    del owner, copied
     gc.collect()
 
     assert reference() is None
-    with pytest.raises(ExecutionPlanningError, match="finished"):
-        owner.read(unit="alive", read=read, value=stored)
 
 
 def test_budget_refusal_happens_before_a_transfer_allocates(
@@ -459,15 +490,14 @@ def test_budget_refusal_happens_before_a_transfer_allocates(
     monkeypatch.setattr(module, "apply_value_transfer", observe)
     stored = _stored_value()
     read = _read(unit="alive")
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
-        before_transfer=refuse,
     )
     with pytest.raises(ExecutionPlanningError, match="budget refused"):
-        owner.read(unit="alive", read=read, value=stored)
+        owner.read(unit="alive", read=read, value=stored, before_transfer=refuse)
 
     assert allocated == []
 
@@ -493,25 +523,30 @@ def test_the_next_copy_sees_pending_copies_and_retained_outputs(
 
     stored = _stored_value()
     other = _stored_value()
-    owner = owner_factory(
+    owner = owner_factory.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"first": (first,), "second": (second, neighbor)}),
         release_enabled=True,
-        before_transfer=observe,
     )
-    copied = owner.read(unit="first", read=first, value=stored)
+    copied, owner = owner.read(
+        unit="first", read=first, value=stored, before_transfer=observe
+    )
     output = copied + 1
-    owner.commit(unit="first", outputs=frozendict({"carry": output}))
-    assert owner.read(unit="second", read=second, value=stored) is copied
-    another = owner.read(unit="second", read=neighbor, value=other)
+    owner = owner.commit(unit="first", outputs=frozendict({"carry": output}))
+    placed, owner = owner.read(
+        unit="second", read=second, value=stored, before_transfer=observe
+    )
+    assert placed is copied
+    another, owner = owner.read(
+        unit="second", read=neighbor, value=other, before_transfer=observe
+    )
 
     assert len(seen) == 2
     assert {id(stored), id(other), id(copied), id(output)} <= set(seen[1])
-    owner.commit(unit="second", outputs=another + copied)
+    owner = owner.commit(unit="second", outputs=another + copied)
     assert all(not value.is_deleted() for value in owner.live_values)
     owner.finish()
-    assert owner.live_values == ()
 
 
 def test_an_aligned_read_never_invokes_the_allocation_callback() -> None:
@@ -529,15 +564,17 @@ def test_an_aligned_read_never_invokes_the_allocation_callback() -> None:
     stored = jax.device_put(
         jnp.arange(3), jax.sharding.make_single_device_sharding(jax.devices()[0])
     )
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
-        before_transfer=refuse,
     )
-    assert owner.read(unit="alive", read=read, value=stored) is stored
-    owner.commit(unit="alive", outputs=())
+    placed, owner = owner.read(
+        unit="alive", read=read, value=stored, before_transfer=refuse
+    )
+    assert placed is stored
+    owner = owner.commit(unit="alive", outputs=())
     owner.finish()
 
 
@@ -556,15 +593,15 @@ def test_finish_releases_a_budget_callback_and_its_captured_roots() -> None:
 
     callback = partial(observe, marker=marker)
     references = (weakref.ref(callback), weakref.ref(marker))
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=tuple(jax.devices()[:1]),
         reads_by_unit=frozendict({}),
         release_enabled=True,
-        before_transfer=callback,
     )
     del callback, marker
     owner.finish()
+    del owner
     gc.collect()
 
     assert tuple(reference() for reference in references) == (None, None)
@@ -594,7 +631,7 @@ def test_host_replay_counts_distinct_units_and_keeps_originals_readable(
     another = _host_replay_read(unit="first", core="transition")
     second = _host_replay_read(unit="second")
     unused = _host_replay_read(unit="unused")
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[0],),
         reads_by_unit=frozendict(
@@ -607,20 +644,23 @@ def test_host_replay_counts_distinct_units_and_keeps_originals_readable(
         release_enabled=True,
     )
     if unused_first:
-        owner.commit(unit="unused", outputs=())
-    copied = owner.read(unit="first", read=first, value=original)
-    assert owner.read(unit="first", read=another, value=original) is copied
-    assert owner.read(unit="first", read=first, value=original) is copied
+        owner = owner.commit(unit="unused", outputs=())
+    copied, owner = owner.read(unit="first", read=first, value=original)
+    placed, owner = owner.read(unit="first", read=another, value=original)
+    assert placed is copied
+    placed, owner = owner.read(unit="first", read=first, value=original)
+    assert placed is copied
     assert not np.shares_memory(np.asarray(copied), original)
     assert len(owner.live_values) == 1
     assert owner.live_values[0] is copied
-    owner.commit(unit="first", outputs=copied + 1)
+    owner = owner.commit(unit="first", outputs=copied + 1)
     assert not copied.is_deleted()
-    assert owner.read(unit="second", read=second, value=original) is copied
-    owner.commit(unit="second", outputs=copied + 2)
+    placed, owner = owner.read(unit="second", read=second, value=original)
+    assert placed is copied
+    owner = owner.commit(unit="second", outputs=copied + 2)
     if not unused_first:
         assert not copied.is_deleted()
-        owner.commit(unit="unused", outputs=())
+        owner = owner.commit(unit="unused", outputs=())
     assert copied.is_deleted()
     owner.finish()
     np.testing.assert_array_equal(original, [1, 4, 7])
@@ -635,15 +675,15 @@ def test_published_or_eager_host_replay_copies_remain_readable(
     """Passing the upload through a result, or eager mode, forbids deletion."""
     original = frozen_host_array(np.array([True, False, True]))
     read = _host_replay_read(unit="alive")
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[0],),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=release_enabled,
     )
-    copied = owner.read(unit="alive", read=read, value=original)
+    copied, owner = owner.read(unit="alive", read=read, value=original)
     outputs = frozendict({"carry": (copied,) if published else (~copied,)})
-    owner.commit(unit="alive", outputs=outputs)
+    owner = owner.commit(unit="alive", outputs=outputs)
     owner.finish()
     np.testing.assert_array_equal(copied, [True, False, True])
     np.testing.assert_array_equal(original, [True, False, True])
@@ -656,23 +696,22 @@ def test_finish_drops_host_originals_and_uploads_even_on_incomplete_exit(
     """No host source or device wrapper survives solely through a closed owner."""
     original = frozen_host_array(np.array([1, 4, 7], dtype=np.int32))
     read = _host_replay_read(unit="alive")
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[0],),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=False,
     )
-    copied = owner.read(unit="alive", read=read, value=original)
+    copied, owner = owner.read(unit="alive", read=read, value=original)
     copied.block_until_ready()
     references = (weakref.ref(original), weakref.ref(copied))
     if complete:
-        owner.commit(unit="alive", outputs=())
+        owner = owner.commit(unit="alive", outputs=())
         owner.finish()
     else:
         with pytest.raises(ExecutionPlanningError, match="uncommitted"):
             owner.finish()
-    assert owner.live_values == ()
-    del original, copied
+    del owner, original, copied
     gc.collect()
     assert tuple(reference() for reference in references) == (None, None)
 
@@ -681,23 +720,23 @@ def test_host_replay_rejects_a_replaced_original_at_the_same_artifact_address() 
     """Equal contents do not permit a different source to reuse an addressed upload."""
     original = frozen_host_array(np.array([1, 4, 7], dtype=np.int32))
     read = _host_replay_read(unit="alive")
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[0],),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
-    copied = owner.read(unit="alive", read=read, value=original)
+    copied, owner = owner.read(unit="alive", read=read, value=original)
     with pytest.raises(ExecutionPlanningError, match="source array changed"):
         owner.read(unit="alive", read=read, value=frozen_host_array(original.copy()))
-    owner.commit(unit="alive", outputs=copied + 1)
+    owner = owner.commit(unit="alive", outputs=copied + 1)
     owner.finish()
 
 
 def test_host_replay_refuses_a_writable_original() -> None:
     """A host source the caller could still write is refused before any upload."""
     read = _host_replay_read(unit="alive")
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[0],),
         reads_by_unit=frozendict({"alive": (read,)}),
@@ -733,17 +772,18 @@ def test_a_device_transfer_budget_callback_cannot_admit_a_host_upload(
 
     original = frozen_host_array(np.array([1, 4, 7], dtype=np.int32))
     read = _host_replay_read(unit="alive")
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[0],),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
-        before_transfer=no_device_transfer,
     )
     monkeypatch.setattr(jax, "device_put", no_allocation)
     with pytest.raises(ExecutionPlanningError, match=r"Host replay placement.*budget"):
-        owner.read(unit="alive", read=read, value=original)
-    owner.commit(unit="alive", outputs=())
+        owner.read(
+            unit="alive", read=read, value=original, before_transfer=no_device_transfer
+        )
+    owner = owner.commit(unit="alive", outputs=())
     owner.finish()
     np.testing.assert_array_equal(original, [1, 4, 7])
 
@@ -753,17 +793,17 @@ def test_host_replay_preserves_distinct_artifact_keys_for_one_numpy_original() -
     original = frozen_host_array(np.array([True, False, True]))
     policy = _host_replay_read(unit="alive")
     flags = replace(policy, target=replace(policy.target, artifact_key=_FLAGS))
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[0],),
         reads_by_unit=frozendict({"alive": (policy, flags)}),
         release_enabled=True,
     )
-    copied_policy = owner.read(unit="alive", read=policy, value=original)
-    copied_flags = owner.read(unit="alive", read=flags, value=original)
+    copied_policy, owner = owner.read(unit="alive", read=policy, value=original)
+    copied_flags, owner = owner.read(unit="alive", read=flags, value=original)
     assert copied_policy is not copied_flags
     assert not shares_a_buffer(first=copied_policy, second=copied_flags)
-    owner.commit(unit="alive", outputs=frozendict({"policy": copied_policy}))
+    owner = owner.commit(unit="alive", outputs=frozendict({"policy": copied_policy}))
     owner.finish()
     assert copied_flags.is_deleted()
     np.testing.assert_array_equal(copied_policy, [True, False, True])
@@ -784,17 +824,17 @@ def test_host_replay_copy_lifetimes_are_independent_of_numpy_alignment(
     assert original.ctypes.data % 64 == offset
     policy = _host_replay_read(unit="alive")
     flags = replace(policy, target=replace(policy.target, artifact_key=_FLAGS))
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[0],),
         reads_by_unit=frozendict({"alive": (policy, flags)}),
         release_enabled=True,
     )
-    first = owner.read(unit="alive", read=policy, value=original)
-    second = owner.read(unit="alive", read=flags, value=original)
+    first, owner = owner.read(unit="alive", read=policy, value=original)
+    second, owner = owner.read(unit="alive", read=flags, value=original)
     assert not np.shares_memory(np.asarray(first), original)
     assert not shares_a_buffer(first=first, second=second)
-    owner.commit(unit="alive", outputs=frozendict({"flags": second}))
+    owner = owner.commit(unit="alive", outputs=frozendict({"flags": second}))
     owner.finish()
     assert first.is_deleted()
     np.testing.assert_array_equal(original, [1, 0, 1])

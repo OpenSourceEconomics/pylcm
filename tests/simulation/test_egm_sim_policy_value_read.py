@@ -135,7 +135,7 @@ def test_policy_first_reports_the_read_value_of_the_emitted_action(
         lambda **_kwargs: (jnp.full(2, jnp.nan), jnp.ones(2, dtype=bool)),
     )
 
-    actions, value, accepted = _read_egm_policy_first(
+    (actions, value, accepted), _ = _read_egm_policy_first(
         regime=regime,
         sim_policy=sim_policy,
         states=frozendict({"wealth": resources}),

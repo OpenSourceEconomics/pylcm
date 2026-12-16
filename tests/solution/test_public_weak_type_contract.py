@@ -459,7 +459,7 @@ def test_a_uniformly_typed_published_scalar_binds_at_every_width(
     _, frontiers = _observe(monkeypatch=monkeypatch, convention=convention)
     frontier, triple, narrowest = _consumed_producer(frontiers=frontiers)
 
-    frontier.candidate(triple=triple, position=narrowest)
+    frontier, _ = frontier.candidate(triple=triple, position=narrowest)
 
     assert len(frontier.bound_candidates(triple=triple)) == narrowest + 1
 

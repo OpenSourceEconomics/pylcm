@@ -210,13 +210,16 @@ def test_transition_owners_survive_and_are_counted_before_route(
 
 
 # keyword-only-exempt: library-callback=SimulationMemory.hold
-def _drop_host_roots(self: SimulationMemory, tree: PytreeByPeriod) -> None:
-    del self, tree
+def _drop_host_roots(
+    self: SimulationMemory, *, tree: PytreeByPeriod
+) -> SimulationMemory:
+    del tree
+    return self
 
 
 def test_missing_host_root_handoff_is_detected(monkeypatch: pytest.MonkeyPatch) -> None:
     """Removing the explicit host merge handoff makes the independent inventory fail."""
-    monkeypatch.setattr(SimulationMemory, "hold", _drop_host_roots)
+    monkeypatch.setattr(SimulationMemory, "with_held", _drop_host_roots)
     with pytest.raises(AssertionError, match="Live merged carrier"):
         _assert_transition_inventory(monkeypatch=monkeypatch, channel="merged_carrier")
 

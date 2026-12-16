@@ -21,6 +21,7 @@ from typing_extensions import TypedDict
 import lcm.model as model_module
 import lcm.solver_api as solver_api_module
 from _lcm.simulation import replay_inputs as replay_inputs_module
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.solution import fingerprint as fingerprint_module
 from _lcm.solution import period_replay as period_replay_module
@@ -149,6 +150,7 @@ class _PlacedReplayArguments(TypedDict, closed=True):
     regime: RegimeName
     core: str
     owner: PeriodSimulationReads
+    memory: SimulationMemory | None
 
 
 _N_PERIODS = 3
@@ -2195,7 +2197,7 @@ def test_invalid_placed_replay_payload_is_rejected_before_reader_construction(
     prepared = model._resolve_solution_result(
         solution=solution, flat_params=model._process_params(_PARAMS)
     )[2][0]["active"]
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[0],),
         reads_by_unit=frozendict({"active": prepared.reads()}),
@@ -2205,21 +2207,24 @@ def test_invalid_placed_replay_payload_is_rejected_before_reader_construction(
         replay_inputs_module, "place_replay_payload", _wrong_placed_replay_policy
     )
     with pytest.raises(InvalidSimulationInputError, match="middle-action tie"):
-        prepared.build(owner=owner, devices=(jax.devices()[0],))
+        prepared.build(owner=owner, devices=(jax.devices()[0],), memory=None)
     route = prepared.route
     assert isinstance(route, ReferenceReplayRoute)
     assert route.audit.reader_snapshots == []
-    owner.commit(unit="active", outputs=())
+    owner = owner.commit(unit="active", outputs=())
     owner.finish()
 
 
 def _wrong_placed_replay_policy(
     *, payload: ArtifactPayload, **kwargs: Unpack[_PlacedReplayArguments]
-) -> Policy:
+) -> tuple[Policy, PeriodSimulationReads, SimulationMemory | None]:
     """Keep the payload schema while seeding a different candidate selection."""
-    assert kwargs  # ty: ignore[redundant-condition]
     assert isinstance(payload, Policy)
-    return Policy(values=jnp.zeros_like(payload.values))
+    return (
+        Policy(values=jnp.zeros_like(payload.values)),
+        kwargs["owner"],
+        kwargs["memory"],
+    )
 
 
 def test_mutable_plugin_payload_container_is_rejected_by_authority() -> None:

@@ -29,7 +29,7 @@ def graph(report, problem=None):
         global_steps = {b-a for a,b in zip(problem.get('ages', []), problem.get('ages', [])[1:])}
         local_steps = {b-a for a,b in zip(ages,ages[1:])}
         if len(ages)>1 and local_steps and local_steps != global_steps:
-            age_text += f', step {next(iter(local_steps))}' if len(local_steps)==1 else ', explicit date mask'
+            age_text += f', step {min(local_steps)}' if len(local_steps)==1 else ', explicit date mask'
         statuses=r.get('status_admission',[])
         status_text='; '.join(', '.join(f'{k}={v}' for k,v in s.items()) for s in statuses if s)
         live=sorted(set(coordinate(x) for s in r['semantic_interfaces'].values() for x in s['states']))

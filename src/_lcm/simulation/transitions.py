@@ -25,12 +25,15 @@ from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.processes.iid import _IIDProcess
 from _lcm.processes.joint_normal_lowering import _JointNormalCoordinate
 from _lcm.simulation.agent_groups import AgentRows
-from _lcm.simulation.memory import SimulationMemory, run_simulation_operation
+from _lcm.simulation.memory import (
+    SimulationMemory,
+    execute_unit_program,
+    run_simulation_operation,
+)
 from _lcm.simulation.output_types import mapping_of, nested_mapping_of
 from _lcm.simulation.program_arguments import transition_arguments
 from _lcm.simulation.random import generate_simulation_keys
 from _lcm.simulation.random_address import RandomAddress, draw_categorical_index
-from _lcm.simulation.runtime import execute_simulation_program
 from _lcm.state_action_space import _validate_all_states_present
 from _lcm.time import TimeAxis, describe_step, period_of_step, stage_of_step
 from _lcm.transition_checks import validate_realized_regime_transition_probs
@@ -81,7 +84,7 @@ def clip_next_states(
     memory: SimulationMemory | None,
     ages: TimeAxis,
     step: int,
-) -> StatesPerRegime:
+) -> tuple[StatesPerRegime, SimulationMemory | None]:
     """Check raw realized states before applying explicit economic state clipping.
 
     `agents` selects the rows this source advances; `genuine` additionally marks
@@ -114,7 +117,7 @@ def clip_next_states(
                     else grid.to_jax()
                 )
                 if check:
-                    counts = run_simulation_operation(
+                    counts, memory = run_simulation_operation(
                         memory=memory,
                         function=_count_realized_grid_state,
                         arguments=frozendict(
@@ -154,7 +157,7 @@ def clip_next_states(
                 if grid.off_grid == "clip_state":
                     points.setdefault(target, {})[name] = nodes
     if not points:
-        return states
+        return states, memory
     return run_simulation_operation(
         memory=memory,
         function=_clip_next_states,
@@ -205,7 +208,7 @@ def fail_if_drawn_codes_leave_their_grids(
     regime_ids: RegimeNamesToIds,
     agents: Bool1D,
     memory: SimulationMemory | None,
-) -> None:
+) -> SimulationMemory | None:
     """Raise if an agent drawn to a target realizes a code off a discrete grid.
 
     The check runs on the raw codes and the regime draw, before a gate reads a
@@ -233,8 +236,8 @@ def fail_if_drawn_codes_leave_their_grids(
         targets=targets,
     )
     if not checks:
-        return
-    counts = run_simulation_operation(
+        return memory
+    counts, memory = run_simulation_operation(
         memory=memory,
         function=_count_drawn_off_grid_codes,
         arguments=frozendict(
@@ -257,6 +260,7 @@ def fail_if_drawn_codes_leave_their_grids(
                 "nodes can produce such a code; keep the law on its grid."
             )
             raise InvalidStateTransitionError(msg)
+    return memory
 
 
 def _count_drawn_off_grid_codes(
@@ -400,7 +404,7 @@ def calculate_next_states(
     process_nodes: frozendict[str, PytreeValue] | None = None,
     memory: SimulationMemory | None = None,
     supplied_shocks: frozendict[str, FloatND | np.ndarray] = frozendict({}),
-) -> StatesPerRegime:
+) -> tuple[StatesPerRegime, SimulationMemory | None]:
     """Calculate next period states for agents in a regime.
 
     Draw addresses use destination period `period + 1`, matching current-period
@@ -428,13 +432,13 @@ def calculate_next_states(
             keep real agents' draws device-count-invariant.
 
     Returns:
-        Updated carrier with next-period state values for agents in this regime;
-        entries for other agents are left untouched.
+        Updated carrier with next-period state values for agents in this regime,
+        entries for other agents left untouched, and the next memory.
 
     """
     stochastic_next_function_names = transition_lottery_names(regime)
 
-    key, stochastic_variables_keys = generate_simulation_keys(
+    key, stochastic_variables_keys, memory = generate_simulation_keys(
         key=key,
         names=stochastic_next_function_names,
         n_initial_states=n_agents,
@@ -458,32 +462,27 @@ def calculate_next_states(
         }
     )
 
-    states_with_next_prefix = (
-        nested_mapping_of(
-            execute_simulation_program(
-                programs=regime.simulation.programs,
-                family="transition",
-                period=period,
-                n_agents=len(agents_in_regime),
-                arguments=transition_arguments(
-                    current_shocks=current_shocks,
-                    states=state_action_space.states,
-                    carried=simulate_only_states,
-                    process_nodes=frozendict()
-                    if process_nodes is None
-                    else process_nodes,
-                    actions=optimal_actions,
-                    keys=frozendict({**stochastic_variables_keys, **supplied_shocks}),
-                    period=jnp.int32(period) if memory is None else np.int32(period),
-                    age=age,
-                    params=regime_params,
-                ),
+    states_with_next_prefix = frozendict()
+    if period in regime.simulation.programs.transition:
+        transitioned, memory = execute_unit_program(
+            programs=regime.simulation.programs,
+            family="transition",
+            period=period,
+            n_agents=len(agents_in_regime),
+            arguments=transition_arguments(
+                current_shocks=current_shocks,
+                states=state_action_space.states,
+                carried=simulate_only_states,
+                process_nodes=frozendict() if process_nodes is None else process_nodes,
+                actions=optimal_actions,
+                keys=frozendict({**stochastic_variables_keys, **supplied_shocks}),
+                period=jnp.int32(period) if memory is None else np.int32(period),
+                age=age,
+                params=regime_params,
             ),
-            leaf=jax.Array,
+            memory=memory,
         )
-        if period in regime.simulation.programs.transition
-        else frozendict()
-    )
+        states_with_next_prefix = nested_mapping_of(transitioned, leaf=jax.Array)
     next_states_per_regime = _strip_next_prefix(outputs=states_with_next_prefix)
 
     return run_simulation_operation(
@@ -525,7 +524,7 @@ def calculate_next_regime_membership(
     original_n_agents: int | None = None,
     memory: SimulationMemory | None = None,
     runtime_checks: bool = True,
-) -> Int1D:
+) -> tuple[Int1D, SimulationMemory | None]:
     """Calculate next period regime membership for agents in a regime.
 
     Computes the probability distribution over regimes for the next period based on
@@ -560,7 +559,7 @@ def calculate_next_regime_membership(
     Returns:
         Updated array of regime IDs with next period assignments for agents in this
         regime. The returned array contains regime IDs for all agents, with updates
-        only for those in the current regime.
+        only for those in the current regime. Paired with the next memory.
 
     """
     # The realized draw is built against the published pair-free pool, so it
@@ -572,30 +571,29 @@ def calculate_next_regime_membership(
             for name in regime.simulation.carried_grids
         }
     )
-    regime_transition_probs = mapping_of(
-        execute_simulation_program(
-            programs=regime.simulation.programs,
-            family="route",
-            period=period,
-            n_agents=len(agents_in_regime),
-            arguments=transition_arguments(
-                current_shocks=current_shocks,
-                states=state_action_space.states,
-                carried=simulate_only_states,
-                actions=optimal_actions,
-                keys=frozendict({}),
-                period=jnp.int32(period) if memory is None else np.int32(period),
-                age=age,
-                params=regime_params,
-            ),
+    routed, memory = execute_unit_program(
+        programs=regime.simulation.programs,
+        family="route",
+        period=period,
+        n_agents=len(agents_in_regime),
+        arguments=transition_arguments(
+            current_shocks=current_shocks,
+            states=state_action_space.states,
+            carried=simulate_only_states,
+            actions=optimal_actions,
+            keys=frozendict({}),
+            period=jnp.int32(period) if memory is None else np.int32(period),
+            age=age,
+            params=regime_params,
         ),
-        leaf=jax.Array,
+        memory=memory,
     )
+    regime_transition_probs = mapping_of(routed, leaf=jax.Array)
     # The realized rows are checked on the law's full output, before the
     # projection below could hide mass outside the targets and before the draw,
     # when numerical validation is enabled, independently of output verbosity.
     if runtime_checks:
-        validate_realized_regime_transition_probs(
+        memory = validate_realized_regime_transition_probs(
             regime_order=tuple(
                 by_position(
                     items=regime_names_to_ids,
@@ -642,7 +640,7 @@ def calculate_next_regime_membership(
         )
         raise InvalidRegimeTransitionProbabilitiesError(msg)
 
-    key, regime_transition_key = generate_simulation_keys(
+    key, regime_transition_key, memory = generate_simulation_keys(
         key=key,
         names=("regime_transition",),
         n_initial_states=n_agents,
@@ -655,7 +653,7 @@ def calculate_next_regime_membership(
         ),
     )
 
-    next_regime_ids = draw_key_from_dict(
+    next_regime_ids, memory = draw_key_from_dict(
         d=active_regime_probs,
         regime_names_to_ids=regime_names_to_ids,
         keys=regime_transition_key["key_regime_transition"],
@@ -686,7 +684,7 @@ def draw_key_from_dict(
     regime_names_to_ids: RegimeNamesToIds,
     keys: PRNGKeyND,
     memory: SimulationMemory | None = None,
-) -> Int1D:
+) -> tuple[Int1D, SimulationMemory | None]:
     """Draw a random key from a dictionary of arrays.
 
     Args:
@@ -698,7 +696,8 @@ def draw_key_from_dict(
         keys: JAX random keys.
 
     Returns:
-        A random key from the dictionary for each entry in the arrays.
+        A random key from the dictionary for each entry in the arrays, and the
+        next memory.
 
     """
     # Sorted by regime id, not `d`'s insertion order: the draw for a fixed key

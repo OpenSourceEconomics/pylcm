@@ -72,7 +72,7 @@ def test_final_assembly_refuses_before_allocation_and_preserves_every_field(
     if operation == "concatenate":
         actual = _concatenate_chunk_results(
             chunk_results=tuple(chunks), regimes=regimes, memory=generous
-        )["alive"][0]
+        )[0]["alive"][0]
         expected = [
             np.concatenate([np.asarray(a), np.asarray(b)])
             for a, b in zip(*originals, strict=True)
@@ -80,7 +80,7 @@ def test_final_assembly_refuses_before_allocation_and_preserves_every_field(
     else:
         actual = trim_pad_from_raw_results(
             raw_results=raw, original_n_agents=1, memory=generous
-        )["alive"][0]
+        )[0]["alive"][0]
         expected = [np.asarray(a)[:1] for a in originals[0]]
     for observed, reference in zip(_leaves(actual), expected, strict=True):
         np.testing.assert_array_equal(observed, reference)

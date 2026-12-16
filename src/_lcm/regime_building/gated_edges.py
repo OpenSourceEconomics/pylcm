@@ -650,7 +650,7 @@ def _with_qualified_params[R](
     """
     mapper = {
         arg: qname_from_tree_path((*path, arg))
-        for arg in get_union_of_args(func)
+        for arg in inspect.signature(func).parameters
         if arg not in wired_names and arg not in EDGE_PERIOD_CONTEXT_ARGS
     }
     return rename_arguments(func, mapper=mapper) if mapper else func

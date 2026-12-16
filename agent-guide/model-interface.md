@@ -490,12 +490,12 @@ df = result.to_dataframe(use_categorical_codes=True)
 df = result.to_dataframe(terminal_rows="all")
 
 # Access metadata
-result.regime_names  # list[str]
-result.state_names  # list[str]
-result.action_names  # list[str]
+result.regime_names  # tuple[str, ...], in the order of the regime ids
+result.state_names  # tuple[str, ...], declared order, first occurrence by regime id
+result.action_names  # tuple[str, ...], declared order, first occurrence by regime id
 result.n_periods  # int
 result.n_agents  # int
-result.available_targets  # list[str] - computable additional targets
+result.available_targets  # tuple[str, ...], sorted - computable additional targets
 
 # Access raw data for advanced users
 result.raw_results  # dict[RegimeName, dict[int, PeriodRegimeSimulationData]]

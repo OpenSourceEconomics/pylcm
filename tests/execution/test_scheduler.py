@@ -83,8 +83,10 @@ def test_registry_reports_every_key_registered_on_one_buffer() -> None:
 
 def test_release_deletes_a_buffer_whose_only_key_closed() -> None:
     """A closed, unretained, unaliased artifact is deleted."""
-    ledger = PlannedInputLiveness(dispatch_accesses=frozendict({"node": ("x",)}))
-    ledger.commit_successful_dispatch(dispatch="node")
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({"node": ("x",)})
+    )
+    ledger, _ = ledger.with_committed(dispatch="node")
     registry = BufferRegistry()
     array = jnp.arange(4.0)
     registry = registry.with_registered(array=array, artifact="x")
@@ -104,8 +106,10 @@ def test_release_deletes_a_buffer_whose_only_key_closed() -> None:
 
 def test_release_returns_one_record_per_released_key() -> None:
     """The record names the artifact and the dispatch that closed it."""
-    ledger = PlannedInputLiveness(dispatch_accesses=frozendict({"node": ("x",)}))
-    ledger.commit_successful_dispatch(dispatch="node")
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({"node": ("x",)})
+    )
+    ledger, _ = ledger.with_committed(dispatch="node")
     registry = BufferRegistry()
     array = jnp.arange(4.0)
     registry = registry.with_registered(array=array, artifact="x")
@@ -125,10 +129,10 @@ def test_release_returns_one_record_per_released_key() -> None:
 
 def test_release_of_an_artifact_with_a_remaining_consumer_is_refused() -> None:
     """Dropping a buffer a planned consumer still reads is a planning error."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({"first": ("x",), "second": ("x",)})
     )
-    ledger.commit_successful_dispatch(dispatch="first")
+    ledger, _ = ledger.with_committed(dispatch="first")
     registry = BufferRegistry()
     array = jnp.arange(4.0)
     registry = registry.with_registered(array=array, artifact="x")
@@ -147,10 +151,10 @@ def test_release_of_an_artifact_with_a_remaining_consumer_is_refused() -> None:
 
 def test_a_buffer_shared_with_an_open_key_survives_its_closed_key() -> None:
     """A leaf that is also a retained value is kept while the value is retained."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict({"node": ("leaf",)}), retained_artifacts=("value",)
     )
-    ledger.commit_successful_dispatch(dispatch="node")
+    ledger, _ = ledger.with_committed(dispatch="node")
     registry = BufferRegistry()
     array = jnp.arange(4.0)
     registry = registry.with_registered(array=array, artifact="value")
@@ -171,8 +175,10 @@ def test_a_buffer_shared_with_an_open_key_survives_its_closed_key() -> None:
 
 def test_release_blocks_on_the_pending_outputs_before_deleting() -> None:
     """Every output the period dispatched is ready before a buffer goes."""
-    ledger = PlannedInputLiveness(dispatch_accesses=frozendict({"node": ("x",)}))
-    ledger.commit_successful_dispatch(dispatch="node")
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({"node": ("x",)})
+    )
+    ledger, _ = ledger.with_committed(dispatch="node")
     registry = BufferRegistry()
     array = jnp.arange(4.0)
     registry = registry.with_registered(array=array, artifact="x")
@@ -194,8 +200,10 @@ def test_release_blocks_on_the_pending_outputs_before_deleting() -> None:
 
 def test_release_logs_the_artifact_key_and_the_closing_dispatch() -> None:
     """The debug record carries both facts as attributes, not only as text."""
-    ledger = PlannedInputLiveness(dispatch_accesses=frozendict({"node": ("x",)}))
-    ledger.commit_successful_dispatch(dispatch="node")
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({"node": ("x",)})
+    )
+    ledger, _ = ledger.with_committed(dispatch="node")
     registry = BufferRegistry()
     array = jnp.arange(4.0)
     registry = registry.with_registered(array=array, artifact="x")
@@ -271,8 +279,10 @@ def test_an_undeclared_buffer_is_reported_as_produced() -> None:
 
 def test_a_declared_foreign_buffer_survives_a_closed_key() -> None:
     """A release leaves a buffer no dispatch produced in place."""
-    ledger = PlannedInputLiveness(dispatch_accesses=frozendict({"node": ("x",)}))
-    ledger.commit_successful_dispatch(dispatch="node")
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({"node": ("x",)})
+    )
+    ledger, _ = ledger.with_committed(dispatch="node")
     registry = BufferRegistry()
     array = jnp.arange(4.0)
     registry = registry.with_registered(array=array, artifact="x")
@@ -293,8 +303,10 @@ def test_a_declared_foreign_buffer_survives_a_closed_key() -> None:
 
 def test_a_kept_buffer_yields_no_release_record() -> None:
     """Keeping a buffer is not a release, so it reports none."""
-    ledger = PlannedInputLiveness(dispatch_accesses=frozendict({"node": ("x",)}))
-    ledger.commit_successful_dispatch(dispatch="node")
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({"node": ("x",)})
+    )
+    ledger, _ = ledger.with_committed(dispatch="node")
     registry = BufferRegistry()
     array = jnp.arange(4.0)
     registry = registry.with_registered(array=array, artifact="x")
@@ -315,8 +327,10 @@ def test_a_kept_buffer_yields_no_release_record() -> None:
 
 def test_a_kept_buffer_is_logged_under_its_own_record_attribute() -> None:
     """The debug record of a kept key is distinct from a released one."""
-    ledger = PlannedInputLiveness(dispatch_accesses=frozendict({"node": ("x",)}))
-    ledger.commit_successful_dispatch(dispatch="node")
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({"node": ("x",)})
+    )
+    ledger, _ = ledger.with_committed(dispatch="node")
     registry = BufferRegistry()
     array = jnp.arange(4.0)
     registry = registry.with_registered(array=array, artifact="x")
@@ -615,8 +629,10 @@ def test_with_not_produced_admits_artifact_keyed_payload_maps() -> None:
 
 def test_a_release_leaves_the_registry_it_was_given_unchanged() -> None:
     """A release returns the registry it leaves behind; the one passed in stays."""
-    ledger = PlannedInputLiveness(dispatch_accesses=frozendict({"node": ("x",)}))
-    ledger.commit_successful_dispatch(dispatch="node")
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({"node": ("x",)})
+    )
+    ledger, _ = ledger.with_committed(dispatch="node")
     array = jnp.arange(4.0)
     given = BufferRegistry().with_registered(array=array, artifact="x")
     index_before = given.keys_by_shard

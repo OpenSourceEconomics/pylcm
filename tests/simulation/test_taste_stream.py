@@ -199,7 +199,7 @@ def test_cached_ordinary_keys_follow_current_threefry_partition_mode() -> None:
     original_bits = np.asarray(jax.random.key_data(key)).copy()
     devices = (jax.devices()[0],)
     operations = ProfiledSimulationOperations()
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=2**24,
         devices=devices,
         agent_devices=devices,
@@ -209,14 +209,14 @@ def test_cached_ordinary_keys_follow_current_threefry_partition_mode() -> None:
     references = []
     for partitionable in (True, False, True):
         with jax.threefry_partitionable(partitionable):
-            expected_carry, expected = generate_simulation_keys(
+            expected_carry, expected, _ = generate_simulation_keys(
                 key=key,
                 names=("taste_shock",),
                 n_initial_states=8,
                 agent_slice=slice(4, 8),
                 original_n_agents=7,
             )
-            actual_carry, actual = generate_simulation_keys(
+            actual_carry, actual, _ = generate_simulation_keys(
                 key=key,
                 names=("taste_shock",),
                 n_initial_states=8,
@@ -234,7 +234,6 @@ def test_cached_ordinary_keys_follow_current_threefry_partition_mode() -> None:
                 jax.random.key_data(actual["key_taste_shock"]),
                 jax.random.key_data(expected["key_taste_shock"]),
             )
-        memory.close_unit()
     np.testing.assert_array_equal(references[0], references[1])
     np.testing.assert_array_equal(references[0], references[2])
     np.testing.assert_array_equal(jax.random.key_data(key), original_bits)

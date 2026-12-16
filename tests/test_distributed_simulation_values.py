@@ -5,6 +5,7 @@ Run this module alone so its four-CPU-device topology precedes JAX initializatio
 
 # Test-model declarations must run after the four-device configuration below.
 # ruff: noqa: PLC0415
+import dataclasses
 from functools import cache
 from pathlib import Path
 from typing import Literal, Never, cast
@@ -14,6 +15,7 @@ import jax.numpy as jnp
 import pandas as pd
 import pytest
 
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.runtime import CompiledSimulationProgram
 from _lcm.simulation.simulate import AgentChunkInputs
 from _lcm.solution.artifacts import OwnedSolutionView
@@ -137,7 +139,7 @@ def test_chunk_offload_admits_source_destination_overlap_on_selected_cpu(
     original = jax.device_put(
         np.arange(8, dtype=np.int32), jax.NamedSharding(mesh, jax.P("agent"))
     )
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=24,
         devices=devices,
         agent_devices=devices,
@@ -153,8 +155,8 @@ def test_chunk_offload_admits_source_destination_overlap_on_selected_cpu(
                 host_device=devices[0],
                 memory=memory,
             )
-    memory.budget_bytes = 1_000_000
-    actual = module.offload_chunk(
+    memory = dataclasses.replace(memory, budget_bytes=1_000_000)
+    actual, _ = module.offload_chunk(
         tree=frozendict({"value": original}), host_device=devices[0], memory=memory
     )
     np.testing.assert_array_equal(actual["value"], np.arange(8))
@@ -174,7 +176,7 @@ def test_chunk_assembly_cannot_exempt_an_excluded_cpu_from_a_cpu_budget() -> Non
 
     source = jax.device_put(np.arange(4, dtype=np.int32), jax.devices()[0])
     devices = (jax.devices()[3],)
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=1_000_000,
         devices=devices,
         agent_devices=devices,
@@ -413,9 +415,11 @@ def test_fixed_inner_agent_width_survives_outer_device_alignment(
     run_chunk = simulation._simulate_agent_chunk
     prepare = SimulationRuntime._prepare_materialized
 
-    def observe_chunk(*, inputs: AgentChunkInputs) -> simulation.ChunkOutcome:
+    def observe_chunk(
+        *, inputs: AgentChunkInputs, memory: SimulationMemory | None
+    ) -> simulation.ChunkOutcome:
         chunks.append(inputs.initial_regime_ids.shape[0])
-        return run_chunk(inputs=inputs)
+        return run_chunk(inputs=inputs, memory=memory)
 
     def observe_width(
         self: SimulationRuntime, **call: Unpack[PrepareMaterializedKwargs]

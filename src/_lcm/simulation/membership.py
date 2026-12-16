@@ -14,7 +14,7 @@ def initialize_agent_membership(
     initial_regime_ids: Int1D,
     initial_own_member: Int1D,
     memory: SimulationMemory | None = None,
-) -> tuple[Int1D, Int1D]:
+) -> tuple[tuple[Int1D, Int1D], SimulationMemory | None]:
     """Create empty regime and member carriers for an agent chunk."""
     return run_simulation_operation(
         memory=memory,
@@ -39,7 +39,7 @@ def activate_agent_membership(
     regime_ids: Int1D,
     own_member: Int1D,
     memory: SimulationMemory | None = None,
-) -> tuple[Int1D, Int1D]:
+) -> tuple[tuple[Int1D, Int1D], SimulationMemory | None]:
     """Seed both membership carriers exactly when each agent enters."""
     return run_simulation_operation(
         memory=memory,

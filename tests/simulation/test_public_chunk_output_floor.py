@@ -10,6 +10,7 @@ import pytest
 import _lcm.simulation.simulate as simulation
 from _lcm.simulation.chunk_admission import _ChunkProfiler
 from _lcm.simulation.chunk_planning import SimulationChunkProfile
+from _lcm.simulation.memory import SimulationMemory
 from lcm import ExecutionConfig, Model
 from lcm.exceptions import ExecutionPlanningError
 from tests.simulation._callback_types import ChunkResults
@@ -36,9 +37,11 @@ def test_public_chunk_selection_refuses_the_irreducible_retained_output_floor(
     full_chunks: list[int] = []
     run_chunk = simulation._simulate_agent_chunk
 
-    def observe_chunk(*, inputs: simulation.AgentChunkInputs) -> ChunkResults:
+    def observe_chunk(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> ChunkResults:
         full_chunks.append(inputs.initial_regime_ids.shape[0])
-        return run_chunk(inputs=inputs)
+        return run_chunk(inputs=inputs, memory=memory)
 
     with monkeypatch.context() as capture:
         capture.setattr(simulation, "_simulate_agent_chunk", observe_chunk)

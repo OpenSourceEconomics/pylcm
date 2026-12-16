@@ -456,7 +456,7 @@ _lcm/simulation/
 ├── simulate.py         ← the forward loop over periods, regimes and agents
 ├── programs.py, program_types.py, program_arguments.py, policy_programs.py
 │                       ← the per-regime work, declared as planner-owned programs
-├── runtime.py, compile.py, unit_executor.py, agent_devices.py, agent_parallel.py
+├── runtime.py, compile.py, agent_devices.py, agent_parallel.py
 │                       ← lowering, the prepared-route probe, and device-local dispatch
 ├── chunk_*.py, memory.py, residency.py, value_reads.py, value_placement.py,
 │   entry_*.py, operand_placement.py, host_operations.py, solution_copies.py

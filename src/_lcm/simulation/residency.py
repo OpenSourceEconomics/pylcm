@@ -17,7 +17,7 @@ payload. Eliminated arguments stay resident while their callers own them. The
 compiler argument-byte convention must be verified for the execution backend.
 
 A call-local `OwnerLedger` records each live binding once, at its placement, and
-reuses the merged union only while its ownership epoch is unchanged. It is metadata,
+carries the merged union of its bindings as a value. It is metadata,
 not an owner: the existing owner managers keep the arrays alive for their declared
 lifetime, and no pointer survives the call that measured it.
 """
@@ -262,16 +262,17 @@ def _uncovered_bytes(*, live: _Spans, arguments: _Spans) -> int:
     return remaining
 
 
-@dataclass(kw_only=True, eq=False)
+@dataclass(frozen=True, kw_only=True, eq=False)
 class OwnerLedger:
-    """Call-local metadata for owners measured once at a known ownership epoch.
+    """Call-local metadata for owners measured once, at their binding.
 
     A ledger records the address spans of bindings an external owner manager keeps
-    alive; it never retains an array and never outlives its call. Every bind,
-    rebind and release advances `epoch`, so a union can be reused only while the
-    recorded ownership is provably unchanged. A rebinding or a release discards
-    the cached unions; binding a name never held before only adds address ranges
-    and is folded into them instead, which is the same union.
+    alive; it never retains an array and never outlives its call. It is a value:
+    every bind, rebind and release returns the next ledger, carrying the merged
+    union of each declared device projection, and advances `epoch`. A change that
+    only adds address ranges is folded into the carried unions; a change that
+    takes ranges away re-merges every binding, once per declared projection; a
+    change that moves no range keeps the carried unions as they are.
 
     A stale binding can only over-charge: spans are unioned, so an address recycled
     by a live owner is counted once, which is that owner's own charge. Admission can
@@ -279,32 +280,59 @@ class OwnerLedger:
     """
 
     epoch: int = 0
-    """Advances on every ownership mutation; a cached union is valid for one value."""
+    """Advances with every change of ownership; identifies an unchanged union."""
 
-    _bindings: frozendict[str, DeviceBufferFootprint] = frozendict()
+    bindings: frozendict[str, DeviceBufferFootprint] = frozendict()
     """Measured spans per owner name, in binding order."""
 
-    _unions: frozendict[tuple[jax.Device, ...] | None, DeviceBufferFootprint] = (
-        frozendict()
+    unions: frozendict[tuple[jax.Device, ...] | None, DeviceBufferFootprint] = (
+        frozendict({None: DeviceBufferFootprint(spans=frozendict())})
     )
-    """Merged projections of the current epoch, one per requested device set."""
+    """The merged union of every binding, one per declared device projection;
+    `None` is the unprojected union."""
 
-    def bind(self, *, owner: str, footprint: DeviceBufferFootprint) -> None:
-        """Record already-measured spans for one owner, replacing any earlier one.
+    @classmethod
+    def open(
+        cls, *, projections: tuple[tuple[jax.Device, ...] | None, ...] = (None,)
+    ) -> OwnerLedger:
+        """Start an empty ledger carrying the unions of exactly `projections`."""
+        return cls(
+            unions=frozendict(
+                {
+                    devices: union_buffer_footprints(footprints=(), devices=devices)
+                    for devices in projections
+                }
+            )
+        )
 
-        Binding an owner name this ledger has never held only ever *adds* address
-        ranges, so every cached projection stays a correct union once the new
-        owner's spans are folded into it. A rebinding may instead remove ranges,
-        so it discards the projections and re-merges from the bindings.
+    def with_bound(
+        self,
+        *,
+        owner: str,
+        footprint: DeviceBufferFootprint,
+        without_prefix: str | None = None,
+    ) -> OwnerLedger:
+        """Return the ledger recording already-measured spans for `owner`.
+
+        `without_prefix` drops one owner family in the same change, so a unit's
+        new roots and the release of its predecessor's temporaries are one merge.
         """
-        rebinding = owner in self._bindings
-        self._bindings = self._bindings | {owner: footprint}
-        if rebinding:
-            self._invalidate()
-            return
-        self._extend(footprint=footprint)
+        kept = (
+            self.bindings
+            if without_prefix is None
+            else frozendict(
+                {
+                    name: spans
+                    for name, spans in self.bindings.items()
+                    if not name.startswith(without_prefix)
+                }
+            )
+        )
+        return self._changed(bindings=kept | {owner: footprint}, added=footprint)
 
-    def measure(self, *, owner: str, tree: PytreeByPeriod) -> None:
+    def with_measured(
+        self, *, owner: str, tree: PytreeByPeriod, without_prefix: str | None = None
+    ) -> OwnerLedger:
         """Await and measure one owner tree exactly once, at its placement.
 
         The readiness barrier moves to the binding instead of repeating on every
@@ -312,69 +340,86 @@ class OwnerLedger:
         boundary each admission check relied on is preserved.
         """
         jax.block_until_ready(tree)
-        self.bind(owner=owner, footprint=measure_buffer_footprint(tree=tree))
-
-    def release(self, *, owner: str) -> None:
-        """Drop one owner binding, whether or not it was ever recorded."""
-        self._bindings = frozendict(
-            {name: spans for name, spans in self._bindings.items() if name != owner}
+        return self.with_bound(
+            owner=owner,
+            footprint=measure_buffer_footprint(tree=tree),
+            without_prefix=without_prefix,
         )
-        self._invalidate()
 
-    def release_prefix(self, *, prefix: str) -> None:
-        """Drop every binding of one owner family, such as a unit's temporaries."""
-        self._bindings = frozendict(
-            {
-                name: spans
-                for name, spans in self._bindings.items()
-                if not name.startswith(prefix)
-            }
+    def without_prefix(self, *, prefix: str) -> OwnerLedger:
+        """Return the ledger without one owner family, such as a unit's temporaries."""
+        return self._changed(
+            bindings=frozendict(
+                {
+                    name: spans
+                    for name, spans in self.bindings.items()
+                    if not name.startswith(prefix)
+                }
+            ),
+            added=None,
         )
-        self._invalidate()
-
-    def clear(self) -> None:
-        """Drop every binding at the end of the owning scope."""
-        self._bindings = frozendict()
-        self._invalidate()
-
-    def bump(self) -> None:
-        """Invalidate for an ownership change this ledger does not itself record."""
-        self._invalidate()
 
     def union(
         self, *, devices: tuple[jax.Device, ...] | None = None
     ) -> DeviceBufferFootprint:
-        """Merge the current epoch's spans once per requested device projection."""
-        cached = self._unions.get(devices)
-        if cached is None:
-            cached = union_buffer_footprints(
-                footprints=tuple(self._bindings.values()),  # noqa: MOR002 - a union of footprints
-                devices=devices,
-            )
-            self._unions = self._unions | {devices: cached}
-        return cached
+        """Return the merged union of one device projection.
 
-    def _extend(self, *, footprint: DeviceBufferFootprint) -> None:
-        """Fold a newly bound owner into every cached projection of this ledger.
-
-        `union_buffer_footprints` is associative over address ranges and
-        `_merge_spans` is idempotent, so folding the addition into an already
-        merged projection yields exactly the union a full re-merge of every
-        binding would, without re-reading the spans of the unchanged owners.
-        The epoch still advances, so no consumer reuses a snapshot across the
-        addition and no cached admission verdict survives it.
+        A declared projection is the carried value. The unprojected union of a
+        ledger that does not carry it is merged from the bindings on each
+        request; any other undeclared projection is refused.
         """
-        self.epoch += 1
-        self._unions = frozendict(
-            {
-                devices: union_buffer_footprints(
-                    footprints=(cached, footprint), devices=devices
-                )
-                for devices, cached in self._unions.items()
-            }
-        )
+        merged = self.unions.get(devices)
+        if merged is not None:
+            return merged
+        if devices is None:
+            return union_buffer_footprints(
+                footprints=tuple(self.bindings.values())  # noqa: MOR002 - a union of footprints
+            )
+        msg = f"The owner ledger has no union for the projection {devices!r}."
+        raise ExecutionPlanningError(msg)
 
-    def _invalidate(self) -> None:
-        """Make every cached union unusable before any owner can disappear."""
-        self.epoch += 1
-        self._unions = frozendict()
+    def _changed(
+        self,
+        *,
+        bindings: frozendict[str, DeviceBufferFootprint],
+        added: DeviceBufferFootprint | None,
+    ) -> OwnerLedger:
+        """Return the next ledger, merging no more than the change requires.
+
+        A binding that held a span and is gone or replaced may have taken address
+        ranges away, so every projection is re-merged from `bindings`. Otherwise
+        the change only adds the spans of `added`: `union_buffer_footprints` is
+        associative over address ranges and `_merge_spans` is idempotent, so
+        folding them into a carried union is exactly the full re-merge. With no
+        span added either, the carried unions already are the answer.
+        """
+        if any(
+            _has_spans(footprint=previous) and bindings.get(name) is not previous
+            for name, previous in self.bindings.items()
+        ):
+            unions = frozendict(
+                {
+                    devices: union_buffer_footprints(
+                        footprints=tuple(bindings.values()),  # noqa: MOR002 - a union of footprints
+                        devices=devices,
+                    )
+                    for devices in self.unions
+                }
+            )
+        elif added is not None and _has_spans(footprint=added):
+            unions = frozendict(
+                {
+                    devices: union_buffer_footprints(
+                        footprints=(merged, added), devices=devices
+                    )
+                    for devices, merged in self.unions.items()
+                }
+            )
+        else:
+            unions = self.unions
+        return OwnerLedger(epoch=self.epoch + 1, bindings=bindings, unions=unions)
+
+
+def _has_spans(*, footprint: DeviceBufferFootprint) -> bool:
+    """Tell whether a footprint covers any address on any device."""
+    return any(footprint.spans.values())

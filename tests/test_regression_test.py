@@ -67,9 +67,11 @@ def test_regression_test() -> None:
             aaae(expected_solve[period][regime], got_solve[period][regime], decimal=5)
 
     # Compare simulation (use tolerance to match solution comparison precision)
+    # The stored frame is compared by column name; its column order is not pinned.
+    assert set(got_simulate.columns) == set(expected_simulate.columns)
     assert_frame_equal(
         got_simulate,
-        expected_simulate,
+        expected_simulate[list(got_simulate.columns)],
         check_dtype=False,
         atol=1e-5,
         check_column_type=False,
@@ -104,9 +106,11 @@ def test_regression_precautionary_savings() -> None:
         log_level="debug",
     ).to_dataframe(terminal_rows="all")
 
+    # The stored frame is compared by column name; its column order is not pinned.
+    assert set(got.columns) == set(expected.columns)
     assert_frame_equal(
         got,
-        expected,
+        expected[list(got.columns)],
         check_dtype=False,
         atol=1e-5,
         check_column_type=False,
@@ -134,9 +138,11 @@ def test_regression_mortality() -> None:
         log_level="debug",
     ).to_dataframe(terminal_rows="all")
 
+    # The stored frame is compared by column name; its column order is not pinned.
+    assert set(got.columns) == set(expected.columns)
     assert_frame_equal(
         got,
-        expected,
+        expected[list(got.columns)],
         check_dtype=False,
         atol=1e-5,
         check_column_type=False,

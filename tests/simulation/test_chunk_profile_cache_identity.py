@@ -409,42 +409,76 @@ def test_actual_key_implementation_misses_then_repeat_hits(
 _RUNTIME_MARKER = ProfileCacheToken()
 
 
-def test_concurrent_requests_share_one_immutable_build() -> None:
-    """Only one thread actually builds; every waiter observes the same object."""
+def test_a_request_for_another_profile_does_not_wait_for_a_running_build() -> None:
+    """A second key is built and returned while the first key's build is blocked."""
     registry = ChunkProfileCacheRegistry()
     started = threading.Event()
     release = threading.Event()
-    build_calls = [0]
-    witness = _CacheWitness()
+    results: dict[str, _CacheWitness] = {}
 
-    def slow_build() -> _CacheWitness:
-        build_calls[0] += 1
+    def blocked_build() -> _CacheWitness:
         started.set()
-        release.wait(timeout=5)
-        return witness
+        release.wait(timeout=30)
+        return _CacheWitness()
 
-    def fast_build() -> _CacheWitness:
-        build_calls[0] += 1
-        return witness
-
-    results: list[_CacheWitness] = []
-
-    def worker(build: Callable[[], _CacheWitness]) -> None:
-        results.append(
-            registry.get_or_build(runtime_token=_RUNTIME_MARKER, key="k", build=build)
+    def request(*, key: str, build: Callable[[], _CacheWitness]) -> None:
+        results[key] = registry.get_or_build(
+            runtime_token=_RUNTIME_MARKER, key=key, build=build
         )
 
-    first = threading.Thread(target=worker, args=(slow_build,))
+    first = threading.Thread(target=partial(request, key="first", build=blocked_build))
     first.start()
-    started.wait(timeout=5)
-    second = threading.Thread(target=worker, args=(fast_build,))
+    assert started.wait(timeout=5)
+    second = threading.Thread(
+        target=partial(request, key="second", build=_CacheWitness)
+    )
     second.start()
+    second.join(timeout=5)
+    finished_while_first_was_blocked = not second.is_alive()
     release.set()
     first.join(timeout=5)
     second.join(timeout=5)
 
-    assert build_calls[0] == 1
-    assert results == [witness, witness]
+    assert finished_while_first_was_blocked
+    assert set(results) == {"first", "second"}
+    assert len(registry) == 2
+
+
+def test_concurrent_requests_for_one_profile_end_with_one_kept_entry() -> None:
+    """Both threads may build; the first published profile is the one both get."""
+    registry = ChunkProfileCacheRegistry()
+    started = threading.Event()
+    release = threading.Event()
+    results: list[_CacheWitness] = []
+
+    def blocked_build() -> _CacheWitness:
+        started.set()
+        release.wait(timeout=30)
+        return _CacheWitness()
+
+    def request(*, build: Callable[[], _CacheWitness]) -> None:
+        results.append(
+            registry.get_or_build(runtime_token=_RUNTIME_MARKER, key="k", build=build)
+        )
+
+    first = threading.Thread(target=partial(request, build=blocked_build))
+    first.start()
+    assert started.wait(timeout=5)
+    second = threading.Thread(target=partial(request, build=_CacheWitness))
+    second.start()
+    second.join(timeout=5)
+    release.set()
+    first.join(timeout=5)
+
+    assert len(results) == 2
+    assert results[0] is results[1]
+    assert len(registry) == 1
+    assert (
+        registry.get_or_build(
+            runtime_token=_RUNTIME_MARKER, key="k", build=_CacheWitness
+        )
+        is results[0]
+    )
 
 
 def test_failed_build_publishes_nothing() -> None:

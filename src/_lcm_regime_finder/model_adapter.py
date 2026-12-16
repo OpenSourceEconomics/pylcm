@@ -441,7 +441,7 @@ def _stage_channels(snapshot: Record, regimes: Record, nodes: dict[str, list[int
     for name, declaration in regimes.items():
         step = recurrences.get(name, cadence)
         residues = {tick % step for tick in nodes[name]}
-        pattern = ("continuous" if step == 1 or len(residues) > 1 else f"stage_{step}_{next(iter(residues))}")
+        pattern = ("continuous" if step == 1 or len(residues) > 1 else f"stage_{step}_{min(residues)}")
         patterns[name] = pattern
         if name not in terminal:
             payload = {key: declaration.get(key) for key in ("states", "actions", "functions", "constraints", "koopmans_aggregator", "certainty_equivalent", "__routing_owner")}

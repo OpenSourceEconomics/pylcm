@@ -184,12 +184,12 @@ def test_full_geometry_query_owners_close_only_after_their_registered_reader() -
     """Skipping the exact Full reader prevents release and successful completion."""
     _, ledger = _inventories(cells=233_280_000, query_cells=4096, value_bytes=8)
     first = _QueryBuffer(root=0, view=0, channel="value")
-    ledger.commit_successful_dispatch(dispatch=(0, "owners"))
-    ledger.commit_successful_dispatch(dispatch=(0, "queries_0"))
+    ledger, _ = ledger.with_committed(dispatch=(0, "owners"))
+    ledger, _ = ledger.with_committed(dispatch=(0, "queries_0"))
     assert not ledger.is_release_eligible(artifact=first)
     with pytest.raises(RuntimeError, match="uncommitted"):
         ledger.assert_solve_complete()
-    released = ledger.commit_successful_dispatch(dispatch=(0, "full_0"))
+    ledger, released = ledger.with_committed(dispatch=(0, "full_0"))
     assert first in released
     assert not ledger.is_release_eligible(artifact="source")
 
@@ -317,7 +317,7 @@ def _inventories(
         if not retain_all:
             unit(regime=f"queries_{root}", produces=keys)
         unit(regime=f"full_{root}", produces=(), consumes=owners + keys)
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict(accesses), pinned_artifacts=owners
     )
     inventory = plan_resident_inventory(

@@ -29,7 +29,6 @@ from lcm.typing import BoolND, FloatND, Int1D
 from tests.simulation._callback_types import (
     DiagnosticEnrichment,
     DiagnosticInputs,
-    MemoryCreation,
     PeriodValidation,
 )
 from tests.simulation.test_budget_lifecycle import (
@@ -70,24 +69,12 @@ def public_simulation() -> Callable[..., SimulationResult]:
     return run
 
 
-def _capture_memory(monkeypatch: pytest.MonkeyPatch) -> list[SimulationMemory]:
-    memories: list[SimulationMemory] = []
-
-    def create(**arguments: Unpack[MemoryCreation]) -> SimulationMemory:
-        memory = SimulationMemory(**arguments)
-        memories.append(memory)
-        return memory
-
-    monkeypatch.setattr(simulation, "SimulationMemory", create)
-    return memories
-
-
 @pytest.mark.parametrize(
     "operation",
     [
         "_validate_period_values",
         "_validate_simulated_value",
-        "log_regime_transition_counts",
+        "profiled_transition_counts",
     ],
 )
 def test_public_diagnostic_refuses_before_concrete_allocation(
@@ -97,13 +84,14 @@ def test_public_diagnostic_refuses_before_concrete_allocation(
     operation: str,
 ) -> None:
     """A real completed period reaches admission before any diagnostic dispatch."""
-    memories = _capture_memory(monkeypatch)
     original = getattr(simulation, operation)
     reached: list[str] = []
     if operation == "_validate_simulated_value":
         period_validation = simulation._validate_period_values
 
-        def inject_nan(**arguments: Unpack[PeriodValidation]) -> None:
+        def inject_nan(
+            **arguments: Unpack[PeriodValidation],
+        ) -> SimulationMemory | None:
             rows = arguments["period_results"]
             arguments["period_results"] = tuple(
                 (
@@ -112,13 +100,16 @@ def test_public_diagnostic_refuses_before_concrete_allocation(
                 )
                 for name, data in rows
             )
-            period_validation(**arguments)
+            return period_validation(**arguments)
 
         monkeypatch.setattr(simulation, "_validate_period_values", inject_nan)
 
     def inspect_admission(**arguments: Unpack[DiagnosticInputs]) -> None:
         reached.append(operation)
-        memories[-1].budget_bytes = 1
+        memory = arguments["memory"]
+        assert memory is not None
+        # The operation admits against the memory it is handed.
+        arguments["memory"] = dataclasses.replace(memory, budget_bytes=1)
         with monkeypatch.context() as guard:
             flags = simulation.non_finite_by_regime
             where = jnp.where
@@ -170,14 +161,13 @@ def test_period_diagnostics_charge_new_carry_after_last_unit_closes(
     The transition counts start from the period's final current membership, so
     the array they read is the `agent_regime_ids` resident at validation.
     """
-    memories = _capture_memory(monkeypatch)
     original = simulation._validate_period_values
     original_counts = simulation.log_regime_transition_counts
     inspected: list[bool] = []
     validated_memberships: list[Int1D] = []
     counted_memberships: list[Int1D] = []
 
-    def observe(**arguments: Unpack[PeriodValidation]) -> None:
+    def observe(**arguments: Unpack[PeriodValidation]) -> SimulationMemory | None:
         frame = inspect.currentframe()
         assert frame is not None
         assert frame.f_back is not None
@@ -196,14 +186,16 @@ def test_period_diagnostics_charge_new_carry_after_last_unit_closes(
             )
         )
         expected = measure_buffer_footprint(tree=roots)
-        observed = memories[-1].snapshot()
+        memory = arguments["memory"]
+        assert memory is not None
+        observed = memory.snapshot()
         missing = resident_bytes_by_device(
-            live=expected, arguments=observed, devices=memories[-1].devices
+            live=expected, arguments=observed, devices=memory.devices
         )
         assert not any(missing.values()), missing
         inspected.append(True)
         validated_memberships.append(caller["agent_regime_ids"])
-        original(**arguments)
+        return original(**arguments)
 
     def count(
         *,
@@ -211,7 +203,7 @@ def test_period_diagnostics_charge_new_carry_after_last_unit_closes(
         prev_regime_ids: Int1D,
         new_regime_ids: Int1D,
         regime_ids_to_names: RegimeIdsToNames,
-        counts_factory: Callable[[], tuple[tuple[int, ...], ...]] | None = None,
+        counts: tuple[tuple[int, ...], ...] | None = None,
     ) -> None:
         counted_memberships.append(prev_regime_ids)
         original_counts(
@@ -219,7 +211,7 @@ def test_period_diagnostics_charge_new_carry_after_last_unit_closes(
             prev_regime_ids=prev_regime_ids,
             new_regime_ids=new_regime_ids,
             regime_ids_to_names=regime_ids_to_names,
-            counts_factory=counts_factory,
+            counts=counts,
         )
 
     monkeypatch.setattr(simulation, "_validate_period_values", observe)
@@ -244,12 +236,12 @@ def test_profiled_value_flags_and_count_preserve_owned_rows(
         value = value[:, 0]
     mask = jnp.asarray([True, False, True])
     memory = _memory(inputs=(value, mask), budget=1_000_000)
-    flags = memory.run(
+    flags, _ = memory.run(
         function=diagnostics.period_value_flags,
         arguments=frozendict({"values": (value,), "in_regime": (mask,)}),
         agent_arg_names=("values", "in_regime"),
     )
-    count = memory.run(
+    count, _ = memory.run(
         function=diagnostics.owned_value_nan_count,
         arguments=frozendict({"value": value, "in_regime": mask}),
         agent_arg_names=("value", "in_regime"),
@@ -286,7 +278,7 @@ def test_profiled_transition_counts_keep_exact_sorted_messages(
     current = jnp.asarray([2, 2, 5, 5, 2], dtype=jnp.int32)
     names = frozendict({5: "five", 2: "two"})
     memory = _memory(inputs=(previous, current), budget=1_000_000)
-    counts = diagnostics.profiled_transition_counts(
+    counts, _ = diagnostics.profiled_transition_counts(
         memory=memory,
         prev_regime_ids=previous,
         new_regime_ids=current,
@@ -306,7 +298,7 @@ def test_profiled_transition_counts_keep_exact_sorted_messages(
             prev_regime_ids=previous,
             new_regime_ids=current,
             regime_ids_to_names=names,
-            counts_factory=lambda: counts,
+            counts=counts,
         )
     messages = [record.getMessage() for record in caplog.records]
     assert (

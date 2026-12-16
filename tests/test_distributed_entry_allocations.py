@@ -100,6 +100,7 @@ class ActionGridArguments(TypedDict):
     action_names: tuple[ActionName, ...]
     grids: frozendict[ActionName, FloatND | IntND]
     retained_arrays: ArrayTree
+    memory: SimulationMemory | None
 
 
 class ProcessStageArguments(TypedDict):
@@ -600,10 +601,14 @@ def test_preflight_action_products_use_the_selected_entry_device(  # noqa: PLR09
 
     def resolve(
         self: PreflightActionGrids, **kwargs: Unpack[ActionGridArguments]
-    ) -> Mapping[ActionName, jax.Array]:
-        product = original_resolve(self, **kwargs)
+    ) -> tuple[
+        frozendict[ActionName, FloatND | IntND],
+        PreflightActionGrids,
+        SimulationMemory | None,
+    ]:
+        product, grids, memory = original_resolve(self, **kwargs)
         products.append(product)
-        return product
+        return product, grids, memory
 
     monkeypatch.setattr(operand_placement, "require_transfer_headroom", headroom)
     monkeypatch.setattr(ProfiledSimulationOperations, "dispatch", dispatch)

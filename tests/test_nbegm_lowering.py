@@ -6,6 +6,11 @@ producer-swap map per (predicate, side) case — the specialized smooth DAG NBEG
 runs EGM on.
 """
 
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import MethodType
 from typing import cast
 
@@ -54,17 +59,86 @@ def _covered_pool() -> dict[FunctionName, UserFunction]:
 def test_collect_records_the_piece_set_and_its_boundary() -> None:
     """A fully-covered split yields one `PieceSet` and registers its boundary."""
     registry = collect_nbegm_metadata(functions=frozendict(_covered_pool()))
-    assert registry.piece_sets == frozenset(
-        {
-            PieceSet(
-                output="oop",
-                predicate_name="medicaid_eligible",
-                when_func="oop_medicaid",
-                otherwise_func="oop_private",
-            ),
-        }
+    assert registry.piece_sets == (
+        PieceSet(
+            output="oop",
+            predicate_name="medicaid_eligible",
+            when_func="oop_medicaid",
+            otherwise_func="oop_private",
+        ),
     )
     assert set(registry.boundaries) == {"medicaid_eligible"}
+
+
+_SPLIT_OUTPUTS = ("premium", "oop", "rebate", "copay", "allowance", "levy")
+
+
+def _amount(medical_expense: FloatND) -> FloatND:
+    return medical_expense
+
+
+def _many_split_pool() -> dict[FunctionName, UserFunction]:
+    """Six split outputs, each `when` piece declared before its `otherwise`."""
+    pool: dict[FunctionName, UserFunction] = {"medicaid_eligible": medicaid_eligible}
+    for output in _SPLIT_OUTPUTS:
+        pool[f"{output}_when"] = piece(output=output, when=medicaid_eligible)(
+            _named_amount(name=f"{output}_when")
+        )
+    for output in _SPLIT_OUTPUTS:
+        pool[f"{output}_otherwise"] = piece(output=output, otherwise=medicaid_eligible)(
+            _named_amount(name=f"{output}_otherwise")
+        )
+    return pool
+
+
+def _named_amount(*, name: str) -> UserFunction:
+    def amount(medical_expense: FloatND) -> FloatND:
+        return _amount(medical_expense)
+
+    amount.__name__ = name
+    return amount
+
+
+def test_collect_keeps_piece_sets_in_the_order_the_pool_declares_them() -> None:
+    """Piece sets are a tuple ordered by the first piece of each output in the pool."""
+    registry = collect_nbegm_metadata(functions=frozendict(_many_split_pool()))
+
+    assert tuple(piece_set.output for piece_set in registry.piece_sets) == (
+        _SPLIT_OUTPUTS
+    )
+    assert type(registry.piece_sets) is tuple
+
+
+@pytest.mark.parametrize("hash_seed", [0, 1, 2, 3])
+def test_piece_set_order_does_not_depend_on_the_hash_seed(hash_seed: int) -> None:
+    """Another process, whatever its string hashing, sees the declared order."""
+    root = Path(__file__).resolve().parents[1]
+    script = (
+        "import json\n"
+        "from _lcm.egm.nbegm import collect_nbegm_metadata\n"
+        "from tests.test_nbegm_lowering import _many_split_pool\n"
+        "registry = collect_nbegm_metadata(functions=frozendict(_many_split_pool()))\n"
+        "print('PIECE_SETS=' + json.dumps([p.output for p in registry.piece_sets]))\n"
+    )
+    completed = subprocess.run(  # noqa: S603 - fixed, repository-owned test script
+        [sys.executable, "-c", script],
+        cwd=root,
+        env={
+            **os.environ,
+            "PYTHONHASHSEED": str(hash_seed),
+            "JAX_PLATFORMS": "cpu",
+            "PYTHONPATH": os.pathsep.join((str(root / "src"), str(root))),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    (line,) = (
+        line for line in completed.stdout.splitlines() if line.startswith("PIECE_SETS=")
+    )
+    assert json.loads(line.removeprefix("PIECE_SETS=")) == list(_SPLIT_OUTPUTS)
 
 
 def test_collect_rejects_a_split_missing_its_otherwise_side() -> None:

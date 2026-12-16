@@ -313,7 +313,7 @@ def _value_grid_inputs(
             if _is_value_grid(grid)
         }
     )
-    for regime_name, variable in sorted(valued, key=str):
+    for regime_name, variable in sorted(valued, key=str):  # noqa: MOR006 - which member is refused first; str order
         if variable in members:
             msg = (
                 f"Member {variable!r} of {name!r} is declared by its values in regime "
@@ -379,7 +379,7 @@ def lower_composite_initial_conditions(
         carrying = (
             np.isin(
                 np.asarray(out["regime_id"]),
-                [int(regime_names_to_ids[regime]) for regime in lowering.carriers],
+                [int(regime_names_to_ids[regime]) for regime in lowering.carriers],  # noqa: MOR006 - membership test by np.isin
             )
             if "regime_id" in out
             else np.ones(n_agents, dtype=bool)

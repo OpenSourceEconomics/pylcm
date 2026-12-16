@@ -171,9 +171,11 @@ def values_in_order[K, V](
     """
     values = tuple(mapping[name] for name in names)
     if len(mapping) != len(names) or len(set(names)) != len(names):
+        # Shown in a message: sorted at the message boundary, by repr as keys
+        # need not be orderable.
+        keys = sorted(mapping, key=repr)  # noqa: MOR002 - message; repr order
         raise ValueError(
-            f"names {names} must be exactly the mapping's keys {frozenset(mapping)}, "
-            "each once"
+            f"names {names} must be exactly the mapping's keys {keys}, each once"
         )
     return values
 

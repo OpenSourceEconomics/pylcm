@@ -1,7 +1,10 @@
 """Independent bit-packing and allocation-boundary controls for preflight."""
 
 import dataclasses
+import gc
+import weakref
 from fractions import Fraction
+from typing import TypedDict, Unpack
 
 import jax
 import jax.numpy as jnp
@@ -144,7 +147,7 @@ def test_metadata_words_preserve_exact_ages_and_filter_codes_by_cohort(
 def _read_fractional_age_cohorts(*, age: float) -> _InitialCohorts:
     """Read cohorts for one agent at `age` on a grid with a fractional age."""
     model, _, initial = _case()
-    return _read_initial_cohorts(
+    _returned, _memory = _read_initial_cohorts(
         initial_conditions=frozendict(
             {
                 **initial,
@@ -156,6 +159,7 @@ def _read_fractional_age_cohorts(*, age: float) -> _InitialCohorts:
         ages=AgeGrid(exact_values=(0, Fraction(1, 3), 1)),
         memory=None,
     )
+    return _returned
 
 
 def test_read_initial_cohorts_resolves_fractional_grid_age_in_active_precision() -> (
@@ -272,3 +276,92 @@ def test_summary_allocation_is_refused_before_dispatch_and_inputs_survive(
         np.testing.assert_array_equal(
             values, np.full(1024, int(name == "wealth"), dtype=values.dtype)
         )
+
+
+def _charged_bytes(*, memory: SimulationMemory) -> int:
+    """Charge the memory's snapshot on its budgeted devices."""
+    return sum(
+        resident_bytes_by_device(
+            live=memory.budget_snapshot(),
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
+            devices=memory.devices,
+        ).values()
+    )
+
+
+def test_a_serial_retry_drops_the_holds_of_the_failed_cohort_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What a failed, caught read held goes with its exception.
+
+    The cohort read holds its summary and then asks for the serial route. The
+    next admission, the seeded-role read, is charged against the memory as it
+    stood before the failed read: the failed read's holds are neither charged
+    nor kept alive. (A memory shared by reference kept them charged and alive
+    until the preflight unit closed.)
+    """
+    model, params, initial = _case(n_agents=4)
+    original_read = initial_module._read_initial_cohorts
+    original_roles = initial_module._initial_own_member
+    before: list[SimulationMemory | None] = []
+    failed_charges: list[int] = []
+    failed_holds: list[weakref.ReferenceType[jax.Array]] = []
+    next_memories: list[SimulationMemory | None] = []
+
+    def read_then_retry(
+        **kwargs: Unpack[_CohortReadInputs],
+    ) -> tuple[initial_module._InitialCohorts, SimulationMemory | None]:
+        before.append(kwargs["memory"])
+        _, held = original_read(**kwargs)
+        assert held is not None
+        failed_charges.append(_charged_bytes(memory=held))
+        failed_holds.extend(
+            weakref.ref(leaf)
+            for leaf in jax.tree.leaves(held.held)
+            if isinstance(leaf, jax.Array)
+        )
+        raise _SerialValidationRequired
+
+    def read_roles(
+        **kwargs: Unpack[_RoleReadInputs],
+    ) -> tuple[jax.Array, SimulationMemory | None]:
+        next_memories.append(kwargs["memory"])
+        return original_roles(**kwargs)
+
+    monkeypatch.setattr(initial_module, "_read_initial_cohorts", read_then_retry)
+    monkeypatch.setattr(initial_module, "_initial_own_member", read_roles)
+    assert model.ages is not None
+    validate_simulation_inputs(
+        initial_conditions=initial,
+        regimes=model._regimes,
+        regime_names_to_ids=model.regime_names_to_ids,
+        flat_params=params,
+        ages=model.ages,
+        logger=get_logger(log_level="off", runtime_checks=False),
+        execution=dataclasses.replace(model._execution, device_memory_bytes=2**25),
+        retained_footprint=measure_buffer_footprint(tree=(initial, params)),
+    )
+    gc.collect()
+
+    (previous,) = before
+    (following,) = next_memories
+    assert previous is not None
+    assert following is previous
+    assert _charged_bytes(memory=following) < failed_charges[0]
+    assert failed_holds
+    assert all(reference() is None for reference in failed_holds)
+
+
+class _CohortReadInputs(TypedDict):
+    initial_conditions: InitialConditions
+    regimes: frozendict[initial_module.RegimeName, initial_module.Regime]
+    regime_names_to_ids: initial_module.RegimeNamesToIds
+    ages: initial_module.TimeAxis
+    memory: SimulationMemory | None
+
+
+class _RoleReadInputs(TypedDict):
+    initial_conditions: InitialConditions
+    regimes: frozendict[initial_module.RegimeName, initial_module.Regime]
+    regime_names_to_ids: initial_module.RegimeNamesToIds
+    memory: SimulationMemory | None

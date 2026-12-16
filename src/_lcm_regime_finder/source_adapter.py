@@ -731,7 +731,7 @@ def adapt_source(source_path, config=None, *, reads=None):
         if name in edges:
             edge_rows[name], laws[name] = _edge_targets(edges[name])
         else: edge_rows[name], laws[name] = {}, None
-    todo = list(source_nodes)
+    todo = sorted(source_nodes)
     while todo:
         tick, name = todo.pop()
         if tick not in positions or name not in regimes: raise SourceAdapterError("Invalid source initial/transition node")
@@ -906,7 +906,7 @@ def main():
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     result = adapt_manifest(args.manifest)
-    Path(args.output).write_text(json.dumps(result, indent=2)+"\n")
+    Path(args.output).write_text(json.dumps(result, indent=2, sort_keys=True)+"\n")
 
 
 if __name__ == "__main__":

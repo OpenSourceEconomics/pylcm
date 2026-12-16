@@ -135,8 +135,8 @@ _PROFILED_HELPER_MUTATIONS = {
         "src/_lcm/simulation/simulate.py",
         (
             'agent_arg_names=("flat_indices",)\n'
-            "                    if indices_optimal_actions.ndim\n"
-            "                    else (),"
+            "                if indices_optimal_actions.ndim\n"
+            "                else (),"
         ),
         'agent_arg_names=("flat_indices",),',
     ),
@@ -368,13 +368,16 @@ _PROFILED_HELPER_MUTATIONS = {
     ),
     "simulation_preflight:initial_feasibility_bypassed": (
         "src/_lcm/simulation/initial_conditions.py",
-        "            _collect_feasibility_errors(",
-        "            (lambda **kwargs: None)(",
+        "            (_, action_grid_resolver), memory = _collect_feasibility_errors(",
+        (
+            "            (_, action_grid_resolver), memory = (lambda **kwargs: "
+            '((None, kwargs["action_grid_resolver"]), kwargs["memory"]))('
+        ),
     ),
     "simulation_preflight:transition_validation_bypassed": (
         "src/_lcm/simulation/initial_conditions.py",
-        "            validate_transitions(",
-        "            (lambda **kwargs: None)(",
+        "            memory = validate_transitions(",
+        '            memory = (lambda **kwargs: kwargs["memory"])(',
     ),
     "simulation_preflight:admission_refusal_retried": (
         "src/_lcm/simulation/initial_conditions.py",
@@ -435,8 +438,8 @@ _PROFILED_HELPER_MUTATIONS = {
     ),
     "simulation_taste_stream:root_caller_owners_omitted": (
         "src/_lcm/simulation/taste_stream.py",
-        "memory.hold(tree=live_inputs)",
-        "memory.hold(tree=())",
+        "memory.with_held(tree=live_inputs)",
+        "memory.with_held(tree=())",
     ),
     "simulation_host:unused_input_omitted_from_peak": (
         "src/_lcm/simulation/host_operations.py",
@@ -533,13 +536,13 @@ _PROFILED_HELPER_MUTATIONS = {
     ),
     "simulation_caller:initialized_state_ownership_omitted": (
         "src/_lcm/simulation/simulate.py",
-        "memory.hold(tree=(states, key))",
-        "memory.hold(tree=key)",
+        "memory.with_held(tree=(states, key))",
+        "memory.with_held(tree=key)",
     ),
     "simulation_caller:placed_age_ownership_omitted": (
         "src/_lcm/simulation/simulate.py",
-        "memory.hold(tree=age)",
-        "memory.hold(tree=())",
+        "memory.with_held(tree=age)",
+        "memory.with_held(tree=())",
     ),
 }
 
@@ -791,8 +794,8 @@ _COMBINED_INPUT_MUTATIONS = {
         "False",
     ),
     "chunk_dispatch:unit_width_handoff_omitted": (
-        "src/_lcm/simulation/unit_executor.py",
-        "axis_widths=self.axis_widths,",
+        "src/_lcm/simulation/memory.py",
+        "axis_widths=memory.axis_widths,",
         "axis_widths=frozendict({}),",
     ),
     "chunk_dispatch:readmission_before_slice_omitted": (
@@ -807,26 +810,32 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "chunk_dispatch:published_chunks_not_owned": (
         "src/_lcm/simulation/simulate.py",
-        "memory.replace_outputs(tree=tuple(chunk_results))",
-        "memory.replace_outputs(tree=())",
+        ".with_outputs(tree=tuple(chunk_results))",
+        ".with_outputs(tree=())",
     ),
     "chunk_diagnostics:live_carry_dropped": (
         "src/_lcm/simulation/simulate.py",
         (
-            "                states,\n"
-            "                agent_regime_ids,\n"
-            "                new_agent_regime_ids,\n"
-            "                own_member,"
+            "with_reads(reads=None).with_unit_inputs(\n"
+            "                tree=(\n"
+            "                    states,\n"
+            "                    agent_regime_ids,\n"
+            "                    new_agent_regime_ids,\n"
+            "                    own_member,"
         ),
         (
-            "                states,\n                (),\n                (),\n"
-            "                own_member,"
+            "with_reads(reads=None).with_unit_inputs(\n"
+            "                tree=(\n"
+            "                    states,\n"
+            "                    (),\n"
+            "                    (),\n"
+            "                    own_member,"
         ),
     ),
     "chunk_diagnostics:profiled_nonfinite_bypassed": (
         "src/_lcm/simulation/simulate.py",
-        "non_finite_by_regime(**arguments)\n        if memory is None",
-        "non_finite_by_regime(**arguments)\n        if True",
+        "    if memory is None:\n        flags = non_finite_by_regime(**arguments)",
+        "    if True:\n        flags = non_finite_by_regime(**arguments)",
     ),
     "chunk_abstract:operation_concrete_operand_admitted": (
         "src/_lcm/simulation/host_operations.py",
@@ -1281,13 +1290,28 @@ _SOLVE_READINESS_MUTATIONS = {
     ),
     "solve_completion:partial_copy_cleanup_omitted": (
         "src/_lcm/execution/pending_work.py",
-        "        copies.close(owner=owner, devices=devices)",
-        "        pass  # drop returned transfer witnesses",
+        (
+            "        _hand_over(\n"
+            "            owner=owner,\n"
+            "            arrays=tuple(array for array in materialized "
+            "if id(array) not in waited),\n"
+            "            devices=devices,\n"
+            "        )\n"
+        ),
+        "        pass  # drop returned transfer witnesses\n",
     ),
     "solve_completion:deleted_wrapper_treated_ready": (
         "src/_lcm/execution/pending_work.py",
-        "        raise RuntimeError(msg)",
-        "        return",
+        (
+            '        msg = "A solve completion witness was deleted before '
+            'being discharged."\n'
+            "        raise RuntimeError(msg)"
+        ),
+        (
+            '        msg = "A solve completion witness was deleted before '
+            'being discharged."\n'
+            "        return"
+        ),
     ),
     "solve_completion:transfer_observation_omitted": (
         "src/_lcm/execution/value_transfer.py",
@@ -1296,8 +1320,8 @@ _SOLVE_READINESS_MUTATIONS = {
     ),
     "solve_completion:transfer_cache_release_callback_omitted": (
         "src/_lcm/execution/scheduler.py",
-        "            before_delete=self._before_delete,",
-        "            before_delete=None,",
+        "                before_delete=self.before_delete,",
+        "                before_delete=None,",
     ),
     "solve_completion:release_predelete_wait_omitted": (
         "src/_lcm/execution/scheduler.py",
@@ -1314,8 +1338,8 @@ _SOLVE_READINESS_MUTATIONS = {
     ),
     "solve_completion:transient_core_owner_omitted": (
         "src/_lcm/solution/backward_induction.py",
-        "core, transfer_cache=cache, pending_work=pending_work",
-        "core, transfer_cache=cache, pending_work=None",
+        "core, shared_copies=shared_copies, _pending_work=pending_work",
+        "core, shared_copies=shared_copies, _pending_work=None",
     ),
     "solve_completion:solve_finally_cleanup_omitted": (
         "src/_lcm/solution/backward_induction.py",
@@ -1329,8 +1353,8 @@ _SOLVE_READINESS_MUTATIONS = {
     ),
     "solve_completion:planned_core_owner_bypassed": (
         "src/_lcm/execution/output_layout.py",
-        "        if self.pending_work is not None:",
-        "        if False and self.pending_work is not None:",
+        "        if self._pending_work is not None:",
+        "        if False and self._pending_work is not None:",
     ),
 }
 

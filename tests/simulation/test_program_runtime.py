@@ -684,7 +684,10 @@ def test_a_failed_candidate_can_be_retried(
         period=0,
         n_agents=7,
     )
-    assert (runtime._in_flight, np.asarray(output).tolist()) == ({}, list(range(1, 8)))
+    assert (runtime._in_flight.entries, np.asarray(output).tolist()) == (
+        {},
+        list(range(1, 8)),
+    )
 
 
 def test_simulation_budget_refuses_unaccounted_forward_residency() -> None:

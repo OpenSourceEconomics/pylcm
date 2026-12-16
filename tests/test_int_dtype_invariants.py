@@ -60,7 +60,7 @@ def test_build_initial_states_discrete_dtype_is_int32() -> None:
             "age": jnp.array([18.0, 18.0]),
         }
     )
-    states_per_regime = build_initial_states(
+    states_per_regime, _ = build_initial_states(
         initial_states=initial_states,
         regimes=model._regimes,
     )

@@ -11544,7 +11544,9 @@ def _nbegm_current_predicates(
                 predicates.append(context.constraints[entry.constraint_name])
                 remaining.remove(entry.constraint_name)
     if remaining:
-        msg = f"NBEGM predicates missing from the constraint plan: {remaining!r}."
+        msg = (
+            f"NBEGM predicates missing from the constraint plan: {sorted(remaining)!r}."
+        )
         raise RegimeInitializationError(msg)
     evaluated = tuple(predicates)
     model = context.nbegm_source_query_model or (context.nbegm_query_models or {}).get(

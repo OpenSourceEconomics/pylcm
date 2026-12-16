@@ -12,6 +12,7 @@ from _lcm.execution.value_transfer import (
     ValueConsumerAddress,
     ValueInputChannel,
 )
+from _lcm.simulation.memory import SimulationMemory, read_value
 from _lcm.simulation.operand_placement import place_simulation_arguments
 from _lcm.simulation.output_types import mapping_of
 from _lcm.simulation.value_reads import PeriodSimulationReads
@@ -73,28 +74,34 @@ def place_replay_payload[T](
     regime: RegimeName,
     core: str,
     owner: PeriodSimulationReads,
+    memory: SimulationMemory | None,
     argument: ReferenceName = "payload",
-) -> T:
-    """Acquire the declared payload leaves and preserve its exact pytree shape."""
+) -> tuple[T, PeriodSimulationReads, SimulationMemory | None]:
+    """Acquire the declared payload leaves and preserve its exact pytree shape.
 
-    # keyword-only-exempt: library-callback=jax.tree_util.tree_map_with_path
-    def place(path: _PayloadPath, leaf: PytreeChild) -> PytreeChild:
-        if not isinstance(leaf, jax.Array | np.ndarray):
-            return leaf
-        return owner.read(
-            unit=regime,
-            read=_payload_read(
-                key=key,
-                period=period,
-                regime=regime,
-                core=core,
-                path=path,
-                argument=argument,
-            ),
-            value=leaf,
-        )
-
-    return jax.tree_util.tree_map_with_path(place, payload)
+    Returns the placed payload, the reads holding its leaves and the memory
+    charging those reads.
+    """
+    entries, treedef = jax.tree_util.tree_flatten_with_path(payload)
+    placed: list[PytreeChild] = []
+    for path, leaf in entries:
+        if isinstance(leaf, jax.Array | np.ndarray):
+            leaf, owner, memory = read_value(  # noqa: PLW2901 - the placed leaf replaces it
+                reads=owner,
+                memory=memory,
+                unit=regime,
+                read=_payload_read(
+                    key=key,
+                    period=period,
+                    regime=regime,
+                    core=core,
+                    path=path,
+                    argument=argument,
+                ),
+                value=leaf,
+            )
+        placed.append(leaf)
+    return jax.tree_util.tree_unflatten(treedef, placed), owner, memory
 
 
 def _payload_read(
@@ -168,20 +175,28 @@ class PreparedReplayReader:
         )
 
     def build(
-        self, *, owner: PeriodSimulationReads, devices: tuple[jax.Device, ...]
-    ) -> ReplayReader:
-        """Build the reader against this period's owned device copies."""
-        payloads = {
-            key: place_replay_payload(
+        self,
+        *,
+        owner: PeriodSimulationReads,
+        memory: SimulationMemory | None,
+        devices: tuple[jax.Device, ...],
+    ) -> tuple[ReplayReader, PeriodSimulationReads, SimulationMemory | None]:
+        """Build the reader against this period's owned device copies.
+
+        Returns the reader, the reads holding the placed payloads and the memory
+        charging those reads.
+        """
+        payloads = {}
+        for key in sorted(self.snapshot.artifacts):
+            payloads[key], owner, memory = place_replay_payload(
                 payload=self.snapshot.artifacts[key],
                 key=key,
                 period=self.context.step,
                 regime=self.context.regime_name,
                 core="simulation_external_replay",
                 owner=owner,
+                memory=memory,
             )
-            for key in sorted(self.snapshot.artifacts)
-        }
         nodes = place_simulation_arguments(
             arguments=frozendict(
                 {
@@ -223,4 +238,4 @@ class PreparedReplayReader:
                 "External replay route returned a non-callable reader at "
                 f"({context.step}, {context.regime_name!r})."
             )
-        return reader
+        return reader, owner, memory

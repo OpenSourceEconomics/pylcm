@@ -29,6 +29,8 @@ import lcm_examples.iskhakov_et_al_2017 as iskhakov
 from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.simulation import host_operations
 from _lcm.simulation.dissolution_route import DissolutionFallback
+from _lcm.simulation.memory import SimulationMemory
+from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.typing import PytreeValue, StatesPerRegime
 from lcm import (
     AgeGrid,
@@ -105,7 +107,7 @@ def _decision_program_owners(*, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     running: list[str] = []
     executed: list[str] = []
     run_regime = simulation._simulate_regime_in_period
-    run_program = simulation.execute_simulation_program
+    run_program = simulation.execute_unit_program
 
     def record_regime(
         **kwargs: Any,  # noqa: PAN002 - forwards whatever the regime step receives
@@ -119,6 +121,8 @@ def _decision_program_owners(*, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         Int1D | None,
         Int1D | None,
         tuple[DissolutionFallback, ...],
+        PeriodSimulationReads,
+        SimulationMemory | None,
     ]:
         running.append(kwargs["regime_name"])
         try:
@@ -130,13 +134,13 @@ def _decision_program_owners(*, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         *,
         family: str,
         **kwargs: Any,  # noqa: PAN002 - forwards whatever the program receives
-    ) -> PytreeValue:
+    ) -> tuple[PytreeValue, SimulationMemory | None]:
         if family == "decision":
             executed.append(running[-1])
         return run_program(family=family, **kwargs)
 
     monkeypatch.setattr(simulation, "_simulate_regime_in_period", record_regime)
-    monkeypatch.setattr(simulation, "execute_simulation_program", record_program)
+    monkeypatch.setattr(simulation, "execute_unit_program", record_program)
     return executed
 
 
@@ -655,9 +659,9 @@ def _producer_identity(regime: object) -> Hashable:  # noqa: PAN001 - any bound 
 def test_a_regime_bound_to_another_executor_keys_the_same_producer() -> None:
     """A dispatch copy differing only in its executor shares the producer key.
 
-    `_bind_unit_executor` rebinds every dispatched regime to its unit executor;
-    a producer that binds that copy must still find the model regime's
-    executable. Any other difference keeps the keys apart.
+    A runtime regime bound for another compile width is such a copy; a producer
+    that binds it must still find the model regime's executable. Any other
+    difference keeps the keys apart.
     """
     model = _node_state_model()
     regime = model._regimes["alive"]

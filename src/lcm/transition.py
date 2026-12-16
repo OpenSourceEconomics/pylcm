@@ -581,10 +581,13 @@ class JointTransition:
             if not isinstance(name, str) or not callable(output)
         }
         if invalid_outputs:
+            # Shown in a message: sorted at the message boundary, by repr as an
+            # invalid name need not be a string.
+            shown_outputs = sorted(invalid_outputs, key=repr)  # noqa: MOR006 - message; repr order
             raise RegimeInitializationError(
                 "Every `JointTransition.outputs` key must be a state-name string "
                 "and every value must be callable; invalid output(s): "
-                f"{invalid_outputs}."
+                f"{shown_outputs}."
             )
 
         if not callable(self.support):

@@ -418,7 +418,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
         sources.discard(name)
         if not sources:
             return False
-        followed = [
+        followed = {
             branch
             for source in sources - seen
             if (
@@ -426,7 +426,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                 or reached_from_utility(name=source, age=age, seen=seen | {name})
             )
             is not None
-        ]
+        }
         return all(followed) if followed else None
 
     def may_omit_utility(name: RegimeName) -> bool:

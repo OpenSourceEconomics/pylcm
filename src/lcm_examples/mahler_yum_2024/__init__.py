@@ -1208,9 +1208,8 @@ def create_inputs(
     # three draws below are then not guaranteed independent. No bias was measured
     # at this calibration, but the guarantee is what the initial distribution
     # relies on, so it has to hold by construction rather than by luck.
-    type_key, health_key, adjustment_key, shock_key = jax.random.split(
-        create_simulation_key(seed=seed), num=4
-    )
+    root_key, _ = create_simulation_key(seed=seed)
+    type_key, health_key, adjustment_key, shock_key = jax.random.split(root_key, num=4)
     type_indices = np.asarray(
         jax.random.choice(
             type_key,

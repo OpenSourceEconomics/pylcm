@@ -17,7 +17,7 @@ from lcm.exceptions import ExecutionPlanningError
 
 def slice_population(
     *, array: jax.Array, start: int, width: int, memory: SimulationMemory | None
-) -> jax.Array:
+) -> tuple[jax.Array, SimulationMemory | None]:
     """Admit one exact valid agent window before its output is allocated."""
     if (
         type(start) is not int
@@ -28,9 +28,9 @@ def slice_population(
     ):
         raise ExecutionPlanningError("A population window must lie inside its source.")
     if start == 0 and width == array.shape[0]:
-        return array
+        return array, memory
     if memory is None:
-        return array[start : start + width]
+        return array[start : start + width], None
     devices = tuple(
         device for device in memory.devices if device in array.sharding.device_set
     )
@@ -52,13 +52,12 @@ def slice_population(
             budget_bytes=memory.budget_bytes,
         ),
     )
-    memory.hold(tree=result)
-    return result
+    return result, memory.with_held(tree=result)
 
 
 def take_population(
     *, array: jax.Array, rows: np.ndarray, memory: SimulationMemory | None
-) -> jax.Array:
+) -> tuple[jax.Array, SimulationMemory | None]:
     """Admit one grouped chunk's gather of original rows before it is allocated."""
     if (
         rows.ndim != 1
@@ -68,7 +67,7 @@ def take_population(
     ):
         raise ExecutionPlanningError("Grouped population rows must lie inside it.")
     if memory is None:
-        return _take_population(array=array, rows=rows)
+        return _take_population(array=array, rows=rows), None
     devices = tuple(
         device for device in memory.devices if device in array.sharding.device_set
     )
@@ -89,8 +88,7 @@ def take_population(
             budget_bytes=memory.budget_bytes,
         ),
     )
-    memory.hold(tree=result)
-    return result
+    return result, memory.with_held(tree=result)
 
 
 def _take_population(*, array: jax.Array, rows: jax.Array | np.ndarray) -> jax.Array:
@@ -105,12 +103,12 @@ def _slice_population(*, array: jax.Array, start: jax.Array, width: int) -> jax.
 
 def period_age(
     *, values: jax.Array, period: int, memory: SimulationMemory | None
-) -> jax.Array:
+) -> tuple[jax.Array, SimulationMemory | None]:
     """Extract an exact grid age inside the profiled body, before scalar upload."""
     if type(period) is not int or not 0 <= period < values.shape[0]:
         raise ExecutionPlanningError("A simulation period must index its age grid.")
     if memory is None:
-        return values[period]
+        return values[period], None
     return memory.run(
         function=_period_age,
         arguments=frozendict({"values": values, "period": np.int32(period)}),
@@ -124,7 +122,7 @@ def _period_age(*, values: jax.Array, period: jax.Array) -> jax.Array:
 
 def regime_mask(
     *, regime_ids: jax.Array, regime_id: jax.Array, memory: SimulationMemory | None
-) -> jax.Array:
+) -> tuple[jax.Array, SimulationMemory | None]:
     """Publish the original exact categorical membership predicate."""
     return run_simulation_operation(
         memory=memory,
@@ -146,7 +144,7 @@ def broadcast_collective(
     value: jax.Array,
     n_agents: int,
     memory: SimulationMemory | None,
-) -> tuple[jax.Array, jax.Array]:
+) -> tuple[tuple[jax.Array, jax.Array], SimulationMemory | None]:
     """Add the agent axis to stateless singleton or collective outputs."""
     return run_simulation_operation(
         memory=memory,
@@ -169,7 +167,7 @@ def _broadcast_collective(
 
 def broadcast_value(
     *, value: jax.Array, n_agents: int, memory: SimulationMemory | None
-) -> jax.Array:
+) -> tuple[jax.Array, SimulationMemory | None]:
     """Give a scalar terminal value the published agent extent."""
     return run_simulation_operation(
         memory=memory,
@@ -185,7 +183,9 @@ def _broadcast_value(*, value: jax.Array, n_agents: int) -> jax.Array:
     return jnp.broadcast_to(value, (n_agents,))
 
 
-def empty_fallback(*, mask: jax.Array, memory: SimulationMemory | None) -> jax.Array:
+def empty_fallback(
+    *, mask: jax.Array, memory: SimulationMemory | None
+) -> tuple[jax.Array, SimulationMemory | None]:
     """Allocate the original all-false fallback publication inside admission."""
     return run_simulation_operation(
         memory=memory,

@@ -55,7 +55,7 @@ def _resolve_targets(
     invalid = set(resolved_targets) - set(available_targets)
     if invalid:
         raise InvalidAdditionalTargetsError(
-            f"Targets {invalid} not found in any regime. "
+            f"Targets {sorted(invalid)} not found in any regime. "
             f"Available targets: {available_targets}"
         )
 
@@ -154,10 +154,10 @@ def _decision_only_target_names(
     # once per regime; rebuilding it separately for every candidate dominates
     # SimulationResult construction in function-rich models.
     reached = set(unpublishable) & set(dag)
-    pending = list(reached)
+    pending = list(reached)  # noqa: MOR006 - worklist of a closure; the result is a set
     while pending:
         node = pending.pop()
-        for dependent in dag.successors(node):
+        for dependent in dag.successors(node):  # noqa: MOR006 - worklist of a closure; the result is a set
             if dependent not in reached:
                 reached.add(dependent)
                 pending.append(dependent)

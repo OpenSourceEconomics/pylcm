@@ -9,6 +9,7 @@ import pytest
 import _lcm.simulation.chunk_admission as admission
 import _lcm.simulation.simulate as simulation
 from _lcm.simulation.chunk_planning import SimulationChunkProfile
+from _lcm.simulation.memory import SimulationMemory
 from lcm import ExecutionConfig, Model
 from tests.simulation._callback_types import (
     ChunkResults,
@@ -50,11 +51,13 @@ def test_full_cohort_is_profiled_once_before_dispatch_on_each_public_call(
         profiles.append(kwargs["n_agents"])
         return profile_widths(self, **kwargs)
 
-    def observe_chunk(*, inputs: simulation.AgentChunkInputs) -> ChunkResults:
+    def observe_chunk(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> ChunkResults:
         # A whole-shape profile must finish before this numerical execution starts.
         assert len(profiles) == len(chunks) + 1
         chunks.append(int(inputs.initial_regime_ids.shape[0]))
-        return run_chunk(inputs=inputs)
+        return run_chunk(inputs=inputs, memory=memory)
 
     monkeypatch.setattr(admission._ChunkProfiler, "profile_widths", observe_profile)
     monkeypatch.setattr(simulation, "_simulate_agent_chunk", observe_chunk)

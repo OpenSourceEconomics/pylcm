@@ -166,10 +166,10 @@ def test_every_budgeted_helper_admits_through_the_axis_free_plan(  # noqa: C901,
         n_agents: int,
         memory: SimulationMemory | None,
         roots: PytreeValue,
-    ) -> PytreeValue:
+    ) -> tuple[PytreeValue, SimulationMemory | None]:
         if recording["on"]:
             assert not pending, pending
-        output = original_query(
+        output, memory = original_query(
             regime=regime,
             family=family,
             period=period,
@@ -198,7 +198,7 @@ def test_every_budgeted_helper_admits_through_the_axis_free_plan(  # noqa: C901,
             assert key not in pending
             pending[key] = consumer
             native_consumers.append(consumer)
-        return output
+        return output, memory
 
     def counted_dispatch(
         self: host_operations.ProfiledSimulationOperations,
@@ -418,11 +418,9 @@ def test_folding_a_new_owner_yields_the_full_re_merge_exactly() -> None:
         "held:2": _footprint(device=device, spans=((90, 128), (256, 300))),
         "held:3": _footprint(device=device, spans=((300, 301),)),
     }
-    incremental = OwnerLedger()
+    incremental = OwnerLedger.open(projections=(None, (device,)))
     for owner, footprint in bindings.items():
-        incremental.bind(owner=owner, footprint=footprint)
-        # Force a projection to exist, so the next bind folds into it.
-        incremental.union(devices=(device,))
+        incremental = incremental.with_bound(owner=owner, footprint=footprint)
     expected = union_buffer_footprints(
         footprints=tuple(bindings.values()), devices=(device,)
     )
@@ -432,20 +430,25 @@ def test_folding_a_new_owner_yields_the_full_re_merge_exactly() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "mutate",
-    [
-        lambda ledger, device: ledger.bind(
-            owner="held:1", footprint=_footprint(device=device, spans=((0, 8),))
-        ),
-        lambda ledger, _device: ledger.release(owner="held:1"),
-        lambda ledger, _device: ledger.release_prefix(prefix="held:"),
-        lambda ledger, _device: ledger.clear(),
-        lambda ledger, _device: ledger.bump(),
-    ],
-)
-def test_a_mutation_that_can_remove_bytes_never_reuses_a_folded_union(
-    mutate: Callable[[OwnerLedger, jax.Device], None],
+def _rebind_held(*, ledger: OwnerLedger, device: jax.Device) -> OwnerLedger:
+    return ledger.with_bound(
+        owner="held:1", footprint=_footprint(device=device, spans=((0, 8),))
+    )
+
+
+def _release_held(*, ledger: OwnerLedger, device: jax.Device) -> OwnerLedger:
+    del device
+    return ledger.without_prefix(prefix="held:1")
+
+
+def _release_held_family(*, ledger: OwnerLedger, device: jax.Device) -> OwnerLedger:
+    del device
+    return ledger.without_prefix(prefix="held:")
+
+
+@pytest.mark.parametrize("change", [_rebind_held, _release_held, _release_held_family])
+def test_a_change_that_can_remove_bytes_never_reuses_a_folded_union(
+    change: Callable[..., OwnerLedger],
 ) -> None:
     """Only an addition folds; anything that can shrink an owner set re-merges."""
     device = jax.devices()[0]
@@ -453,32 +456,36 @@ def test_a_mutation_that_can_remove_bytes_never_reuses_a_folded_union(
         "held:1": _footprint(device=device, spans=((0, 16),)),
         "inputs": _footprint(device=device, spans=((64, 96),)),
     }
-    ledger = OwnerLedger()
-    reference = OwnerLedger()
+    ledger = OwnerLedger.open(projections=(None, (device,)))
     for owner, footprint in bindings.items():
-        ledger.bind(owner=owner, footprint=footprint)
-        reference.bind(owner=owner, footprint=footprint)
+        ledger = ledger.with_bound(owner=owner, footprint=footprint)
     before = ledger.union(devices=(device,))
-    before_epoch = ledger.epoch
-    mutate(ledger, device)
-    mutate(reference, device)
-    assert ledger.epoch > before_epoch
-    after = ledger.union(devices=(device,))
+    changed = change(ledger=ledger, device=device)
+    assert changed.epoch > ledger.epoch
+    after = changed.union(devices=(device,))
     assert after is not before
-    # `reference` never served a projection, so it merges from its bindings.
-    assert dict(after.spans) == dict(reference.union(devices=(device,)).spans)
+    # The changed bindings merged from scratch.
+    assert dict(after.spans) == dict(
+        union_buffer_footprints(
+            footprints=tuple(changed.bindings.values()), devices=(device,)
+        ).spans
+    )
+    # The earlier ledger is a value: the change left it as it was.
+    assert ledger.union(devices=(device,)) is before
 
 
 def test_an_appended_owner_advances_the_epoch_and_the_charge() -> None:
     """A fold is still a new epoch, so no admission verdict survives the addition."""
     device = jax.devices()[0]
-    ledger = OwnerLedger()
-    ledger.bind(owner="inputs", footprint=_footprint(device=device, spans=((0, 16),)))
+    ledger = OwnerLedger.open(projections=(None, (device,))).with_bound(
+        owner="inputs", footprint=_footprint(device=device, spans=((0, 16),))
+    )
     before = ledger.union(devices=(device,))
-    before_epoch = ledger.epoch
-    ledger.bind(owner="held:1", footprint=_footprint(device=device, spans=((64, 96),)))
-    assert ledger.epoch > before_epoch
-    after = ledger.union(devices=(device,))
+    appended = ledger.with_bound(
+        owner="held:1", footprint=_footprint(device=device, spans=((64, 96),))
+    )
+    assert appended.epoch > ledger.epoch
+    after = appended.union(devices=(device,))
     assert after is not before
     assert dict(after.spans) == {device: ((0, 16), (64, 96))}
 
@@ -502,9 +509,9 @@ class _ChargeWitness:
             arguments=DeviceBufferFootprint(spans=frozendict({})),
             devices=scope.devices,
         )[device]
-        owner = scope.period_owner
+        owner = scope.reads
         trees: list[FootprintTree] = [
-            tuple(scope._held),
+            tuple(scope.held),
             scope.unit_inputs,
             scope.derived,
             () if owner is None else owner.live_values,

@@ -71,7 +71,7 @@ class _Model:
         for r, own in zip(living, unequal, strict=True):
             r["kind"] = repr((r["kind"], own))
         out: list[tuple[str, ...]] = [(n,) for n in order if regimes[n]["terminal"]]
-        for kind in {r["kind"] for r in regimes.values() if not r["terminal"]}:
+        for kind in sorted({r["kind"] for r in regimes.values() if not r["terminal"]}):
             names = [n for n in order if not regimes[n]["terminal"] and regimes[n]["kind"] == kind]
             plain = sorted(n for n in names if regimes[n]["law"] is None)
             shocked = sorted(n for n in names if regimes[n]["law"] is not None)
@@ -160,7 +160,7 @@ def literal_block_payload(*, model: _Model, members: tuple[str, ...], fibres: li
     states: dict[str, list[StatusValue] | int] = {"regime": sorted(present)} if len(members) > 1 else {}
     for name in sorted(live):
         if name in statuses:
-            states[name] = sorted({model.value(members, f, name) for f in fibres}, key=repr)
+            states[name] = sorted({model.value(members, f, name) for f in fibres}, key=repr)  # noqa: MOR006 - unequal int, float, str and bool status values have distinct reprs (NaN aside)
         else:
             states[name] = max(model.size(c["states"][name]) for c in cells if name in c["states"])
     action_names = set().union(*(model.actions(cid) for cid, _ in fibres))

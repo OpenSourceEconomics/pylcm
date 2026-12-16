@@ -905,7 +905,8 @@ class Regime:
             if isinstance(constraint, _PostDecisionLowerBound)
             and callable(constraint.lower_bound)
         }
-        for target in generated:
+        # Which bound is refused first: sorted at the message boundary.
+        for target in sorted(generated):
             if (
                 target in engine_functions
                 and engine_functions[target] is not self.decomposed_functions[target]

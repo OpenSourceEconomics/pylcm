@@ -16,6 +16,7 @@ import dataclasses
 import logging
 import weakref
 from collections.abc import Hashable
+from typing import Protocol, runtime_checkable
 
 import jax
 from jaxtyping import PyTree
@@ -95,9 +96,9 @@ class BufferRegistry:
     empty registry, threads it through the calls that consult it and rebinds
     it to what each change returns: the registry travels in signatures, and no
     object several parties write into stands behind it. Solvers and the cores
-    they call never see one; a shared transfer copy a core makes is held by the
-    period's transfer cache and registered by the loop once the dispatch unit
-    that made it has returned (`PeriodTransferCache.registered_into`).
+    they call never see one; a shared transfer copy the loop makes for a
+    dispatch unit is held by the period's transfer cache and registered by the
+    loop once that unit has returned (`PeriodTransferCache.registered_into`).
 
     A buffer is registered under every key that reaches it, shard by shard; a
     release consults the registry so a buffer two keys share is deleted only
@@ -179,7 +180,7 @@ class BufferRegistry:
                     (shard, leaf)
                     for leaf in jax.tree.leaves(tree)
                     if isinstance(leaf, jax.Array) and not leaf.is_deleted()
-                    for shard in shard_identities(array=leaf)
+                    for shard in shard_identities(array=leaf)  # noqa: MOR006 - folded into a mapping keyed by shard; shard identities are pairs of integers
                 ),
             ),
         )
@@ -200,12 +201,12 @@ class BufferRegistry:
         holders: dict[ShardIdentity, list[jax.Array]] = {}
         for leaf in jax.tree.leaves(inputs):
             if isinstance(leaf, jax.Array) and not leaf.is_deleted():
-                for shard in shard_identities(array=leaf):
+                for shard in shard_identities(array=leaf):  # noqa: MOR006 - holders are keyed by shard; a holder list follows the declared leaf order
                     holders.setdefault(shard, []).append(leaf)
         additions: list[tuple[ShardIdentity, jax.Array]] = []
         for leaf in jax.tree.leaves(outputs):
             if isinstance(leaf, jax.Array) and not leaf.is_deleted():
-                for shard in shard_identities(array=leaf) & holders.keys():
+                for shard in shard_identities(array=leaf) & holders.keys():  # noqa: MOR006 - folded into a mapping keyed by shard; shard identities are pairs of integers
                     additions.append((shard, leaf))
                     additions.extend((shard, holder) for holder in holders[shard])
         return dataclasses.replace(
@@ -237,7 +238,7 @@ class BufferRegistry:
                 declarations=self.unproduced_shards,
                 additions=tuple(
                     (shard, array)
-                    for shard in shard_identities(array=array)
+                    for shard in shard_identities(array=array)  # noqa: MOR006 - folded into a mapping keyed by shard; shard identities are pairs of integers
                     if _live_declaring_arrays(
                         declaring=self.unproduced_shards.get(shard, ())
                     )
@@ -373,11 +374,28 @@ class ReleaseOutcome:
     """The registry with every deleted buffer forgotten and every kept one held."""
 
 
+@runtime_checkable
+class ReleaseLedger[ArtifactKey: Hashable](Protocol):
+    """The two questions a release asks of the ledger that counts a key's consumers.
+
+    `PlannedInputLiveness` answers them for the solve; a simulation period's reads
+    answer them from their own value for the one key whose consumers all committed.
+    """
+
+    def is_known(self, *, artifact: ArtifactKey) -> bool:
+        """Report whether the ledger counts consumers of `artifact` at all."""
+        ...
+
+    def is_release_eligible(self, *, artifact: ArtifactKey) -> bool:
+        """Report whether every consumer of `artifact` has committed."""
+        ...
+
+
 def release_closed_artifacts(
     *,
-    ledger: PlannedInputLiveness,
+    ledger: ReleaseLedger,
     registry: BufferRegistry,
-    artifacts: tuple[Hashable, ...] | frozenset[Hashable],
+    artifacts: tuple[Hashable, ...],
     arrays_by_artifact: frozendict[Hashable, jax.Array],
     pending_outputs: tuple[jax.Array, ...],
     closing_dispatch: Hashable,
@@ -440,7 +458,7 @@ def release_closed_artifacts(
             _ReleaseCandidate(
                 array=array,
                 shards=shard_identities(array=array),
-                keys=tuple(sorted(partners, key=repr)),
+                keys=tuple(sorted(partners, key=repr)),  # noqa: MOR006 - repr is injective on artifact keys
             )
         )
     to_delete = _one_delete_per_shared_buffer(candidates=tuple(eligible))
@@ -506,7 +524,7 @@ def _one_delete_per_shared_buffer(
     for shards, members in groups:
         covering = [member for member in members if member.shards == shards]
         if not covering:
-            named = sorted({key for member in members for key in member.keys}, key=repr)
+            named = sorted({key for member in members for key in member.keys}, key=repr)  # noqa: MOR006 - message; repr order
             msg = (
                 "No single buffer of the release group covers every shard its "
                 f"members occupy, so {named!r} cannot be freed exactly once."
@@ -566,7 +584,7 @@ def plan_period_waves(
         raise ValueError(msg)
     if not nodes:
         return ()
-    period = next(iter(periods))
+    (period,) = periods
     programs_by_regime: dict[RegimeName, list[str]] = {}
     for node in nodes:
         programs_by_regime.setdefault(node.regime, []).append(node.program)
@@ -613,8 +631,15 @@ def replace_leaf_by_identity[Tree](
     )
 
 
+@dataclasses.dataclass(frozen=True, kw_only=True, slots=True, eq=False)
 class PeriodTransferCache:
-    """Copies of shared value transfers, held for one period and then dropped.
+    """Copies of shared value transfers held for one period: an immutable value.
+
+    Every change returns a new cache and leaves the old one as it was; the one
+    owner of a period (the solve loop, or one simulated period's value reads)
+    threads it and rebinds it to what each change returns. Cores never see a
+    cache: the solve loop makes the copies a dispatch unit reads before it
+    dispatches the unit and hands the unit's cores those copies alone.
 
     Keyed by `transfer_result_key`: the artifact, or the selected block of
     it a value view reads, together with the required layout, so several
@@ -624,8 +649,7 @@ class PeriodTransferCache:
     that occupies no buffer of the stored artifact's is one the engine
     produced, not one the model owns: it is registered with the buffer
     registry under the exact key its declared consumers commit — by the owner
-    of the registry, through `registered_into`, once the dispatch unit whose
-    core made the copy has returned — and released
+    of the registry, through `registered_into` — and released
     through `release_closed_artifacts` — the same barrier and guards every
     other rolling solve input goes through — once every declared consumer has
     committed. Routing through that one implementation means a registered
@@ -652,105 +676,81 @@ class PeriodTransferCache:
     this cache.
     """
 
-    __slots__ = (
-        "_arrays",
-        "_before_delete",
-        "_generation",
-        "_ledger",
-        "_logger",
-        "_next_dispatch_index",
-        "_registered_keys",
-        "_release_enabled",
-    )
+    consumer_counts: frozendict[tuple[Hashable, Hashable], int]
+    """The period's declared consumers per key, keyed under `generation`."""
 
-    def __init__(
-        self,
-        *,
-        consumer_counts: frozendict[tuple[Hashable, Hashable], int],
-        release_enabled: bool = True,
-        logger: logging.Logger = _logger,
-        before_delete: BeforeArrayDelete | None = None,
-        generation: Hashable = None,
-    ) -> None:
-        """Start with no cached copy and the period's declared consumer counts.
+    release_enabled: bool = True
+    """The solve's own release gate: with it false nothing is ever freed."""
 
-        `release_enabled` is the solve's own release gate: with it false the
-        cache counts consumers and refuses an over-commit as ever, and frees
-        nothing. `generation` names the solution generation the copies belong
-        to; `consumer_counts` must be keyed by `transfer_result_key` under the
-        same generation.
-        """
-        # Match the key type accepted by release_closed_artifacts.
-        self._generation = generation
-        self._arrays: frozendict[Hashable, jax.Array] = frozendict()
-        self._before_delete = before_delete
-        self._release_enabled = release_enabled
-        self._logger = logger
-        self._registered_keys: frozenset[tuple[Hashable, Hashable]] = frozenset()
-        self._next_dispatch_index: frozendict[tuple[Hashable, Hashable], int] = (
-            frozendict.fromkeys(consumer_counts, 0)
-        )
-        self._ledger: PlannedInputLiveness[
-            tuple[tuple[Hashable, Hashable], int], tuple[Hashable, Hashable]
-        ] = PlannedInputLiveness(
-            dispatch_accesses=frozendict(
-                {
-                    (key, index): (key,)
-                    for key, count in consumer_counts.items()
-                    for index in range(count)
-                }
-            )
-        )
+    logger: logging.Logger = _logger
+    """Where releases and kept buffers are logged."""
+
+    before_delete: BeforeArrayDelete | None = None
+    """Completion hook run before a copy's buffer is deleted."""
+
+    generation: Hashable = None
+    """The solution generation the copies belong to."""
+
+    arrays: frozendict[Hashable, jax.Array] = frozendict()
+    """The copy made per key so far, keyed like `consumer_counts`."""
+
+    registered_keys: frozenset[tuple[Hashable, Hashable]] = frozenset()
+    """The keys whose copy is a buffer the engine produced."""
+
+    committed: frozendict[tuple[Hashable, Hashable], int] = frozendict()
+    """How many of each key's declared consumers have committed."""
 
     def get(self, *, transfer: ResolvedValueTransfer) -> jax.Array | None:
         """Return the copy made for the transfer's artifact and layout, if any."""
-        key = transfer_result_key(transfer=transfer, generation=self._generation)
-        return self._arrays.get(key)
+        key = transfer_result_key(transfer=transfer, generation=self.generation)
+        return self.arrays.get(key)
 
-    def put(
+    def with_copy(
         self, *, transfer: ResolvedValueTransfer, array: jax.Array, stored: jax.Array
-    ) -> None:
-        """Record the copy made for the transfer's artifact and layout.
+    ) -> PeriodTransferCache:
+        """Return the cache holding the copy made for the transfer's key.
 
         Marks `array` for registration (`registered_into`) only when it
         occupies no buffer of `stored`'s: a `device_put` that reused a stored
         buffer, wholly or for one shard of a wider replicated layout, names no
         new buffer for this cache to release. Asking that question takes both
-        arrays' buffer identities, so this is where a core waits for its copy.
+        arrays' buffer identities, so this is where the owner waits for a copy.
         """
-        key = transfer_result_key(transfer=transfer, generation=self._generation)
-        self._arrays = self._arrays | {key: array}
+        key = transfer_result_key(transfer=transfer, generation=self.generation)
+        arrays = self.arrays | {key: array}
         if shares_a_buffer(first=array, second=stored):
-            return
-        if key not in self._next_dispatch_index:
+            return dataclasses.replace(self, arrays=arrays)
+        if key not in self.consumer_counts:
             msg = (
                 "A shared transfer copy was made for a key the period's "
                 f"declared consumer count never named: {key!r}."
             )
             raise ExecutionPlanningError(msg)
-        self._registered_keys = self._registered_keys | {key}
+        return dataclasses.replace(
+            self, arrays=arrays, registered_keys=self.registered_keys | {key}
+        )
 
     def registered_into(self, *, registry: BufferRegistry) -> BufferRegistry:
         """Return `registry` with every live copy this cache registers added.
 
-        Each copy `put` marked is registered under its key. Registering a copy
-        twice changes nothing, so the owner may call this after every dispatch
-        unit; a copy already deleted — released, or donated by a later program
-        — is skipped, since its registration would already have expired.
+        Each copy `with_copy` marked is registered under its key. Registering a
+        copy twice changes nothing, so the owner may call this after every
+        dispatch unit; a copy already deleted — released — is skipped, since its
+        registration would already have expired.
         """
-        for key in self._registered_keys:
-            array = self._arrays[key]
+        for key in self.registered_keys:
+            array = self.arrays[key]
             if not array.is_deleted():
                 registry = registry.with_registered(array=array, artifact=key)
         return registry
 
-    def commit_consumer(
+    def with_committed_consumer(
         self,
         *,
         key: tuple[Hashable, Hashable],
         pending_outputs: tuple[jax.Array, ...],
         registry: BufferRegistry,
-    ) -> ReleaseOutcome:
+    ) -> TransferCommit:
         """Commit one of `key`'s declared consuming dispatches.
 
         `pending_outputs` are the period's outputs dispatched so far, a snapshot
@@ -769,36 +769,71 @@ class PeriodTransferCache:
         whose solve does not release, is never a release candidate, so it
         survives this call regardless of the count.
         """
-        if key not in self._next_dispatch_index:
-            return ReleaseOutcome(records=(), registry=registry)
-        index = self._next_dispatch_index[key]
-        self._next_dispatch_index = self._next_dispatch_index | {key: index + 1}
-        dispatch = (key, index)
-        try:
-            newly_eligible = self._ledger.commit_successful_dispatch(dispatch=dispatch)
-        except KeyError as error:
+        if key not in self.consumer_counts:
+            return TransferCommit(
+                cache=self, outcome=ReleaseOutcome(records=(), registry=registry)
+            )
+        index = self.committed.get(key, 0)
+        if index >= self.consumer_counts[key]:
             msg = (
                 "A shared transfer copy was committed by more dispatches than the "
                 f"period's declared consumer count allows: {key!r}."
             )
-            raise ExecutionPlanningError(msg) from error
-        registered = newly_eligible & self._registered_keys
-        if not registered or not self._release_enabled:
-            return ReleaseOutcome(records=(), registry=registry)
-        return release_closed_artifacts(
-            ledger=self._ledger,
-            registry=registry,
-            artifacts=registered,
-            arrays_by_artifact=self._arrays,
-            pending_outputs=pending_outputs,
-            closing_dispatch=dispatch,
-            logger=self._logger,
-            before_delete=self._before_delete,
+            raise ExecutionPlanningError(msg)
+        ledger: PlannedInputLiveness[
+            tuple[tuple[Hashable, Hashable], int], tuple[Hashable, Hashable]
+        ] = PlannedInputLiveness.declared(
+            dispatch_accesses=frozendict(
+                {
+                    (name, position): (name,)
+                    for name, count in self.consumer_counts.items()
+                    for position in range(count)
+                }
+            )
+        )
+        # The period's consumers are few, so the ledger is rebuilt from the
+        # counts rather than carried: replaying the earlier commits is cheap.
+        for name, count in self.committed.items():
+            for position in range(count):
+                ledger, _ = ledger.with_committed(dispatch=(name, position))
+        dispatch = (key, index)
+        committed_ledger, newly_eligible = ledger.with_committed(dispatch=dispatch)
+        cache = dataclasses.replace(self, committed=self.committed | {key: index + 1})
+        registered = tuple(
+            artifact for artifact in newly_eligible if artifact in self.registered_keys
+        )
+        if not registered or not self.release_enabled:
+            return TransferCommit(
+                cache=cache, outcome=ReleaseOutcome(records=(), registry=registry)
+            )
+        return TransferCommit(
+            cache=cache,
+            outcome=release_closed_artifacts(
+                ledger=committed_ledger,
+                registry=registry,
+                artifacts=registered,
+                arrays_by_artifact=self.arrays,
+                pending_outputs=pending_outputs,
+                closing_dispatch=dispatch,
+                logger=self.logger,
+                before_delete=self.before_delete,
+            ),
         )
 
     def __len__(self) -> int:
         """Return the number of cached copies."""
-        return len(self._arrays)
+        return len(self.arrays)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class TransferCommit:
+    """A transfer cache after one consumer committed, and what the commit freed."""
+
+    cache: PeriodTransferCache
+    """The cache with the consumer counted."""
+
+    outcome: ReleaseOutcome
+    """The release the commit made, with the registry it leaves behind."""
 
 
 def _with_declaring_array(

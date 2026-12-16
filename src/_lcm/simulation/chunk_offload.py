@@ -24,10 +24,10 @@ def chunk_host_device(*, agent_devices: tuple[jax.Device, ...]) -> jax.Device:
 
 def offload_chunk[T: PytreeByPeriod](
     *, tree: T, host_device: jax.Device, memory: SimulationMemory | None
-) -> T:
+) -> tuple[T, SimulationMemory | None]:
     """Check source/destination/scratch overlap before the actual device copy."""
     if memory is None:
-        return jax.block_until_ready(jax.device_put(tree, host_device))
+        return jax.block_until_ready(jax.device_put(tree, host_device)), None
     if host_device.platform != "cpu":
         raise ExecutionPlanningError(
             "Completed-chunk offload requires an actual CPU destination."
@@ -37,7 +37,7 @@ def offload_chunk[T: PytreeByPeriod](
         raise ExecutionPlanningError(
             "CPU chunk offload requires a budgeted CPU destination."
         )
-    memory.hold(tree=tree)
+    memory = memory.with_held(tree=tree)
     destination, scratch, copies_needed = _copy_reservation(
         tree=tree,
         host_device=host_device,
@@ -52,10 +52,9 @@ def offload_chunk[T: PytreeByPeriod](
         devices=memory.devices,
     )
     if not copies_needed:
-        return tree
+        return tree, memory
     result = jax.block_until_ready(jax.device_put(tree, host_device))
-    memory.hold(tree=result)
-    return result
+    return result, memory.with_held(tree=result)
 
 
 def _copy_reservation[T](

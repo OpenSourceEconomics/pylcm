@@ -7,12 +7,19 @@ absorb arbitrary param types it never reads — a `MappingLeaf` tax schedule, a 
 rate — and publish only the value array and its Euler-state gradient.
 """
 
+from typing import cast
+
 import jax.numpy as jnp
 import numpy as np
 from numpy.testing import assert_array_almost_equal as aaae
 
-from _lcm.egm.terminal import get_brute_child_carry_producer
+from _lcm.egm.terminal import (
+    get_brute_child_carry_producer,
+    get_terminal_wealth_carry_producer,
+)
 from _lcm.params.mapping_leaf import MappingLeaf
+from _lcm.typing import EconFunctionsMapping
+from lcm.typing import FloatND
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -61,4 +68,31 @@ def test_marginal_around_an_infeasible_interior_point_stays_one_sided() -> None:
         np.asarray(carry.marginal_utility),
         [1.0, 1.0, 0.0, 1.0, 1.0],
         decimal=DECIMAL_PRECISION,
+    )
+
+
+def _utility_with_extras(
+    *, liquid: FloatND, zeta: FloatND, alpha: FloatND, mid: FloatND, beta: FloatND
+) -> FloatND:
+    return liquid + zeta + alpha + mid + beta
+
+
+def test_terminal_wealth_carry_names_extra_arguments_in_signature_order() -> None:
+    """The utility's extra arguments keep the order of its concatenated signature.
+
+    The names are not taken from a set, whose order changes with the hash seed.
+    """
+    producer = get_terminal_wealth_carry_producer(
+        functions=cast(
+            "EconFunctionsMapping", frozendict({"utility": _utility_with_extras})
+        ),
+        utility_name="utility",
+        state_name="liquid",
+    )
+
+    assert producer.utility_extra_arg_names == (  # ty: ignore[missing-attribute]
+        "alpha",
+        "beta",
+        "mid",
+        "zeta",
     )

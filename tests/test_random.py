@@ -65,7 +65,7 @@ def test_domains_and_periods_are_distinct_but_binding_aliases_are_not_identity()
         ("first__next_wage", "state", 2),
         ("first__next_wage", "shock", 3),
     ):
-        _, keys = generate_simulation_keys(
+        _, keys, _ = generate_simulation_keys(
             key=root,
             names=(binding,),
             n_initial_states=3,
@@ -84,14 +84,14 @@ def test_grouped_keys_follow_original_rows_on_both_sides_of_uint32() -> None:
     """Grouping preserves original uint64 rows without constructing a full bank."""
     root = jax.random.key(41)
     start = 2**32 - 2
-    _, contiguous = generate_simulation_keys(
+    _, contiguous, _ = generate_simulation_keys(
         key=root,
         names=("wage",),
         n_initial_states=start + 4,
         agent_slice=slice(start, start + 4),
         period=2,
     )
-    _, grouped = generate_simulation_keys(
+    _, grouped, _ = generate_simulation_keys(
         key=root,
         names=("wage",),
         n_initial_states=start + 4,
@@ -169,10 +169,10 @@ def test_named_keys_survive_inserting_and_permuting_other_names() -> None:
         .is_relative_to(Path(__file__).resolve().parents[1] / "src")
     )
     key = jax.random.key(41)
-    _, original = generate_simulation_keys(
+    _, original, _ = generate_simulation_keys(
         key=key, names=("health", "wage"), n_initial_states=3
     )
-    _, altered = generate_simulation_keys(
+    _, altered, _ = generate_simulation_keys(
         key=key, names=("new", "wage", "health"), n_initial_states=3
     )
     for name in ("health", "wage"):
@@ -187,10 +187,10 @@ def test_named_draws_preserve_the_root_and_existing_rows_when_population_grows()
 ):
     """Appending agents cannot change another agent's base innovations."""
     key = jax.random.key(41)
-    small_root, small = generate_simulation_keys(
+    small_root, small, _ = generate_simulation_keys(
         key=key, names=("health",), n_initial_states=3
     )
-    large_root, large = generate_simulation_keys(
+    large_root, large, _ = generate_simulation_keys(
         key=key, names=("health",), n_initial_states=5
     )
     for returned in (small_root, large_root):
@@ -208,21 +208,21 @@ def test_addressed_chunks_use_uint64_original_rows(period: int) -> None:
     """A chunk can address high original rows without building its population."""
     key = jax.random.key(41)
     start = 2**32 - 1
-    _, combined = generate_simulation_keys(
+    _, combined, _ = generate_simulation_keys(
         key=key,
         names=("health",),
         n_initial_states=start + 4,
         agent_slice=slice(start, start + 4),
         period=period,
     )
-    _, first = generate_simulation_keys(
+    _, first, _ = generate_simulation_keys(
         key=key,
         names=("health",),
         n_initial_states=start + 4,
         agent_slice=slice(start, start + 2),
         period=period,
     )
-    _, second = generate_simulation_keys(
+    _, second, _ = generate_simulation_keys(
         key=key,
         names=("health",),
         n_initial_states=start + 4,

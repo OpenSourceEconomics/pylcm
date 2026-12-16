@@ -466,3 +466,48 @@ def test_legacy_decorator_and_added_evaluated_arguments_stay_opaque() -> None:
         assert (set(json_list(bound, "reads"))) == (set(arguments))
         checked = check_semantics(source, normalized, analysis)
         assert (checked["status"]) != ("FAIL"), checked
+
+
+_GATED_TARGETS = ("delta", "alpha", "echo", "charlie", "bravo", "foxtrot")
+
+_SCHEDULE_GATES_SCRIPT = f"""
+from _lcm_regime_finder.semantic_check import _original_schedule
+
+targets = {_GATED_TARGETS!r}
+gate = {{"kind": "dataclass", "type": "lcm.Gate", "fields": {{}}}}
+source = {{
+    "initial_nodes": [[0, "start"]],
+    "regimes": {{name: {{}} for name in ("start", *targets)}},
+    "edges": {{
+        "start": {{
+            "kind": "dataclass",
+            "type": "lcm.Transition",
+            "fields": {{
+                "law": {{name: 1 for name in targets}},
+                "gates": {{name: gate for name in targets}},
+            }},
+        }}
+    }},
+}}
+_, _, _, gates, _ = _original_schedule(source, [0, 1])
+report([[side, target] for _, _, target, side, _ in gates])
+"""
+
+
+@pytest.mark.parametrize("hash_seed", [0, 1, 2, 3])
+def test_the_original_schedule_lists_gates_by_sorted_target(hash_seed: int) -> None:
+    """Gates of one source follow the sorted target names in every process.
+
+    The targets of a routing law without declared targets are the keys of a
+    mapping, which carries no order; the gate list orders the replayed checks
+    and with them the errors a failing verdict lists.
+    """
+    from tests.hash_seed import run_with_hash_seed
+
+    got = run_with_hash_seed(script=_SCHEDULE_GATES_SCRIPT, hash_seed=hash_seed)
+
+    assert got == [
+        [side, target]
+        for side in ("solve", "simulation")
+        for target in sorted(_GATED_TARGETS)
+    ]

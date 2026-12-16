@@ -180,7 +180,7 @@ def test_a_folded_value_is_retained_rather_than_pinned_by_the_fold() -> None:
         0
     ].target
     for dispatch in tuple(ledger.pending_dispatches):
-        ledger.commit_successful_dispatch(dispatch=dispatch)
+        ledger, _ = ledger.with_committed(dispatch=dispatch)
     ledger.assert_solve_complete()
 
     assert (

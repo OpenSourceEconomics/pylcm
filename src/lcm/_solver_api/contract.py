@@ -714,7 +714,7 @@ def _same_exact_artifact_contract(  # noqa: C901, PLR0911, PLR0912
         )
     if _is_exact_frozenset(actual) and _is_exact_frozenset(expected):
         expected_members: frozenset[ArtifactContractValue] = expected
-        unmatched = list(expected_members)
+        unmatched = list(expected_members)  # noqa: MOR006 - members are matched regardless of order
         for actual_item in actual:
             for index, expected_item in enumerate(unmatched):
                 if _same_exact_artifact_contract(

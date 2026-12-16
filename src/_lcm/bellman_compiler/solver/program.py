@@ -186,7 +186,11 @@ class LazyGroupProgram:
         if not fixed:
             return flat_params
         out: dict[RegimeName, FlatParamsLevel] = {}
-        for r in {*fixed, *flat_params} - {"edges"}:
+        # Regimes in the order the fixed, then the supplied params name them; a
+        # regime both name keeps its first slot.
+        for r in (*fixed, *flat_params):
+            if r == "edges":
+                continue
             out[r] = frozendict(
                 {
                     **cast("FlatParamsLevel", fixed.get(r, frozendict())),
@@ -206,7 +210,7 @@ class LazyGroupProgram:
                                 **edges.get(r, frozendict()),
                             }
                         )
-                        for r in {*fixed_edges, *edges}
+                        for r in (*fixed_edges, *edges)
                     }
                 ),
             )

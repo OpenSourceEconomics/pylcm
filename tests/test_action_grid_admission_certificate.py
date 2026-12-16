@@ -81,10 +81,10 @@ def test_action_grid_controls_preserve_historical_mutation_populations() -> None
         _name_digest(uniform)
         == "63206e56f35b0b5d4581354c33f127416231b365384a78f2adee314ca93566b5"
     )
-    assert len(action) == 10
+    assert len(action) == 7
     assert (
         _name_digest(action)
-        == "7e488a937dac3679ca20bb050837c968cd491e53f431ddea0ffab388a2d19d50"
+        == "13e18cce459aaa54e89721e0cb680909c9cb2a37d2c88d9247602567751a0726"
     )
     assert not set(action) & (set(registered) | set(supplemental) | set(uniform))
     assert {

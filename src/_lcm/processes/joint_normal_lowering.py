@@ -281,7 +281,7 @@ def lower_joint_normal_initial_conditions(
     # A physical name may also be an ordinary state in another regime.
     retained = set().union(*(set(grids) for grids in grids_by_regime.values()))
     if isinstance(out, pd.DataFrame):
-        return out.drop(columns=list(consumed - retained))
+        return out.drop(columns=list(consumed - retained))  # noqa: MOR006 - columns dropped by name
     for name in consumed - retained:
         out.pop(name)
     return frozendict(out)

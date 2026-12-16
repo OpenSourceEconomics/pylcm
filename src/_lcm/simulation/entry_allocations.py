@@ -601,7 +601,7 @@ class SimulationEntryAllocations:
                 "not captured device buffers."
             )
         live = self.snapshot()
-        memory = SimulationMemory(
+        memory = SimulationMemory.open(
             budget_bytes=self.budget_bytes,
             devices=resolve_budget_devices(execution_devices=self.devices, live=live),
             agent_devices=(self.devices[0],),
@@ -609,7 +609,7 @@ class SimulationEntryAllocations:
             producers=self.operations,
             inputs=live,
         )
-        result = run_simulation_producer(
+        result, _ = run_simulation_producer(
             memory=memory, function=function, arguments=arguments
         )
         self._pending = (*self._pending, *jax.tree.leaves(result))

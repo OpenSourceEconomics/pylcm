@@ -1032,7 +1032,7 @@ def test_budgeted_counts_read_changed_node_operands_on_the_same_model() -> None:
         regime_id_class=RegimeId,
     )
     devices = tuple(jax.devices()[:1])
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=2**28,
         devices=devices,
         agent_devices=devices,
@@ -1049,9 +1049,9 @@ def test_budgeted_counts_read_changed_node_operands_on_the_same_model() -> None:
         regime_params=regime_kernel_params(params, regime_name="terminal")
     ).states
     for node_scale, expected in ((0.1, 0), (1.0, 18)):
-        summary = transition_checks._ValidationSummary(memory=memory)
+        summary = transition_checks._ValidationSummary()
         try:
-            counts = transition_checks._off_grid_target_counts(
+            counts, _ = transition_checks._off_grid_target_counts(
                 regime=source,
                 phase=source.solution,
                 target="terminal",
@@ -1064,6 +1064,7 @@ def test_budgeted_counts_read_changed_node_operands_on_the_same_model() -> None:
                 ages=model._time,
                 summary=summary,
                 process_grid_resolver=None,
+                memory=memory,
             )
             np.testing.assert_array_equal(counts, [[expected, 0]])
         finally:

@@ -65,12 +65,13 @@ def prepare_simulation_call_inputs(
     device_ids: tuple[int, ...],
     memory: SimulationMemory | None,
     process_grid_resolver: ProcessGridResolver | None = None,
-) -> SimulationCallInputs:
+) -> tuple[SimulationCallInputs, SimulationMemory | None]:
     """Complete spaces once and keep their real arrays for the entire call.
 
     Parameter placement is admitted. Parameter-dependent user/grid evaluation
     remains the existing eager entry boundary; its outputs are charged immediately,
     without claiming those computations were pre-admitted by a compiler profile.
+    Also returns the memory holding them.
     """
     devices = simulation_agent_devices(regimes=regimes, device_ids=device_ids)
     shared = place_simulation_arguments(
@@ -84,7 +85,7 @@ def prepare_simulation_call_inputs(
     )
     flat_params = placed_flat_params(shared["params"])
     if memory is not None:
-        memory.hold(tree=flat_params)
+        memory = memory.with_held(tree=flat_params)
     spaces = {}
     for name, regime in regimes.items():
         space = regime.solution.state_action_space(
@@ -93,13 +94,13 @@ def prepare_simulation_call_inputs(
         )
         spaces[name] = space
         if memory is not None:
-            memory.hold(tree=(space.states, space.actions))
+            memory = memory.with_held(tree=(space.states, space.actions))
             memory.check_resident()
     return SimulationCallInputs(
         devices=devices,
         flat_params=flat_params,
         base_state_action_spaces=frozendict(spaces),
-    )
+    ), memory
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -132,17 +133,22 @@ def prepare_simulation_chunk_inputs(
     memory: SimulationMemory | None,
     call_inputs: SimulationCallInputs | None = None,
     process_grid_resolver: ProcessGridResolver | None = None,
-) -> SimulationChunkInputs:
-    """Place narrow initial operands while reusing the call's completed spaces."""
+) -> tuple[SimulationChunkInputs, SimulationMemory | None]:
+    """Place narrow initial operands while reusing the call's completed spaces.
+
+    Also returns the memory owning them.
+    """
     if memory is not None:
-        memory.unit_inputs = (
-            initial_states,
-            initial_regime_ids,
-            initial_own_member,
-            starting_periods,
+        memory = memory.with_unit_inputs(
+            tree=(
+                initial_states,
+                initial_regime_ids,
+                initial_own_member,
+                starting_periods,
+            )
         )
     if call_inputs is None:
-        call_inputs = prepare_simulation_call_inputs(
+        call_inputs, memory = prepare_simulation_call_inputs(
             flat_params=flat_params,
             regimes=regimes,
             device_ids=device_ids,
@@ -152,7 +158,7 @@ def prepare_simulation_chunk_inputs(
     devices = call_inputs.devices
     flat_params = call_inputs.flat_params
     if memory is not None:
-        memory.hold(tree=flat_params)
+        memory = memory.with_held(tree=flat_params)
     agent_inputs = place_simulation_arguments(
         arguments=frozendict(
             {
@@ -173,7 +179,7 @@ def prepare_simulation_chunk_inputs(
     starting_periods = placed_array(agent_inputs["starting_periods"])
     base_state_action_spaces = call_inputs.base_state_action_spaces
     if memory is not None:
-        memory.set_chunk_inputs(
+        memory = memory.with_chunk_inputs(
             tree=(
                 flat_params,
                 tuple(
@@ -194,4 +200,4 @@ def prepare_simulation_chunk_inputs(
         initial_own_member=initial_own_member,
         starting_periods=starting_periods,
         base_state_action_spaces=base_state_action_spaces,
-    )
+    ), memory

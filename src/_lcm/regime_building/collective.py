@@ -783,7 +783,7 @@ def _compose_carried_imputations(
 
     for name, func in function_pool.items():
         mapper: dict[str, str] = {}
-        for arg in get_union_of_args(func):
+        for arg in inspect.signature(func).parameters:
             if arg in function_names or arg in state_names or arg in context:
                 mapper[arg] = arg
             else:

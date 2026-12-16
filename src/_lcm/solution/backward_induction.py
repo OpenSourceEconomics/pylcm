@@ -47,6 +47,7 @@ from _lcm.engine import (
     _build_regime_sharding,
     placed_devices_for_ids,
 )
+from _lcm.execution import value_transfer
 from _lcm.execution.abstract_program_inputs import (
     abstract_program_inputs,
     planned_for_reads_across_devices,
@@ -129,7 +130,11 @@ from _lcm.execution.output_layout import (
     assert_value_leaf_layout,
     resolve_output_layout,
 )
-from _lcm.execution.pending_work import BeforeArrayDelete, PendingSolveWork
+from _lcm.execution.pending_work import (
+    BeforeArrayDelete,
+    PendingSolveWork,
+    apply_transfer_with_pending_work,
+)
 from _lcm.execution.runtime_sharding import runtime_shardings_match
 from _lcm.execution.scheduler import (
     BufferIdentity,
@@ -143,6 +148,8 @@ from _lcm.execution.scheduler import (
 )
 from _lcm.execution.value_transfer import (
     ResolvedValueTransfer,
+    SharedTransferCopies,
+    SharedTransferCopy,
     StoredValueTemplate,
     ValueArtifactAddress,
     ValueArtifactKind,
@@ -987,6 +994,20 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                             templates=input_templates,
                             registry=buffer_registry,
                         )
+                        # The shared transfer copies this unit's cores read are made
+                        # now, just before the unit dispatches, so no copy is made
+                        # earlier than the first core reading it would have made it.
+                        unit_copies = _prepare_shared_transfer_copies(
+                            cores=selected_cores,
+                            cache=period_transfer_cache,
+                            inputs=SolveInputMappings(
+                                next_regime_to_V_arr=next_regime_to_V_arr,
+                                next_regime_to_continuation=next_regime_to_continuation,
+                                next_edge_to_V_arr=next_edge_to_V_arr,
+                            ),
+                            pending_work=pending_work,
+                        )
+                        period_transfer_cache = unit_copies.cache
                         output, _blocked = _run_dispatch_unit(
                             program_order=unit.programs,
                             value_template=input_templates.next_regime_to_V_arr[
@@ -995,9 +1016,9 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                             regime=regime,
                             regime_name=regime_name,
                             period=step,
-                            compiled_cores=_cores_with_transfer_cache(
+                            compiled_cores=_cores_with_shared_copies(
                                 cores=selected_cores,
-                                cache=period_transfer_cache,
+                                shared_copies=unit_copies.shared_copies,
                                 pending_work=pending_work,
                             ),
                             capture_target=capture_target,
@@ -1030,6 +1051,9 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                                 selected_artifact_keys=selected_artifact_keys,
                             ),
                         )
+                        # The unit has returned: the stored arrays its shared copies
+                        # were checked against are held no longer than before.
+                        del unit_copies
                         if (
                             type(output) is FeasibilityKernelOutput
                             and output.current_iid_invalid is not None
@@ -1242,9 +1266,9 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                             ),
                             outputs=dispatch_outputs,
                         )
-                        # The shared transfer copies this unit's cores made are
-                        # registered now that the unit has returned; `put` already
-                        # waited for each of them.
+                        # The shared transfer copies made for this unit are
+                        # registered now that the unit has returned;
+                        # `with_copy` already waited for each of them.
                         buffer_registry = period_transfer_cache.registered_into(
                             registry=buffer_registry
                         )
@@ -1304,14 +1328,19 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         for key in regime_shared_transfer_keys.get(
                             unit.regime, frozenset()
                         ):
-                            buffer_registry = period_transfer_cache.commit_consumer(
-                                key=key,
-                                pending_outputs=wave_pending_outputs,
-                                registry=buffer_registry,
-                            ).registry
-                        for closed in input_liveness.commit_successful_dispatch(
+                            transfer_commit = (
+                                period_transfer_cache.with_committed_consumer(
+                                    key=key,
+                                    pending_outputs=wave_pending_outputs,
+                                    registry=buffer_registry,
+                                )
+                            )
+                            period_transfer_cache = transfer_commit.cache
+                            buffer_registry = transfer_commit.outcome.registry
+                        input_liveness, newly_closed = input_liveness.with_committed(
                             dispatch=(step, unit.regime)
-                        ):
+                        )
+                        for closed in newly_closed:
                             period_release_candidates.setdefault(
                                 closed, (step, unit.regime)
                             )
@@ -1417,9 +1446,10 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     period=step,
                     solved_regimes=period_values,
                 ):
-                    for closed in input_liveness.commit_successful_dispatch(
+                    input_liveness, newly_closed = input_liveness.with_committed(
                         dispatch=(step, *folded_edge)
-                    ):
+                    )
+                    for closed in newly_closed:
                         period_release_candidates.setdefault(
                             closed, (step, *folded_edge)
                         )
@@ -2113,20 +2143,93 @@ def _accumulate_continuation_read_counts(
     return merge_continuation_read_counts(left=total, right=read_counts)
 
 
-def _cores_with_transfer_cache(
+def _cores_with_shared_copies(
     *,
     cores: frozendict[str, PlannedCore],
-    cache: PeriodTransferCache,
+    shared_copies: SharedTransferCopies,
     pending_work: PendingSolveWork | None = None,
 ) -> frozendict[str, PlannedCore]:
-    """Hand one period's transfer cache to every core a kernel dispatches."""
+    """Hand one dispatch unit's shared transfer copies to every core it runs."""
     return frozendict(
         {
             core_key: dataclasses.replace(
-                core, transfer_cache=cache, pending_work=pending_work
+                core, shared_copies=shared_copies, _pending_work=pending_work
             )
             for core_key, core in cores.items()
         }
+    )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _UnitTransferCopies:
+    """The shared transfer copies one dispatch unit reads, made before it runs."""
+
+    cache: PeriodTransferCache
+    """The period's transfer cache, holding every copy made so far."""
+
+    shared_copies: SharedTransferCopies
+    """Per shared transfer of the unit's cores, its copy and the stored source."""
+
+
+def _prepare_shared_transfer_copies(
+    *,
+    cores: frozendict[str, PlannedCore],
+    cache: PeriodTransferCache,
+    inputs: SolveInputMappings[FloatND],
+    pending_work: PendingSolveWork | None,
+) -> _UnitTransferCopies:
+    """Make every shared transfer copy the unit's cores read that is not yet made.
+
+    A copy is made from the stored artifact the period's rolling inputs hold
+    under the transfer's target, the array the core receives there; the core
+    checks that identity before it reads the copy. A copy an earlier unit of the
+    period made is served again; one deleted while the period still reads it is
+    an `ExecutionPlanningError`. Under a device-memory budget each copy first
+    completes the earlier work on its two endpoint devices and is then handed
+    to the solve's completion owner, as a core's own transfer is.
+    """
+    shared: dict[ResolvedValueTransfer, SharedTransferCopy] = {}
+    for core in cores.values():
+        for transfer in core.input_transfer_plan:
+            if (
+                not transfer.reused_by_several_consumers
+                or transfer.delivers_stored_buffer
+            ):
+                continue
+            stored = locate_artifact(inputs=inputs, artifact=transfer.target)
+            if not isinstance(stored, jax.Array):
+                msg = (
+                    f"The shared transfer of {transfer.target!r} finds no stored "
+                    "array in the period's inputs."
+                )
+                raise ExecutionPlanningError(msg)
+            copy = cache.get(transfer=transfer)
+            if copy is None:
+                copy = _shared_transfer_copy(
+                    stored=stored, transfer=transfer, pending_work=pending_work
+                )
+                cache = cache.with_copy(transfer=transfer, array=copy, stored=stored)
+            elif copy.is_deleted():
+                msg = (
+                    f"The shared copy of {transfer.target!r} was deleted while "
+                    "the period still reads it."
+                )
+                raise ExecutionPlanningError(msg)
+            shared[transfer] = SharedTransferCopy(stored=stored, copy=copy)
+    return _UnitTransferCopies(cache=cache, shared_copies=frozendict(shared))
+
+
+def _shared_transfer_copy(
+    *,
+    stored: jax.Array,
+    transfer: ResolvedValueTransfer,
+    pending_work: PendingSolveWork | None,
+) -> jax.Array:
+    """Apply one shared transfer, owned by the budgeted solve's completion owner."""
+    if pending_work is None:
+        return value_transfer.apply_value_transfer(value=stored, transfer=transfer)
+    return apply_transfer_with_pending_work(
+        owner=pending_work, value=stored, transfer=transfer
     )
 
 
@@ -3031,7 +3134,7 @@ def _donation_ownership_refusal(
     partners = registry.artifacts_sharing(array=array) - {artifact}
     if partners:
         return (
-            f"{artifact!r} has a buffer {sorted(partners, key=repr)!r} still name",
+            f"{artifact!r} has a buffer {sorted(partners, key=repr)!r} still name",  # noqa: MOR006 - message; repr order
             registry,
         )
     return None, registry
@@ -3137,9 +3240,9 @@ def _build_planned_input_liveness(
             *(artifact for reads in dispatch_accesses.values() for artifact in reads),
         }
     )
-    return PlannedInputLiveness(
+    return PlannedInputLiveness.declared(
         dispatch_accesses=frozendict(dispatch_accesses),
-        pinned_artifacts=tuple(pinned_artifacts),
+        pinned_artifacts=tuple(pinned_artifacts),  # noqa: MOR006 - PlannedInputLiveness makes a frozenset of it
         retained_artifacts=retained,
         aliases=_rolled_aliases(regimes=regimes, artifacts=known),
     )
@@ -3320,7 +3423,7 @@ def _locate_donated_input(
     if partners:
         msg = (
             f"Dispatch {(unit.period, unit.regime)!r} would donate {artifact!r}, "
-            f"whose buffer {sorted(partners, key=repr)!r} still name."
+            f"whose buffer {sorted(partners, key=repr)!r} still name."  # noqa: MOR006 - message; repr order
         )
         raise ExecutionPlanningError(msg)
     return _DonatedInput(
@@ -3456,7 +3559,7 @@ def _rolled_aliases(
         if (spec := regime.solution.continuation_spec) is not None
         for alias, origin in spec.stored_value_aliases().items()
     }
-    pending = list(artifacts)
+    pending = list(artifacts)  # noqa: MOR006 - worklist of a closure; the result is a set
     while pending:
         artifact = pending.pop()
         if artifact in aliases or artifact.period >= n_steps - 1:
@@ -4057,7 +4160,7 @@ def _scheduled_internal_peak(
     accesses = _internal_schedule_accesses(
         programs=programs, sizes=sizes, schedule=schedule
     )
-    ledger = PlannedInputLiveness(dispatch_accesses=accesses)
+    ledger = PlannedInputLiveness.declared(dispatch_accesses=accesses)
     live: dict[tuple[str, int, str], int] = {}
     peak = 0
     for step in schedule:
@@ -4070,7 +4173,7 @@ def _scheduled_internal_peak(
             live[(*step.identity, spec.label)] = sizes[key]
         # A returned output exists while all inputs of its reader still exist.
         peak = max(peak, sum(live.values()))
-        ledger.commit_successful_dispatch(dispatch=step.identity)
+        ledger, _closed = ledger.with_committed(dispatch=step.identity)
         for artifact in tuple(live):
             if ledger.is_release_eligible(artifact=artifact):
                 del live[artifact]
@@ -4821,8 +4924,10 @@ def _log_resident_split(
     """
     owners: dict[str, int] = {}
     for group, size in breakdown.live.items():
-        address = next(
-            (key for key in group if isinstance(key, ValueArtifactAddress)), None
+        address = min(
+            (key for key in group if isinstance(key, ValueArtifactAddress)),
+            key=repr,
+            default=None,
         )
         owner = "other" if address is None else f"{address.kind}:{address.regime}"
         owners[owner] = owners.get(owner, 0) + size
@@ -5438,7 +5543,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         )
     else:
         source = _RankedCandidateSource(
-            frontier=frontier,
+            frontier_lengths=frontier.frontier_lengths,
             order=eligible,
             positions=frozendict(dict.fromkeys(eligible, 0)),
         )
@@ -5458,9 +5563,11 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         skipped_fallback_evaluations: dict[_CoreTriple, int] = {}
         pending = source.pending()
         while pending:
-            wave_candidates = {
-                triple: source.candidate(triple=triple) for triple in pending
-            }
+            wave_candidates: dict[_CoreTriple, _CoreCandidate] = {}
+            for triple in pending:
+                frontier, wave_candidates[triple] = source.candidate(
+                    frontier=frontier, triple=triple
+                )
             # Every candidate this wave reads is bound now.
             resolved_programs = frontier.resolved_programs()
             internal_templates = frontier.internal_templates()
@@ -5513,7 +5620,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             admission_keys.update(wave_lowering_keys)
             for triple in pending:
                 candidate = wave_candidates[triple]
-                source.note_variants(
+                source = source.note_variants(
                     triple=triple,
                     keys=(lowering_keys[candidate],),
                     compiled_before=compiled_before_lowerings,
@@ -5532,7 +5639,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                     candidate = wave_candidates[triple]
                     primary_key = lowering_keys[candidate]
                     if primary_key not in cache.compiled:
-                        _refuse_out_of_memory(source=source, triple=triple)
+                        source = _refuse_out_of_memory(source=source, triple=triple)
                         continue
                     resident = _measure_variant(
                         variant_key=primary_key,
@@ -5569,7 +5676,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                             skipped_fallback_evaluations.get(triple, 0) + 1
                         )
                         wave_skipped_fallback_evaluations += 1
-                    source.record(
+                    source = source.record(
                         triple=triple,
                         reservation_bytes=cache.memory[primary_key].reservation_bytes,
                         resident_bytes=resident,
@@ -5621,7 +5728,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             for triple in survivor_order:
                 candidate = survivors[triple]
                 if candidate in fallback_keys:
-                    source.note_variants(
+                    source = source.note_variants(
                         triple=triple,
                         keys=(fallback_keys[candidate],),
                         compiled_before=compiled_before_fallbacks,
@@ -5644,7 +5751,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                     not in cache.compiled
                 ):
                     admission_keys[candidate] = fallback_keys[candidate]
-                    _refuse_out_of_memory(source=source, triple=triple)
+                    source = _refuse_out_of_memory(source=source, triple=triple)
                     continue
                 variant_keys = unique_in_order(
                     (
@@ -5679,7 +5786,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 admission_keys[candidate] = lowering_key
                 resident = variant_residency[lowering_key]
                 resident_bytes_by_candidate[candidate] = resident
-                source.record(
+                source = source.record(
                     triple=triple,
                     reservation_bytes=cache.memory[lowering_key].reservation_bytes,
                     resident_bytes=resident,
@@ -5691,7 +5798,8 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 )
             # A triple that fits at no width has its whole frontier compiled; the
             # planner below reports it with every candidate's peak in hand.
-            pending = source.advance()
+            source = source.advance()
+            pending = source.pending()
             wave += 1
         if isinstance(source, _BoundedCandidateSource):
             for triple in frontier.order:
@@ -5837,7 +5945,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 budget_refusals.append(failure)
                 continue
             if execution.halve_on_materialised_gather:
-                plan = _halve_while_gather_materialises(
+                plan, frontier = _halve_while_gather_materialises(
                     triple=triple,
                     plan=plan,
                     axes=representative.requirements.axes,
@@ -5847,7 +5955,6 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                     gather_checks=gather_checks,
                     compile_candidate=functools.partial(
                         _lower_and_compile_candidate,
-                        frontier=frontier,
                         ages=ages,
                         budget_bytes=budget_bytes,
                         n_workers=n_workers,
@@ -5956,7 +6063,7 @@ def _halve_while_gather_materialises(
     gather_checks: GatherChecks,
     compile_candidate: Callable[..., tuple[jax.stages.Compiled, bool]],
     logger: logging.Logger,
-) -> WorkspacePlan[jax.stages.Compiled]:
+) -> tuple[WorkspacePlan[jax.stages.Compiled], _LazyCandidateFrontier]:
     """Halve the cell width while the compiled program materialises a gather table.
 
     Whether XLA recomputes a gathered table inside the reduction or writes it to
@@ -5981,18 +6088,20 @@ def _halve_while_gather_materialises(
         axes: The core's reduced and tiled axes.
         fixed_widths: Widths the user pinned; a pinned cell axis is never halved.
         width_ceilings: Upper bounds on each axis's width.
-        frontier: Binds a width mapping to a compilable candidate.
+        frontier: Binds a width mapping to a compilable candidate; the frontier
+            holding every width the walk bound is returned with the plan.
         gather_checks: Verdicts already read, by runtime-executable identity, so
             an executable shared by several cores or solves is read once.
-        compile_candidate: Compiles a candidate and reports whether that reached
-            the compiler (`True`) or reused a program compiled earlier (`False`).
+        compile_candidate: Compiles a candidate the frontier it is given holds and
+            reports whether that reached the compiler (`True`) or reused a
+            program compiled earlier (`False`).
         logger: Receives each trial, its compile-or-reuse outcome, and the width
             the walk ends at.
 
     """
     axis = _halvable_axis(axes=axes, fixed_widths=fixed_widths)
     if axis is None:
-        return plan
+        return plan, frontier
     check = _checked_gather_fusion(
         compiled=plan.compiled,
         widths=plan.widths,
@@ -6001,7 +6110,7 @@ def _halve_while_gather_materialises(
         logger=logger,
     )
     if check.materialised is None:
-        return plan
+        return plan, frontier
     widths = plan.widths
     executable = plan.compiled
     trials = 0
@@ -6015,9 +6124,8 @@ def _halve_while_gather_materialises(
         if narrower >= width:
             break
         widths = frozendict({**widths, axis.name: narrower})
-        executable, missed = compile_candidate(
-            candidate=frontier.bind_widths(triple=triple, widths=widths)
-        )
+        frontier, candidate = frontier.bind_widths(triple=triple, widths=widths)
+        executable, missed = compile_candidate(candidate=candidate, frontier=frontier)
         trials += 1
         misses += missed
         logger.info(
@@ -6052,7 +6160,10 @@ def _halve_while_gather_materialises(
             misses,
             trials - misses,
         )
-        return WorkspacePlan(widths=widths, peak_bytes=None, compiled=executable)
+        return (
+            WorkspacePlan(widths=widths, peak_bytes=None, compiled=executable),
+            frontier,
+        )
     logger.info(
         "  %r at %r period %d: no halving proved fused (the program at %r width %d "
         "%s); reverting to the admitted width %d after %d halving trials "
@@ -6068,7 +6179,7 @@ def _halve_while_gather_materialises(
         misses,
         trials - misses,
     )
-    return plan
+    return plan, frontier
 
 
 def _checked_gather_fusion(
@@ -6336,7 +6447,6 @@ def _bounded_candidate_source(
             raise ExecutionPlanningError(msg)
         proposals[triple] = seed
     return _BoundedCandidateSource(
-        frontier=frontier,
         order=triples,
         selectors=frozendict(selectors),
         proposals=frozendict(proposals),
@@ -6387,33 +6497,34 @@ def _bounded_plan(
     )
 
 
-@dataclasses.dataclass(kw_only=True)
+@dataclasses.dataclass(frozen=True, kw_only=True)
 class _RankedCandidateSource:
     """Offer every core its next ranked width candidate, widest first.
 
     One position per core walks the ranked frontier. A refusal advances the
     position by one, so the next wave asks the frontier for the next candidate
     and binds it on the way; a core whose frontier is spent is simply left out
-    of the next wave and reported by name when selection reaches it.
+    of the next wave and reported by name when selection reaches it. An
+    immutable value: every verdict and every new wave return a new source.
     """
 
-    frontier: _LazyCandidateFrontier
+    frontier_lengths: frozendict[_CoreTriple, int]
+    """How many ranked candidates each core's frontier holds."""
     order: tuple[_CoreTriple, ...]
     positions: frozendict[_CoreTriple, int]
     """The rank each still-pending core is being offered."""
-
-    def __post_init__(self) -> None:
-        """Start with no core queued for the wave after this one."""
-        self._queued: frozendict[_CoreTriple, int] = frozendict()
-        """The next wave's ranks, one per refusal of this wave."""
+    queued: frozendict[_CoreTriple, int] = frozendict()
+    """The next wave's ranks, one per refusal of this wave."""
 
     def pending(self) -> tuple[_CoreTriple, ...]:
         """Name the cores this wave evaluates, in their established order."""
         return tuple(triple for triple in self.order if triple in self.positions)
 
-    def candidate(self, *, triple: _CoreTriple) -> _CoreCandidate:
-        """Bind and return the candidate this core is being offered."""
-        return self.frontier.candidate(triple=triple, position=self.positions[triple])
+    def candidate(
+        self, *, frontier: _LazyCandidateFrontier, triple: _CoreTriple
+    ) -> tuple[_LazyCandidateFrontier, _CoreCandidate]:
+        """Bind the candidate this core is being offered; return it and the frontier."""
+        return frontier.candidate(triple=triple, position=self.positions[triple])
 
     def record(
         self,
@@ -6423,17 +6534,19 @@ class _RankedCandidateSource:
         resident_bytes: int,
         peak_bytes: int,
         admitted: bool,
-    ) -> None:
+    ) -> _RankedCandidateSource:
         """Advance a refused core to its next rank and leave an admitted one."""
         del reservation_bytes, resident_bytes, peak_bytes
-        if not admitted:
-            position = _queue_next_candidate(
-                triple=triple,
-                position=self.positions[triple],
-                frontier_lengths=self.frontier.frontier_lengths,
-            )
-            if position is not None:
-                self._queued = self._queued | {triple: position}
+        if admitted:
+            return self
+        position = _queue_next_candidate(
+            triple=triple,
+            position=self.positions[triple],
+            frontier_lengths=self.frontier_lengths,
+        )
+        if position is None:
+            return self
+        return dataclasses.replace(self, queued=self.queued | {triple: position})
 
     def note_variants(
         self,
@@ -6441,17 +6554,17 @@ class _RankedCandidateSource:
         triple: _CoreTriple,
         keys: tuple[Hashable, ...],
         compiled_before: Container[Hashable],
-    ) -> None:
+    ) -> _RankedCandidateSource:
         """Ignore the variants a wave lowered; the ranked walk reports none."""
         del triple, keys, compiled_before
+        return self
 
-    def advance(self) -> tuple[_CoreTriple, ...]:
+    def advance(self) -> _RankedCandidateSource:
         """Open the next wave over the cores a refusal queued for it."""
-        self.positions, self._queued = self._queued, frozendict()
-        return self.pending()
+        return dataclasses.replace(self, positions=self.queued, queued=frozendict())
 
 
-@dataclasses.dataclass(kw_only=True)
+@dataclasses.dataclass(frozen=True, kw_only=True)
 class _BoundedCandidateSource:
     """Offer every core the width its bounded search proposes next.
 
@@ -6459,36 +6572,31 @@ class _BoundedCandidateSource:
     shrink and refine walk and nothing else: the waves compile what it proposes,
     admission decides, and the verdict goes back to the selector. A core whose
     declarations admit a single width has no search to run — it is offered that
-    width once, and a refusal exhausts it.
+    width once, and a refusal exhausts it. Every verdict and every new wave
+    return a new source.
     """
 
-    frontier: _LazyCandidateFrontier
     selectors: frozendict[_CoreTriple, BoundedWidthSelector | None]
     """The search of each core, or `None` for a core with one admissible width."""
     order: tuple[_CoreTriple, ...]
     proposals: frozendict[_CoreTriple, frozendict[str, int]]
     """The width mapping each still-pending core is being offered."""
-
-    def __post_init__(self) -> None:
-        """Start with no core queued and no single-width core decided."""
-        self._queued: frozendict[_CoreTriple, frozendict[str, int]] = frozendict()
-        """The next wave's proposals, one per verdict of this wave."""
-        self._single_admitted: frozendict[_CoreTriple, frozendict[str, int]] = (
-            frozendict()
-        )
-        """The single-width cores admitted so far."""
-        self._variants: frozendict[_CoreTriple, frozendict[Hashable, bool]] = (
-            frozendict()
-        )
-        """Per core, each key's first verdict over the waves."""
+    queued: frozendict[_CoreTriple, frozendict[str, int]] = frozendict()
+    """The next wave's proposals, one per verdict of this wave."""
+    single_admitted: frozendict[_CoreTriple, frozendict[str, int]] = frozendict()
+    """The single-width cores admitted so far."""
+    variants: frozendict[_CoreTriple, frozendict[Hashable, bool]] = frozendict()
+    """Per core, each key's first verdict over the waves."""
 
     def pending(self) -> tuple[_CoreTriple, ...]:
         """Name the cores this wave evaluates, in their established order."""
         return tuple(triple for triple in self.order if triple in self.proposals)
 
-    def candidate(self, *, triple: _CoreTriple) -> _CoreCandidate:
-        """Bind and return the candidate for the width this core was offered."""
-        return self.frontier.bind_widths(triple=triple, widths=self.proposals[triple])
+    def candidate(
+        self, *, frontier: _LazyCandidateFrontier, triple: _CoreTriple
+    ) -> tuple[_LazyCandidateFrontier, _CoreCandidate]:
+        """Bind the candidate for the offered width; return it and the frontier."""
+        return frontier.bind_widths(triple=triple, widths=self.proposals[triple])
 
     def record(
         self,
@@ -6498,15 +6606,16 @@ class _BoundedCandidateSource:
         resident_bytes: int,
         peak_bytes: int,
         admitted: bool,
-    ) -> None:
+    ) -> _BoundedCandidateSource:
         """Hand one verdict to the core's search and queue what it proposes next."""
         selector = self.selectors[triple]
         if selector is None:
-            if admitted:
-                self._single_admitted = self._single_admitted | {
-                    triple: self.proposals[triple]
-                }
-            return
+            if not admitted:
+                return self
+            return dataclasses.replace(
+                self,
+                single_admitted=self.single_admitted | {triple: self.proposals[triple]},
+            )
         selector.record(
             widths=self.proposals[triple],
             reservation_bytes=reservation_bytes,
@@ -6515,8 +6624,9 @@ class _BoundedCandidateSource:
             admitted=admitted,
         )
         proposal = selector.propose()
-        if proposal is not None:
-            self._queued = self._queued | {triple: proposal}
+        if proposal is None:
+            return self
+        return dataclasses.replace(self, queued=self.queued | {triple: proposal})
 
     def note_variants(
         self,
@@ -6524,7 +6634,7 @@ class _BoundedCandidateSource:
         triple: _CoreTriple,
         keys: tuple[Hashable, ...],
         compiled_before: Container[Hashable],
-    ) -> None:
+    ) -> _BoundedCandidateSource:
         """Attribute the lowering keys one wave's evaluation of a core asked for.
 
         A key is a compiler request when no wave had compiled it by the time
@@ -6534,22 +6644,23 @@ class _BoundedCandidateSource:
         neither waited on the other. A key reached again by a later evaluation
         of the same core keeps the verdict of its first appearance.
         """
-        seen = self._variants.get(triple, frozendict())
+        seen = self.variants.get(triple, frozendict())
         first = frozendict(
             {key: key not in compiled_before for key in keys if key not in seen}
         )
-        self._variants = self._variants | {triple: first | seen}
+        return dataclasses.replace(
+            self, variants=self.variants | {triple: first | seen}
+        )
 
-    def advance(self) -> tuple[_CoreTriple, ...]:
+    def advance(self) -> _BoundedCandidateSource:
         """Open the next wave over the cores whose search proposed another width."""
-        self.proposals, self._queued = self._queued, frozendict()
-        return self.pending()
+        return dataclasses.replace(self, proposals=self.queued, queued=frozendict())
 
     def selected(self, *, triple: _CoreTriple) -> frozendict[str, int] | None:
         """Return the widths this core's search kept, or `None` when it found none."""
         selector = self.selectors[triple]
         if selector is None:
-            return self._single_admitted.get(triple)
+            return self.single_admitted.get(triple)
         decision = selector.selected
         return None if decision is None else decision.widths
 
@@ -6569,7 +6680,7 @@ class _BoundedCandidateSource:
         selector = self.selectors.get(triple)
         if selector is None:
             return
-        variants = self._variants.get(triple, {})
+        variants = self.variants.get(triple, frozendict())
         requests = sum(variants.values())
         logger.info(
             "bounded width search %s: %d admission evaluations, %d unique variants "
@@ -6621,13 +6732,13 @@ def _refusable_keys(
 
 def _refuse_out_of_memory(
     *, source: _RankedCandidateSource | _BoundedCandidateSource, triple: _CoreTriple
-) -> None:
+) -> _RankedCandidateSource | _BoundedCandidateSource:
     """Refuse a core's candidate whose compile ran out of device memory.
 
     Only the ranked walk refuses on a compile that ran out of memory, and it
     reads nothing but the verdict, so no compiler report stands behind the zeros.
     """
-    source.record(
+    return source.record(
         triple=triple,
         reservation_bytes=0,
         resident_bytes=0,
@@ -7270,7 +7381,7 @@ class _BoundCandidate:
     """Lowering key of the donation-free variant, for a candidate that donates."""
 
 
-@dataclasses.dataclass(kw_only=True)
+@dataclasses.dataclass(frozen=True, kw_only=True)
 class _LazyCandidateFrontier:
     """Bind a core's ranked width candidates one refusal at a time.
 
@@ -7286,9 +7397,10 @@ class _LazyCandidateFrontier:
     plan admission sees is the plan it saw when the whole frontier was bound
     ahead of it.
 
-    The bound candidates live in one private mapping, by core, in the order they
-    were bound. Readers ask for one candidate's record or take a snapshot; a
-    snapshot does not grow when a later refusal binds another candidate.
+    An immutable value: binding a candidate returns a new frontier holding it,
+    and the compilation that drives the binding rebinds its local frontier to
+    what each binding returns. The bound candidates are held by core, in the
+    order they were bound.
     """
 
     order: tuple[_CoreTriple, ...]
@@ -7308,18 +7420,16 @@ class _LazyCandidateFrontier:
     n_steps: int
     enable_jit: bool
     donate_buffers: bool
-    initial: dataclasses.InitVar[frozendict[_CoreTriple, tuple[_BoundCandidate, ...]]]
-    _bound: frozendict[_CoreTriple, tuple[_BoundCandidate, ...]] = dataclasses.field(
-        init=False, repr=False
+    bound_records: frozendict[_CoreTriple, tuple[_BoundCandidate, ...]] = (
+        dataclasses.field(repr=False)
     )
+    """Per core, every candidate bound so far, in the order it was bound."""
 
-    def __post_init__(
-        self, initial: frozendict[_CoreTriple, tuple[_BoundCandidate, ...]]
-    ) -> None:
-        if frozenset(initial) != frozenset(self.order):
+    def __post_init__(self) -> None:
+        """Require bound candidates for exactly the cores in order."""
+        if frozenset(self.bound_records) != frozenset(self.order):
             msg = "The frontier must start with one bound candidate per core in order."
             raise ExecutionPlanningError(msg)
-        self._bound = initial
 
     def bound(self, candidate: _CoreCandidate) -> _BoundCandidate:
         """Return the record of one bound candidate.
@@ -7328,18 +7438,20 @@ class _LazyCandidateFrontier:
             KeyError: The candidate has not been bound.
 
         """
-        for record in self._bound.get(candidate[0], ()):
+        for record in self.bound_records.get(candidate[0], ()):
             if record.candidate == candidate:
                 return record
         raise KeyError(candidate)
 
     def bound_candidates(self, *, triple: _CoreTriple) -> tuple[_CoreCandidate, ...]:
         """Return one core's bound candidates in the order they were bound."""
-        return tuple(record.candidate for record in self._bound.get(triple, ()))
+        return tuple(record.candidate for record in self.bound_records.get(triple, ()))
 
     def _records(self) -> tuple[_BoundCandidate, ...]:
         return tuple(
-            record for triple in self.order for record in self._bound.get(triple, ())
+            record
+            for triple in self.order
+            for record in self.bound_records.get(triple, ())
         )
 
     def resolved_programs(self) -> frozendict[_CoreCandidate, ResolvedCoreProgram]:
@@ -7382,16 +7494,25 @@ class _LazyCandidateFrontier:
         """Snapshot the (empty) donations of every donation-free variant."""
         return frozendict(dict.fromkeys(self.fallback_keys(), ()))
 
-    def candidate(self, *, triple: _CoreTriple, position: int) -> _CoreCandidate:
-        """Return the candidate at one rank, binding the ranks up to it on the way."""
-        while len(self._bound[triple]) <= position:
-            self._bind_next(triple=triple)
-        return self._bound[triple][position].candidate
+    def candidate(
+        self, *, triple: _CoreTriple, position: int
+    ) -> tuple[_LazyCandidateFrontier, _CoreCandidate]:
+        """Return the candidate at one rank, binding the ranks up to it on the way.
 
-    def _bind_next(self, *, triple: _CoreTriple) -> None:
+        Returns:
+            Tuple of the frontier holding every rank up to `position`, and the
+            candidate at it.
+
+        """
+        frontier = self
+        while len(frontier.bound_records[triple]) <= position:
+            frontier = frontier._with_next_bound(triple=triple)
+        return frontier, frontier.bound_records[triple][position].candidate
+
+    def _with_next_bound(self, *, triple: _CoreTriple) -> _LazyCandidateFrontier:
         """Bind one core's next-ranked candidate and everything derived from it."""
         frontier = self.frontiers[triple]
-        position = len(self._bound[triple])
+        position = len(self.bound_records[triple])
         resolved = resolve_core_program_candidates(
             program=frontier.program,
             tile_widths=frontier.widths[position : position + 1],
@@ -7399,11 +7520,12 @@ class _LazyCandidateFrontier:
             abstract_inputs=True,
         )[0]
         _check_against_top_record(frontier=frontier, resolved=resolved)
-        self._bind_resolved(triple=triple, resolved=resolved)
+        bound, _candidate = self._bind_resolved(triple=triple, resolved=resolved)
+        return bound
 
     def bind_widths(
         self, *, triple: _CoreTriple, widths: frozendict[str, int]
-    ) -> _CoreCandidate:
+    ) -> tuple[_LazyCandidateFrontier, _CoreCandidate]:
         """Bind one core at a width mapping the ranked frontier never offered.
 
         A bounded width search proposes widths between the ranked candidates, so
@@ -7419,8 +7541,8 @@ class _LazyCandidateFrontier:
             widths: One width per declared execution axis.
 
         Returns:
-            The bound candidate, which is the one already bound when this width
-            was evaluated before.
+            Tuple of the frontier holding the candidate, and the bound candidate,
+            which is the one already bound when this width was evaluated before.
 
         Raises:
             ValueError: An axis declaration refuses the width.
@@ -7428,9 +7550,9 @@ class _LazyCandidateFrontier:
                 or a candidate publishes a width-dependent internal output.
 
         """
-        for record in self._bound[triple]:
+        for record in self.bound_records[triple]:
             if record.candidate[1] == widths:
-                return record.candidate
+                return self, record.candidate
         frontier = self.frontiers.get(triple)
         if frontier is None:
             msg = (
@@ -7468,8 +7590,8 @@ class _LazyCandidateFrontier:
 
     def _bind_resolved(
         self, *, triple: _CoreTriple, resolved: ResolvedCoreProgram
-    ) -> _CoreCandidate:
-        """Derive everything one resolved candidate needs and record it."""
+    ) -> tuple[_LazyCandidateFrontier, _CoreCandidate]:
+        """Derive everything one resolved candidate needs, on a frontier holding it."""
         templates = self.frontiers[triple].templates
         candidate = (triple, resolved.tile_widths)
         resolved = _apply_transfer_marks(
@@ -7523,8 +7645,14 @@ class _LazyCandidateFrontier:
                 else None
             ),
         )
-        self._bound = self._bound | {triple: (*self._bound[triple], record)}
-        return candidate
+        return (
+            dataclasses.replace(
+                self,
+                bound_records=self.bound_records
+                | {triple: (*self.bound_records[triple], record)},
+            ),
+            candidate,
+        )
 
 
 def _resolve_output_layouts_and_lowering_keys(
@@ -8003,7 +8131,7 @@ def _bind_structural_blueprint(
         n_steps=n_steps,
         enable_jit=enable_jit,
         donate_buffers=donate_buffers,
-        initial=frozendict(
+        bound_records=frozendict(
             {
                 candidate[0]: (
                     _BoundCandidate(

@@ -246,7 +246,12 @@ def bind_fixed_shock_params(
         bound[name] = frozendict(
             {
                 **group_fixed,
-                **{parameter: fixed_params[parameter] for parameter in selected},
+                # The order in which `fixed_params` declares the parameters.
+                **{
+                    parameter: value
+                    for parameter, value in fixed_params.items()
+                    if parameter in selected
+                },
             }
         )
         consumed.update(selected)

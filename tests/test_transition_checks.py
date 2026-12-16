@@ -1681,12 +1681,15 @@ def test_an_engine_hint_violation_in_the_speculative_pass_surfaces(
     pylcm function refusing its own hints is not a user law's failure.
     """
 
+    # keyword-only-exempt: primary-argument=self
     def refusing_summary_read(
         self: transition_checks_module._ValidationSummary,
-    ) -> bool:
+        *,
+        memory: SimulationMemory | None,
+    ) -> tuple[bool, SimulationMemory | None]:
         del self
         read_only_host_array(value=json.loads('"not an array"'))
-        return True
+        return True, memory
 
     def valid_probs(health: DiscreteState) -> FloatND:  # noqa: ARG001
         return jnp.array([0.4, 0.6])
@@ -1705,10 +1708,13 @@ def test_a_speculative_failure_the_serial_pass_does_not_reproduce_surfaces(
 ) -> None:
     """A failed summarised pass is raised when the serial pass finds nothing."""
 
+    # keyword-only-exempt: primary-argument=self
     def failing_summary_read(
         self: transition_checks_module._ValidationSummary,
-    ) -> bool:
-        del self
+        *,
+        memory: SimulationMemory | None,
+    ) -> tuple[bool, SimulationMemory | None]:
+        del self, memory
         raise RuntimeError("speculative sentinel")
 
     def valid_probs(health: DiscreteState) -> FloatND:  # noqa: ARG001

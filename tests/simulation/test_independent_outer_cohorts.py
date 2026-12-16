@@ -17,6 +17,7 @@ import _lcm.simulation.runtime as simulation_runtime
 import _lcm.simulation.simulate as simulation
 from _lcm.simulation import chunk_admission
 from _lcm.simulation.chunk_planning import SimulationChunkPlan, SimulationChunkProfile
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.random import _generate_windowed_simulation_keys
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.taste_stream import prepare_decision_taste_keys
@@ -347,6 +348,7 @@ def _observe_execution(
     def record_chunk(
         *,
         inputs: simulation.AgentChunkInputs,
+        memory: SimulationMemory | None,
     ) -> simulation.ChunkOutcome:
         assert isinstance(inputs.agent_slice, slice)
         assert inputs.original_n_agents is not None
@@ -356,7 +358,7 @@ def _observe_execution(
             == inputs.agent_slice.stop - inputs.agent_slice.start
         )
         before = len(placed_agents)
-        result = run_chunk(inputs=inputs)
+        result = run_chunk(inputs=inputs, memory=memory)
         assert len(placed_agents) > before
         if inputs.agent_slice.stop - inputs.agent_slice.start >= 2048:
             # Preserve the observed real-alignment witness separately from the
@@ -601,7 +603,7 @@ def test_changed_padded_population_preserves_actual_stochastic_and_taste_keys(
                     ("ordinary_taste", None),
                     ("independent_taste", taste_key),
                 ):
-                    taste_carry, taste = prepare_decision_taste_keys(
+                    taste_carry, taste, _ = prepare_decision_taste_keys(
                         key=carry,
                         taste_key=root,
                         taste_address=tuple(range(8)),

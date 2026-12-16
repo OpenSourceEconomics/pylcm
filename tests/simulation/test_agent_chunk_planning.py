@@ -6,6 +6,7 @@ import jax.numpy as jnp
 import pytest
 
 import _lcm.simulation.simulate as simulation
+from _lcm.simulation.memory import SimulationMemory
 from lcm import ExecutionConfig, LinSpacedGrid, Model
 from tests.simulation._callback_types import ChunkResults
 from tests.test_models.deterministic.regression import (
@@ -39,7 +40,9 @@ def test_a_fixed_agent_width_bounds_complete_dispatched_chunks(
     windows: list[tuple[int, int]] = []
     run_chunk = simulation._simulate_agent_chunk
 
-    def observe_chunk(*, inputs: simulation.AgentChunkInputs) -> ChunkResults:
+    def observe_chunk(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> ChunkResults:
         chunks.append(int(inputs.initial_regime_ids.shape[0]))
         window = inputs.agent_slice
         assert isinstance(window, slice)
@@ -47,7 +50,7 @@ def test_a_fixed_agent_width_bounds_complete_dispatched_chunks(
         assert isinstance(window.stop, int)
         windows.append((window.start, window.stop))
         assert inputs.original_n_agents == 7
-        return run_chunk(inputs=inputs)
+        return run_chunk(inputs=inputs, memory=memory)
 
     monkeypatch.setattr(simulation, "_simulate_agent_chunk", observe_chunk)
     result = model.simulate(

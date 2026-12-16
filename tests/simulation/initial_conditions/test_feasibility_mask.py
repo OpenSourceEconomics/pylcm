@@ -8,6 +8,7 @@ from _lcm.simulation.initial_conditions import (
     initial_conditions_feasibility_mask,
     validate_initial_conditions,
 )
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.transition_checks import _ValidationSummary
 from lcm import IrregSpacedGrid, LinSpacedGrid
 from lcm.exceptions import InvalidInitialConditionsError
@@ -369,11 +370,14 @@ def test_a_fast_route_failure_the_serial_route_does_not_reproduce_surfaces(
     original = _ValidationSummary.valid
     calls: list[None] = []
 
-    def fails_once(self: _ValidationSummary) -> bool:
+    # keyword-only-exempt: primary-argument=self
+    def fails_once(
+        self: _ValidationSummary, *, memory: SimulationMemory | None
+    ) -> tuple[bool, SimulationMemory | None]:
         if not calls:
             calls.append(None)
             raise RuntimeError("speculative sentinel")
-        return original(self)
+        return original(self, memory=memory)
 
     monkeypatch.setattr(_ValidationSummary, "valid", fails_once)
     model = make_state_only_constraint_model(device_memory_bytes=2**24)

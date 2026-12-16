@@ -12,6 +12,7 @@ import pytest
 import _lcm.simulation.simulate as simulation
 from _lcm.params.edges import regime_kernel_params
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.typing import PytreeValue
 from tests.simulation._callback_types import (
@@ -52,10 +53,11 @@ def test_complete_profile_covers_actual_stages_and_retained_records_without_allo
     def observe_chunk(
         *,
         inputs: simulation.AgentChunkInputs,
+        memory: SimulationMemory | None,
     ) -> simulation.ChunkOutcome:
         inside_chunk[0] = True
         try:
-            return chunk_dispatch(inputs=inputs)
+            return chunk_dispatch(inputs=inputs, memory=memory)
         finally:
             inside_chunk[0] = False
 

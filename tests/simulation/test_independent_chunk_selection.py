@@ -429,7 +429,7 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
     assert requested == [256, 64, 128]
     assert plan.profile is profiles[64]
     assert plan.required_bytes[device] == totals[64]
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=totals[64],
         devices=(device,),
         agent_devices=(device,),
@@ -442,7 +442,7 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
     object.__setattr__(chunks, "admitted_inputs", live)
     chunks.require_chunk(memory=memory)
     extra = jax.device_put(jnp.ones(1, dtype=jnp.uint8), layout)
-    memory.derived = extra
+    memory = memory.with_derived(tree=extra)
     with pytest.raises(ExecutionPlanningError, match="no longer fits"):
         chunks.require_chunk(memory=memory)
     object.__setattr__(
@@ -456,7 +456,7 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
     )
     with pytest.raises(ExecutionPlanningError, match="bounded independent frontier"):
         admission._plan_independent_chunks(profiler=profiler, alignment=1)
-    memory.derived = ()
+    memory = memory.with_derived(tree=())
     del extra
     gc.collect()
     chunks.require_chunk(memory=memory)

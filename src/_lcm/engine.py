@@ -1549,6 +1549,19 @@ class Regime:
     are user-granular or absent.
     """
 
+    declared_state_order: tuple[StateName, ...]
+    """The regime's states in the order it declares them.
+
+    It orders the state names and columns of a simulation result and is no
+    array layout: the value axes follow `solution.state_names`.
+    """
+
+    declared_action_order: tuple[ActionName, ...]
+    """The regime's actions in the order it declares them.
+
+    It orders the action names and columns of a simulation result.
+    """
+
     members: tuple[str, ...]
     """Names of the members whose values this regime carries, in axis order.
 

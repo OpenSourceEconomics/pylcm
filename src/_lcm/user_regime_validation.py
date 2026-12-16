@@ -1348,7 +1348,8 @@ def _validate_completeness(
     if states_and_actions_overlap:
         error_messages.append(
             "States and actions cannot have overlapping names. The following names "
-            f"are used in both states and actions: {states_and_actions_overlap}.",
+            f"are used in both states and actions: "
+            f"{sorted(states_and_actions_overlap)}.",
         )
 
     return tuple(error_messages)
@@ -1849,9 +1850,9 @@ def _state_transition_coverage_errors(
     # Keys not in states are allowed only with actual transitions. A
     # `fixed_transition` entry is an identity law, which requires the state
     # to exist in this regime.
-    extra_keys = set(regime.state_transitions) - set(regime.states)
-    for key in extra_keys:
-        value = regime.state_transitions[key]
+    for key, value in regime.state_transitions.items():
+        if key in regime.states:
+            continue
         if isinstance(value, _IdentityTransition):
             error_messages.append(
                 f"state_transitions['{key}'] is `fixed_transition` but '{key}' "
@@ -1863,7 +1864,7 @@ def _state_transition_coverage_errors(
     if process_in_transitions:
         error_messages.append(
             f"Stochastic process states have intrinsic transitions and must not "
-            f"appear in state_transitions: {process_in_transitions}.",
+            f"appear in state_transitions: {sorted(process_in_transitions)}.",
         )
 
     if law.terminal:
@@ -1888,7 +1889,7 @@ def _state_transition_coverage_errors(
     if missing:
         error_messages.append(
             f"Every non-process state must have an entry in state_transitions. "
-            f"Missing: {missing}. Use `fixed_transition(state_name)` for "
+            f"Missing: {sorted(missing)}. Use `fixed_transition(state_name)` for "
             f"fixed states.",
         )
 

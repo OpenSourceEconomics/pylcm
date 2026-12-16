@@ -444,3 +444,403 @@ def test_main_refuses_an_argument_that_names_no_source(
 
     assert exit_code == 2
     assert name in capsys.readouterr().err
+
+
+SET_FINDINGS = (
+    *(
+        pytest.param(
+            f"def f(s: {annotation}):\n    return tuple(s)\n",
+            [(2, "MOR006", "tuple")],
+            id=f"annotated-{kind}",
+        )
+        for kind, annotation in (
+            ("set", "set[str]"),
+            ("frozenset", "frozenset[str]"),
+            ("abstract-set", "AbstractSet[str]"),
+            ("optional", "frozenset[str] | None"),
+            ("qualified", "abc.Set[str]"),
+        )
+    ),
+    *(
+        pytest.param(
+            f"t = tuple({expression})\n", [(1, "MOR006", "tuple")], id=f"value-{kind}"
+        )
+        for kind, expression in (
+            ("set-call", "set(names)"),
+            ("frozenset-call", "frozenset(names)"),
+            ("display", "{a, b}"),
+            ("comprehension", "{f(n) for n in names}"),
+            ("union-method", "frozenset(a).union(b)"),
+            ("key-views", "m.keys() - n.keys()"),
+        )
+    ),
+    *(
+        pytest.param(
+            f"def f(a: frozenset[str], b):\n    return list(a {operator} b)\n",
+            [(2, "MOR006", "list")],
+            id=f"operator-{kind}",
+        )
+        for kind, operator in (
+            ("union", "|"),
+            ("intersection", "&"),
+            ("difference", "-"),
+            ("symmetric-difference", "^"),
+        )
+    ),
+    pytest.param(
+        "def f(a: frozenset[str], b):\n    return list(b - a)\n",
+        [(2, "MOR006", "list")],
+        id="operator-right-operand",
+    ),
+    pytest.param(
+        "def f(names):\n    found = set()\n    found.add(names[0])\n"
+        "    return tuple(found)\n",
+        [(4, "MOR006", "tuple")],
+        id="assigned-name",
+    ),
+    pytest.param(
+        "def f(a: frozenset[str], b):\n    both = a | b\n    return tuple(both)\n",
+        [(3, "MOR006", "tuple")],
+        id="name-assigned-from-a-set-name",
+    ),
+    pytest.param(
+        "class A:\n    names: frozenset[str]\n\n"
+        "    def f(self) -> tuple[str, ...]:\n        return tuple(self.names)\n",
+        [(5, "MOR006", "tuple")],
+        id="field",
+    ),
+    pytest.param(
+        "class A:\n    names: frozenset[str]\n\n\n"
+        "def f(a) -> tuple[str, ...]:\n    return tuple(a.names)\n",
+        [(6, "MOR006", "tuple")],
+        id="field-of-another-object",
+    ),
+    pytest.param(
+        "class A:\n    @property\n    def names(self) -> frozenset[str]:\n"
+        "        return frozenset()\n\n\n"
+        "def f(a) -> tuple[str, ...]:\n    return tuple(a.names)\n",
+        [(8, "MOR006", "tuple")],
+        id="property-of-another-object",
+    ),
+    pytest.param(
+        "def names() -> frozenset[str]:\n    return frozenset()\n\n\n"
+        "def f() -> tuple[str, ...]:\n    return tuple(names())\n",
+        [(6, "MOR006", "tuple")],
+        id="function-returning-a-set",
+    ),
+    pytest.param(
+        "def names() -> frozenset[str]:\n    return frozenset()\n\n\n"
+        "def f() -> tuple[str, ...]:\n    found = names()\n    return tuple(found)\n",
+        [(7, "MOR006", "tuple")],
+        id="name-assigned-from-a-set-function",
+    ),
+    *(
+        pytest.param(
+            f"def f(s: frozenset[str]):\n    return {expression}\n",
+            [(2, "MOR006", construct)],
+            id=f"consumer-{construct}-{kind}",
+        )
+        for construct, kind, expression in (
+            ("tuple", "generator", "tuple(g(n) for n in s)"),
+            ("list", "generator", "list(g(n) for n in s)"),
+            ("list", "comprehension", "[g(n) for n in s]"),
+            ("splat", "call", "g(*s)"),
+            ("tuple", "display", "(*s,)"),
+            ("list", "display", "[first, *s]"),
+            ("tuple", "display-iterated", "tuple(g(n) for n in (*s, *names))"),
+            ("enumerate", "call", "dict(enumerate(s))"),
+            ("zip", "call", "dict(zip(s, values, strict=True))"),
+            ("sorted", "keyed", "sorted(s, key=len)"),
+            ("min", "keyed", "min(s, key=len)"),
+            ("array", "direct", "jnp.asarray(s)"),
+            ("array", "comprehension", "jnp.stack([g(n) for n in s])"),
+            ("join", "direct", "', '.join(s)"),
+            ("join", "generator", "', '.join(repr(n) for n in s)"),
+            ("join", "comprehension", "', '.join([repr(n) for n in s])"),
+            ("first", "next", "next(iter(s))"),
+            ("format", "f-string", "f'unknown names {s}'"),
+            ("format", "f-string-repr", "f'unknown names {s!r}'"),
+        )
+    ),
+    pytest.param(
+        "def f(s: frozenset[str]):\n    first, second = s\n    return first, second\n",
+        [(2, "MOR006", "unpack")],
+        id="consumer-unpack",
+    ),
+    *(
+        pytest.param(
+            f"def f(s: frozenset[str]):\n    out = g()\n    for n in s:\n{body}",
+            [(3, "MOR006", "loop")],
+            id=f"loop-{kind}",
+        )
+        for kind, body in (
+            ("append", "        out.append(n)\n"),
+            ("extend", "        out.extend(g(n))\n"),
+            ("nested-append", "        if n:\n            out.append(n)\n"),
+            (
+                "fill-mapping-and-append",
+                "        out[n] = g(n)\n        names.append(n)\n",
+            ),
+            ("setdefault-then-append", "        out.setdefault(n, []).append(g(n))\n"),
+            (
+                "fill-mapping-and-raise",
+                "        out[n] = g(n)\n        raise ValueError(n)\n",
+            ),
+            ("augmented", "        out += g(n)\n"),
+            ("yield", "        yield n\n"),
+            ("yield-from", "        yield from g(n)\n"),
+            ("raise", "        if g(n):\n            raise ValueError(n)\n"),
+            ("return", "        if g(n):\n            return n\n"),
+        )
+    ),
+    pytest.param(
+        "def f(s: frozenset[str]):\n    out = []\n    for n in tuple(s):\n"
+        "        out.append(n)\n",
+        [(3, "MOR006", "loop")],
+        id="loop-over-a-snapshot",
+    ),
+    pytest.param(
+        "def f(s: frozenset[str]):\n    out = []\n    for i, n in enumerate(s):\n"
+        "        out.append(n)\n",
+        [(3, "MOR006", "enumerate")],
+        id="loop-over-enumerate-once",
+    ),
+)
+
+SET_ORDER_FREE = (
+    *(
+        pytest.param(
+            f"def f(s: frozenset[str], names: tuple[str, ...]):\n    return {text}\n",
+            id=f"set-{kind}",
+        )
+        for kind, text in (
+            ("sorted", "tuple(sorted(s))"),
+            ("sorted-join", "', '.join(sorted(s))"),
+            ("sorted-format", "f'unknown names {sorted(s)}'"),
+            ("sorted-generator", "', '.join(sorted(repr(n) for n in s))"),
+            ("natural-key", "sorted(s, key=None)"),
+            ("membership", "tuple(n for n in names if n in s)"),
+            ("frozenset", "frozenset(g(n) for n in s)"),
+            ("set-comprehension", "{g(n) for n in s}"),
+            ("any", "any(g(n) for n in s)"),
+            ("all-of-a-list", "all([g(n) for n in s])"),
+            ("length", "len(s)"),
+            ("union", "s | frozenset(names)"),
+            ("singleton", "next(iter(names))"),
+            ("sorted-then-dict", "{n: g(n) for n in sorted(s)}"),
+            ("splat-into-a-reduction", "min(0, *s)"),
+            ("splat-into-a-set-display", "{*s, *names}"),
+            ("display-iterated-into-a-set", "{g(n) for n in (*s, *names)}"),
+            ("splat-into-a-union", "frozenset().union(*s)"),
+            ("keyword-splat", "g(**{n: names[n] for n in s})"),
+            ("dict-comprehension", "{n: g(n) for n in s}"),
+            ("dict-generator", "dict((n, g(n)) for n in s)"),
+            ("frozendict-generator", "frozendict((n, g(n)) for n in s)"),
+            ("dict-over-a-display", "{n: g(n) for n in (*names, *s)}"),
+        )
+    ),
+    pytest.param(
+        "def f(s: frozenset[str]):\n    (only,) = s\n    return only\n",
+        id="set-singleton-unpack",
+    ),
+    pytest.param(
+        "def f(s: frozenset[str]):\n    found = set()\n    for n in s:\n"
+        "        found.add(g(n))\n    return found\n",
+        id="loop-filling-a-set",
+    ),
+    pytest.param(
+        "def f(s: frozenset[str]):\n    for n in s:\n        check(n)\n",
+        id="loop-without-output",
+    ),
+    pytest.param(
+        "def f(s: frozenset[str]):\n    out = {}\n    for n in s:\n"
+        "        out[n] = g(n)\n    return out\n",
+        id="loop-filling-a-mapping-by-subscript",
+    ),
+    pytest.param(
+        "def f(s: frozenset[str]):\n    out = {}\n    for n in s:\n"
+        "        out.setdefault(g(n), n)\n        out[n] = n\n    return out\n",
+        id="loop-filling-a-mapping-by-setdefault",
+    ),
+    pytest.param(
+        "def f(s: frozenset[str]):\n    for n in s:\n        if g(n):\n"
+        "            return True\n    return False\n",
+        id="loop-returning-a-constant",
+    ),
+    pytest.param(
+        "def f(s: frozenset[str]):\n    out = []\n    for n in sorted(s):\n"
+        "        out.append(n)\n    return out\n",
+        id="loop-over-sorted",
+    ),
+    pytest.param(
+        "def f(s: frozenset[str]):\n    s = tuple(sorted(s))\n    return list(s)\n",
+        id="name-rebound-to-a-sequence",
+    ),
+    pytest.param(
+        "def f(names):\n    found = set(names)\n    found = sorted(found)\n"
+        "    return tuple(found)\n",
+        id="assigned-name-rebound",
+    ),
+    pytest.param(
+        "class A:\n    names: frozenset[str]\n\n\nclass B:\n"
+        "    names: tuple[str, ...]\n\n\n"
+        "def f(a) -> tuple[str, ...]:\n    return tuple(a.names)\n",
+        id="field-name-declared-both-ways",
+    ),
+    pytest.param(
+        "def f(a) -> tuple[str, ...]:\n    return tuple(a.names)\n",
+        id="undeclared-attribute",
+    ),
+    pytest.param(
+        "def f(a: int, b: int) -> tuple[int, ...]:\n    return tuple(range(a - b))\n",
+        id="arithmetic",
+    ),
+)
+
+MAPPING_LOOP_FINDINGS = (
+    *(
+        pytest.param(
+            "def f(m: dict[str, int]):\n    out = []\n"
+            f"    for {target} in {iterable}:\n{body}",
+            [(3, "MOR002", "loop")],
+            id=f"mapping-loop-{kind}",
+        )
+        for kind, target, iterable, body in (
+            ("append-keys", "k", "m", "        out.append(k)\n"),
+            ("append-items", "k, v", "m.items()", "        out.append((k, v))\n"),
+            ("extend-values", "v", "m.values()", "        out.extend(v)\n"),
+            ("yield", "k", "m", "        yield k\n"),
+        )
+    ),
+)
+
+
+@pytest.mark.parametrize(("text", "expected"), SET_FINDINGS)
+def test_find_mapping_order_violations_reports_positions_taken_from_a_set(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str, str]]
+) -> None:
+    """A set feeding a positional consumer is one `MOR006` finding at the set."""
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert _summarize(find_mapping_order_violations(paths=[source])) == expected
+
+
+@pytest.mark.parametrize("text", SET_ORDER_FREE)
+def test_find_mapping_order_violations_ignores_order_free_uses_of_a_set(
+    *, tmp_path: Path, text: str
+) -> None:
+    """Sorting, reductions, membership and sets built from sets are not reported."""
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert find_mapping_order_violations(paths=[source]) == ()
+
+
+@pytest.mark.parametrize(("text", "expected"), MAPPING_LOOP_FINDINGS)
+def test_find_mapping_order_violations_reports_a_loop_that_fills_a_sequence(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str, str]]
+) -> None:
+    """A `for` loop over a mapping that appends or yields takes positions from it."""
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert _summarize(find_mapping_order_violations(paths=[source])) == expected
+
+
+def test_find_mapping_order_violations_checks_loops_only_where_opted_in(
+    tmp_path: Path,
+) -> None:
+    """A file `loop_files` does not match keeps every rule but the loop rule."""
+    source = _write(
+        tmp_path=tmp_path,
+        text="def f(m: dict[str, int]):\n    out = []\n    for k in m:\n"
+        "        out.append(k)\n    return tuple(m)\n",
+    )
+
+    opted_out = find_mapping_order_violations(
+        paths=[source], loop_files=re.compile("elsewhere")
+    )
+    opted_in = find_mapping_order_violations(
+        paths=[source], loop_files=re.compile("module")
+    )
+
+    assert (_summarize(opted_out), _summarize(opted_in)) == (
+        [(5, "MOR002", "tuple")],
+        [(3, "MOR002", "loop"), (5, "MOR002", "tuple")],
+    )
+
+
+def test_find_mapping_order_violations_honours_noqa_on_a_set_finding(
+    tmp_path: Path,
+) -> None:
+    """`# noqa: MOR006 - <reason>` suppresses a set finding; a stale one is reported."""
+    source = _write(
+        tmp_path=tmp_path,
+        text="a = tuple({x, y})  # noqa: MOR006 - order is discarded downstream\n"
+        "b = tuple(sorted({x, y}))  # noqa: MOR006 - nothing to suppress\n",
+    )
+
+    assert _summarize(find_mapping_order_violations(paths=[source])) == [
+        (2, "MOR005", "noqa")
+    ]
+
+
+def test_find_mapping_order_violations_checks_sets_only_where_opted_in(
+    tmp_path: Path,
+) -> None:
+    """A file `set_files` does not match gets no `MOR006` and no unused-noqa for it."""
+    source = _write(
+        tmp_path=tmp_path,
+        text="a = tuple({x, y})\nb = tuple({x, y})  # noqa: MOR006 - known\n",
+    )
+
+    opted_out = find_mapping_order_violations(
+        paths=[source], set_files=re.compile("elsewhere")
+    )
+    opted_in = find_mapping_order_violations(
+        paths=[source], set_files=re.compile("module")
+    )
+
+    assert (_summarize(opted_out), _summarize(opted_in)) == (
+        [],
+        [(1, "MOR006", "tuple")],
+    )
+
+
+def test_find_mapping_order_violations_reads_set_declarations_from_other_files(
+    tmp_path: Path,
+) -> None:
+    """A field another file declares as a set is a set where it is read."""
+    declaring = tmp_path / "declaring.py"
+    declaring.write_text("class A:\n    piece_sets: frozenset[frozenset[str]]\n")
+    source = _write(
+        tmp_path=tmp_path,
+        text="def f(a):\n    return tuple(g(p) for p in a.piece_sets)\n",
+    )
+
+    alone = find_mapping_order_violations(paths=[source])
+    declared = find_mapping_order_violations(
+        paths=[source], set_declarations=[declaring]
+    )
+
+    assert (_summarize(alone), _summarize(declared)) == (
+        [],
+        [(2, "MOR006", "tuple")],
+    )
+
+
+def test_main_names_the_set_and_the_remedy(
+    *, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A set finding names the expression, its consumer and where order comes from."""
+    source = _write(tmp_path=tmp_path, text="t = tuple({x, y})\n")
+
+    exit_code = main(paths=[source])
+
+    assert (exit_code, capsys.readouterr().out) == (
+        1,
+        (
+            f"{source}:1: MOR006 tuple: `{{x, y}}` passed to `tuple`; a set has no "
+            "order: take it from a declared tuple of names, or sort at an I/O "
+            "boundary\n"
+            "1 findings in 1 files: MOR006 1\n"
+        ),
+    )

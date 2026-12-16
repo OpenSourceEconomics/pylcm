@@ -95,7 +95,7 @@ def test_the_mapping_fields_are_still_the_mapping_fields() -> None:
 def test_every_field_of_the_structure_is_trimmed() -> None:
     """No field may survive the trim at its padded width."""
     raw = frozendict({"work": frozendict({0: _padded_period_data()})})
-    trimmed = trim_pad_from_raw_results(raw_results=raw, original_n_agents=_N_REAL)
+    trimmed, _ = trim_pad_from_raw_results(raw_results=raw, original_n_agents=_N_REAL)
     widths = _widths(trimmed["work"][0])
 
     # The test is worthless if it inspects nothing.
@@ -112,7 +112,7 @@ def test_an_already_trimmed_period_is_returned_untouched() -> None:
     data = _period_data(_N_REAL)
     raw = frozendict({"work": frozendict({0: data})})
 
-    trimmed = trim_pad_from_raw_results(raw_results=raw, original_n_agents=_N_REAL)
+    trimmed, _ = trim_pad_from_raw_results(raw_results=raw, original_n_agents=_N_REAL)
     assert trimmed["work"][0] is data
 
 
@@ -126,7 +126,7 @@ def test_the_coverage_check_rejects_a_field_left_behind(skipped: str) -> None:
     trimmed_data = trim_pad_from_raw_results(
         raw_results=frozendict({"work": frozendict({0: _padded_period_data()})}),
         original_n_agents=_N_REAL,
-    )["work"][0]
+    )[0]["work"][0]
 
     field = next(
         f for f in dataclasses.fields(PeriodRegimeSimulationData) if f.name == skipped

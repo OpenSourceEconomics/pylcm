@@ -215,7 +215,7 @@ def prepare_simulation_chunks(
         ),
         live=inputs,
     )
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=runtime.execution.device_memory_bytes,
         budget_note=runtime.execution.device_memory_cap_note(),
         devices=devices,
@@ -224,20 +224,24 @@ def prepare_simulation_chunks(
         inputs=inputs,
     )
     memory.check_resident()
-    call_inputs = prepare_simulation_call_inputs(
+    call_inputs, prepared = prepare_simulation_call_inputs(
         flat_params=flat_params,
         regimes=regimes,
         device_ids=runtime.execution.device_ids,
         memory=memory,
         process_grid_resolver=process_grid_resolver,
     )
-    memory.inputs = union_buffer_footprints(
-        footprints=(
-            memory.inputs,
-            measure_buffer_footprint(tree=call_inputs.array_roots),
+    if prepared is None:
+        msg = "Preparing a budgeted call's inputs returned no memory."
+        raise ExecutionPlanningError(msg)
+    memory = prepared.with_inputs(
+        footprint=union_buffer_footprints(
+            footprints=(
+                memory.inputs,
+                measure_buffer_footprint(tree=call_inputs.array_roots),
+            )
         )
-    )
-    memory.close_unit()
+    ).with_unit_closed()
     population = initial_conditions["regime_id"].shape[0]
     alignment = len(runtime.agent_devices)
     resident = resident_bytes_by_device(
@@ -369,7 +373,7 @@ def _prefetch_bytes(
         active = active_by_period[step]
         arrays = [
             values[target_period][regime]
-            for target_period, regime in period_read_targets(
+            for target_period, regime in period_read_targets(  # noqa: MOR006 - byte counts are summed per device
                 active=active, period=step, values=values
             )
             if regime in values.get(target_period, {})

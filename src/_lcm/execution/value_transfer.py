@@ -405,25 +405,6 @@ def _selection_operands(*, transfer: ResolvedValueTransfer) -> _SelectionOperand
     )
 
 
-@runtime_checkable
-class TransferCache(Protocol):
-    """A per-period store of transferred copies several consumers share."""
-
-    def get(self, *, transfer: ResolvedValueTransfer) -> jax.Array | None:
-        """Return the copy made for this transfer's artifact and layout, if any."""
-        ...
-
-    def put(
-        self, *, transfer: ResolvedValueTransfer, array: jax.Array, stored: jax.Array
-    ) -> None:
-        """Record the copy made for this transfer's artifact and layout.
-
-        `stored` is the pre-transfer value, so an implementation can tell a
-        genuinely new buffer from one a `device_put` returned unchanged.
-        """
-        ...
-
-
 @dataclass(frozen=True, kw_only=True)
 class ValueArtifactAddress:
     """Logical address of one stored target value, gated continuation, or leaf.
@@ -720,6 +701,20 @@ class ResolvedValueTransfer:
         )
 
 
+@dataclass(frozen=True, kw_only=True)
+class SharedTransferCopy:
+    """A copy several consumers of one period share, made before they run."""
+
+    stored: jax.Array
+    """The stored artifact the copy was made from."""
+
+    copy: jax.Array
+    """The copy on the consumer's required layout."""
+
+
+type SharedTransferCopies = frozendict[ResolvedValueTransfer, SharedTransferCopy]
+
+
 @runtime_checkable
 class StoredValueTemplate(Protocol):
     """A stored value, or the abstract template lowering holds for it.
@@ -833,18 +828,18 @@ def apply_value_transfer_plan[T: ArgumentTree](
     *,
     arguments: frozendict[str, T],
     plan: tuple[ResolvedValueTransfer, ...],
-    cache: TransferCache | None = None,
+    shared_copies: SharedTransferCopies | None = None,
     on_materialized: MaterializedTransferObserver | None = None,
 ) -> frozendict[str, ArgumentTree]:
     """Apply a transfer plan to an immutable copy of a core-argument tree.
 
-    With a `cache`, a transfer marked as reused by several consumers is
-    executed once per cache lifetime and served from the cache afterwards.
+    With `shared_copies`, a transfer marked as reused by several consumers
+    that makes a copy is served the copy its owner made before the dispatch,
+    after checking that the leaf it replaces is the stored artifact that copy
+    was made from; a transfer the mapping lacks is an `ExecutionPlanningError`.
     An `ALIGNED_LOCAL` transfer without a selection returns the stored value's
-    own buffer, so the cache serves it like any other but its `put` never
-    registers it: the buffer it names already belongs to the stored artifact.
-    A selected view's block is fresh even on an aligned layout and is
-    registered like any copy.
+    own buffer and is applied as it is. Without `shared_copies` every transfer
+    is applied per call.
 
     A source locator is the read's named argument, or ``channel.value`` when it
     names none, followed by ``path``. Each locator may occur once in a plan.
@@ -879,7 +874,7 @@ def apply_value_transfer_plan[T: ArgumentTree](
             path=path,
             transfer=transfer,
             traversed=(root,),
-            cache=cache,
+            shared_copies=shared_copies,
             on_materialized=on_materialized,
         )
         updated = dict[str, ArgumentTree](result)
@@ -977,13 +972,16 @@ def _replace_transfer_leaf(
     path: tuple[str | int, ...],
     transfer: ResolvedValueTransfer,
     traversed: tuple[str | int, ...],
-    cache: TransferCache | None,
+    shared_copies: SharedTransferCopies | None,
     on_materialized: MaterializedTransferObserver | None,
 ) -> ArgumentTree:
     """Rebuild one supported argument branch and replace its selected leaf."""
     if not path:
         return _transferred_leaf(
-            node=node, transfer=transfer, cache=cache, on_materialized=on_materialized
+            node=node,
+            transfer=transfer,
+            shared_copies=shared_copies,
+            on_materialized=on_materialized,
         )
     segment, *remaining = path
     rest = tuple(remaining)
@@ -997,7 +995,7 @@ def _replace_transfer_leaf(
             path=rest,
             transfer=transfer,
             traversed=(*traversed, segment),
-            cache=cache,
+            shared_copies=shared_copies,
             on_materialized=on_materialized,
         )
         return frozendict(updated)
@@ -1020,7 +1018,7 @@ def _replace_transfer_leaf(
             path=rest,
             transfer=transfer,
             traversed=(*traversed, segment),
-            cache=cache,
+            shared_copies=shared_copies,
             on_materialized=on_materialized,
         )
         return tuple(elements)
@@ -1031,7 +1029,7 @@ def _replace_transfer_leaf(
             path=rest,
             transfer=transfer,
             traversed=traversed,
-            cache=cache,
+            shared_copies=shared_copies,
             on_materialized=on_materialized,
         )
     msg = (
@@ -1046,25 +1044,35 @@ def _transferred_leaf(
     *,
     node: ArgumentTree,
     transfer: ResolvedValueTransfer,
-    cache: TransferCache | None,
+    shared_copies: SharedTransferCopies | None,
     on_materialized: MaterializedTransferObserver | None,
 ) -> jax.Array:
-    """Apply one transfer to the selected leaf, sharing a copy where one is cached."""
-    if cache is None or not transfer.reused_by_several_consumers:
+    """Apply one transfer to the selected leaf, or serve the shared copy made for it."""
+    if (
+        shared_copies is None
+        or not transfer.reused_by_several_consumers
+        or transfer.delivers_stored_buffer
+    ):
         return apply_value_transfer(
             value=node, transfer=transfer, on_materialized=on_materialized
         )
-    cached = cache.get(transfer=transfer)
-    if cached is not None and not cached.is_deleted():
-        return cached
-    copied = apply_value_transfer(
-        value=node, transfer=transfer, on_materialized=on_materialized
-    )
-    if not isinstance(node, jax.Array):
-        msg = "A cached transfer's pre-transfer value must be a concrete JAX array."
-        raise TypeError(msg)
-    cache.put(transfer=transfer, array=copied, stored=node)
-    return copied
+    shared = shared_copies.get(transfer)
+    if shared is None:
+        msg = (
+            "No shared copy was prepared for a transfer several consumers "
+            f"share: {transfer.target!r} read by {transfer.source!r}."
+        )
+        raise ExecutionPlanningError(msg)
+    if node is not shared.stored:
+        msg = (
+            f"The value {transfer.source!r} reads is not the stored artifact "
+            f"{transfer.target!r} its shared copy was made from."
+        )
+        raise ExecutionPlanningError(msg)
+    if shared.copy.is_deleted():
+        msg = f"The shared copy of {transfer.target!r} was deleted while still read."
+        raise ExecutionPlanningError(msg)
+    return shared.copy
 
 
 def _replace_dataclass_field(
@@ -1074,7 +1082,7 @@ def _replace_dataclass_field(
     path: tuple[str | int, ...],
     transfer: ResolvedValueTransfer,
     traversed: tuple[str | int, ...],
-    cache: TransferCache | None,
+    shared_copies: SharedTransferCopies | None,
     on_materialized: MaterializedTransferObserver | None,
 ) -> DataclassInstance:
     """Rebuild one dataclass branch field by field around the replaced leaf.
@@ -1104,7 +1112,7 @@ def _replace_dataclass_field(
                 path=path,
                 transfer=transfer,
                 traversed=(*traversed, segment),
-                cache=cache,
+                shared_copies=shared_copies,
                 on_materialized=on_materialized,
             )
         },

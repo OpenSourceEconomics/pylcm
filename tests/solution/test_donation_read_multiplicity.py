@@ -607,7 +607,7 @@ def _synthetic_ledger(*, labels: frozenset[str]) -> PlannedInputLiveness:
     This is the ledger the production planner builds: a dispatch is counted
     once per artifact however many of its locators name it.
     """
-    return PlannedInputLiveness(
+    return PlannedInputLiveness.declared(
         dispatch_accesses=frozendict(
             {
                 (_PERIOD, _REGIME): tuple(

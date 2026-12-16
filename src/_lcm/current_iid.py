@@ -658,7 +658,8 @@ class CurrentIIDPlan:
                             observation.information_available.get(
                                 shock, jnp.asarray(a=True)
                             )
-                            for shock in selected
+                            for shock in binding.group.order
+                            if shock in selected
                         )
                     )
                 )

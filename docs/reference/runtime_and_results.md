@@ -900,7 +900,17 @@ bare strings raise `InvalidAdditionalTargetsError`. `terminal_rows="all"` retain
 frozen absorbing row; the default keeps only terminal entry. Discrete columns are pandas
 Categoricals: a category class's labels, or, for a grid declared with `values`, an
 ordered Categorical over those numbers that `.astype(float)` turns into numbers.
-`use_categorical_codes=True` gives integer codes instead.
+`use_categorical_codes=True` gives integer codes instead. The columns are `agent_id`,
+`period`, `stage` (with stages), `regime_name`, `own_member` (with a collective regime),
+`value` and the `value_<member>` columns, the states in `state_names` order, the actions
+in `action_names` order, further columns such as `nested_policy_fallback` and `age`, and
+last the additional targets.
+
+`state_names` and `action_names` follow the declared order: each regime lists the
+model-level names first, then its own in `Regime.state_order` and `Regime.action_order`;
+the regimes are read in the order of their ids, and a name keeps the place of its first
+occurrence. `available_targets` is sorted by name. A result read back with `load` has
+the names it was saved with.
 
 Inspection properties include `regime_names`, `state_names`, `action_names`,
 `n_periods`, `n_agents`, `available_targets`, `raw_results`, `flat_params`, and

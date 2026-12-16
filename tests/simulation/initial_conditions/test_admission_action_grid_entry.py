@@ -35,7 +35,14 @@ from lcm import (
 )
 from lcm.exceptions import ExecutionPlanningError, InvalidInitialConditionsError
 from lcm.solver_api import SolutionResult
-from lcm.typing import BoolND, FloatND, ScalarInt, UserInitialConditions, UserParams
+from lcm.typing import (
+    BoolND,
+    FloatND,
+    IntND,
+    ScalarInt,
+    UserInitialConditions,
+    UserParams,
+)
 from tests.execution.test_compiler_allocation_reservation import synthetic_memory
 from tests.simulation.test_budget_lifecycle import _LifecycleRegimeId
 
@@ -139,6 +146,7 @@ class ActionResolutionInputs(TypedDict):
         action_grids.ActionName, action_grids.FloatND | action_grids.IntND
     ]
     retained_arrays: action_grids.ArrayTree
+    memory: action_grids.SimulationMemory | None
 
 
 class FeasibilityInputs(TypedDict):
@@ -278,24 +286,35 @@ def _record_resolution(
     *,
     original: Callable[
         ...,
-        dict[action_grids.ActionName, action_grids.FloatND | action_grids.IntND],
+        tuple[
+            frozendict[
+                action_grids.ActionName, action_grids.FloatND | action_grids.IntND
+            ],
+            PreflightActionGrids,
+            action_grids.SimulationMemory | None,
+        ],
     ],
     products: list[Mapping[str, FloatND]],
     **kwargs: Unpack[ActionResolutionInputs],
-) -> Mapping[str, FloatND]:
-    if self.memory is not None and products:
+) -> tuple[
+    frozendict[action_grids.ActionName, action_grids.FloatND | action_grids.IntND],
+    PreflightActionGrids,
+    action_grids.SimulationMemory | None,
+]:
+    memory = kwargs["memory"]
+    if memory is not None and products:
         owned = measure_buffer_footprint(
             tree=tuple(frozendict(product) for product in products)
         )
         missing = resident_bytes_by_device(
-            live=owned, arguments=self.memory.snapshot(), devices=tuple(owned.spans)
+            live=owned, arguments=memory.snapshot(), devices=tuple(owned.spans)
         )
         assert not any(missing.values()), (
             "An admitted Cartesian product disappeared from current residency"
         )
-    result = original(self, **kwargs)
+    result, grids, memory = original(self, **kwargs)
     products.append(result)
-    return result
+    return result, grids, memory
 
 
 @pytest.mark.parametrize("budget", [None, 2**28])
@@ -443,19 +462,23 @@ def _assert_action_product(*, product: Mapping[str, FloatND], n_saving: int) -> 
     ) == [(choice, saving) for choice in (0, 1) for saving in range(n_saving)]
 
 
+type ActionResolution = tuple[
+    frozendict[action_grids.ActionName, FloatND | IntND],
+    PreflightActionGrids,
+    action_grids.SimulationMemory | None,
+]
+
+
 # keyword-only-exempt: library-callback=functools.partialmethod
 def _observe_product_owners(
     self: PreflightActionGrids,
     *,
-    original: Callable[
-        ...,
-        dict[action_grids.ActionName, action_grids.FloatND | action_grids.IntND],
-    ],
+    original: Callable[..., ActionResolution],
     references: list[weakref.ReferenceType[jax.Array]],
     **kwargs: Unpack[ActionResolutionInputs],
-) -> Mapping[str, FloatND]:
+) -> ActionResolution:
     result = original(self, **kwargs)
-    references.extend(weakref.ref(value) for value in result.values())
+    references.extend(weakref.ref(value) for value in result[0].values())
     return result
 
 
@@ -503,7 +526,7 @@ def test_preflight_releases_cartesian_owners_without_cyclic_gc(
     )
     if fails:
         monkeypatch.setattr(
-            preflight, "_batched_feasibility_check", _controlled_feasibility_failure
+            preflight, "_admitted_feasibility_check", _controlled_feasibility_failure
         )
     enabled = gc.isenabled()
     gc.disable()

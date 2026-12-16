@@ -23,7 +23,6 @@ from _lcm.simulation import (
     chunk_profiles,
     entry_inputs,
     host_operations,
-    memory,
 )
 from _lcm.simulation.operand_placement import _OperandValue
 from _lcm.simulation.residency import DeviceBufferFootprint
@@ -179,22 +178,6 @@ class ProducerAdmission(TypedDict):
     resident_bytes: int
 
 
-class MemoryCreation(TypedDict):
-    budget_bytes: int
-    devices: tuple[memory.jax.Device, ...]
-    agent_devices: tuple[memory.jax.Device, ...]
-    operations: memory.ProfiledSimulationOperations
-    inputs: memory.DeviceBufferFootprint
-    producers: NotRequired[memory.ProfiledSimulationOperations]
-    axis_widths: NotRequired[frozendict[str, int]]
-    outputs: NotRequired[memory.DeviceBufferFootprint]
-    chunk_inputs: NotRequired[memory.DeviceBufferFootprint]
-    unit_inputs: NotRequired[memory.ArrayTree]
-    derived: NotRequired[memory.PytreeValue]
-    period_owner: NotRequired[memory.PeriodSimulationReads | None]
-    ledger: NotRequired[memory.OwnerLedger]
-
-
 class PeriodValidation(TypedDict):
     logger: simulation.logging.Logger
     age: simulation.ScalarInt | simulation.ScalarFloat
@@ -233,7 +216,7 @@ class DiagnosticInputs(TypedDict, total=False):
     prev_regime_ids: lcm_logging.Int1D
     new_regime_ids: lcm_logging.Int1D
     regime_ids_to_names: lcm_logging.RegimeIdsToNames
-    counts_factory: lcm_logging.Callable[[], tuple[tuple[int, ...], ...]] | None
+    sorted_ids: tuple[int, ...]
 
 
 class SolutionResolution(TypedDict):

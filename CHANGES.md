@@ -55,6 +55,28 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   through its array must build a new record. Fixed law parameters (`Normal`,
   `Discrete`, ...) were already stored as floats.
 
+### The names and columns of a simulation result follow the declared order
+
+- `SimulationResult.state_names` and `action_names`, and with them the state and
+  action columns of `to_dataframe` and of the saved `simulated_data.arrow`, list the
+  names as declared. They used to be sorted by name. Each regime lists the model-level
+  names first and then its own, in `Regime.state_order` and `Regime.action_order`. The
+  regimes are read in the order of their ids, which is the field order of
+  `regime_id_class`, and a name that several regimes declare keeps the place of its
+  first occurrence.
+- The other columns stay where they were: `agent_id`, `period`, `stage`, `regime_name`,
+  `own_member`, `value` and the `value_<member>` columns come before the states, and
+  `nested_policy_fallback`, `age` and the additional targets come after the actions.
+- `available_targets` is still sorted by name, because a regime declares no order for
+  its functions.
+- `model.graph.pruned_edges` lists the removed targets of a source in the order of the
+  regime ids, and `model.fixed_params[<shock group>]` lists the parameters bound from
+  model level in the order `fixed_params` gives them. Both used to follow the
+  iteration order of a set, which differs between two Python processes.
+- Migration: select columns by name, not by position, and compare two frames by name
+  when their models declare the same variables in different orders. A result saved
+  before this change keeps the names and the frame it was saved with.
+
 ### A kernel names the order of its programs; solvers hand over frozendicts
 
 - A period kernel with several core programs implements `core_program_order()`,

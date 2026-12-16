@@ -21,6 +21,7 @@ import pytest
 from lcm import ExecutionConfig
 from lcm_examples import collective_household
 from lcm_examples.collective_regimes import get_dissolution_model
+from tests.hash_seed import run_with_hash_seed
 from tests.test_models import (
     ds_app2_housing,
     n_nbegm_toy,
@@ -92,3 +93,56 @@ def test_pinned_table_covers_every_listed_model() -> None:
 def test_pinned_table_covers_both_working_float_formats() -> None:
     """The fixture table records a row for each float format the suite runs under."""
     assert set(json.loads(_FIXTURE.read_text())) == {"32", "64"}
+
+
+# One collective model and one EGM model, each built and solved in a child.
+_SEEDED_SOLVES = {
+    "collective": (
+        "from lcm_examples import collective_regimes\n"
+        "model = collective_regimes.get_dissolution_model()\n"
+        "params = collective_regimes.get_params()\n"
+    ),
+    "dcegm": (
+        "from lcm_examples.iskhakov_et_al_2017 import get_dcegm_model, get_params\n"
+        "model, params = get_dcegm_model(n_periods=4), get_params(n_periods=4)\n"
+    ),
+}
+
+_REPORT_FINGERPRINTS_AND_PROGRAM_KEYS = (
+    "import os, pathlib\n"
+    "import jax\n"
+    "jax.config.update('jax_persistent_cache_min_compile_time_secs', 0)\n"
+    "jax.config.update('jax_persistent_cache_min_entry_size_bytes', -1)\n"
+    "model.solve(params=params, log_level='off')\n"
+    "cache = pathlib.Path(os.environ['JAX_COMPILATION_CACHE_DIR'])\n"
+    "report({\n"
+    "    'structure': model._model_structure_fingerprint,\n"
+    "    'declaration': model._declaration_fingerprint,\n"
+    "    'program_keys': sorted(entry.name for entry in cache.iterdir()),\n"
+    "})\n"
+)
+
+
+@pytest.mark.parametrize("key", sorted(_SEEDED_SOLVES))
+def test_hash_seed_changes_no_fingerprint_and_no_compiled_program(
+    *, key: str, tmp_path: Path
+) -> None:
+    """Two processes with different string hashing compile the same programs.
+
+    The order of a set of names differs between the two. The engine fills mappings
+    from such sets, which is harmless only while every reader takes values by
+    name. A reader that takes positions instead changes a fingerprint or the key
+    of a compiled program, and fails here.
+    """
+    first, second = (
+        run_with_hash_seed(
+            script=_SEEDED_SOLVES[key] + _REPORT_FINGERPRINTS_AND_PROGRAM_KEYS,
+            hash_seed=hash_seed,
+            env={"JAX_COMPILATION_CACHE_DIR": str(tmp_path / f"cache-{hash_seed}")},
+        )
+        for hash_seed in (1, 2)
+    )
+
+    assert isinstance(first, dict)
+    assert first["program_keys"]
+    assert first == second

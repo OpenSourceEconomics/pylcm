@@ -197,165 +197,93 @@ def validate_simulation_inputs(  # noqa: C901, PLR0912, PLR0915
     )
     if not validation_enabled(logger):
         try:
-            try:
-                _read_initial_cohorts(
-                    initial_conditions=initial_conditions,
-                    regimes=regimes,
-                    regime_names_to_ids=regime_names_to_ids,
-                    ages=ages,
-                    memory=memory,
-                )
-            except _SerialValidationRequired:
-                _admitted_initial_states(
-                    initial_conditions=initial_conditions,
-                    regimes=regimes,
-                    regime_names_to_ids=regime_names_to_ids,
-                    ages=ages,
-                )
-            _initial_own_member(
+            _, memory = _read_initial_cohorts(
                 initial_conditions=initial_conditions,
                 regimes=regimes,
                 regime_names_to_ids=regime_names_to_ids,
+                ages=ages,
                 memory=memory,
             )
-            with contextlib.closing(
-                _ValidationSummary(
-                    memory=memory,
-                    producers=producers,
-                    process_grid_resolver=process_grid_resolver,
-                )
-            ) as summary:
-                validate_off_grid_transitions(
-                    regimes=regimes,
-                    flat_params=flat_params,
-                    ages=ages,
-                    logger=logger,
-                    mandatory_only=True,
-                    summary=summary,
-                    process_grid_resolver=process_grid_resolver,
-                )
-        finally:
-            if memory is not None:
-                memory.close_unit()
-        return
-    with contextlib.closing(
-        PreflightActionGrids(memory=memory, build=_build_flat_action_grid)
-    ) as action_grid_resolver:
-        summary = _ValidationSummary(
+        except _SerialValidationRequired:
+            _admitted_initial_states(
+                initial_conditions=initial_conditions,
+                regimes=regimes,
+                regime_names_to_ids=regime_names_to_ids,
+                ages=ages,
+            )
+        _, memory = _initial_own_member(
+            initial_conditions=initial_conditions,
+            regimes=regimes,
+            regime_names_to_ids=regime_names_to_ids,
             memory=memory,
-            producers=producers,
-            process_grid_resolver=process_grid_resolver,
         )
-        speculative_error: Exception | None = None
-        try:
-            try:
-                cohorts = _read_initial_cohorts(
-                    initial_conditions=initial_conditions,
-                    regimes=regimes,
-                    regime_names_to_ids=regime_names_to_ids,
-                    ages=ages,
-                    memory=memory,
-                )
-                if memory is not None:
-                    memory.close_unit()
-                _collect_feasibility_errors(
-                    original_n_agents=original_n_agents,
-                    initial_states=frozendict(
-                        {
-                            name: value
-                            for name, value in initial_conditions.items()
-                            if name not in {"regime_id", "own_member"}
-                        }
-                    ),
-                    regime_id_arr=initial_conditions["regime_id"],
-                    regime_names_to_ids=regime_names_to_ids,
-                    regimes=regimes,
-                    flat_params=flat_params,
-                    ages=ages,
-                    cohorts=cohorts,
-                    summary=summary,
-                    process_grid_resolver=process_grid_resolver,
-                    action_grid_resolver=action_grid_resolver,
-                    memory=memory,
-                    supplied_frames=supplied_frames,
-                )
-                validate_transitions(
-                    regimes=regimes,
-                    flat_params=flat_params,
-                    ages=ages,
-                    logger=logger,
-                    summary=summary,
-                    process_grid_resolver=process_grid_resolver,
-                )
-                accepted = summary.valid()
-                if accepted:
-                    validate_off_grid_transitions(
-                        regimes=regimes,
-                        flat_params=flat_params,
-                        ages=ages,
-                        logger=logger,
-                        mandatory_only=True,
-                        summary=summary,
-                        process_grid_resolver=process_grid_resolver,
-                    )
-            except UnsupportedOperationError, OffGridStateError:
-                raise
-            except ExecutionPlanningError, MemoryError, jax.errors.JaxRuntimeError:
-                raise
-            # Re-evaluate user-law failures in legacy order; resource failures,
-            # unsupported checks and hint violations never enter this diagnostic
-            # retry, and the retry never ends quietly: below, a failure it does
-            # not reproduce is raised as it was.
-            except BeartypeException:
-                raise
-            # The summary declined a check it cannot run reduced: the serial
-            # route runs it, and nothing failed.
-            except _SerialValidationRequired:
-                accepted = False
-            except Exception as error:  # noqa: BLE001 - raised after the serial pass
-                speculative_error = error
-                accepted = False
-        finally:
-            summary.close()
-        if accepted:
-            return
-        # The speculative error's traceback holds this frame, so the name is
-        # cleared on every exit: a reference cycle would keep the pass's
-        # arrays alive until the cyclic collector runs.
-        try:
-            try:
-                validate_initial_conditions(
-                    original_n_agents=original_n_agents,
-                    initial_conditions=initial_conditions,
-                    regimes=regimes,
-                    regime_names_to_ids=regime_names_to_ids,
-                    flat_params=flat_params,
-                    ages=ages,
-                    process_grid_resolver=process_grid_resolver,
-                    action_grid_resolver=action_grid_resolver,
-                    memory=memory,
-                    supplied_frames=supplied_frames,
-                )
-            except InvalidInitialConditionsError as error:
-                raise_or_warn(logger=logger, error=error)
-            _validate_transition_sequence(
+        with contextlib.closing(
+            _ValidationSummary(
+                producers=producers,
+                process_grid_resolver=process_grid_resolver,
+            )
+        ) as summary:
+            validate_off_grid_transitions(
                 regimes=regimes,
                 flat_params=flat_params,
                 ages=ages,
                 logger=logger,
-                summary=None,
+                mandatory_only=True,
+                summary=summary,
                 process_grid_resolver=process_grid_resolver,
-                simulation_memory=memory,
-                simulation_producers=producers,
+                memory=memory,
             )
-            with contextlib.closing(
-                _ValidationSummary(
-                    memory=memory,
-                    producers=producers,
-                    process_grid_resolver=process_grid_resolver,
-                )
-            ) as summary:
-                validate_off_grid_transitions(
+        return
+    action_grid_resolver = PreflightActionGrids(build=_build_flat_action_grid)
+    summary = _ValidationSummary(
+        producers=producers,
+        process_grid_resolver=process_grid_resolver,
+    )
+    speculative_error: Exception | None = None
+    try:
+        try:
+            cohorts, memory = _read_initial_cohorts(
+                initial_conditions=initial_conditions,
+                regimes=regimes,
+                regime_names_to_ids=regime_names_to_ids,
+                ages=ages,
+                memory=memory,
+            )
+            if memory is not None:
+                memory = memory.with_unit_closed()
+            (_, action_grid_resolver), memory = _collect_feasibility_errors(
+                original_n_agents=original_n_agents,
+                initial_states=frozendict(
+                    {
+                        name: value
+                        for name, value in initial_conditions.items()
+                        if name not in {"regime_id", "own_member"}
+                    }
+                ),
+                regime_id_arr=initial_conditions["regime_id"],
+                regime_names_to_ids=regime_names_to_ids,
+                regimes=regimes,
+                flat_params=flat_params,
+                ages=ages,
+                cohorts=cohorts,
+                summary=summary,
+                process_grid_resolver=process_grid_resolver,
+                action_grid_resolver=action_grid_resolver,
+                memory=memory,
+                supplied_frames=supplied_frames,
+            )
+            memory = validate_transitions(
+                regimes=regimes,
+                flat_params=flat_params,
+                ages=ages,
+                logger=logger,
+                summary=summary,
+                process_grid_resolver=process_grid_resolver,
+                memory=memory,
+            )
+            accepted, memory = summary.valid(memory=memory)
+            if accepted:
+                memory = validate_off_grid_transitions(
                     regimes=regimes,
                     flat_params=flat_params,
                     ages=ages,
@@ -363,11 +291,81 @@ def validate_simulation_inputs(  # noqa: C901, PLR0912, PLR0915
                     mandatory_only=True,
                     summary=summary,
                     process_grid_resolver=process_grid_resolver,
+                    memory=memory,
                 )
-            if speculative_error is not None:
-                raise speculative_error
-        finally:
-            speculative_error = None
+        except UnsupportedOperationError, OffGridStateError:
+            raise
+        except ExecutionPlanningError, MemoryError, jax.errors.JaxRuntimeError:
+            raise
+        # Re-evaluate user-law failures in legacy order; resource failures,
+        # unsupported checks and hint violations never enter this diagnostic
+        # retry, and the retry never ends quietly: below, a failure it does
+        # not reproduce is raised as it was.
+        except BeartypeException:
+            raise
+        # The summary declined a check it cannot run reduced: the serial
+        # route runs it, and nothing failed.
+        except _SerialValidationRequired:
+            accepted = False
+        except Exception as error:  # noqa: BLE001 - raised after the serial pass
+            speculative_error = error
+            accepted = False
+    finally:
+        summary.close()
+    if accepted:
+        return
+    # The summary's close ends the unit the summary pass ran in.
+    if memory is not None:
+        memory = memory.with_unit_closed()
+    # The speculative error's traceback holds this frame, so the name is
+    # cleared on every exit: a reference cycle would keep the pass's
+    # arrays alive until the cyclic collector runs.
+    try:
+        try:
+            memory = validate_initial_conditions(
+                original_n_agents=original_n_agents,
+                initial_conditions=initial_conditions,
+                regimes=regimes,
+                regime_names_to_ids=regime_names_to_ids,
+                flat_params=flat_params,
+                ages=ages,
+                process_grid_resolver=process_grid_resolver,
+                action_grid_resolver=action_grid_resolver,
+                memory=memory,
+                supplied_frames=supplied_frames,
+            )
+        except InvalidInitialConditionsError as error:
+            raise_or_warn(logger=logger, error=error)
+        memory = _validate_transition_sequence(
+            regimes=regimes,
+            flat_params=flat_params,
+            ages=ages,
+            logger=logger,
+            summary=None,
+            process_grid_resolver=process_grid_resolver,
+            simulation_memory=memory,
+            simulation_producers=producers,
+        )
+        with contextlib.closing(
+            _ValidationSummary(
+                producers=producers,
+                process_grid_resolver=process_grid_resolver,
+            )
+        ) as summary:
+            validate_off_grid_transitions(
+                regimes=regimes,
+                flat_params=flat_params,
+                ages=ages,
+                logger=logger,
+                mandatory_only=True,
+                summary=summary,
+                process_grid_resolver=process_grid_resolver,
+                memory=memory,
+            )
+        if speculative_error is not None:
+            raise speculative_error
+    finally:
+        speculative_error = None
 
 
 def transition_preflight_memory(
@@ -427,7 +425,7 @@ def _preflight_memory(
         )
         for regime in regimes.values()  # noqa: MOR002 - residency counts buffers by identity
     )
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=execution.device_memory_bytes,
         devices=devices,
         agent_devices=devices[:1],
@@ -512,7 +510,7 @@ def _read_initial_cohorts(
     regime_names_to_ids: RegimeNamesToIds,
     ages: TimeAxis,
     memory: SimulationMemory | None,
-) -> _InitialCohorts:
+) -> tuple[_InitialCohorts, SimulationMemory | None]:
     """Read one lossless metadata vector before any feasibility composition."""
     regime_ids = initial_conditions.get("regime_id")
     age_values = initial_conditions.get("age")
@@ -540,7 +538,7 @@ def _read_initial_cohorts(
         for spec in _discrete_initial_specs(regimes=regimes, names=names)
         if spec[0] in initial_conditions
     )
-    packed = run_simulation_operation(
+    packed, memory = run_simulation_operation(
         memory=memory,
         function=_pack_initial_summary,
         arguments=frozendict(
@@ -598,7 +596,7 @@ def _read_initial_cohorts(
         or host[age_stop:].any()
     ):
         raise _SerialValidationRequired
-    return _InitialCohorts(indices=frozendict(indices), periods=periods)
+    return _InitialCohorts(indices=frozendict(indices), periods=periods), memory
 
 
 def resolve_initial_periods(
@@ -717,7 +715,7 @@ def build_initial_states(
     regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...] = (),
     memory: SimulationMemory | None = None,
-) -> StatesPerRegime:
+) -> tuple[StatesPerRegime, SimulationMemory | None]:
     """Build the regime-keyed state carrier from user-provided initial states.
 
     For each regime, copies provided states and fills missing ones with
@@ -731,9 +729,11 @@ def build_initial_states(
             instances.
         device_ids: The model's device ids, ascending. Empty names every
             device JAX reports.
+        memory: Admission owner of the budgeted route.
 
     Returns:
-        Nested immutable mapping `{regime_name: {state_name: array}}`.
+        Nested immutable mapping `{regime_name: {state_name: array}}`, with the
+        next memory.
 
     """
     if memory is not None:
@@ -780,21 +780,24 @@ def build_initial_states(
             )
         states_per_regime[regime_name] = frozendict(regime_states)
 
-    return frozendict(states_per_regime)
+    return frozendict(states_per_regime), None
 
 
-@dataclasses.dataclass(frozen=True, kw_only=True)
-class _CarrierWriter:
-    """Preserve boundary range checks before an admitted canonical carrier cast."""
+def _admitted_continuous_carrier(
+    *, value: Float1D | Int1D, name: StateName, memory: SimulationMemory
+) -> tuple[jax.Array, SimulationMemory]:
+    """Range-check a continuous column on the host, then admit its device upload.
 
-    memory: SimulationMemory
+    `safe_to_float_dtype` calls its writer exactly once, after the range check;
+    the writer admits against the current memory, and the next memory holds the
+    column as `SimulationMemory.run` does.
+    """
 
-    def __call__(
-        self, *, value: np.ndarray | jax.Array, dtype: np.dtype, name: str
+    def write(
+        *, value: np.ndarray | jax.Array, dtype: np.dtype, name: str
     ) -> jax.Array:
-        """Canonicalize on the host, then admit its selected-layout device upload."""
         del name
-        return self.memory.run(
+        column, _ = memory.run(
             function=_cast_carrier,
             arguments=frozendict(
                 {"value": read_only_host_array(value=value, dtype=dtype)}
@@ -803,6 +806,12 @@ class _CarrierWriter:
             static_arguments=frozendict({"dtype": dtype.str}),
             agent_outputs=True,
         )
+        return column
+
+    column = safe_to_float_dtype(
+        value=value, name=f"initial_states.{name}", array_writer=write
+    )
+    return column, memory.with_held(tree=column)
 
 
 def _build_admitted_initial_states(
@@ -810,12 +819,11 @@ def _build_admitted_initial_states(
     initial_states: frozendict[StateName, Float1D | Int1D],
     regimes: frozendict[RegimeName, Regime],
     memory: SimulationMemory,
-) -> StatesPerRegime:
+) -> tuple[StatesPerRegime, SimulationMemory]:
     """Build only after known owners fit; each fill/cast has its actual profile."""
-    memory.hold(tree=initial_states)
+    memory = memory.with_held(tree=initial_states)
     memory.check_resident()
     template = initial_states["age"]
-    writer = _CarrierWriter(memory=memory)
     states_per_regime = {}
     for regime_name, regime in regimes.items():
         columns = {}
@@ -823,7 +831,7 @@ def _build_admitted_initial_states(
             discrete = isinstance(regime.simulation.grids[name], DiscreteGrid)
             dtype = np.dtype(jnp.int32 if discrete else canonical_float_dtype())
             if name not in initial_states:
-                column = memory.run(
+                column, memory = memory.run(
                     function=_fill_carrier,
                     arguments=frozendict({"template": template}),
                     agent_arg_names=("template",),
@@ -838,7 +846,7 @@ def _build_admitted_initial_states(
                     agent_outputs=True,
                 )
             elif discrete:
-                column = memory.run(
+                column, memory = memory.run(
                     function=_cast_carrier,
                     arguments=frozendict({"value": initial_states[name]}),
                     agent_arg_names=("value",),
@@ -846,14 +854,12 @@ def _build_admitted_initial_states(
                     agent_outputs=True,
                 )
             else:
-                column = safe_to_float_dtype(
-                    value=initial_states[name],
-                    name=f"initial_states.{name}",
-                    array_writer=writer,
+                column, memory = _admitted_continuous_carrier(
+                    value=initial_states[name], name=name, memory=memory
                 )
             columns[name] = column
         states_per_regime[regime_name] = frozendict(columns)
-    return frozendict(states_per_regime)
+    return frozendict(states_per_regime), memory
 
 
 def _cast_carrier(*, value: jax.Array, dtype: str) -> jax.Array:
@@ -922,7 +928,10 @@ def trim_pad_from_raw_results(
     raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
     original_n_agents: int,
     memory: SimulationMemory | None = None,
-) -> frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]]:
+) -> tuple[
+    frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
+    SimulationMemory | None,
+]:
     """Slice every per-agent array in `raw_results` back to `original_n_agents`.
 
     The simulate dispatch runs against a padded leading axis (see
@@ -936,10 +945,11 @@ def trim_pad_from_raw_results(
             PeriodRegimeSimulationData` produced by the simulate loop.
         original_n_agents: Agent count from the user's `initial_conditions`
             before any pylcm-internal padding.
+        memory: Admission owner of the budgeted route.
 
     Returns:
         New immutable mapping with the trailing pad rows removed from EVERY
-        per-agent field of `PeriodRegimeSimulationData`.
+        per-agent field of `PeriodRegimeSimulationData`, with the next memory.
 
     Note:
         The fields are read off the dataclass rather than enumerated here. An
@@ -965,24 +975,19 @@ def trim_pad_from_raw_results(
                 # `actions` and `states` are name -> array mappings; every other
                 # field is a per-agent array with agents on the leading axis.
                 if isinstance(value, Mapping):
-                    sliced[name] = frozendict(
-                        {
-                            k: slice_array(
-                                array=v,
-                                start=0,
-                                stop=original_n_agents,
-                                memory=memory,
-                            )
-                            for k, v in value.items()
-                        }
-                    )
+                    entries: dict[str, ValueND] = {}
+                    for k, v in value.items():
+                        entries[k], memory = slice_array(
+                            array=v, start=0, stop=original_n_agents, memory=memory
+                        )
+                    sliced[name] = frozendict(entries)
                 else:
-                    sliced[name] = slice_array(
+                    sliced[name], memory = slice_array(
                         array=value, start=0, stop=original_n_agents, memory=memory
                     )
             new_periods[period] = dataclasses.replace(data, **sliced)
         trimmed[regime_name] = frozendict(new_periods)
-    return frozendict(trimmed)
+    return frozendict(trimmed), memory
 
 
 def agent_array_sharding(
@@ -1047,7 +1052,7 @@ def validate_initial_conditions(
     memory: SimulationMemory | None = None,
     supplied_frames: SuppliedEntryFrames | None = None,
     original_n_agents: int | None = None,
-) -> None:
+) -> SimulationMemory | None:
     """Validate initial conditions (regimes, states, and feasibility).
 
     Checks that:
@@ -1068,6 +1073,9 @@ def validate_initial_conditions(
         flat_params: Immutable mapping of regime names to flat parameter mappings.
         ages: TimeAxis for the model.
 
+    Returns:
+        The next memory.
+
     Raises:
         InvalidInitialConditionsError: If any validation check fails.
 
@@ -1078,7 +1086,7 @@ def validate_initial_conditions(
         regime_names_to_ids=regime_names_to_ids,
         ages=ages,
     )
-    feasibility_errors = _collect_feasibility_errors(
+    (feasibility_errors, _), memory = _collect_feasibility_errors(
         original_n_agents=original_n_agents,
         supplied_frames=supplied_frames,
         initial_states=initial_states,
@@ -1095,12 +1103,13 @@ def validate_initial_conditions(
         raise NoFeasibleActionError(format_messages(feasibility_errors))
     # `simulate` demands each collective start's role right after this preflight;
     # asking here keeps the validator's verdict the simulation's.
-    _initial_own_member(
+    _, memory = _initial_own_member(
         initial_conditions=initial_conditions,
         regimes=regimes,
         regime_names_to_ids=regime_names_to_ids,
         memory=memory,
     )
+    return memory
 
 
 def initial_conditions_feasibility_mask(
@@ -1173,7 +1182,7 @@ def initial_conditions_feasibility_mask(
             agent_indices=agent_indices,
             ages=ages,
         ):
-            verdict = _regime_feasibility_mask(
+            (verdict, _), _ = _regime_feasibility_mask(
                 supplied_frames=supplied_frames,
                 regime=regime_view,
                 regime_name=regime_name,
@@ -1301,7 +1310,7 @@ def _initial_own_member(
     regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     memory: SimulationMemory | None = None,
-) -> Int1D:
+) -> tuple[Int1D, SimulationMemory | None]:
     """Read and validate each agent's seeded role.
 
     An agent starting in a collective regime IS one of that regime's
@@ -1329,9 +1338,10 @@ def _initial_own_member(
         initial_conditions: The user's flat initial conditions.
         regimes: Immutable mapping of regime names to canonical regimes.
         regime_names_to_ids: Immutable mapping of regime names to codes.
+        memory: Admission owner of the budgeted route.
 
     Returns:
-        Each agent's role code.
+        Each agent's role code, with the next memory.
 
     Raises:
         InvalidInitialConditionsError: An agent starts with no role in a
@@ -1394,24 +1404,24 @@ def _initial_own_member(
 
     declared = initial_conditions.get("own_member")
     if declared is None:
-        occupied = sorted(
-            name
-            for name in collective_names
-            if name in starts_needing_a_role
-            and bool(
-                run_simulation_operation(
-                    memory=memory,
-                    function=population_operations.regime_is_occupied,
-                    arguments=frozendict(
-                        {
-                            "regime_ids": regime_ids,
-                            "regime_id": regime_names_to_ids[name],
-                        }
-                    ),
-                    agent_arg_names=("regime_ids",),
-                )
+        occupied = []
+        for name in collective_names:
+            if name not in starts_needing_a_role:
+                continue
+            is_occupied, memory = run_simulation_operation(
+                memory=memory,
+                function=population_operations.regime_is_occupied,
+                arguments=frozendict(
+                    {
+                        "regime_ids": regime_ids,
+                        "regime_id": regime_names_to_ids[name],
+                    }
+                ),
+                agent_arg_names=("regime_ids",),
             )
-        )
+            if bool(is_occupied):
+                occupied.append(name)
+        occupied.sort()
         if occupied:
             reachable_routes = sorted(
                 {name for start in occupied for name in starts_needing_a_role[start]}
@@ -1435,7 +1445,7 @@ def _initial_own_member(
             agent_outputs=True,
         )
 
-    own_member, roles_known = run_simulation_operation(
+    (own_member, roles_known), memory = run_simulation_operation(
         memory=memory,
         function=population_operations.canonical_roles,
         arguments=frozendict(
@@ -1461,7 +1471,7 @@ def _initial_own_member(
     # selection always has a leg to find.
     for name in collective_names:
         codes = member_codes[name]
-        mismatch = run_simulation_operation(
+        mismatch, memory = run_simulation_operation(
             memory=memory,
             function=population_operations.role_mismatch,
             arguments=frozendict(
@@ -1482,7 +1492,7 @@ def _initial_own_member(
                 "a valid code may still name a role this regime does not have."
             )
             raise InvalidInitialConditionsError(msg)
-    return own_member
+    return own_member, memory
 
 
 def _merged_regime_params(
@@ -1697,7 +1707,9 @@ def _collect_feasibility_errors(
     memory: SimulationMemory | None = None,
     supplied_frames: SuppliedEntryFrames | None = None,
     original_n_agents: int | None = None,
-) -> tuple[str, ...]:
+) -> tuple[
+    tuple[tuple[str, ...], PreflightActionGrids | None], SimulationMemory | None
+]:
     """Collect errors about action feasibility for each agent.
 
     Args:
@@ -1710,7 +1722,8 @@ def _collect_feasibility_errors(
         ages: TimeAxis for the model.
 
     Returns:
-        Error message strings (empty if everything is feasible).
+        Error message strings (empty if everything is feasible) and the next
+        action grids, with the next memory.
 
     """
     if original_n_agents is not None and (
@@ -1746,7 +1759,7 @@ def _collect_feasibility_errors(
             ages=ages,
             cohorts=cohorts,
         ):
-            msg = _check_regime_feasibility(
+            (msg, action_grid_resolver), memory = _check_regime_feasibility(
                 supplied_frames=supplied_frames,
                 regime=regime_view,
                 regime_name=regime_name,
@@ -1763,7 +1776,7 @@ def _collect_feasibility_errors(
             if msg is not None:
                 errors.append(msg)
 
-    return tuple(errors)
+    return (tuple(errors), action_grid_resolver), memory
 
 
 def _validate_discrete_state_values(
@@ -1829,7 +1842,7 @@ _TARGET_BATCH_BYTES = 256 * 1024 * 1024
 _BYTES_PER_ACTION_ELEMENT = 4
 
 
-def _batched_feasibility_check(
+def _admitted_feasibility_check(
     *,
     feasibility_func: ConstraintFunction | _BoundFeasibility,
     agent_states: frozendict[str, FloatND | IntND],
@@ -1837,6 +1850,56 @@ def _batched_feasibility_check(
     filtered_params: frozendict[ReferenceName, ParamsLeaf],
     flat_actions: frozendict[ActionName, FloatND | IntND],
     memory: SimulationMemory | None = None,
+) -> tuple[BoolND | BoundedResult[BoolND], SimulationMemory | None]:
+    """Check feasibility for all agents, admitted on the budgeted route.
+
+    Args:
+        feasibility_func: Feasibility function for this regime.
+        agent_states: Per-agent state arrays (shape `(n_agents,)` each).
+        action_kwargs: Action arrays from the flat action grid, keyed by name.
+        filtered_params: Parameter values accepted by the feasibility function.
+        flat_actions: Mapping of action names to flat grid arrays (used to compute
+            batch size).
+        memory: Admission owner of the budgeted route.
+
+    Returns:
+        The verdict of `_batched_feasibility_check`, with the next memory.
+
+    """
+    if memory is not None:
+        return _run_profiled_feasibility(
+            memory=memory,
+            function=functools.partial(
+                _batched_feasibility_check, feasibility_func=feasibility_func
+            ),
+            arguments=frozendict(
+                {
+                    "agent_states": agent_states,
+                    "action_kwargs": action_kwargs,
+                    "filtered_params": filtered_params,
+                    "flat_actions": flat_actions,
+                }
+            ),
+        )
+    return (
+        _batched_feasibility_check(
+            feasibility_func=feasibility_func,
+            agent_states=agent_states,
+            action_kwargs=action_kwargs,
+            filtered_params=filtered_params,
+            flat_actions=flat_actions,
+        ),
+        None,
+    )
+
+
+def _batched_feasibility_check(
+    *,
+    feasibility_func: ConstraintFunction | _BoundFeasibility,
+    agent_states: frozendict[str, FloatND | IntND],
+    action_kwargs: frozendict[str, FloatND | IntND],
+    filtered_params: frozendict[ReferenceName, ParamsLeaf],
+    flat_actions: frozendict[ActionName, FloatND | IntND],
 ) -> BoolND | BoundedResult[BoolND]:
     """Check feasibility for all agents, batching to avoid OOM.
 
@@ -1857,21 +1920,6 @@ def _batched_feasibility_check(
         feasible.
 
     """
-    if memory is not None:
-        return _run_profiled_feasibility(
-            memory=memory,
-            function=functools.partial(
-                _batched_feasibility_check, feasibility_func=feasibility_func
-            ),
-            arguments=frozendict(
-                {
-                    "agent_states": agent_states,
-                    "action_kwargs": action_kwargs,
-                    "filtered_params": filtered_params,
-                    "flat_actions": flat_actions,
-                }
-            ),
-        )
     if action_kwargs:
         pointwise_check = functools.partial(
             _is_any_action_feasible,
@@ -1918,7 +1966,7 @@ def _run_profiled_feasibility[Output: BoolND | bool | BoundedResult[BoolND]](
     memory: SimulationMemory,
     function: Callable[..., Output],
     arguments: frozendict[ReferenceName, PytreeValue],
-) -> Output:
+) -> tuple[Output, SimulationMemory | None]:
     """Admit a feasibility DAG through the model-owned producer path."""
     return run_simulation_producer(
         memory=memory, function=function, arguments=arguments
@@ -2077,7 +2125,7 @@ def _check_regime_feasibility(
     action_grid_resolver: PreflightActionGrids | None = None,
     memory: SimulationMemory | None = None,
     supplied_frames: SuppliedEntryFrames | None = None,
-) -> str | None:
+) -> tuple[tuple[str | None, PreflightActionGrids | None], SimulationMemory | None]:
     """Explain which agents of a regime lack every feasible action.
 
     The verdict comes from `_regime_feasibility_mask`; this function only turns
@@ -2099,10 +2147,11 @@ def _check_regime_feasibility(
         memory: Simulation memory budget of the budgeted route.
 
     Returns:
-        An error message string if any agents are infeasible, or None.
+        An error message string if any agents are infeasible, or None, and the
+        next action grids, with the next memory.
 
     """
-    verdict = _regime_feasibility_mask(
+    (verdict, action_grid_resolver), memory = _regime_feasibility_mask(
         supplied_frames=supplied_frames,
         regime=regime,
         regime_name=regime_name,
@@ -2117,13 +2166,13 @@ def _check_regime_feasibility(
         memory=memory,
     )
     if verdict is None:
-        return None
+        return (None, action_grid_resolver), memory
     infeasible_mask = np.logical_not(np.asarray(verdict.feasible))
     infeasible_indices = tuple(np.asarray(verdict.idx_arr)[infeasible_mask].tolist())
     if not infeasible_indices:
-        return None
+        return (None, action_grid_resolver), memory
 
-    per_constraint_admits_any = _per_constraint_feasibility(
+    per_constraint_admits_any, memory = _per_constraint_feasibility(
         regime=regime,
         agent_states=verdict.agent_states,
         regime_params=regime_params,
@@ -2137,7 +2186,7 @@ def _check_regime_feasibility(
     periods, _ = resolve_initial_periods(
         ages=ages, initial_ages=np.asarray(initial_states["age"])[[first]]
     )
-    return _format_infeasibility_message(
+    msg, memory = _format_infeasibility_message(
         infeasible_indices=infeasible_indices,
         regime=regime,
         regime_name=regime_name,
@@ -2148,6 +2197,7 @@ def _check_regime_feasibility(
         regime_params=regime_params,
         memory=memory,
     )
+    return (msg, action_grid_resolver), memory
 
 
 def physical_state_at_row(
@@ -2157,7 +2207,7 @@ def physical_state_at_row(
     row: int,
     regime_params: frozendict[QualifiedName, ParamsLeaf],
     memory: SimulationMemory | None,
-) -> frozendict[StateName, float | str]:
+) -> tuple[frozendict[StateName, float | str], SimulationMemory | None]:
     """Name one agent's state in the coordinates the user declared.
 
     Discrete codes become category labels. Each joint-normal group's internal
@@ -2172,10 +2222,11 @@ def physical_state_at_row(
         memory: Simulation memory budget of the budgeted route.
 
     Returns:
-        Mapping of declared state names to the agent's values.
+        Mapping of declared state names to the agent's values, with the next
+        memory.
 
     """
-    state_df = _replace_joint_coordinates(
+    state_df, memory = _replace_joint_coordinates(
         state_df=pd.DataFrame(
             {name: np.asarray(values)[[row]] for name, values in states.items()}
         ),
@@ -2191,7 +2242,64 @@ def physical_state_at_row(
             if name in regime.simulation.discrete_grids
             else values.iloc[0].item()
         )
-    return frozendict(state)
+    return frozendict(state), memory
+
+
+def _regime_flat_actions(
+    *,
+    regime: Regime,
+    regime_params: frozendict[QualifiedName, ParamsLeaf],
+    summary: _ValidationSummary | None,
+    process_grid_resolver: ProcessGridResolver | None,
+    action_grid_resolver: PreflightActionGrids | None,
+    memory: SimulationMemory | None,
+) -> tuple[
+    tuple[frozendict[ActionName, FloatND | IntND], PreflightActionGrids | None],
+    SimulationMemory | None,
+]:
+    """Build a regime's flat action product from its concrete state-action space.
+
+    Returns:
+        The flat action product and the next action grids, with the next memory.
+
+    """
+    action_names = tuple(regime.solution.action_names)
+
+    # Build the state-action space with runtime-supplied grid points
+    # substituted. The base grid's `to_jax()` raises for runtime-supplied
+    # `IrregSpacedGrid`s declared with `pass_points_at_runtime=True`, so the
+    # validator must read points from `state_action_space(regime_params=...)`.
+    flat_regime_params = regime_params
+    if summary is None:
+        state_action_space = regime.solution.state_action_space(
+            regime_params=flat_regime_params,
+            process_grid_resolver=process_grid_resolver,
+        )
+    else:
+        state_action_space, memory = summary.state_action_space(
+            regime=regime, params=flat_regime_params, memory=memory
+        )
+    action_grids: dict[ActionName, FloatND | IntND] = {
+        **state_action_space.discrete_actions,
+        **state_action_space.continuous_actions,
+    }
+    # An action-free regime has exactly one (empty) action combination, so its
+    # constraints are evaluated on states and parameters alone.
+    if not action_names:
+        flat_actions: frozendict[ActionName, FloatND | IntND] = frozendict()
+    elif action_grid_resolver is None:
+        flat_actions = _build_flat_action_grid(
+            action_names=action_names, grids=frozendict(action_grids)
+        )
+    else:
+        flat_actions, action_grid_resolver, memory = action_grid_resolver.resolve(
+            action_names=action_names,
+            grids=frozendict(action_grids),
+            retained_arrays=(state_action_space.states, state_action_space.actions),
+            memory=memory,
+        )
+
+    return (flat_actions, action_grid_resolver), memory
 
 
 def _regime_feasibility_mask(  # noqa: C901, PLR0912
@@ -2208,7 +2316,10 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
     action_grid_resolver: PreflightActionGrids | None = None,
     memory: SimulationMemory | None = None,
     supplied_frames: SuppliedEntryFrames | None = None,
-) -> _RegimeFeasibility | None:
+) -> tuple[
+    tuple[_RegimeFeasibility | None, PreflightActionGrids | None],
+    SimulationMemory | None,
+]:
     """Decide for each agent of a regime whether some action combination is feasible.
 
     Args:
@@ -2228,45 +2339,21 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
 
     Returns:
         The per-agent verdict with the operands diagnostics reuse, or `None`
-        when the verdict was reduced into `summary`.
+        when the verdict was reduced into `summary`, and the next action grids,
+        with the next memory.
 
     """
     feasibility_func = _regime_feasibility_function(regime=regime, memory=memory)
     accepted = get_union_of_args(feasibility_func)
 
-    action_names = tuple(regime.solution.action_names)
-
-    # Build the state-action space with runtime-supplied grid points
-    # substituted. The base grid's `to_jax()` raises for runtime-supplied
-    # `IrregSpacedGrid`s declared with `pass_points_at_runtime=True`, so the
-    # validator must read points from `state_action_space(regime_params=...)`.
-    flat_regime_params = regime_params
-    state_action_space = (
-        regime.solution.state_action_space(
-            regime_params=flat_regime_params,
-            process_grid_resolver=process_grid_resolver,
-        )
-        if summary is None
-        else summary.state_action_space(regime=regime, params=flat_regime_params)
+    (flat_actions, action_grid_resolver), memory = _regime_flat_actions(
+        regime=regime,
+        regime_params=regime_params,
+        summary=summary,
+        process_grid_resolver=process_grid_resolver,
+        action_grid_resolver=action_grid_resolver,
+        memory=memory,
     )
-    action_grids: dict[ActionName, FloatND | IntND] = {
-        **state_action_space.discrete_actions,
-        **state_action_space.continuous_actions,
-    }
-    # An action-free regime has exactly one (empty) action combination, so its
-    # constraints are evaluated on states and parameters alone.
-    if not action_names:
-        flat_actions: frozendict[ActionName, FloatND | IntND] = frozendict()
-    elif action_grid_resolver is None:
-        flat_actions = _build_flat_action_grid(
-            action_names=action_names, grids=frozendict(action_grids)
-        )
-    else:
-        flat_actions = action_grid_resolver.resolve(
-            action_names=action_names,
-            grids=frozendict(action_grids),
-            retained_arrays=(state_action_space.states, state_action_space.actions),
-        )
 
     filtered_params = {k: v for k, v in regime_params.items() if k in accepted}
     # Simulate state set: a carried pair state is a leaf of the feasibility
@@ -2281,7 +2368,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
         selected_names = [name for name in state_names if name in accepted]
         if needs_age:
             selected_names.append("age")
-        agent_states = run_simulation_operation(
+        agent_states, memory = run_simulation_operation(
             memory=memory,
             function=_gather_feasibility_inputs,
             arguments=frozendict(
@@ -2333,7 +2420,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
             )
 
     if supplied_frames is not None:
-        physical = supplied_frames.physical_inputs(
+        physical, memory = supplied_frames.physical_inputs(
             ages=ages,
             regime=regime,
             regime_name=regime_name,
@@ -2358,7 +2445,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
 
     if agent_states:
         try:
-            any_feasible = _batched_feasibility_check(
+            any_feasible, memory = _admitted_feasibility_check(
                 feasibility_func=feasibility_func,
                 agent_states=frozendict(agent_states),
                 action_kwargs=frozendict(action_kwargs),
@@ -2377,44 +2464,49 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
             any_feasible=any_feasible, regime=regime, regime_name=regime_name
         )
         if summary is not None:
-            summary.append(
+            memory = summary.append(
                 function=_agent_feasibility_flag,
                 arguments=frozendict({"feasible": any_feasible}),
+                memory=memory,
             )
-            return None
+            return (None, action_grid_resolver), memory
         feasible = jnp.asarray(any_feasible, dtype=bool)
     else:
         # No per-agent varying states: feasibility is identical for all agents.
-        result = _evaluate_constant_feasibility(
+        result, memory = _admitted_constant_feasibility(
             feasibility_func=cast("ConstraintFunction", feasibility_func),
             action_kwargs=frozendict(action_kwargs),
             params=frozendict(filtered_params),
             memory=memory,
         )
         if summary is not None:
-            summary.append(
+            memory = summary.append(
                 function=_constant_feasibility_flag,
                 arguments=frozendict({"feasible": result}),
+                memory=memory,
             )
-            return None
+            return (None, action_grid_resolver), memory
         feasible = jnp.full(
             len(agent_indices), bool(np.any(np.asarray(result))), dtype=bool
         )
 
     # The summary route returned above, so the serial index array is present.
-    return _RegimeFeasibility(
-        feasible=_admit_composition_decided_starts(
-            feasible=feasible,
-            regime=regime,
-            initial_states=initial_states,
-            agent_indices=agent_indices,
-            ages=ages,
+    return (
+        _RegimeFeasibility(
+            feasible=_admit_composition_decided_starts(
+                feasible=feasible,
+                regime=regime,
+                initial_states=initial_states,
+                agent_indices=agent_indices,
+                ages=ages,
+            ),
+            agent_states=frozendict(agent_states),
+            flat_actions=flat_actions,
+            idx_arr=cast("Int1D | ReadOnlyHostArray", idx_arr),
+            state_names=tuple(state_names),
         ),
-        agent_states=frozendict(agent_states),
-        flat_actions=flat_actions,
-        idx_arr=cast("Int1D | ReadOnlyHostArray", idx_arr),
-        state_names=tuple(state_names),
-    )
+        action_grid_resolver,
+    ), memory
 
 
 def _admit_composition_decided_starts(
@@ -2514,24 +2606,25 @@ def _admits_any_action(
     action_kwargs: frozendict[str, FloatND | IntND],
     params: frozendict[ReferenceName, ParamsLeaf],
     memory: SimulationMemory | None = None,
-) -> bool:
+) -> tuple[bool, SimulationMemory | None]:
     """Return True iff the feasibility function admits ≥ 1 action under params."""
-    result = _evaluate_constant_feasibility(
+    result, memory = _admitted_constant_feasibility(
         feasibility_func=feasibility_func,
         action_kwargs=action_kwargs,
         params=params,
         memory=memory,
     )
-    return bool(np.any(np.asarray(result))) if action_kwargs else bool(result)
+    admits = bool(np.any(np.asarray(result))) if action_kwargs else bool(result)
+    return admits, memory
 
 
-def _evaluate_constant_feasibility(
+def _admitted_constant_feasibility(
     *,
     feasibility_func: ConstraintFunction,
     action_kwargs: frozendict[str, FloatND | IntND],
     params: frozendict[ReferenceName, ParamsLeaf],
     memory: SimulationMemory | None = None,
-) -> BoolND | bool:
+) -> tuple[BoolND | bool, SimulationMemory | None]:
     """Evaluate a cohort-constant predicate with its full per-action output profile."""
     if memory is not None:
         return _run_profiled_feasibility(
@@ -2541,6 +2634,23 @@ def _evaluate_constant_feasibility(
             ),
             arguments=frozendict({"action_kwargs": action_kwargs, "params": params}),
         )
+    return (
+        _evaluate_constant_feasibility(
+            feasibility_func=feasibility_func,
+            action_kwargs=action_kwargs,
+            params=params,
+        ),
+        None,
+    )
+
+
+def _evaluate_constant_feasibility(
+    *,
+    feasibility_func: ConstraintFunction,
+    action_kwargs: frozendict[str, FloatND | IntND],
+    params: frozendict[ReferenceName, ParamsLeaf],
+) -> BoolND | bool:
+    """Evaluate a cohort-constant predicate, per action when there are actions."""
     if action_kwargs:
         return cast(
             "BoolND",
@@ -2635,7 +2745,7 @@ def _per_constraint_feasibility(
     idx_arr: Int1D | ReadOnlyHostArray,
     infeasible_indices: tuple[int, ...],
     memory: SimulationMemory | None = None,
-) -> frozendict[str, np.ndarray]:
+) -> tuple[frozendict[str, np.ndarray], SimulationMemory | None]:
     """Per-constraint feasibility for the infeasible agents.
 
     For each constraint, returns a boolean array (one entry per infeasible
@@ -2652,12 +2762,12 @@ def _per_constraint_feasibility(
     constraints = regime.simulation.constraints
     functions = regime.simulation.functions
     if not constraints or not agent_states:
-        return frozendict()
+        return frozendict(), memory
 
     infeasible_positions = np.flatnonzero(
         np.isin(np.asarray(idx_arr), np.asarray(infeasible_indices))
     )
-    infeasible_states = run_simulation_operation(
+    infeasible_states, memory = run_simulation_operation(
         memory=memory,
         function=_gather_feasibility_inputs,
         arguments=frozendict(
@@ -2687,7 +2797,7 @@ def _per_constraint_feasibility(
         n = len(infeasible_indices)
         if not single_states:
             # Action-only / parameter-only constraint — identical for all agents.
-            admits_any = _admits_any_action(
+            admits_any, memory = _admits_any_action(
                 feasibility_func=single_feasibility,
                 action_kwargs=frozendict(single_actions),
                 params=frozendict(single_params),
@@ -2695,7 +2805,7 @@ def _per_constraint_feasibility(
             )
             out[name] = np.full(n, admits_any, dtype=bool)
             continue
-        any_feasible = _batched_feasibility_check(
+        any_feasible, memory = _admitted_feasibility_check(
             feasibility_func=single_feasibility,
             agent_states=frozendict(single_states),
             action_kwargs=frozendict(single_actions),
@@ -2704,7 +2814,7 @@ def _per_constraint_feasibility(
             memory=memory,
         )
         out[name] = np.asarray(any_feasible)
-    return frozendict(out)
+    return frozendict(out), memory
 
 
 def _raise_feasibility_type_error(
@@ -2768,7 +2878,7 @@ def _replace_joint_coordinates(
     regime: Regime,
     regime_params: frozendict[QualifiedName, ParamsLeaf],
     memory: SimulationMemory | None,
-) -> pd.DataFrame:
+) -> tuple[pd.DataFrame, SimulationMemory | None]:
     """Replace each joint-normal group's standard coordinates by physical states.
 
     Args:
@@ -2779,7 +2889,7 @@ def _replace_joint_coordinates(
 
     Returns:
         The frame with every group's declared physical states in place of its
-        internal standard coordinates.
+        internal standard coordinates, with the next memory.
 
     """
     for group, process in joint_normal_declarations(regime.simulation.grids).items():
@@ -2803,11 +2913,11 @@ def _replace_joint_coordinates(
             physical = _evaluate_admitted_transition_producer(
                 function=transform, arguments=frozendict(arguments), memory=memory
             )
-            memory.hold(tree=physical)
+            memory = memory.with_held(tree=physical)
         for dimension, name in enumerate(process.states):
             state_df[name] = np.asarray(physical)[:, dimension]
         state_df = state_df.drop(columns=list(names))
-    return state_df
+    return state_df, memory
 
 
 def _format_infeasibility_message(
@@ -2821,7 +2931,7 @@ def _format_infeasibility_message(
     period: int,
     regime_params: frozendict[QualifiedName, ParamsLeaf],
     memory: SimulationMemory | None,
-) -> str:
+) -> tuple[str, SimulationMemory | None]:
     """Format an error message for infeasible agents.
 
     Args:
@@ -2841,7 +2951,7 @@ def _format_infeasibility_message(
             constraints jointly reject the action set.
 
     Returns:
-        Formatted error message string.
+        Formatted error message string, with the next memory.
 
     """
     # Build DataFrame of infeasible agents' states
@@ -2855,7 +2965,7 @@ def _format_infeasibility_message(
     )
     state_df.index.name = "agent"
 
-    state_df = _replace_joint_coordinates(
+    state_df, memory = _replace_joint_coordinates(
         state_df=state_df, regime=regime, regime_params=regime_params, memory=memory
     )
 
@@ -2893,7 +3003,7 @@ def _format_infeasibility_message(
         f"{table_str}\n\n"
         f"No action combination satisfies all constraints jointly for "
         f"these initial states."
-    )
+    ), memory
 
 
 def _build_flat_action_grid(

@@ -102,25 +102,26 @@ def test_replay_payload_preserves_nested_leaf_identity_and_container_structure()
     ]
     assert len({read.target for read in reads}) == 2
     assert all(read.target.artifact_key == SIMULATION_POLICY for read in reads)
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=2,
         devices=(jax.devices()[0],),
         reads_by_unit=frozendict({"couple": reads}),
         release_enabled=True,
     )
-    placed = place_replay_payload(
+    placed, owner, _ = place_replay_payload(
         payload=payload,
         key=SIMULATION_POLICY,
         period=2,
         regime="couple",
         core="replay",
         owner=owner,
+        memory=None,
     )
     assert jax.tree.structure(placed) == jax.tree.structure(payload)
     for actual, original in zip(
         jax.tree.leaves(placed), jax.tree.leaves(payload), strict=True
     ):
         assert actual is original
-    owner.commit(unit="couple", outputs=placed)
+    owner = owner.commit(unit="couple", outputs=placed)
     owner.finish()
     assert all(not leaf.is_deleted() for leaf in jax.tree.leaves(payload))

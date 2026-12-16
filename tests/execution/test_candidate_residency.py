@@ -29,7 +29,7 @@ def test_candidates_query_only_their_own_live_alias_groups(
     *, consumes: tuple[Hashable, ...], expected: int
 ) -> None:
     """An independent two-device allocation sum includes concurrent output."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict(
             {
                 (1, "producer"): (),

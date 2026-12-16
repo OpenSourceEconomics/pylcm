@@ -139,7 +139,7 @@ def test_draw_ids_are_constructed_inside_the_admitted_numerical_body(
         capture.setattr(jnp, "asarray", guard)
         with pytest.raises(_UnadmittedAllocationError):
             jnp.asarray(list(ids.values()))
-        actual = draw_key_from_dict(
+        actual, _ = draw_key_from_dict(
             d=probabilities, regime_names_to_ids=ids, keys=keys, memory=memory
         )
     np.testing.assert_array_equal(actual, expected)

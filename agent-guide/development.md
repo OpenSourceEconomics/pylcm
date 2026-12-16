@@ -16,6 +16,24 @@
   `list`, an array constructor or `enumerate` under `src/`; a deliberate one
   carries `# noqa: MORxxx - <reason>`. The same check covers direct iteration
   and comprehensions over mappings and their views throughout the source tree.
+- A set has no order at all, and the iteration order of a set of names changes
+  with the interpreter's hash seed, so it differs between two processes. Never
+  turn a set into a `tuple` or `list`, a joined or formatted string, or the
+  order of a loop that appends, yields, raises or returns; take the order from
+  a declared tuple of names
+  (`tuple(name for name in declared if name in a_set)`), from a signature
+  (`inspect.signature(func).parameters`), or sort at an I/O boundary such as an
+  error message. A single element is taken by unpacking (`(only,) = a_set`),
+  not by `next(iter(a_set))`. The same hook reports these as `MOR006`; it knows
+  a set from its annotation, its construction, and the attributes and functions
+  every declaration under `src` types as a set. A set that only fills a
+  mapping (a dict comprehension, or a loop that assigns by key) is not reported,
+  because readers take values from a mapping by name; do not compute traced
+  values in such a comprehension inside a traced function, where the set order
+  would become the order of the operations. Wherever a user can see the mapping
+  (a result, the graph, the fixed parameters), fill it in a declared order all
+  the same. The files the hook still skips are listed at the hook in
+  `.pre-commit-config.yaml`.
 - Inside the engine (`src/_lcm`) an annotation names the concrete
   `frozendict[K, V]`; `Mapping` and `MutableMapping` stay in the public package
   `src/lcm`. The `engine-mapping-annotations` hook
@@ -29,6 +47,50 @@
 - Public annotations (`src/lcm`) use `Mapping` for read-only dict-like interfaces;
   engine annotations name `frozendict` (see the check above)
 - User-provided dicts in `Regime` are automatically wrapped in `frozendict`
+
+#### Accepted exceptions to "no state changes after construction"
+
+Inside the engine core no object changes after construction: a value changes by being
+returned anew. The `immutable-boundaries` hook (`tests/ci/immutable_boundaries.py`)
+enforces this. Three objects are accepted exceptions. Each changing line carries a
+`# noqa: IMMxxx - <reason>` that names the exception; the gate has no class-level
+exemption.
+
+- **`PendingSolveWork`** (`src/_lcm/execution/pending_work.py`). Reason: within one
+  kernel call a core must wait for device work that earlier cores of the same call
+  started. The kernel decides the order of its cores and the loop does not run in
+  between, so only an object shared by the engine's core wrappers can carry that
+  without changing the solver contract. Safe because, each pinned by a test in
+  `tests/execution/test_pending_solve_work.py`:
+  - the solve loop makes one per budgeted solve and never reuses it; an unbudgeted
+    solve makes none;
+  - only the loop and `PlannedCore` hold it, under the private field `_pending_work`;
+    no public name reaches it from any argument a solver kernel receives;
+  - it refuses a call from any thread but the one that created it;
+  - the solve closes it in a `finally`, so a kernel error leaves no record behind.
+
+  The policy-query kernel makes its own owner for one kernel call and closes it in a
+  `finally`. Python hides nothing: a solver author who reads private attributes, or
+  walks `gc.get_referents`, still reaches the owner.
+- **`CanonicalGenerationCache._live`** (`src/_lcm/solution/generation.py`). A
+  `weakref.WeakValueDictionary` that keeps custody of an evicted generation exactly as
+  long as a result still holds it, so memory accounting (`roots()`) still sees its
+  buffers. Safe because one `Model` owns the cache, every read and write happens under
+  the cache's `RLock`, `roots()` hands out a tuple snapshot rather than the mapping, and
+  an entry disappears with the last strong reference to its generation. A test pins that
+  `roots()` includes a published generation's buffers; the lock and the weak release are
+  not pinned by a test.
+- **`_REPLICAS`** (`src/_lcm/simulation/memory.py`). A module-level dict of replicas of
+  single-device operands on the agent mesh, keyed by source buffer. Reason: on GPU every
+  copy of a buffer to other devices leaves a usage event on the source that is freed
+  only with the source (jax-ml/jax#42433), so copying a long-lived operand on every
+  call grows host memory without bound. Safe because a weakref callback drops an entry
+  with its source, a hit is served only while the source is still the same object and
+  the replica is not deleted, and the cache never keeps the source alive. Tests in
+  `tests/simulation/test_eager_operation_placement.py` pin that repeated operations
+  read the same replica and that the replica does not keep its operand alive. It has no
+  lock; that it is only used from one thread is not pinned by a test. It goes when the
+  JAX issue is fixed or the model places its long-lived operands once.
 
 ### Type System
 

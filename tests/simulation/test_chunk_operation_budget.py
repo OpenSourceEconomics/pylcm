@@ -68,7 +68,7 @@ def test_chunk_operation_admits_before_allocation_and_preserves_outputs(
             jnp.zeros(3)
         with pytest.raises(ExecutionPlanningError):
             function(**arguments_by_name[operation], memory=low)
-    actual = function(**arguments_by_name[operation], memory=generous)
+    actual, _ = function(**arguments_by_name[operation], memory=generous)
     for observed, expected in zip(
         jax.tree.leaves(actual),
         jax.tree.leaves(expected_by_name[operation]),
@@ -85,8 +85,9 @@ def test_dynamic_population_slices_share_one_compilation() -> None:
     memory = _memory(inputs=values, budget=1_000_000)
     module = importlib.import_module("_lcm.simulation.chunk_operations")
     for start in (0, 3, 6):
-        actual = module.slice_population(
+        actual, memory = module.slice_population(
             array=values, start=start, width=3, memory=memory
         )
         np.testing.assert_array_equal(actual, np.arange(start, start + 3))
+    assert memory is not None
     assert len(memory.operations.cache) == 1

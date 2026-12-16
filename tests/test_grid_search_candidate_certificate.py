@@ -874,7 +874,6 @@ def test_streamed_reducer_sources_are_literal_certificate_obligations() -> None:
     assert isinstance(_parse("src/_lcm/egm/published_policy.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/simulation/runtime.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/simulation/operand_placement.py"), ast.Module)
-    assert isinstance(_parse("src/_lcm/simulation/unit_executor.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/simulation/host_operations.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/simulation/memory.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/simulation/membership.py"), ast.Module)
@@ -2432,8 +2431,9 @@ def test_reassigning_taste_keys_changes_the_public_candidate(
 
     def reassigned_keys(
         **kwargs: Unpack[_TasteKeyArguments],
-    ) -> PRNGKeyND:
-        return jnp.roll(original(**kwargs), 1, axis=0)
+    ) -> tuple[PRNGKeyND, SimulationMemory | None]:
+        keys, memory = original(**kwargs)
+        return jnp.roll(keys, 1, axis=0), memory
 
     monkeypatch.setattr(
         taste_stream_module, "generate_taste_shock_keys", reassigned_keys

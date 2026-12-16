@@ -781,7 +781,8 @@ def _resolved_order(
 ) -> tuple[str, ...]:
     """Require `order` to name each program once; fill it for a single program."""
     if not order and len(names) == 1:
-        return tuple(names)
+        (only,) = names
+        return (only,)
     if type(order) is not tuple:
         msg = f"core_program_order() must return a tuple; got {type(order).__name__}."
         raise TypeError(msg)
@@ -913,10 +914,13 @@ def select_programs(
         }
     )
     if not selected:
+        # Shown in a message: sorted at the message boundary, by repr as keys
+        # have no order of their own.
+        shown_keys = sorted(selected_artifact_keys, key=repr)  # noqa: MOR006 - message; repr order
         msg = (
             "No core program is dispatched with "
             f"retain_replay={retain_replay!r} and selected_artifact_keys="
-            f"{selected_artifact_keys!r}: the graph declares scopes "
+            f"{shown_keys!r}: the graph declares scopes "
             f"{ {name: program.scope.value for name, program in graph.items()}!r}."
         )
         raise ValueError(msg)

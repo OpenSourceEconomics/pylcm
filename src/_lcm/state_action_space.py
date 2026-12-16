@@ -92,6 +92,6 @@ def _validate_all_states_present(
         too_many = provided_state_names - required_state_names
         raise ValueError(
             "You need to provide an initial array for each state variable in the "
-            f"regime.\n\nMissing initial states: {missing}\n",
-            f"Provided variables that are not states: {too_many}",
+            f"regime.\n\nMissing initial states: {sorted(missing)}\n",
+            f"Provided variables that are not states: {sorted(too_many)}",
         )

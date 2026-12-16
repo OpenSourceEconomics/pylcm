@@ -20,11 +20,11 @@ def prepare_current_iid_keys(
     agent_slice: slice,
     original_n_agents: int,
     memory: SimulationMemory | None,
-) -> frozendict[str, PRNGKeyND]:
+) -> tuple[frozendict[str, PRNGKeyND], SimulationMemory | None]:
     """Retain row/period/name addresses without materializing physical draws."""
     keys = {}
     for name in names:
-        keys[name] = run_simulation_operation(
+        keys[name], memory = run_simulation_operation(
             memory=memory,
             function=draw_window_keys,
             arguments=frozendict(
@@ -45,5 +45,5 @@ def prepare_current_iid_keys(
             agent_outputs=True,
         )
         if memory is not None:
-            memory.hold(tree=frozendict(keys))
-    return frozendict(keys)
+            memory = memory.with_held(tree=frozendict(keys))
+    return frozendict(keys), memory

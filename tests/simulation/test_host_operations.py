@@ -301,18 +301,18 @@ def test_constant_membership_outputs_keep_the_actual_ordered_agent_layout() -> N
         sharding = jax.NamedSharding(mesh, jax.P("X"))
         regimes = jax.device_put(np.arange(6, dtype=np.int32), sharding)
         roles = jax.device_put(np.arange(10, 16, dtype=np.int32), sharding)
-        expected = initialize_agent_membership(
+        expected, _ = initialize_agent_membership(
             initial_regime_ids=regimes,
             initial_own_member=roles,
         )
-        memory = SimulationMemory(
+        memory = SimulationMemory.open(
             budget_bytes=2**24,
             devices=tuple(devices),
             agent_devices=ordered,
             operations=operations,
             inputs=measure_buffer_footprint(tree=(regimes, roles, expected)),
         )
-        actual = initialize_agent_membership(
+        actual, _ = initialize_agent_membership(
             initial_regime_ids=regimes,
             initial_own_member=roles,
             memory=memory,
@@ -327,7 +327,6 @@ def test_constant_membership_outputs_keep_the_actual_ordered_agent_layout() -> N
         np.testing.assert_array_equal(actual[1], np.full(6, -1, dtype=np.int32))
         np.testing.assert_array_equal(regimes, np.arange(6, dtype=np.int32))
         np.testing.assert_array_equal(roles, np.arange(10, 16, dtype=np.int32))
-        memory.close_unit()
     assert len(operations.cache) == 2
 
 

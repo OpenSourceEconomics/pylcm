@@ -47,9 +47,9 @@ def profiled_transition_counts(
     prev_regime_ids: Int1D,
     new_regime_ids: Int1D,
     sorted_ids: tuple[int, ...],
-) -> tuple[tuple[int, ...], ...]:
+) -> tuple[tuple[tuple[int, ...], ...], SimulationMemory]:
     """Return host counts after admitting the exact current diagnostic operation."""
-    counts = memory.run(
+    counts, memory = memory.run(
         function=transition_counts,
         arguments=frozendict(
             {
@@ -60,7 +60,7 @@ def profiled_transition_counts(
         agent_arg_names=("prev_regime_ids", "new_regime_ids"),
         static_arguments=frozendict({"sorted_ids": sorted_ids}),
     )
-    return tuple(tuple(row) for row in counts.tolist())
+    return tuple(tuple(row) for row in counts.tolist()), memory
 
 
 @dataclass(frozen=True, kw_only=True)

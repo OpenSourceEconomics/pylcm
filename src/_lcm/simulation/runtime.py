@@ -2,6 +2,7 @@
 
 import dataclasses
 import math
+import operator
 import threading
 from collections.abc import Callable, Hashable
 from concurrent.futures import Future
@@ -44,6 +45,8 @@ from _lcm.simulation.chunk_profile_cache import ProfileCacheToken
 from _lcm.simulation.host_operations import (
     ProfiledSimulationOperations,
     _abstract_operand,
+    same_value,
+    store_entry,
 )
 from _lcm.simulation.operand_placement import (
     AgentArgumentNames,
@@ -71,7 +74,7 @@ from _lcm.solution.backward_induction import (
 )
 from _lcm.solution.solve_phase_records import nested_phase
 from _lcm.typing import ArgumentTree, HostArray, PytreeValue, ShapeDtypePytree
-from _lcm.utils.containers import without_key
+from _lcm.utils.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
 
@@ -165,13 +168,13 @@ class SimulationRuntime:
     )
     """Pure host-operation executable profiles, without call-owned arrays."""
 
-    _cache: frozendict[Hashable, CompiledSimulationProgram] = dataclasses.field(
-        default=frozendict(), init=False, repr=False
+    _cache: SharedCache[Hashable, CompiledSimulationProgram] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False
     )
     """Executable identities containing abstract metadata only."""
 
-    _routes: frozendict[Hashable, _PreparedRoute] = dataclasses.field(
-        default=frozendict(), init=False, repr=False
+    _routes: SharedCache[Hashable, _PreparedRoute] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False
     )
     """Static preparation an exact repeat of one abstract signature reuses.
 
@@ -186,16 +189,16 @@ class SimulationRuntime:
     its own empty `routes`.
     """
 
-    _in_flight: frozendict[Hashable, Future[CompiledSimulationProgram]] = (
-        dataclasses.field(default=frozendict(), init=False, repr=False)
+    _in_flight: SharedCache[Hashable, Future[CompiledSimulationProgram]] = (
+        dataclasses.field(default_factory=SharedCache, init=False, repr=False)
     )
     """Transient shared results for keys whose candidates are being compiled."""
 
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock, repr=False)
     """Protect cache ownership and publication while compilation runs outside it.
 
-    Writers replace the private snapshots under it through `_store`; readers
-    take a snapshot without it.
+    It makes a lookup and the registration of a compilation one step; the
+    caches replace their own snapshots, and readers take one without it.
     """
 
     profile_cache_token: ProfileCacheToken = dataclasses.field(
@@ -219,29 +222,12 @@ class SimulationRuntime:
     @property
     def cache(self) -> frozendict[Hashable, CompiledSimulationProgram]:
         """The compiled programs published so far."""
-        return self._cache
+        return self._cache.entries
 
     @property
     def routes(self) -> frozendict[Hashable, _PreparedRoute]:
         """The prepared routes published so far."""
-        return self._routes
-
-    def _store(
-        self,
-        *,
-        cache: frozendict[Hashable, CompiledSimulationProgram] | None = None,
-        routes: frozendict[Hashable, _PreparedRoute] | None = None,
-        in_flight: frozendict[Hashable, Future[CompiledSimulationProgram]]
-        | None = None,
-    ) -> None:
-        """Replace the given snapshots; the caller holds `lock`."""
-        for name, value in (
-            ("_cache", cache),
-            ("_routes", routes),
-            ("_in_flight", in_flight),
-        ):
-            if value is not None:
-                object.__setattr__(self, name, value)
+        return self._routes.entries
 
     def dispatch(
         self,
@@ -376,8 +362,7 @@ class SimulationRuntime:
             operand_signature=signature,
             compiled=compiled,
         )
-        with self.lock:
-            self._store(routes=self._routes | {key: route})
+        store_entry(cache=self._routes, key=key, value=route)
 
     def prepare(
         self,
@@ -611,7 +596,7 @@ class SimulationRuntime:
             owns_compilation = future is None
             if future is None:
                 future = Future()
-                self._store(in_flight=self._in_flight | {key: future})
+                store_entry(cache=self._in_flight, key=key, value=future)
         if not owns_compilation:
             return future.result()
         try:
@@ -634,14 +619,12 @@ class SimulationRuntime:
                 compiled = _with_compiler_memory(compiled=compiled)
         except BaseException as error:
             with self.lock:
-                self._store(in_flight=without_key(mapping=self._in_flight, key=key))
+                self._in_flight.discard(selected=partial(operator.eq, key))
                 future.set_exception(error)
             raise
         with self.lock:
-            self._store(
-                cache=self._cache | {key: compiled},
-                in_flight=without_key(mapping=self._in_flight, key=key),
-            )
+            store_entry(cache=self._cache, key=key, value=compiled)
+            self._in_flight.discard(selected=partial(operator.eq, key))
             future.set_result(compiled)
         return compiled
 
@@ -660,9 +643,7 @@ class SimulationRuntime:
                 widths=frozendict(widths),
             )
         )
-        with self.lock:
-            if key not in self._cache:
-                self._store(cache=self._cache | {key: compiled})
+        self._cache.get_or_build(key=key, build=partial(same_value, compiled))
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -1021,6 +1002,20 @@ def execute_simulation_program(
     if programs.executor is None:
         msg = "Simulation programs require a call-local executor before dispatch."
         raise ExecutionPlanningError(msg)
+    return programs.executor.dispatch(
+        program=simulation_family_program(
+            programs=programs, family=family, period=period
+        ),
+        arguments=arguments,
+        period=period,
+        n_agents=n_agents,
+    )
+
+
+def simulation_family_program(
+    *, programs: SimulationPrograms, family: str, period: int
+) -> CoreProgram:
+    """Return one family's published program for `period`."""
     families = {
         "decision": programs.forward_decision,
         "transition": programs.transition,
@@ -1034,12 +1029,7 @@ def execute_simulation_program(
         "exit_full": programs.exit_full,
         "exit_participating": programs.exit_participating,
     }
-    return programs.executor.dispatch(
-        program=families[family][period],
-        arguments=arguments,
-        period=period,
-        n_agents=n_agents,
-    )
+    return families[family][period]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

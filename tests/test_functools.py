@@ -157,7 +157,7 @@ def test_allow_only_kwargs_too_many_args() -> None:
     def f(a: int, /, b: int) -> int:
         return a + b
 
-    too_many_match = re.escape("Expected arguments: ['a', 'b'], got extra: {'c'}")
+    too_many_match = re.escape("Expected arguments: ['a', 'b'], got extra: ['c']")
     with pytest.raises(ValueError, match=too_many_match):
         allow_only_kwargs(func=f)(a=1, b=2, c=3)
 
@@ -167,7 +167,7 @@ def test_allow_only_kwargs_too_few_args() -> None:
     def f(a: int, /, b: int) -> int:
         return a + b
 
-    too_few_match = re.escape("Expected arguments: ['a', 'b'], missing: {'b'}")
+    too_few_match = re.escape("Expected arguments: ['a', 'b'], missing: ['b']")
     with pytest.raises(ValueError, match=too_few_match):
         allow_only_kwargs(func=f)(a=1)
 

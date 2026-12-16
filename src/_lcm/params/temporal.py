@@ -34,7 +34,8 @@ def validate_temporal_variants(
 ) -> frozenset[str]:
     """Require one temporal meaning for every parameter shared by variants."""
     names = frozenset().union(*(temporal_parameter_names(func) for func in functions))
-    for param in names:
+    # Which parameter is refused first: sorted at the message boundary.
+    for param in sorted(names):
         for func in functions:
             if param in temporal_parameter_names(func) and time_index_names(
                 func=func, array_param_name=param

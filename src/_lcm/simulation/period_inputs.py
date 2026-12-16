@@ -14,6 +14,7 @@ from _lcm.execution.value_transfer import (
     ValueInputChannel,
 )
 from _lcm.regime_building.gated_edges import edge_may_fold_at_period
+from _lcm.simulation.memory import SimulationMemory, read_value
 from _lcm.simulation.output_types import mapping_of
 from _lcm.simulation.replay_inputs import PreparedReplayReader, replay_payload_reads
 from _lcm.simulation.value_reads import PeriodSimulationReads
@@ -194,25 +195,38 @@ def acquire_gate_inputs(
     *,
     reads: tuple[ValueRead, ...],
     owner: PeriodSimulationReads,
+    memory: SimulationMemory | None,
     name: str,
     values: StoredValues,
-) -> frozendict[str, frozendict[str, jax.Array]]:
+) -> tuple[
+    frozendict[str, frozendict[str, jax.Array]],
+    PeriodSimulationReads,
+    SimulationMemory | None,
+]:
     """Acquire raw leaves into the exact argument paths the adapters consume.
 
-    Every occurrence reads the original stored artifact. The owner shares its
+    Every occurrence reads the original stored artifact. The reads share their
     destination copy across edge references, fold/route families, and units.
+    Returns the placed leaves, the reads holding them and the memory charging
+    those reads.
     """
     placed_values: dict[str, dict[str, jax.Array]] = {}
     for read in reads:
         target = read.target
-        array = owner.read(
-            unit=name, read=read, value=values[target.period][target.regime]
+        array, owner, memory = read_value(
+            reads=owner,
+            memory=memory,
+            unit=name,
+            read=read,
+            value=values[target.period][target.regime],
         )
         edge_target = cast("str", read.source.path[0])
         reference = cast("str", read.source.path[1])
         placed_values.setdefault(edge_target, {})[reference] = array
-    return frozendict(
-        {target: frozendict(row) for target, row in placed_values.items()}
+    return (
+        frozendict({target: frozendict(row) for target, row in placed_values.items()}),
+        owner,
+        memory,
     )
 
 
@@ -220,12 +234,22 @@ def acquire_decision_inputs(
     *,
     reads: tuple[ValueRead, ...],
     owner: PeriodSimulationReads,
+    memory: SimulationMemory | None,
     name: str,
     next_values: frozendict[str, jax.Array],
     referenced: QAndFKwargs,
     stored_values: StoredValues,
-) -> tuple[frozendict[RegimeName, FloatND], frozendict[ReferenceName, QAndFArg]]:
-    """Acquire the selected decision's V/Wbar leaves at their exact channels."""
+) -> tuple[
+    frozendict[RegimeName, FloatND],
+    frozendict[ReferenceName, QAndFArg],
+    PeriodSimulationReads,
+    SimulationMemory | None,
+]:
+    """Acquire the selected decision's V/Wbar leaves at their exact channels.
+
+    Returns the two channel mappings, the reads holding the placed leaves and
+    the memory charging those reads.
+    """
     channels: dict[ReferenceName, QAndFArg] = {
         "next_regime_to_V_arr": next_values,
         **referenced,
@@ -240,11 +264,15 @@ def acquire_decision_inputs(
             if target.kind is ValueArtifactKind.GATED_CONTINUATION
             else stored_values[target.period][target.regime]
         )
-        array = owner.read(unit=name, read=read, value=stored)
+        array, owner, memory = read_value(
+            reads=owner, memory=memory, unit=name, read=read, value=stored
+        )
         entries = dict(mapping_of(channels[channel], leaf=jax.Array))
         entries[cast("str", read.source.path[0])] = array
         channels[channel] = frozendict(entries)
     return (
         mapping_of(channels.pop("next_regime_to_V_arr"), leaf=jax.Array),
         frozendict(channels),
+        owner,
+        memory,
     )

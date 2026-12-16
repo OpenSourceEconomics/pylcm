@@ -112,7 +112,9 @@ class TimeVarying:
             positions[label] = index
         missing = required - positions.keys()
         if missing:
-            raise ValueError(f"Profile is missing mapped labels {list(missing)[:8]}.")
+            # Sorted at the message boundary; labels may mix types, hence by repr.
+            shown = sorted(missing, key=repr)[:8]  # noqa: MOR006 - message; repr order
+            raise ValueError(f"Profile is missing mapped labels {shown}.")
         indices = np.asarray(
             [positions[label] for label in selected],
             dtype=np.intp,

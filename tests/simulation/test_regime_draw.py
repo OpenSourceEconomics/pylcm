@@ -14,7 +14,7 @@ def test_regime_draw_broadcasts_unbatched_distribution() -> None:
     agent's key instead of failing the per-agent vmap."""
     keys = jax.random.split(jax.random.key(0), 4)
     probs = frozendict({"working": jnp.asarray(1.0), "dead": jnp.asarray(0.0)})
-    ids = draw_key_from_dict(d=probs, regime_names_to_ids=_REGIME_IDS, keys=keys)
+    ids, _ = draw_key_from_dict(d=probs, regime_names_to_ids=_REGIME_IDS, keys=keys)
     assert ids.shape == (4,)
     assert bool((ids == 0).all())
 
@@ -25,7 +25,7 @@ def test_regime_draw_uses_per_agent_distributions() -> None:
     probs = frozendict(
         {"working": jnp.asarray([1.0, 0.0]), "dead": jnp.asarray([0.0, 1.0])}
     )
-    ids = draw_key_from_dict(d=probs, regime_names_to_ids=_REGIME_IDS, keys=keys)
+    ids, _ = draw_key_from_dict(d=probs, regime_names_to_ids=_REGIME_IDS, keys=keys)
     assert ids.tolist() == [0, 1]
 
 
@@ -53,10 +53,10 @@ def test_regime_draw_is_invariant_to_dict_insertion_order() -> None:
     alphabetical_order = frozendict(
         {name: probs_by_name[name] for name in sorted(probs_by_name)}
     )
-    got_declared = draw_key_from_dict(
+    got_declared, _ = draw_key_from_dict(
         d=declared_order, regime_names_to_ids=regime_names_to_ids, keys=keys
     )
-    got_alphabetical = draw_key_from_dict(
+    got_alphabetical, _ = draw_key_from_dict(
         d=alphabetical_order, regime_names_to_ids=regime_names_to_ids, keys=keys
     )
     assert got_declared.tolist() == got_alphabetical.tolist()

@@ -339,7 +339,11 @@ def prepare_graph(
         consumed_param_keys=fixed_support.consumed_param_keys,
         removed_edge_reads=fixed_support.removed_edge_reads,
         pruned_edges=fixed_zero_edge_reasons(
-            bound=bound, edges=edges, after=after, ages=ages
+            bound=bound,
+            edges=edges,
+            after=after,
+            ages=ages,
+            regime_order=regime_order,
         ),
         cells_without_edges=cells_without_edges,
     )
@@ -862,14 +866,13 @@ def _derived_target_ages(
                 selected.setdefault(name, set()).add(ages.exact_values[step])
     for target, gate in transition.gates.items():
         for route in gate.routes.values():
-            for fallback in {
-                (
+            # Both phases may name one fallback; the second update adds nothing.
+            for phase in fallback_phases:
+                fallback = (
                     route.solve_fallback
                     if phase == "solve"
                     else route.simulate_fallback
                 ).regime
-                for phase in fallback_phases
-            }:
                 selected.setdefault(fallback, set()).update(selected.get(target, ()))
     return frozendict(
         {name: frozenset(found) for name, found in selected.items() if found}
@@ -1389,6 +1392,7 @@ def fixed_zero_edge_reasons(
     edges: GraphEdges,
     after: RegimeSchedules,
     ages: TimeAxis,
+    regime_order: tuple[RegimeName, ...],
 ) -> frozendict[str, frozendict[Edge, str]]:
     """Record only support removed by the fixed-probability proof stage.
 
@@ -1396,6 +1400,9 @@ def fixed_zero_edge_reasons(
     schedules resolved from the pruned laws. A bound law is a `ByAge` with one
     case per source age that has an edge, so each case's edge support is
     compared directly with what survives in `after`.
+
+    The removed targets of one source and age are recorded in `regime_order`,
+    the declared order of the regimes.
     """
     names = frozenset(bound)
     reasons: dict[str, frozendict[Edge, str]] = {}
@@ -1409,19 +1416,25 @@ def fixed_zero_edge_reasons(
             for period, case in transition.resolve(ages=ages).law_by_period.items():
                 # `ByAge` freezes its cases, so each is a case law.
                 law = cast("CaseLaw", case)
+                supported = _edge_support(
+                    law=_phase_side(law=law, side=side),
+                    source=source,
+                    period=period,
+                    ages=ages,
+                    regime_names=names,
+                    source_ages=getattr(edges, side),
+                )
                 removed |= {
                     (ages.exact_values[period], source, target): (
                         "fixed_zero_probability"
                     )
-                    for target in _edge_support(
-                        law=_phase_side(law=law, side=side),
-                        source=source,
-                        period=period,
-                        ages=ages,
-                        regime_names=names,
-                        source_ages=getattr(edges, side),
+                    # A regime the ids do not name is refused by the model
+                    # validation later; until then it keeps a place at the end.
+                    for target in (
+                        *regime_order,
+                        *sorted(supported.difference(regime_order)),
                     )
-                    if target not in kept.get(period, ())
+                    if target in supported and target not in kept.get(period, ())
                 }
         reasons[side] = frozendict(removed)
     return frozendict(reasons)

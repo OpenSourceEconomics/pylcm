@@ -227,9 +227,11 @@ def test_model_with_process(distribution_type: DistributionType) -> None:
                 )
 
     # Compare simulation (use tolerance to match solution comparison precision)
+    # The stored frame is compared by column name; its column order is not pinned.
+    assert set(got_simulate.columns) == set(expected_simulate.columns)
     assert_frame_equal(
         got_simulate,
-        expected_simulate,
+        expected_simulate[list(got_simulate.columns)],
         check_dtype=False,
         atol=1e-5,
         check_column_type=False,

@@ -170,7 +170,7 @@ def _beartype_renames(*functions):
                  if name == '__beartype_object_' + str(id(default))}
     code = getattr(functions[-1], '__code__', None)
     positions = code.co_varnames if code is not None else ()
-    order = sorted(generated, key=lambda name: (positions.index(name) if name in positions else len(positions), name))
+    order = sorted(generated, key=lambda name: (positions.index(name) if name in positions else len(positions), name))  # noqa: MOR006 - the key ends in the name itself, so it is total
     return {name: '__beartype_object_' + str(index) for index, name in enumerate(order)}
 
 
@@ -731,8 +731,8 @@ def _resolve(node, bindings):
     raise LookupError('Dynamic callee expression requires an explicit semantic obligation')
 
 
-_LIBRARY_ROOTS = tuple({Path(root).resolve() for key in ('stdlib', 'platstdlib', 'purelib', 'platlib')
-                        if (root := sysconfig.get_path(key))})
+_LIBRARY_ROOTS = frozenset(Path(root).resolve() for key in ('stdlib', 'platstdlib', 'purelib', 'platlib')
+                           if (root := sysconfig.get_path(key)))
 
 
 def _library_boundary(raw):
@@ -744,9 +744,8 @@ def _library_boundary(raw):
     if not source:
         return 'Native or unavailable implementation source'
     path = Path(source).resolve()
-    for root in _LIBRARY_ROOTS:
-        if path.is_relative_to(root):
-            return 'Installed-library implementation; supply an independent primitive contract'
+    if any(path.is_relative_to(root) for root in _LIBRARY_ROOTS):
+        return 'Installed-library implementation; supply an independent primitive contract'
     return None
 
 

@@ -46,7 +46,7 @@ def test_budgeted_chunk_windows_share_one_profile_and_preserve_every_key(
                     [raw, np.repeat(raw[-1:], 9 - original, axis=0)]
                 )
                 expected[f"key_{name}"] = padded[start : start + width]
-            actual_carry, actual = generate_simulation_keys(
+            actual_carry, actual, _ = generate_simulation_keys(
                 key=key,
                 names=("health", "shock"),
                 n_initial_states=9,
@@ -62,7 +62,6 @@ def test_budgeted_chunk_windows_share_one_profile_and_preserve_every_key(
                 np.testing.assert_array_equal(
                     jax.random.key_data(value), expected[name]
                 )
-            memory.close_unit()
     assert len(memory.operations.cache) == 1
     np.testing.assert_array_equal(jax.random.key_data(key), [0, 41])
 

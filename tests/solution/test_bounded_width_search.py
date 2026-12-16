@@ -73,7 +73,9 @@ def test_bind_widths_binds_a_width_the_ranked_frontier_never_held(
 ) -> None:
     """A width between two ranked candidates resolves into a bound candidate."""
     frontier = _captured_frontier(monkeypatch=monkeypatch)["frontier"]
-    candidate = frontier.bind_widths(triple=DEAD_3, widths=frozendict({"cell": 3}))
+    _bound, candidate = frontier.bind_widths(
+        triple=DEAD_3, widths=frozendict({"cell": 3})
+    )
     assert candidate[1] == frozendict({"cell": 3})
 
 
@@ -82,8 +84,8 @@ def test_bind_widths_returns_the_bound_candidate_for_a_width_already_bound(
 ) -> None:
     """Asking twice for one width binds one candidate, not two."""
     frontier = _captured_frontier(monkeypatch=monkeypatch)["frontier"]
-    frontier.bind_widths(triple=DEAD_3, widths=frozendict({"cell": 5}))
-    frontier.bind_widths(triple=DEAD_3, widths=frozendict({"cell": 5}))
+    frontier, _ = frontier.bind_widths(triple=DEAD_3, widths=frozendict({"cell": 5}))
+    frontier, _ = frontier.bind_widths(triple=DEAD_3, widths=frozendict({"cell": 5}))
     assert [candidate[1] for candidate in frontier.bound_candidates(triple=DEAD_3)] == [
         frozendict({"cell": 8}),
         frozendict({"cell": 5}),

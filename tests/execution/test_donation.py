@@ -119,7 +119,7 @@ def _ledger(
     accesses = {(2, "alive"): (_leaf(period=3),)}
     if readers == 2:
         accesses[(2, "other")] = (_leaf(period=3),)
-    return PlannedInputLiveness(
+    return PlannedInputLiveness.declared(
         dispatch_accesses=frozendict(accesses),
         pinned_artifacts=(_leaf(period=3),) if pinned else (),
         retained_artifacts=(_leaf(period=3),) if retained else (),
@@ -187,7 +187,7 @@ def test_a_transferred_copy_is_recorded_but_not_donated() -> None:
 
 def test_a_read_of_the_template_beyond_the_last_period_is_not_donated() -> None:
     """The last period reads the solve-lifetime template; nothing may delete it."""
-    ledger = PlannedInputLiveness(
+    ledger = PlannedInputLiveness.declared(
         dispatch_accesses=frozendict(
             {(_N_PERIODS - 1, "alive"): (_leaf(period=_N_PERIODS),)}
         )
@@ -224,7 +224,9 @@ def test_a_candidate_no_read_addresses_is_not_donated() -> None:
 
 def test_an_artifact_outside_the_plan_is_not_donated() -> None:
     """A read the ledger never registered is never handed to the executable."""
-    ledger = PlannedInputLiveness(dispatch_accesses=frozendict({(2, "alive"): ()}))
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({(2, "alive"): ()})
+    )
 
     donations = resolve_donations(
         program=_program(period=2),

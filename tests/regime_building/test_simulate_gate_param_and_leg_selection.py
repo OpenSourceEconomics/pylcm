@@ -321,7 +321,7 @@ def _seed(
     role: int | None,
 ) -> Int1D:
     """Read the seeded roles of a one-agent cohort starting in `regime_name`."""
-    return _initial_own_member(
+    _returned, _memory = _initial_own_member(
         initial_conditions=frozendict(
             {
                 "regime_id": jnp.asarray(
@@ -333,6 +333,7 @@ def _seed(
         regimes=regimes,
         regime_names_to_ids=regime_names_to_ids,
     )
+    return _returned
 
 
 def test_a_one_member_collective_source_rejects_a_role_it_does_not_have() -> None:

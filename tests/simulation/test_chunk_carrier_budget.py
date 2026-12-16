@@ -38,7 +38,7 @@ def test_chunk_carriers_are_admitted_before_fill_cast_or_placement(
                 regimes=model._regimes,
                 memory=_memory(inputs=initial, budget=1),
             )
-    actual = build_initial_states(
+    actual, _ = build_initial_states(
         initial_states=initial,
         regimes=model._regimes,
         memory=_memory(inputs=initial, budget=1_000_000),

@@ -1,5 +1,6 @@
 """Projected residency preserves byte accounting without revisiting other devices."""
 
+import dataclasses
 from typing import cast
 from unittest.mock import Mock
 
@@ -33,7 +34,7 @@ def _bytes(spans: tuple[tuple[int, int], ...]) -> set[int]:
 def _scope(
     *, devices: tuple[jax.Device, ...], inputs: residency.DeviceBufferFootprint
 ) -> SimulationMemory:
-    return SimulationMemory(
+    return SimulationMemory.open(
         budget_bytes=1_000_000,
         devices=devices,
         agent_devices=devices[:1],
@@ -111,16 +112,26 @@ def test_budget_snapshot_interval_work_excludes_unselected_history(
     gpu = _device(platform="gpu", index=0)
     live = residency.DeviceBufferFootprint(spans=frozendict({gpu: ((10, 20),)}))
     scope = _scope(devices=(gpu,), inputs=live)
-    scope.outputs = residency.DeviceBufferFootprint(
+    published = residency.DeviceBufferFootprint(
         spans=frozendict({cpu: tuple((i * 4, i * 4 + 2) for i in range(history))})
     )
     merge = Mock(wraps=residency._merge_spans)
     monkeypatch.setattr(residency, "_merge_spans", merge)
+    # A published history measured elsewhere, bound as the outputs owner. The
+    # ledger folds it into the budget projection once, at the binding.
+    scope = dataclasses.replace(
+        scope,
+        outputs=published,
+        ledger=scope.ledger.with_bound(owner="outputs", footprint=published),
+    )
     for _ in range(3):
         assert scope.budget_snapshot().spans == live.spans
-    # Projection still excludes the unselected CPU history, and the owner ledger
-    # now merges the one selected interval once for the whole unchanged epoch.
-    assert sum(len(call.kwargs["spans"]) for call in merge.call_args_list) == 1
+    merged = [len(call.kwargs["spans"]) for call in merge.call_args_list]
+    # The memory carries the budget projection alone: binding the history folds
+    # the one selected interval once, and no snapshot of the unchanged epoch
+    # merges anything. The unselected CPU history is never read, and an empty
+    # history is no change of any span.
+    assert merged == ([1] if history else [])
     assert len(scope.outputs.spans[cpu]) == history
 
 
@@ -132,11 +143,11 @@ def test_budget_snapshot_rereads_live_roots_after_previous_snapshot() -> None:
         inputs=residency.DeviceBufferFootprint(spans=frozendict({})),
     )
     first = jnp.arange(2, dtype=jnp.int32)
-    scope.hold(tree=first)
+    scope = scope.with_held(tree=first)
     previous = scope.budget_snapshot()
-    scope.close_unit()
+    scope = scope.with_unit_closed()
     second = jnp.arange(5, dtype=jnp.int32)
-    scope.hold(tree=second)
+    scope = scope.with_held(tree=second)
     current = scope.budget_snapshot()
     empty = residency.DeviceBufferFootprint(spans=frozendict({}))
     assert dict(

@@ -562,7 +562,10 @@ class EGM(OneMarginSolver):
                 f"extra states to discrete grids."
             )
             raise ModelInitializationError(msg)
-        for target in set(period_to_continuation_target(context=context).values()):
+        # Which target is refused first: sorted at the message boundary.
+        for target in sorted(
+            set(period_to_continuation_target(context=context).values())
+        ):
             target_user_regime = context.user_regimes[target]
             if context.laws[target].terminal and target_user_regime.actions:
                 msg = (

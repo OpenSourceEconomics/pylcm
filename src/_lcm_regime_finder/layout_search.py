@@ -216,7 +216,7 @@ class LayoutProblem:
             crowded = [i for i, lanes in enumerate(self.lanes) if len(lanes) > limit]
             if not crowded:
                 break
-            candidates = sorted({name for i in crowded for (regime, point) in self.lanes[i] for name, _ in point},
+            candidates = sorted({name for i in crowded for (regime, point) in self.lanes[i] for name, _ in point},  # noqa: MOR006 - the key ends in the name itself, so it is total
                                 key=lambda n: (-max(len(axes.get(n, ())) for axes in self.axes.values()), n))
             self.contracted.add(candidates[0])
             self.restricted.append(candidates[0])
@@ -383,7 +383,7 @@ class LayoutProblem:
             grids["regime"] = sorted({c["regime"] for c in cells})
         for name in sorted(keeps):
             if name in statuses:
-                grids[name] = sorted({self._value(index, f, name) for f in fibres}, key=repr)
+                grids[name] = sorted({self._value(index, f, name) for f in fibres}, key=repr)  # noqa: MOR006 - unequal int, float, str and bool status values have distinct reprs (NaN aside)
             else:
                 grids[name] = max(self._size(c["states"][name]) for c in cells if name in c["states"])
         action_grids = {name: max(self._size(c["actions"][name]) for c in cells if name in c["actions"])
@@ -413,7 +413,7 @@ class LayoutProblem:
         regimes, periods = set(spec["regimes"]), set(spec["periods"])
         allowed = spec.get("statuses", {})
         homes = {i for i, members in enumerate(self.dense) if regimes & set(members)}
-        if len(homes) != 1 or not regimes <= set(self.dense[next(iter(homes))]):
+        if len(homes) != 1 or not regimes <= set(self.dense[min(homes)]):
             raise ValueError(f"A block must lie in one dense regime: {sorted(regimes)}")
         index = homes.pop()
         fibres = [(cid, point) for cid, point in sorted(self.kept)
@@ -438,7 +438,7 @@ class LayoutProblem:
         """
         home = {r: i for i, members in enumerate(self.dense) for r in members}
         by_cell: dict[str, list[FibreKey]] = defaultdict(list)
-        for fibre in self.kept:
+        for fibre in sorted(self.kept):
             by_cell[fibre[0]].append(fibre)
         lower = finest = 0
         for cid, fibres in sorted(by_cell.items()):

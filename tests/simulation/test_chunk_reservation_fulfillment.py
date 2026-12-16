@@ -53,7 +53,7 @@ def test_unrelated_retained_input_does_not_fulfill_future_setup() -> None:
         ),
         admitted_inputs=original,
     )
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=budget,
         devices=(device,),
         agent_devices=(device,),
@@ -62,8 +62,10 @@ def test_unrelated_retained_input_does_not_fulfill_future_setup() -> None:
     )
     prepared.require_chunk(memory=memory)
     unrelated = jax.device_put(np.full(32, -7, dtype=np.int32), device)
-    memory.inputs = union_buffer_footprints(
-        footprints=(original, measure_buffer_footprint(tree=unrelated))
+    memory = memory.with_inputs(
+        footprint=union_buffer_footprints(
+            footprints=(original, measure_buffer_footprint(tree=unrelated))
+        )
     )
     with pytest.raises(ExecutionPlanningError, match="no longer fits"):
         prepared.require_chunk(memory=memory)

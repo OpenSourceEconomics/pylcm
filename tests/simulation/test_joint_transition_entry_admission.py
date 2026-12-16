@@ -1,6 +1,7 @@
 """Joint transition preflight admits weight and support producers."""
 
 import dataclasses
+import gc
 import os
 import subprocess
 import sys
@@ -510,16 +511,18 @@ def test_joint_mapping_owners_expose_all_array_leaves(
 ) -> None:
     """Weight mappings stay visible beside both support leaves."""
     observed_leaf_counts: list[int] = []
-    original_set_derived = SimulationMemory.set_derived
+    original_with_derived = SimulationMemory.with_derived
 
-    # keyword-only-exempt: library-callback=SimulationMemory.set_derived
-    def set_derived_and_record(self: SimulationMemory, tree: PytreeValue) -> None:
+    # keyword-only-exempt: primary-argument=self
+    def with_derived_and_record(
+        self: SimulationMemory, *, tree: PytreeValue
+    ) -> SimulationMemory:
         leaves = [leaf for leaf in jax.tree.leaves(tree) if isinstance(leaf, jax.Array)]
         if leaves:
             observed_leaf_counts.append(len(leaves))
-        original_set_derived(self, tree)
+        return original_with_derived(self, tree=tree)
 
-    monkeypatch.setattr(SimulationMemory, "set_derived", set_derived_and_record)
+    monkeypatch.setattr(SimulationMemory, "with_derived", with_derived_and_record)
     model, params, initial = _inputs(
         probabilities=_joint_probabilities,
         support=_joint_support,
@@ -573,7 +576,7 @@ def test_joint_support_is_charged_through_probability_admission(
 
     def operation_and_check[T: PytreeValue](
         **kwargs: Unpack[JointOperationInputs[T]],
-    ) -> T:
+    ) -> tuple[T, SimulationMemory | None]:
         if kwargs["function"] is transition_checks._joint_probability_flags:
             assert kwargs["memory"] is not None
             observations.append(
@@ -690,21 +693,28 @@ def test_previous_joint_support_is_released_before_next_support_producer(
 def test_joint_owner_contexts_restore_memory_after_probability_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A probability-check exception releases every scoped derived owner."""
-    memories: list[SimulationMemory] = []
-    original_set_derived = SimulationMemory.set_derived
+    """A probability-check exception releases every scoped derived owner.
 
-    # keyword-only-exempt: library-callback=SimulationMemory.set_derived
-    def set_derived_and_keep(self: SimulationMemory, tree: PytreeValue) -> None:
-        if all(self is not memory for memory in memories):
-            memories.append(self)
-        original_set_derived(self, tree)
+    Each memory that holds a derived owner is a value the failed call rebinds;
+    it goes with the exception, so none outlives the call.
+    """
+    holders: list[weakref.ReferenceType[SimulationMemory]] = []
+    original_with_derived = SimulationMemory.with_derived
+
+    # keyword-only-exempt: primary-argument=self
+    def with_derived_and_keep(
+        self: SimulationMemory, *, tree: PytreeValue
+    ) -> SimulationMemory:
+        memory = original_with_derived(self, tree=tree)
+        if jax.tree.leaves(tree):
+            holders.append(weakref.ref(memory))
+        return memory
 
     def raise_controlled_probability_error[Ignored](**kwargs: Ignored) -> None:
         del kwargs
         raise RuntimeError("controlled joint probability failure")
 
-    monkeypatch.setattr(SimulationMemory, "set_derived", set_derived_and_keep)
+    monkeypatch.setattr(SimulationMemory, "with_derived", with_derived_and_keep)
     monkeypatch.setattr(
         transition_checks,
         "_validate_joint_probabilities",
@@ -718,15 +728,20 @@ def test_joint_owner_contexts_restore_memory_after_probability_error(
     # The controlled error is intended to occur during simulation.
     solution = model.solve(params=params, log_level="off", runtime_checks=False)
 
-    with pytest.raises(RuntimeError, match="controlled joint probability failure"):
+    with pytest.raises(
+        RuntimeError, match="controlled joint probability failure"
+    ) as failure:
         model.simulate(
             params=params,
             initial_conditions=initial,
             solution=solution,
             log_level="debug",
         )
+    # The traceback's frames are what could still hold a memory.
+    del failure
+    gc.collect()
 
-    assert (bool(memories), all(memory.derived == () for memory in memories)) == (
+    assert (bool(holders), all(holder() is None for holder in holders)) == (
         True,
         True,
     )

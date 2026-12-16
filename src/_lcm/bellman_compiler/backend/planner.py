@@ -104,7 +104,7 @@ class BellmanPlan:
         by_id = {s.id: s for s in self.steps}
         forced = set(self.schedule.store)
         # ancestors of forced steps are forced too
-        stack = list(forced)
+        stack = list(forced)  # noqa: MOR006 - worklist of a closure; the result is a set
         while stack:
             s = by_id.get(stack.pop())
             if s is None:

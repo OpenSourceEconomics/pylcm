@@ -49,7 +49,7 @@ from _lcm.execution.runtime_sharding import runtime_shardings_match
 from _lcm.execution.scheduler import (
     BufferRegistry,
     PeriodTransferCache,
-    ReleaseOutcome,
+    TransferCommit,
     shares_a_buffer,
 )
 from _lcm.execution.value_transfer import (
@@ -75,6 +75,7 @@ from _lcm.simulation.residency import (
 )
 from _lcm.solution import backward_induction
 from _lcm.solution.artifacts import OwnedSolutionView
+from _lcm.solution.solve_inputs import SolveInputMappings
 from _lcm.solution.v_topology import _get_regime_V_shapes_and_shardings
 from _lcm.typing import ArgumentTree, PytreeValue, RegimeName
 from _lcm.utils.logging import LogLevel
@@ -237,14 +238,6 @@ class _ProcessArguments(TypedDict, closed=True):
 class _WaveArguments(TypedDict, closed=True):
     nodes: tuple[scheduler.ScheduledNode, ...]
     device_sets: frozendict[scheduler.RegimeName, frozenset[int]]
-
-
-class _CacheArguments(TypedDict, closed=True):
-    consumer_counts: frozendict[tuple[Hashable, Hashable], int]
-    release_enabled: NotRequired[bool]
-    logger: NotRequired[logging.Logger]
-    before_delete: NotRequired[scheduler.BeforeArrayDelete | None]
-    generation: NotRequired[Hashable]
 
 
 class _PeakArguments[Compiled](TypedDict, closed=True):
@@ -1068,7 +1061,7 @@ def test_the_regime_beside_a_sharded_one_stays_on_the_configured_devices() -> No
 def test_seeded_agent_states_of_a_restricted_model_stay_on_its_devices() -> None:
     """Per-agent simulate arrays are seeded on a device the configuration named."""
     model = _make_three_type_model(distributed=False, devices=(2, 3))
-    states_per_regime = build_initial_states(
+    states_per_regime, _ = build_initial_states(
         initial_states=frozendict(
             {
                 "wealth": jnp.full(4, 50.0),
@@ -1343,53 +1336,6 @@ class _SharedCopyLog:
         self.deleted_after_commit: list[bool] = []
 
 
-class _RecordingTransferCache(PeriodTransferCache):
-    """A period transfer cache that reports what it registers and releases."""
-
-    __slots__ = ("log",)
-
-    def put(
-        self,
-        *,
-        transfer: ResolvedValueTransfer,
-        array: jax.Array,
-        stored: jax.Array,
-    ) -> None:
-        """Cache the copy, recording it when it occupies a buffer of its own."""
-        super().put(transfer=transfer, array=array, stored=stored)
-        if not shares_a_buffer(first=array, second=stored):
-            self.log.copies.append(array)
-
-    def commit_consumer(
-        self,
-        *,
-        key: tuple[Hashable, Hashable],
-        pending_outputs: tuple[jax.Array, ...],
-        registry: BufferRegistry,
-    ) -> ReleaseOutcome:
-        """Commit, then record whether the period's copy is already deleted."""
-        outcome = super().commit_consumer(
-            key=key, pending_outputs=pending_outputs, registry=registry
-        )
-        if self.log.copies:
-            self.log.deleted_after_commit.append(self.log.copies[-1].is_deleted())
-        return outcome
-
-
-class _RecordingTransferCacheFactory:
-    """Build recording caches that all report into one log."""
-
-    def __init__(self, *, log: _SharedCopyLog) -> None:
-        """Keep the log every cache this factory builds reports into."""
-        self._log = log
-
-    def __call__(self, **kwargs: Unpack[_CacheArguments]) -> _RecordingTransferCache:
-        """Build one period's recording cache."""
-        cache = _RecordingTransferCache(**kwargs)
-        cache.log = self._log
-        return cache
-
-
 def _record_shared_copy_lifetime(*, monkeypatch: pytest.MonkeyPatch) -> _SharedCopyLog:
     """Solve the two-mesh model, recording each registered copy's liveness.
 
@@ -1398,10 +1344,42 @@ def _record_shared_copy_lifetime(*, monkeypatch: pytest.MonkeyPatch) -> _SharedC
     the copy was freed relative to its declared consumers.
     """
     log = _SharedCopyLog()
+    with_copy = PeriodTransferCache.with_copy
+    with_committed_consumer = PeriodTransferCache.with_committed_consumer
+
+    # keyword-only-exempt: primary-argument=self
+    def recording_with_copy(
+        self: PeriodTransferCache,
+        *,
+        transfer: ResolvedValueTransfer,
+        array: jax.Array,
+        stored: jax.Array,
+    ) -> PeriodTransferCache:
+        cache = with_copy(self, transfer=transfer, array=array, stored=stored)
+        if not shares_a_buffer(first=array, second=stored):
+            log.copies.append(array)
+        return cache
+
+    # keyword-only-exempt: primary-argument=self
+    def recording_with_committed_consumer(
+        self: PeriodTransferCache,
+        *,
+        key: tuple[Hashable, Hashable],
+        pending_outputs: tuple[jax.Array, ...],
+        registry: BufferRegistry,
+    ) -> TransferCommit:
+        commit = with_committed_consumer(
+            self, key=key, pending_outputs=pending_outputs, registry=registry
+        )
+        if log.copies:
+            log.deleted_after_commit.append(log.copies[-1].is_deleted())
+        return commit
+
+    monkeypatch.setattr(PeriodTransferCache, "with_copy", recording_with_copy)
     monkeypatch.setattr(
-        backward_induction,
-        "PeriodTransferCache",
-        _RecordingTransferCacheFactory(log=log),
+        PeriodTransferCache,
+        "with_committed_consumer",
+        recording_with_committed_consumer,
     )
     _make_two_mesh_model().solve(params=_PARAMS, log_level="off")
     return log
@@ -1996,12 +1974,20 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
         name="main",
     )
     if shared:
-        core = dataclasses.replace(
-            core,
-            transfer_cache=PeriodTransferCache(
+        # The solve loop makes the shared copy before the unit dispatches.
+        prepared = backward_induction._prepare_shared_transfer_copies(
+            cores=frozendict({"main": core}),
+            cache=PeriodTransferCache(
                 consumer_counts=frozendict({(address, required): 1}),
             ),
+            inputs=SolveInputMappings(
+                next_regime_to_V_arr=frozendict({"done": source}),
+                next_regime_to_continuation=frozendict({}),
+                next_edge_to_V_arr=frozendict({}),
+            ),
+            pending_work=None,
         )
+        core = dataclasses.replace(core, shared_copies=prepared.shared_copies)
     output = core(values=frozendict({"first": source, "second": source}))
     assert isinstance(output, jax.Array)
     jax.block_until_ready((output, copies_made))

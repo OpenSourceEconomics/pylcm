@@ -617,17 +617,16 @@ def test_cached_shock_producer_rechecks_budget_and_live_residency(
     owner = ProfiledSimulationOperations()
 
     def memory(*, budget: int, retained: PytreeValue = ()) -> SimulationMemory:
-        return SimulationMemory(
+        return SimulationMemory.open(
             budget_bytes=budget,
             devices=devices,
             agent_devices=devices,
             operations=owner,
             producers=owner,
             inputs=measure_buffer_footprint(tree=arguments),
-            derived=retained,
-        )
+        ).with_derived(tree=retained)
 
-    first = run_simulation_producer(
+    first, _ = run_simulation_producer(
         memory=memory(budget=2**27), function=function, arguments=arguments
     )
     assert len(owner.cache) == 1
@@ -661,7 +660,7 @@ def test_cached_shock_producer_rechecks_budget_and_live_residency(
     )
     monkeypatch.setattr(jax.stages.Compiled, "__call__", observe_dispatch)
     retained = jnp.ones(64, dtype=jnp.uint8)
-    repeated = run_simulation_producer(
+    repeated, _ = run_simulation_producer(
         memory=memory(budget=reservation + retained.nbytes + 64, retained=retained),
         function=function,
         arguments=arguments,

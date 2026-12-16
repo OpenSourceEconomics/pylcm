@@ -27,7 +27,7 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = '2a53d01fc8bf47cd4595ea2319527c28c8ad78158f20d8e950358339df2d949b'
+_TRANSITION_FILE = 'e81ab7e52505be333c4d82eeba5077d4c9ee9472dd37dbce42da128eea630333'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`; the
@@ -43,6 +43,7 @@ _SCHEDULES_FILES = (
     '3c08c1c74bd5f6f61fb1d9d4507dc68006e1fed19b5132ab5d8cdac9891a7d37',
     '5d426d8fa08163bc76ffaf1de0765890c863adf5694bef13a75d1916f3f6f483',
     'a7369f2a1b1e83cfa3caf6d2a935a918e028db1c55b8bb69aeb75b8f3e6b6d96',
+    '38e66229e544b0051f7d7deed5f333012afca032ed90c2ff8d02e553f3f740e0',
 )
 _AUTHORITIES = frozendict({
     '_lcm.regime_building.schedules._PeriodDispatch': (
@@ -53,7 +54,8 @@ _AUTHORITIES = frozendict({
         ('2729d4d1fa92d4a54c267e22684fe5da35c887002eebedac5cb53b3078165eb9',
          ('3c08c1c74bd5f6f61fb1d9d4507dc68006e1fed19b5132ab5d8cdac9891a7d37',
           '5d426d8fa08163bc76ffaf1de0765890c863adf5694bef13a75d1916f3f6f483',
-          'a7369f2a1b1e83cfa3caf6d2a935a918e028db1c55b8bb69aeb75b8f3e6b6d96')),
+          'a7369f2a1b1e83cfa3caf6d2a935a918e028db1c55b8bb69aeb75b8f3e6b6d96',
+          '38e66229e544b0051f7d7deed5f333012afca032ed90c2ff8d02e553f3f740e0')),
     ),
     '_lcm.regime_building.schedules._ProbabilityConstant': (
         '6fa244c9f417ab0ad7bdf9b4d8c9d93f7dadeef8a4eb61c3f3dbe8baa36bb38d',
@@ -69,7 +71,7 @@ _AUTHORITIES = frozendict({
     ),
     'lcm.temporal._TemporalDecorator': (
         'ae9c6cbeb2d0d37169d22fc388ce6f246c5cd67c5010fc07cfdc7bd27f403ba2',
-        ('22b576e43e953a9a6cc247de9032f58c517d199aace2b80c175fab4a542a3f3b',),
+        ('79607678f1c17dee0636985471d15f12841fd1b52c3e53a25ca4d5c4abf079f7',),
     ),
     '_lcm.regime_building.value_adapter.ValueAdapter': (
         ('23a580f312bb25e5eab9352cfb7b3d8a273d5abc0d03f228c7fcf9cfb316f057',
@@ -86,7 +88,7 @@ _AUTHORITIES = frozendict({
     ),
     '_lcm.utils.functools._WrappedCallable': (
         'd873f3c4cd5c0ac4254ea31e5bffba5181e4b520d0bef9be200c5667021529d9',
-        ('b33e2d3f9bdb5c79b579a2b0c50cf1dc638730ee26271b7fea67ef6851404364',),
+        ('dad90a0b54b2a78f1372f17a746d390580c72cc92e5619559646efb14c891e4a',),
     ),
     '_lcm.output_roles.OutputRole': (
         '8a528a29ed7f27c87d1bebd2de6fe42276af2cedc8d986758ef2cc8988f57e4f',
@@ -125,7 +127,7 @@ _CONVERTER_SOURCES = frozendict({
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
 })
 _CONVERTER_FILE = 'aaac9a8cfceeebf3d1e52fcfbf23b86a12f0b1bc3049ef4bb7db8a8ded2af786'
-_TEMPORAL_FILE = '22b576e43e953a9a6cc247de9032f58c517d199aace2b80c175fab4a542a3f3b'
+_TEMPORAL_FILE = '79607678f1c17dee0636985471d15f12841fd1b52c3e53a25ca4d5c4abf079f7'
 _TEMPORAL_FACTORY = 'd02518d4dc773dfd14f399d4dba039cc188240313946a1d8e3b47b0d9b426100'
 _TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
 _TEMPORAL_CODE_CONTRACT = 'source-bound-native-temporal-template/v1'
@@ -140,6 +142,8 @@ _SCHEDULE_CALLS = frozendict({
         ('5d426d8fa08163bc76ffaf1de0765890c863adf5694bef13a75d1916f3f6f483',
          '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
         ('a7369f2a1b1e83cfa3caf6d2a935a918e028db1c55b8bb69aeb75b8f3e6b6d96',
+         '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
+        ('38e66229e544b0051f7d7deed5f333012afca032ed90c2ff8d02e553f3f740e0',
          '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
     }),
     '_lcm.regime_building.schedules._ProbabilityConstant': frozenset({

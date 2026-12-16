@@ -407,14 +407,14 @@ class _KeywordOnlyAdapter[R](_WrappedCallable[R]):
             if extra:
                 raise ValueError(
                     f"Expected arguments: {list(self.signature_parameter_names)}, "
-                    f"got extra: {extra}",
+                    f"got extra: {sorted(extra)}",
                 )
 
         missing = set(self.signature_parameter_names).difference(kwargs)
         if missing:
             raise ValueError(
                 f"Expected arguments: {list(self.signature_parameter_names)}, "
-                f"missing: {missing}",
+                f"missing: {sorted(missing)}",
             )
 
         # Retrieve keyword-only arguments

@@ -27,6 +27,7 @@ rather than the output of an EGM step. Two cases:
 """
 
 import functools
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
@@ -45,7 +46,6 @@ from _lcm.typing import (
     FunctionName,
     StateName,
 )
-from _lcm.utils.functools import get_union_of_args
 from lcm.typing import FloatND, IntND, ReferenceName, ScalarFloat
 
 # Static row count of a stateless terminal carry: two grid slots suffice to
@@ -128,11 +128,11 @@ def get_terminal_wealth_carry_producer(
 
     """
     utility_func = concatenate_felicity(functions=functions, utility_name=utility_name)
+    supplied = frozenset((state_name, *discrete_state_names, *passive_state_names))
     utility_extra_arg_names = tuple(
-        get_union_of_args(utility_func)
-        - {state_name}
-        - set(discrete_state_names)
-        - set(passive_state_names),
+        name
+        for name in inspect.signature(utility_func).parameters
+        if name not in supplied
     )
     return _TerminalWealthCarryProducer(
         utility_func=utility_func,

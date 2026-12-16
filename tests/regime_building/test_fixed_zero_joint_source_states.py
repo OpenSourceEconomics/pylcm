@@ -298,7 +298,7 @@ def test_fixed_zero_edge_is_removed_and_wealth_kept() -> None:
 
 def test_positive_edge_without_a_wealth_law_is_rejected() -> None:
     """Without the joint lottery, the positive `high` edge has no wealth producer."""
-    with pytest.raises(ModelInitializationError, match=r"Missing: \{'wealth'\}"):
+    with pytest.raises(ModelInitializationError, match=r"Missing: \['wealth'\]"):
         _model(
             source_kind="wealth_source",
             fixed=True,

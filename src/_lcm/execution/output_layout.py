@@ -24,7 +24,7 @@ from _lcm.execution.pending_work import PendingSolveWork, execute_with_pending_w
 from _lcm.execution.runtime_sharding import runtime_shardings_match
 from _lcm.execution.value_transfer import (
     ResolvedValueTransfer,
-    TransferCache,
+    SharedTransferCopies,
     apply_value_transfer_plan,
 )
 from _lcm.typing import (
@@ -474,12 +474,18 @@ class PlannedCore:
         {}
     )
     """Abstract template per internal input this core was lowered against."""
-    transfer_cache: TransferCache | None = None
-    """Per-period store shared transfers are served from, or `None` to copy."""
-    pending_work: PendingSolveWork | None = field(
+    shared_copies: SharedTransferCopies | None = field(
         default=None, compare=False, repr=False
     )
-    """Call-local completion owner on transient budgeted solve wrappers only."""
+    """Copies of the shared transfers this core reads, made by the solve loop for
+    the dispatch unit before it ran, or `None` to copy every transfer per call."""
+    _pending_work: PendingSolveWork | None = field(
+        default=None, compare=False, repr=False
+    )
+    """Call-local completion owner on transient budgeted solve wrappers only.
+
+    Private: only the solve loop binds it and only `__call__` reads it, so no
+    public name on the core a solver kernel receives reaches the owner."""
     donated_arguments: tuple[str, ...] = ()
     """Arguments the executable was lowered to donate, in declaration order."""
     name: str
@@ -511,12 +517,6 @@ class PlannedCore:
             msg = "PlannedCore internal-input names must be non-empty strings."
             raise TypeError(msg)
 
-        if self.transfer_cache is not None and not isinstance(
-            self.transfer_cache, TransferCache
-        ):
-            msg = "PlannedCore transfer_cache must be a TransferCache or None."
-            raise TypeError(msg)
-
     def __call__(self, *args: PytreeValue, **kwargs: PytreeValue) -> PytreeValue:
         """Execute and enforce the layout contract at the compiled-core seam."""
         arguments = frozendict(kwargs)
@@ -532,7 +532,7 @@ class PlannedCore:
                 "only by keyword."
             )
             raise TypeError(msg)
-        if self.pending_work is not None:
+        if self._pending_work is not None:
             if args or not isinstance(self.compiled, jax.stages.Compiled):
                 msg = (
                     "Budgeted solve completion requires an actual compiled executable "
@@ -540,11 +540,11 @@ class PlannedCore:
                 )
                 raise ExecutionPlanningError(msg)
             output = execute_with_pending_work(
-                owner=self.pending_work,
+                owner=self._pending_work,
                 compiled=self.compiled,
                 arguments=arguments,
                 transfers=self.input_transfer_plan,
-                cache=self.transfer_cache,
+                shared_copies=self.shared_copies,
                 donates=bool(self.donated_arguments),
             )
             assert_output_layout(output=output, layout=self.layout)
@@ -553,7 +553,7 @@ class PlannedCore:
             apply_value_transfer_plan(
                 arguments=arguments,
                 plan=self.input_transfer_plan,
-                cache=self.transfer_cache,
+                shared_copies=self.shared_copies,
             )
             if self.input_transfer_plan
             else arguments

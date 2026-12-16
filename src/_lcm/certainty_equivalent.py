@@ -5,6 +5,7 @@ The public `lcm.certainty_equivalent` module re-exports the three classes
 Engine modules may import directly from here.
 """
 
+import inspect
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -602,7 +603,11 @@ def _args_for(
 ) -> frozendict[str, FloatND]:
     """Pick the entries of `params` that `func`'s signature declares."""
     return frozendict(
-        {name: params[name] for name in get_union_of_args(func) - {CE_VALUE_ARG}}
+        {
+            name: params[name]
+            for name in inspect.signature(func).parameters
+            if name != CE_VALUE_ARG
+        }
     )
 
 

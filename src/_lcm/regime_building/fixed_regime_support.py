@@ -317,7 +317,9 @@ def _trim_joint_transitions(
         for kernel_name in kernels
     )
     omitted = _RemovedDeclarations()
-    for target in removed & regime.joint_transitions.keys():
+    # Sorted, so that the first refusal among the omitted kernels is the same in
+    # every process.
+    for target in sorted(removed & regime.joint_transitions.keys()):
         for kernel_name, raw in regime.joint_transitions[target].items():
             for side, kernel in _joint_kernels(raw):
                 roles = [

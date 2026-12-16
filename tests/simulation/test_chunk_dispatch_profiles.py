@@ -9,6 +9,7 @@ import pytest
 
 import _lcm.simulation.simulate as simulation
 from _lcm.params.edges import regime_kernel_params
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.transitions import _advance_states_for_agents
 from _lcm.solution.artifacts import OwnedSolutionView
@@ -71,11 +72,13 @@ def test_profile_preserves_same_kind_categorical_storage_dtype(
     start_counts: list[tuple[SimulationRuntime, int]] = []
     run_chunk = simulation._simulate_agent_chunk
 
-    def observe_chunk(*, inputs: simulation.AgentChunkInputs) -> ChunkResults:
+    def observe_chunk(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> ChunkResults:
         runtime = next(iter(inputs.regimes.values())).simulation.programs.executor
         assert isinstance(runtime, SimulationRuntime)
         start_counts.append((runtime, len(runtime.cache)))
-        return run_chunk(inputs=inputs)
+        return run_chunk(inputs=inputs, memory=memory)
 
     monkeypatch.setattr(simulation, "_simulate_agent_chunk", observe_chunk)
     result = model.simulate(
@@ -200,11 +203,13 @@ def test_profiled_public_chunks_need_no_additional_core_compilation(
     before: list[tuple[SimulationRuntime, int]] = []
     actual_chunk = simulation._simulate_agent_chunk
 
-    def observe_chunk(*, inputs: simulation.AgentChunkInputs) -> ChunkResults:
+    def observe_chunk(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> ChunkResults:
         runtime = next(iter(inputs.regimes.values())).simulation.programs.executor
         assert isinstance(runtime, SimulationRuntime)
         before.append((runtime, len(runtime.cache)))
-        return actual_chunk(inputs=inputs)
+        return actual_chunk(inputs=inputs, memory=memory)
 
     monkeypatch.setattr(simulation, "_simulate_agent_chunk", observe_chunk)
     result = model.simulate(
@@ -240,10 +245,12 @@ def test_nongated_chunk_does_not_allocate_an_unused_edge_age(
         )
         return get_age(self, period)
 
-    def observe_chunk(*, inputs: simulation.AgentChunkInputs) -> ChunkResults:
+    def observe_chunk(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> ChunkResults:
         active[0] = True
         try:
-            return actual_chunk(inputs=inputs)
+            return actual_chunk(inputs=inputs, memory=memory)
         finally:
             active[0] = False
 

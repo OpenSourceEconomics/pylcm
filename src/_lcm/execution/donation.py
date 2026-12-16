@@ -265,4 +265,4 @@ def _second_locator(
         for locator in unit_readers.get(artifact, frozenset())
         if locator not in declared
     }
-    return min(others, key=repr) if others else None
+    return min(others, key=repr) if others else None  # noqa: MOR006 - the locator a refusal names; repr order

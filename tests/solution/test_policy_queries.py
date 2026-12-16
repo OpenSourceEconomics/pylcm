@@ -1986,6 +1986,39 @@ def test_resident_split_aggregates_owners_and_bounds_the_listing(
     )
 
 
+def test_resident_split_names_a_shared_buffer_by_its_first_address_in_repr_order(
+    *, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A group two stored values name is listed under one of them by a fixed rule."""
+    groups: dict[frozenset[Hashable], int] = {
+        frozenset(
+            ValueArtifactAddress(
+                kind=ValueArtifactKind.REGIME_VALUE, period=period, regime=name
+            )
+            for name in (f"{period}-later", f"{period}-earlier")
+        ): 1
+        for period in range(12)
+    }
+    breakdown = ResidentBreakdown(
+        device_id=0,
+        live=frozendict(groups),
+        peer_bytes=0,
+        internal_bytes=0,
+        fixed_bytes=0,
+        transfer_scratch_bytes=0,
+    )
+    with caplog.at_level(logging.WARNING, logger="lcm"):
+        backward._log_resident_split(
+            logger=logging.getLogger("lcm"),
+            triple=("root", 0, "core"),
+            breakdown=breakdown,
+        )
+    message = caplog.records[-1].getMessage()
+    assert "later" not in message
+    assert message.count("-earlier]=1") == 8
+    assert "live[remainder of 4 owners]=4" in message
+
+
 def test_query_core_repr_is_bounded_by_its_name() -> None:
     """A jitted query core renders in a few hundred characters, whatever its graph."""
     _native_model(enable_jit=False)

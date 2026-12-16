@@ -288,7 +288,7 @@ def check_support(report, model, support, seeds, case, side):
         for action in cells[node]["actions"].values():
             destinations = {v for row in action["kernels"].values() for v, p in row.items() if p}
             destinations |= {v for v, p in action["references"].items() if p}
-            for destination in destinations - seen:
+            for destination in sorted(destinations - seen):
                 seen.add(destination)
                 frontier.append(destination)
     report.test(seen <= active, "complete_admitted_support", case=case, side=side,

@@ -30,16 +30,14 @@ def create_taste_shock_key(
     seed: int | PRNGKey | None,
     memory: SimulationMemory | None,
     live_inputs: ArrayTree = (),
-) -> PRNGKeyND | None:
+) -> tuple[PRNGKeyND | None, SimulationMemory | None]:
     """Create an optional typed root, counting its caller's live inputs first."""
     if seed is None:
-        return None
+        return None, memory
     if memory is not None:
-        memory.hold(tree=live_inputs)
+        memory = memory.with_held(tree=live_inputs)
     if isinstance(seed, jax.Array):
-        if memory is not None:
-            memory.hold(tree=seed)
-        return seed
+        return seed, None if memory is None else memory.with_held(tree=seed)
     return run_simulation_operation(
         memory=memory,
         function=_create_simulation_key,
@@ -63,14 +61,14 @@ def prepare_decision_taste_keys(
     original_n_agents: int | None,
     memory: SimulationMemory | None,
     period: int = 0,
-) -> tuple[PRNGKeyND, PRNGKeyND]:
+) -> tuple[PRNGKeyND, PRNGKeyND, SimulationMemory | None]:
     """Address destination taste draws without advancing the ordinary root."""
     if taste_address is None:
         raise ExecutionPlanningError(
             "Independent taste stream lacks its domain address."
         )
     real_agents = n_agents if original_n_agents is None else original_n_agents
-    taste_keys = generate_taste_shock_keys(
+    taste_keys, memory = generate_taste_shock_keys(
         key=key if taste_key is None else taste_key,
         address_words=taste_address,
         agent_slice=agent_slice,
@@ -78,7 +76,7 @@ def prepare_decision_taste_keys(
         memory=memory,
         period=period,
     )
-    return key, taste_keys
+    return key, taste_keys, memory
 
 
 def generate_taste_shock_keys(
@@ -89,7 +87,7 @@ def generate_taste_shock_keys(
     original_n_agents: int,
     memory: SimulationMemory | None,
     period: int = 0,
-) -> PRNGKeyND:
+) -> tuple[PRNGKeyND, SimulationMemory | None]:
     """Admit only this chunk's addressed keys, with dynamic age and row words."""
     start = agent_slice.start
     return run_simulation_operation(

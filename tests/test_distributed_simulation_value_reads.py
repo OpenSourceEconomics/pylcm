@@ -132,7 +132,7 @@ def test_finite_profile_reserves_addressed_policy_copies_once_on_ordered_submesh
         devices[0]: 2 * logical_bytes,
         devices[1]: 2 * logical_bytes,
     }
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=devices,
         reads_by_unit=frozendict({"alive": reads}),
@@ -149,7 +149,7 @@ def test_finite_profile_reserves_addressed_policy_copies_once_on_ordered_submesh
     copies = {}
     for read in reads:
         source = sources[read.target]
-        placed = owner.read(unit="alive", read=read, value=source)
+        placed, owner = owner.read(unit="alive", read=read, value=source)
         if read.target in copies:
             assert placed is copies[read.target]
         copies[read.target] = placed
@@ -207,7 +207,7 @@ def _close_finite_copy_owner(
 ) -> None:
     """Compare real sources after the period releases every addressed destination."""
     expected_sources = {target: np.asarray(leaf) for target, leaf in sources.items()}
-    owner.commit(unit="alive", outputs=())
+    owner = owner.commit(unit="alive", outputs=())
     owner.finish()
     assert all(leaf.is_deleted() for leaf in copies.values())
     for target, source in sources.items():
@@ -270,16 +270,17 @@ def test_finite_policy_transfer_refuses_before_its_ordered_copy_allocates(
     def forbid_copy(**_call: Unpack[ApplyValueTransferKwargs]) -> jax.Array:
         raise AssertionError("The refused policy transfer allocated")
 
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[3], jax.devices()[1]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
-        before_transfer=before_transfer,
     )
     monkeypatch.setattr(value_reads, "apply_value_transfer", forbid_copy)
     with pytest.raises(ExecutionPlanningError):
-        owner.read(unit="alive", read=read, value=source)
+        owner.read(
+            unit="alive", read=read, value=source, before_transfer=before_transfer
+        )
     assert len(observed) == 1
     assert tuple(observed[0].source_sharding.mesh.devices.flat) == (
         jax.devices()[3],
@@ -305,7 +306,7 @@ def test_host_replay_has_no_allocation_on_an_excluded_default_device(
         payload=original, key=SIMULATION_POLICY, period=0, regime="alive", core="replay"
     )
     devices = tuple(jax.devices()[index] for index in agent_ids)
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=devices,
         reads_by_unit=frozendict({"alive": reads}),
@@ -328,17 +329,16 @@ def test_host_replay_has_no_allocation_on_an_excluded_default_device(
         return observe
 
     monkeypatch.setattr(jax, "device_put", observe_put(actual_put))
-    placed = cast(
-        "jax.Array",
-        place_replay_payload(
-            payload=original,
-            key=SIMULATION_POLICY,
-            period=0,
-            regime="alive",
-            core="replay",
-            owner=owner,
-        ),
+    placed, owner, _ = place_replay_payload(
+        payload=original,
+        key=SIMULATION_POLICY,
+        period=0,
+        regime="alive",
+        core="replay",
+        owner=owner,
+        memory=None,
     )
+    placed = cast("jax.Array", placed)
     request.node.user_properties.append(("allocation_stages", repr(allocations)))
     assert allocations == [agent_ids]
     if isinstance(placed.sharding, jax.NamedSharding):
@@ -348,7 +348,7 @@ def test_host_replay_has_no_allocation_on_an_excluded_default_device(
     else:
         assert tuple(device.id for device in placed.devices()) == agent_ids
     np.testing.assert_array_equal(placed, [2.0, 5.0, 9.0])
-    owner.commit(unit="alive", outputs=placed + 1)
+    owner = owner.commit(unit="alive", outputs=placed + 1)
     owner.finish()
     assert placed.is_deleted()
     np.testing.assert_array_equal(original, [2.0, 5.0, 9.0])
@@ -365,13 +365,13 @@ def test_external_reader_consumes_the_exact_validated_placed_cell(
         solution=solution, flat_params=model._process_params(_PARAMS)
     )[2][0]["active"]
     devices = tuple(jax.devices()[index] for index in agent_ids)
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=devices,
         reads_by_unit=frozendict({"active": prepared.reads()}),
         release_enabled=True,
     )
-    reader = prepared.build(owner=owner, devices=devices)
+    reader, owner, _ = prepared.build(owner=owner, devices=devices, memory=None)
     assert callable(reader)
     route = prepared.route
     assert isinstance(route, ReferenceReplayRoute)
@@ -404,7 +404,7 @@ def test_external_reader_consumes_the_exact_validated_placed_cell(
                 else tuple(device.id for device in value.devices())
             )
             assert actual == agent_ids
-    owner.commit(unit="active", outputs=())
+    owner = owner.commit(unit="active", outputs=())
     owner.finish()
 
 
@@ -418,33 +418,33 @@ def test_repeated_host_replay_occurrences_reuse_the_same_addressed_copy() -> Non
             payload=original, key=SIMULATION_POLICY, period=0, regime="alive", core=core
         )
     )
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[3], jax.devices()[1]),
         reads_by_unit=frozendict({"alive": reads}),
         release_enabled=True,
     )
-    copied = cast(
-        "jax.Array",
-        place_replay_payload(
-            payload=original,
-            key=SIMULATION_POLICY,
-            period=0,
-            regime="alive",
-            core="replay",
-            owner=owner,
-        ),
+    copied, owner, _ = place_replay_payload(
+        payload=original,
+        key=SIMULATION_POLICY,
+        period=0,
+        regime="alive",
+        core="replay",
+        owner=owner,
+        memory=None,
     )
-    again = place_replay_payload(
+    copied = cast("jax.Array", copied)
+    again, owner, _ = place_replay_payload(
         payload=original,
         key=SIMULATION_POLICY,
         period=0,
         regime="alive",
         core="transition",
         owner=owner,
+        memory=None,
     )
     assert again is copied
-    owner.commit(unit="alive", outputs=~copied)
+    owner = owner.commit(unit="alive", outputs=~copied)
     owner.finish()
     assert copied.is_deleted()
     np.testing.assert_array_equal(original, [True, False, True])
@@ -462,21 +462,22 @@ def test_a_physical_copy_uses_the_ordered_agent_devices_and_last_regime_lifetime
     first = _read(unit="first")
     second = _read(unit="second")
     agent_devices = tuple(devices[index] for index in agent_ids)
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=agent_devices,
         reads_by_unit=frozendict({"first": (first,), "second": (second,)}),
         release_enabled=True,
     )
-    copied = owner.read(unit="first", read=first, value=stored)
+    copied, owner = owner.read(unit="first", read=first, value=stored)
     assert isinstance(copied.sharding, jax.NamedSharding)
     assert tuple(copied.sharding.mesh.devices.flat) == agent_devices
     assert not shares_a_buffer(first=copied, second=stored)
     np.testing.assert_array_equal(copied, np.arange(8))
-    owner.commit(unit="first", outputs=copied + 1)
+    owner = owner.commit(unit="first", outputs=copied + 1)
     assert not copied.is_deleted()
-    assert owner.read(unit="second", read=second, value=stored) is copied
-    owner.commit(unit="second", outputs=copied + 2)
+    placed, owner = owner.read(unit="second", read=second, value=stored)
+    assert placed is copied
+    owner = owner.commit(unit="second", outputs=copied + 2)
     owner.finish()
 
     assert copied.is_deleted()
@@ -490,17 +491,17 @@ def test_a_copy_that_reuses_an_original_shard_is_never_explicitly_deleted() -> N
         jnp.arange(8), jax.sharding.make_single_device_sharding(devices[1])
     )
     read = _read(unit="alive")
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(devices[3], devices[1], devices[2], devices[0]),
         reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
-    copied = owner.read(unit="alive", read=read, value=stored)
+    copied, owner = owner.read(unit="alive", read=read, value=stored)
     assert copied is not stored
     assert len(copied.addressable_shards) == 4
     assert shares_a_buffer(first=copied, second=stored)
-    owner.commit(unit="alive", outputs=copied + 1)
+    owner = owner.commit(unit="alive", outputs=copied + 1)
     owner.finish()
 
     np.testing.assert_array_equal(copied, np.arange(8))
@@ -621,7 +622,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
     assert reads
     assert all(read.target.kind is ValueArtifactKind.REGIME_VALUE for read in reads)
     assert all(read.target.period == 2 for read in reads)
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=1,
         devices=agent_devices,
         reads_by_unit=frozendict({"married_ir": reads}),
@@ -675,6 +676,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
             ages=model._time,
             values=incomplete,
             owner=owner,
+            memory=None,
             unit="married_ir",
             family=family,
             regime=regime,
@@ -684,7 +686,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
     copies = {}
     outputs = []
     for family, queries, program in families:
-        query_arguments = _query_arguments(
+        query_arguments, owner, _ = _query_arguments(
             plan=plan,
             queries=queries,
             states=states,
@@ -693,6 +695,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
             ages=model._time,
             values=originals,
             owner=owner,
+            memory=None,
             unit="married_ir",
             family=family,
             regime=regime,
@@ -754,7 +757,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
         assert all(not copied.is_deleted() for copied in copies.values())
     assert len(transferred) == len(copies)
     assert set(transferred) == set(copies)
-    owner.commit(unit="married_ir", outputs=tuple(outputs))
+    owner = owner.commit(unit="married_ir", outputs=tuple(outputs))
     owner.finish()
     assert all(copied.is_deleted() for copied in copies.values())
     for period, values in originals.items():

@@ -7,10 +7,10 @@ memory. Every reader instead receives a device copy, so results, reads and panel
 are those of device storage.
 """
 
-import threading
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Annotated, Literal, cast
 
 import jax
@@ -24,6 +24,7 @@ from _lcm.typing import (
     PeriodToRegimeToVArr,
     SimulationPolicy,
 )
+from _lcm.utils.shared_cache import SharedCache
 from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.identity import LoadState
 from lcm.exceptions import ExecutionPlanningError, ValueStorageError
@@ -239,7 +240,14 @@ def admit_values_on_devices(
 
 
 class _RecentDeviceCopies:
-    """Device copies of the stored arrays of the most recently read periods."""
+    """Device copies of the stored arrays of the most recently read periods.
+
+    The copies of one period live in a cache of their own, and the caches of
+    the `_CACHED_PERIODS` periods read most recently in a bounded one: opening
+    a period beyond the bound drops the period read least recently, and with
+    it the only owner of that period's copies. A copy is a pure function of its
+    stored value and is made again when its period is read again.
+    """
 
     def __init__(
         self,
@@ -248,13 +256,9 @@ class _RecentDeviceCopies:
         stored: frozendict[int, frozendict[RegimeName, _Stored]],
     ) -> None:
         # A value read from disk early is a future until it is first read.
-        # Writers replace the snapshots under `_lock`; readers take them without.
-        self._copies: frozendict[int, frozendict[RegimeName, _OnDevice | Future]] = (
-            frozendict()
+        self._periods: SharedCache[int, SharedCache[RegimeName, _OnDevice | Future]] = (
+            SharedCache(max_entries=_CACHED_PERIODS)
         )
-        self._recency: tuple[int, ...] = ()
-        """The cached periods, least recently read first."""
-        self._lock = threading.Lock()
         self.stand_in = stand_in
         """The view's values as shapes on their device placement, for planners."""
         self.stored = stored
@@ -279,21 +283,12 @@ class _RecentDeviceCopies:
             frozendict(
                 {
                     regime: copy
-                    for regime, copy in copies.items()
+                    for regime, copy in copies.entries.items()
                     if not isinstance(copy, Future)
                 }
             )
-            for copies in self._copies.values()  # noqa: MOR002 - retained buffers are counted without positional reads
+            for copies in self._periods.entries.values()  # noqa: MOR002 - retained buffers are counted without positional reads
         )
-
-    def _store(
-        self, *, period: int, regime: RegimeName, copy: _OnDevice | Future
-    ) -> None:
-        """Record one period's copy of one regime."""
-        with self._lock:
-            self._copies = self._copies | {
-                period: self._copies[period] | {regime: copy}
-            }
 
     def read(self, *, period: int, regime: RegimeName, stored: _Stored) -> _OnDevice:
         """Return the device copy of one stored value, copying it on first read.
@@ -302,19 +297,16 @@ class _RecentDeviceCopies:
         to the same object while its period is open, so a period still in use
         must outlive one that was merely copied earlier.
         """
-        self._open_period(period=period)
-        copy = self._copies[period].get(regime)
-        if copy is None:
-            copy = (
-                cast("_OnDevice", stored.materialize())
-                if isinstance(stored, _LazyEntry)
-                else _copy_to_device(stored)
-            )
-            self._store(period=period, regime=regime, copy=copy)
+        copies = self._open_period(period=period)
+        copy = copies.get_or_build(key=regime, build=partial(_device_copy, stored))
         if isinstance(copy, Future):
-            copy = cast("_OnDevice", copy.result())
-            self._store(period=period, regime=regime, copy=copy)
-        return copy
+            # Waited for outside the period's lock; the copy replaces its future.
+            copy = copies.get_or_build(
+                key=regime,
+                build=partial(_same, cast("_OnDevice", copy.result())),
+                accept=_is_copied,
+            )
+        return cast("_OnDevice", copy)
 
     def prefetch(self, *, period: int, regime: RegimeName, stored: _Stored) -> None:
         """Start copying one stored value onto the device, without waiting for it.
@@ -323,30 +315,43 @@ class _RecentDeviceCopies:
         value on disk, is read by a background thread, so the caller goes on
         while the file is read. The next read of the value waits for it.
         """
-        self._open_period(period=period)
-        if regime in self._copies[period]:
-            return
-        self._store(
-            period=period,
-            regime=regime,
-            copy=(
-                _DISK_READER.submit(stored.materialize)
-                if isinstance(stored, _LazyEntry)
-                else _copy_to_device(stored)
-            ),
+        self._open_period(period=period).get_or_build(
+            key=regime, build=partial(_early_device_copy, stored)
         )
 
-    def _open_period(self, *, period: int) -> None:
+    def _open_period(
+        self, *, period: int
+    ) -> SharedCache[RegimeName, _OnDevice | Future]:
         """Make one period the most recent, dropping the least recent period for it."""
-        with self._lock:
-            recency = (*(other for other in self._recency if other != period), period)
-            if period not in self._copies:
-                recency = recency[max(len(recency) - _CACHED_PERIODS, 0) :]
-            copies = self._copies | (
-                {} if period in self._copies else {period: frozendict()}
-            )
-            self._recency = recency
-            self._copies = frozendict({key: copies[key] for key in recency})
+        return self._periods.get_or_build(key=period, build=SharedCache)
+
+
+def _device_copy(stored: _Stored) -> _OnDevice:
+    """Copy one stored value onto its devices."""
+    return (
+        cast("_OnDevice", stored.materialize())
+        if isinstance(stored, _LazyEntry)
+        else _copy_to_device(stored)
+    )
+
+
+def _early_device_copy(stored: _Stored) -> _OnDevice | Future:
+    """Start copying one stored value: a lazy entry on the reader thread."""
+    return (
+        _DISK_READER.submit(stored.materialize)
+        if isinstance(stored, _LazyEntry)
+        else _copy_to_device(stored)
+    )
+
+
+def _is_copied(copy: _OnDevice | Future) -> bool:
+    """Tell a finished device copy from one still being read."""
+    return not isinstance(copy, Future)
+
+
+def _same[T](value: T) -> T:
+    """Return `value`; the builder of an entry that is already made."""
+    return value
 
 
 def _copy_to_device(stored: jax.Array | SimulationPolicy) -> _OnDevice:
