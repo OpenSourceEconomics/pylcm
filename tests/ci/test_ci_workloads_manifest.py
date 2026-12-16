@@ -8,6 +8,7 @@ matches what `cpu.yml` actually runs and what `tests/` actually contains.
 from __future__ import annotations
 
 import json
+import shlex
 from collections.abc import Callable
 from pathlib import Path
 
@@ -50,6 +51,82 @@ def test_pre_commit_ci_leaves_pixi_hooks_to_actions() -> None:
         if hook.get("entry", "").startswith("pixi ")
     }
     assert pixi_hooks <= set(config["ci"]["skip"])
+
+
+# Hooks pre-commit.ci skips that no GitHub Actions job runs, each for its reason.
+_SKIPPED_HOOKS_WITHOUT_AN_ACTIONS_RUN = frozenset(
+    {
+        # Asks whether this clone installed its pre-push hooks; a runner has none.
+        "pre-push-hooks-installed",
+        # Fills missing shard weights from CI measurements into the manifest and
+        # stages it. Its CI side is cpu.yml's `workload-weights` job, which runs
+        # `python -m tests.ci.workload_weights check`.
+        "ci-workload-weights",
+    }
+)
+_COMMAND_SEPARATORS = frozenset({"&&", "||", ";", "|"})
+
+
+def _prek_hook_stages(*, workflow: str) -> frozenset[tuple[str, str]]:
+    """Return `(hook id, stage)` for every hook a `prek run` in `workflow` names."""
+    jobs = yaml.safe_load(
+        (_REPO_ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
+    )["jobs"]
+    selected: set[tuple[str, str]] = set()
+    for job in jobs.values():
+        for step in job.get("steps", ()):
+            words = shlex.split(step.get("run", ""))
+            for start in range(len(words) - 1):
+                if words[start : start + 2] != ["prek", "run"]:
+                    continue
+                arguments: list[str] = []
+                for word in words[start + 2 :]:
+                    if word in _COMMAND_SEPARATORS:
+                        break
+                    arguments.append(word)
+                stage = "pre-commit"
+                hook_ids: list[str] = []
+                for position, word in enumerate(arguments):
+                    if word in ("--stage", "--hook-stage"):
+                        stage = arguments[position + 1]
+                    elif not word.startswith("-") and (
+                        position == 0
+                        or arguments[position - 1] not in ("--stage", "--hook-stage")
+                    ):
+                        hook_ids.append(word)
+                selected.update((hook_id, stage) for hook_id in hook_ids)
+    return frozenset(selected)
+
+
+def test_every_hook_pre_commit_ci_skips_runs_in_github_actions() -> None:
+    """A gate that only a contributor's clone runs is advice, not a gate.
+
+    Every hook in `ci: skip:` runs under `prek run` in a ty.yml job, at a stage
+    the hook declares: prek passes over a hook named at another stage without a
+    word. The exceptions are listed, with their reasons, above.
+    """
+    config = yaml.safe_load((_REPO_ROOT / ".pre-commit-config.yaml").read_text())
+    hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
+    selected = _prek_hook_stages(workflow="ty.yml")
+    run = {hook_id for hook_id, _stage in selected}
+    skipped = set(config["ci"]["skip"])
+    not_run_at_their_stage = sorted(
+        (hook_id, stage)
+        for hook_id, stage in selected
+        if stage
+        not in hooks[hook_id].get("stages", config.get("default_stages", [stage]))
+    )
+    assert {
+        "not run in CI": sorted(skipped - run - _SKIPPED_HOOKS_WITHOUT_AN_ACTIONS_RUN),
+        "stale exception": sorted(
+            _SKIPPED_HOOKS_WITHOUT_AN_ACTIONS_RUN - (skipped - run)
+        ),
+        "named at a stage it does not declare": not_run_at_their_stage,
+    } == {
+        "not run in CI": [],
+        "stale exception": [],
+        "named at a stage it does not declare": [],
+    }
 
 
 def test_dump_manifest_sorts_nested_keys_and_preserves_array_order() -> None:

@@ -99,11 +99,12 @@ to `tests/candidate_certificate/`, or to the certificate module itself. It takes
 under a second, and it exists because a stale seal fails the certificate tests on every
 CI platform and nowhere earlier.
 
-It is in the CI `skip:` list, together with `keyword-only-convention`, `ty`,
-`pixi-lock-check`, `pre-push-hooks-installed` and `notebook-cell-source-format`. So the
-seals hook runs in developer clones and nowhere else: `prek run --all-files` locally is
-the only place it fires. A clone that never installed the hooks gets no warning until CI
-runs the certificate batteries.
+pre-commit.ci skips it, as it skips every hook that needs Pixi. The `hooks` job in
+`.github/workflows/ty.yml` runs it instead, on every pull request, together with the
+other skipped hooks that make sense on a runner;
+`tests/ci/test_ci_workloads_manifest.py` fails if a skipped hook runs in no Actions job
+without a stated reason. A clone that never installed the hooks hears about a stale seal
+from that job.
 
 ## Re-anchoring after an intended edit
 

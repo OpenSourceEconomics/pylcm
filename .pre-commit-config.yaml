@@ -309,19 +309,15 @@ repos:
           - python
 ci:
   autoupdate_schedule: monthly
-  # pre-commit.ci has no pixi environments and blocks network at hook runtime;
-  # the GitHub Actions run-ty job covers type checking and the keyword-only,
-  # precise-annotation and mapping-order conventions, while pixi-lock-check
-  # needs a pixi binary that pre-commit.ci does not provide.
-  # CPU manifest contract tests also check canonical bytes; the local fixing
-  # hook requires Pixi and therefore runs only in developer clones.
+  # pre-commit.ci has no pixi environments and blocks network at hook runtime.
+  # The two jobs of .github/workflows/ty.yml run every hook below instead,
+  # except `pre-push-hooks-installed`, which asks about the local clone, and
+  # the fill mode of `ci-workload-weights`, whose CI side is cpu.yml's
+  # `workload-weights` job; tests/ci/test_ci_workloads_manifest.py holds that.
   #
   # The two script hooks live in the `.ai-instructions` submodule, which
   # pre-commit.ci does not check out, so there they fail as a missing
-  # executable rather than running. `pre-push-hooks-installed` asks about the
-  # local clone and is meaningless on a runner anyway; the notebook check does
-  # lose CI coverage and holds only where the submodule is present, which is
-  # every developer clone and no CI job here.
+  # executable rather than running.
   skip:
     - candidate-certificate-seals
     - candidate-certificate-anchors
