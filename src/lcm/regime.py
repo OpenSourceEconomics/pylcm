@@ -25,8 +25,8 @@ from _lcm.processes.joint_normal_lowering import lower_joint_normal_processes
 from _lcm.regime_building.transitions import collect_state_transitions
 from _lcm.regime_law import RegimeLaw
 from _lcm.typing import ActionName, FunctionName, RegimeName, StateName
-from _lcm.utils.containers import ensure_containers_are_immutable
-from _lcm.utils.error_messages import path_segment_name_errors
+from _lcm.utils.containers import ensure_containers_are_immutable, in_message_order
+from _lcm.utils.error_messages import format_messages, path_segment_name_errors
 from lcm.certainty_equivalent import CertaintyEquivalent
 from lcm.collective import CollectiveUtility, ParetoObjective
 from lcm.composition_actions import CompositionAction
@@ -596,32 +596,40 @@ class Regime:
         changes the regime.
         """
         functions = dict(decompose_functions(self.functions))
-        for name, constraint in self.constraints.items():
-            if isinstance(constraint, _PostDecisionLowerBound) and callable(
-                constraint.lower_bound
-            ):
-                target = f"{name}_lower"
-                occupied = (
-                    set(functions)
-                    | set(self.constraints)
-                    | set(self.states)
-                    | set(self.actions)
-                    | set(self.derived_categoricals)
-                )
-                occupied |= {
-                    f"{prefix}_{state}"
-                    for state in set(self.states) | set(self.state_transitions)
-                    for prefix in ("next", "support_next", "weight_next", "key_next")
-                }
-                if target in occupied:
-                    raise RegimeInitializationError(
-                        f"Borrowing bound '{name}' generates '{target}', which "
-                        f"collides with a declared node."
-                    )
-                functions[target] = get_floor_node(
-                    function=cast("UserFunction", constraint.lower_bound),
-                    constraint_name=name,
-                )
+        # Each bound generates its own `<name>_lower`, so no two collide with each
+        # other and every collision is with a declared node.
+        occupied = (
+            set(functions)
+            | set(self.constraints)
+            | set(self.states)
+            | set(self.actions)
+            | set(self.derived_categoricals)
+            | {
+                f"{prefix}_{state}"
+                for state in set(self.states) | set(self.state_transitions)
+                for prefix in ("next", "support_next", "weight_next", "key_next")
+            }
+        )
+        bounds = frozendict(
+            {
+                name: cast("UserFunction", constraint.lower_bound)
+                for name, constraint in self.constraints.items()
+                if isinstance(constraint, _PostDecisionLowerBound)
+                and callable(constraint.lower_bound)
+            }
+        )
+        errors = tuple(
+            f"Borrowing bound '{name}' generates '{name}_lower', which collides "
+            "with a declared node."
+            for name in in_message_order(bounds)
+            if f"{name}_lower" in occupied
+        )
+        if errors:
+            raise RegimeInitializationError(format_messages(errors))
+        for name, lower_bound in bounds.items():
+            functions[f"{name}_lower"] = get_floor_node(
+                function=lower_bound, constraint_name=name
+            )
         margin = getattr(self, "liquid", None)
         if margin is not None:
             normalized = normalize_constraints(
@@ -687,20 +695,20 @@ class Regime:
         declaration = self.functions.get("utility")
         if not isinstance(declaration, CollectiveUtility):
             return
-        for member, utility in declaration.utilities.items():
-            entry = f"utility_{member}"
-            # A delegated body may still arrive from the model level. Whether
-            # one ever does is completeness, which the model reports once its
-            # regimes are merged.
-            if utility is None:
-                continue
-            if entry in self.functions and self.functions[entry] is not utility:
-                raise RegimeInitializationError(
-                    f"The member {member!r} of this regime's "
-                    f"`CollectiveUtility` and the function {entry!r} would both "
-                    f"supply {member}'s utility. Declare it once, in the "
-                    "`CollectiveUtility`."
-                )
+        # A delegated (`None`) body may still arrive from the model level.
+        # Whether one ever does is completeness, which the model reports once its
+        # regimes are merged.
+        errors = tuple(
+            f"The member {member!r} of this regime's `CollectiveUtility` and the "
+            f"function 'utility_{member}' would both supply {member}'s utility. "
+            "Declare it once, in the `CollectiveUtility`."
+            for member in declaration.tie_order
+            if (utility := declaration.utilities[member]) is not None
+            and f"utility_{member}" in self.functions
+            and self.functions[f"utility_{member}"] is not utility
+        )
+        if errors:
+            raise RegimeInitializationError(format_messages(errors))
         object.__setattr__(self, "members", declaration.tie_order)
         if declaration.objective is not None:
             object.__setattr__(self, "pareto_objective", declaration.objective)
@@ -952,28 +960,37 @@ class Regime:
         if not isinstance(declaration, CollectiveUtility):
             return self.rebuild(functions=engine_functions, **other_slots)
 
-        declared_bodies = {
-            f"utility_{member}": body
-            for member, body in declaration.utilities.items()
-            if body is not None
-        }
-        overlay: dict[FunctionName, UserFunction | Phased | None] = {}
-        for name, func in engine_functions.items():
-            if name == "utility":
-                raise RegimeInitializationError(
-                    "The engine mapping supplies a plain 'utility' for a regime "
-                    "whose utility is a `CollectiveUtility`. Writing it back "
-                    "would replace the members' utilities by a single utility."
-                )
-            if name in declared_bodies:
-                if func is not declared_bodies[name]:
-                    raise RegimeInitializationError(
-                        f"The engine mapping supplies a different body for "
-                        f"{name!r}, which this regime's `CollectiveUtility` "
-                        f"declares. A member's utility is hers to declare."
-                    )
-                continue
-            overlay[name] = func
+        if "utility" in engine_functions:
+            raise RegimeInitializationError(
+                "The engine mapping supplies a plain 'utility' for a regime "
+                "whose utility is a `CollectiveUtility`. Writing it back "
+                "would replace the members' utilities by a single utility."
+            )
+        declared_bodies = frozendict(
+            {
+                f"utility_{member}": body
+                for member in declaration.tie_order
+                if (body := declaration.utilities[member]) is not None
+            }
+        )
+        errors = tuple(
+            f"The engine mapping supplies a different body for {name!r}, which "
+            "this regime's `CollectiveUtility` declares. A member's utility is "
+            "hers to declare."
+            for name in (f"utility_{member}" for member in declaration.tie_order)
+            if name in declared_bodies
+            and name in engine_functions
+            and engine_functions[name] is not declared_bodies[name]
+        )
+        if errors:
+            raise RegimeInitializationError(format_messages(errors))
+        overlay = frozendict(
+            {
+                name: func
+                for name, func in engine_functions.items()
+                if name not in declared_bodies
+            }
+        )
 
         raw = {
             name: func

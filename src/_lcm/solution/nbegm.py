@@ -248,7 +248,12 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionsMapping,
 )
-from _lcm.utils.containers import key_by_names, unique_in_order, values_in_order
+from _lcm.utils.containers import (
+    in_message_order,
+    key_by_names,
+    unique_in_order,
+    values_in_order,
+)
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import map_over_leading_axis
 from _lcm.utils.functools import array_result, is_user_function
@@ -3090,23 +3095,24 @@ def fail_if_liquid_law_is_not_written_through_savings(
         )
         raise RegimeInitializationError(msg)
     liquid_law_name = f"next_{_KERNEL_LIQUID_STATE}"
-    for target, target_transitions in context.transitions.items():
-        liquid_law = target_transitions.get(liquid_law_name)
-        if not callable(liquid_law):
-            continue
-        if post_decision_name not in _parameter_names(liquid_law):
-            msg = (
-                f"NBEGM reads the declared law at each level of post-decision "
-                f"savings, so the law states where savings land: regime "
-                f"{regime_name!r}'s transition to {target!r} declares "
-                f"{liquid_law_name!r} as "
-                f"{getattr(liquid_law, '__name__', liquid_law)!r}, which does not "
-                f"read {post_decision_name!r}. Rewrite it through savings — "
-                f"`lcm.liquid_law_from_savings` is the conventional form — or use "
-                "`GridSearch`, which maximizes over the action grid and needs no "
-                "post-decision variable."
-            )
-            raise RegimeInitializationError(msg)
+    unread = tuple(
+        f"the transition to {target!r} declares {liquid_law_name!r} as "
+        f"{getattr(liquid_law, '__name__', liquid_law)!r}"
+        for target in in_message_order(context.transitions)
+        if callable(liquid_law := context.transitions[target].get(liquid_law_name))
+        and post_decision_name not in _parameter_names(liquid_law)
+    )
+    if unread:
+        msg = (
+            f"NBEGM reads the declared law at each level of post-decision "
+            f"savings, so the law states where savings land. In regime "
+            f"{regime_name!r}, {'; '.join(unread)}; none of these reads "
+            f"{post_decision_name!r}. Rewrite each through savings — "
+            f"`lcm.liquid_law_from_savings` is the conventional form — or use "
+            "`GridSearch`, which maximizes over the action grid and needs no "
+            "post-decision variable."
+        )
+        raise RegimeInitializationError(msg)
 
 
 def _fail_if_budget_node_differs_from_kernel_cash_on_hand(

@@ -6,6 +6,8 @@ asserts that the one error raised is the same and names both.
 
 import re
 from collections.abc import Callable
+from functools import partial
+from types import SimpleNamespace
 from typing import cast
 
 import jax.numpy as jnp
@@ -14,6 +16,7 @@ import pytest
 
 from _lcm.certainty_equivalent import LinearExpectation
 from _lcm.egm.regime_introspection import _annotation_of_arg
+from _lcm.engine import Regime as EngineRegime
 from _lcm.params.processing import create_params_template
 from _lcm.params.regime_template import (
     _fail_if_an_argument_names_another_regimes_variable,
@@ -34,27 +37,54 @@ from _lcm.regime_building.transition_invariants import (
 from _lcm.regime_building.transitions import collect_state_transitions
 from _lcm.regime_building.value_adapter import collect_value_grids
 from _lcm.regime_law import RegimeLaw
+from _lcm.solution.contract import SolverBuildContext
+from _lcm.solution.model_authority import _fail_if_authority_keys_differ
+from _lcm.solution.nbegm import fail_if_liquid_law_is_not_written_through_savings
 from _lcm.transition_plans import TargetTransitionPlan
-from _lcm.typing import DataclassInstance, TransitionFunction
+from _lcm.typing import (
+    DataclassInstance,
+    TransitionFunction,
+    TransitionFunctionsMapping,
+)
 from lcm import (
+    ByAge,
     CollectiveUtility,
     DiscreteGrid,
     Gate,
+    InitialNodes,
     LinSpacedGrid,
+    LiquidMargin,
     MemberRoute,
     ParetoObjective,
+    PeriodRange,
     ProjectedRegimeValue,
     Regime,
+    StateConditioned,
     Transition,
     categorical,
     fixed_transition,
+    post_decision_lower_bound,
+    shocks,
 )
+from lcm._solver_api.authority import _check_approved_artifact_containers
+from lcm._solver_api.identity import ArtifactRuntimeType, TreePath
 from lcm.exceptions import (
+    ExecutionPlanningError,
     InvalidNameError,
+    InvalidSimulationInputError,
     ModelInitializationError,
     RegimeInitializationError,
+    ShockDeclarationError,
 )
 from lcm.koopmans_aggregation import LinearAggregator
+from lcm.model import (
+    _fail_if_a_budgeted_foreign_solution_needs_unprofiled_copies,
+    _fail_if_off_grid,
+    _validate_sharded_state_capability,
+)
+from lcm.shocks import _check_scalar_law_parameters
+from lcm.solver_api import ArtifactKey
+from lcm.solvers import GridSearch
 from lcm.typing import (
     BoolND,
     ContinuousState,
@@ -479,3 +509,359 @@ def test_value_grids_name_every_differing_declaration(
             regimes=frozendict({"a": _regime((0, 1)), "b": _regime((0, 1, 2))}),
             derived_categoricals=frozendict(),
         )
+
+
+def _raised_message[T](*, error: type[Exception], call: Callable[[], T]) -> str:
+    with pytest.raises(error) as info:
+        call()
+    return str(info.value)
+
+
+_EMPTY_NAMES = {60: ("",), 61: ("retiree", "")}
+
+
+def _initial_nodes_error(ages: tuple[int, int]) -> str:
+    return _raised_message(
+        error=ModelInitializationError,
+        call=partial(InitialNodes, by_age={age: _EMPTY_NAMES[age] for age in ages}),
+    )
+
+
+def test_initial_nodes_name_every_entry_without_regime_names() -> None:
+    _assert_names_both_in_both_orders(
+        messages=(_initial_nodes_error((60, 61)), _initial_nodes_error((61, 60))),
+        first=r"got \(''",
+        second=r"got \('retiree'",
+    )
+
+
+def _by_age_error(starts: tuple[int, int]) -> str:
+    cases = {
+        PeriodRange(start=start, exclusive_stop=start + 1): "a" for start in starts
+    }
+    return _raised_message(
+        error=RegimeInitializationError, call=partial(ByAge, cases=cases)
+    )
+
+
+def test_by_age_names_every_period_selector() -> None:
+    _assert_names_both_in_both_orders(
+        messages=(_by_age_error((0, 2)), _by_age_error((2, 0))),
+        first="start=0",
+        second="start=2",
+    )
+
+
+_LIQUID = LiquidMargin(
+    state="wealth",
+    action="consumption",
+    resources="resources",
+    post_decision_state="savings",
+)
+
+
+def _savings(*, resources: FloatND, consumption: FloatND) -> FloatND:
+    return resources - consumption
+
+
+def _resources(*, wealth: FloatND) -> FloatND:
+    return wealth
+
+
+def _lower(*, resources: FloatND) -> FloatND:
+    return 0.0 * resources
+
+
+def _borrowing_bound_error(names: tuple[str, str]) -> str:
+    return _raised_message(
+        error=RegimeInitializationError,
+        call=partial(
+            Regime,
+            functions={
+                "savings": _savings,
+                "resources": _resources,
+                **{f"{name}_lower": _resources for name in names},
+            },
+            constraints={
+                name: post_decision_lower_bound(margin=_LIQUID, lower=_lower)
+                for name in names
+            },
+            solver=GridSearch(),
+        ),
+    )
+
+
+def test_regime_names_every_borrowing_bound_that_collides() -> None:
+    _assert_names_both_in_both_orders(
+        messages=(
+            _borrowing_bound_error(("first", "second")),
+            _borrowing_bound_error(("second", "first")),
+        ),
+        first="'first_lower'",
+        second="'second_lower'",
+    )
+
+
+def _conditioning_error(names: tuple[str, str]) -> str:
+    group = shocks.ShockGroup(
+        shocks={
+            name: shocks.Normal(
+                mu=0, sigma=StateConditioned(on="offer", by={"yes": 1.0, "no": 2.0})
+            )
+            for name in names
+        },
+        order=("a", "b"),
+        nodes=shocks.Product(a=shocks.GaussHermite(3), b=shocks.GaussHermite(3)),
+    )
+    return _raised_message(
+        error=ShockDeclarationError,
+        call=partial(group.bind_conditioning, state_grids={}),
+    )
+
+
+def test_bind_conditioning_names_every_unconditioned_shock() -> None:
+    _assert_names_both_in_both_orders(
+        messages=(_conditioning_error(("a", "b")), _conditioning_error(("b", "a"))),
+        first="Shock 'a'",
+        second="Shock 'b'",
+    )
+
+
+def _scalar_parameter_error(names: tuple[str, str]) -> str:
+    return _raised_message(
+        error=ShockDeclarationError,
+        call=partial(
+            _check_scalar_law_parameters,
+            parameters=frozendict({name: jnp.zeros(2) for name in names}),
+            group_name="group",
+            shock_name="eps",
+        ),
+    )
+
+
+def test_scalar_law_check_names_every_parameter() -> None:
+    _assert_names_both_in_both_orders(
+        messages=(
+            _scalar_parameter_error(("mu", "sigma")),
+            _scalar_parameter_error(("sigma", "mu")),
+        ),
+        first="mu must",
+        second="sigma must",
+    )
+
+
+def _off_grid_error(names: tuple[str, str]) -> str:
+    return _raised_message(
+        error=InvalidSimulationInputError,
+        call=partial(
+            _fail_if_off_grid,
+            kind="state",
+            given=frozendict({name: jnp.asarray([5]) for name in names}),
+            declared=frozendict({name: jnp.asarray([0, 1]) for name in names}),
+            require_all=True,
+            check_range=True,
+        ),
+    )
+
+
+def test_policy_lookup_names_every_off_grid_variable() -> None:
+    _assert_names_both_in_both_orders(
+        messages=(_off_grid_error(("a", "b")), _off_grid_error(("b", "a"))),
+        first="state 'a'",
+        second="state 'b'",
+    )
+
+
+def _utility_of_wealth(*, wealth: ContinuousState) -> FloatND:
+    return jnp.log(wealth)
+
+
+def _sharded_regime() -> Regime:
+    return Regime(
+        states={"wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=3)},
+        state_transitions={"wealth": fixed_transition("wealth")},
+        functions={"utility": _utility_of_wealth},
+    )
+
+
+def _sharding_error(names: tuple[str, str]) -> str:
+    return _raised_message(
+        error=ExecutionPlanningError,
+        call=partial(
+            _validate_sharded_state_capability,
+            user_regimes=frozendict({name: _sharded_regime() for name in names}),
+            laws=frozendict(),
+            model_states=frozendict(
+                {"wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=3)}
+            ),
+            sharded_states=frozenset({"wealth"}),
+        ),
+    )
+
+
+def test_continuous_sharding_names_every_unsupported_regime() -> None:
+    _assert_names_both_in_both_orders(
+        messages=(
+            _sharding_error(("alpha", "beta")),
+            _sharding_error(("beta", "alpha")),
+        ),
+        first="'alpha'",
+        second="'beta'",
+    )
+
+
+def _container_types(
+    names: tuple[str, str],
+) -> frozendict[TreePath, ArtifactRuntimeType]:
+    unsupported = cast("ArtifactRuntimeType", list)
+    entries: dict[TreePath, ArtifactRuntimeType] = {
+        (): tuple,
+        **{(name,): unsupported for name in names},
+    }
+    return frozendict(entries)
+
+
+def _container_error(names: tuple[str, str]) -> str:
+    return _raised_message(
+        error=TypeError,
+        call=partial(
+            _check_approved_artifact_containers,
+            payload_runtime_type=tuple,
+            container_runtime_types=_container_types(names),
+        ),
+    )
+
+
+def test_artifact_containers_name_every_unsupported_container() -> None:
+    _assert_names_both_in_both_orders(
+        messages=(_container_error(("a", "b")), _container_error(("b", "a"))),
+        first=r"\('a',\)",
+        second=r"\('b',\)",
+    )
+
+
+class _ArtifactRegime(EngineRegime):
+    """An engine regime carrying only the artifact facts the refusals read."""
+
+    def __init__(self, *, declared: ArtifactKey, described: ArtifactKey) -> None:
+        object.__setattr__(
+            self,
+            "simulation",
+            SimpleNamespace(egm_policy_read=None, external_replay_route=None),
+        )
+        object.__setattr__(
+            self,
+            "solution",
+            SimpleNamespace(
+                artifact_authorities=frozendict(
+                    {
+                        declared: SimpleNamespace(
+                            descriptor=SimpleNamespace(key=described)
+                        )
+                    }
+                )
+            ),
+        )
+
+
+def _artifact_regimes(names: tuple[str, str]) -> frozendict[RegimeName, EngineRegime]:
+    return frozendict(
+        {
+            name: _ArtifactRegime(
+                declared=ArtifactKey(type_id=f"{name}.declared"),
+                described=ArtifactKey(type_id=f"{name}.described"),
+            )
+            for name in names
+        }
+    )
+
+
+def _authority_key_error(names: tuple[str, str]) -> str:
+    return _raised_message(
+        error=TypeError,
+        call=partial(_fail_if_authority_keys_differ, regimes=_artifact_regimes(names)),
+    )
+
+
+def test_solution_authority_names_every_mismatched_artifact_key() -> None:
+    _assert_names_both_in_both_orders(
+        messages=(
+            _authority_key_error(("alpha", "beta")),
+            _authority_key_error(("beta", "alpha")),
+        ),
+        first="'alpha'",
+        second="'beta'",
+    )
+
+
+def _foreign_solution_error(names: tuple[str, str]) -> str:
+    return _raised_message(
+        error=ExecutionPlanningError,
+        call=partial(
+            _fail_if_a_budgeted_foreign_solution_needs_unprofiled_copies,
+            regimes=_artifact_regimes(names),
+            regime_order=("alpha", "beta"),
+            note="",
+        ),
+    )
+
+
+def test_budgeted_foreign_solution_names_every_unprofiled_regime() -> None:
+    _assert_names_both_in_both_orders(
+        messages=(
+            _foreign_solution_error(("alpha", "beta")),
+            _foreign_solution_error(("beta", "alpha")),
+        ),
+        first="'alpha'",
+        second="'beta'",
+    )
+
+
+class _LiquidLawContext(SolverBuildContext):
+    """A build context carrying only what the liquid-law check reads."""
+
+    def __init__(self, *, transitions: TransitionFunctionsMapping) -> None:
+        object.__setattr__(self, "regime_name", "saver")
+        object.__setattr__(self, "functions", frozendict({"savings": _savings}))
+        object.__setattr__(self, "transitions", transitions)
+
+
+def _next_liquid_without_savings(*, liquid: FloatND) -> FloatND:
+    return liquid
+
+
+def _liquid_law_error(targets: tuple[RegimeName, RegimeName]) -> str:
+    context = _LiquidLawContext(
+        transitions=frozendict(
+            {
+                target: frozendict(
+                    {
+                        "next_liquid": cast(
+                            "TransitionFunction", _next_liquid_without_savings
+                        )
+                    }
+                )
+                for target in targets
+            }
+        )
+    )
+    return _raised_message(
+        error=RegimeInitializationError,
+        call=partial(
+            fail_if_liquid_law_is_not_written_through_savings,
+            context=context,
+            liquid_state_name="liquid",
+            post_decision_name="savings",
+        ),
+    )
+
+
+def test_nbegm_names_every_liquid_law_that_skips_savings() -> None:
+    _assert_names_both_in_both_orders(
+        messages=(
+            _liquid_law_error(("home", "abroad")),
+            _liquid_law_error(("abroad", "home")),
+        ),
+        first="'abroad'",
+        second="'home'",
+    )

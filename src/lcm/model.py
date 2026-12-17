@@ -3730,21 +3730,14 @@ class Model:
         included, and comes back holding them.
         """
         if entry_allocations is not None:
-            for regime_name, regime in self._regimes.items():
-                # Built-in EGM and NB-EGM policies admit their templates and
-                # copies; the nested NNBEGM template has no admitted producer.
-                if (
-                    isinstance(regime.simulation.egm_policy_read, NNBEGMPolicyRead)
-                    or regime.simulation.external_replay_route is not None
-                    or bool(regime.solution.artifact_authorities)
-                ):
-                    raise ExecutionPlanningError(
-                        f"Budgeted foreign solution for regime {regime_name!r} "
-                        "requires unprofiled artifact authority or payload copies; "
-                        "only canonical eager values, admitted native values and "
-                        "built-in EGM and NB-EGM policies are supported."
-                        f"{self._execution.device_memory_cap_note()}"
-                    )
+            _fail_if_a_budgeted_foreign_solution_needs_unprofiled_copies(
+                regimes=self._regimes,
+                regime_order=by_position(
+                    items=frozenset(self._regimes),
+                    position=self.regime_names_to_ids.__getitem__,
+                ),
+                note=self._execution.device_memory_cap_note(),
+            )
             self._fail_if_another_instances_result(solution=solution)
         solution, entry_allocations = self._snapshot_solution_envelope(
             solution=solution, entry_allocations=entry_allocations
@@ -7249,6 +7242,31 @@ def _encode_lookup_values(
     )
 
 
+def _fail_if_a_budgeted_foreign_solution_needs_unprofiled_copies(
+    *,
+    regimes: frozendict[RegimeName, Regime],
+    regime_order: tuple[RegimeName, ...],
+    note: str,
+) -> None:
+    """Refuse every regime whose foreign solution an entry owner cannot admit.
+
+    Built-in EGM and NB-EGM policies admit their templates and copies; the nested
+    NNBEGM template has no admitted producer.
+    """
+    errors = tuple(
+        f"Budgeted foreign solution for regime {regime_name!r} "
+        "requires unprofiled artifact authority or payload copies; "
+        "only canonical eager values, admitted native values and "
+        "built-in EGM and NB-EGM policies are supported."
+        for regime_name in regime_order
+        if isinstance(regimes[regime_name].simulation.egm_policy_read, NNBEGMPolicyRead)
+        or regimes[regime_name].simulation.external_replay_route is not None
+        or bool(regimes[regime_name].solution.artifact_authorities)
+    )
+    if errors:
+        raise ExecutionPlanningError(format_messages(errors) + note)
+
+
 def _fail_if_off_grid(
     *,
     kind: str,
@@ -7598,9 +7616,11 @@ def _validate_sharded_state_capability(
     grid = model_states[name]
     if not _is_concrete_sharded_grid(grid):
         raise ExecutionPlanningError(message)
-    for regime_name, regime in user_regimes.items():
+    unsupported = tuple(
+        regime_name
+        for regime_name in in_message_order(user_regimes)
         if (
-            regime.states.get(name) is not grid
+            (regime := user_regimes[regime_name]).states.get(name) is not grid
             or not _supports_continuous_sharding_vocabulary(
                 regime=regime, sharded_state=name
             )
@@ -7608,10 +7628,13 @@ def _validate_sharded_state_capability(
             or laws[regime_name].gated_edges
             or regime.taste_shocks is not None
             or isinstance(regime.koopmans_aggregator, Decoupled)
-        ):
-            raise ExecutionPlanningError(
-                f"{message} Unsupported regime: {regime_name!r}."
-            )
+        )
+    )
+    if unsupported:
+        raise ExecutionPlanningError(
+            f"{message} Unsupported regimes: "
+            f"{', '.join(repr(regime_name) for regime_name in unsupported)}."
+        )
     return name
 
 

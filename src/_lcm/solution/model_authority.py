@@ -74,7 +74,8 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import in_message_order, unique_in_order
+from _lcm.utils.error_messages import format_messages
 from lcm._solver_api.authority import _ArrayCopier
 from lcm._solver_api.identity import ArtifactRuntimeType
 from lcm.exceptions import ExecutionPlanningError
@@ -760,6 +761,22 @@ class _ArtifactLayout:
     action_roles: tuple[str, ...] = ()
 
 
+def _fail_if_authority_keys_differ(*, regimes: frozendict[RegimeName, Regime]) -> None:
+    """Refuse every declared artifact authority keyed apart from its descriptor.
+
+    Checked before any template is admitted, so a refusal leaves nothing bound.
+    """
+    errors = tuple(
+        f"Artifact authority mapping key of regime {regime_name!r} differs from "
+        f"its descriptor: {key.type_id!r}."
+        for regime_name in in_message_order(regimes)
+        for key in in_message_order(regimes[regime_name].solution.artifact_authorities)
+        if key != regimes[regime_name].solution.artifact_authorities[key].descriptor.key
+    )
+    if errors:
+        raise TypeError(format_messages(errors))
+
+
 def build_solution_authority[M: DatedGenerationMaterializer | None](  # noqa: C901, PLR0915
     *,
     regimes: frozendict[RegimeName, Regime],
@@ -784,6 +801,7 @@ def build_solution_authority[M: DatedGenerationMaterializer | None](  # noqa: C9
     values: dict[tuple[int, RegimeName], ValueCellDescriptor] = {}
     replay: dict[ArtifactRef, ReplayCellDescriptor] = {}
     artifacts: dict[ArtifactRef, ArtifactAuthority] = {}
+    _fail_if_authority_keys_differ(regimes=regimes)
 
     for regime_name, regime in regimes.items():
         value_descriptor = ValueCellDescriptor(
@@ -976,12 +994,9 @@ def build_solution_authority[M: DatedGenerationMaterializer | None](  # noqa: C9
                     state_action_space=state_action_space,
                     array_copier=materializer,
                 )
+            # `_fail_if_authority_keys_differ` refused a key its descriptor
+            # does not carry, and binding keeps the descriptor's key.
             for key, custom_authority in custom_authorities.items():
-                if key != custom_authority.descriptor.key:
-                    raise TypeError(
-                        "Artifact authority mapping key differs from its descriptor: "
-                        f"{key.type_id!r}."
-                    )
                 custom_ref = ArtifactRef(
                     step=period,
                     regime=regime_name,

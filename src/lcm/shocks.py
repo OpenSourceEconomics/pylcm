@@ -36,6 +36,8 @@ from _lcm.processes.joint_normal import (
     admitted_correlation_factor,
 )
 from _lcm.simulation.random_address import inverse_cdf_index
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import GridInitializationError, ShockDeclarationError
 from lcm.grids import DiscreteGrid
 from lcm.state_conditioned import StateConditioned
@@ -965,29 +967,52 @@ class ShockGroup:
         self, *, state_grids: Mapping[StateName, DiscreteGrid]
     ) -> ShockGroup:
         """Resolve `StateConditioned` lookups in the conditioning grid's code order."""
-        bound: dict[ShockName, Law] = {}
-        for name, law in self.shocks.items():
-            changes: dict[ParameterName, _ConditionedLookup] = {}
-            for item in fields(law):
-                value = getattr(law, item.name)
-                if not isinstance(value, StateConditioned):
-                    continue
-                if value.on not in state_grids:
-                    raise ShockDeclarationError(
-                        f"Conditioning state {value.on!r} needs a discrete grid."
-                    )
-                grid = state_grids[value.on]
-                if set(value.by) != set(grid.categories):
-                    raise ShockDeclarationError(
-                        "StateConditioned.by must match the grid's categories exactly."
-                    )
-                ordered = sorted(zip(grid.codes, grid.categories, strict=True))
-                changes[item.name] = _ConditionedLookup(
-                    on=value.on,
-                    values=tuple(value.by[category] for _, category in ordered),
+        conditioned = tuple(
+            (name, item.name, value)
+            for name in self.order
+            for item in fields(self.shocks[name])
+            if isinstance(
+                value := getattr(self.shocks[name], item.name), StateConditioned
+            )
+        )
+        errors = tuple(
+            f"Shock {name!r}, parameter {parameter!r}: conditioning state "
+            f"{value.on!r} needs a discrete grid."
+            if value.on not in state_grids
+            else f"Shock {name!r}, parameter {parameter!r}: StateConditioned.by "
+            f"must match the categories of {value.on!r} exactly."
+            for name, parameter, value in conditioned
+            if value.on not in state_grids
+            or set(value.by) != set(state_grids[value.on].categories)
+        )
+        if errors:
+            raise ShockDeclarationError(format_messages(errors))
+        bound = frozendict(
+            {
+                name: replace(
+                    law,
+                    **{
+                        parameter: _conditioned_lookup(
+                            value=value, grid=state_grids[value.on]
+                        )
+                        for shock, parameter, value in conditioned
+                        if shock == name
+                    },
                 )
-            bound[name] = replace(law, **changes)
-        return self._with_laws(shocks=frozendict(bound))
+                for name, law in self.shocks.items()
+            }
+        )
+        return self._with_laws(shocks=bound)
+
+
+def _conditioned_lookup(
+    *, value: StateConditioned, grid: DiscreteGrid
+) -> _ConditionedLookup:
+    """Order a `StateConditioned` lookup by the conditioning grid's codes."""
+    ordered = sorted(zip(grid.codes, grid.categories, strict=True))
+    return _ConditionedLookup(
+        on=value.on, values=tuple(value.by[category] for _, category in ordered)
+    )
 
 
 def _dependency_order(  # noqa: C901 - traverse named callable and lookup dependencies
@@ -1172,14 +1197,15 @@ def _check_scalar_law_parameters(
     shock_name: ShockName,
 ) -> None:
     """Keep one common scalar-cell parameter boundary for forward and support."""
-    for parameter, value in parameters.items():
-        expected_rank = 1 if parameter == "probs" else 0
-        if value.ndim != expected_rank:
-            raise ShockDeclarationError(
-                f"Group {group_name!r}, shock {shock_name!r}: "
-                f"{parameter} must resolve to a scalar cell parameter "
-                "(or a single categorical probability vector)."
-            )
+    errors = tuple(
+        f"Group {group_name!r}, shock {shock_name!r}: "
+        f"{parameter} must resolve to a scalar cell parameter "
+        "(or a single categorical probability vector)."
+        for parameter in in_message_order(parameters)
+        if parameters[parameter].ndim != (1 if parameter == "probs" else 0)
+    )
+    if errors:
+        raise ShockDeclarationError(format_messages(errors))
 
 
 def _law_validity(

@@ -8,6 +8,8 @@ from typing import Literal
 from beartype import beartype
 
 from _lcm.beartype_conf import MODEL_CONF
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ModelInitializationError, RegimeInitializationError
 from lcm.transition import (
     AgeSelector,
@@ -61,37 +63,45 @@ class InitialNodes:
             raise ModelInitializationError(
                 f"`InitialNodes.by_{kind}` must be nonempty."
             )
-        normalized: dict[K, tuple[RegimeName, ...]] = {}
-        for selector, value in selected.items():
-            if kind == "age" and isinstance(selector, PeriodRange | Periods):
-                raise ModelInitializationError(
-                    "InitialNodes.by_age requires age selectors."
-                )
-            try:
-                if kind == "period":
-                    _fail_if_invalid_period_selector(selector)
-                else:
-                    _fail_if_invalid_age_selector(selector)
-            except RegimeInitializationError as error:
-                raise ModelInitializationError(str(error)) from error
-            names = (
-                (value,)
+        listed = frozendict(
+            {
+                selector: (value,)
                 if isinstance(value, str)
                 else tuple(value)
                 if isinstance(value, Sequence | AbstractSet)
                 else ()
-            )
-            if not names or any(
-                not isinstance(name, str) or not name for name in names
-            ):
-                raise ModelInitializationError(
+                for selector, value in selected.items()
+            }
+        )
+        order = in_message_order(frozenset(selected))
+        # Selector refusals first, then values without regime names.
+        failures = tuple(
+            failure
+            for selector in order
+            if (failure := _selector_failure(kind=kind, selector=selector)) is not None
+        ) + tuple(
+            (
+                (
                     f"`InitialNodes.by_{kind}` requires nonempty regime names; "
-                    f"got {value!r}."
-                )
-            normalized[selector] = tuple(sorted(set(names)))
+                    f"got {selected[selector]!r}."
+                ),
+                None,
+            )
+            for selector in order
+            if not listed[selector]
+            or any(not isinstance(name, str) or not name for name in listed[selector])
+        )
+        if failures:
+            causes = tuple(cause for _, cause in failures if cause is not None)
+            raise ModelInitializationError(
+                format_messages(tuple(message for message, _ in failures))
+            ) from (causes[0] if causes else None)
+        normalized = frozendict(
+            {selector: tuple(sorted(set(names))) for selector, names in listed.items()}
+        )
         object.__setattr__(self, "by_age", None)
         object.__setattr__(self, "by_period", None)
-        object.__setattr__(self, f"by_{kind}", frozendict(normalized))
+        object.__setattr__(self, f"by_{kind}", normalized)
 
     @classmethod
     def _from_pairs(
@@ -107,6 +117,24 @@ class InitialNodes:
         if kind == "age":
             return cls(by_age=names_by_coordinate)
         return cls(by_period=names_by_coordinate)
+
+
+def _selector_failure(
+    *,
+    kind: Literal["age", "period"],
+    selector: _DeclaredSelector,
+) -> tuple[str, RegimeInitializationError | None] | None:
+    """Return the refusal of one `InitialNodes` selector and its cause, if any."""
+    if kind == "age" and isinstance(selector, PeriodRange | Periods):
+        return f"InitialNodes.by_age requires age selectors, not {selector!r}.", None
+    try:
+        if kind == "period":
+            _fail_if_invalid_period_selector(selector)
+        else:
+            _fail_if_invalid_age_selector(selector)
+    except RegimeInitializationError as error:
+        return str(error), error
+    return None
 
 
 # A bare mapping is the short form of `InitialNodes(by_age=...)`.

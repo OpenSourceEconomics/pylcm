@@ -36,6 +36,8 @@ from _lcm.typing import (
     StateName,
     read_only_host_array,
 )
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.collective import Gate
 from lcm.exceptions import RegimeInitializationError
 from lcm.phased import Phased
@@ -941,14 +943,18 @@ class ByAge:
             _fail_if_not_a_nonterminal_law(law)
         if not cases and default is _Missing.MISSING:
             raise RegimeInitializationError("`ByAge` needs at least one case.")
-        for selector in cases:
-            if isinstance(self, ByPeriod):
-                _fail_if_invalid_period_selector(selector)
-            elif isinstance(selector, PeriodRange | Periods):
-                raise RegimeInitializationError(
-                    "ByAge requires age selectors, not period selectors."
+        errors = tuple(
+            error
+            for selector in in_message_order(frozenset(cases))
+            if (
+                error := _schedule_selector_error(
+                    selector=selector, by_period=isinstance(self, ByPeriod)
                 )
-            _fail_if_invalid_age_selector(selector)
+            )
+            is not None
+        )
+        if errors:
+            raise RegimeInitializationError(format_messages(errors))
         indexed = {_selector_order(selector): selector for selector in cases}
         if len(indexed) != len(cases):
             raise RegimeInitializationError(
@@ -1278,6 +1284,21 @@ def _selector_order(
     if isinstance(selector, tuple):
         return min(selector, default=math.inf), "tuple", selector
     return selector, "scalar", ()
+
+
+def _schedule_selector_error(
+    *, selector: _DeclaredSelector, by_period: bool
+) -> str | None:
+    """Return the refusal of one `ByAge` or `ByPeriod` selector, if any."""
+    if not by_period and isinstance(selector, PeriodRange | Periods):
+        return f"ByAge requires age selectors, not the period selector {selector!r}."
+    try:
+        if by_period:
+            _fail_if_invalid_period_selector(selector)
+        _fail_if_invalid_age_selector(selector)
+    except RegimeInitializationError as error:
+        return str(error)
+    return None
 
 
 def _fail_if_invalid_age_selector(selector: _DeclaredSelector) -> None:

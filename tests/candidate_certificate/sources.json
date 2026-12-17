@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "bf46aea9f89f9ccd578f3a5c1b6ecf20afb0b52e306edd6f7dbd235d9f78e634",
+  "source_inventory_sha256": "8c2dca899489763670fec560db346ae653900d19e2ce80ecc33369f5ca1c6368",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -594,7 +594,7 @@
     },
     {
       "path": "src/_lcm/solution/model_authority.py",
-      "sha256": "56349d846d62764e65d05c698b63a231c0586bd78076d48bb01e50dcf54a9a12"
+      "sha256": "2442435af9ff5836cbb82c16703e843b36f12eebac7f08f6aa8d7a7ee477a0d1"
     },
     {
       "path": "src/_lcm/solution/native_values.py",
@@ -602,7 +602,7 @@
     },
     {
       "path": "src/_lcm/solution/nbegm.py",
-      "sha256": "0c7379a51c083a86b9ebb79678f82ec88b10b0de061e1c6c8bcff00420e749a9"
+      "sha256": "707c2cd881b9463d4b135e809857812aabcd9e22f2e719f3124da6d8a04638cf"
     },
     {
       "path": "src/_lcm/solution/negm.py",
@@ -682,7 +682,7 @@
     },
     {
       "path": "src/lcm/_solver_api/authority.py",
-      "sha256": "bbeaf16cb2bc7676b551b8aded3f8488808a4c8c6b931f5f617a67286e2c0aef"
+      "sha256": "f8a6b27ef0194edb0037a8c517b42771798e163197e487fb9912e8920d2fe3a1"
     },
     {
       "path": "src/lcm/_solver_api/entries.py",
@@ -710,7 +710,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "43b1de715201da6f91bb61d145eec2e171b5037a68695169153d9ce3afa1b30a"
+      "sha256": "81910f4558f0176517bbed3283506c3c02ebc03266cd38dee0e4648ed359512e"
     },
     {
       "path": "src/lcm/processes.py",
@@ -718,7 +718,7 @@
     },
     {
       "path": "src/lcm/regime.py",
-      "sha256": "b9214f63c8789dcc1a0f64250024ea530ee097c44e1e70871275b1c373dc54f3"
+      "sha256": "5cd947aed273fbb94ba45d050be3a45975c6caebf37c1ae8e92fad8ef5374ec6"
     },
     {
       "path": "src/lcm/result.py",
@@ -726,7 +726,7 @@
     },
     {
       "path": "src/lcm/shocks.py",
-      "sha256": "4a0add9c618f06f62b71ecdf23c89b40d150f6aa0f11806fd80d1973ee81e5b3"
+      "sha256": "d639c6d2fa97646254069eea5a7afc067839ff689e8f7d294863b393e9a293cd"
     },
     {
       "path": "src/lcm/state_conditioned.py",

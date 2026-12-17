@@ -684,15 +684,19 @@ def _check_approved_artifact_containers(
         raise TypeError(
             "A non-array artifact payload must declare its root container type."
         )
-    for path, runtime_type in container_runtime_types.items():
-        if runtime_type is tuple:
-            continue
-        if _frozen_dataclass_layout(runtime_type) is not None:
-            continue
-        raise TypeError(
+    # Sorted messages, as in `_validate_axes_and_leaves`: the refusal does not
+    # depend on the order in which the containers were written.
+    messages = tuple(
+        sorted(
             f"Artifact container at {path!r} must be an exact tuple or a closed "
             f"dataclass record; got unsupported {runtime_type.__name__}."
+            for path, runtime_type in container_runtime_types.items()
+            if runtime_type is not tuple
+            and _frozen_dataclass_layout(runtime_type) is None
         )
+    )
+    if messages:
+        raise TypeError(" ".join(messages))
 
 
 def _validate_axes_and_leaves(

@@ -163,3 +163,50 @@ def test_a_singleton_regime_is_written_back_wholesale() -> None:
     written = regime.with_engine_functions(engine_functions=engine_functions)
 
     assert dict(written.functions) == engine_functions
+
+
+def _other_u_f(*, wealth: ContinuousState, work: DiscreteAction) -> FloatND:
+    """A different body for the first member."""
+    return 0.8 * jnp.log(wealth) - 0.1 * work
+
+
+_OTHER_BODIES = {"utility_f": _other_u_f, "utility_m": _other_u_m}
+
+
+@pytest.mark.parametrize(
+    "names", [("utility_f", "utility_m"), ("utility_m", "utility_f")]
+)
+def test_rewriting_every_members_body_is_refused_at_once(
+    names: tuple[str, str],
+) -> None:
+    """The refusal names each member whose body the engine mapping swaps."""
+    regime = _declaring_regime()
+    engine_functions = {
+        **regime.decomposed_functions,
+        **{name: _OTHER_BODIES[name] for name in names},
+    }
+
+    with pytest.raises(
+        RegimeInitializationError, match=r"(?s)'utility_f'.*'utility_m'"
+    ):
+        regime.with_engine_functions(engine_functions=engine_functions)
+
+
+@pytest.mark.parametrize(
+    "names", [("utility_f", "utility_m"), ("utility_m", "utility_f")]
+)
+def test_every_member_declared_twice_is_refused_at_once(
+    names: tuple[str, str],
+) -> None:
+    """The refusal names each member whose utility is also a plain function."""
+    with pytest.raises(
+        RegimeInitializationError, match=r"(?s)'utility_f'.*'utility_m'"
+    ):
+        _couple(
+            functions={
+                "utility": CollectiveUtility(
+                    utilities={"m": _u_m, "f": _u_f}, tie_order=("f", "m")
+                ),
+                **{name: _OTHER_BODIES[name] for name in names},
+            }
+        )
