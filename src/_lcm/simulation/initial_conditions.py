@@ -18,7 +18,7 @@ import pandas as pd
 from beartype.roar import BeartypeException
 from dags import get_ancestors
 from jax import numpy as jnp
-from jaxtyping import Float, Int, Int32
+from jaxtyping import Int32
 
 from _lcm.dtypes import (
     CanonicalArrayWriter,
@@ -92,6 +92,7 @@ from _lcm.typing import (
     RegimeNamesToIds,
     StateName,
     StatesPerRegime,
+    SuppliedStateValues,
     frozen_host_array,
     read_only_host_array,
 )
@@ -1800,7 +1801,7 @@ def _collect_feasibility_errors(
 
 def _validate_discrete_state_values(
     *,
-    initial_states: frozendict[StateName, FloatND | IntND],
+    initial_states: frozendict[StateName, SuppliedStateValues],
     regimes: frozendict[RegimeName, Regime],
     regime_id_arr: Int1D,
     regime_names_to_ids: RegimeNamesToIds,
@@ -1856,7 +1857,7 @@ def _validate_discrete_state_values(
 def _invalid_discrete_codes_error(
     *,
     state_name: StateName,
-    values: Float[jax.Array, ...] | Int[jax.Array, ...],
+    values: SuppliedStateValues,
     valid_codes: frozenset[int],
     regime_ids: frozenset[int],
     regime_id_arr: Int1D,

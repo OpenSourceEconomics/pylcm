@@ -144,6 +144,13 @@ type PRNGKeyND = Key[Array, "..."]
 # canonical-narrow `MappingLeaf` / `SequenceLeaf` instances survive.
 type ParamsLeaf = FloatND | IntND | BoolND | MappingLeaf | SequenceLeaf
 
+# A state's values as the caller supplied them, before the canonical cast: a float
+# array, or an integer array of any width (int64 with x64 enabled). A type alias
+# keeps the shape string: ruff's UP037 unquotes a jaxtyping shape written inline
+# in a signature, and jaxtyping refuses the bare `...` it leaves.
+type SuppliedStateValues = FloatND | Int[Array, "..."]
+
+
 # One argument of a user economic function, exactly as `EconFunction.__call__`
 # accepts it. Named so a call site binding such arguments can say so. Integer
 # arrays may have any width: with x64 enabled, states, actions and indices are
