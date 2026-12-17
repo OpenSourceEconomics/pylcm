@@ -176,7 +176,9 @@ def test_normal_controls_preserve_all_historical_populations() -> None:
     # uniform_grid:grid_cleanup_omitted: no statement releases the supports.
     # The fault-case audit retired allocation_reservation:runtime_peak_only: its
     # injected `compiler_peak_bytes` is unbound in runtime.py.
-    assert len(historical) == 542
+    # Retiring the fault cases whose injected call named nothing a module binds
+    # deleted 26 registered (non-`public_shell:`) and 6 supplemental controls.
+    assert len(historical) == 510
     historical = historical - exact_count_controls
     added_feasibility_controls = {
         "feasibility_summary:published_value_changed",
@@ -208,13 +210,13 @@ def test_normal_controls_preserve_all_historical_populations() -> None:
     # inverted and native_graph:collective_output_role_dropped with their targets;
     # the fold-machinery removal deleted ten streaming fold controls and two
     # supplemental s02_status:fold_weight_* controls with theirs.
-    assert len(historical) == 540
+    assert len(historical) == 508
     historical_before_s1 = historical - added_rng_controls - added_engine_controls
-    assert len(historical_before_s1) == 538
-    assert len(historical_before_s1 - added_initial_controls) == 526
+    assert len(historical_before_s1) == 506
+    assert len(historical_before_s1 - added_initial_controls) == 494
     assert (
         len(historical_before_s1 - added_initial_controls - added_feasibility_controls)
-        == 524
+        == 492
     )
     assert "src/_lcm/solution/feasibility.py" in direct_flow._CERTIFIED_CORRIDOR_SOURCES
     # Deleting the removed-keyword guard left src/_lcm/processes/iid.py one abstract

@@ -52,8 +52,13 @@ def test_grouped_mapper_population_is_independent() -> None:
     # binding_release_omitted and publication_release_omitted: no statement is left
     # that could omit the release.
     # Making the process supports a value deleted
-    # uniform_grid:binding_cleanup_omitted and uniform_grid:failure_lifetime_cycle.
-    assert tuple(map(len, populations)) == (362, 94, 35, 7)
+    # uniform_grid:binding_cleanup_omitted and uniform_grid:failure_lifetime_cycle;
+    # making the entry owner a frozen value deleted uniform_grid:grid_cleanup_omitted;
+    # removing the legacy `fold` refusal from `iid.py` deleted
+    # public_shell:drop_iid_removed_keyword_guard; retiring the fault cases whose
+    # injected call named nothing a module binds deleted 26 registered and 6
+    # supplemental controls.
+    assert tuple(map(len, populations)) == (335, 88, 34, 7)
     grouped = direct_flow.grouped_mapper_mutation_specs(repo_root=root)
     assert len(grouped) == 18
     digest = hashlib.sha256(("\n".join(sorted(grouped)) + "\n").encode()).hexdigest()
