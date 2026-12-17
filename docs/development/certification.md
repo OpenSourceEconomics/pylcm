@@ -63,11 +63,12 @@ derived policy are compared against each profile's resolved set. `schema_version
 `"2"`; `generate_sources.py` refuses an inventory in another schema.
 
 **AST corridor pins.** For each certified source, `direct_flow.py` pins a *module
-transport surface* digest and a per-callable AST digest for every callable the corridor
-depends on, written as `"<Class>.<method>": "<sha256>"` entries. These are computed from
-the parsed source with docstrings stripped, so they move when the code moves and not
-when a comment does. Each pin stands once, in the `_CORRIDOR_PINS` store keyed by
-source; every certificate family selects its subset by name (`_contracts`,
+transport surface* digest (imports, constants, class schemas and every callable's
+signature, with function bodies left out) and an AST digest for each callable named in a
+family's pin list, written as `"<Class>.<method>": "<sha256>"` entries. These are
+computed from the parsed source with docstrings stripped, so they move when the code
+moves and not when a comment does. Each pin stands once, in the `_CORRIDOR_PINS` store
+keyed by source; every certificate family selects its subset by name (`_contracts`,
 `_callable_pins`, `_surface_pin`), and a stored pin that no family selects is a verifier
 error. `repin_corridors.py` recomputes them.
 
@@ -82,6 +83,38 @@ On top of the three, the mutation matrices are sealed *by name*:
 `EXPECTED_DIRECT_FLOW_MUTATION_NAMES_SHA256` and its supplemental and uniform-process
 siblings hash the sorted mutation-name lists, with a count beside each. A mutation that
 silently disappears is therefore a failure, not a smaller matrix.
+
+### What the pins do not cover
+
+The certificate reads the bodies of the pinned callables and nothing below them.
+
+- Some pinned bodies are analysed statement by statement: the corridor statements of the
+  reducers, checked against the representation allowlist. For many others the callable
+  AST digest is the only check that reads the body, so any edit to such a body, harmful
+  or harmless, fails the same way and for the same reason.
+- The functions a pinned body calls and that carry no pin of their own (*callees*) are a
+  trusted boundary. The certificate does not read them, and a change inside one does not
+  move any corridor pin. `repin_corridors.py --closure` lists them, with the pinned
+  bodies that reach each one. It follows plain names through imports, `self.` methods
+  and `module.function` attributes, but not calls through other values, so the list is a
+  lower bound.
+
+Three things protect that boundary now, none of them a proof:
+
+- the `immutable-boundaries` hook over `src/_lcm` and `src/lcm`
+  (`tests/ci/immutable_boundaries.py`). It refuses attribute writes after construction
+  (`IMM013`), `global` and `nonlocal` rebinding (`IMM014`), mutable containers at a
+  function, class or module boundary (`IMM001`, `IMM004`), and writable NumPy arrays as
+  object attributes (`IMM011`), and JAX arrays cannot be written in place. So a callee
+  cannot change a value a corridor holds, with one gap: the hook does not look at a
+  subscript write into a writable NumPy array passed as an argument. Three objects are
+  accepted exceptions, each marked by a `# noqa` that names it: `PendingSolveWork`,
+  `CanonicalGenerationCache._live` and `_REPLICAS` in `src/_lcm/simulation/memory.py`;
+  see "Accepted exceptions" in `agent-guide/development.md`;
+- the byte seals: an edit to a callee in a certified source changes that file's seal, so
+  the pre-commit gate names the file, but `check_seals.py --fix` repairs it without
+  review. A callee in a file outside the inventory has no seal at all;
+- the tests of the values that the helpers return.
 
 ### Anchors are named by search string, not by line number
 
