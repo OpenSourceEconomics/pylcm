@@ -451,3 +451,20 @@ def test_age_case_with_a_phase_side_that_is_no_law_is_refused(
     """A `ByAge` case checks inside `Phased` too, naming the target."""
     with pytest.raises(RegimeInitializationError, match=r"\['dead'\]"):
         ByAge(cases={(0, 1): case_law})  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize(
+    ("law", "path"),
+    [
+        (Phased(solve=None, simulate="work"), r"`Transition\.law\.solve`"),
+        (Phased(solve="work", simulate=None), r"`Transition\.law\.simulate`"),
+    ],
+)
+def test_a_none_side_of_a_phased_law_is_refused_as_a_terminal_marker(
+    *, law: Phased, path: str
+) -> None:
+    """A `None` side says what `None` means there, at its path."""
+    with pytest.raises(
+        RegimeInitializationError, match=rf"{path} is `None`(?s:.*)terminal"
+    ):
+        Transition(targets={"work": (60, 61)}, law=law)

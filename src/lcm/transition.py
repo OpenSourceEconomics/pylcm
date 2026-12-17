@@ -10,6 +10,7 @@ all import it without an import cycle.
 """
 
 import dataclasses
+import inspect
 import math
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
@@ -25,7 +26,7 @@ from jax.tree_util import PyTreeDef
 
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.dtypes import as_canonical_float, name_of
-from _lcm.entry_validation import check_fields_first, fail_if_mistyped
+from _lcm.entry_validation import check_fields_first, checked_first, fail_if_mistyped
 from _lcm.grids.continuous import ContinuousGrid
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, step_count
@@ -40,6 +41,7 @@ from lcm.exceptions import RegimeInitializationError
 from lcm.phased import Phased
 from lcm.typing import (
     AgeLabel,
+    DataclassInstance,
     FloatND,
     RegimeName,
     UserAge,
@@ -192,6 +194,42 @@ type _Snapshottable = (  # noqa: IMM002 - what `snapshot_transition_containers` 
 )
 
 
+def _fail_if_the_law_marks_a_terminal(
+    *,
+    arguments: frozendict[str, object],  # noqa: PAN001 - any supplied values
+    signature: inspect.Signature,
+) -> None:
+    """Refuse `None` as a `Transition` law, or as one side of a `Phased` law.
+
+    Runs before the entry check, which would name only the type: this refusal
+    says what `None` means there.
+    """
+    del signature  # only the law is read
+    law = arguments.get("law")
+    if law is None and "law" in arguments:
+        raise RegimeInitializationError(
+            "`Transition.law` cannot be `None`. A regime with no outgoing "
+            "edges is terminal; leave it out of `Model(edges=...)`."
+        )
+    if isinstance(law, Phased):
+        for side in ("solve", "simulate"):
+            if getattr(law, side) is None:
+                raise RegimeInitializationError(
+                    f"`Transition.law.{side}` is `None`. A regime is terminal in "
+                    "both phases or in none: a regime with no outgoing edges is "
+                    "left out of `Model(edges=...)`, and every phase of a "
+                    "`Transition` names the regimes it continues into."
+                )
+
+
+def _refuse_a_terminal_law_first[C: type[DataclassInstance]](cls: C) -> C:
+    """Run `_fail_if_the_law_marks_a_terminal` before the entry check."""
+    # ty reads the decorated `__init__` as a plain callable of the same signature.
+    cls.__init__ = checked_first(_fail_if_the_law_marks_a_terminal)(cls.__init__)  # ty: ignore[invalid-assignment]
+    return cls
+
+
+@_refuse_a_terminal_law_first
 @check_fields_first(
     fields=("targets", "law", "gates", "roles"), error=RegimeInitializationError
 )
@@ -273,11 +311,6 @@ class Transition:
     """
 
     def __post_init__(self) -> None:
-        if self.law is None:
-            raise RegimeInitializationError(
-                "`Transition.law` cannot be `None`. A regime with no outgoing "
-                "edges is terminal; leave it out of `Model(edges=...)`."
-            )
         if self.targets is None:
             if not law_names_its_targets(self.law):
                 raise RegimeInitializationError(
