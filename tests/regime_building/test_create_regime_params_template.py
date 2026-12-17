@@ -7,8 +7,8 @@ from _lcm.regime_law import bind_regime_law
 from _lcm.typing import DataclassInstance
 from _lcm.utils.containers import ensure_containers_are_immutable
 from lcm import Phased, fixed_transition
-from lcm.grids import DiscreteGrid
-from lcm.typing import DiscreteAction, DiscreteState
+from lcm.grids import DiscreteGrid, IrregSpacedGrid
+from lcm.typing import ContinuousAction, DiscreteAction, DiscreteState, FloatND
 from tests.mock_regime import MockRegime
 
 
@@ -316,3 +316,33 @@ def test_state_transition_consuming_other_next_state_is_not_a_param(
             "next_aime": {},
         }
     )
+
+
+def test_every_runtime_points_action_gets_a_points_slot_whatever_its_position(
+    binary_category_class: type[DataclassInstance],
+) -> None:
+    """The first declared action is read like every other one."""
+
+    def next_b(b: DiscreteState) -> DiscreteState:
+        return b
+
+    def utility(*, x: ContinuousAction, a: DiscreteAction, b: DiscreteState) -> FloatND:
+        return x + a + b
+
+    def stay() -> int:
+        return 0
+
+    regime = MockRegime(
+        actions={
+            "x": IrregSpacedGrid(n_points=3),
+            "a": DiscreteGrid(category_class=binary_category_class),
+        },
+        states={"b": DiscreteGrid(category_class=binary_category_class)},
+        state_transitions={"b": next_b},
+        functions={"utility": utility},
+    )
+    got = create_regime_params_template(
+        user_regime=regime, law=bind_regime_law(transition=stay)
+    )
+    assert tuple(got["x"]) == ("points",)
+    assert str(got["x"]["points"]) == "Float1D"

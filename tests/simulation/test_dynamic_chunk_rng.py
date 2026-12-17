@@ -8,6 +8,7 @@ import jax
 import numpy as np
 import pytest
 
+from _lcm.simulation import random as simulation_random
 from _lcm.simulation.random import generate_simulation_keys
 from lcm.exceptions import ExecutionPlanningError
 from tests.simulation.test_population_allocation_budget import _memory
@@ -82,3 +83,23 @@ def test_dynamic_rng_windows_refuse_clamping_or_striding(window: slice) -> None:
             memory=memory,
         )
     assert not memory.operations.cache
+
+
+@pytest.mark.parametrize("partitionable", [False, True])
+def test_each_row_key_depends_on_its_own_row_alone(*, partitionable: bool) -> None:
+    """A row's key is the one it gets when drawn alone, whatever rows surround it."""
+    rows = np.asarray([[0, 5], [0, 9], [1, 2]], dtype=np.uint32)
+    key = jax.random.key(17)
+    together = simulation_random._generate_rowed_simulation_keys(
+        key=key, rows=rows, names=("z",), partitionable=partitionable
+    )["key_z"]
+    for index in range(len(rows)):
+        alone = simulation_random._generate_rowed_simulation_keys(
+            key=key,
+            rows=rows[index : index + 1],
+            names=("z",),
+            partitionable=partitionable,
+        )["key_z"]
+        np.testing.assert_array_equal(
+            jax.random.key_data(together[index]), jax.random.key_data(alone[0])
+        )

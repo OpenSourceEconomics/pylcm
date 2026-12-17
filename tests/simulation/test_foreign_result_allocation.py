@@ -18,6 +18,7 @@ from pandas.testing import assert_frame_equal
 
 import lcm.model as model_module
 from _lcm.persistence import solution as archive
+from _lcm.simulation import solution_copies
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.simulation.entry_inputs import SimulationEntryInputs
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
@@ -568,3 +569,11 @@ def test_host_value_payload_is_rejected_before_its_unprofiled_copy(
         model.simulate(
             params=params, initial_conditions=initial, solution=foreign, log_level="off"
         )
+
+
+def test_the_copy_body_makes_a_buffer_that_outlives_its_source() -> None:
+    """The private copy stays readable after its source buffer is deleted."""
+    source = jnp.arange(4.0)
+    copied = solution_copies._copy_value_leaf(value=source)
+    source.delete()
+    np.testing.assert_array_equal(np.asarray(copied), [0.0, 1.0, 2.0, 3.0])
