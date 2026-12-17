@@ -1700,9 +1700,13 @@ def _agent_chunk_periods(  # noqa: PLR0915
                     key,
                 ),
             )
+            del result, new_states
 
         del prepared_composition_actions
         owner.finish()
+        # The finished owner still holds the period's copies: its last reference
+        # ends here, before their charge is dropped.
+        del owner
         if memory is not None:
             # Unit-local owners were released after publication. The period's
             # current carry, both memberships and both entry carriers still live
@@ -1758,6 +1762,9 @@ def _agent_chunk_periods(  # noqa: PLR0915
             regime_ids_to_names=regime_ids_to_names,
             counts=counts,
         )
+        # The charge of the period's ages and the membership it started from ended
+        # with the period, so their references end before the next one.
+        del original_age, age, prev_regime_ids
 
         elapsed = time.monotonic() - period_start
         log_period_timing(logger=logger, elapsed=elapsed)

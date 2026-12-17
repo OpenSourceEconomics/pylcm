@@ -30,6 +30,10 @@ from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.typing import ArgumentTree, PytreeValue, frozen_host_array
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import SIMULATION_POLICY, ArtifactKey
+from tests.simulation._period_lifetime import (
+    observe_turnover_lifetimes,
+    retiring_model,
+)
 
 # A Boolean replay artifact of a plugin, distinct from the built-in policy key.
 _FLAGS = ArtifactKey(type_id="example.flags")
@@ -880,3 +884,34 @@ def test_host_replay_copy_lifetimes_are_independent_of_numpy_alignment(
     assert first.is_deleted()
     np.testing.assert_array_equal(original, [1, 0, 1])
     np.testing.assert_array_equal(second, [1, 0, 1])
+
+
+def _retiring_initial_conditions() -> dict[str, jax.Array]:
+    return {
+        "wealth": jnp.full(7, 12.0),
+        "age": jnp.zeros(7),
+        "regime_id": jnp.zeros(7, dtype=jnp.int32),
+    }
+
+
+def test_no_finished_period_read_owner_outlives_its_turnover() -> None:
+    """At each age read, the earlier periods' owners, ages and memberships are dead."""
+    lifetimes = observe_turnover_lifetimes(
+        model=retiring_model(devices=(0,)),
+        params={"discount_factor": 0.95},
+        initial_conditions=_retiring_initial_conditions(),
+    )
+    assert lifetimes.owners_alive == ((1, 0), (2, 0), (3, 0))
+    assert lifetimes.period_locals_alive == ((1, 0), (2, 0), (3, 0))
+
+
+def test_the_turnover_observer_sees_what_it_keeps_alive() -> None:
+    """Positive control: the observer's own strong references read alive."""
+    lifetimes = observe_turnover_lifetimes(
+        model=retiring_model(devices=(0,)),
+        params={"discount_factor": 0.95},
+        initial_conditions=_retiring_initial_conditions(),
+        keep=True,
+    )
+    assert lifetimes.owners_alive == ((1, 1), (2, 2), (3, 3))
+    assert lifetimes.period_locals_alive == ((1, 2), (2, 4), (3, 6))

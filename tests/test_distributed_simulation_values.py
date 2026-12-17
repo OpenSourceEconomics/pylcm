@@ -38,6 +38,10 @@ from lcm.typing import ContinuousState, ScalarFloat, ScalarInt
 from tests.conftest import (
     PrepareMaterializedKwargs,
 )
+from tests.simulation._period_lifetime import (
+    TurnoverLifetimes,
+    observe_turnover_lifetimes,
+)
 from tests.simulation._profile_comparison import (
     assert_values_agree as assert_agrees_to_ulp,
 )
@@ -460,3 +464,44 @@ def test_fixed_inner_agent_width_survives_outer_device_alignment(
         else:
             pd.testing.assert_series_equal(got[name], want[name], check_exact=True)
     np.testing.assert_array_equal(initial["preference"], np.arange(7) % 4)
+
+
+def _turnover_lifetimes(*, devices: tuple[int, ...], keep: bool) -> TurnoverLifetimes:
+    return observe_turnover_lifetimes(
+        model=_build_model(
+            n_types=4, devices=devices, sharded=True, agent_width=3, budget=2**32
+        ),
+        params={"discount_factor": 0.95},
+        initial_conditions={
+            "wealth": jnp.full(7, 12.0),
+            "age": jnp.zeros(7),
+            "preference": jnp.arange(7, dtype=jnp.int32) % 4,
+            "regime_id": jnp.full(7, _RegimeId.working),
+        },
+        keep=keep,
+    )
+
+
+@pytest.mark.parametrize("devices", [(0, 1, 2, 3), (1, 3)])
+def test_no_peer_replica_outlives_its_period_turnover(
+    *, devices: tuple[int, ...]
+) -> None:
+    """A period's partially aliased replica dies before the next period's age read."""
+    lifetimes = _turnover_lifetimes(devices=devices, keep=False)
+    assert {replica.next_period for replica in lifetimes.replicas} == {1, 2, 3}
+    assert not [replica for replica in lifetimes.replicas if replica.alive]
+    assert lifetimes.owners_alive == ((1, 0), (2, 0), (3, 0))
+    assert lifetimes.period_locals_alive == ((1, 0), (2, 0), (3, 0))
+
+
+@pytest.mark.parametrize("devices", [(0, 1, 2, 3), (1, 3)])
+def test_a_kept_peer_replica_reads_alive_and_uncharged_at_turnover(
+    *, devices: tuple[int, ...]
+) -> None:
+    """Positive control: a replica the observer keeps is alive and charged nowhere."""
+    lifetimes = _turnover_lifetimes(devices=devices, keep=True)
+    assert {replica.next_period for replica in lifetimes.replicas} == {1, 2, 3}
+    for replica in lifetimes.replicas:
+        assert replica.alive
+        assert len(replica.unaccounted_peer_bytes) == len(devices) - 1
+        assert all(n > 0 for _, n in replica.unaccounted_peer_bytes)
