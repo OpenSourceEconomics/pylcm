@@ -69,18 +69,27 @@ engine state:
   constructor of a class defining it voids the exemption, and a module-level
   `_init_...` function is never exempt, since its callers are out of sight),
   writes to the first parameter, the object being built;
-- in any function, writes to a local bound to a `__new__` call (a classmethod
-  or pytree constructor building a fresh instance), to a `copy` call (a copy
-  nobody else holds yet), or to a function or class the body itself defines
-  (markers on a callable a factory returns);
+- in any function, writes to a local that a statement of the function body
+  itself (not one nested in an `if`, loop, `with` or `try`) bound to a
+  `__new__` call (a classmethod or pytree constructor building a fresh
+  instance), to a `copy` call (a copy nobody else holds yet), or to a function
+  or class the body itself defines (markers on a callable a factory returns),
+  in the statements after that one and before any other binding of the name:
+  a copy made on one branch only, a write before the copy and a write after
+  the name is rebound are reported;
 - writes to a dunder attribute (`__signature__`, `__name__`, `__cause__`,
   ...): Python's own metadata protocol on a callable, class or exception;
 - `x.flags.writeable = False`, which only freezes a NumPy array;
 - the bodies of module-level functions the module registers as JAX pytree
   callbacks: JAX fixes their signatures and they rebuild an instance;
-- the class `SharedCache` in `src/lcm/_solver_api/shared_cache.py`, the one
-  sanctioned holder of a process-wide cache, which replaces a frozen snapshot
-  under a lock; a class of that name anywhere else is checked.
+- the class `SharedCache` in `src/lcm/_solver_api/shared_cache.py`
+  (`SANCTIONED_CACHE_MODULE`), the one sanctioned holder of a process-wide
+  cache: a cache shared across solves must remember what it built, and it does
+  so by replacing a frozen snapshot of its entries under a lock, never by
+  changing one; a class of that name anywhere else is checked.
+
+These last two exempt `IMM013` only: `IMM014` to `IMM016` apply in them as
+everywhere else.
 
 Tests are in neither package and are not checked. A function nested in a
 constructor is not a constructor. `IMM015` sees only context variables of the
@@ -1090,8 +1099,12 @@ def checks_rebinding(path: Path) -> bool:
     )
 
 
+# The module whose `SharedCache` class may replace its own attributes (`IMM013`).
+SANCTIONED_CACHE_MODULE = ("src", "lcm", "_solver_api", "shared_cache.py")
+
+
 def _is_sanctioned_cache_module(path: Path) -> bool:
-    return path.parts[-4:] == ("src", "lcm", "_solver_api", "shared_cache.py")
+    return path.parts[-4:] == SANCTIONED_CACHE_MODULE
 
 
 def _rebinding(
@@ -1114,6 +1127,7 @@ def _rebinding(
             helpers=helpers,
             shared_cache=shared_cache,
             owner=None,
+            writes_exempt=False,
         )
 
 
@@ -1127,16 +1141,17 @@ def _rebinding_in(
     helpers: frozenset[tuple[str, str]],
     shared_cache: bool,
     owner: ast.ClassDef | None,
+    writes_exempt: bool,
 ) -> Iterator[_Finding]:
     """Walk `node`; `fresh` names the objects the enclosing function is building.
 
     `owner` is the class whose body directly holds `node`, so that a method
     knows it is one; `callbacks` empties once the walk leaves module level;
-    `helpers` names the constructor helpers of the module by class.
+    `helpers` names the constructor helpers of the module by class;
+    `writes_exempt` says whether `node` is inside a pytree callback or the
+    sanctioned `SharedCache`, where `IMM013` alone does not apply.
     """
     if isinstance(node, ast.ClassDef):
-        if shared_cache and node.name == _SANCTIONED_CACHE:
-            return
         for child in node.body:
             yield from _rebinding_in(
                 node=child,
@@ -1147,6 +1162,8 @@ def _rebinding_in(
                 helpers=helpers,
                 shared_cache=False,
                 owner=node,
+                writes_exempt=writes_exempt
+                or (shared_cache and node.name == _SANCTIONED_CACHE),
             )
         for child in (*node.decorator_list, *node.bases, *node.keywords):
             yield from _rebinding_in(
@@ -1158,32 +1175,38 @@ def _rebinding_in(
                 helpers=helpers,
                 shared_cache=False,
                 owner=None,
+                writes_exempt=writes_exempt,
             )
         return
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-        if owner is None and node.name in callbacks:
-            return
         yield from _cached_properties(node=node, names=names)
-        inner = _fresh_objects(
+        statements = _fresh_per_statement(
             node=node,
             constructs=owner is not None
             and (node.name in _CONSTRUCTORS or (owner.name, node.name) in helpers),
         )
-        for child in (*node.body, *node.decorator_list):
+        for child, fresh_here in (
+            *statements,
+            *((decorator, frozenset()) for decorator in node.decorator_list),
+        ):
             yield from _rebinding_in(
                 node=child,
                 names=names,
-                fresh=inner,
+                fresh=fresh_here,
                 context_variables=context_variables,
                 callbacks=frozenset(),
                 helpers=helpers,
                 shared_cache=False,
                 owner=None,
+                writes_exempt=writes_exempt
+                or (owner is None and node.name in callbacks),
             )
         return
-    yield from _rebinding_here(
+    for finding in _rebinding_here(
         node=node, names=names, fresh=fresh, context_variables=context_variables
-    )
+    ):
+        if not (writes_exempt and finding.code == "IMM013"):
+            yield finding
     for child in ast.iter_child_nodes(node):
         yield from _rebinding_in(
             node=child,
@@ -1194,28 +1217,55 @@ def _rebinding_in(
             helpers=helpers,
             shared_cache=False,
             owner=None,
+            writes_exempt=writes_exempt,
         )
 
 
-def _fresh_objects(
+def _fresh_per_statement(
     *, node: ast.FunctionDef | ast.AsyncFunctionDef, constructs: bool
-) -> frozenset[str]:
-    """Name the objects a function body is constructing.
+) -> Iterator[tuple[ast.stmt, frozenset[str]]]:
+    """Pair each statement of a function body with the objects fresh in it.
 
-    The first parameter of a method that `constructs` its receiver, a
-    local bound to a `__new__` or `copy` call, and a function or class the body
-    itself defines.
+    The receiver of a method that `constructs` it is fresh from the start. A
+    local is fresh in the statements after one of the body itself binds it to a
+    `__new__` or `copy` call, or defines it, until a statement binds the name
+    again at any depth; that statement no longer sees it as fresh.
     """
     parameters = (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
-    receiver = (
-        frozenset({parameters[0].arg}) if constructs and parameters else frozenset()
+    fresh = (
+        frozenset({parameters[0].arg, _SUPER})
+        if constructs and parameters
+        else frozenset()
     )
-    receiver = receiver | {_SUPER} if receiver else receiver
-    return receiver | frozenset(
-        name
-        for statement in _own_statements(node.body)
-        for name in _constructed_names(statement)
-    )
+    for statement in node.body:
+        live = fresh - _bound_in(statement)
+        yield statement, live
+        fresh = live | frozenset(_constructed_names(statement))
+
+
+def _bound_in(statement: ast.stmt) -> frozenset[str]:
+    """Return the names `statement` binds in its own scope, at any depth."""
+    if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return frozenset({statement.name})
+    return frozenset(_scope_names(statement))
+
+
+def _scope_names(node: ast.AST) -> Iterator[str]:
+    """Yield the names `node` binds in the enclosing scope (walrus included)."""
+    if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+        yield node.id
+    elif isinstance(node, ast.alias):
+        yield (node.asname or node.name).partition(".")[0]
+    elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        yield node.name
+        return
+    elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
+        if node.name is not None:
+            yield node.name
+    elif isinstance(node, ast.Lambda):
+        return
+    for child in ast.iter_child_nodes(node):
+        yield from _scope_names(child)
 
 
 def _constructor_helpers(module: ast.Module) -> frozenset[tuple[str, str]]:

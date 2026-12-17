@@ -68,8 +68,10 @@ complete when its constructor returns. A value computed from an object's own fie
 computed in its constructor, never in a `functools.cached_property`. The
 `immutable-boundaries` hook (`tests/ci/immutable_boundaries.py`) enforces this
 (`IMM013` to `IMM016`). Three objects are accepted exceptions. Each changing line carries a
-`# noqa: IMMxxx - <reason>` that names the exception; the gate has no class-level
-exemption.
+`# noqa: IMMxxx - <reason>` that names the exception. The gate's only class-level
+exemption is `SharedCache` in `src/lcm/_solver_api/shared_cache.py`, which replaces a
+frozen snapshot of its entries under a lock; it covers `IMM013` alone, and `IMM014` to
+`IMM016` apply inside it.
 
 - **`PendingSolveWork`** (`src/_lcm/execution/pending_work.py`). Reason: within one
   kernel call a core must wait for device work that earlier cores of the same call

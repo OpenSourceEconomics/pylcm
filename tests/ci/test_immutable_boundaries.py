@@ -1139,6 +1139,38 @@ REBINDINGS = (
         [(4, "IMM015")],
         id="context-variable-set-through-module",
     ),
+    pytest.param(
+        "import copy\ndef touch(*, x: C, private: bool) -> None:\n"
+        "    if private:\n        x = copy.copy(x)\n    x.value = 1\n",
+        [(5, "IMM013")],
+        id="copy-on-one-branch-only",
+    ),
+    pytest.param(
+        "import copy\ndef f(*, x: C) -> C:\n    x.value = 1\n"
+        "    x = copy.copy(x)\n    return x\n",
+        [(3, "IMM013")],
+        id="write-before-the-copy",
+    ),
+    pytest.param(
+        "import copy\ndef f(*, x: C) -> None:\n    y = copy.copy(x)\n"
+        "    y = x\n    y.value = 1\n",
+        [(5, "IMM013")],
+        id="write-after-rebinding-to-the-original",
+    ),
+    pytest.param(
+        "import copy\ndef f(*, x: C, c: bool) -> None:\n    y = copy.copy(x)\n"
+        "    if c:\n        y = x\n    y.value = 1\n",
+        [(6, "IMM013")],
+        id="write-after-conditional-rebinding",
+    ),
+    pytest.param(
+        "import jax\n_N = 0\n"
+        "def unflatten(aux: None, children: tuple[int]) -> C:\n"
+        "    global _N\n    _N = 1\n    return C()\n"
+        "jax.tree_util.register_pytree_node(C, flatten, unflatten)\n",
+        [(4, "IMM014")],
+        id="global-in-a-pytree-callback",
+    ),
 )
 
 REBINDINGS_ALLOWED = (
@@ -1205,6 +1237,11 @@ REBINDINGS_ALLOWED = (
         "    a = copy.copy(o)\n    object.__setattr__(a, 'x', 1)\n"
         "    b = o.copy()\n    b.x = 1\n    return a, b\n",
         id="fresh-copy",
+    ),
+    pytest.param(
+        "import copy\ndef f(*, o: C, c: bool) -> C:\n    a = copy.copy(o)\n"
+        "    if c:\n        a.x = 1\n    a.y = 2\n    return a\n",
+        id="fresh-copy-written-in-a-later-block",
     ),
     pytest.param(
         "def f(*, target: Callable[..., int], error: Exception) -> None:\n"
@@ -1322,6 +1359,30 @@ def test_the_shared_cache_class_in_its_module_may_replace_its_snapshot(
         (violation.path, violation.code)
         for violation in find_boundary_violations(paths=[sanctioned, old_home, other])
     ] == [(old_home, "IMM013"), (other, "IMM013")]
+
+
+def test_the_shared_cache_class_is_exempt_from_attribute_writes_only(
+    tmp_path: Path,
+) -> None:
+    """In its module, `SharedCache` still answers for `global`,
+    `cached_property` and a context variable's `set`.
+    """
+    sanctioned = _write_module(
+        tmp_path=tmp_path, parts=("src", "lcm", "_solver_api", "shared_cache.py")
+    )
+    sanctioned.write_text(
+        "import contextvars\nimport functools\n_N = 0\n"
+        "_V: contextvars.ContextVar[int] = contextvars.ContextVar('v')\n"
+        "class SharedCache:\n    def put(self) -> None:\n"
+        "        self._entries = 1\n        global _N\n        _V.set(1)\n"
+        "    @functools.cached_property\n    def x(self) -> int:\n        return 1\n"
+    )
+
+    assert _summarize(find_boundary_violations(paths=[sanctioned])) == [
+        (8, "IMM014"),
+        (9, "IMM015"),
+        (10, "IMM016"),
+    ]
 
 
 def test_the_real_shared_cache_passes() -> None:

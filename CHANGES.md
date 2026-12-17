@@ -81,6 +81,20 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   positional form raises `TypeError`. The regime finder refuses it in model source
   too.
 
+### The project's own lint rules check what they claim (development only)
+
+- `precise-annotations` gains `PAN009`: an import from a typing module (`typing`,
+  `collections.abc`, `types`, ...) inside a function or class belongs at module level,
+  where the annotation checks resolve names. The `CheckedFrozenDict` exemption of
+  `precise-annotations`, `immutable-boundaries` and `engine-mapping-annotations` is now
+  pinned to its definition in `src/_lcm/typing.py`, not to its text, and annotations
+  written into `__annotations__` through `dict(...)`, `.update` or `setattr` are checked.
+  `IMM005` also reports a `TypedDict` that derives from another one in its module.
+- `immutable-boundaries`: a local counts as a fresh copy only after an unconditional
+  copy in the function body itself and until the name is rebound; the pytree-callback
+  and `SharedCache` allowances exempt `IMM013` only, so `IMM014` to `IMM016` apply in
+  them.
+
 ### Public records type their frozen mappings as `frozendict`
 
 - `InvalidValueFunctionError.diagnostics` and `Realisation.values` are typed as
