@@ -42,9 +42,9 @@ regime-period depends on:
 When an exact backend runs out of time, it raises `FactsBudgetError` and names the
 regime-periods it could not finish. `"metadata"` then gives a conservative result.
 
-`find_regimes(model, facts_backend=...)` returns the same analysis as a frozen JSON tree
-(`frozendict` objects and `tuple` arrays), which `json.dumps` serializes as it is. It
-writes the report when you pass `output`.
+`find_regimes(model=model, facts_backend=...)` returns the same analysis as a frozen
+JSON tree (`frozendict` objects and `tuple` arrays), which `json.dumps` serializes as it
+is. It writes the report when you pass `output`.
 
 ### Run the layout search alone
 
