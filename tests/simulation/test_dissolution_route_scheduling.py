@@ -46,6 +46,7 @@ from lcm.typing import (
     UserFunction,
 )
 from tests.simulation.test_dissolution_route_provenance import (
+    RouteId,
     Work,
     build_chain_model,
     reference_action,
@@ -337,4 +338,105 @@ def test_a_forward_reroute_inside_a_cycle_acts_in_a_fallback_that_has_not_run() 
         ("a", 1.0, reference_action(wage=1.0, constrained=False)),
         ("a", 2.25, reference_action(wage=2.25, constrained=False)),
         ("b", 3.0, reference_action(wage=3.0, constrained=True)),
+    ]
+
+
+def _open(*, wage: ContinuousState) -> BoolND:
+    return wage >= 0.0
+
+
+def _gate_into_fallback(fallback: str) -> Gate:
+    return Gate(
+        predicate=_open,
+        routes={
+            "only": MemberRoute(
+                fallback=ProjectedRegimeValue(
+                    regime=fallback, projection={"wage": _identity}
+                )
+            )
+        },
+    )
+
+
+def _gates_landing_in_different_periods_model(
+    *, regime_id_class: type[RouteId | BFirstRouteId]
+) -> Model:
+    """The gate into `a` lands at period 1 only, the gate into `b` at period 2 only.
+
+    `a` falls back to `b` and `b` to `a`, but no single period carries both gates,
+    so no period's targets and fallbacks form a cycle.
+    """
+    grid = IrregSpacedGrid(points=np.array([1.0, 3.0]))
+    work = {"work": DiscreteGrid(category_class=Work)}
+    return Model(
+        regimes={
+            "source": Regime(
+                states={"wage": grid},
+                state_transitions={"wage": _identity},
+                functions={"utility": _source_utility},
+            ),
+            "a": Regime(
+                states={"wage": grid}, actions=work, functions={"utility": _utility}
+            ),
+            "b": Regime(
+                states={"wage": grid},
+                actions=work,
+                functions={"utility": _utility},
+                constraints={"feasible": _feasible},
+            ),
+            "c": Regime(
+                states={"wage": grid}, actions=work, functions={"utility": _utility}
+            ),
+        },
+        edges={
+            "source": Transition(
+                law=ByAge(
+                    cases={
+                        0: {"a": StochasticTransition(func=_certain)},
+                        1: {"b": StochasticTransition(func=_certain)},
+                    }
+                ),
+                gates={"a": _gate_into_fallback("b"), "b": _gate_into_fallback("a")},
+            )
+        },
+        ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
+        initial_nodes={0: "source", 1: "source"},
+        regime_id_class=regime_id_class,
+    )
+
+
+@pytest.mark.parametrize(
+    "regime_id_class", [RouteId, BFirstRouteId], ids=["a-before-b", "b-before-a"]
+)
+def test_gates_landing_in_different_periods_are_not_a_cycle(
+    *, regime_id_class: type[RouteId | BFirstRouteId]
+) -> None:
+    """An empty landing in `b` at period 2 acts in `a`, whatever the regime ids.
+
+    Only the gate into `b` lands at period 2, so `b` runs before its fallback `a`
+    there, and the household is not refused for a cycle that no period has.
+    """
+    model = _gates_landing_in_different_periods_model(regime_id_class=regime_id_class)
+    params = {
+        name: {"koopmans_aggregator": {"discount_factor": 1.0}}
+        if name == "source"
+        else {}
+        for name in model.regime_names_to_ids
+    }
+    result = model.simulate(
+        params=params,
+        solution=model.solve(params=params, log_level="off"),
+        initial_conditions={
+            "wage": jnp.asarray([2.25]),
+            "age": jnp.ones(1),
+            "regime_id": jnp.full(1, model.regime_names_to_ids["source"], jnp.int32),
+        },
+        seed=0,
+        log_level="off",
+        runtime_checks=True,
+    )
+    panel = result.to_dataframe(use_categorical_codes=True)
+    rows = panel.loc[panel["period"] == 2]
+    assert list(zip(rows["regime_name"], rows["wage"], rows["work"], strict=True)) == [
+        ("a", 2.25, reference_action(wage=2.25, constrained=False))
     ]

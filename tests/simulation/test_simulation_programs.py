@@ -70,7 +70,7 @@ def test_forward_order_is_independent_of_regime_storage() -> None:
     assert len(names) > 1
     regimes = frozendict({name: model._regimes[name] for name in reversed(names)})
     ordered = simulation_programs.order_targets_before_fallbacks(
-        active=regimes, regimes=regimes
+        active=regimes, regimes=regimes, period=0
     )
     assert tuple(name for name, _ in ordered) == names
 

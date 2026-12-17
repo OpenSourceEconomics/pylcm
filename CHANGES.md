@@ -108,6 +108,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `age` column. It used to be sized like the first other column passed, so the
   reservation rises where that column has a narrower element type than `age` and
   falls where it has a wider one. Simulated values are unchanged.
+- Simulation orders a period's regimes only by the gates that land in that period.
+  An agent with no feasible action in a gated target acts in the gate's fallback in
+  the same period. Earlier versions also counted gates landing in other periods: two
+  gates that fall back to each other but land in different periods looked like a
+  cycle, and, depending on the regime ids, such an agent was refused with
+  `NoFeasibleActionError` ("the gated targets and fallbacks form a cycle"). Such an
+  agent is now simulated, for every regime id order.
 
 ### The project's own lint rules check what they claim (development only)
 

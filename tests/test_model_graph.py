@@ -757,7 +757,9 @@ _GATE_CHAINS = {
         (("a", "b"), ("b", "c"), ("c", "d")),
         {"a": (0,), "b": (0, 1), "c": (0, 1), "d": (0, 1)},
     ),
-    "cycle": (
+    # `a` falls back to `b` and `b` to `a`, but the gate into `a` lands at age 1
+    # and the gate into `b` at age 2, so no single age carries a cycle.
+    "both-ways-at-different-ages": (
         (("a", "b"), ("b", "a")),
         {"a": (0, 1), "b": (0, 1)},
     ),

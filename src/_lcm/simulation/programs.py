@@ -643,50 +643,61 @@ def forward_regimes_by_period(
                 }
             ),
             regimes=regimes,
+            period=step,
         )
         for step in range(n_steps)
     )
 
 
 def order_targets_before_fallbacks(
-    *, active: frozendict[RegimeName, Regime], regimes: frozendict[RegimeName, Regime]
+    *,
+    active: frozendict[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
+    period: int,
 ) -> tuple[tuple[RegimeName, Regime], ...]:
     """Order a period's regimes so each gated target runs before its fallbacks.
 
     An agent rerouted out of a gated target acts in a fallback regime in the
-    same period, so that fallback must not have run yet. The order is the
-    regime ID order wherever that already satisfies this, and otherwise the
-    regime with the lowest ID whose targets have all run comes next. Rows are
-    disjoint across regimes and random keys are addressed by regime id, so the
-    order does not change any other result. A gate whose fallback is its own
-    target imposes no order: that regime decides again for its rerouted rows.
+    same period, so that fallback must not have run yet. Only a gate that lands
+    in `period` can reroute an agent in it, so only such gates order the period;
+    two gates that land in different periods never constrain each other. The
+    order is the regime ID order wherever that already satisfies this, and
+    otherwise the regime with the lowest ID whose targets have all run comes
+    next. Rows are disjoint across regimes and random keys are addressed by
+    regime id, so the order does not change any other result. A gate whose
+    fallback is its own target imposes no order: that regime decides again for
+    its rerouted rows.
 
-    Where the targets and fallbacks active in the period form a cycle, no order
-    lets every fallback run after its targets, and the regime with the lowest ID
-    still waiting comes next. Simulation then refuses only an agent actually
-    rerouted into a regime that already ran (`NoFeasibleActionError`).
+    Where the targets and fallbacks of the gates landing in the period form a
+    cycle, no order lets every fallback run after its targets, and the regime
+    with the lowest ID still waiting comes next. Simulation then refuses only an
+    agent actually rerouted into a regime that already ran
+    (`NoFeasibleActionError`).
     """
-    must_follow: dict[RegimeName, set[RegimeName]] = {name: set() for name in active}
-    for regime in regimes.values():
-        for target, edge in regime.gated_edges.items():
-            for leg in edge.legs:
-                fallback = leg.realized_fallback.regime
-                if target in active and fallback in active and fallback != target:
-                    must_follow[fallback].add(target)
-    waiting = list(
-        by_position(items=active, position=lambda name: active[name].regime_id)
+    must_follow = frozendict(
+        {
+            name: frozenset(
+                target
+                for regime in regimes.values()
+                for target, edge in regime.gated_edges.items()
+                if target in active
+                and target != name
+                and period in edge.folds_by_period
+                and any(leg.realized_fallback.regime == name for leg in edge.legs)
+            )
+            for name in active
+        }
     )
-    ordered: list[tuple[RegimeName, Regime]] = []
-    completed: set[RegimeName] = set()
+    waiting = by_position(items=active, position=lambda name: active[name].regime_id)
+    ordered: tuple[RegimeName, ...] = ()
     while waiting:
         ready = next(
-            (name for name in waiting if must_follow[name] <= completed),
+            (name for name in waiting if must_follow[name] <= frozenset(ordered)),
             waiting[0],
         )
-        waiting.remove(ready)
-        completed.add(ready)
-        ordered.append((ready, active[ready]))
-    return tuple(ordered)
+        ordered = (*ordered, ready)
+        waiting = tuple(name for name in waiting if name != ready)
+    return tuple((name, active[name]) for name in ordered)
 
 
 #: Gate-route operands partitioned across agents; every other one is shared.
