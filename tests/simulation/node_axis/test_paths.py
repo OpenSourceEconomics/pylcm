@@ -776,7 +776,10 @@ def test_node_axis_inputs_name_every_entry_of_invalid_shape(
     """One error names every tagged entry whose shape is not one value per row."""
     with pytest.raises(InvalidSimulationInputError) as info:
         _node_axis_inputs(
-            entries={name: BaseInnovations(values=np.zeros(3)) for name in names},
+            entries={
+                name: BaseInnovations(values=np.zeros(3, dtype=jnp.asarray(0.0).dtype))
+                for name in names
+            },
             paths={},
         )
     assert re.search(
@@ -794,7 +797,10 @@ def test_node_axis_realise_names_every_path_that_misses_a_consumed_period(
     """One error names every path too short for a period its reader consumes."""
     bank = _node_axis_inputs(
         entries={},
-        paths={name: BaseInnovations(values=np.zeros(1)) for name in names},
+        paths={
+            name: BaseInnovations(values=np.zeros(1, dtype=jnp.asarray(0.0).dtype))
+            for name in names
+        },
     )
     with pytest.raises(InvalidSimulationInputError) as info:
         bank.realise(
