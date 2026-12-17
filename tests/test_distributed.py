@@ -18,6 +18,7 @@ from numpy.typing import ArrayLike
 
 from _lcm.execution.core_program import (
     CoreExecutionDisposition,
+    MaterializedCoreProgram,
     SolveBuildContext,
     core_program_graph,
     materialize_core_program,
@@ -42,12 +43,12 @@ from _lcm.execution.value_transfer import (
 )
 from _lcm.grids import categorical
 from _lcm.params.edges import regime_kernel_params
-from _lcm.solution import backward_induction
+from _lcm.solution import backward_induction, period_replay
 from _lcm.solution.v_topology import (
     _build_V_arr_template,
     _get_regime_V_shapes_and_shardings,
 )
-from _lcm.typing import ArgumentTree
+from _lcm.typing import ArgumentTree, ValueTemplate
 from _lcm.utils.logging import v_array_has_inf, v_array_has_nan
 from lcm import (
     AgeRange,
@@ -64,7 +65,7 @@ from lcm.model import Model
 from lcm.regime import Regime as UserRegime
 from lcm.result import SimulationResult
 from lcm.solver_api import SolutionResult
-from lcm.typing import RegimeName, ScalarFloat, ScalarInt
+from lcm.typing import RegimeName, ScalarFloat, ScalarInt, StateName
 from tests import conftest as test_config
 from tests.conftest import AttachResolvedOutputLayoutKwargs
 from tests.simulation._profile_comparison import (
@@ -2313,3 +2314,233 @@ def test_a_budget_without_room_for_the_flipped_gather_is_refused() -> None:
         _code_and_wealth_model(flipped=True, budget=budget).solve(
             params={"discount_factor": 0.5}, log_level="off"
         )
+
+
+def _planned_transfers(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> list[ResolvedValueTransfer]:
+    """Record every read transfer the solve plans, in planning order."""
+    planned: list[ResolvedValueTransfer] = []
+    real = backward_induction._prepare_abstract_program
+
+    def observe(
+        *,
+        program: MaterializedCoreProgram,
+        source_value_template: ValueTemplate,
+        source: backward_induction._CoreTriple,
+        require_full_next_value: bool = False,
+        moving_axes: frozendict[RegimeName, frozenset[StateName]] = frozendict({}),
+        value_axis_names: frozendict[RegimeName, tuple[StateName, ...]] = frozendict(
+            {}
+        ),
+    ) -> tuple[MaterializedCoreProgram, tuple[ResolvedValueTransfer, ...]]:
+        result = real(
+            program=program,
+            source_value_template=source_value_template,
+            source=source,
+            require_full_next_value=require_full_next_value,
+            moving_axes=moving_axes,
+            value_axis_names=value_axis_names,
+        )
+        planned.extend(result[1])
+        return result
+
+    monkeypatch.setattr(backward_induction, "_prepare_abstract_program", observe)
+    return planned
+
+
+def _assert_values_match(
+    *, got: SolutionResult, expected: SolutionResult, regimes: tuple[RegimeName, ...]
+) -> None:
+    """Compare the named regimes' values with a one-device solve of the model."""
+    for period, by_regime in expected.values.items():
+        for name in regimes:
+            if name in by_regime:
+                np.testing.assert_array_almost_equal(
+                    np.asarray(got.values[period][name]),
+                    np.asarray(by_regime[name]),
+                    decimal=test_config.DECIMAL_PRECISION,
+                )
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("level_into_mate", ["fixed", "reversed"])
+def test_a_gated_continuation_across_a_reversed_shard_is_a_planned_gather(
+    *,
+    level_into_mate: Literal["fixed", "reversed"],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`pair` reads the fold of its gated edge into `mate` through `level`'s law.
+
+    The fold belongs to `pair`, but the coordinates come from the law into
+    `mate`: reversed, the read crosses `level` shards and is gathered; kept, it
+    stays local (the control).
+    """
+    # Its module builds grids at import, which would initialise JAX before the pin.
+    from tests.test_sharded_state_across_gated_edge import (  # noqa: PLC0415
+        _PARAMS,
+        build_model,
+    )
+
+    planned = _planned_transfers(monkeypatch=monkeypatch)
+    solution = build_model(
+        devices=(0, 1, 2, 3), sharded=("level",), level_into_mate=level_into_mate
+    ).solve(params=_PARAMS, log_level="off")
+    monkeypatch.undo()
+    reads = [
+        transfer
+        for transfer in planned
+        if transfer.target.kind is ValueArtifactKind.GATED_CONTINUATION
+    ]
+    assert reads
+    if level_into_mate == "reversed":
+        assert {read.kind for read in reads} == {ValueTransferKind.ALL_GATHER}
+        assert all(read.cost.per_device_bytes > 0 for read in reads)
+    else:
+        assert {read.kind for read in reads} == {ValueTransferKind.ALIGNED_LOCAL}
+    reference = build_model(
+        devices=(0,), sharded=(), level_into_mate=level_into_mate
+    ).solve(params=_PARAMS, log_level="off")
+    _assert_values_match(got=solution, expected=reference, regimes=("pair", "mate"))
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("solo_level", ["absent", "identity", "reversed"])
+def test_an_edge_reference_on_the_reading_mesh_is_a_planned_gather(
+    *,
+    solo_level: Literal["absent", "identity", "reversed"],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fallback reads `solo` at coordinates its projection computes.
+
+    A projection is a user function, so no law proves the read local: a
+    reference value on the reading mesh is gathered along `level`, whether the
+    projection keeps or reverses it. A `solo` without `level` lies on another
+    mesh and is copied whole, as before (the control).
+    """
+    # Its module builds grids at import, which would initialise JAX before the pin.
+    from tests.test_sharded_state_across_gated_edge import (  # noqa: PLC0415
+        _PARAMS,
+        build_model,
+    )
+
+    planned = _planned_transfers(monkeypatch=monkeypatch)
+    solution = build_model(
+        devices=(0, 1, 2, 3), sharded=("level",), solo_level=solo_level
+    ).solve(params=_PARAMS, log_level="off")
+    monkeypatch.undo()
+    reads = [
+        transfer
+        for transfer in planned
+        if transfer.source.channel is ValueInputChannel.EDGE_REFERENCE_VALUE
+    ]
+    assert reads
+    assert all(read.cost.per_device_bytes > 0 for read in reads)
+    if solo_level == "absent":
+        assert {read.kind for read in reads} == {
+            ValueTransferKind.COPY_TO_SOURCE_LAYOUT
+        }
+    else:
+        assert {read.kind for read in reads} == {ValueTransferKind.ALL_GATHER}
+    reference = build_model(devices=(0,), sharded=(), solo_level=solo_level).solve(
+        params=_PARAMS, log_level="off"
+    )
+    _assert_values_match(got=solution, expected=reference, regimes=("pair", "mate"))
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("kind_law", ["fixed", "reversed"])
+def test_a_continuation_read_across_a_reversed_shard_is_a_planned_gather(
+    *, kind_law: Literal["fixed", "reversed"], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NB-EGM reads the next continuation of `alive` through `kind`'s law."""
+    # Its module builds grids at import, which would initialise JAX before the pin.
+    from tests.test_models import nbegm_ride_along_toy  # noqa: PLC0415
+
+    def model(*, distributed: bool) -> Model:
+        return nbegm_ride_along_toy.build_model(
+            variant="nbegm",
+            n_periods=3,
+            n_liquid=12,
+            n_savings=12,
+            distributed_kind=distributed,
+            kind_law=kind_law,
+            execution_config=ExecutionConfig(devices=(0, 1) if distributed else (0,)),
+        )
+
+    params = nbegm_ride_along_toy.build_params()
+    planned = _planned_transfers(monkeypatch=monkeypatch)
+    solution = model(distributed=True).solve(params=params, log_level="off")
+    monkeypatch.undo()
+    reads = [
+        transfer
+        for transfer in planned
+        if transfer.source.channel is ValueInputChannel.CONTINUATION_LEAF
+        and transfer.target.regime == "alive"
+    ]
+    # Only a leaf laid out along `kind` can cross its shards.
+    along_kind = [
+        read
+        for read in reads
+        if isinstance(read.stored_sharding, NamedSharding)
+        and "kind" in read.stored_sharding.spec
+    ]
+    assert along_kind
+    if kind_law == "reversed":
+        assert {read.kind for read in along_kind} == {ValueTransferKind.ALL_GATHER}
+        assert all(read.cost.per_device_bytes > 0 for read in along_kind)
+    else:
+        assert {read.kind for read in reads} == {ValueTransferKind.ALIGNED_LOCAL}
+    reference = model(distributed=False).solve(params=params, log_level="off")
+    _assert_values_match(got=solution, expected=reference, regimes=("alive",))
+
+
+@_skip_pytest_parallel
+def test_a_replay_without_a_recorded_layout_reads_everything_on_one_device(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A logical replay lowers on the default device, so no read crosses a shard.
+
+    Its captured arrays all land on the one device unpickling chooses, so a
+    reversed sharded state of the solve has no shard left to cross; the replay
+    reproduces the solve's value.
+    """
+
+    monkeypatch.setenv("LCM_CAPTURE_PERIOD", "alive@0")
+    monkeypatch.setenv("LCM_CAPTURE_DIR", str(tmp_path))
+    solution = _code_model(flipped=True).solve(
+        params={"discount_factor": 0.5}, log_level="off"
+    )
+    planned: list[ResolvedValueTransfer] = []
+    real = period_replay._resolve_value_input_transfer_plan
+
+    def observe(
+        *,
+        program: MaterializedCoreProgram,
+        source_value_template: ValueTemplate,
+        source: backward_induction._CoreTriple,
+        require_full_next_value: bool = False,
+        moving_axes: frozendict[RegimeName, frozenset[StateName]] = frozendict({}),
+        value_axis_names: frozendict[RegimeName, tuple[StateName, ...]] = frozendict(
+            {}
+        ),
+    ) -> tuple[ResolvedValueTransfer, ...]:
+        result = real(
+            program=program,
+            source_value_template=source_value_template,
+            source=source,
+            require_full_next_value=require_full_next_value,
+            moving_axes=moving_axes,
+            value_axis_names=value_axis_names,
+        )
+        planned.extend(result)
+        return result
+
+    monkeypatch.setattr(period_replay, "_resolve_value_input_transfer_plan", observe)
+    replay = period_replay.replay_period(directory=tmp_path / "alive@0")
+    assert planned
+    assert all(len(read.source_sharding.device_set) == 1 for read in planned)
+    np.testing.assert_array_equal(
+        np.asarray(replay.output.value).ravel(),
+        np.asarray(solution.values[0]["alive"]).ravel(),
+    )

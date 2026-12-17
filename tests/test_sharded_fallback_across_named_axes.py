@@ -19,8 +19,9 @@ solution and simulation of the same model:
   disjoint device blocks and the fallback read is a `cross_mesh_copy`;
 - only `x` sharded, so the reading regime runs on one device and the read is a
   `copy_to_source_layout`;
-- both regimes reading the same sharded state, so they share one mesh and the
-  read stays `aligned_local`.
+- both regimes reading the same sharded state, so they share one mesh; the
+  projection computes the fallback's `x` from wealth, which can land on another
+  device's code, so the read gathers `x` (`all_gather`).
 
 A fourth witness pins the refusal: two meshes that overlap without either
 containing the other are served by no single operator, and planning says which
@@ -660,11 +661,11 @@ def test_the_single_mesh_simulation_equals_the_single_device_simulation(
     assert only_source_sharded["simulation_matches_reference"] is True
 
 
-def test_a_fallback_read_within_one_mesh_stays_aligned(
+def test_a_fallback_read_within_one_mesh_gathers_the_projected_axis(
     same_axis: FallbackReport,
 ) -> None:
-    """Two regimes sharded on the same state share a mesh, so no transfer is made."""
-    assert same_axis["fallback_kinds"] == ["aligned_local"]
+    """On a shared mesh the projected `x` can name another device's code: gathered."""
+    assert same_axis["fallback_kinds"] == ["all_gather"]
 
 
 def test_the_shared_mesh_solution_equals_the_single_device_solution(

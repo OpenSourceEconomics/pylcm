@@ -16,6 +16,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   more device memory, and under a tight `device_memory_bytes` the solve can now raise
   `ExecutionPlanningError` where it ran before. States with `fixed_transition` keep their
   reads local.
+- The same holds for the next-period continuation an endogenous-grid solver reads, and for
+  the value of a gated edge's fold, which is read through the law toward the edge's
+  target.
+- A gate route's fallback reads its reference regime at the coordinates of its
+  projection, a function the solve cannot inspect. When the reference regime's value
+  lies on the reading regime's devices, the solve now gathers every sharded axis of it,
+  even if the projection keeps the codes.
 
 ### Python 3.15 and explicit orders for stages, transition outputs and policy axes
 

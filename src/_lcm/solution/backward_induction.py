@@ -8850,8 +8850,7 @@ def _resolve_value_input_transfer_plan(
     value carrying that state through the selected block of its code, named by
     `value_axis_names`; a value without the state is read whole.
 
-    A next-regime value is gathered along every sharded axis in
-    `moving_axes[target]`, the states whose law toward the target is not fixed.
+    A read is gathered along the sharded axes `_gathered_axes` names.
     """
     source_execution_sharding = getattr(source_value_template, "sharding", None)
     if not isinstance(source_execution_sharding, jax.sharding.Sharding):
@@ -8880,9 +8879,9 @@ def _resolve_value_input_transfer_plan(
                 require_full_next_value
                 and read.source.channel is ValueInputChannel.NEXT_REGIME_VALUE
             ),
-            gathered_axes=moving_axes.get(read.target.regime, frozenset())
-            if read.source.channel is ValueInputChannel.NEXT_REGIME_VALUE
-            else frozenset(),
+            gathered_axes=_gathered_axes(
+                read=read, stored_sharding=stored_sharding, moving_axes=moving_axes
+            ),
             target_regime=read.target.regime,
             source_regime=read.source.source_regime,
         )
@@ -9062,6 +9061,44 @@ def _resolve_value_transfer_layout(
             reason=str(refusal),
         ) from refusal
     return kind, source_sharding
+
+
+def _gathered_axes(
+    *,
+    read: ValueRead,
+    stored_sharding: jax.sharding.Sharding | None,
+    moving_axes: frozendict[RegimeName, frozenset[StateName]],
+) -> frozenset[StateName]:
+    """Name the sharded axes a read needs whole on the stored mesh.
+
+    A next-period value or continuation leaf is read through the law toward
+    the regime it belongs to, and a gated continuation through the law toward
+    its edge target: an axis whose law there is not fixed is gathered. An edge
+    reference is read at coordinates a user projection computes, which no
+    declaration proves local, so every axis of its mesh is gathered. A
+    same-period value and a replay artifact are read where they are stored.
+    """
+    channel = read.source.channel
+    if channel is ValueInputChannel.EDGE_REFERENCE_VALUE:
+        return (
+            frozenset(stored_sharding.mesh.axis_names)
+            if isinstance(stored_sharding, jax.NamedSharding)
+            else frozenset()
+        )
+    if channel not in (
+        ValueInputChannel.NEXT_REGIME_VALUE,
+        ValueInputChannel.CONTINUATION_LEAF,
+    ):
+        return frozenset()
+    target = (
+        read.target.target_regime
+        if read.target.kind is ValueArtifactKind.GATED_CONTINUATION
+        else read.target.regime
+    )
+    if target is None:
+        msg = f"The gated continuation {read.target!r} names no edge target."
+        raise ExecutionPlanningError(msg)
+    return moving_axes.get(target, frozenset())
 
 
 def _without_axes(
