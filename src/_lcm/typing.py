@@ -65,6 +65,7 @@ lazy from _lcm.egm.published_policy import (
 lazy from _lcm.execution.output_layout import StateAxesLeading
 lazy from _lcm.solution.host_values import _ViewPeriods
 lazy from lcm._solver_api.authority import _ArtifactLeafToken
+lazy from lcm._solver_api.identity import may_be_written
 lazy from lcm._solver_api.stores import ValueStore
 lazy from lcm.solver_api import ArtifactKey
 
@@ -542,22 +543,6 @@ def read_only_host_array(
         return array
     array.flags.writeable = False
     return array
-
-
-def may_be_written(array: npt.NDArray[np.generic]) -> bool:
-    """Whether `array` or an array whose memory it views can still be written."""
-    if array.flags.writeable:
-        return True
-    base = array.base
-    if base is None:
-        return False
-    if isinstance(base, np.ndarray):
-        return may_be_written(base)
-    if isinstance(base, memoryview):
-        # E.g. the host view of a JAX array's immutable buffer.
-        return not base.readonly
-    # Another buffer, e.g. a `bytearray` or an `mmap`, may be written elsewhere.
-    return not isinstance(base, bytes)
 
 
 def frozen_host_array[Array: np.ndarray](array: Array) -> Array:

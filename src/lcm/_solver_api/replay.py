@@ -27,6 +27,7 @@ from lcm._solver_api.identity import (
     ReplayRouteIdentity,
     SolverIdentity,
     UncheckedArtifact,
+    may_be_written,
 )
 from lcm.typing import (
     ActionName,
@@ -38,7 +39,6 @@ from lcm.typing import (
     StateName,
     ValueND,
 )
-lazy from _lcm.typing import may_be_written
 
 type ContinuationLeaf = FloatND | IntND | BoolND | jax.ShapeDtypeStruct
 

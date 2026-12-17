@@ -9,6 +9,7 @@ from typing import (
 
 import jax
 import numpy as np
+import numpy.typing as npt
 
 from lcm.typing import DataclassInstance, JSONScalar
 from lcm.version import __version__
@@ -465,3 +466,19 @@ else:
     type _CategoricalDomainsBoundary = object  # noqa: PYI047
     type _ContainerRuntimeTypesBoundary = object  # noqa: PYI047
     type _LeafAuthoritiesBoundary = object  # noqa: PYI047
+
+
+def may_be_written(array: npt.NDArray[np.generic]) -> bool:
+    """Whether `array` or an array whose memory it views can still be written."""
+    if array.flags.writeable:
+        return True
+    base = array.base
+    if base is None:
+        return False
+    if isinstance(base, np.ndarray):
+        return may_be_written(base)
+    if isinstance(base, memoryview):
+        # E.g. the host view of a JAX array's immutable buffer.
+        return not base.readonly
+    # Another buffer, e.g. a `bytearray` or an `mmap`, may be written elsewhere.
+    return not isinstance(base, bytes)

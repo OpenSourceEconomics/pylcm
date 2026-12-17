@@ -21,11 +21,12 @@ from lcm._solver_api.identity import (
     ArtifactPayload,
     LoadState,
     UncheckedArtifact,
+    may_be_written,
 )
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import FloatND
 lazy from _lcm.persistence.solution import _LazyHdf5Entry
-lazy from _lcm.typing import ReadOnlyHostArray, may_be_written
+lazy from _lcm.typing import ReadOnlyHostArray
 
 # One numerical solution value: a device or host array, a NumPy scalar, or a real
 # Python number.
