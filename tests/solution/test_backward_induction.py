@@ -50,6 +50,7 @@ from _lcm.solution.grid_search import (
     _GridSearchArgumentBuilder,
     _GridSearchPeriodKernel,
 )
+from _lcm.transition_plans import TargetTransitionPlans
 from _lcm.typing import (
     FlatRegimeParams,
     MaxQOverAFunction,
@@ -88,6 +89,10 @@ class MockSolutionPhase:
     )
     sharded_state_names: frozenset[StateOrActionName] = frozenset()
     """These dense fixture state axes have no declared device sharding."""
+    transition_plans: TargetTransitionPlans = dataclasses.field(
+        default_factory=lambda: frozendict({})
+    )
+    """No sharded state, so no transition law is read for a moving shard read."""
     action_partitions: int = 1
     """No regime's actions are shared over devices."""
     compute_intermediates: dict[
