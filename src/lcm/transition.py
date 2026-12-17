@@ -886,6 +886,14 @@ class ByAge:
         cases: Mapping[K, _DeclaredCaseLaw],
         default: _DeclaredCaseLaw | Literal[_Missing.MISSING] = _Missing.MISSING,
     ) -> None:
+        # The dedicated refusal runs before the entry check: a `None` side of a
+        # `Phased` case is a terminal marker in the wrong place, and only this
+        # refusal says what `None` means.
+        for law in (
+            *cases.values(),
+            *(() if default is _Missing.MISSING else (default,)),
+        ):
+            _fail_if_not_a_nonterminal_law(law)
         fail_if_mistyped(
             label=f"{type(self).__name__}(cases=...)",
             value=cases,
@@ -894,11 +902,6 @@ class ByAge:
         )
         if not cases and default is _Missing.MISSING:
             raise RegimeInitializationError("`ByAge` needs at least one case.")
-        for law in (
-            *cases.values(),
-            *(() if default is _Missing.MISSING else (default,)),
-        ):
-            _fail_if_not_a_nonterminal_law(law)
         for selector in cases:
             if isinstance(self, ByPeriod):
                 _fail_if_invalid_period_selector(selector)

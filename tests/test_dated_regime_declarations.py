@@ -14,6 +14,7 @@ from lcm import (
     AgeGrid,
     AgeRange,
     ByAge,
+    ByPeriod,
     DeterministicTransition,
     Phased,
     StochasticTransition,
@@ -214,6 +215,12 @@ _TERMINAL_INSIDE = "marks a terminal regime only as the top-level"
         (
             lambda: ByAge(
                 cases={61: Phased(solve=None, simulate="a")}  # ty: ignore[invalid-argument-type]
+            ),
+            _TERMINAL_INSIDE,
+        ),
+        (
+            lambda: ByPeriod(
+                cases={1: Phased(solve=None, simulate="a")}  # ty: ignore[invalid-argument-type]
             ),
             _TERMINAL_INSIDE,
         ),
