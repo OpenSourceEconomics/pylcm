@@ -127,6 +127,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   cycle, and, depending on the regime ids, such an agent was refused with
   `NoFeasibleActionError` ("the gated targets and fallbacks form a cycle"). Such an
   agent is now simulated, for every regime id order.
+- `Model(...)` refuses gates whose targets and fallbacks form a cycle within one
+  period, such as a gate into `a` that falls back to `b` and a gate into `b` that
+  falls back to `a`, both landing at the same age; longer loops likewise. It raises
+  `ModelInitializationError` naming every cycle, its regimes in regime-id order, and
+  the ages at which it forms. Earlier versions simulated such a model, and whether an
+  agent rerouted inside the cycle acted or was refused with `NoFeasibleActionError`
+  depended on the regime ids. Give one of the gates a fallback outside the cycle or
+  its own target. A second pass that would let such models simulate is tracked in
+  #712. A gate that falls back to its own target is no cycle.
 
 ### The project's own lint rules check what they claim (development only)
 

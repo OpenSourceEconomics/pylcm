@@ -2431,7 +2431,8 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         process_code_reads: Per regime, the process states whose node position
             its readers take.
         ran_this_period: The regimes that already ran this period. A row whose
-            dissolution route leads into one of them cannot act this period.
+            dissolution route leads into one of them is an internal error: the
+            build check refuses a model whose gates allow it.
         prepared_decision: Final actions already selected by the immutable
             original-agent composition pass, or `None` for an ordinary decision.
 
@@ -3394,7 +3395,8 @@ def _take_dissolution_routes(
     A route back into this regime keeps the row here at its projected state.
     A projected state follows its fallback grid's `off_grid` rule, as a closed
     branch taken at the gate does. A route into a regime that already ran this
-    period raises `NoFeasibleActionError`, since the row could not act there.
+    period is an internal error, since the build check refuses gates that form
+    a cycle within one period.
     Returns the updated carriers, the open-branch entries with every route taken
     here used up, this regime's remaining rows, whether any of them must decide
     again at a projected state, the first
@@ -3427,12 +3429,8 @@ def _take_dissolution_routes(
         genuine=genuine,
         ran_this_period=ran_this_period,
         regime_name=regime_name,
-        regime=regime,
-        canonical_states=canonical_states,
-        flat_params=flat_params,
         regime_names_to_ids=regime_names_to_ids,
         period=reported_period,
-        memory=memory,
     )
     states, memory = clip_next_states(
         states=outcome.states,
@@ -3534,52 +3532,29 @@ def _fail_if_rerouted_into_a_regime_that_ran(
     genuine: np.ndarray,
     ran_this_period: tuple[RegimeName, ...],
     regime_name: RegimeName,
-    regime: Regime,
-    canonical_states: frozendict[StateName, FloatND | IntND],
-    flat_params: FlatParams,
     regime_names_to_ids: RegimeNamesToIds,
     period: int,
-    memory: SimulationMemory | None,
 ) -> None:
     """Raise if a rerouted row's fallback already ran this period.
 
-    Regimes run in dependency order, each gated target before its fallbacks.
-    When the targets and fallbacks of the gates landing in the period form a
-    cycle, no regime may be ready; the regime with the lowest ID still waiting
-    then runs next, so a fallback can precede a target it serves. A row routed
-    into such a fallback would not act this period.
+    Regimes run in dependency order, each gated target before its fallbacks, and
+    a model whose gates form a cycle within one period is refused when it is
+    built (`fail_if_gated_fallbacks_form_a_cycle`). A row routed into a regime
+    that already ran is therefore an internal error.
     """
     if not ran_this_period:
         return
     ran_ids = np.asarray([regime_names_to_ids[name] for name in ran_this_period])
     late = np.asarray(outcome.rerouted) & genuine
     late &= np.isin(np.asarray(outcome.fallback_ids), ran_ids)
-    if not late.any():
-        return
-    row = int(np.flatnonzero(late)[0])
-    fallback = next(
-        name
-        for name, code in regime_names_to_ids.items()
-        if int(code) == int(np.asarray(outcome.fallback_ids)[row])
-    )
-    # The memory holding the read goes with the error.
-    state, _ = physical_state_at_row(
-        regime=regime,
-        states=canonical_states,
-        row=row,
-        regime_params=frozendict(
-            {
-                **regime.resolved_fixed_params,
-                **regime_kernel_params(flat_params, regime_name=regime_name),
-            }
-        ),
-        memory=memory,
-    )
-    raise NoFeasibleActionError(
-        f"Regime '{regime_name}', period {period}, state {state} has no feasible "
-        f"action, and its dissolution route leads to regime '{fallback}', which "
-        "already ran this period: the gated targets and fallbacks form a cycle."
-    )
+    if late.any():
+        msg = (
+            f"Internal error: regime '{regime_name}', period {period}, rerouted "
+            "a row into a regime that already ran this period. The build check "
+            "`fail_if_gated_fallbacks_form_a_cycle` should have refused this "
+            "model."
+        )
+        raise RuntimeError(msg)
 
 
 def _fail_if_a_finite_bank_state_is_off_grid(

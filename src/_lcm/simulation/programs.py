@@ -127,6 +127,7 @@ from _lcm.solution.grid_search import (
     _select_action_width_keyword,
     _value_reads,
 )
+from _lcm.time import TimeAxis, coordinate_kind, display_age_at, step_count
 from _lcm.typing import (
     ActionName,
     FlatParams,
@@ -139,8 +140,9 @@ from _lcm.typing import (
 )
 from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.dispatchers import map_over_leading_axis, productmap
+from _lcm.utils.error_messages import format_messages
 from lcm._solver_api.shared_cache import SharedCache
-from lcm.exceptions import ExecutionPlanningError
+from lcm.exceptions import ExecutionPlanningError, ModelInitializationError
 from lcm.shocks import Discrete
 from lcm.typing import (
     Bool1D,
@@ -635,17 +637,49 @@ def forward_regimes_by_period(
     """
     return tuple(
         order_targets_before_fallbacks(
-            active=frozendict(
-                {
-                    name: regime
-                    for name, regime in regimes.items()
-                    if step in regime.simulation.programs.decision
-                }
-            ),
+            active=_forward_regimes_at(regimes=regimes, period=step),
             regimes=regimes,
             period=step,
         )
         for step in range(n_steps)
+    )
+
+
+def _forward_regimes_at(
+    *, regimes: frozendict[RegimeName, Regime], period: int
+) -> frozendict[RegimeName, Regime]:
+    """Return the regimes with a decision program at `period`."""
+    return frozendict(
+        {
+            name: regime
+            for name, regime in regimes.items()
+            if period in regime.simulation.programs.decision
+        }
+    )
+
+
+def gated_fallback_pairs(
+    *,
+    active: frozenset[RegimeName],
+    regimes: frozendict[RegimeName, Regime],
+    period: int,
+) -> frozenset[tuple[RegimeName, RegimeName]]:
+    """Return the `(target, fallback)` pairs that order the regimes of `period`.
+
+    An agent is rerouted out of a gated target only in a period in which the
+    gate lands, so only those gates count. Both regimes must run in the period.
+    A gate whose fallback is its own target is no pair: that regime decides
+    again for its rerouted rows. The run order and the build check both read
+    this one set, so they cannot disagree about a cycle.
+    """
+    return frozenset(
+        (target, leg.realized_fallback.regime)
+        for regime in regimes.values()
+        for target, edge in regime.gated_edges.items()
+        if target in active and period in edge.folds_by_period
+        for leg in edge.legs
+        if leg.realized_fallback.regime in active
+        and leg.realized_fallback.regime != target
     )
 
 
@@ -658,33 +692,24 @@ def order_targets_before_fallbacks(
     """Order a period's regimes so each gated target runs before its fallbacks.
 
     An agent rerouted out of a gated target acts in a fallback regime in the
-    same period, so that fallback must not have run yet. Only a gate that lands
-    in `period` can reroute an agent in it, so only such gates order the period;
-    two gates that land in different periods never constrain each other. The
-    order is the regime ID order wherever that already satisfies this, and
-    otherwise the regime with the lowest ID whose targets have all run comes
-    next. Rows are disjoint across regimes and random keys are addressed by
-    regime id, so the order does not change any other result. A gate whose
-    fallback is its own target imposes no order: that regime decides again for
-    its rerouted rows.
+    same period, so that fallback must not have run yet. Only the gates that
+    land in `period` order it (`gated_fallback_pairs`). The order is the regime
+    ID order wherever that already satisfies this, and otherwise the regime with
+    the lowest ID whose targets have all run comes next. Rows are disjoint
+    across regimes and random keys are addressed by regime id, so the order does
+    not change any other result.
 
-    Where the targets and fallbacks of the gates landing in the period form a
-    cycle, no order lets every fallback run after its targets, and the regime
-    with the lowest ID still waiting comes next. Simulation then refuses only an
-    agent actually rerouted into a regime that already ran
-    (`NoFeasibleActionError`).
+    Raises:
+        RuntimeError: No waiting regime is ready, so the gates form a cycle that
+            `fail_if_gated_fallbacks_form_a_cycle` should have refused when the
+            model was built.
     """
+    pairs = gated_fallback_pairs(
+        active=frozenset(active), regimes=regimes, period=period
+    )
     must_follow = frozendict(
         {
-            name: frozenset(
-                target
-                for regime in regimes.values()
-                for target, edge in regime.gated_edges.items()
-                if target in active
-                and target != name
-                and period in edge.folds_by_period
-                and any(leg.realized_fallback.regime == name for leg in edge.legs)
-            )
+            name: frozenset(target for target, fallback in pairs if fallback == name)
             for name in active
         }
     )
@@ -693,11 +718,144 @@ def order_targets_before_fallbacks(
     while waiting:
         ready = next(
             (name for name in waiting if must_follow[name] <= frozenset(ordered)),
-            waiting[0],
+            None,
         )
+        if ready is None:
+            msg = (
+                f"Internal error: at period {period} the gated targets and "
+                f"fallbacks of {waiting} form a cycle. The build check "
+                "`fail_if_gated_fallbacks_form_a_cycle` should have refused "
+                "this model."
+            )
+            raise RuntimeError(msg)
         ordered = (*ordered, ready)
         waiting = tuple(name for name in waiting if name != ready)
     return tuple((name, active[name]) for name in ordered)
+
+
+def fail_if_gated_fallbacks_form_a_cycle(
+    *, regimes: frozendict[RegimeName, Regime], ages: TimeAxis
+) -> None:
+    """Refuse gates whose targets and fallbacks form a cycle within one period.
+
+    A gate into `a` whose route falls back to `b`, and a gate into `b` whose
+    route falls back to `a`, landing in the same period, leave no order in which
+    every fallback runs after the targets it serves; longer loops likewise. A
+    gate whose fallback is its own target is no cycle, and gates that land in
+    different periods never meet. A `Transition.roles` entry is lowered into a
+    gate that falls back to its own target, so roles never form a cycle. The
+    check reads the same pairs as the run order (`gated_fallback_pairs`) and
+    names every cycle of the model, its regimes in regime-id order, with every
+    period in which it forms.
+
+    Raises:
+        ModelInitializationError: The gates form at least one cycle.
+    """
+    cycles_by_period = tuple(
+        (
+            step,
+            _cycles(
+                pairs=gated_fallback_pairs(
+                    active=frozenset(_forward_regimes_at(regimes=regimes, period=step)),
+                    regimes=regimes,
+                    period=step,
+                ),
+                regimes=regimes,
+            ),
+        )
+        for step in range(step_count(ages))
+    )
+    cycles = unique_in_order(
+        tuple(cycle for _, period_cycles in cycles_by_period for cycle in period_cycles)
+    )
+    if not cycles:
+        return
+    raise ModelInitializationError(
+        format_messages(
+            tuple(
+                _cycle_message(
+                    cycle=cycle,
+                    steps=tuple(
+                        step
+                        for step, period_cycles in cycles_by_period
+                        if cycle in period_cycles
+                    ),
+                    ages=ages,
+                )
+                for cycle in cycles
+            )
+        )
+    )
+
+
+def _cycles(
+    *,
+    pairs: frozenset[tuple[RegimeName, RegimeName]],
+    regimes: frozendict[RegimeName, Regime],
+) -> tuple[tuple[RegimeName, ...], ...]:
+    """Return the groups of regimes that reach each other through `pairs`.
+
+    Each group lists its regimes in regime-id order; the groups follow the
+    regime id of their first member.
+    """
+    names = frozenset(name for pair in pairs for name in pair)
+    successors = frozendict(
+        {
+            name: frozenset(fallback for target, fallback in pairs if target == name)
+            for name in names
+        }
+    )
+    reach = frozendict(
+        {name: _reachable(start=name, successors=successors) for name in names}
+    )
+    groups = frozenset(
+        frozenset(
+            other for other in names if other in reach[name] and name in reach[other]
+        )
+        for name in names
+        if name in reach[name]
+    )
+    return by_position(
+        items=frozenset(
+            by_position(items=group, position=lambda name: regimes[name].regime_id)
+            for group in groups
+        ),
+        position=lambda group: int(regimes[group[0]].regime_id),
+    )
+
+
+def _reachable(
+    *,
+    start: RegimeName,
+    successors: frozendict[RegimeName, frozenset[RegimeName]],
+) -> frozenset[RegimeName]:
+    """Return every regime reachable from `start` in one or more steps."""
+    reached: frozenset[RegimeName] = frozenset()
+    frontier = successors[start]
+    while frontier - reached:
+        reached |= frontier
+        frontier = frozenset(name for regime in frontier for name in successors[regime])
+    return reached
+
+
+def _cycle_message(
+    *, cycle: tuple[RegimeName, ...], steps: tuple[int, ...], ages: TimeAxis
+) -> str:
+    """Name one cycle of gates and the periods in which it forms."""
+    regimes = ", ".join(f"'{name}'" for name in cycle)
+    kind = coordinate_kind(ages)
+    labels = ", ".join(
+        display_age_at(ages=ages, step=step) if kind == "age" else str(step)
+        for step in steps
+    )
+    when = f"{kind}{'s' if len(steps) > 1 else ''} {labels}"
+    return (
+        f"The gates into {regimes} fall back to one another in a cycle at {when}. "
+        "No order of these regimes runs every fallback after the targets it "
+        "serves, so an agent rerouted within the cycle could not act in that "
+        "period. Give one of these gates a fallback outside the cycle, or its own "
+        "target, or let the gates land in different periods."
+    )
 
 
 #: Gate-route operands partitioned across agents; every other one is shared.

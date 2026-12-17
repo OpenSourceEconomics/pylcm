@@ -207,7 +207,11 @@ from _lcm.simulation.program_types import (
     OBJECTIVE_PROFILE,
     SimulationProgramExecutor,
 )
-from _lcm.simulation.programs import KeptPartsPrograms, with_kept_action_parts
+from _lcm.simulation.programs import (
+    KeptPartsPrograms,
+    fail_if_gated_fallbacks_form_a_cycle,
+    with_kept_action_parts,
+)
 from _lcm.simulation.random import canonicalize_simulation_seed, draw_random_seed
 from _lcm.simulation.replay_inputs import PreparedReplayReader
 from _lcm.simulation.residency import (
@@ -2103,6 +2107,7 @@ class Model:
             block_widths=self._execution.invariant_block_widths,
             schedule=self._execution.invariant_block_schedule,
         )
+        fail_if_gated_fallbacks_form_a_cycle(regimes=self._regimes, ages=self._time)
         fail_if_endogenous_grid_reads_a_clipped_grid(
             solvers=frozendict(
                 (name, regime.solver) for name, regime in self._user_regimes.items()
