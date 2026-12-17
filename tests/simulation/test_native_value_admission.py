@@ -896,7 +896,7 @@ def test_owned_artifact_store_refuses_unknown_entry_before_override(
         )
         with pytest.raises(ExecutionPlanningError):
             materialize(
-                ref,
+                ref=ref,
                 template_snapshot=declaration,
                 array_copier=owner,
                 host_uploads=True,

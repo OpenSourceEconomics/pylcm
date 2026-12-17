@@ -169,7 +169,10 @@ def test_kernel_output_value_annotation_matches_runtime_float_contract() -> None
     annotation = get_type_hints(KernelOutput)["value"]
 
     expected = {repr(FloatND), repr(Float[np.ndarray, "*shape"])}
-    assert {repr(member) for member in get_args(annotation)} == expected
+    assert {
+        repr(member if member is FloatND else member.__value__)
+        for member in get_args(annotation)
+    } == expected
 
 
 @pytest.mark.parametrize(

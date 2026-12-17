@@ -453,7 +453,7 @@ def _create_model_observers(
         params: UserParams,
         **kwargs: object,  # noqa: PAN001 - forwards the method's keyword options
     ) -> tuple[FlatParams, SimulationEntryAllocations | None]:
-        result, array_writer = original_process(self, params, **kwargs)
+        result, array_writer = original_process(self, params=params, **kwargs)
         solver, operation = active["solver"], active["operation"]
         key = (solver, operation)
         if key in processed:
