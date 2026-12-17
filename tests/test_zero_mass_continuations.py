@@ -21,7 +21,10 @@ import numpy as np
 import pytest
 
 from _lcm.certainty_equivalent import LinearExpectation
-from _lcm.regime_building.Q_and_F import _scalar_target_contribution
+from _lcm.regime_building.Q_and_F import (
+    _scalar_target_contribution,
+    _sum_in_value_order,
+)
 from _lcm.regime_building.zero_safe import zero_safe_average
 from lcm.typing import Float1D, ScalarFloat
 from tests.conftest import DECIMAL_PRECISION
@@ -75,7 +78,7 @@ def _scalar_lottery(
         probability mass the two targets represent.
 
     """
-    _, values, weights, _shifts, mass, _ = _scalar_target_contribution(
+    _, values, weights, _shifts, probabilities, _ = _scalar_target_contribution(
         scalar_targets=("live", "dead"),
         next_regime_to_V_arr=frozendict(
             {"live": _float(live_V), "dead": _float(dead_V)}
@@ -88,7 +91,11 @@ def _scalar_lottery(
         n_members=1,
     )
     # Each node keeps the trailing axis of the one member `"self"`.
-    return jnp.concatenate(values)[:, 0], jnp.concatenate(weights), mass
+    return (
+        jnp.concatenate(values)[:, 0],
+        jnp.concatenate(weights),
+        _sum_in_value_order(terms=probabilities),
+    )
 
 
 def test_zero_probability_node_carrying_minus_inf_is_a_null_event() -> None:

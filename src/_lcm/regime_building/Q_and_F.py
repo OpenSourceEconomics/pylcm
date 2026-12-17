@@ -502,19 +502,34 @@ def _sum_regime_mixture(
 
     if not contributions:
         return jnp.zeros_like(like)
+    return _sum_in_value_order(terms=tuple(contributions))
 
-    if len(contributions) > 1:
-        for left, right, ascending in _bitonic_value_order_network(len(contributions)):
-            contributions[left], contributions[right] = _compare_swap_values(
-                left=contributions[left],
-                right=contributions[right],
-                ascending=ascending,
-            )
 
-    total = contributions[0]
-    for contribution in contributions[1:]:
-        total = total + contribution
-    return total
+def _sum_in_value_order(*, terms: tuple[FloatND, ...]) -> FloatND:
+    """Sum arrays left to right after the value-order network has ordered them.
+
+    The order of the sum depends only on the multiset of values, never on the
+    position a term arrived in, so neither regime ids nor regime names reach it.
+    The regime mixture and the probability mass it is divided by are both summed
+    this way.
+
+    Args:
+        terms: One or more broadcast-compatible arrays.
+
+    Returns:
+        Their sum, in ascending value order per cell.
+
+    """
+    ordered = terms
+    for left, right, ascending in _bitonic_value_order_network(len(terms)):
+        lower, upper = _compare_swap_values(
+            left=ordered[left], right=ordered[right], ascending=ascending
+        )
+        ordered = tuple(
+            lower if index == left else upper if index == right else term
+            for index, term in enumerate(ordered)
+        )
+    return functools.reduce(operator.add, ordered)
 
 
 def _normalized_regime_mixture(
@@ -3203,7 +3218,7 @@ class _ComputeCE:
             scalar_lottery_values,
             scalar_lottery_weights,
             scalar_lottery_shifts,
-            probability_mass,
+            scalar_probabilities,
             has_negative_probability,
         ) = _scalar_target_contribution(
             scalar_targets=self.scalar_targets,
@@ -3258,7 +3273,6 @@ class _ComputeCE:
             # it from the value it meets — so no rescaling stands between the
             # model's number and the one that is multiplied.
             target_probability = active_regime_probs[target_regime_name]
-            probability_mass = probability_mass + target_probability
             has_negative_probability = has_negative_probability | is_negative(
                 target_probability
             )
@@ -3310,6 +3324,21 @@ class _ComputeCE:
                 )
                 lottery_weights.append(weighted_nodes)
                 lottery_shifts.append(product_shift + node_shifts)
+
+        # A stateless target contributes to the represented mass on either
+        # route, so the linear fast path divides by the mass of *every* target
+        # it summed, not just the ones carrying state. The mass is summed in
+        # value order like the mixture: a fold in regime id order rounds
+        # `(1 - 4 tiny) + tiny` to one when the large probability comes first,
+        # and a certainty equivalent compared with a threshold then changes the
+        # choice with the regime ids. `zero` gives the mass its cell shape.
+        probability_mass = _sum_in_value_order(
+            terms=(
+                zero,
+                *scalar_probabilities,
+                *(active_regime_probs[name] for name in self.period_targets),
+            )
+        )
 
         # ONE value-ordered reduction for the whole regime mixture, expressed
         # without a materialized target axis. Its order must not depend on regime
@@ -4965,7 +4994,7 @@ def _scalar_target_contribution(
     tuple[FloatND, ...],
     tuple[FloatND, ...],
     tuple[IntND, ...],
-    FloatND,
+    tuple[FloatND, ...],
     BoolND,
 ]:
     """Seed the continuation accumulators with the stateless targets.
@@ -4993,15 +5022,15 @@ def _scalar_target_contribution(
 
     Returns:
         Tuple of the linear mixture terms, the lottery values, their weights,
-        the base-two scale each weight arm carries, the probability mass these
-        targets represent, and whether any of their probabilities is negative.
+        the base-two scale each weight arm carries, these targets'
+        probabilities, which the caller sums into the mass with every other
+        target's, and whether any of them is negative.
 
     """
     mixture_terms: list[tuple[RegimeName, FloatND, FloatND]] = []
     values: list[FloatND] = []
     weights: list[FloatND] = []
     shifts: list[IntND] = []
-    probability_mass = zero
     has_negative_probability = jnp.zeros(jnp.shape(zero), dtype=bool)
     for target_regime_name in scalar_targets:
         scalar_V = next_regime_to_V_arr[target_regime_name]
@@ -5010,10 +5039,6 @@ def _scalar_target_contribution(
         # for the dtype to use contributes nothing to either, which is the right
         # answer for both.
         prob = active_regime_probs[target_regime_name]
-        # A stateless target contributes to the represented mass on either
-        # route, so the linear fast path divides by the mass of *every* target
-        # it summed, not just the ones carrying state.
-        probability_mass = probability_mass + prob
         # Read off the bits while the probability still has them: a negative
         # weight the dtype cannot hold as a normal number arrives at an
         # arithmetic sign test as `-0` and passes it.
@@ -5047,7 +5072,7 @@ def _scalar_target_contribution(
         tuple(values),
         tuple(weights),
         tuple(shifts),
-        probability_mass,
+        tuple(active_regime_probs[name] for name in scalar_targets),
         has_negative_probability,
     )
 

@@ -185,6 +185,10 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - A `ConditionalAction`'s `active_when` reaches the model fingerprint by name: two
   declarations that list the same conditions in another order have the same
   fingerprint.
+- A condition on an integer action compares integers, also where the listed value is
+  written as a float. In single precision a neighbour that is not listed, such as
+  `16777217`, used to satisfy a condition on `16777216.0`. The chosen action and the
+  value can change.
 
 ### A shock group names the order of its shocks
 
@@ -233,15 +237,20 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   state order. The order in which the kernels are written in `joint_transitions` no
   longer means anything. Results of a model with several joint kernels toward one
   target can move in the last bits.
-- With a `MonteCarlo` query, the shock groups that only the targets of a composition
-  read take their columns of draws in the order of the regime ids of the regimes they
-  land in, then in the order of each regime's `shocks`. They used to follow the order in
-  which `destinations` was written. The distribution of the estimate is unchanged, but
-  a fixed-seed estimate can change.
-- The probability mass of a regime transition is summed in the order of the regime ids
-  of its targets. It used to be summed in the order of their names. Results can move in
-  the last bits, and a choice between two alternatives whose values agree to rounding
-  can turn out the other way.
+- With a `MonteCarlo` or `QuasiMonteCarlo` query, the shock groups that only the
+  targets of a composition read take their columns of draws in the order of the regime
+  ids of the regimes they land in, then in the order of each regime's `shocks`. They
+  used to follow the order in which `destinations` was written. With `MonteCarlo` the
+  distribution of the estimate is unchanged, but a fixed-seed estimate can change. With
+  `QuasiMonteCarlo` a group can take another coordinate of the scrambled Sobol net, and
+  the coordinates of a finite net are not interchangeable: with a fixed seed the
+  estimate, and the sum over the nodes, can differ from the previous release. Compute
+  saved estimates again. `Product` draws nothing and is unaffected.
+- The probability mass of a regime transition is summed in value order, as the
+  expected continuation value it divides already was. It used to be summed in the
+  order of the target names. Neither the regime ids nor the names reach the sum.
+  Results can move in the last bits, and a choice between two alternatives whose values
+  agree to rounding can turn out the other way.
 
 ### A collective regime names its member order
 

@@ -22,6 +22,7 @@ import pytest
 
 from _lcm.regime_building.Q_and_F import (
     _scalar_target_contribution,
+    _sum_in_value_order,
     _sum_regime_mixture,
 )
 
@@ -31,7 +32,7 @@ def test_a_zero_probability_scalar_target_leaves_the_continuation_intact(
     unreachable_value: float,
 ) -> None:
     """A zero-probability target adds zero, not NaN, beside a reachable one."""
-    mixture_terms, _, _, _, mass, _ = _scalar_target_contribution(
+    mixture_terms, _, _, _, probabilities, _ = _scalar_target_contribution(
         scalar_targets=("reachable", "unreachable"),
         next_regime_to_V_arr=frozendict(
             {
@@ -52,7 +53,9 @@ def test_a_zero_probability_scalar_target_leaves_the_continuation_intact(
     CE = _sum_regime_mixture(mixture_terms=mixture_terms, like=jnp.asarray(0.0))
 
     np.testing.assert_allclose(np.asarray(CE), 2.0)
-    np.testing.assert_allclose(np.asarray(mass), 1.0)
+    np.testing.assert_allclose(
+        np.asarray(_sum_in_value_order(terms=probabilities)), 1.0
+    )
 
 
 def test_a_reachable_infeasible_target_still_propagates_its_minus_infinity() -> None:

@@ -12,10 +12,11 @@ by regime id, then by each regime's member order.
 
 import inspect
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from unittest.mock import patch
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
@@ -42,6 +43,7 @@ from lcm import (
     CollectiveUtility,
     ConditionalAction,
     DiscreteGrid,
+    ExecutionConfig,
     InitialNodes,
     JointTransition,
     LinSpacedGrid,
@@ -49,6 +51,7 @@ from lcm import (
     Phased,
     Regime,
     StochasticTransition,
+    Transition,
     categorical,
 )
 from lcm.exceptions import ExecutionPlanningError, ModelInitializationError
@@ -1109,3 +1112,175 @@ def test_every_kernel_claiming_one_cell_is_named() -> None:
     """A cell claimed by three kernels names all three, not the first and one other."""
     (message,) = _claimed_by_three_kernels_message(("gamma", "alpha", "beta"))
     assert "joint kernels 'alpha' and 'beta' and 'gamma'" in message
+
+
+@categorical(ordered=False)
+class _LargeFirstIds:
+    source: ScalarInt
+    d: ScalarInt
+    a: ScalarInt
+    b: ScalarInt
+    bb: ScalarInt
+    c: ScalarInt
+
+
+@categorical(ordered=False)
+class _LargeLastIds:
+    source: ScalarInt
+    a: ScalarInt
+    b: ScalarInt
+    bb: ScalarInt
+    c: ScalarInt
+    d: ScalarInt
+
+
+@categorical(ordered=False)
+class _RenamedLargeFirstIds:
+    source: ScalarInt
+    a: ScalarInt
+    w: ScalarInt
+    x: ScalarInt
+    y: ScalarInt
+    z: ScalarInt
+
+
+@categorical(ordered=False)
+class _RenamedLargeLastIds:
+    source: ScalarInt
+    w: ScalarInt
+    x: ScalarInt
+    y: ScalarInt
+    z: ScalarInt
+    a: ScalarInt
+
+
+type _ThresholdIds = type[
+    _LargeFirstIds | _LargeLastIds | _RenamedLargeFirstIds | _RenamedLargeLastIds
+]
+
+
+@categorical(ordered=True)
+class _Gamble:
+    safe: ScalarInt
+    risk: ScalarInt
+
+
+def _gamble_utility(*, gamble: DiscreteAction) -> FloatND:
+    return jnp.where(gamble == _Gamble.safe, 0.5, 0.0)
+
+
+def _unit_threshold(*, utility: FloatND, CE: FloatND) -> FloatND:
+    return utility + jnp.where(CE >= 1.0, 1.0, 0.0)
+
+
+def _zero_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _unit_utility() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _threshold_model(
+    *, ids: _ThresholdIds, large: str, enable_jit: bool, tiny: float
+) -> Model:
+    """One source, one winning target of mass `1 - 4 tiny`, four losing ones.
+
+    The safe action lands in the first losing target for sure and is worth 1/2.
+    The risky action is worth 1 only if its certainty equivalent reaches 1; the
+    exact one is `1 - 4 tiny`, so the safe action is right.
+    """
+    names = tuple(field.name for field in fields(ids) if field.name != "source")
+    small = tuple(name for name in names if name != large)
+
+    def large_probability(*, gamble: DiscreteAction) -> FloatND:
+        return jnp.where(gamble == _Gamble.safe, 0.0, 1.0 - 4.0 * tiny)
+
+    def safe_probability(*, gamble: DiscreteAction) -> FloatND:
+        return jnp.where(gamble == _Gamble.safe, 1.0, tiny)
+
+    def tiny_probability(*, gamble: DiscreteAction) -> FloatND:
+        return jnp.where(gamble == _Gamble.safe, 0.0, tiny)
+
+    law = {
+        large: large_probability,
+        small[0]: safe_probability,
+        **dict.fromkeys(small[1:], tiny_probability),
+    }
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=ids,
+        initial_nodes={0: "source"},
+        regimes={
+            "source": Regime(
+                actions={"gamble": DiscreteGrid(category_class=_Gamble)},
+                functions={"utility": _gamble_utility},
+                koopmans_aggregator=_unit_threshold,
+            ),
+            **{
+                name: Regime(
+                    functions={
+                        "utility": _unit_utility if name == large else _zero_utility
+                    }
+                )
+                for name in names
+            },
+        },
+        edges={
+            "source": Transition(
+                targets=dict.fromkeys(names, 0),
+                law={name: StochasticTransition(func=law[name]) for name in names},
+            )
+        },
+        enable_jit=enable_jit,
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+    )
+
+
+@pytest.mark.parametrize("enable_jit", [False, True])
+@pytest.mark.parametrize(
+    ("ids", "large"),
+    [
+        (_LargeFirstIds, "d"),
+        (_LargeLastIds, "d"),
+        (_RenamedLargeFirstIds, "a"),
+        (_RenamedLargeLastIds, "a"),
+    ],
+)
+def test_regime_mass_depends_on_neither_regime_ids_nor_names(
+    *, ids: _ThresholdIds, large: str, enable_jit: bool
+) -> None:
+    """The mass divided into a regime mixture is summed in value order.
+
+    Summed in regime id order, `(1 - 4 tiny) + tiny` rounds to one when the
+    winning target comes first, the risky certainty equivalent becomes exactly 1
+    and the risky action is chosen at value 1. In value order the four tiny
+    masses meet first, the mass is exactly 1 and the safe action wins at 1/2.
+    """
+    tiny = 2.0 ** (-54 if jax.config.jax_enable_x64 else -25)
+    model = _threshold_model(ids=ids, large=large, enable_jit=enable_jit, tiny=tiny)
+    solution = model.solve(params={}, log_level="off")
+    got = model.lookup_policy(
+        params={},
+        solution=solution,
+        period=0,
+        regime_name="source",
+        states={},
+        keep_intermediates=("Q", "CE"),
+    )
+    np.testing.assert_array_equal(np.asarray(got.CE).ravel(), [0.0, 1.0 - 4.0 * tiny])
+    np.testing.assert_array_equal(np.asarray(got.Q).ravel(), [0.5, 0.0])
+    assert got.actions is not None
+    assert np.asarray(got.actions["gamble"]).item() == _Gamble.safe
+    assert np.asarray(solution.values[0]["source"]).item() == 0.5
+    simulated = model.simulate(
+        params={},
+        solution=solution,
+        seed=0,
+        log_level="off",
+        initial_conditions={
+            "age": jnp.zeros(1),
+            "regime_id": jnp.full(1, ids.source, dtype=jnp.int32),
+        },
+    ).to_dataframe(use_categorical_codes=True)
+    assert simulated.loc[simulated["period"] == 0, "gamble"].tolist() == [_Gamble.safe]
