@@ -102,6 +102,10 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   copy in the function body itself and until the name is rebound; the pytree-callback
   and `SharedCache` allowances exempt `IMM013` only, so `IMM014` to `IMM016` apply in
   them.
+- `mapping-order`: `enumerate(iterable=...)`, keyed `min`/`max`/`sorted` over a
+  display that unpacks a mapping, and chained assignments of a view are reported; a set
+  may fill a mapping only where no two elements write different values under one key
+  (`MOR006`).
 
 ### Public records type their frozen mappings as `frozendict`
 

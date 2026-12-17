@@ -12,11 +12,13 @@ positional consumer:
   or iterated by a generator passed directly to `tuple(...)` or `list(...)`, or
   by a list comprehension that is not reduced in place (`all`, `sum`, `sorted`,
   `frozenset`, ...), or used for unpacking, positional pairing with `zip`,
-  or keyed extrema and sorting where ties retain input order;
+  or keyed extrema and sorting where ties retain input order (also over a
+  tuple or list display that unpacks the view: `min([*m], key=len)`);
 - `MOR003`: the view or mapping, or a comprehension over it, anywhere inside the
   arguments of an array constructor (`stack`, `concatenate`, `array`,
   `meshgrid`, ...);
-- `MOR004`: the view or mapping passed directly to `enumerate(...)`;
+- `MOR004`: the view or mapping passed directly to `enumerate(...)`, as its
+  first argument or as `iterable=`;
 - `MOR005`: a `# noqa` naming a code of this check that its line does not report;
 - `MOR006`: a set whose iteration order becomes positions (see below).
 
@@ -26,7 +28,8 @@ The check is syntactic and cannot know types. A name or attribute counts as a
 mapping only where its own function (or an enclosing one) calls a view on the
 same spelling, annotates it with a mapping type (`Mapping`, `dict`,
 `frozendict`, ...; for `self.x`, a class field), or assigns it a dict display or
-a mapping constructor or a view. An `isinstance` test limits evidence from
+a mapping constructor or a view, as the only target or in a chain
+(`a = b = m.keys()`). An `isinstance` test limits evidence from
 view calls on polymorphic values, while declared mappings retain their type. A mapping
 hidden behind a type alias or passed in without such evidence is missed;
 `tuple(m)` that a `for` loop only iterates is not reported.
@@ -61,11 +64,24 @@ sorting is the right order is a separate question. Neither is a set splatted
 into a reduction (`min(x, *a_set)`).
 
 A set that only fills a mapping is not reported: a dict comprehension over the
-set, a generator over it handed directly to `dict` or `frozendict`, and a `for`
-loop over it whose body does nothing order-dependent but assign by subscript or
-call `.setdefault(...)`. A loop that also appends, raises or does anything else
-from the list above stays reported. The set order becomes the insertion order of
-that mapping and nothing else, and the exemption rests on three things that keep
+set, a generator of pairs over it handed directly to `dict` or `frozendict`,
+and a `for` loop over it whose body does nothing order-dependent but assign by
+subscript or call `.setdefault(...)`. A loop that also appends, raises or does
+anything else from the list above stays reported. The fill must also give the
+same mapping in every order, so each key it writes must be one of:
+
+- distinct for distinct elements: the loop target itself, a tuple holding the
+  target (or all of its names), or a string built from the target and
+  constants alone (`f"next_{name}"`, `"next_" + name`), also through a local
+  that the loop body binds once to such a key;
+- written with a value that reads no name of the loop target, so a collision
+  stores the same value whatever comes first;
+- a `.setdefault(key, <empty>)` whose result is only `.add`ed to or
+  `.update`d, a union that no order changes.
+
+Any other key may collide, and the element written last wins: `MOR006`. The set
+order then becomes the insertion order of that mapping and nothing else, and
+the exemption rests on three things that keep
 an insertion order from becoming a position: `MOR001` to `MOR005` make readers
 take values from a mapping by name; JAX flattens a `dict` or `frozendict` in
 sorted key order; and `dags` sorts the free arguments of a composed function, so
@@ -97,7 +113,7 @@ import ast
 import re
 import sys
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TypeIs
@@ -495,6 +511,12 @@ def _display_consumer(
     if not isinstance(display, ast.Tuple | ast.List):
         return None
     reader = parents.get(display)
+    if (
+        isinstance(reader, ast.Call)
+        and display in reader.args
+        and (consumer := _positional_call(reader)) is not None
+    ):
+        return ("MOR002", consumer, consumer)
     if isinstance(reader, ast.Call) and _callee_name(reader) in _ORDER_FREE:
         return None
     if isinstance(reader, ast.comprehension) and reader.iter is display:
@@ -589,6 +611,8 @@ def _direct_consumer(
     the first of `enumerate`; a bare mapping a `for` loop only iterates is none.
     """
     parent = parents.get(view)
+    if _enumerate_keyword(node=view, parents=parents):
+        return ("MOR004", "enumerate", "enumerate")
     if not (isinstance(parent, ast.Call) and parent.args[:1] == [view]):
         return None
     name = _callee_name(parent)
@@ -598,6 +622,18 @@ def _direct_consumer(
     if name == "enumerate":
         return ("MOR004", "enumerate", name)
     return None
+
+
+def _enumerate_keyword(*, node: ast.expr, parents: dict[ast.AST, ast.AST]) -> bool:
+    """Whether `node` is the `iterable=` keyword of an `enumerate` call."""
+    keyword = parents.get(node)
+    call = parents.get(keyword) if isinstance(keyword, ast.keyword) else None
+    return (
+        isinstance(keyword, ast.keyword)
+        and keyword.arg == "iterable"
+        and isinstance(call, ast.Call)
+        and _callee_name(call) == "enumerate"
+    )
 
 
 def _array_consumer(
@@ -729,11 +765,12 @@ def _set_consumer(
         return _set_comprehension_consumer(
             node=node, comprehension=parents[parent], parents=parents
         )
-    called = (
-        _set_call_consumer(node=node, call=parent, outer=parents.get(parent))
-        if isinstance(parent, ast.Call) and node in parent.args
-        else None
-    )
+    if isinstance(parent, ast.Call) and node in parent.args:
+        called = _set_call_consumer(node=node, call=parent, outer=parents.get(parent))
+    elif _enumerate_keyword(node=node, parents=parents):
+        called = ("enumerate", "passed to `enumerate`")
+    else:
+        called = None
     if called is not None:
         return called
     array = _array_consumer(view=node, parents=parents, through_calls=False)
@@ -791,7 +828,11 @@ def _set_loop_consumer(*, loop: ast.For | ast.AsyncFor) -> tuple[str, str] | Non
     outputs = sorted(
         set(_loop_outputs(loop=loop, sequences_only=False)) - _MAPPING_FILLING_OUTPUTS
     )
-    return ("loop", f"iterated by a `for` loop that {outputs[0]}") if outputs else None
+    if outputs:
+        return ("loop", f"iterated by a `for` loop that {outputs[0]}")
+    if _loop_fill_collides(loop):
+        return ("loop", f"iterated by a `for` loop that {_COLLIDES}")
+    return None
 
 
 def _set_comprehension_consumer(
@@ -799,19 +840,29 @@ def _set_comprehension_consumer(
 ) -> tuple[str, str] | None:
     """Return the consumer of a comprehension that iterates the set `node`."""
     call = parents.get(comprehension)
-    if isinstance(comprehension, ast.DictComp):
+    iterated = parents[node]
+    target = iterated.target if isinstance(iterated, ast.comprehension) else None
+    fill = _comprehension_fill(comprehension=comprehension, call=call)
+    if fill is not None:
         # Filling a mapping takes no positions: its readers take values by name.
-        return None
+        key, value = fill
+        if target is None or (
+            key is not None
+            and value is not None
+            and _write_is_order_free(
+                key=key, value=value, target=target, aliases=frozendict()
+            )
+        ):
+            return None
+        return ("fill", _COLLIDES)
     if (
         isinstance(comprehension, ast.GeneratorExp | ast.ListComp)
         and isinstance(call, ast.Call)
         and call.args == [comprehension]
+        and _callee_name(call) == "join"
+        and isinstance(call.func, ast.Attribute)
     ):
-        name = _callee_name(call)
-        if name in _MAPPING_FILLERS:
-            return None
-        if name == "join" and isinstance(call.func, ast.Attribute):
-            return ("join", "joined into a string")
+        return ("join", "joined into a string")
     consumer = _comprehension_consumer(
         view=node, comprehension=comprehension, parents=parents
     )
@@ -824,6 +875,183 @@ def _set_comprehension_consumer(
         if callee.startswith("a ")
         else f"iterated into `{callee}`",
     )
+
+
+_COLLIDES = "fills a mapping whose keys may collide"
+
+
+def _comprehension_fill(
+    *, comprehension: ast.AST, call: ast.AST | None
+) -> tuple[ast.expr | None, ast.expr | None] | None:
+    """Return the key and value a comprehension fills a mapping with, if it does.
+
+    A dict comprehension, or a generator or list handed alone to `dict` or
+    `frozendict`; a key or value is `None` where the shape is no pair (a `**`
+    unpacking comprehension, a generator of anything but 2-tuples).
+    """
+    if isinstance(comprehension, ast.DictComp):
+        return comprehension.key, comprehension.value
+    if not (
+        isinstance(comprehension, ast.GeneratorExp | ast.ListComp)
+        and isinstance(call, ast.Call)
+        and call.args == [comprehension]
+        and _callee_name(call) in _MAPPING_FILLERS
+    ):
+        return None
+    pair = comprehension.elt
+    if isinstance(pair, ast.Tuple) and len(pair.elts) == 2:
+        return pair.elts[0], pair.elts[1]
+    return None, None
+
+
+# Methods whose effect on a set `setdefault` returns no order changes.
+_UNION_METHODS = frozenset({"add", "update"})
+
+
+def _loop_fill_collides(loop: ast.For | ast.AsyncFor) -> bool:
+    """Whether a write of the body of `loop` may store a value that order picks.
+
+    The writes are assignments by subscript and `.setdefault(...)` calls; a
+    `setdefault` whose result is only `.add`ed to or `.update`d with an empty
+    default is a union.
+    """
+    nodes = tuple(_own_nodes((*loop.body, *loop.orelse)))
+    unions = {
+        id(node.func.value)
+        for node in nodes
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _UNION_METHODS
+        and isinstance(node.func.value, ast.Call)
+        and _is_setdefault(node.func.value)
+    }
+    bound = Counter(
+        node.id
+        for node in nodes
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)
+    )
+    aliases = frozendict(
+        {
+            node.targets[0].id: node.value
+            for node in nodes
+            if isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and bound[node.targets[0].id] == 1
+        }
+    )
+    for node in nodes:
+        if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for written in _subscripts(targets):
+                if not _write_is_order_free(
+                    key=written.slice,
+                    value=node.value,
+                    target=loop.target,
+                    aliases=aliases,
+                ):
+                    return True
+        elif isinstance(node, ast.Call) and _is_setdefault(node) and node.args:
+            default = node.args[1] if len(node.args) > 1 else ast.Constant(None)
+            if id(node) in unions and _is_empty(default):
+                continue
+            if not _write_is_order_free(
+                key=node.args[0], value=default, target=loop.target, aliases=aliases
+            ):
+                return True
+    return False
+
+
+def _own_nodes(statements: Iterable[ast.AST]) -> Iterator[ast.AST]:
+    """Yield the nodes of `statements`, not those of a nested function."""
+    for statement in statements:
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            continue
+        yield statement
+        yield from _own_nodes(ast.iter_child_nodes(statement))
+
+
+def _subscripts(targets: Iterable[ast.expr]) -> Iterator[ast.Subscript]:
+    for target in targets:
+        if isinstance(target, ast.Subscript):
+            yield target
+        elif isinstance(target, ast.Tuple | ast.List):
+            yield from _subscripts(target.elts)
+
+
+def _is_setdefault(call: ast.Call) -> bool:
+    return isinstance(call.func, ast.Attribute) and call.func.attr == "setdefault"
+
+
+def _is_empty(node: ast.expr) -> bool:
+    """An empty display or a call of a builder without arguments."""
+    if isinstance(node, ast.Dict | ast.Set | ast.List | ast.Tuple):
+        return not (node.keys if isinstance(node, ast.Dict) else node.elts)
+    return isinstance(node, ast.Call) and not node.args and not node.keywords
+
+
+def _write_is_order_free(
+    *,
+    key: ast.expr,
+    value: ast.expr,
+    target: ast.expr,
+    aliases: frozendict[str, ast.expr],
+) -> bool:
+    """Whether writing `value` at `key` gives one mapping for every set order.
+
+    `aliases` maps a local the loop body binds once to its value.
+    """
+    names = frozenset(
+        node.id for node in ast.walk(target) if isinstance(node, ast.Name)
+    )
+    return _is_injective(
+        key=key, target=target, names=names, aliases=aliases
+    ) or not any(
+        isinstance(node, ast.Name) and node.id in names for node in ast.walk(value)
+    )
+
+
+def _is_injective(
+    *,
+    key: ast.expr,
+    target: ast.expr,
+    names: frozenset[str],
+    aliases: frozendict[str, ast.expr],
+) -> bool:
+    """Whether distinct values of the loop target give distinct keys."""
+    if ast.unparse(key) == ast.unparse(target):
+        return True
+    if isinstance(key, ast.Name) and key.id in aliases and key.id not in names:
+        return _is_injective(
+            key=aliases[key.id], target=target, names=names, aliases=frozendict()
+        )
+    if isinstance(key, ast.Tuple):
+        held = {
+            element.id
+            for element in key.elts
+            if isinstance(element, ast.Name) and element.id in names
+        }
+        return held == names or any(
+            _is_injective(key=element, target=target, names=names, aliases=aliases)
+            for element in key.elts
+        )
+    if isinstance(key, ast.JoinedStr):
+        fields = [part for part in key.values if isinstance(part, ast.FormattedValue)]
+        return (
+            len(fields) == 1
+            and fields[0].format_spec is None
+            and fields[0].conversion in {-1, ord("s")}
+            and _is_injective(
+                key=fields[0].value, target=target, names=names, aliases=aliases
+            )
+        )
+    if isinstance(key, ast.BinOp) and isinstance(key.op, ast.Add):
+        for constant, other in ((key.left, key.right), (key.right, key.left)):
+            if isinstance(constant, ast.Constant) and isinstance(constant.value, str):
+                return _is_injective(
+                    key=other, target=target, names=names, aliases=aliases
+                )
+    return False
 
 
 def _set_declarations(*, sources: tuple[SourceText, ...]) -> _SetDeclarations:
@@ -1109,14 +1337,13 @@ def _mapping_spellings(
             found.setdefault(scope, set()).add(
                 f"self.{name}" if isinstance(scope, ast.ClassDef) else name
             )
-        elif (
-            isinstance(node, ast.Assign)
-            and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name)
-            and (_is_mapping_value(node.value) or _is_view(node.value))
+        elif isinstance(node, ast.Assign) and (
+            _is_mapping_value(node.value) or _is_view(node.value)
         ):
             scope = _scope(node=node, parents=parents)
-            found.setdefault(scope, set()).add(node.targets[0].id)
+            found.setdefault(scope, set()).update(
+                target.id for target in node.targets if isinstance(target, ast.Name)
+            )
     for scope, spellings in viewed.items():
         found.setdefault(scope, set()).update(spellings - narrowed.get(scope, set()))
     return frozendict({scope: frozenset(names) for scope, names in found.items()})

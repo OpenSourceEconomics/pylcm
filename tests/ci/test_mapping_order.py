@@ -157,6 +157,26 @@ FINDINGS = (
         id="enumerate-bare-mapping",
     ),
     pytest.param(
+        "def f(m: dict[str, int]):\n    return list(enumerate(iterable=m.values()))\n",
+        [(2, "MOR004", "enumerate")],
+        id="enumerate-keyword",
+    ),
+    pytest.param(
+        "def f(m: dict[str, int]):\n    return min([*m.keys()], key=len)\n",
+        [(2, "MOR002", "min")],
+        id="keyed-tie-over-a-display",
+    ),
+    pytest.param(
+        "def f(m: dict[str, int]):\n    return sorted((*m,), key=len)\n",
+        [(2, "MOR002", "sorted")],
+        id="keyed-sort-over-a-display",
+    ),
+    pytest.param(
+        "def f(m: dict[str, int]):\n    a = b = m.keys()\n    return tuple(b)\n",
+        [(3, "MOR002", "tuple")],
+        id="chained-view-target",
+    ),
+    pytest.param(
         "def f(*, m: dict[str, int]) -> None:\n    g(*m)\n",
         [(2, "MOR001", "splat")],
         id="splat-bare-mapping",
@@ -605,6 +625,39 @@ SET_FINDINGS = (
         [(3, "MOR006", "enumerate")],
         id="loop-over-enumerate-once",
     ),
+    pytest.param(
+        "def f(s: frozenset[str]):\n    return list(enumerate(iterable=s))\n",
+        [(2, "MOR006", "enumerate")],
+        id="enumerate-keyword",
+    ),
+    *(
+        pytest.param(
+            f"def f(s: frozenset[str]):\n    return {text}\n",
+            [(2, "MOR006", "fill")],
+            id=f"colliding-{kind}",
+        )
+        for kind, text in (
+            ("dict-comprehension", "{g(n): n for n in s}"),
+            ("dict-generator", "dict((g(n), n) for n in s)"),
+            ("constant-key", "{0: n for n in s}[0]"),
+            ("frozendict-of-non-pairs", "frozendict(pair(n) for n in s)"),
+        )
+    ),
+    *(
+        pytest.param(
+            f"def f(s: frozenset[str]):\n    out = {{}}\n    for n in s:\n{body}",
+            [(3, "MOR006", "loop")],
+            id=f"colliding-loop-{kind}",
+        )
+        for kind, body in (
+            ("subscript", "        out[g(n)] = n\n"),
+            ("setdefault", "        out.setdefault(g(n), n)\n"),
+            (
+                "local-bound-twice",
+                "        k = f'{n}'\n        k = g(k)\n        out[k] = n\n",
+            ),
+        )
+    ),
 )
 
 SET_ORDER_FREE = (
@@ -637,6 +690,9 @@ SET_ORDER_FREE = (
             ("dict-generator", "dict((n, g(n)) for n in s)"),
             ("frozendict-generator", "frozendict((n, g(n)) for n in s)"),
             ("dict-over-a-display", "{n: g(n) for n in (*names, *s)}"),
+            ("dict-constant-value", "{g(n): True for n in s}"),
+            ("dict-formatted-key", "{f'{n}_x': g(n) for n in s}"),
+            ("dict-tuple-key", "{(n, 0): g(n) for n in s}"),
         )
     ),
     pytest.param(
@@ -659,8 +715,35 @@ SET_ORDER_FREE = (
     ),
     pytest.param(
         "def f(s: frozenset[str]):\n    out = {}\n    for n in s:\n"
-        "        out.setdefault(g(n), n)\n        out[n] = n\n    return out\n",
+        "        out.setdefault(n, g(n))\n        out[n] = n\n    return out\n",
         id="loop-filling-a-mapping-by-setdefault",
+    ),
+    *(
+        pytest.param(
+            f"def f(s: frozenset[str]):\n    out = {{}}\n    for n in s:\n{body}"
+            "    return out\n",
+            id=f"loop-fill-without-collision-{kind}",
+        )
+        for kind, body in (
+            ("tuple-key", "        out[(n, 0)] = g(n)\n"),
+            ("formatted-key", "        out[f'next_{n}'] = g(n)\n"),
+            ("concatenated-key", "        out['next_' + n] = g(n)\n"),
+            (
+                "key-through-a-local",
+                (
+                    "        key = f'next_{n}'\n        if key in g():\n"
+                    "            out[key] = g(n)\n"
+                ),
+            ),
+            ("constant-value", "        out[g(n)] = True\n"),
+            ("setdefault-union", "        out.setdefault(g(n), set()).add(n)\n"),
+            ("setdefault-update", "        out.setdefault(g(n), set()).update(h(n))\n"),
+        )
+    ),
+    pytest.param(
+        "def f(s: frozenset[tuple[str, str]]):\n    out = {}\n    for a, b in s:\n"
+        "        out[(b, a)] = g(a)\n    return out\n",
+        id="loop-fill-keyed-by-every-name-of-a-pair",
     ),
     pytest.param(
         "def f(s: frozenset[str]):\n    for n in s:\n        if g(n):\n"
