@@ -7,6 +7,7 @@ runs EGM on.
 """
 
 import json
+import operator
 import os
 import subprocess
 import sys
@@ -208,3 +209,52 @@ def test_a_literal_case_threshold_is_bound_once_when_the_recipe_is_built() -> No
     )
     resolve = evaluators.threshold
     assert resolve(frozendict({})) is resolve(frozendict({}))
+
+
+_ORDERINGS = {
+    "<": operator.lt,
+    "<=": operator.le,
+    ">": operator.gt,
+    ">=": operator.ge,
+}
+
+
+@pytest.mark.parametrize("op", tuple(_ORDERINGS))
+def test_the_threshold_point_lies_on_the_side_its_case_condition_gives_it(
+    *, op: str
+) -> None:
+    """At the threshold the condition holds exactly when it admits equality.
+
+    The point therefore belongs to the `when` piece then, and to `otherwise`
+    else; it lies above the threshold when that piece is the upper one.
+    """
+    boundary = case_boundary(condition=_ORDERINGS[op](ref("assets"), 5.0), kind="jump")
+
+    @piece(output="oop", when=boundary)
+    def oop_when(medical_expense: FloatND) -> FloatND:
+        return 0.1 * medical_expense
+
+    @piece(output="oop", otherwise=boundary)
+    def oop_otherwise(medical_expense: FloatND) -> FloatND:
+        return 0.9 * medical_expense
+
+    pool = frozendict(
+        {"eligible": boundary, "oop_when": oop_when, "oop_otherwise": oop_otherwise}
+    )
+    recipe = build_nbegm_interval_recipe(
+        budget_target="resources",
+        declarations=pool,
+        functions=cast("EconFunctionsMapping", pool),
+        liquid_name="assets",
+        state_names=("assets",),
+        action_names=(),
+    )
+    holds_at_threshold = op in {"<=", ">="}
+    when_is_below = op in {"<", "<="}
+    equal_above = holds_at_threshold != when_is_below
+    evaluators = cast(
+        "_NBEGMCaseIntervalEvaluators",
+        cast("MethodType", recipe.evaluate_preimages).__self__,
+    )
+    assert recipe.equal_above == (equal_above,)
+    assert evaluators.equal_above is equal_above

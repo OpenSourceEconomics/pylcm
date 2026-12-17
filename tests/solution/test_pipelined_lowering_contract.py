@@ -605,3 +605,32 @@ def test_lower_and_compile_wave_worker_exception_names_its_program(
     assert any(
         label in note for note in notes for label in kwargs["cache"].labels.values()
     )
+
+
+def test_closing_a_lowered_wave_publishes_each_compiled_program() -> None:
+    """`close_lowered_wave` waits for the compile and hands on the executable."""
+    published: list[jax.stages.Compiled] = []
+
+    def publish(*, executable: jax.stages.Compiled) -> None:
+        published.append(executable)
+
+    def double(x: jax.Array) -> jax.Array:
+        return 2 * x
+
+    def lower_double() -> jax.stages.Lowered:
+        return jax.jit(double).lower(jnp.arange(3.0))
+
+    with backward_induction.CompilationWave.open(
+        n_workers=1,
+        logger=logging.getLogger("close-lowered-wave"),
+        log_kernel_memory=False,
+        cache=backward_induction.ExecutableCache(),
+    ) as opened:
+        wave, _ = opened.lower(
+            lowering_key="double", label="double", lower=lower_double, publish=publish
+        )
+        refused = backward_induction.close_lowered_wave(wave=wave)
+
+    assert refused == frozendict({})
+    assert len(published) == 1
+    np.testing.assert_array_equal(published[0](jnp.arange(3.0)), [0.0, 2.0, 4.0])
