@@ -12,6 +12,8 @@ import pytest
 from numpy.testing import assert_array_equal
 
 from _lcm.execution.core_program import (
+    CoreArgumentBuilder,
+    CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
@@ -21,6 +23,7 @@ from _lcm.execution.core_program import (
     ResolvedCoreProgram,
     SolveBuildContext,
     ValueRead,
+    build_core_arguments,
     core_program_graph,
     materialize_core_program,
     resolve_core_program,
@@ -163,6 +166,28 @@ def test_host_dispatch_and_compiled_axes_cannot_share_a_name() -> None:
     with pytest.raises(ValueError, match="duplicate axis name"):
         CoreExecutionRequirements(
             reduced_axes=(_axis(),), host_axis_names=("action_product",)
+        )
+
+
+def _plain_dict_arguments(context: CoreBuildContext) -> dict[str, int]:
+    """Build an argument mapping that is a plain dict, not a frozendict."""
+    del context
+    return {"value": 1}
+
+
+def test_a_builder_returning_a_plain_dict_is_refused() -> None:
+    """A builder's result that is not a frozendict never reaches a core."""
+    context = CoreBuildContext(
+        next_regime_to_V_arr=frozendict(),
+        next_regime_to_continuation=frozendict(),
+        flat_params=frozendict(),
+        period=0,
+    )
+    with pytest.raises(TypeError, match="must return a frozendict"):
+        build_core_arguments(
+            program_name="plain",
+            builder=cast("CoreArgumentBuilder", _plain_dict_arguments),
+            context=context,
         )
 
 

@@ -203,8 +203,15 @@ def test_outer_stack_preserves_conditional_query_buffers(
             np.testing.assert_array_equal(actual, jnp.stack((leaf, leaf), axis=axis))
 
 
-def test_outer_stack_rejects_partial_query_transport() -> None:
-    """Every outer candidate contributes the same declared query structure."""
+@pytest.mark.parametrize("nan_is_infeasible", [False, True])
+def test_outer_stack_rejects_partial_query_transport(
+    *, nan_is_infeasible: bool
+) -> None:
+    """Every outer candidate contributes the same declared query structure.
+
+    The refusal also holds when NaN rows count as infeasible, so a candidate
+    without query transport is never stacked beside one with it.
+    """
     query = carry_module.build_template_egm_query_data(
         state_shape=(2,),
         action_shape=(),
@@ -218,7 +225,9 @@ def test_outer_stack_rejects_partial_query_transport() -> None:
     )
     other = replace(carry, query_data=None)
     with pytest.raises(TypeError, match="query"):
-        stack_candidate_carries(candidates=(carry, other))
+        stack_candidate_carries(
+            candidates=(carry, other), nan_is_infeasible=nan_is_infeasible
+        )
 
 
 @pytest.mark.parametrize("liquid_corner", [False, True])

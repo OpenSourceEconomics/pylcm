@@ -20,6 +20,7 @@ import pytest
 from _lcm.regime_building.age_normalization import (
     AgeNormalizationResult,
     PeriodizedUserFunction,
+    _function_markers,
     normalize_age_specialization,
 )
 from _lcm.regime_building.finalize import finalize_regimes
@@ -534,3 +535,31 @@ def test_grid_signature_groups_periods(
     """
     groups = _distinct_signature_groups(_grid_signatures_by_period(grid))
     assert groups == expected_groups
+
+
+def _identity_utility(consumption: float) -> float:
+    """Value consumption one for one."""
+    return consumption
+
+
+def _build_identity_utility(age: float) -> UserFunction:
+    """Build the same utility at every age."""
+    del age
+    return _identity_utility
+
+
+def _age_signature(age: float) -> float:
+    """Key a built function by its age."""
+    return age
+
+
+def test_function_markers_read_both_sides_of_a_phased_entry() -> None:
+    """A marker on the simulate side of a `Phased` entry is found like one on solve."""
+    solve_marker = AgeSpecializedFunction(
+        build=_build_identity_utility, signature=_age_signature
+    )
+    simulate_marker = AgeSpecializedFunction(
+        build=_build_identity_utility, signature=_age_signature
+    )
+    markers = _function_markers(Phased(solve=solve_marker, simulate=simulate_marker))
+    assert tuple(map(id, markers)) == (id(solve_marker), id(simulate_marker))

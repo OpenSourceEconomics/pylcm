@@ -451,6 +451,55 @@ def test_distinct_regime_products_are_cumulatively_owned_during_preflight(
     )
 
 
+# keyword-only-exempt: library-callback=functools.partialmethod
+def _record_retained(
+    self: PreflightActionGrids,
+    *,
+    original: Callable[
+        ...,
+        tuple[
+            frozendict[
+                action_grids.ActionName, action_grids.FloatND | action_grids.IntND
+            ],
+            PreflightActionGrids,
+            action_grids.SimulationMemory | None,
+        ],
+    ],
+    retained: list[action_grids.ArrayTree],
+    **kwargs: Unpack[ActionResolutionInputs],
+) -> tuple[
+    frozendict[action_grids.ActionName, action_grids.FloatND | action_grids.IntND],
+    PreflightActionGrids,
+    action_grids.SimulationMemory | None,
+]:
+    retained.append(kwargs["retained_arrays"])
+    return original(self, **kwargs)
+
+
+def test_preflight_keeps_the_states_and_actions_live_beside_the_product(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The arrays a product is built from are charged while it is admitted."""
+    model, params, initial = _inputs(budget=2**28)
+    retained: list[action_grids.ArrayTree] = []
+    monkeypatch.setattr(
+        PreflightActionGrids,
+        "resolve",
+        partialmethod(
+            _record_retained, original=PreflightActionGrids.resolve, retained=retained
+        ),
+    )
+    model.simulate(params=params, initial_conditions=initial, log_level="off")
+    assert retained
+    for tree in retained:
+        assert isinstance(tree, tuple)
+        states, actions = tree
+        assert isinstance(states, Mapping)
+        assert isinstance(actions, Mapping)
+        assert set(states) == {"wealth"}
+        assert set(actions) == {"saving", "choice"}
+
+
 def _assert_action_product(*, product: Mapping[str, FloatND], n_saving: int) -> None:
     """Every (choice, saving) combination once; which varies fastest is not pinned."""
     assert sorted(

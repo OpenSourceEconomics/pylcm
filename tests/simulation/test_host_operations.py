@@ -19,6 +19,7 @@ from _lcm.execution.workspace_planning import compiler_peak_bytes
 from _lcm.simulation.host_operations import (
     ProfiledSimulationOperations,
     _abstract_operation,
+    store_entry,
 )
 from _lcm.simulation.membership import initialize_agent_membership
 from _lcm.simulation.memory import SimulationMemory
@@ -31,6 +32,7 @@ from _lcm.simulation.transitions import (
     _draw_random_regime_ids,
 )
 from _lcm.typing import FootprintTree, PytreeValue, ShapeDtypePytree
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
 from tests.conftest import assert_agrees_to_ulp
@@ -495,3 +497,13 @@ def test_abstract_operands_round_trip_through_jax_tree_utilities() -> None:
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
     assert (type(rebuilt), dict(rebuilt)) == (frozendict, dict(abstract))
+
+
+@pytest.mark.parametrize("max_entries", [None, 2])
+def test_store_entry_replaces_the_entry_under_its_key(max_entries: int | None) -> None:
+    """A stored value replaces whatever another call stored under the key."""
+    cache: SharedCache[str, jax.Array] = SharedCache(max_entries=max_entries)
+    first, second = jnp.zeros(1), jnp.zeros(1)
+    store_entry(cache=cache, key="key", value=first)
+    store_entry(cache=cache, key="key", value=second)
+    assert cache.get("key") is second

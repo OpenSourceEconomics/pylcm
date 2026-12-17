@@ -16,6 +16,7 @@ import pytest
 import _lcm.solution.nnbegm as nnbegm_module
 from _lcm.egm.outer_candidates import OuterCandidateResult
 from _lcm.egm.published_policy import NNBEGMSimPolicy
+from _lcm.solution.contract import SolutionKernels
 from lcm import ExecutionConfig, NormalIIDProcess
 from lcm.exceptions import RegimeInitializationError
 from lcm.solver_api import SIMULATION_POLICY
@@ -319,3 +320,15 @@ def test_finite_outer_grid_does_not_materialize_a_candidate_bank(
     )
 
     assert np.isfinite(np.asarray(solution[0]["alive"])).all()
+
+
+def test_overlapping_source_period_groups_of_nested_readers_are_refused() -> None:
+    """A period an earlier group forwarded is refused, not forwarded twice."""
+    kernels = SolutionKernels(period_kernels=frozendict())
+    with pytest.raises(TypeError, match="overlap"):
+        nnbegm_module._nnbegm_reader_contracts(
+            keeper=kernels,
+            adjuster=kernels,
+            periods=(1, 2),
+            seen_periods=frozenset({2}),
+        )

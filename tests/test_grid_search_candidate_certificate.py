@@ -1756,6 +1756,20 @@ def test_public_runtime_action_points_reach_every_candidate_view(
     assert observed == (expected, expected, expected)
 
 
+def test_fixed_runtime_points_are_bound_unchanged_into_the_regime() -> None:
+    """Constructor-fixed grid points reach the regime and its action space as given."""
+    points = jnp.asarray([1.0, 2.0, 3.0])
+    regime = _build_runtime_action_model(fixed_points=points)._regimes["acting"]
+    bound = regime.resolved_fixed_params["choice__points"]
+    solved = regime.solution.resolved_fixed_params["choice__points"]
+    assert isinstance(bound, jax.Array)
+    assert isinstance(solved, jax.Array)
+    aaae(bound, points)
+    aaae(solved, points)
+    space = regime.solution.state_action_space(regime_params=frozendict())
+    aaae(space.continuous_actions["choice"], points)
+
+
 def _reference_for_mask(
     *, mask: tuple[bool, ...], ranks: tuple[float, ...]
 ) -> tuple[int, float, float, float]:
