@@ -23,9 +23,9 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose
 
-from _lcm.probability import is_live
+from _lcm.probability import balanced_product, is_live
 from _lcm.regime_building.zero_safe import zero_safe_average
-from _lcm.zero_safe import _largest_selected, scaled_lottery_mean
+from _lcm.zero_safe import _largest_selected, scaled_lottery_mean, sum_in_value_order
 from lcm.certainty_equivalent import LinearExpectation
 from lcm.typing import FloatND, IntND
 from tests.conftest import DECIMAL_PRECISION
@@ -321,3 +321,28 @@ def test_scaled_lottery_mean_at_the_edges_of_the_format(
     )
 
     np.testing.assert_array_equal(np.asarray(actual), expected_value)
+
+
+@pytest.mark.parametrize("enable_jit", [False, True])
+def test_balanced_product_prices_a_subnormal_weight_against_a_large_value(
+    *, enable_jit: bool
+) -> None:
+    """A subnormal weight times a value that brings it back is the exact product."""
+    dtype = np.dtype(jnp.asarray(1.0).dtype)
+    tiny = float(np.finfo(dtype).tiny)
+    weight = jnp.asarray(tiny / 16, dtype=dtype)
+    value = jnp.asarray(2.0**20, dtype=dtype)
+    product = jax.jit(balanced_product) if enable_jit else balanced_product
+    assert float(product(weight=weight, value=value)) == tiny * 2.0**16
+
+
+def test_sum_in_value_order_sums_every_entry_along_its_axis() -> None:
+    """Sorting before the sum reorders the entries and drops none."""
+    values = jnp.asarray([[4.0, 1.0, 3.0], [2.0, 8.0, 5.0]])
+    np.testing.assert_array_equal(
+        sum_in_value_order(values=values, axis=0), [6.0, 9.0, 8.0]
+    )
+    np.testing.assert_array_equal(
+        sum_in_value_order(values=values, axis=1), [8.0, 15.0]
+    )
+    assert float(sum_in_value_order(values=jnp.asarray([3.0, 1.0, 2.0, 4.0]))) == 10.0
