@@ -279,7 +279,7 @@ model = Model(
     edges={"early": {"late": 0}},
     enable_jit=False,
 )
-analysis = find_regimes(model, facts_backend="metadata")["analysis"]
+analysis = find_regimes(model=model, facts_backend="metadata")["analysis"]
 early = next(
     cell["id"] for cell in analysis["declarations"]["cells"] if cell["regime"] == "early"
 )
@@ -543,3 +543,104 @@ def test_joint_draws_that_reach_target_states_through_transitions_keep_their_ord
         ("simulation", "draws_w"),
         ("simulation", "draws_z"),
     ]
+
+
+def _stray_draws(
+    *, reverse: bool, read: bool
+) -> tuple[list[str], str, str, str, frozenset[str]]:
+    """Analyse joint transitions whose outputs `q1` and `q2` are states of neither
+    regime. With `read`, the transition of the late state `a` reads `next_q2`
+    before `next_q1`; without, nothing reads them.
+
+    Returns the joint names in relation order, the source identity, the reason that
+    keeps `x`, the option id and the kinds of the semantic check's errors.
+    """
+    grid: JSONValue = {
+        "kind": "object",
+        "type": "lcm.DiscreteGrid",
+        "fields": {"values": [0, 1], "codes": [0, 1], "categories": ["zero", "one"]},
+    }
+    joints = {"draws_q1": _joint_draw("u", "q1"), "draws_q2": _joint_draw("v", "q2")}
+    if reverse:
+        joints = dict(reversed(joints.items()))
+    arguments = ["x", "next_q2", "next_q1"] if read else ["x"]
+    early: JSONValue = {
+        "states": {"x": grid},
+        "state_order": ["x"],
+        "functions": {"utility": _callback("now", [], "0")},
+        "state_transitions": {
+            "a": _callback("next_a", arguments, " * ".join(arguments)),
+        },
+        "joint_transitions": {"late": joints},
+    }
+    late: JSONValue = {
+        "states": {"a": grid},
+        "state_order": ["a"],
+        "functions": {"utility": _callback("payoff", ["a"], "a")},
+    }
+    graph: JSONValue = {
+        "regimes": {"early": early, "late": late},
+        "initial_nodes": [[0, "early"]],
+        "n_periods": 2,
+        "admissions": [[0, "early"], [1, "late"]],
+        "phase_targets": {p: [{"early": ["late"]}] for p in ("solve", "simulation")},
+    }
+    declarations = normalize_declarations(graph)
+    result = MetadataAnalysis(declarations, facts_backend="metadata").run()
+    early_id = next(
+        cell["id"] for cell in declarations["cells"] if cell["regime"] == "early"
+    )
+    (option,) = result["interfaces"][early_id]["options"]
+    (reason,) = option["witnesses"][0]["retained"]["x"]
+    errors = check_semantics(graph, declarations, result)["errors"]
+    return (
+        [
+            row["joint_name"]
+            for row in declarations["relations"]
+            if row["kind"] == "joint" and row["phase"] == "solve"
+        ],
+        declarations["source_identity"],
+        reason,
+        option["id"],
+        frozenset(row["kind"] for row in errors),
+    )
+
+
+def test_outputs_that_are_no_state_are_ordered_by_the_signature_that_reads_them() -> (
+    None
+):
+    """`next_a(x, next_q2, next_q1)` names `q2` first, so the joint drawing `q2`
+    is numbered first, whatever the order of the mapping."""
+    declared, reversed_ = (
+        _stray_draws(reverse=reverse, read=True) for reverse in (False, True)
+    )
+
+    assert declared == reversed_
+    assert declared[0] == ["draws_q2", "draws_q1"]
+
+
+def test_outputs_that_nothing_reads_give_one_answer_in_either_order() -> None:
+    """Outputs that are no state and that nothing reads leave the two joints
+    without a declared order; reasons, option ids and the semantic check do not
+    depend on it."""
+    declared, reversed_ = (
+        _stray_draws(reverse=reverse, read=False) for reverse in (False, True)
+    )
+
+    assert declared[1:] == reversed_[1:]
+
+
+@pytest.mark.parametrize("hash_seed", [0, 1, 2, 3])
+def test_the_signature_order_holds_in_every_process(hash_seed: int) -> None:
+    """The order must come from the argument list itself, not from a set of its
+    names, whose iteration order changes with the interpreter's hash seed."""
+    from tests.hash_seed import run_with_hash_seed
+
+    script = (
+        "from tests.regime_finder.test_facts_backends import _stray_draws\n"
+        "report([_stray_draws(reverse=r, read=True)[0] for r in (False, True)])\n"
+    )
+
+    orders = run_with_hash_seed(script=script, hash_seed=hash_seed)
+
+    assert orders == [["draws_q2", "draws_q1"], ["draws_q2", "draws_q1"]]

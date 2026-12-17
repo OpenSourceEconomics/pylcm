@@ -203,9 +203,7 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   in which they were written. The reason is part of the interface option id, so ids
   change for models with such ties. Stored finder declarations
   (`regime-declarations/v1`) must give each cell a `state_order`; one without it is
-  refused with `DeclarationError` instead of being sorted by name. A joint transition
-  with an output that is a state of neither the source nor the target regime is
-  refused with `DeclarationError`.
+  refused with `DeclarationError` instead of being sorted by name.
 - `BaseInnovations`, `PhysicalValues`, `TimeVarying`, `CapturedPeriodReplay`,
   `PeriodCaptureRecord` and a literal `JointTransition.support` store a NumPy array as
   a read-only copy, unless no array can write to its memory: a read-only view of a

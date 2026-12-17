@@ -1065,28 +1065,32 @@ def normalize_declarations(snapshot,production_contract=None):
                     return _select(value,phase,period,date)
                 def transition_arguments(axis):
                     metadata=resolve_callable(explicit_transition(axis),normal.callable_records)
-                    if isinstance(metadata,dict) and metadata.get('kind') in {'callable','primitive'}:return set(metadata.get('arguments',[]))
-                    return set()
-                def joint_key(item,target_order=target_order,target=target,cell=cell):
+                    if isinstance(metadata,dict) and metadata.get('kind') in {'callable','primitive'}:return list(metadata.get('arguments',[]))
+                    return []
+                def joint_key(item,target_order=target_order,cell=cell):
                     """Order joint transitions by declarations, never by the mapping.
 
-                    First the joints that reach a target state, directly or through
-                    explicit transitions that read `next_<output>` (followed to a
-                    fixed point), by the declared places of the target states they
-                    reach; then the others, by the declared places of their outputs
-                    among the source states. Two joints get one key only if they
-                    have the same outputs, which the semantic check refuses as a
-                    duplicated producer; their relations then differ in name only.
+                    1. Joints that reach a target state come first: directly, or
+                       through explicit transitions that read `next_<output>`
+                       (followed to a fixed point).
+                    2. The declared places of the target states they reach.
+                    3. Where a transition reads an output, by the declared place of
+                       the transition's target state and the place of `next_<output>`
+                       in its argument list (a signature is a declaration).
+                    4. The declared places of their outputs among the source states.
+                    Joints left equal have equal outputs (which the semantic check
+                    refuses as a duplicated producer) or outputs that nothing reads
+                    and that are no state; those are never a reason to keep a state.
                     """
-                    joint_name,value=item
-                    outputs=set((fields(_select(value,phase,period,date)) or {}).get('outputs',{}))
+                    outputs=set((fields(_select(item[1],phase,period,date)) or {}).get('outputs',{}))
                     reached=outputs&set(target_order);grew=True
                     while grew:
-                        readers={axis for axis in target_order if axis not in reached and transition_arguments(axis)&{'next_'+name for name in outputs|reached}}
+                        readers={axis for axis in target_order if axis not in reached and set(transition_arguments(axis))&{'next_'+name for name in outputs|reached}}
                         grew=bool(readers);reached|=readers
-                    stray=outputs-set(target_order)-set(cell['state_order'])
-                    if stray:raise DeclarationError(f'Joint transition {joint_name!r} into {target!r} has outputs that are neither target nor source states: {sorted(stray)}')
-                    return (not reached,tuple(place for place,axis in enumerate(target_order) if axis in reached),
+                    others={'next_'+name for name in outputs-set(target_order)}
+                    read_at=tuple((place,index) for place,axis in enumerate(target_order)
+                                  for index,argument in enumerate(transition_arguments(axis)) if argument in others)
+                    return (not reached,tuple(place for place,axis in enumerate(target_order) if axis in reached),read_at,
                             tuple(place for place,axis in enumerate(cell['state_order']) if axis in outputs-set(target_order)))
                 # Relation ids follow declared orders, never the order of the mapping.
                 for joint_name,value in sorted(joint.items(),key=joint_key):  # noqa: MOR002 - sorted by declared state places; equal keys only for joints with equal outputs
