@@ -11,12 +11,14 @@ import numpy.typing as npt
 import pytest
 
 from _lcm.regime_building.Q_and_F import (
-    _bitonic_value_order_network,
-    _compare_swap_values,
     _normalized_regime_mixture,
     _sum_regime_mixture,
 )
-from _lcm.zero_safe import zero_safe_weighted_term
+from _lcm.zero_safe import (
+    compare_swap_values,
+    value_order_network,
+    zero_safe_weighted_term,
+)
 from lcm.typing import FloatND
 
 _K_SWEEP = (1, 2, 3, 5, 8, 16)
@@ -40,7 +42,7 @@ def _bits(values: npt.ArrayLike) -> npt.NDArray[np.uint32 | np.uint64]:
 
 def _apply_python_network(values: list[int]) -> list[int]:
     out = list(values)
-    for left, right, ascending in _bitonic_value_order_network(len(out)):
+    for left, right, ascending in value_order_network(len(out)):
         should_swap = out[left] > out[right] if ascending else out[left] < out[right]
         if should_swap:
             out[left], out[right] = out[right], out[left]
@@ -50,7 +52,7 @@ def _apply_python_network(values: list[int]) -> list[int]:
 @pytest.mark.parametrize("k", _K_SWEEP)
 def test_bitonic_network_sweep_is_correct_and_subquadratic(k: int) -> None:
     """The static trace uses the advertised bounded comparison network."""
-    network = _bitonic_value_order_network(k)
+    network = value_order_network(k)
     assert len(network) == _EXPECTED_NETWORK_COMPARISONS[k]
     assert _apply_python_network(list(reversed(range(k)))) == list(range(k))
 
@@ -70,8 +72,8 @@ def test_compare_swap_network_matches_jax_total_order(precision: str) -> None:
             dtype=dtype,
         )
         ordered = [values[i] for i in range(values.size)]
-        for left, right, ascending in _bitonic_value_order_network(len(ordered)):
-            ordered[left], ordered[right] = _compare_swap_values(
+        for left, right, ascending in value_order_network(len(ordered)):
+            ordered[left], ordered[right] = compare_swap_values(
                 left=ordered[left], right=ordered[right], ascending=ascending
             )
 
@@ -89,7 +91,7 @@ def test_compare_swap_preserves_one_nan_and_one_finite_operand() -> None:
     maximum = jnp.maximum(nan, finite)
     assert bool(jnp.isnan(minimum) & jnp.isnan(maximum))
 
-    lower, upper = _compare_swap_values(left=nan, right=finite, ascending=True)
+    lower, upper = compare_swap_values(left=nan, right=finite, ascending=True)
     assert float(lower) == 1.0
     assert bool(jnp.isnan(upper))
 
@@ -98,7 +100,7 @@ def test_compare_swap_preserves_two_distinct_nan_payloads() -> None:
     """The invalid NaN class may reorder, but no payload is duplicated or lost."""
     payload_bits = jnp.asarray([0x7FC00001, 0x7FC00002], dtype=jnp.uint32)
     payloads = jax.lax.bitcast_convert_type(payload_bits, jnp.float32)
-    lower, upper = _compare_swap_values(
+    lower, upper = compare_swap_values(
         left=payloads[0], right=payloads[1], ascending=True
     )
     got = np.sort(_bits(jnp.stack([lower, upper])))

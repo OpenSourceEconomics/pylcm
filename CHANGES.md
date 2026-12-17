@@ -286,8 +286,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   estimate, and the sum over the nodes, can differ from the previous release. Compute
   saved estimates again. `Product` draws nothing and is unaffected.
 - The probability mass of a regime transition is summed in value order, as the
-  expected continuation value it divides already was. It used to be summed in the
-  order of the target names. Neither the regime ids nor the names reach the sum.
+  expected continuation value it divides already was under `GridSearch`. It used to be
+  summed in the order of the target names. `FactoredGridSearch` now sums both the
+  expected continuation value and the mass in value order; it used to sum them in the
+  order of the targets. Under either solver, neither the regime ids nor the names reach
+  the sum.
   Results can move in the last bits, and a choice between two alternatives whose values
   agree to rounding can turn out the other way.
 

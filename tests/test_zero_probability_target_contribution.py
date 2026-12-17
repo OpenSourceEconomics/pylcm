@@ -22,9 +22,9 @@ import pytest
 
 from _lcm.regime_building.Q_and_F import (
     _scalar_target_contribution,
-    _sum_in_value_order,
     _sum_regime_mixture,
 )
+from _lcm.zero_safe import sum_terms_in_value_order
 
 
 @pytest.mark.parametrize("unreachable_value", [-np.inf, np.inf])
@@ -54,7 +54,7 @@ def test_a_zero_probability_scalar_target_leaves_the_continuation_intact(
 
     np.testing.assert_allclose(np.asarray(CE), 2.0)
     np.testing.assert_allclose(
-        np.asarray(_sum_in_value_order(terms=probabilities)), 1.0
+        np.asarray(sum_terms_in_value_order(terms=probabilities)), 1.0
     )
 
 

@@ -107,6 +107,7 @@ from _lcm.utils.dispatchers import productmap
 from _lcm.utils.functools import get_union_of_args
 from _lcm.zero_safe import (
     scaled_joint_weight,
+    sum_terms_in_value_order,
     zero_safe_weighted_term,
 )
 from lcm._solver_api.shared_cache import SharedCache
@@ -376,79 +377,6 @@ def _terminal_parts(*, utilities_and_F: UtilitiesAndF) -> QAndFParts:
     return QAndFParts(U=U, F=jnp.asarray(F), CE=jnp.zeros_like(U), Q=U)
 
 
-def _compare_swap_values(
-    *, left: FloatND, right: FloatND, ascending: bool
-) -> tuple[FloatND, FloatND]:
-    """Order two arrays while preserving both original operands.
-
-    ``minimum``/``maximum`` supply the canonical numeric order, including
-    ``-0 < +0`` and infinities, but each returns NaN when exactly one operand is
-    NaN. Used as a compare-swap pair they would therefore duplicate the NaN and
-    discard the finite operand. The two explicit NaN branches restore that
-    operand before returning the pair. When both operands are NaN they are
-    swapped, so even distinct payloads remain a permutation; NaNs form the
-    terminal invalid-input equivalence class and still poison the final sum.
-    """
-    left_arr, right_arr = jnp.broadcast_arrays(jnp.asarray(left), jnp.asarray(right))
-    left_is_nan = jnp.isnan(left_arr)
-    right_is_nan = jnp.isnan(right_arr)
-
-    lower = jnp.where(
-        left_is_nan,
-        right_arr,
-        jnp.where(right_is_nan, left_arr, jnp.minimum(left_arr, right_arr)),
-    )
-    upper = jnp.where(
-        left_is_nan,
-        left_arr,
-        jnp.where(right_is_nan, right_arr, jnp.maximum(left_arr, right_arr)),
-    )
-    return (lower, upper) if ascending else (upper, lower)
-
-
-def _bitonic_value_order_network(
-    n_items: int,
-) -> tuple[tuple[int, int, bool], ...]:
-    """Return a static O(K log² K) compare-swap network for arbitrary ``K``."""
-    return _bitonic_sort(lo=0, n=n_items, ascending=True)
-
-
-def _greatest_power_of_two_less_than(n: int) -> int:
-    """Return the largest power of two strictly below `n` (one for `n <= 1`)."""
-    out = 1
-    while out < n:
-        out *= 2
-    return out // 2
-
-
-def _bitonic_merge(
-    *, lo: int, n: int, ascending: bool
-) -> tuple[tuple[int, int, bool], ...]:
-    """Return the compare-swaps merging the bitonic run `[lo, lo + n)`."""
-    if n <= 1:
-        return ()
-    split = _greatest_power_of_two_less_than(n)
-    return (
-        *((i, i + split, ascending) for i in range(lo, lo + n - split)),
-        *_bitonic_merge(lo=lo, n=split, ascending=ascending),
-        *_bitonic_merge(lo=lo + split, n=n - split, ascending=ascending),
-    )
-
-
-def _bitonic_sort(
-    *, lo: int, n: int, ascending: bool
-) -> tuple[tuple[int, int, bool], ...]:
-    """Return the compare-swaps sorting `[lo, lo + n)` in the given direction."""
-    if n <= 1:
-        return ()
-    split = n // 2
-    return (
-        *_bitonic_sort(lo=lo, n=split, ascending=not ascending),
-        *_bitonic_sort(lo=lo + split, n=n - split, ascending=ascending),
-        *_bitonic_merge(lo=lo, n=n, ascending=ascending),
-    )
-
-
 def _sum_regime_mixture(
     *, mixture_terms: tuple[tuple[RegimeName, FloatND, FloatND], ...], like: FloatND
 ) -> FloatND:
@@ -502,34 +430,7 @@ def _sum_regime_mixture(
 
     if not contributions:
         return jnp.zeros_like(like)
-    return _sum_in_value_order(terms=tuple(contributions))
-
-
-def _sum_in_value_order(*, terms: tuple[FloatND, ...]) -> FloatND:
-    """Sum arrays left to right after the value-order network has ordered them.
-
-    The order of the sum depends only on the multiset of values, never on the
-    position a term arrived in, so neither regime ids nor regime names reach it.
-    The regime mixture and the probability mass it is divided by are both summed
-    this way.
-
-    Args:
-        terms: One or more broadcast-compatible arrays.
-
-    Returns:
-        Their sum, in ascending value order per cell.
-
-    """
-    ordered = terms
-    for left, right, ascending in _bitonic_value_order_network(len(terms)):
-        lower, upper = _compare_swap_values(
-            left=ordered[left], right=ordered[right], ascending=ascending
-        )
-        ordered = tuple(
-            lower if index == left else upper if index == right else term
-            for index, term in enumerate(ordered)
-        )
-    return functools.reduce(operator.add, ordered)
+    return sum_terms_in_value_order(terms=tuple(contributions))
 
 
 def _normalized_regime_mixture(
@@ -3332,7 +3233,7 @@ class _ComputeCE:
         # `(1 - 4 tiny) + tiny` to one when the large probability comes first,
         # and a certainty equivalent compared with a threshold then changes the
         # choice with the regime ids. `zero` gives the mass its cell shape.
-        probability_mass = _sum_in_value_order(
+        probability_mass = sum_terms_in_value_order(
             terms=(
                 zero,
                 *scalar_probabilities,

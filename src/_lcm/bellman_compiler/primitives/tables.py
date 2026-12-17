@@ -13,9 +13,7 @@ product that underflows to 0 still lets a -inf through. Expectations then become
 `einsum`s.
 """
 
-import functools
 import itertools
-import operator
 import string
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -33,7 +31,11 @@ from _lcm.regime_building.ndimage import (
     _compute_indices_and_weights,
     _compute_pinned_index_and_weight,
 )
-from _lcm.zero_safe import sum_in_value_order, zero_safe_weighted_term
+from _lcm.zero_safe import (
+    sum_in_value_order,
+    sum_terms_in_value_order,
+    zero_safe_weighted_term,
+)
 from lcm.exceptions import PyLCMError
 from lcm.typing import BoolND, FloatND, IntND, ValueND
 
@@ -617,16 +619,18 @@ def _any(arrays: Iterator[BoolND]) -> BoolND:
     return jnp.any(jnp.stack(jnp.broadcast_arrays(*arrays)), axis=0)
 
 
-def _total(arrays: Iterator[FloatND]) -> FloatND:
-    """Return the sum of one or more arrays."""
-    return functools.reduce(operator.add, arrays)
-
-
 def esum(*, xs: tuple[ETable, ...], order: Axes) -> ETable:
-    """Return the sum of expectation tables; the flags are ORed."""
+    """Return the sum of expectation tables; the flags are ORed.
+
+    The tables are targets of one regime transition, so the values are summed in
+    value order, as `GridSearch` sums its regime mixture: neither the regime ids
+    nor the names reach the order of the sum.
+    """
     axes = union(*(x.axes for x in xs), order=order)
     return ETable(
-        _total(expand(x=x.val, axes=x.axes, target=axes) for x in xs),
+        sum_terms_in_value_order(
+            terms=tuple(expand(x=x.val, axes=x.axes, target=axes) for x in xs)
+        ),
         axes,
         _any(expand(x=x.ninf, axes=x.axes, target=axes) for x in xs),
         _any(expand(x=x.pinf, axes=x.axes, target=axes) for x in xs),
@@ -657,7 +661,13 @@ def regime_mixture(
             k += 1
     e = finalize(esum(xs=tuple(scaled), order=order))
     axes = union(e.axes, *(p.axes for p in probs), order=order)
-    mass = sum(expand(x=p.dense(), axes=p.axes, target=axes) for p in probs)
+    # In value order, like the numerator: a fold in target order rounds
+    # `(1 - 4 tiny) + tiny` to one when the large probability comes first. The
+    # leading `0 +` is the start of the former `sum(...)`; it is exact and keeps
+    # the program of a one-target mixture as it was.
+    mass = 0 + sum_terms_in_value_order(
+        terms=tuple(expand(x=p.dense(), axes=p.axes, target=axes) for p in probs)
+    )
     negative = _any(expand(x=p.dense(), axes=p.axes, target=axes) < 0 for p in probs)
     bad = negative | ~(jnp.abs(mass - 1.0) <= MAX_REGIME_MASS_DEVIATION)
     v = expand(x=_value(e), axes=e.axes, target=axes) / jnp.where(bad, 1.0, mass)
@@ -755,7 +765,9 @@ def lottery(
     all_values = jnp.where(is_represented_zero(all_weights), stand_in, all_values)
     ce = aggregate(values=all_values, weights=all_weights)
     probs = [p for _, _, p in blocks if p is not None]
-    mass = _total(expand(x=p.dense(), axes=p.axes, target=out_axes) for p in probs)
+    mass = sum_terms_in_value_order(
+        terms=tuple(expand(x=p.dense(), axes=p.axes, target=out_axes) for p in probs)
+    )
     negative = _any(
         expand(x=p.dense(), axes=p.axes, target=out_axes) < 0 for p in probs
     )

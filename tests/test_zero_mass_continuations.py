@@ -23,9 +23,9 @@ import pytest
 from _lcm.certainty_equivalent import LinearExpectation
 from _lcm.regime_building.Q_and_F import (
     _scalar_target_contribution,
-    _sum_in_value_order,
 )
 from _lcm.regime_building.zero_safe import zero_safe_average
+from _lcm.zero_safe import sum_terms_in_value_order
 from lcm.typing import Float1D, ScalarFloat
 from tests.conftest import DECIMAL_PRECISION
 
@@ -94,7 +94,7 @@ def _scalar_lottery(
     return (
         jnp.concatenate(values)[:, 0],
         jnp.concatenate(weights),
-        _sum_in_value_order(terms=probabilities),
+        sum_terms_in_value_order(terms=probabilities),
     )
 
 

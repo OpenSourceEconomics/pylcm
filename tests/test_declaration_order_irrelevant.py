@@ -58,6 +58,7 @@ from lcm.exceptions import ExecutionPlanningError, ModelInitializationError
 from lcm.persistence import load_solution, save_solution
 from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
 from lcm.solver_api import SolutionResult
+from lcm.solvers import FactoredGridSearch, GridSearch, Solver
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -1182,13 +1183,21 @@ def _unit_utility() -> FloatND:
 
 
 def _threshold_model(
-    *, ids: _ThresholdIds, large: str, enable_jit: bool, tiny: float
+    *,
+    ids: _ThresholdIds,
+    large: str,
+    enable_jit: bool,
+    tiny: float,
+    koopmans_aggregator: Callable[..., FloatND] | None,
+    solver: Solver,
 ) -> Model:
     """One source, one winning target of mass `1 - 4 tiny`, four losing ones.
 
     The safe action lands in the first losing target for sure and is worth 1/2.
-    The risky action is worth 1 only if its certainty equivalent reaches 1; the
-    exact one is `1 - 4 tiny`, so the safe action is right.
+    Under `_unit_threshold` the risky action is worth 1 only if its certainty
+    equivalent reaches 1; the exact one is `1 - 4 tiny`, so the safe action is
+    right. Under the model's linear aggregator the risky action is right, worth
+    exactly `1 - 4 tiny` at a unit discount factor.
     """
     names = tuple(field.name for field in fields(ids) if field.name != "source")
     small = tuple(name for name in names if name != large)
@@ -1215,7 +1224,8 @@ def _threshold_model(
             "source": Regime(
                 actions={"gamble": DiscreteGrid(category_class=_Gamble)},
                 functions={"utility": _gamble_utility},
-                koopmans_aggregator=_unit_threshold,
+                koopmans_aggregator=koopmans_aggregator,
+                solver=solver,
             ),
             **{
                 name: Regime(
@@ -1258,7 +1268,14 @@ def test_regime_mass_depends_on_neither_regime_ids_nor_names(
     masses meet first, the mass is exactly 1 and the safe action wins at 1/2.
     """
     tiny = 2.0 ** (-54 if jax.config.jax_enable_x64 else -25)
-    model = _threshold_model(ids=ids, large=large, enable_jit=enable_jit, tiny=tiny)
+    model = _threshold_model(
+        ids=ids,
+        large=large,
+        enable_jit=enable_jit,
+        tiny=tiny,
+        koopmans_aggregator=_unit_threshold,
+        solver=GridSearch(),
+    )
     solution = model.solve(params={}, log_level="off")
     got = model.lookup_policy(
         params={},
@@ -1284,3 +1301,44 @@ def test_regime_mass_depends_on_neither_regime_ids_nor_names(
         },
     ).to_dataframe(use_categorical_codes=True)
     assert simulated.loc[simulated["period"] == 0, "gamble"].tolist() == [_Gamble.safe]
+
+
+@pytest.mark.parametrize("enable_jit", [False, True])
+@pytest.mark.parametrize(
+    ("ids", "large"),
+    [
+        (_LargeFirstIds, "d"),
+        (_LargeLastIds, "d"),
+        (_RenamedLargeFirstIds, "a"),
+        (_RenamedLargeLastIds, "a"),
+    ],
+)
+def test_factored_regime_mixture_depends_on_neither_regime_ids_nor_names(
+    *, ids: _ThresholdIds, large: str, enable_jit: bool
+) -> None:
+    """`FactoredGridSearch` sums a regime mixture and its mass in value order too.
+
+    Summed in regime id order, the mass `(1 - 4 tiny) + tiny + ...` rounds to one
+    when the winning target comes first and the value of the risky action becomes
+    exactly 1. In value order it is exactly `1 - 4 tiny`, bit for bit what
+    `GridSearch` gives.
+    """
+    tiny = 2.0 ** (-54 if jax.config.jax_enable_x64 else -25)
+    params = {"source": {"koopmans_aggregator": {"discount_factor": 1.0}}}
+    values = {
+        type(solver).__name__: np.asarray(
+            _threshold_model(
+                ids=ids,
+                large=large,
+                enable_jit=enable_jit,
+                tiny=tiny,
+                koopmans_aggregator=None,
+                solver=solver,
+            )
+            .solve(params=params, log_level="off")
+            .values[0]["source"]
+        )
+        for solver in (GridSearch(), FactoredGridSearch())
+    }
+    np.testing.assert_array_equal(values["GridSearch"], 1.0 - 4.0 * tiny)
+    assert values["FactoredGridSearch"].tobytes() == values["GridSearch"].tobytes()
