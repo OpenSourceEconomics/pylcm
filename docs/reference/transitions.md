@@ -181,8 +181,7 @@ source that reads `arg`, or at the model level. Each slot takes its value from e
 one level. A value under the source regime, `params[source][arg]`, never reaches an edge
 callable. Per-target state laws belong to the source regime and keep their paths under
 `params[source][target]`. The slots are read off the declared `Transition`, so they do
-not depend on the horizon or on fixed-zero pruning. See
-[Move transition parameters under `edges`](../user_guide/migrating_dated_regimes.md#migrating-edge-parameters).
+not depend on the horizon or on fixed-zero pruning.
 
 (api-dated-regime-transitions)=
 

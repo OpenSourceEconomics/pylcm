@@ -3,14 +3,13 @@
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from beartype import beartype
 
 from _lcm.beartype_conf import MODEL_CONF
 from lcm.exceptions import ModelInitializationError, RegimeInitializationError
 from lcm.transition import (
-    AgeRange,
     AgeSelector,
     PeriodRange,
     Periods,
@@ -110,113 +109,54 @@ class InitialNodes:
         return cls(by_period=names_by_coordinate)
 
 
-if TYPE_CHECKING:
-    type UserInitialNodes = (
-        InitialNodes
-        | Sequence[tuple[UserAge | float, RegimeName]]
-        | AbstractSet[tuple[UserAge | float, RegimeName]]
-        | Mapping[AgeSelector, RegimeName | Sequence[RegimeName]]
-    )
-else:
-    # The runtime check admits any start coordinate and selector, so that the
-    # model refuses a malformed age naming it rather than with a type violation.
-    type UserInitialNodes = (
-        InitialNodes
-        | Sequence[tuple[object, RegimeName]]
-        | AbstractSet[tuple[object, RegimeName]]
-        | Mapping[object, RegimeName | Sequence[RegimeName]]
-    )
+# A bare mapping is the short form of `InitialNodes(by_age=...)`.
+type UserInitialNodes = (
+    InitialNodes
+    | Mapping[AgeSelector, RegimeName | Sequence[RegimeName] | AbstractSet[RegimeName]]
+)
 
-if TYPE_CHECKING:
-    # One `initial_nodes` entry's coordinate selector, and one legacy exact pair.
-    type InitialSelector = AgeSelector | PeriodSelector
-    type _InitialPair = tuple[UserAge | float, RegimeName]
-else:
-    # A malformed `initial_nodes` entry reaches the normalizers, whose checks
-    # refuse it with a model error naming it rather than a type violation.
-    type InitialSelector = object
-    type _InitialPair = object
-
-
-_INITIAL_NODE_ARITY = 2
+# One `initial_nodes` entry's coordinate selector.
+type InitialSelector = AgeSelector | PeriodSelector
 
 
 def initial_node_entries(
-    *, initial_nodes: UserInitialNodes, kind: str = "age"
+    *, initial_nodes: UserInitialNodes, kind: Literal["age", "period"] = "age"
 ) -> tuple[tuple[InitialSelector, tuple[RegimeName, ...]], ...]:
     """Normalize a `Model(initial_nodes=...)` declaration into frozen entries.
 
-    `InitialNodes` explicitly names the model's age or period coordinate. Legacy
-    exact pairs and bare selector mappings remain age-only inputs. Each entry
-    pairs a selector with the regime names it starts, as a tuple.
+    `InitialNodes` explicitly names the model's age or period coordinate; a bare
+    mapping means `InitialNodes(by_age=mapping)`. Each entry pairs a selector with
+    the sorted, unique regime names it starts.
+    """
+    declared = (
+        initial_nodes
+        if isinstance(initial_nodes, InitialNodes)
+        else InitialNodes(by_age=initial_nodes)
+    )
+    selected = declared.by_age if kind == "age" else declared.by_period
+    if selected is None:
+        raise ModelInitializationError(
+            f"This model requires InitialNodes(by_{kind}=...)."
+        )
+    return tuple(selected.items())  # noqa: MOR002 - the user's declaration of initial nodes
+
+
+def fail_if_initial_nodes_not_a_declaration(
+    initial_nodes: object,  # noqa: PAN001 - any supplied value, refused unless declared
+) -> None:
+    """Refuse `initial_nodes` that is neither `InitialNodes` nor its short form.
+
+    A bare mapping is checked as `InitialNodes(by_age=mapping)`, so that a
+    malformed entry is refused with the message naming it, before the type check
+    samples one entry.
     """
     if isinstance(initial_nodes, InitialNodes):
-        selected = initial_nodes.by_age if kind == "age" else initial_nodes.by_period
-        if selected is None:
-            raise ModelInitializationError(
-                f"This model requires InitialNodes(by_{kind}=...)."
-            )
-        return tuple(selected.items())  # noqa: MOR002 - the user's declaration of initial nodes
-    if kind == "period":
+        return
+    if not isinstance(initial_nodes, Mapping):
         raise ModelInitializationError(
-            "Period models require InitialNodes(by_period=...)."
+            "`initial_nodes` takes `InitialNodes(by_age=...)` or "
+            "`InitialNodes(by_period=...)`, or a mapping from age selectors to "
+            "regime names as the short form of `InitialNodes(by_age=...)`, e.g. "
+            f"`{{25: ('single', 'couple')}}`; got {initial_nodes!r}."
         )
-    if isinstance(initial_nodes, Sequence | AbstractSet) and not isinstance(
-        initial_nodes, str
-    ):
-        if not initial_nodes:
-            raise ModelInitializationError(
-                "`initial_nodes` must name at least one starting pair."
-            )
-        pairs = tuple(_initial_node_pair(pair) for pair in initial_nodes)
-        return tuple((age, (name,)) for age, name in pairs)
-    if not isinstance(initial_nodes, Mapping) or not initial_nodes:
-        raise ModelInitializationError(
-            "`initial_nodes` must be a nonempty mapping from age selectors to "
-            f"regime names, e.g. `{{25: ('single', 'couple')}}`; got "
-            f"{initial_nodes!r}."
-        )
-    declared = tuple(initial_nodes.items())  # noqa: MOR002 - the user's declaration of initial nodes
-    if any(isinstance(selector, PeriodRange | Periods) for selector, _ in declared):
-        raise ModelInitializationError(
-            "Age initial-node mappings cannot use period selectors."
-        )
-    entries: list[tuple[InitialSelector, tuple[RegimeName, ...]]] = []
-    for selector, value in declared:
-        # A value the type check sampled past may be neither; it is refused below.
-        names = (
-            (value,)
-            if isinstance(value, str)
-            else tuple(value)
-            if isinstance(value, Sequence)
-            else ()
-        )
-        if not names or not all(isinstance(name, str) for name in names):
-            raise ModelInitializationError(
-                "`initial_nodes` names regimes by a name or a nonempty sequence of "
-                f"names; got {value!r}."
-            )
-        entries.append((selector, names))
-    return tuple(entries)
-
-
-def _initial_node_pair(pair: _InitialPair) -> tuple[InitialSelector, RegimeName]:
-    """Normalize one legacy exact age pair."""
-    if (
-        not isinstance(pair, Sequence)
-        or isinstance(pair, str)
-        or len(pair) != _INITIAL_NODE_ARITY
-    ):
-        raise ModelInitializationError(
-            f"`initial_nodes` must contain (age, regime) pairs; got {pair!r}."
-        )
-    age, name = pair
-    if isinstance(age, AgeRange | PeriodRange | Periods | tuple | range):
-        raise ModelInitializationError(
-            f"`initial_nodes` pairs require an exact age; got {age!r}."
-        )
-    if not isinstance(name, str):
-        raise ModelInitializationError(
-            f"`initial_nodes` pair must name one regime; got {pair!r}."
-        )
-    return age, name
+    InitialNodes(by_age=initial_nodes)

@@ -217,7 +217,7 @@ def _model(
                 law=law,
             )
         },
-        initial_nodes=((0, "source"),),
+        initial_nodes={0: "source"},
         fixed_params={"p_high": probability} if fixed else {},
         enable_jit=enable_jit,
     )
@@ -360,7 +360,7 @@ def _edge_free_wealth_model(*, enable_jit: bool = False) -> Model:
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"source": {"low": 0}},
-        initial_nodes=((0, "source"),),
+        initial_nodes={0: "source"},
         enable_jit=enable_jit,
     )
 
@@ -503,7 +503,7 @@ def _edge_free_driver_model() -> Model:
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"source": {"low": 0}},
-        initial_nodes=((0, "source"),),
+        initial_nodes={0: "source"},
         enable_jit=False,
     )
 

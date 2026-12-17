@@ -222,8 +222,9 @@ ShockGroup(
   coordinate. Terminal regimes have no outgoing edges.
 - `initial_nodes` is required with no default. Use `InitialNodes(by_age={25: "working"})`
   or `InitialNodes(by_period={0: "working"})`, matching the model's clock. Values are a
-  regime name or a nonempty sequence or set of names. Legacy exact pairs and bare
-  selector mappings remain age-only inputs. `model.initial_nodes` is a normalized
+  regime name or a nonempty sequence or set of names. For an age clock a bare mapping
+  `{25: ("single", "couple")}` is the short form of `InitialNodes(by_age=...)`; nothing
+  else is accepted. `model.initial_nodes` is a normalized
   immutable `InitialNodes`, mapping exact coordinates to sorted, unique regime tuples;
   `model.graph.initial_nodes` contains expanded pairs. Overlapping initial selectors
   union. Solve demand includes realized visits and their perceived value dependencies.

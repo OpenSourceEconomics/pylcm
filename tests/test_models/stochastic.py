@@ -210,7 +210,7 @@ def build_model(
         },
         ages=ages,
         regime_id_class=RegimeId,
-        initial_nodes=((ages.exact_values[0], "working_life"),),
+        initial_nodes={ages.exact_values[0]: "working_life"},
         execution_config=execution_config or ExecutionConfig(),
     )
 

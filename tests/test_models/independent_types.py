@@ -131,7 +131,7 @@ def get_model() -> Model:
         regimes={"working": working, "terminal": terminal},
         ages=AGES,
         regime_id_class=RegimeId,
-        initial_nodes=((AGES.exact_values[0], "working"),),
+        initial_nodes={AGES.exact_values[0]: "working"},
         edges={
             "working": {
                 "working": AGES.exact_values[:-2],

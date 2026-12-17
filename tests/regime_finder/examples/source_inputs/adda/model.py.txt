@@ -1032,7 +1032,7 @@ def create_model(cal: Calibration, *, enable_jit: bool = True) -> Model:
     return Model(
         regimes={"working": working, "retired": retired, "terminal": terminal},
         ages=ages,
-        initial_nodes=((18, "working"),),
+        initial_nodes={18: "working"},
         edges={
             "working": {
                 "working": AgeRange(exclusive_stop=59.5),

@@ -298,7 +298,7 @@ def shared_view_model(*, enable_jit: bool, devices: tuple[int, ...]) -> Model:
         },
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=RegimeId,
-        initial_nodes=((0, "first"), (1, "first"), (1, "second")),
+        initial_nodes={0: "first", 1: ("first", "second")},
         edges={"first": {"terminal": (0, 1)}, "second": {"terminal": 1}},
         execution_config=ExecutionConfig(
             devices=devices,
@@ -341,7 +341,7 @@ def unread_pair_model(
         ages=AgeGrid(exact_values=(18, 19, 20)),
         regime_id_class=RegimeId,
         edges={},
-        initial_nodes=((18, "first"), (20, "first"), (20, "second")),
+        initial_nodes={18: "first", 20: ("first", "second")},
         execution_config=ExecutionConfig(
             devices=devices, value_storage=storage, device_memory_bytes=None
         ),

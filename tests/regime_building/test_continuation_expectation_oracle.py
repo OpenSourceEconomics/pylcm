@@ -298,7 +298,7 @@ def _model(
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"alive": {"final": 0}},
-        initial_nodes=((0, "alive"),),
+        initial_nodes={0: "alive"},
     )
 
 
@@ -651,7 +651,7 @@ def _finite_range_model(
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"alive": {"final": 0}},
-        initial_nodes=((0, "alive"),),
+        initial_nodes={0: "alive"},
         enable_jit=enable_jit,
     )
 
@@ -849,7 +849,7 @@ def _outer_weighted_model(
                 },
             )
         },
-        initial_nodes=((0, "alive"),),
+        initial_nodes={0: "alive"},
         enable_jit=enable_jit,
     )
 

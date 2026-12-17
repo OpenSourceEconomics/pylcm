@@ -87,7 +87,7 @@ def _model(*, replay: str, execution_config: ExecutionConfig | None = None) -> M
         },
         ages=ages,
         regime_id_class=base.RegimeId,
-        initial_nodes=((40, "working_life"), (40, "retirement")),
+        initial_nodes={40: ("working_life", "retirement")},
         execution_config=ExecutionConfig()
         if execution_config is None
         else execution_config,

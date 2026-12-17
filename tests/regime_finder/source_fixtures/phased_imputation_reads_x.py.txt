@@ -32,6 +32,6 @@ def create_model():
     )
     dead = Regime(functions={"utility": dead_utility})
     return Model(regimes={"alive": alive, "dead": dead}, ages=ages,
-        initial_nodes=((0, "alive"),),
+        initial_nodes={0: "alive"},
         regime_id_class=RegimeId,
         edges={"alive": {"alive": AgeRange(exclusive_stop=1), "dead": 1}})

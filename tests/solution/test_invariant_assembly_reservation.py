@@ -378,7 +378,7 @@ def _value_dominated_model(*, budget: int) -> Model:
         },
         ages=_AGES,
         regime_id_class=_RegimeId,
-        initial_nodes=((_AGES.exact_values[0], "working"),),
+        initial_nodes={_AGES.exact_values[0]: "working"},
         edges={"working": {"terminal": _AGES.exact_values[-2]}},
         execution_config=ExecutionConfig(
             devices=(0,),

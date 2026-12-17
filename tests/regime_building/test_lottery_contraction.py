@@ -211,7 +211,7 @@ def _model(
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"alive": {"final": 0}},
-        initial_nodes=((0, "alive"),),
+        initial_nodes={0: "alive"},
         execution_config=execution_config,
     )
 

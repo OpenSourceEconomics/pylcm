@@ -162,7 +162,7 @@ fresh = Model(
     ages=template.ages,
     regime_id_class=RegimeId,
     edges=template.edges,
-    initial_nodes=((template.ages.exact_values[0], "working_life"),),
+    initial_nodes={template.ages.exact_values[0]: "working_life"},
 )
 replay = fresh.replay_period(directory=directory, params=params, source_identity=source)
 assert record.completed and replay.reference_matches

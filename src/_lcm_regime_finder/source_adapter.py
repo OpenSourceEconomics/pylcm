@@ -704,9 +704,11 @@ def adapt_source(source_path, config=None, *, reads=None):
     edges = model.keyword("edges", {})
     if not isinstance(edges, dict): raise SourceAdapterError("Phase-specific routing is not in the current constructor subset")
     starts = model.keyword("initial_nodes")
-    if not isinstance(starts, (list, tuple)):
-        raise SourceAdapterError("Explicit (age, regime) initial nodes are required")
-    source_nodes = {(int(Fraction(str(age))*divisor), name) for age, name in starts}
+    if not isinstance(starts, dict):
+        raise SourceAdapterError("Initial nodes must be an explicit mapping from exact ages to regime names")
+    initial_nodes = {(int(Fraction(str(age))*divisor), name) for age, names in starts.items()
+                     for name in ((names,) if isinstance(names, str) else names)}
+    source_nodes = set(initial_nodes)
     if not source_nodes: raise SourceAdapterError("The source model declares no admitted initial nodes")
     positions = {age:i for i,age in enumerate(age_list)}
     edge_rows = {}; laws = {}
@@ -830,7 +832,7 @@ def adapt_source(source_path, config=None, *, reads=None):
               "external_parameters": sorted(external_parameters),
               "programs": programs, "external_report_tags": tags,
               "starts": [{"age":t,"program":n,**({"status":{"source_mode":modes[n]}} if overlapping else {})}
-                         for t,_,n in sorted({(int(Fraction(str(a))*divisor),regime_ids[n],n) for a,n in starts})],
+                         for t,_,n in sorted({(t,regime_ids[n],n) for t,n in initial_nodes})],
               "source_adapter": {"kind":"pylcm_ast", "status":"SUPPORTED_STATIC",
                 "execution_status":"STRUCTURAL_SOURCE_TRANSLATION_EXECUTED",
                 "native_model_execution":"NOT_RUN", "constructor":constructor,

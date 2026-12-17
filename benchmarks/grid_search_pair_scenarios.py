@@ -273,7 +273,7 @@ def _build_distributed_co_map() -> tuple[Model, UserParams]:
         regime_id_class=RegimeId,
         states={"permanent_type": permanent_type},
         state_transitions={"permanent_type": fixed_transition("permanent_type")},
-        initial_nodes=((0, "working"),),
+        initial_nodes={0: "working"},
         edges={
             "working": Transition(
                 targets={

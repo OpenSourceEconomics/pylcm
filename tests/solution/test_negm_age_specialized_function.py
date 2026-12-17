@@ -64,6 +64,7 @@ from lcm.solver_api import (
     ArtifactRef,
     ResultRetention,
 )
+from lcm.transition import AgeSelector
 from lcm.typing import (
     ContinuousState,
     FloatND,
@@ -414,10 +415,10 @@ def _early_late_model(
     concrete function pinned to one age. `late_start_age` below `_LATE_AGE` adds a
     root in `late` at that age, so `late` is active from there through `_LATE_AGE`.
     """
-    initial_nodes: list[tuple[int, RegimeName]] = [(_MIN_AGE, "early")]
+    initial_nodes: dict[AgeSelector, tuple[RegimeName, ...]] = {_MIN_AGE: ("early",)}
     late_edges: dict[RegimeName, int | AgeRange] = {"dead": _LATE_AGE}
     if late_start_age < _LATE_AGE:
-        initial_nodes.append((late_start_age, "late"))
+        initial_nodes[late_start_age] = (*initial_nodes.get(late_start_age, ()), "late")
         late_edges["late"] = AgeRange(start=late_start_age, exclusive_stop=_LATE_AGE)
     return Model(
         edges={

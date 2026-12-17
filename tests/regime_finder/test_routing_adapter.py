@@ -141,6 +141,7 @@ def test_foerster_fixture_records_current_and_original_bytes() -> None:
         ),
         (b'member="f"', b'stakeholder="f"'),
         (b'member="m"', b'stakeholder="m"'),
+        (b"DiscreteGrid(category_class=categorical(", b"DiscreteGrid(categorical("),
     )
     original = payload.replace(insertion, b"", 1)
     for current, spelled in current_spellings:

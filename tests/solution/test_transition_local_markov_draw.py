@@ -214,7 +214,7 @@ def _model(
             )
             for source in ("alive", "other")
         },
-        initial_nodes=((0, "alive"),),
+        initial_nodes={0: "alive"},
     )
 
 

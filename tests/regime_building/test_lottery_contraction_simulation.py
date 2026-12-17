@@ -241,7 +241,7 @@ def _process_cancellation_model(*, contract: bool) -> Model:
         regimes={"final": final, "alive": alive},
         regime_id_class=_Regimes,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        initial_nodes=((0, "alive"),),
+        initial_nodes={0: "alive"},
         edges={"alive": {"final": 0}},
         durable_identity=False,
     )
@@ -346,7 +346,7 @@ def _transposed_model_with_a_gated_edge(*, contract: bool) -> Model:
         },
         regime_id_class=_GatedRegimes,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        initial_nodes=((0, "alive"),),
+        initial_nodes={0: "alive"},
         edges={
             "alive": Transition(
                 targets={"final": 0, "gated": 0, "fallback": 0},

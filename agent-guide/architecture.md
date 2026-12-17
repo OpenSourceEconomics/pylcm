@@ -21,9 +21,10 @@ short form an agent needs before editing.
   destination (the graph is the law), or to `Transition(targets=..., law=...)` when some
   source age has several. A regime with no outgoing edges is terminal. The whole mapping
   may be `Phased(solve=..., simulate=...)`. Each edge lands at the next grid age.
-- `initial_nodes` is mandatory; explicit tuples of `(age, regime)` pairs are preferred.
-  Selector-to-regime mappings remain a convenience. These admissible starts are
-  normalized to immutable exact pairs and carry no probability weights.
+- `initial_nodes` is mandatory: `InitialNodes(by_age=...)` or `InitialNodes(by_period=...)`,
+  or for an age clock the bare mapping `{age_selector: regime_names}`, which means
+  `InitialNodes(by_age=...)`. These admissible starts are normalized to immutable exact
+  pairs and carry no probability weights.
 - Targetless `DeterministicTransition` / `StochasticTransition` and their decorator
   factories mark numerical laws shared by state and regime transitions. Plain functions
   are deterministic. `ByAge` selects laws, while graph edges own support.

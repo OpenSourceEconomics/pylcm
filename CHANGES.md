@@ -80,6 +80,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `DiscreteGrid(category_class=Health)` instead of `DiscreteGrid(Health)`; the
   positional form raises `TypeError`. The regime finder refuses it in model source
   too.
+- `Model(initial_nodes=...)` takes `InitialNodes(by_age=...)`,
+  `InitialNodes(by_period=...)`, or, in a model with an age clock, a bare mapping as
+  the short form of `InitialNodes(by_age=...)`. The tuple or set of `(age, regime)`
+  pairs is removed and raises `ModelInitializationError` naming these forms. Write
+  `initial_nodes=((25, "single"), (25, "couple"))` as
+  `initial_nodes={25: ("single", "couple")}`, one entry per age. A bare mapping now
+  accepts a set of names as a value, and its errors are those of `InitialNodes`. The
+  regime finder reads `initial_nodes` from model source as such a mapping.
 
 ### The project's own lint rules check what they claim (development only)
 
@@ -961,8 +969,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
 - Current IID shocks are declared once, as `ShockGroup`s in `Model(shocks=...)`, and
   each regime that reads a group lists it in `Regime(shocks=...)`. A function reads the
   physical realization by the shock's name; no state grid or stored value axis is
-  added. See [IID shock declarations](docs/reference/shocks.md) and
-  [Declare current shocks independently of states](docs/user_guide/migrating_dated_regimes.md#declare-current-shocks-independently-of-states).
+  added. See [IID shock declarations](docs/reference/shocks.md).
 - Reading `<shock>_code` of a continuous shock in a `shocks=` group raises
   `ShockDeclarationError`: a physical draw has no quadrature-node position. Category
   codes of `Discrete` shocks stay readable.
@@ -999,8 +1006,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
   keeps the node lottery. Process states that carry an axis are unchanged. `NNBEGM` regimes
   now integrate such a shock out as well, instead of keeping a node axis along which the
   value was constant; their solve is cheaper and `repr(model)` lists the shock under
-  `integrated=`. See
-  [Shock timing is inferred](docs/user_guide/migrating_dated_regimes.md#shock-timing-is-inferred).
+  `integrated=`.
 
 ### `simulate_draws` is renamed `simulated_draws`
 
@@ -1063,8 +1069,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
 - `repr(model)` lists, per regime, which shocks carry an axis and which are integrated
   out.
 - The `fold=` argument of IID processes is removed and raises `TypeError` naming the
-  replacement. Drop `fold=`; see
-  [Shock timing is inferred](docs/user_guide/migrating_dated_regimes.md#shock-timing-is-inferred).
+  replacement. Drop `fold=`.
 
 ### Gates route on states only
 
@@ -1073,8 +1078,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
 - A `Gate` predicate naming `V_target`, `V_target_<s>` or `D_target` raises the new
   `lcm.exceptions.GateReadsValueError` when the gate is declared, and
   `Gate(references=...)` raises `TypeError`. Declare a value comparison made in the
-  current period as a `CompositionAction` in `Regime(composition_action=...)`; see
-  [Gates route on states only](docs/user_guide/migrating_dated_regimes.md#gates-route-on-states-only).
+  current period as a `CompositionAction` in `Regime(composition_action=...)`.
 - `solve()` no longer publishes a `DISSOLUTION_FLAG` replay artifact, and
   `simulate(solution=...)` reads none. A row of a regime with several members that
   lands in a gated target cell where no action is feasible takes its route's fallback.
@@ -1367,8 +1371,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
   `targets` must equal the derived mapping exactly, or `Model(...)` raises a
   `ModelInitializationError` listing both. A law over all targets — a function, a
   `DeterministicTransition` or a full-vector `StochasticTransition` — still requires
-  `targets`. See
-  [the migration guide](docs/user_guide/migrating_dated_regimes.md#migrating-gates).
+  `targets`.
 - Breaking API: `lcm.collective` does not re-export `StochasticTransition`; import it
   from `lcm`.
 
@@ -1500,8 +1503,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
     `params["edges"][source]`, and resolve from that path,
     `params["edges"][source][arg]` or the model level. A regime-level value never
     reaches them; `next_regime` and `gate` keys under a regime raise an error naming the
-    new path. Per-target state laws keep their paths under the source regime. See
-    [the migration guide](docs/user_guide/migrating_dated_regimes.md#migrating-edge-parameters).
+    new path. Per-target state laws keep their paths under the source regime.
   - Names that become parameter-path segments contain no `__` and do not start or end
     with `_`; `edges` is reserved as a regime, function and argument name.
 - Probability mass validation is shared by the solver consumers. Compiled validation
@@ -1529,8 +1531,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
   destinations; `model.graph.laws` holds the law as bound to the graph.
 - `ByAge`, `ByAge.until`, `AgeRange`, `DeterministicTransition` and `StochasticTransition` take keyword
   arguments only. `ByAge.until(*, stop_age_exclusive, law, then, start_age_inclusive)`
-  uses `then` at the last source age below `stop_age_exclusive`. See
-  [Migrating to age-indexed regimes](docs/user_guide/migrating_dated_regimes.md).
+  uses `then` at the last source age below `stop_age_exclusive`.
 
 ### Device-memory budget on by default
 

@@ -162,7 +162,7 @@ def _model(
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"source": Transition(targets={"low": 0, "mid": 0, "high": 0}, law=law)},
-        initial_nodes=((0, "source"),),
+        initial_nodes={0: "source"},
         fixed_params=fixed_params,
         enable_jit=False,
     )
@@ -296,7 +296,7 @@ def test_joint_edge_zero_at_one_age_only_keeps_its_lottery_at_the_other() -> Non
         regime_id_class=_AgeRegimeId,
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         edges={"source": Transition(targets={"low": (0, 1), "high": (0, 1)}, law=law)},
-        initial_nodes=((0, "source"), (1, "source")),
+        initial_nodes={0: "source", 1: "source"},
         fixed_params={"p_high": 0.0, "tilt": 1.0},
         enable_jit=False,
     )

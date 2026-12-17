@@ -613,6 +613,22 @@ def test_positional_discrete_grid_is_refused(tmp_path: Path) -> None:
         adapt_source(revised, config)
 
 
+def test_initial_node_pairs_are_refused(tmp_path: Path) -> None:
+    config = json.loads((PROJECT / "examples/adda-source.json").read_text())
+    path = PROJECT / "examples" / config["source"]
+    source = path.read_text()
+    assert 'initial_nodes={18: "working"},' in source
+    revised = tmp_path / "model.py"
+    revised.write_text(
+        source.replace(
+            'initial_nodes={18: "working"},', 'initial_nodes=((18, "working"),),'
+        )
+    )
+    shutil.copyfile(path.with_name("calibration.py"), tmp_path / "calibration.py")
+    with pytest.raises(SourceAdapterError, match="mapping from exact ages"):
+        adapt_source(revised, config)
+
+
 _ADAPTER_CLI_SCRIPT = """
 import sys
 import tempfile

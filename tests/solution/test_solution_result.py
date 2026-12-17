@@ -1763,7 +1763,7 @@ def test_value_frame_labels_grid_nodes(
         },
         ages=AgeGrid(exact_values=(18,)),
         edges={},
-        initial_nodes=((18, "alive"),),
+        initial_nodes={18: "alive"},
         execution_config=ExecutionConfig(axis_widths={"cell": width}),
         regime_id_class=Alive,
     )
@@ -1903,7 +1903,7 @@ def test_value_frame_preserves_state_named_member(
         ages=AgeGrid(exact_values=(18,)),
         regime_id_class=Alive,
         edges={},
-        initial_nodes=((18, "alive"),),
+        initial_nodes={18: "alive"},
     )
     result = model.solve(params={}, log_level="off")
     axes = result.metadata.value_schemas[0, "alive"].named_axes
@@ -1950,7 +1950,7 @@ def test_value_frame_uses_resolved_grid_coordinates(*, grid_kind: str) -> None:
         ages=AgeGrid(exact_values=(18, 19)),
         regime_id_class=Alive,
         edges={},
-        initial_nodes=((18, "alive"), (19, "alive")),
+        initial_nodes={18: "alive", 19: "alive"},
     )
     params = (
         {"alive": {"wealth": {"mu": 1.0, "sigma": 0.5, "n_std": 2.0}}}
@@ -2007,7 +2007,7 @@ def test_value_frame_keeps_members_beside_an_action_named_member() -> None:
         ages=AgeGrid(exact_values=(18,)),
         regime_id_class=Alive,
         edges={},
-        initial_nodes=((18, "alive"),),
+        initial_nodes={18: "alive"},
     )
     result = model.solve(params={}, log_level="off")
     # Household means are 4 and 5, so action 1 wins with payoffs 4 and 6.
@@ -2129,7 +2129,7 @@ def test_value_frame_categorical_action_does_not_relabel_members(
         ages=AgeGrid(exact_values=(18,)),
         regime_id_class=Alive,
         edges={},
-        initial_nodes=((18, "alive"),),
+        initial_nodes={18: "alive"},
     )
     result = model.solve(params={}, retention=retention, log_level="off")
     restored = load_solution(path=result.save(path=tmp_path / "collective"))
@@ -2195,7 +2195,7 @@ def _solve_labelled_model() -> SolutionResult:
         },
         ages=AgeGrid(exact_values=(18,)),
         edges={},
-        initial_nodes=((18, "alive"),),
+        initial_nodes={18: "alive"},
         regime_id_class=Alive,
     )
     return model.solve(params={}, log_level="off")
@@ -2232,7 +2232,7 @@ def _solve_scalar_and_collective_model() -> SolutionResult:
         },
         ages=AgeGrid(exact_values=(18,)),
         edges={},
-        initial_nodes=((18, "alone"), (18, "couple")),
+        initial_nodes={18: ("alone", "couple")},
         regime_id_class=Household,
     )
     return model.solve(params={}, log_level="off")

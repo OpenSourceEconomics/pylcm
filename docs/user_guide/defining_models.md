@@ -38,12 +38,12 @@ destinations and their source-age selectors, and declares every regime transitio
 source with one destination at each source age needs nothing more: the graph is its law.
 A source with several destinations at some age is declared as
 `Transition(targets={target: source_ages, ...}, law=...)`, whose law picks one. A regime
-with no outgoing edges is terminal. Use `InitialNodes(by_age={25: "working"})` for
-explicit starting coordinates; legacy pairs and selector mappings remain accepted. There
-is no default. The solved problems are derived from these roots, see
-[Age-indexed regimes](dated_regime_graph.md). The finalized regimes are stored as
-`model.user_regimes` (plain `Regime` instances in user vocabulary); the processed
-canonical form is the engine-internal `model._regimes`.
+with no outgoing edges is terminal. Declare the starting coordinates with
+`InitialNodes(by_age={25: "working"})`, or with its short form for a model with an age
+clock, the bare mapping `{25: "working"}`. There is no default. The solved problems are
+derived from these roots, see [Age-indexed regimes](dated_regime_graph.md). The
+finalized regimes are stored as `model.user_regimes` (plain `Regime` instances in user
+vocabulary); the processed canonical form is the engine-internal `model._regimes`.
 
 ## Model-Level Regime Slots
 

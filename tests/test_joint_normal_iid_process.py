@@ -624,7 +624,7 @@ def test_joint_normal_age_profile_alignment_matches_manual() -> None:
         ages=lcm.AgeGrid(start=40, inclusive_stop=41, step="Y"),
         regimes={"working": regime, "done": regime},
         regime_id_class=RegimeId,
-        initial_nodes=((40, "working"),),
+        initial_nodes={40: "working"},
         edges={"working": {"done": (40,)}},
         fixed_params={"discount_factor": 0.9},
         execution_config=lcm.ExecutionConfig(device_memory_bytes=None),

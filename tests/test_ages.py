@@ -152,7 +152,7 @@ def test_model_with_quarterly_steps() -> None:
         },
         ages=ages,
         regime_id_class=RegimeId,
-        initial_nodes=((ages.exact_values[0], "working_life"),),
+        initial_nodes={ages.exact_values[0]: "working_life"},
         edges={
             "working_life": Transition(
                 targets={
@@ -311,7 +311,7 @@ def test_model_with_integer_ages() -> None:
         },
         ages=ages,
         regime_id_class=RegimeId,
-        initial_nodes=((ages.exact_values[0], "working_life"),),
+        initial_nodes={ages.exact_values[0]: "working_life"},
         edges={
             "working_life": Transition(
                 targets={

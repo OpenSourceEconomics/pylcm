@@ -726,7 +726,7 @@ _SOURCE_SEALS = {
     SIMULATION_SOURCE: "8c886334fd952560fa4ac84438bfeab4c2f853a2058b9d600306cdb79f0fa22f",
     SIMULATION_TRANSITIONS_SOURCE: "0b5f26d4e6df16f1614b76a50842762ff66e64f8c64cdca46bb48746f1d94c7e",
     SIMULATION_COMPILE_SOURCE: "898e187adca3a5ca41831faaf5e11cca8c58e2cae92942c2b3deb6cbeb1816a8",
-    MODEL_SOURCE: "ecd08b830e0a2c8b26dc6056653c065e707c4fc2550e4969cceabc71b8bda40d",
+    MODEL_SOURCE: "5c17c9fcbed7ac236fe483f969c64fb4b20a50b09aa78f47f40daead9758c3a3",
     SOLVER_API_SOURCE: "84b5ca689c21b2715a1fc18ec6e8fd1573c55c27c841651b6f93e125dd81443b",
     BACKWARD_INDUCTION_SOURCE: "d71bfa11387760de00dc3d3159294e6e882102967134c3cfaeb4461c67c8dec3",
     PERIOD_REPLAY_SOURCE: "dc185db7c41eff5b1f6c204b3b83a95ed45e240f5e0bc0173a1d36d729d702ef",
@@ -1618,7 +1618,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     MODEL_SOURCE: (
-        "be3efa4f11ead1a5cf1b2ed3934bde5a2e3905d7a0667b3b93e601281de332ff",
+        "8e878ec464ef7a2666760022f719418828ce4fa85feb10b6c5346f512e4f41aa",
         {
             "_validate_sharded_state_capability": "13def48ab474b07a426e27ab3730402bceabf94c01c1ae08ed86d031a6774772",
             "_supports_continuous_sharding_vocabulary": "eed323d88521f750ec03f1b6d50c5a21a80e0d0af4e8b9adfd60edf703509a3a",

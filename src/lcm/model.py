@@ -397,7 +397,12 @@ from lcm.grids import (
     PiecewiseLinSpacedGrid,
     PiecewiseLogSpacedGrid,
 )
-from lcm.initial_nodes import InitialNodes, UserInitialNodes, initial_node_entries
+from lcm.initial_nodes import (
+    InitialNodes,
+    UserInitialNodes,
+    fail_if_initial_nodes_not_a_declaration,
+    initial_node_entries,
+)
 from lcm.koopmans_aggregation import LinearAggregator
 from lcm.lowering import LoweredPeriodCandidate, PeriodCandidate
 from lcm.params import UserMappingLeaf, UserSequenceLeaf
@@ -1016,6 +1021,8 @@ def _fail_if_model_entries_mistyped(
     signature: inspect.Signature,
 ) -> None:
     """Refuse a wrong entry of a `Model` argument, before beartype samples one."""
+    if "initial_nodes" in arguments:
+        fail_if_initial_nodes_not_a_declaration(arguments["initial_nodes"])
     for names, error in (
         (
             ("stages", "regimes", "shocks", "edges", "composite_states"),
@@ -1324,11 +1331,12 @@ class Model:
             durable_identity: Whether to require a persistable semantic identity.
                 Set to `False` for local solve and simulate with this model instance.
             initial_nodes: Admissible starts as `InitialNodes(by_age=...)` or
-                `InitialNodes(by_period=...)`, matching the model's clock.
-                Legacy exact age-regime pairs and age-selector mappings are
-                also accepted. Published as normalized `self.initial_nodes`,
-                which this argument accepts back; expanded pairs are in
-                `self.graph.initial_nodes`. Required, with no default.
+                `InitialNodes(by_period=...)`, matching the model's clock. In a
+                model with an age clock, a bare mapping from age selectors to
+                regime names is the short form of `InitialNodes(by_age=...)`,
+                e.g. `{25: ("single", "couple")}`. Published as normalized
+                `self.initial_nodes`, which this argument accepts back; expanded pairs
+                are in `self.graph.initial_nodes`. Required, with no default.
             edges: Mapping from source regime to destination regime to a source-time
                 selector. Period models require explicit `Periods` or `PeriodRange`
                 selectors. A bare mapping broadcasts to both phases; `Phased`

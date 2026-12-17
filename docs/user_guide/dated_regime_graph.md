@@ -91,7 +91,7 @@ Each source maps destinations to their permitted **source ages**. In this exampl
 working at 62 leads to retired at 63, then dead at 64. Every source age has exactly one
 outgoing edge, so the graph is the whole law: no regime declares a transition, and
 `dead`, which no edge leaves, is terminal. The retired-to-dead edge at 64 also permits a
-retired start at 64 if that pair is added to `initial_nodes`. Declared edges need not
+retired start at 64 if `initial_nodes` names `retired` at 64. Declared edges need not
 all be reached from the chosen starts.
 
 The final age of `AgeGrid` is inclusive. Every effective edge lands at the next grid
@@ -117,8 +117,8 @@ it does not declare admissible starts.
 The declaration copies its mapping and regime collections. The model publishes a
 normalized `InitialNodes`: `model.initial_nodes.by_age` maps exact grid ages to sorted,
 unique regime tuples. Pass `model.initial_nodes` back to `Model` to reconstruct the same
-starts. Use `model.graph.initial_nodes` when you need expanded `(age, regime)` pairs.
-Legacy pair collections and bare selector mappings remain accepted as inputs.
+starts. Use `model.graph.initial_nodes` when you need expanded `(age, regime)` pairs. A
+bare mapping such as `{25: "working"}` is the short form of `InitialNodes(by_age=...)`.
 
 Starts are admissibility declarations, not population weights. Simulation still receives
 agents and their states through `InitialConditions` or `Population`. There is no default

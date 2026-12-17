@@ -129,7 +129,7 @@ def _model(
         regimes={"alive": alive, "final": final},
         regime_id_class=_Regimes,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        initial_nodes=((0, "alive"),),
+        initial_nodes={0: "alive"},
         edges={"alive": {"final": 0}},
         durable_identity=False,
     )

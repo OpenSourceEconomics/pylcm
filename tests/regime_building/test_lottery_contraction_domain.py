@@ -138,7 +138,7 @@ def _model(
         regimes={"final": final, "alive": alive},
         regime_id_class=_Regimes,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        initial_nodes=((0, "alive"),),
+        initial_nodes={0: "alive"},
         edges={"alive": {"final": 0}},
         enable_jit=enable_jit,
         durable_identity=False,
@@ -309,7 +309,7 @@ def _transposed_model(*, contract: bool) -> Model:
         regimes={"final": final, "alive": alive},
         regime_id_class=_Regimes,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        initial_nodes=((0, "alive"),),
+        initial_nodes={0: "alive"},
         edges={"alive": {"final": 0}},
         durable_identity=False,
     )

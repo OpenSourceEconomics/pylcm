@@ -162,10 +162,7 @@ def get_full_model(
         },
         ages=ages,
         regime_id_class=base.RegimeId,
-        initial_nodes=(
-            (ages.exact_values[0], "working_life"),
-            (ages.exact_values[0], "retirement"),
-        ),
+        initial_nodes={ages.exact_values[0]: ("working_life", "retirement")},
         execution_config=execution_config,
     )
 

@@ -94,9 +94,7 @@ def _model(
             "done": lcm.Regime(functions={"utility": _terminal}),
         },
         regime_id_class=RegimeId,
-        initial_nodes=((40, "work"),)
-        if age
-        else lcm.InitialNodes(by_period={0: "work"}),
+        initial_nodes={40: "work"} if age else lcm.InitialNodes(by_period={0: "work"}),
         edges={"work": {"work": (40,), "done": (41,)}}
         if age
         else {

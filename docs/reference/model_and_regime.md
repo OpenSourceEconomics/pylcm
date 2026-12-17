@@ -163,9 +163,10 @@ tuples under the same keyword; the unused mapping is `None`. Pass this object di
 back into `Model(initial_nodes=...)`. `model.graph.initial_nodes` exposes expanded
 coordinate–regime pairs, whose meaning is given by `graph.coordinate_kind`.
 
-Legacy bare pairs and selector mappings remain accepted in age models. Period models
-require `InitialNodes(by_period=...)`. `ByAge` and `ByPeriod` select transition laws;
-they do not supply initial-node regime names.
+In a model with an age clock, a bare mapping such as `{25: ("single", "couple")}` is the
+short form of `InitialNodes(by_age=...)` and means the same. Period models require
+`InitialNodes(by_period=...)`. `ByAge` and `ByPeriod` select transition laws; they do
+not supply initial-node regime names.
 
 (api-composite-state)=
 

@@ -425,7 +425,7 @@ def _age_model(*, initial_nodes: UserInitialNodes | None = None) -> lcm.Model:
             "done": lcm.Regime(functions={"utility": _terminal}),
         },
         regime_id_class=RegimeId,
-        initial_nodes=((0, "work"),) if initial_nodes is None else initial_nodes,
+        initial_nodes={0: "work"} if initial_nodes is None else initial_nodes,
         edges={"work": {"work": (0,), "done": (1,)}},
         fixed_params={"discount_factor": 0.5},
     )
@@ -756,7 +756,7 @@ def test_period_initial_nodes_refuses_empty_selection(selector: PeriodSelector) 
 
 
 def test_period_initial_nodes_requires_named_keyword() -> None:
-    """Period declarations cannot silently reinterpret legacy age syntax."""
+    """Period declarations cannot silently reinterpret the short age form."""
     with pytest.raises(ModelInitializationError, match=r"by_period"):
         _model(n_periods=3, initial_nodes={0: "work"})
 
@@ -829,13 +829,10 @@ def test_by_period_owns_nested_law_mappings(wrapper: str) -> None:
         law["done"] = probability
 
 
-@pytest.mark.parametrize("mapping", [False, True])
-def test_age_initial_nodes_refuses_legacy_period_selectors(*, mapping: bool) -> None:
-    """Legacy age syntax must not admit the explicitly period-labelled wrappers."""
-    selector = lcm.PeriodRange(start=0)
-    initial_nodes = {selector: "work"} if mapping else ((selector, "work"),)
-    with pytest.raises(ModelInitializationError, match=r"[Aa]ge"):
-        _age_model(initial_nodes=initial_nodes)  # ty: ignore[invalid-argument-type] - Period selectors deliberately enter the legacy age boundary.
+def test_age_initial_nodes_refuses_period_selectors() -> None:
+    """The short age form does not admit the explicitly period-labelled wrappers."""
+    with pytest.raises(ModelInitializationError, match=r"requires age selectors"):
+        _age_model(initial_nodes={lcm.PeriodRange(start=0): "work"})  # ty: ignore[invalid-argument-type] - a period selector deliberately enters the short age form
 
 
 def _joint_zero() -> FloatND:
@@ -1051,7 +1048,7 @@ def test_period_header_prints_a_sub_annual_age_with_two_decimals(
             "done": lcm.Regime(functions={"utility": _terminal}),
         },
         regime_id_class=RegimeId,
-        initial_nodes=((0, "work"),),
+        initial_nodes={0: "work"},
         edges={"work": {"work": (0,), "done": (Fraction(1, 3),)}},
         fixed_params={"discount_factor": 0.5},
     )

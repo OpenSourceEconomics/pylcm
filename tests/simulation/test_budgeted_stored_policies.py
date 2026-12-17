@@ -87,7 +87,7 @@ def _egm_panel(value_storage: ValueStorage) -> pd.DataFrame:
         },
         ages=ages,
         regime_id_class=base.RegimeId,
-        initial_nodes=((40, "working_life"), (40, "retirement")),
+        initial_nodes={40: ("working_life", "retirement")},
         execution_config=_execution(value_storage),
     )
     params = get_full_params(n_periods=_EGM_N_PERIODS)
