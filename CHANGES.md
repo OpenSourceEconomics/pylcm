@@ -99,6 +99,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `initial_nodes={25: ("single", "couple")}`, one entry per age. A bare mapping now
   accepts a set of names as a value, and its errors are those of `InitialNodes`. The
   regime finder reads `initial_nodes` from model source as such a mapping.
+- Budgeted simulation reserves device memory differently in two places, so for
+  the same rows it can choose another chunk width or refuse a width that used to fit.
+  Where a member's rule updates a retained state, the reservation now includes the
+  projection of that state and the operation that applies the update; the simulation
+  always ran them but did not count them. Where a regime carries a state that the
+  initial conditions do not supply, the column filled in for it is sized like the
+  `age` column. It used to be sized like the first other column passed, so the
+  reservation rises where that column has a narrower element type than `age` and
+  falls where it has a wider one. Simulated values are unchanged.
 
 ### The project's own lint rules check what they claim (development only)
 
@@ -252,6 +261,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - A saved solution lists its regimes in the order of their ids, and a model accepts a
   stored solution whose regimes it writes in another order. Two models that differed
   only in the written order of their regimes used to refuse each other's solutions.
+- Where the gated targets and fallbacks active in one period form a cycle, the regime
+  with the lowest id runs first. It used to be the regime written first in `regimes`.
+  An agent whose fallback leads into a regime that has already run in that period
+  raises `NoFeasibleActionError`, so in such a cycle a row that used to be simulated
+  can now raise, and a row that used to raise can now be simulated. The written order
+  of `regimes` no longer matters there; the order of the fields of `regime_id_class`
+  does.
 - The leading axes of an `AdditiveShockTransition`'s averaged value follow the order
   in which the shock's signatures declare its conditioners, not the order in which the
   `conditioners` keys are written.

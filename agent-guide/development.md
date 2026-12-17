@@ -71,7 +71,10 @@ computed in its constructor, never in a `functools.cached_property`. The
 `# noqa: IMMxxx - <reason>` that names the exception. The gate's only class-level
 exemption is `SharedCache` in `src/lcm/_solver_api/shared_cache.py`, which replaces a
 frozen snapshot of its entries under a lock; it covers `IMM013` alone, and `IMM014` to
-`IMM016` apply inside it.
+`IMM016` apply inside it. A `SharedCache` whose entries must not outlive an owner keys
+them by a `weakref.ref` to the owner and drops the entries whose reference has died at
+each entry point; a dead reference equals only itself, so a new owner at a reused
+address never reads them (`src/_lcm/simulation/chunk_profile_cache.py`).
 
 - **`PendingSolveWork`** (`src/_lcm/execution/pending_work.py`). Reason: within one
   kernel call a core must wait for device work that earlier cores of the same call

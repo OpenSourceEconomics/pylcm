@@ -36,7 +36,7 @@ import pandas as pd
 import pytest
 
 import lcm.model as model_module
-from _lcm.engine import Regime
+from _lcm.engine import PeriodRegimeSimulationData, Regime
 from _lcm.execution.execution_plan import ResolvedExecution
 from _lcm.execution.value_transfer import ValueArtifactAddress, ValueArtifactKind
 from _lcm.execution.workspace_planning import WorkspaceBudgetError
@@ -49,9 +49,10 @@ from _lcm.persistence.solution import (
 )
 from _lcm.simulation import chunk_admission
 from _lcm.simulation import simulate as simulate_module
-from _lcm.simulation.agent_groups import ComponentProgress
+from _lcm.simulation.agent_groups import AgentRows, ComponentProgress
 from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.residency import measure_buffer_footprint
+from _lcm.simulation.simulate import AgentChunkResults
 from _lcm.solution import backward_induction, block_major, diagnostics, host_values
 from _lcm.solution.host_values import HostValueEntry, copy_values_to_host
 from _lcm.solution.result_snapshot import own_value_store
@@ -2309,6 +2310,79 @@ def test_budgeted_chunks_under_host_storage_simulate_the_device_panel(
     )
 
     assert host.equals(device)
+
+
+def _window_columns_alive_at_assembly(
+    *, monkeypatch: pytest.MonkeyPatch, keep: bool
+) -> tuple[int, ...]:
+    """Count, at result assembly, the chunk windows whose columns are still alive.
+
+    Several chunks under host storage run period by period. Each window's last
+    column (its starting periods) is tracked weakly, unless `keep` holds them
+    strongly as the positive control.
+    """
+    _one_agent_per_budgeted_chunk(monkeypatch)
+    columns: list[weakref.ReferenceType[jax.Array]] = []
+    kept: list[jax.Array] = []
+    alive: list[int] = []
+    real_windows = simulate_module._population_windows
+    real_assembly = simulate_module._concatenate_chunk_results
+
+    def windows(
+        *,
+        arrays: tuple[jax.Array, ...],
+        window: slice | AgentRows,
+        memory: SimulationMemory | None,
+    ) -> tuple[tuple[jax.Array, ...], SimulationMemory | None]:
+        taken, memory = real_windows(arrays=arrays, window=window, memory=memory)
+        columns.append(weakref.ref(taken[-1]))
+        if keep:
+            kept.append(taken[-1])
+        return taken, memory
+
+    def assembly(
+        *,
+        chunk_results: tuple[AgentChunkResults, ...],
+        regimes: frozendict[RegimeName, Regime],
+        memory: SimulationMemory | None,
+    ) -> tuple[
+        frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
+        SimulationMemory | None,
+    ]:
+        gc.collect()
+        alive.append(sum(1 for column in columns if column() is not None))
+        return real_assembly(
+            chunk_results=chunk_results, regimes=regimes, memory=memory
+        )
+
+    monkeypatch.setattr(simulate_module, "_population_windows", windows)
+    monkeypatch.setattr(simulate_module, "_concatenate_chunk_results", assembly)
+    _three_regime_model(_budgeted(value_storage="host")).simulate(
+        params=_PARAMS,
+        initial_conditions=_three_regime_initial_conditions(),
+        seed=3,
+        log_level="off",
+    )
+    assert len(columns) > 1, "the simulation did not run several chunks"
+    return tuple(alive)
+
+
+def test_no_chunk_window_outlives_the_period_by_period_chunks(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once every chunk has run, none of their input windows is still referenced."""
+    assert _window_columns_alive_at_assembly(monkeypatch=monkeypatch, keep=False) == (
+        0,
+    )
+
+
+def test_a_kept_chunk_window_reads_alive_at_assembly(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Positive control: every window the observer keeps reads alive."""
+    assert _window_columns_alive_at_assembly(monkeypatch=monkeypatch, keep=True) == (
+        len(_three_regime_initial_conditions()["age"]),
+    )
 
 
 def test_the_planner_reserves_every_agents_state_for_several_chunks() -> None:

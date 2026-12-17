@@ -9,28 +9,24 @@ profile and the call-local resident-bytes ledger.
 
 The cache is bounded in aggregate across every `SimulationRuntime` a model
 builds for its distinct `_simulate_runtime_regimes` shapes, not merely within
-one runtime: entries carry each runtime's private `ProfileCacheToken`, and
-eviction (LRU by entry count, then by an aggregate metadata-byte budget)
-operates over one process-wide table.
+one runtime: each key holds a weak reference to its runtime's private
+`ProfileCacheToken`, and eviction (LRU by entry count, then by an aggregate
+metadata-byte budget) operates over one process-wide table.
 
 Entries do not outlive the runtime that produced them. A cached profile holds
-compiled executables, so the registry watches each token with a weak
-reference and releases that token's entries as soon as the owning runtime
-becomes unreachable, instead of holding executables until LRU eviction. The
-release is deferred rather than performed inside the weak-reference callback,
-which can run at an arbitrary point during garbage collection and must
-therefore not take this registry's lock; every entry point drains the pending
-releases first, so a dropped runtime's entries are gone before any lookup can
-observe them.
+compiled executables, so every entry point of the registry first drops the
+entries whose token reference has died, instead of holding executables until
+LRU eviction. No callback runs during garbage collection and no watch is
+registered per token or per build. A dead reference compares equal only to
+itself, so a dead runtime's entry can never match a new runtime's token, even
+one at the same address.
 
 The table is a `SharedCache`: a profile is a pure function of its key and is
 rebuilt on a miss, so a copy or a pickle of the registry starts empty.
 """
 
-import queue
 import weakref
 from collections.abc import Callable, Hashable
-from functools import partial
 
 from _lcm.simulation.chunk_planning import SimulationChunkProfile
 from lcm._solver_api.shared_cache import SharedCache
@@ -77,39 +73,34 @@ def _metadata_bytes[ProfileT](profile: ProfileT) -> int:
     )
 
 
+type _ProfileKey = tuple[weakref.ReferenceType[ProfileCacheToken], Hashable]
+
+
 class ChunkProfileCacheRegistry[ProfileT]:
     """Process-wide, aggregate-bounded LRU shared by every `SimulationRuntime`.
 
-    Keys are `(token_id, canonical_key)` pairs, where `token_id` is the
-    identity of the owning runtime's `ProfileCacheToken` (never a caller
+    Keys are `(token_ref, canonical_key)` pairs, where `token_ref` is a weak
+    reference to the owning runtime's `ProfileCacheToken` (never a caller
     array), so profiles built under different runtimes (different execution
     configs, devices, or JIT dispositions) never collide even if their
-    canonical keys happen to coincide.
-
-    Reusing a token's identity is safe because a dead token's entries are
-    always released before the next lookup runs: the identity of a live token
-    cannot equal that of a token which died before the live one was built.
+    canonical keys happen to coincide. Two live references compare by their
+    token; a dead one compares equal only to itself.
 
     The profiles live in one `SharedCache` carrying both bounds; the registry
-    itself holds nothing that changes after construction but that cache and
-    the queue of released token identities.
+    itself holds nothing else.
     """
 
-    __slots__ = ("_profiles", "_released_token_ids")
+    __slots__ = ("_profiles",)
 
     def __init__(self) -> None:
-        self._profiles: SharedCache[tuple[int, Hashable], ProfileT] = SharedCache(
+        self._profiles: SharedCache[_ProfileKey, ProfileT] = SharedCache(
             max_entries=PROFILE_CACHE_MAX_ENTRIES,
             max_weight=PROFILE_CACHE_MAX_METADATA_BYTES,
             weight=_metadata_bytes,
         )
-        # A weak-reference callback may run while the cache's lock is held, so
-        # released ids travel through a reentrant queue it can put to without it.
-        self._released_token_ids: queue.SimpleQueue[int] = queue.SimpleQueue()
 
     def clear(self) -> None:
         """Drop every cached profile; used only by tests and explicit resets."""
-        _drain(released=self._released_token_ids)
         self._profiles.discard(selected=_every_key)
 
     def __len__(self) -> int:
@@ -125,14 +116,8 @@ class ChunkProfileCacheRegistry[ProfileT]:
         )
 
     def _release_dropped_runtimes(self) -> None:
-        """Drop the entries of every runtime whose token has become unreachable.
-
-        A weak-reference callback only puts to the reentrant queue, so this can
-        take the cache's lock safely while a collection is in progress.
-        """
-        dropped = _drain(released=self._released_token_ids)
-        if dropped:
-            self._profiles.discard(selected=partial(_owned_by, token_ids=dropped))
+        """Drop the entries of every runtime whose token has become unreachable."""
+        self._profiles.discard(selected=_owned_by_dead_token)
 
     def get_or_build(
         self,
@@ -157,45 +142,16 @@ class ChunkProfileCacheRegistry[ProfileT]:
         """
         self._release_dropped_runtimes()
         return self._profiles.get_or_build_outside_lock(
-            key=(id(runtime_token), key),
-            build=partial(
-                _build_watched,
-                build=build,
-                runtime_token=runtime_token,
-                released=self._released_token_ids,
-            ),
+            key=(weakref.ref(runtime_token), key), build=build
         )
 
 
-def _build_watched[ProfileT](
-    *,
-    build: Callable[[], ProfileT],
-    runtime_token: ProfileCacheToken,
-    released: queue.SimpleQueue[int],
-) -> ProfileT:
-    """Build one profile and arrange its release when its runtime's token dies."""
-    profile = build()
-    weakref.finalize(runtime_token, released.put, id(runtime_token))
-    return profile
+def _owned_by_dead_token(key: _ProfileKey) -> bool:
+    """Tell whether a cache key's runtime token has become unreachable."""
+    return key[0]() is None
 
 
-def _drain(*, released: queue.SimpleQueue[int]) -> frozenset[int]:
-    """Take every released token identity off the queue."""
-    dropped: frozenset[int] = frozenset()
-    while True:
-        try:
-            dropped = dropped | {released.get_nowait()}
-        except queue.Empty:
-            return dropped
-
-
-# keyword-only-exempt: primary-argument=key
-def _owned_by(key: tuple[int, Hashable], *, token_ids: frozenset[int]) -> bool:
-    """Tell whether a cache key belongs to one of the given runtime tokens."""
-    return key[0] in token_ids
-
-
-def _every_key(key: tuple[int, Hashable]) -> bool:
+def _every_key(key: _ProfileKey) -> bool:
     """Select every cache key."""
     del key
     return True

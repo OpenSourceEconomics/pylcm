@@ -916,6 +916,19 @@ def test_the_turnover_observer_sees_what_it_keeps_alive() -> None:
     )
     assert lifetimes.owners_alive == ((1, 1), (2, 2), (3, 3))
     assert lifetimes.period_locals_alive == ((1, 2), (2, 4), (3, 6))
+    assert lifetimes.owners_alive_at_diagnostics
+    assert all(lifetimes.owners_alive_at_diagnostics)
+
+
+def test_a_finished_read_owner_dies_before_its_period_diagnostics() -> None:
+    """After the reads charge is dropped, no finished read owner is alive."""
+    lifetimes = observe_turnover_lifetimes(
+        model=retiring_model(devices=(0,)),
+        params={"discount_factor": 0.95},
+        initial_conditions=_retiring_initial_conditions(),
+    )
+    assert lifetimes.owners_alive_at_diagnostics
+    assert not any(lifetimes.owners_alive_at_diagnostics)
 
 
 @pytest.mark.parametrize("units", [("alive", "dead"), ("dead", "alive")])

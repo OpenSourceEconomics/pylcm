@@ -22,6 +22,7 @@ import pytest
 from jax.typing import DTypeLike
 
 import _lcm.simulation.chunk_admission as admission
+import _lcm.simulation.chunk_profile_cache as chunk_profile_cache_module
 import _lcm.simulation.chunk_profile_inventory as chunk_profile_inventory_module
 from _lcm.simulation.chunk_admission import (
     _simulation_chunk_profile_key,
@@ -663,3 +664,74 @@ def test_dropped_runtime_release_frees_its_cached_profile_object() -> None:
 
 class _Profile:
     """Weak-referenceable stand-in for a cached profile holding executables."""
+
+
+class _SameAddressToken(ProfileCacheToken):
+    """A token whose hash is shared by every instance, as a reused address would be."""
+
+    __slots__ = ()
+
+    def __hash__(self) -> int:
+        return 7
+
+    def __eq__(self, other: object) -> bool:
+        return self is other
+
+
+def _same_address[Value](value: Value) -> int:
+    """Give every object one identity number, as a reused address would."""
+    del value
+    return 7
+
+
+# keyword-only-exempt: library-callback=weakref.finalize
+def _release_not_yet_processed[Watched](
+    watched: Watched, release: Callable[..., None], *args: int
+) -> None:
+    """Register no release, as if another thread had taken it and not acted yet."""
+    del watched, release, args
+
+
+def test_a_retired_token_never_serves_a_new_token_at_its_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A dead runtime's profile is never returned to a runtime that reuses its address.
+
+    Address reuse is injected: every token hashes alike and the module's `id`
+    returns one number. The release of the dead token is held back, which is
+    the window in which a second thread has drained it but not yet discarded.
+    """
+    monkeypatch.setattr(chunk_profile_cache_module, "id", _same_address, raising=False)
+    monkeypatch.setattr(weakref, "finalize", _release_not_yet_processed)
+    registry = ChunkProfileCacheRegistry()
+    retired = _SameAddressToken()
+    stale = registry.get_or_build(runtime_token=retired, key="k", build=_CacheWitness)
+    del retired
+    gc.collect()
+
+    fresh = registry.get_or_build(
+        runtime_token=_SameAddressToken(), key="k", build=_CacheWitness
+    )
+    assert fresh is not stale, "a retired runtime's profile served a new runtime"
+
+
+def test_one_token_holds_at_most_one_release_watch_across_builds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Building many profiles for one runtime never stacks a finalizer per build."""
+    watches = [0]
+    original_finalize = weakref.finalize
+
+    # keyword-only-exempt: library-callback=weakref.finalize
+    def counted_finalize[Watched](
+        watched: Watched, release: Callable[..., None], *args: int
+    ) -> weakref.finalize:
+        watches[0] += 1
+        return original_finalize(watched, release, *args)
+
+    monkeypatch.setattr(weakref, "finalize", counted_finalize)
+    registry = ChunkProfileCacheRegistry()
+    token = ProfileCacheToken()
+    for shape in range(PROFILE_CACHE_MAX_ENTRIES + 1):
+        registry.get_or_build(runtime_token=token, key=shape, build=_CacheWitness)
+    assert watches[0] <= 1, f"{watches[0]} release watches for one runtime"

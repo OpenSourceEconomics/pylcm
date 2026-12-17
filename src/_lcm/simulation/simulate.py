@@ -680,6 +680,9 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
                         process_code_reads=process_code_reads,
                     )
                 )
+                # The chunk's inputs now own the window: no other reference to it
+                # may outlive the chunks.
+                del window_columns
             windows_results, windows_records, memory = (
                 _simulate_windows_period_by_period(
                     chunks=tuple(window_inputs),

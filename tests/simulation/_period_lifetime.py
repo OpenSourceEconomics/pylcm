@@ -10,11 +10,13 @@ import dataclasses
 import gc
 import logging
 import weakref
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
 import pytest
 
+from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.execution.scheduler import shares_a_buffer
 from _lcm.execution.value_transfer import ResolvedValueTransfer
 from _lcm.simulation import chunk_operations, simulate, value_reads
@@ -34,7 +36,14 @@ from lcm import (
     categorical,
 )
 from lcm.regime import Regime
-from lcm.typing import ContinuousState, FloatND, Int1D, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    Int1D,
+    RegimeName,
+    ScalarFloat,
+    ScalarInt,
+)
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -64,13 +73,16 @@ class TurnoverLifetimes:
     period_locals_alive: tuple[tuple[int, int], ...]
     """Per later period, at its age read: earlier ages and old memberships alive."""
 
+    owners_alive_at_diagnostics: tuple[int, ...]
+    """Per period's diagnostics, after the reads charge is dropped: owners alive."""
+
 
 def _alive(*, reference: weakref.ReferenceType[jax.Array]) -> bool:
     array = reference()
     return array is not None and not array.is_deleted()
 
 
-def observe_turnover_lifetimes(  # noqa: C901 - one closure per observed seam
+def observe_turnover_lifetimes(  # noqa: C901, PLR0915 - one closure per observed seam
     *,
     model: Model,
     params: dict[str, float],
@@ -91,10 +103,12 @@ def observe_turnover_lifetimes(  # noqa: C901 - one closure per observed seam
     owners_alive: list[tuple[int, int]] = []
     replicas: list[ReplicaAtTurnover] = []
     locals_alive: list[tuple[int, int]] = []
+    owners_at_diagnostics: list[int] = []
     real_finish = value_reads.PeriodSimulationReads.finish
     real_transfer = value_reads.apply_value_transfer
     real_age = chunk_operations.period_age
     real_counts = simulate._transition_counts
+    real_diagnostics = simulate._validate_period_values
 
     def track[T: (value_reads.PeriodSimulationReads, jax.Array)](
         obj: T,
@@ -171,12 +185,33 @@ def observe_turnover_lifetimes(  # noqa: C901 - one closure per observed seam
             memory=memory,
         )
 
+    def diagnostics(
+        *,
+        logger: logging.Logger,
+        age: ScalarInt | ScalarFloat,
+        age_label: str,
+        period_results: tuple[tuple[RegimeName, PeriodRegimeSimulationData], ...],
+        memory: SimulationMemory | None,
+        time_kind: Literal["age", "period"],
+    ) -> SimulationMemory | None:
+        gc.collect()
+        owners_at_diagnostics.append(sum(1 for o in owners if o() is not None))
+        return real_diagnostics(
+            logger=logger,
+            age=age,
+            age_label=age_label,
+            period_results=period_results,
+            memory=memory,
+            time_kind=time_kind,
+        )
+
     solution = model.solve(params=params, log_level="off")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(value_reads.PeriodSimulationReads, "finish", finish)
         patch.setattr(value_reads, "apply_value_transfer", transfer)
         patch.setattr(chunk_operations, "period_age", age)
         patch.setattr(simulate, "_transition_counts", counts)
+        patch.setattr(simulate, "_validate_period_values", diagnostics)
         model.simulate(
             params=params,
             initial_conditions=initial_conditions,
@@ -188,6 +223,7 @@ def observe_turnover_lifetimes(  # noqa: C901 - one closure per observed seam
         owners_alive=tuple(owners_alive),
         replicas=tuple(replicas),
         period_locals_alive=tuple(locals_alive),
+        owners_alive_at_diagnostics=tuple(owners_at_diagnostics),
     )
 
 

@@ -723,7 +723,7 @@ _SOURCE_SEALS = {
     PROBABILITY_SOURCE: "beb2f017cf9c1ffc155701bb5c8f099b0ffbe49f204b0aa53745f69373724ada",
     ENGINE_SOURCE: "f1d2f2a6bead657ff6f7e1abc29a56f9cec84b33b204491c6a620128e3636557",
     STATE_ACTION_SPACE_SOURCE: "e3987c2da4c3ae9320156ae9101e6c67ecf0b4371ff42af67688cb55973426be",
-    SIMULATION_SOURCE: "ba0fee4e99b932cbe11ed1f237762d53835aee34626781bb58569c95d555ce90",
+    SIMULATION_SOURCE: "14b010713d0a09d7d594abc70785bb48c534cc1dcc8482bbaf2eb5b0a129faa5",
     SIMULATION_TRANSITIONS_SOURCE: "0b5f26d4e6df16f1614b76a50842762ff66e64f8c64cdca46bb48746f1d94c7e",
     SIMULATION_COMPILE_SOURCE: "898e187adca3a5ca41831faaf5e11cca8c58e2cae92942c2b3deb6cbeb1816a8",
     MODEL_SOURCE: "850e55225bd2b33a9dcc9d8a4e0dfb3e1973bed9ded8d7863584b62c2f1c6fec",
@@ -1595,7 +1595,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         "04d5642bb21419304f2b4a325f550fc9628d3023afdc067e2a16823f3320b558",
         {
             "simulate": "368088f7ec90b67423214265e9e0d8544f31a0edc279749b2771cf73872d22e0",
-            "simulate_with_progress": "ca427b4cfe3e4ef551d25f299ce47267a3048daff1423ca26f9405e969631b91",
+            "simulate_with_progress": "9a7e48fcbff1aedc1a3b21be0d62ebc57b10e056a22597820cb56ec2653fa166",
             "_simulate_regime_in_period": "c9bf373bf444e99aa166f32ce55bd6271bdc29c51aedb918ad350ef4b058c1a5",
             "_execute_finite_replay": "a941e492da78b931c1849f7a9f58c5dde29288c06b9b9f53d0d6f1e7d8acd819",
             "_compute_starting_periods": "7d881c4c1348be6cc324f29720bceeca780bab5d79849536d31a03ba63441eec",
