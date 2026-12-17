@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping
 from functools import partial
 from math import ceil, log, prod
@@ -789,3 +790,50 @@ def test_restored_lookup_under_a_generous_budget_has_analytic_policy_on_repeat(
             [r.actions["consumption"][0], r.actions["labor_supply"][0], r.value[0, 0]]
         )
     np.testing.assert_allclose(rows, [[2.0, 1.0, log(2)]] * 2, rtol=1e-5)
+
+
+def test_lookup_policy_rejects_a_nan_in_a_continuous_action_grid(
+    solved: Solved,
+) -> None:
+    """A NaN lies on no grid; the range check alone would let it through."""
+    with pytest.raises(InvalidSimulationInputError, match=r"'consumption'.*nan"):
+        _lookup(
+            solved,
+            period=0,
+            states={"wealth": WEALTH},
+            action_grids={"consumption": jnp.asarray([1.0, jnp.nan])},
+        )
+
+
+def test_lookup_policy_names_every_action_grid_off_the_grid(solved: Solved) -> None:
+    """Each wrong grid is named in one refusal, the same in either order."""
+    grids = (
+        ("consumption", jnp.asarray([jnp.inf])),
+        ("labor_supply", jnp.asarray([7], dtype=jnp.int32)),
+    )
+    messages = []
+    for ordered in (grids, grids[::-1]):
+        with pytest.raises(InvalidSimulationInputError) as error:
+            _lookup(
+                solved,
+                period=0,
+                states={"wealth": WEALTH},
+                action_grids=dict(ordered),
+            )
+        messages.append(str(error.value))
+    assert messages[0] == messages[1]
+    assert "'consumption'" in messages[0]
+    assert "'labor_supply'" in messages[0]
+
+
+def test_lookup_policy_refuses_a_python_list_as_an_action_grid(solved: Solved) -> None:
+    """A list is not converted quietly; the grid must be an array."""
+    with pytest.raises(
+        InvalidSimulationInputError, match=re.escape("action_grids['consumption']")
+    ):
+        _lookup(
+            solved,
+            period=0,
+            states={"wealth": WEALTH},
+            action_grids={"consumption": [1.0, 2.0]},  # ty: ignore[invalid-argument-type]
+        )

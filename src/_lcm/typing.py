@@ -528,7 +528,7 @@ def read_only_host_array(
     """
     array = np.asarray(value, dtype=dtype)
     if isinstance(value, np.ndarray) and np.may_share_memory(array, value):
-        if not _may_be_written(array):
+        if not may_be_written(array):
             return array
         array = array.copy()
     elif not array.flags.writeable:
@@ -537,7 +537,7 @@ def read_only_host_array(
     return array
 
 
-def _may_be_written(array: npt.NDArray[np.generic]) -> bool:
+def may_be_written(array: npt.NDArray[np.generic]) -> bool:
     """Whether `array` or an array whose memory it views can still be written."""
     if array.flags.writeable:
         return True
@@ -545,7 +545,7 @@ def _may_be_written(array: npt.NDArray[np.generic]) -> bool:
     if base is None:
         return False
     if isinstance(base, np.ndarray):
-        return _may_be_written(base)
+        return may_be_written(base)
     if isinstance(base, memoryview):
         # E.g. the host view of a JAX array's immutable buffer.
         return not base.readonly

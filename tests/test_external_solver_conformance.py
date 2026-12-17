@@ -44,6 +44,7 @@ from lcm import (
     Transition,
     categorical,
 )
+from lcm._solver_api.entries import _frozen_host_leaves
 from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import InvalidSimulationInputError, ModelInitializationError
 from lcm.persistence import load_solution, replay_period
@@ -2885,6 +2886,26 @@ def test_solver_output_refuses_a_writable_numpy_action() -> None:
         TypeError, match=r"ActionOutput\.actions\['consumption'\].*setflags"
     ):
         ActionOutput(actions=frozendict({"consumption": np.asarray([0.5])}))
+
+
+def test_solver_output_refuses_a_read_only_view_of_a_writable_action() -> None:
+    """A read-only view still shows the solver's later writes to its base."""
+    base = np.asarray([0.5])
+    view = base.view()
+    view.setflags(write=False)
+    with pytest.raises(
+        TypeError, match=r"ActionOutput\.actions\['consumption'\].*owns"
+    ):
+        ActionOutput(actions=frozendict({"consumption": view}))
+
+
+def test_lazy_artifact_refuses_a_read_only_view_of_a_writable_array() -> None:
+    """A lazy entry handing back such a view is refused; pylcm does not copy it."""
+    base = np.asarray([0.5])
+    view = base.view()
+    view.setflags(write=False)
+    with pytest.raises(TypeError, match="owns"):
+        _frozen_host_leaves(view)
 
 
 def test_kernel_output_requires_immutable_replay() -> None:

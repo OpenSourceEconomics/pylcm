@@ -38,6 +38,7 @@ from lcm.typing import (
     StateName,
     ValueND,
 )
+lazy from _lcm.typing import may_be_written
 
 type ContinuationLeaf = FloatND | IntND | BoolND | jax.ShapeDtypeStruct
 
@@ -171,6 +172,12 @@ def _refuse_writable_numpy(*, array: npt.NDArray[np.generic], field: str) -> Non
             f"{field} is a writable NumPy array. Return it read-only, for "
             "example after `array.setflags(write=False)`, or return a JAX array; "
             "pylcm does not copy solver outputs."
+        )
+    if may_be_written(array):
+        raise TypeError(
+            f"{field} is a read-only view of a writable NumPy array, so a later "
+            "write to that array would reach pylcm. Return an array that owns its "
+            "memory, or a read-only copy; pylcm does not copy solver outputs."
         )
 
 

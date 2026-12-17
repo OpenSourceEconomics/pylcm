@@ -23,7 +23,11 @@ from beartype import beartype
 from jaxtyping import Float, Num
 
 from _lcm.beartype_conf import SHOCK_CONF
-from _lcm.entry_validation import check_fields_first
+from _lcm.entry_validation import (
+    check_fields_first,
+    checked_first,
+    fail_if_arguments_mistyped,
+)
 from _lcm.grids.categorical import DataclassInstance
 from _lcm.probability import is_represented_zero
 from _lcm.processes.base import sealed
@@ -461,6 +465,30 @@ jax.tree_util.register_dataclass(
 )
 
 
+def _fail_if_law_inputs_mistyped(
+    *,
+    arguments: frozendict[str, object],  # noqa: PAN001 - any supplied values
+    signature: inspect.Signature,
+) -> None:
+    """Hold every entry of `params` and `inputs` to `LawInput` before any is converted.
+
+    beartype samples one entry of a mapping, so a wrong entry would otherwise be
+    refused or converted depending on the order of the keys.
+    """
+    fail_if_arguments_mistyped(
+        signature=signature,
+        label="ShockGroup",
+        error=ShockDeclarationError,
+        arguments=frozendict(
+            {
+                name: arguments[name]
+                for name in ("params", "inputs")
+                if name in arguments
+            }
+        ),
+    )
+
+
 @check_fields_first(fields=("shocks", "order"), error=ShockDeclarationError)
 @beartype(conf=SHOCK_CONF)
 @dataclass(frozen=True, kw_only=True)
@@ -661,6 +689,8 @@ class ShockGroup:
             coordinate_kind=coordinate_kind,
         )
 
+    @checked_first(_fail_if_law_inputs_mistyped)
+    @beartype(conf=SHOCK_CONF)
     def transform(
         self,
         *,
@@ -682,6 +712,8 @@ class ShockGroup:
             nodes=None,
         )[0]
 
+    @checked_first(_fail_if_law_inputs_mistyped)
+    @beartype(conf=SHOCK_CONF)
     def realise(
         self,
         *,

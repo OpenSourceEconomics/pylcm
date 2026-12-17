@@ -22,6 +22,7 @@ from typing import (
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 from beartype import beartype
 from beartype.roar import BeartypeCallHintViolation
@@ -43,6 +44,7 @@ from _lcm.entry_validation import (
     checked_first,
     fail_if_arguments_mistyped,
     fail_if_mistyped,
+    mistyped_entries,
 )
 from _lcm.execution.core_program import (
     CoreArguments,
@@ -1013,6 +1015,28 @@ _VALUES_RETAINED_ON_THE_HOST = BackwardInductionResult(
     value_functions=frozendict({}),
     simulation_policies=frozendict({}),
 )
+
+
+def _fail_if_lookup_entries_mistyped(
+    *,
+    arguments: frozendict[str, object],  # noqa: PAN001 - any supplied values
+    signature: inspect.Signature,
+) -> None:
+    """Refuse a wrong state or action-grid entry of a lookup, before beartype samples.
+
+    A Python list is refused, not converted: a grid must be an array.
+    """
+    del signature  # the hints are the public input types
+    if messages := tuple(
+        message
+        for name, hint in (
+            ("states", PolicyStates),
+            ("action_grids", PolicyActionGrids),
+        )
+        if arguments.get(name) is not None
+        for message in mistyped_entries(label=name, value=arguments[name], hint=hint)
+    ):
+        raise InvalidSimulationInputError(format_messages(messages))
 
 
 def _fail_if_model_entries_mistyped(
@@ -5641,6 +5665,7 @@ class Model:
             )
             raise ExecutionPlanningError(msg)
 
+    @checked_first(_fail_if_lookup_entries_mistyped)
     @beartype(conf=SIMULATION_INPUT_CONF)
     def lookup_policy(
         self,
@@ -5748,12 +5773,6 @@ class Model:
                 `simulate` instead.
 
         """
-        fail_if_mistyped(
-            label="states",
-            value=states,
-            hint=PolicyStates,
-            error=InvalidSimulationInputError,
-        )
         self._check_identity_runtime()
         solution = self._node_axis_solution(solution=solution)
         regime = self._regimes.get(regime_name)
@@ -7246,21 +7265,40 @@ def _fail_if_off_grid(
             f"{sorted(declared)}; unknown: {unknown}, missing: {missing}."
         )
         raise InvalidSimulationInputError(msg)
-    for name, values in given.items():
-        grid = np.asarray(declared[name])
-        arr = np.asarray(values)
-        if np.issubdtype(grid.dtype, np.integer):
-            off = ~np.isin(arr, grid)
-        elif not check_range:
-            continue
-        else:
-            off = (arr < grid.min()) | (arr > grid.max())
-        if off.any():
-            msg = (
-                f"Policy lookup {kind} {name!r} has values off the declared "
-                f"grid: {arr[off].tolist()}."
+    # Sorted at the message boundary: the refusal reads the same in any order.
+    if messages := tuple(
+        f"Policy lookup {kind} {name!r} has values off the declared grid: "
+        f"{values[off].tolist()}."
+        for name in sorted(given)
+        for values in (np.asarray(given[name]),)
+        if (
+            off := _off_grid_mask(
+                grid=declared[name], values=values, check_range=check_range
             )
-            raise InvalidSimulationInputError(msg)
+        )
+        is not None
+        and off.any()
+    ):
+        raise InvalidSimulationInputError(format_messages(messages))
+
+
+def _off_grid_mask(
+    *,
+    grid: jax.Array,
+    values: npt.NDArray[np.generic],
+    check_range: bool,
+) -> npt.NDArray[np.bool_] | None:
+    """Mark the values off `grid`; `None` where a float grid extrapolates.
+
+    An integer grid requires membership. A float grid with `check_range` requires
+    a finite value in its closed range: a NaN compares false to both bounds.
+    """
+    nodes = np.asarray(grid)
+    if np.issubdtype(nodes.dtype, np.integer):
+        return ~np.isin(values, nodes)
+    if not check_range:
+        return None
+    return ~np.isfinite(values) | (values < nodes.min()) | (values > nodes.max())
 
 
 def _missing_policy_message(

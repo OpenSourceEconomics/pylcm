@@ -672,7 +672,7 @@ _SOURCE_SEALS = {
     COMBINED_VALIDATE_V_SOURCE: "8ef10fa06261d4347d5921b9ea9837a63adc39e358dfa95a3ee1987abd737660",
     COMBINED_LOGGING_SOURCE: "e2c2e5c8c9bbc14afd743db5f851465eec6ca7c7cf574c8ce167cfcf5d783f5b",
     COMBINED_AUTHORITY_SOURCE: "eb28c995a42c615615882fb2be135a01b7491b50d34c76b684015b62ef18cb28",
-    COMBINED_ENTRIES_SOURCE: "18e2beb5d483ae3ac15fe51e2da307254d68992bf32c1d39aebe9ebe20eaecf4",
+    COMBINED_ENTRIES_SOURCE: "359f0bf58bb51c4e8c3602d65ab9e09778f17a417b4fbf6b172848fa14d44d0a",
     COMBINED_STORES_SOURCE: "ad9ebfbe018212f5905836515cdcfabc2ac3f58e8ba081dbc1351026321fd544",
     SIMULATION_POLICY_PROGRAMS_SOURCE: "f164e84e98980b290e7962707cb241813d33f931a1515b6210ad19b99dd81b87",
     PUBLISHED_POLICY_SOURCE: "7b31b503c2f5f6c0019caf83a582e5935c7db4e78aad5cf0f74798bd99e90a40",
@@ -726,8 +726,8 @@ _SOURCE_SEALS = {
     SIMULATION_SOURCE: "ba0fee4e99b932cbe11ed1f237762d53835aee34626781bb58569c95d555ce90",
     SIMULATION_TRANSITIONS_SOURCE: "0b5f26d4e6df16f1614b76a50842762ff66e64f8c64cdca46bb48746f1d94c7e",
     SIMULATION_COMPILE_SOURCE: "898e187adca3a5ca41831faaf5e11cca8c58e2cae92942c2b3deb6cbeb1816a8",
-    MODEL_SOURCE: "5c17c9fcbed7ac236fe483f969c64fb4b20a50b09aa78f47f40daead9758c3a3",
-    SOLVER_API_SOURCE: "84b5ca689c21b2715a1fc18ec6e8fd1573c55c27c841651b6f93e125dd81443b",
+    MODEL_SOURCE: "850e55225bd2b33a9dcc9d8a4e0dfb3e1973bed9ded8d7863584b62c2f1c6fec",
+    SOLVER_API_SOURCE: "2c48f5cbe997a049ffe522c056ac15e63ee0dd040e3686005a5a55f4c66882e9",
     BACKWARD_INDUCTION_SOURCE: "1ac4c56557649f51505e241b86d3ef86ecc0c2fe54f7bbd2ea7017f3b49b8cee",
     PERIOD_REPLAY_SOURCE: "dc185db7c41eff5b1f6c204b3b83a95ed45e240f5e0bc0173a1d36d729d702ef",
     INITIAL_CONDITIONS_SOURCE: "4e33f8d5fd41db06bce4174b2682327fb2281696e418d4db0fcbf1812a4557a0",
@@ -780,7 +780,7 @@ _SOURCE_SEALS = {
     "src/_lcm/egm/ez_kernel.py": "1cbc9e887fcb5916c16ca4a93a8f1855eee4885760892e16e7ab564a85b95d00",
     "src/_lcm/power_mean.py": "c6765430269abadea3d46196071be20173411632836848b73844b9a8c833b60c",
     "src/_lcm/simulation/random_address.py": "8ae34699a5f1f2c9f04467cd51023f5bb229f92b45d45eeeaa83d447d7b0d598",
-    "src/lcm/shocks.py": "9b1c65183a918135386fef04c4ac3aee92766b629aaa218c3a85ec87ac58a910",
+    "src/lcm/shocks.py": "c9b5ca5b31f9a1211e96e30168f03027cdd06793ded23b999531f103c783fe56",
     "src/_lcm/shock_overrides.py": "da01dd13430d31d60dd01f3d5cf59e1234f2a334ae53bfa08b1f2c9ec2433ba7",
     "src/_lcm/simulation/current_iid_overrides.py": "2122c03b9199f5529123f81d1836c006aeb8355e9ff68c03f77e6c4007c24813",
 }
@@ -807,7 +807,7 @@ EXPECTED_UNIFORM_PROCESS_MUTATION_NAMES_SHA256 = (
 # that no family selects is a verifier error rather than a silent no-op.
 _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
     "src/lcm/shocks.py": (
-        "7e7616e35b252662ac44b7ff6147f7c59be9f31e2a6b0854b42675ca603a5a02",
+        "951cabb79c30960f0f0d2517cb1426a9e32877d519139a1f14f7204353506243",
         {
             "BaseInnovations.__post_init__": "cd0f21f4bc475607eb08754b66bf2358801f9aeae39c011f1f832959f5daba05",
             "PhysicalValues.__post_init__": "197659855833cd6e1e432cb4b591d34825b74814c7a8a557d3215b66c0fc6b85",
@@ -1618,7 +1618,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     MODEL_SOURCE: (
-        "8e878ec464ef7a2666760022f719418828ce4fa85feb10b6c5346f512e4f41aa",
+        "12866eacb9b82911673e62a53ebe991ace417158247b9a2005249d287bd8be45",
         {
             "_validate_sharded_state_capability": "13def48ab474b07a426e27ab3730402bceabf94c01c1ae08ed86d031a6774772",
             "_supports_continuous_sharding_vocabulary": "eed323d88521f750ec03f1b6d50c5a21a80e0d0af4e8b9adfd60edf703509a3a",
@@ -1963,7 +1963,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     COMBINED_ENTRIES_SOURCE: (
-        "40cc6d2167515aa19bb359ebd53dce9c55df764ef92831ad366ce29501baa46c",
+        "071b3bdf9bffc23632b83ab0a3da3c406af39aa87bd6173d7e0730380402614c",
         {
             "_ValueMaterializer.__call__": "3164d06682aa50b1acd7319c494dbc30edde9e7a4407568e79a513fd09221fe9",
             "_copy_solution_value": "4bd4c46083e200b21c1348d66c8650ca26b249c1045392412afd9e5d5c467622",
@@ -2975,7 +2975,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     "src/lcm/_solver_api/replay.py": (
-        "08fb88bf8fa25051c74601db57ff67dc33ad42e18746b24c88dd12084f331673",
+        "55d8455249fe627577e20f80de27b0613362f9d9e243cda74e70de1d044a592a",
         {},
     ),
     "src/_lcm/egm/ez_kernel.py": (

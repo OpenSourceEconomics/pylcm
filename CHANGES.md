@@ -342,6 +342,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `CategoricalDefinitionError` naming its category.
 - `SolverExecutionCapabilities` accepts a tuple subclass, such as a `NamedTuple`, for
   its axis and program names again, and stores a plain tuple.
+- `Model.lookup_policy` holds every entry of `states` and `action_grids` to its type
+  before anything else runs; a Python list as an action grid is refused with
+  `InvalidSimulationInputError` naming `action_grids['...']` instead of being
+  converted. A NaN or infinite value in a continuous action grid is refused as off
+  the grid, and every action grid off its grid is named in one refusal.
+- `ShockGroup.transform` and `ShockGroup.realise` check every entry of `params` and
+  `inputs` before converting any; a list-valued parameter is refused with
+  `ShockDeclarationError` naming its key, whatever the order of the keys.
+- In solver API version 6, `ActionOutput` and a lazy artifact entry refuse a
+  read-only view of a writable NumPy array too: a later write to that array would
+  reach pylcm. Return an array that owns its memory, or a read-only copy.
 
 ### Fan, Seshadri and Taber (2024) and Hurst, Keys, Seru and Vavra (2016) as examples in two regime layouts
 

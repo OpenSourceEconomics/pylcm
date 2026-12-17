@@ -25,7 +25,7 @@ from lcm._solver_api.identity import (
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import FloatND
 lazy from _lcm.persistence.solution import _LazyHdf5Entry
-lazy from _lcm.typing import ReadOnlyHostArray
+lazy from _lcm.typing import ReadOnlyHostArray, may_be_written
 
 # One numerical solution value: a device or host array, a NumPy scalar, or a real
 # Python number.
@@ -168,8 +168,20 @@ def _frozen_host_leaves(payload: UncheckedArtifact) -> ArtifactPayload:
 
 
 def _frozen_host_leaf(leaf: UncheckedArtifact) -> UncheckedArtifact:
-    """Return a read-only copy of a writable NumPy leaf, any other leaf as is."""
-    if not isinstance(leaf, np.ndarray) or not leaf.flags.writeable:
+    """Return a read-only copy of a writable NumPy leaf, any other leaf as is.
+
+    A read-only view of a writable array is refused rather than copied: an
+    artifact can be large, and the entry would see the holder's later writes.
+    """
+    if not isinstance(leaf, np.ndarray):
+        return leaf
+    if not leaf.flags.writeable:
+        if may_be_written(leaf):
+            raise TypeError(
+                "A lazy artifact entry returned a read-only view of a writable "
+                "NumPy array, so a later write to that array would reach pylcm. "
+                "Return an array that owns its memory, or a read-only copy."
+            )
         return leaf
     copied = np.array(leaf, copy=True)
     copied.flags.writeable = False

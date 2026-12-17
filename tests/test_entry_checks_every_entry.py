@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from operator import attrgetter
 from typing import NamedTuple
 
+import jax.numpy as jnp
 import pytest
 
 import lcm
@@ -18,11 +19,13 @@ from lcm import (
     Regime,
     categorical,
     characteristics,
+    shocks,
 )
 from lcm.exceptions import (
     CategoricalDefinitionError,
     InvalidParamsError,
     RegimeInitializationError,
+    ShockDeclarationError,
 )
 from lcm.params import as_leaf
 from lcm.solvers import SolverExecutionCapabilities
@@ -152,3 +155,25 @@ def test_named_tuple_of_axes_is_stored_as_a_plain_tuple() -> None:
         tuple,
         ("asset",),
     )
+
+
+def _eps_group() -> shocks.ShockGroup:
+    return shocks.ShockGroup(
+        shocks={"eps": shocks.Normal()},
+        nodes=shocks.Product(eps=shocks.GaussHermite(2)),
+    )
+
+
+def test_shock_parameters_are_checked_whatever_their_order() -> None:
+    """A list-valued parameter is refused, the same way in either key order."""
+    entries = (("eps__mu", 0.0), ("eps__sigma", [2.0, 3.0]))
+    messages = []
+    for ordered in (entries, entries[::-1]):
+        with pytest.raises(ShockDeclarationError) as error:
+            _eps_group().transform(
+                base_nodes=jnp.asarray([[1.0], [2.0]]),
+                params=dict(ordered),  # ty: ignore[invalid-argument-type]
+            )
+        messages.append(str(error.value))
+    assert messages[0] == messages[1]
+    assert "['eps__sigma']" in messages[0]
