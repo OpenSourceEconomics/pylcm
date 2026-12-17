@@ -59,7 +59,12 @@ from _lcm.typing import (
     SolutionResultBoundary,
     read_only_host_array,
 )
-from _lcm.utils.containers import unique_in_order, values_by_position
+from _lcm.utils.containers import (
+    by_position,
+    in_message_order,
+    unique_in_order,
+    values_by_position,
+)
 from lcm.typing import Float1D, Int1D
 lazy from _lcm.constraints.dynamic_bound import _literal_bound_isfinite
 lazy from _lcm.egm.validation_materialization import (
@@ -169,15 +174,16 @@ class SimulationEntryAllocations:
     ) -> Self:
         """Admit every runtime process support the solve phases read, then seal.
 
-        Regimes and each regime's grids are visited in declaration order, each
+        Regimes are visited in regime-id order and each regime's grids in
+        declaration order, each
         support against every buffer the call owns by then: the supports admitted
         before it are charged by the value that admits the next one. Later
         consumers read the sealed supports and admit nothing.
         """
         owner = self
-        for regime_name, regime in regimes.items():
+        for regime_name in _regimes_by_id(regimes):
             for request in phase_process_grid_requests(
-                phase=regime.solution,
+                phase=regimes[regime_name].solution,
                 regime_params=regime_kernel_params(
                     flat_params, regime_name=regime_name
                 ),
@@ -272,7 +278,9 @@ class SimulationEntryAllocations:
         owner = self.with_stage(name="solve_params", tree=frozendict())
         # A source's edge slots are read by the source's kernels, so they go
         # where the source runs.
-        for path, parameters in flat_namespaces(flat_params):
+        for path, parameters in _namespaces_in_placement_order(
+            flat_params=flat_params, regimes=regimes
+        ):
             phases = (
                 (regimes[path[-1]].solution,)
                 if path[-1] in regimes
@@ -336,7 +344,8 @@ class SimulationEntryAllocations:
         owner = self.replaced(solve_parameter_views=frozendict()).with_stage(
             name="query_solve_params", tree=frozendict()
         )
-        for consumer, regime in regimes.items():
+        for consumer in _regimes_by_id(regimes):
+            regime = regimes[consumer]
             query_namespaces = frozenset(
                 name
                 for kernel in regime.solution.period_kernels.values()
@@ -381,7 +390,9 @@ class SimulationEntryAllocations:
                 parameters=frozendict(parameters),
                 edges=frozendict(edges),
             )
-            for path, values in tuple(flat_namespaces(originals)):
+            for path, values in _namespaces_in_placement_order(
+                flat_params=originals, regimes=regimes
+            ):
                 if path[-1] not in namespaces:
                     continue
                 live = owner.snapshot()
@@ -724,3 +735,50 @@ def _parameter_devices(*, regime: Regime) -> tuple[jax.Device, ...]:
     """Return the devices a regime's parameter roots are committed to."""
     devices = regime.solution.placed_devices()
     return devices if regime.solution.sharded_state_names else devices[:1]
+
+
+def _regimes_by_id(regimes: frozendict[RegimeName, Regime]) -> tuple[RegimeName, ...]:
+    """The regime names in the order of their ids."""
+    return by_position(
+        items=frozenset(regimes), position=lambda name: regimes[name].regime_id
+    )
+
+
+def _namespaces_in_placement_order(
+    *, flat_params: FlatParams, regimes: frozendict[RegimeName, Regime]
+) -> tuple[tuple[tuple[str, ...], FlatRegimeParams], ...]:
+    """Every namespace of `flat_params` in the order its placements are charged.
+
+    The regimes' own namespaces in regime-id order, then each source's edge slots in
+    regime-id order, then the shock groups in the order the regimes, in regime-id
+    order, bind them in their current-IID plans of ascending periods.
+
+    Raises:
+        RuntimeError: A namespace is none of these, so no regime consumes it.
+    """
+    namespaces = frozendict(flat_namespaces(flat_params))
+    order = _regimes_by_id(regimes)
+    groups = unique_in_order(
+        tuple(
+            name
+            for regime_name in order
+            for period in sorted(regimes[regime_name].solution.current_iid_plans)
+            if (plan := regimes[regime_name].solution.current_iid_plans[period])
+            is not None
+            for name, _, _ in plan.bindings
+        )
+    )
+    paths = (
+        *((name,) for name in order),
+        *((EDGES, name) for name in order),
+        *((name,) for name in groups if name not in regimes),
+    )
+    unplaced = frozenset(namespaces) - frozenset(paths)
+    if unplaced:
+        msg = (
+            "Solve parameter roots "
+            f"{', '.join(repr(path) for path in in_message_order(unplaced))} have no "
+            "declared consumer."
+        )
+        raise RuntimeError(msg)
+    return tuple((path, namespaces[path]) for path in paths if path in namespaces)

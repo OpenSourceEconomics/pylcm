@@ -421,7 +421,7 @@ def test_query_parameter_copies_keep_sources_and_completed_views(
     source_device = model._regimes["source"].solution.placed_devices()[0]
     target_device = model._regimes["target"].solution.placed_devices()[0]
     assert source_device != target_device
-    # Namespaces are placed in sorted order, source before target. To refuse
+    # Namespaces are placed in regime-id order, source before target. To refuse
     # after a completed copy, the refusing case puts the source regime's own
     # original on the target device, so its copy completes before the target's
     # placement is admitted.

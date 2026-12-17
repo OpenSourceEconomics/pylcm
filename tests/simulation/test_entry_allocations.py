@@ -43,6 +43,7 @@ from tests.simulation._callback_types import (
     SolutionResolution,
 )
 from tests.solution.test_solution_result import _small_grid_search_inputs
+from tests.test_granular_regime_transitions import _build_model, _build_regime
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -561,3 +562,41 @@ def test_a_failed_probe_rung_leaves_no_placement_in_the_next_owner() -> None:
     # The kept first error's traceback is a cycle through the ladder's frame.
     gc.collect()
     assert reference() is None, "nothing holds the failed rung's placement"
+
+
+def test_solve_parameters_are_placed_in_regime_id_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each regime's parameters are placed in the order of the regime ids.
+
+    The ids declare `work`, `retired`, `dead`; sorted names would place `dead`
+    first. Each placement is charged against the ones before it, so the order
+    decides which namespace a tight budget refuses.
+    """
+    model = _build_model(work=_build_regime())
+    flat = cast(
+        "FlatParams",
+        frozendict(
+            {
+                name: frozendict({"utility__weight": jnp.asarray(value)})
+                for name, value in (("dead", 0.0), ("retired", 1.0), ("work", 2.0))
+            }
+        ),
+    )
+    placed: list[str] = []
+    native_place = entry_allocations_module.place_simulation_arguments
+
+    def observe(
+        **kwargs: Unpack[OperandPlacement],
+    ) -> frozendict[str, PlacedTree]:
+        (values,) = kwargs["arguments"].values()
+        placed.extend(name for name, params in flat.items() if params is values)
+        return native_place(**kwargs)
+
+    monkeypatch.setattr(entry_allocations_module, "place_simulation_arguments", observe)
+
+    _owner(budget=100_000_000).with_solve_parameters(
+        flat_params=flat, regimes=model._regimes
+    )
+
+    assert placed == ["work", "retired", "dead"]

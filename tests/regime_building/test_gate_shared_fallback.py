@@ -297,3 +297,98 @@ def test_an_accepted_gate_model_keeps_its_values() -> None:
         np.array([2.425, 7.225, 8.7]),
         decimal=DECIMAL_PRECISION,
     )
+
+
+@categorical(ordered=False)
+class _OrderRegimeId:
+    couple: ScalarInt
+    single_f_ret: ScalarInt
+    widower: ScalarInt
+    widow: ScalarInt
+
+
+def shifted_assets(
+    *, wealth: ContinuousState, assets_shift: FloatND
+) -> ContinuousState:
+    return wealth + assets_shift
+
+
+def utility_of_both(*, wealth: ContinuousState, assets: ContinuousState) -> FloatND:
+    return wealth + assets
+
+
+def _two_state_regime() -> Regime:
+    """A terminal regime declaring `wealth` before `assets`."""
+    return Regime(
+        states={"wealth": WEALTH, "assets": WEALTH},
+        functions={"utility": utility_of_both},
+    )
+
+
+def test_template_lists_routes_and_fallback_states_in_declared_order() -> None:
+    """Routes follow the source's members, fallback states the `state_order`.
+
+    The couple declares its members `m`, `f` and each fallback regime its states
+    `wealth`, `assets`; sorted names would put `f` and `assets` first.
+    """
+    projection = {"wealth": shifted_wealth, "assets": shifted_assets}
+    model = Model(
+        regimes={
+            "couple": Regime(
+                states={"wealth": WEALTH},
+                state_transitions={"wealth": fixed_transition("wealth")},
+                actions={"work": DiscreteGrid(category_class=Work)},
+                functions={
+                    "utility": CollectiveUtility(
+                        utilities={"m": utility_m, "f": utility_f}, tie_order=("m", "f")
+                    )
+                },
+            ),
+            "single_f_ret": Regime(
+                states={"wealth": WEALTH}, functions={"utility": utility_survivor}
+            ),
+            "widower": _two_state_regime(),
+            "widow": _two_state_regime(),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_OrderRegimeId,
+        initial_nodes={0: "couple"},
+        edges={
+            "couple": Transition(
+                law={"single_f_ret": StochasticTransition(func=certain)},
+                gates={
+                    "single_f_ret": Gate(
+                        predicate=never_open,
+                        routes={
+                            "f": MemberRoute(
+                                fallback=ProjectedRegimeValue(
+                                    regime="widow", projection=projection
+                                )
+                            ),
+                            "m": MemberRoute(
+                                fallback=ProjectedRegimeValue(
+                                    regime="widower", projection=projection
+                                )
+                            ),
+                        },
+                    )
+                },
+            )
+        },
+    )
+
+    source = model.get_params_template()["edges"]["couple"]
+    assert isinstance(source, dict)
+    cell = source["single_f_ret"]
+    assert isinstance(cell, dict)
+    routes = cell["routes"]
+    assert isinstance(routes, dict)
+    fallbacks = [
+        route["fallback"] for route in routes.values() if isinstance(route, dict)
+    ]
+
+    assert list(routes) == ["m", "f"]
+    assert [list(fallback) for fallback in fallbacks] == [
+        ["wealth", "assets"],
+        ["wealth", "assets"],
+    ]
