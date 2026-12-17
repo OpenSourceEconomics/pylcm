@@ -2,11 +2,12 @@
 """Check that both candidate-certificate seal files match the tree, or repair them.
 
 It also checks the file digests the regime finder pins beside each native class
-source in `current_api_contract.py`; `--fix` updates a stale one when the class
-source itself is unchanged.
+source in `current_api_contract.py`. These are byte digests, because the finder
+compares the file bytes at run time, so a comment edit in such a file makes them
+stale too; `--fix` updates a stale one when the class source itself is unchanged.
 
 The certificate seals every certified source twice: the generated inventory
-`sources.json` and the hand-maintained `_SOURCE_SEALS` map in `direct_flow.py`.
+`sources.json` and the `_SOURCE_SEALS` map in `direct_flow.py`; `--fix` rewrites both.
 A seal is the digest of the file's code (`generate_sources.sha256_code`), so
 comments, docstrings and layout leave it unchanged. A code edit in a certified
 source leaves both stale, and the certificate tests then fail on every CI

@@ -58,15 +58,16 @@ reason an innocent refactor of one of these bodies turns the certificate red.
 
 **The file seal: code in a certified file changed.** Every certified source is sealed in
 two places, the generated inventory `tests/candidate_certificate/sources.json` and the
-hand-maintained `_SOURCE_SEALS` map in `direct_flow.py`. The seal is the SHA-256 of the
-file's code: a canonical dump of the parsed module with every module, class and function
-docstring removed (`generate_sources.sha256_code`). Comments, docstrings, formatting and
-marker comments (`# noqa`, keyword-only markers) leave it unchanged; the lint hooks read
-the markers on each commit. Any code edit anywhere in the file changes it. A changed
-seal means "code in this file changed, look at the diff". It is not a proof of anything,
-and `check_seals.py --fix` renews it. The inventory itself is derived from the
-certificate's AST: `generate_sources.py` collects the repository-relative path literal
-of every `_parse` obligation in `tests/test_grid_search_candidate_certificate.py`.
+`_SOURCE_SEALS` map in `direct_flow.py`; `check_seals.py --fix` rewrites both. The seal
+is the SHA-256 of the file's code: a canonical dump of the parsed module with every
+module, class and function docstring removed (`generate_sources.sha256_code`). Comments,
+docstrings, formatting and marker comments (`# noqa`, keyword-only markers) leave it
+unchanged; the lint hooks read the markers on each commit. Any code edit anywhere in the
+file changes it. A changed seal means "code in this file changed, look at the diff". It
+is not a proof of anything, and `check_seals.py --fix` renews it. The inventory itself
+is derived from the certificate's AST: `generate_sources.py` collects the
+repository-relative path literal of every `_parse` obligation in
+`tests/test_grid_search_candidate_certificate.py`.
 
 The inventory lists each certified source once, under `sources`. Each profile in
 `derived_policy.profiles` (`fast`, `certified`) references that list —
@@ -134,6 +135,15 @@ pixi run python tests/candidate_certificate/check_seals.py
   green; if a failure is not explicable in one sentence, it is a regression until shown
   otherwise.
 
+**The regime finder's authority pins are byte pins.** `check_seals.py` also checks the
+digests the regime finder pins in `src/_lcm_regime_finder/current_api_contract.py`
+beside each native class it trusts: the SHA-256 of the class's source text and of its
+whole file, with line endings normalised. At run time `inspect_authority` computes the
+same two digests from `inspect.getsource` and the file bytes and trusts the class only
+when both match, so these pins follow the bytes: a comment or docstring edit anywhere in
+such a file makes the hook fail until `check_seals.py --fix` renews the file digest. A
+change to the class source itself is refused for a hand review of its native contract.
+
 Every table these tools read out of a source by AST (the regime finder's `_AUTHORITIES`,
 `_SOURCE_SEALS`, a family's constants and helpers, the certificate's generated matrices)
 is read from its one binding. A second binding in any form, an annotated, augmented,
@@ -149,9 +159,11 @@ refused for a hand repin.
 deliberate defects written into a copy of the certified sources, each with the code seal
 of its file renewed, so that only a statement or declaration check can reject it. A case
 passes when the clean tree verifies, the changed tree does not, no error is a seal
-error, and the error the case is named for is among the errors. A case only a seal would
-reject is not kept: it says nothing about the analysis. Populations carry no pinned
-count or name digest; a deleted case is a reviewed deletion in `direct_flow.py`.
+error, and the error the case is named for is among the errors; another check firing is
+not enough. Each case declares that error: the overload families derive it from the case
+name, and every other case lists it in `direct_flow._CASE_DIAGNOSTICS`. A case only a
+seal would reject is not kept: it says nothing about the analysis. Populations carry no
+pinned count or name digest; a deleted case is a reviewed deletion in `direct_flow.py`.
 `tests/test_direct_flow_mutation_runner.py` shows on one case each that the runner
 rejects a defect a check reads and turns red on an edit no check reads.
 

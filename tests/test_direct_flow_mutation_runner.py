@@ -61,10 +61,52 @@ def test_a_case_no_check_reads_turns_the_runner_red(
         "_MUTATION_POPULATIONS",
         {"probe": _one_case(name=name, path=_UNREAD_SOURCE, source=_unread_edit())},
     )
+    monkeypatch.setattr(
+        direct_flow,
+        "_CASE_DIAGNOSTICS",
+        {**direct_flow._CASE_DIAGNOSTICS, name: f"{_UNREAD_SOURCE}:"},
+    )
 
     report = direct_flow.run_direct_flow_mutation_controls(repo_root=_ROOT)
 
     assert (report["admitted_mutations"], report["all_rejected"]) == ([name], False)
+
+
+def test_a_case_caught_only_by_another_check_turns_the_runner_red(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A case passes only if the check it is named for fires, not any other one."""
+    specs = direct_flow.direct_flow_mutation_specs(repo_root=_ROOT)
+    name = "solve:builder_default_changed"
+    unrelated = specs["shared_logsum:wrong_euler_gamma"]
+    monkeypatch.setattr(
+        direct_flow,
+        "_MUTATION_POPULATIONS",
+        {
+            "probe": _one_case(
+                name=name, path=unrelated["path"], source=unrelated["source"]
+            )
+        },
+    )
+
+    report = direct_flow.run_direct_flow_mutation_controls(repo_root=_ROOT)
+
+    assert (report["admitted_mutations"], report["all_rejected"]) == ([name], False), (
+        report["mutations"][name]["errors"]
+    )
+
+
+def test_every_listed_error_belongs_to_a_kept_case() -> None:
+    """The declared errors name only cases that exist, and every case has one."""
+    names = {
+        name
+        for build in direct_flow._MUTATION_POPULATIONS.values()
+        for name in build(repo_root=_ROOT)
+    }
+    assert (
+        set(direct_flow._CASE_DIAGNOSTICS) - names,
+        {name for name in names if not direct_flow._mutation_diagnostic(name)},
+    ) == (set(), set())
 
 
 @pytest.fixture

@@ -44,6 +44,18 @@ _PROFILED_HELPER_MUTATIONS = {
         ),
     ),
 }
+# The start of the error each profiled case is named for.
+_PROFILED_HELPER_DIAGNOSTICS = {
+    "simulation_entry:fixed_solve_inventory_omitted": (
+        "backward output-layout transport: fixed owner inputs changed"
+    ),
+    "simulation_entry:fixed_solve_inputs_rebound": (
+        "backward output-layout transport: retained caller inputs rebound"
+    ),
+    "solution_runtime:fixed_source_owners_omitted": (
+        "backward output-layout transport: fixed owner inputs changed"
+    ),
+}
 
 
 @pytest.fixture(scope="module")
@@ -125,7 +137,7 @@ def test_program_mutation_is_rejected_after_code_seals_are_refreshed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each transport defect fails its own statement check after the code reseal."""
+    """Each transport defect fails the check it is named for after the code reseal."""
     root = Path(__file__).parents[1]
     sources = clean_corridor_sources
     for relative in sources:
@@ -142,7 +154,13 @@ def test_program_mutation_is_rejected_after_code_seals_are_refreshed(
 
     result = verify_direct_candidate_flow(repo_root=tmp_path)
 
-    assert result["offending_paths"] == [spec["path"]], result["errors"]
+    diagnostic = _PROFILED_HELPER_DIAGNOSTICS.get(mutation) or (
+        direct_flow._mutation_diagnostic(mutation)
+    )
+    assert (
+        result["offending_paths"],
+        any(error.startswith(diagnostic) for error in result["errors"]),
+    ) == ([spec["path"]], True), result["errors"]
 
 
 type RepositoryRelativePath = str

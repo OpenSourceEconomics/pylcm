@@ -39,9 +39,9 @@ The only allowed representation change is the collective split of the trailing
 member axis, exactly ``Q_arr[..., index]`` for every enumerated member.
 It cannot select, reorder, or mask an action axis. The common feasibility array
 is passed by identity. The shared axis-move, flatten, scalarization, full argmax,
-collective delegation, and value-gather bodies are pinned as exact AST shapes,
+collective delegation, and value-gather bodies are checked as exact AST shapes,
 so moving a filter into a helper does not evade the route proof. The shared
-logsum and taste-noise helpers are pinned too.
+logsum and taste-noise helpers are checked too.
 """
 
 # Exact production and mutation snippets intentionally preserve long source lines.
@@ -1841,7 +1841,7 @@ def _exact_collective_body(*, body: list[ast.stmt], simulate: bool) -> bool:
 
 
 def _candidate_value_projection(tree: ast.Module) -> ast.Module:
-    """Expose ordinary Q/F identity beneath independently pinned status transport.
+    """Expose ordinary Q/F identity beneath independently checked status transport.
 
     Only exact status wrappers are erased; candidate-changing expressions remain
     visible to the route proof and its mutation corpus.
@@ -4188,11 +4188,11 @@ return a.transpose((*front_axes, *axes))
     return errors
 
 
-# Each module name a pinned collective or decider body reads, and the one binding
+# Each module name a checked collective or decider body reads, and the one binding
 # it must resolve to: a builtin the module never binds, or the exact import or
-# definition. Name resolution is outside every body digest, so a `def`, import,
-# assignment or `global` write that rebinds one of these changes the readout
-# while the bodies stay byte-identical.
+# definition. The statement checks read the bodies, not name resolution, so a
+# `def`, import, assignment or `global` write that rebinds one of these changes the
+# readout while the bodies stay unchanged.
 _COLLECTIVE_BODIES = frozenset(
     {
         "collective_argmax_and_readout",
@@ -5498,7 +5498,7 @@ _SUPPLEMENTAL_SOURCE_MUTATIONS = {
 def supplemental_direct_flow_mutation_specs(
     *, repo_root: Path
 ) -> dict[str, dict[str, str]]:
-    """Build explicit source controls outside the pinned compatibility registry."""
+    """Build explicit source controls outside the main registry."""
     specs = {}
     for name, (relative, old, new) in _SUPPLEMENTAL_SOURCE_MUTATIONS.items():
         original = (repo_root / relative).read_text(encoding="utf-8")
@@ -5511,7 +5511,7 @@ def supplemental_direct_flow_mutation_specs(
 
 
 def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Return the pinned candidate-transport mutation registry."""
+    """Return the candidate-transport mutation registry."""
     root = repo_root.resolve()
     max_source = (root / MAX_Q_SOURCE).read_text(encoding="utf-8")
     argmax_source = (root / ARGMAX_SOURCE).read_text(encoding="utf-8")
@@ -6271,6 +6271,7 @@ def run_direct_flow_mutation_controls(*, repo_root: Path) -> DirectMutationContr
         if overlap:
             raise ValueError(f"mutation names in two populations: {sorted(overlap)}")
         specs |= population
+    diagnostics = {name: _mutation_diagnostic(name) for name in specs}
     cases: dict[str, MutationCase] = {}
     with tempfile.TemporaryDirectory() as raw:
         temp_root = Path(raw) / "repo"
@@ -6289,7 +6290,6 @@ def run_direct_flow_mutation_controls(*, repo_root: Path) -> DirectMutationContr
             finally:
                 _SOURCE_SEALS[relative] = original_seal
                 target.write_text(originals[relative], encoding="utf-8")
-            diagnostic = _mutation_diagnostic(name)
             cases[name] = {
                 "path": relative,
                 "rejected": (
@@ -6298,11 +6298,9 @@ def run_direct_flow_mutation_controls(*, repo_root: Path) -> DirectMutationContr
                     and not any(
                         "source seal mismatch" in error for error in result["errors"]
                     )
-                    and (
-                        diagnostic is None
-                        or any(
-                            error.startswith(diagnostic) for error in result["errors"]
-                        )
+                    and any(
+                        error.startswith(diagnostics[name])
+                        for error in result["errors"]
                     )
                 ),
                 "errors": result["errors"],
@@ -6321,15 +6319,17 @@ def run_direct_flow_mutation_controls(*, repo_root: Path) -> DirectMutationContr
     }
 
 
-def _mutation_diagnostic(name: str) -> str | None:
-    """Return the start of the error a case is named for, where its family has one."""
+def _mutation_diagnostic(name: str) -> str:
+    """Return the start of the error a case is named for."""
     if name.startswith("final_nested:"):
         return _final_nested_primary_diagnostic(name=name)
     if name.startswith("child_native:"):
         return _CHILD_NATIVE_DIAGNOSTIC
     if name.startswith("decoupled_bound:"):
         return "Decoupled bound metadata:"
-    return _RETAINED_PREFIX_DIAGNOSTICS.get(name)
+    if name not in _CASE_DIAGNOSTICS:
+        raise ValueError(f"{name}: no declared error; add it to _CASE_DIAGNOSTICS")
+    return _CASE_DIAGNOSTICS[name]
 
 
 def _decoupled_metadata_binding(
@@ -6592,7 +6592,149 @@ _RETAINED_PREFIX_STUB_MUTATIONS = {
         "swap",
     ),
 }
-_RETAINED_PREFIX_DIAGNOSTICS = {
+# The start of the error each kept case is named for. A case passes only when this
+# error is among the verifier's errors; another check firing is not enough.
+_CASE_DIAGNOSTICS = {
+    "caller_simulate:attribute_simulation_phase": "simulate caller: certified program bundle is not published",
+    "caller_simulate:live_taste_flag_rebinding": "simulate caller: live taste/program bindings changed",
+    "caller_simulate:published_empty_mapping": "simulate caller: certified program bundle is not published",
+    "candidate_materialization:grid_base_intercepts_to_jax": "grid base: Grid may contain only its docstring and the abstract coordinate materializer",
+    "collective_simulate:action_axis_slice": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:attribute_collective_argmax": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:candidate_index_0": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:candidate_index_1": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:candidate_index_2": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:candidate_index_3": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:candidate_index_4": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:candidate_index_5": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:mt9_rank_permutation": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:q_gap": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:shape_axis": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_solve:attribute_collective_readout": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:candidate_index_0": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:candidate_index_1": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:candidate_index_2": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:candidate_index_3": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:candidate_index_4": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:candidate_index_5": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:inline_feasibility_transform": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:q_order": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:support_size": "solve: household corridor contains a non-allowlisted transformation",
+    "feasibility_summary:empty_count_reversed": "native feasibility summary: producer value or counters changed",
+    "feasibility_summary:published_value_changed": "native feasibility summary: producer value or counters changed",
+    "native_graph:duplicate_core_authority": "solve caller native program graph: _GridSearchPeriodKernel class surface changed",
+    "native_graph:duplicate_legacy_builder_authority": "solve caller native program graph: _GridSearchPeriodKernel class surface changed",
+    "native_graph:duplicate_legacy_cores_authority": "solve caller native program graph: _GridSearchPeriodKernel class surface changed",
+    "native_graph:duplicate_streamed_core_authority": "solve caller native program graph: _GridSearchPeriodKernel class surface changed",
+    "native_graph:duplicate_unwrapped_core_authority": "solve caller native program graph: _GridSearchPeriodKernel class surface changed",
+    "shared_argmax:axis_reorder": "argmax reducer: action-axis move is not the exact order-preserving representation change",
+    "shared_argmax:flatten_drop_last": "argmax reducer: action-axis flatten is not the exact shape-only representation change",
+    "shared_collective:action_axis_prefix": "collective reducer: household argmax/readout differs from the exact allowlisted flow",
+    "shared_collective:argmax_module_shadow": "collective reducer: module-level rebinding is not allowlisted",
+    "shared_collective:early_candidate_return": "collective reducer: household argmax/readout differs from the exact allowlisted flow",
+    "shared_collective:feasibility_inline_filter": "collective reducer: household argmax/readout differs from the exact allowlisted flow",
+    "shared_collective:gather_next_candidate": "collective reducer: household argmax/readout differs from the exact allowlisted flow",
+    "shared_collective:q_gap_filter": "collective reducer: household argmax/readout differs from the exact allowlisted flow",
+    "shared_engine:action_order_reversed": "state-action space: StateActionSpace.action_names no longer publishes the full ordered candidate mapping",
+    "shared_engine:actions_drop_last_candidate": "state-action space: StateActionSpace.actions no longer publishes the full ordered candidate mapping",
+    "shared_engine:replace_drops_inherited_candidates": "state-action space: replace no longer preserves every inherited action mapping unless that mapping is explicitly replaced",
+    "shared_logsum:axis_prefix": "logsum reducer: executable body differs from the exact full-value flow",
+    "shared_logsum:import_rebinding": "logsum reducer: module-level rebinding is not allowlisted",
+    "shared_logsum:q_gap_filter": "logsum reducer: executable body differs from the exact full-value flow",
+    "shared_logsum:rank_early_return": "logsum reducer: executable body differs from the exact full-value flow",
+    "shared_logsum:softmax_slice": "logsum reducer: executable body differs from the exact full-value flow",
+    "shared_logsum:support_filter": "logsum reducer: executable body differs from the exact full-value flow",
+    "shared_logsum:value_slice": "logsum reducer: executable body differs from the exact full-value flow",
+    "shared_logsum:wrong_euler_gamma": "logsum reducer: Euler-Gamma centering constant changed",
+    "shared_max:productmap_module_shadow": "max-Q builders: critical module bindings changed: {'productmap': (2, 1)}",
+    "shared_taste_noise:batched_independent_draw": "taste noise: body is not one scaled mean-zero Gumbel draw per cell",
+    "shared_taste_noise:cast_import_replaced": "taste noise: JAX/logsum import bindings changed",
+    "shared_taste_noise:first_candidate_zeroed": "taste noise: body is not one scaled mean-zero Gumbel draw per cell",
+    "shared_taste_noise:permuted_draw": "taste noise: body is not one scaled mean-zero Gumbel draw per cell",
+    "shared_taste_noise:shared_draw": "taste noise: body is not one scaled mean-zero Gumbel draw per cell",
+    "shared_taste_noise:wrong_scale": "taste noise: body is not one scaled mean-zero Gumbel draw per cell",
+    "simulate:action_names_rebinding": "get_argmax_and_max_Q_over_a: pre-guard Q/action wiring differs from the allowlist",
+    "simulate:attribute_productmap": "get_argmax_and_max_Q_over_a: action productmap is wrapped, filtered, batched, or does not consume the original Q_and_F",
+    "simulate:builder_decorator_wrapper": "get_argmax_and_max_Q_over_a: builder decorators are not allowlisted",
+    "simulate:builder_default_changed": "get_argmax_and_max_Q_over_a: builder signature or defaults changed",
+    "simulate:return_bypasses_certified_reducer": "get_argmax_and_max_Q_over_a: certified reducer is not the exact mapped/returned route",
+    "simulate:wrapped_productmap_input": "get_argmax_and_max_Q_over_a: action productmap is wrapped, filtered, batched, or does not consume the original Q_and_F",
+    "simulation_state_action_space:caller_drops_inherited_candidates": "simulation state-action caller: adapter does not receive the exact params-completed base",
+    "simulation_state_action_space:drops_inherited_candidates": "simulation state-action adapter: completed base actions are not preserved exactly while current states are installed",
+    "solve:action_names_rebinding": "get_max_Q_over_a: pre-guard Q/action wiring differs from the allowlist",
+    "solve:attribute_productmap": "get_max_Q_over_a: action productmap is wrapped, filtered, batched, or does not consume the original Q_and_F",
+    "solve:builder_decorator_wrapper": "get_max_Q_over_a: builder decorators are not allowlisted",
+    "solve:builder_default_changed": "get_max_Q_over_a: builder signature or defaults changed",
+    "solve:dormant_certified_reducer": "get_max_Q_over_a: certified reducer is not the exact mapped/returned route",
+    "solve:wrapped_productmap_input": "get_max_Q_over_a: action productmap is wrapped, filtered, batched, or does not consume the original Q_and_F",
+    "streaming_classifier:category_suffix_selected": "solve caller: action-streaming disposition contract changed",
+    "streaming_classifier:ev1_reason_changed": "solve caller: action-streaming disposition contract changed",
+    "streaming_collective_hard_max:signed_zero_normalization_bypassed": "argmax reducer: the lexicographic household reduction changed",
+    "taste_shock_simulate:all_feasible": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:attribute_q_and_f": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:attribute_with_signature": "taste-shock simulate: the taste-shock arm of 'get_argmax_and_max_Q_over_a' does not bind 'argmax_and_max_Q_over_a' to one signature-wrapped kernel",
+    "taste_shock_simulate:candidate_index_0": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:candidate_index_1": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:candidate_index_2": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:candidate_index_3": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:candidate_index_4": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:candidate_index_5": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:captured_axis_rebinding": "get_argmax_and_max_Q_over_a: taste-route guard or discrete-axis count is rebound",
+    "taste_shock_simulate:continuous_axis_mismatch": "decider reducer: decider choice differs from the exact allowlisted flow",
+    "taste_shock_simulate:discrete_slice": "household taste helpers: simulated draw differs from the exact allowlisted flow",
+    "taste_shock_simulate:inline_f_transform": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:inline_q_transform": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:intermediate_support": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:mt10_rank_permutation": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:noise_shape": "household taste helpers: simulated draw differs from the exact allowlisted flow",
+    "taste_shock_simulate:noisy_value_return": "household taste helpers: simulated draw differs from the exact allowlisted flow",
+    "taste_shock_simulate:q_gap": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:q_order": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:reshape_drop": "decider reducer: decider choice differs from the exact allowlisted flow",
+    "taste_shock_simulate:shape_axis": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:support_size": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:wrong_continuous_count": "decider reducer: decider choice differs from the exact allowlisted flow",
+    "taste_shock_simulate:wrong_continuous_index": "household taste helpers: simulated draw differs from the exact allowlisted flow",
+    "taste_shock_simulate:wrong_discrete_count": "decider reducer: decider choice differs from the exact allowlisted flow",
+    "taste_shock_simulate:wrong_stride": "household taste helpers: simulated draw differs from the exact allowlisted flow",
+    "taste_shock_solve:all_feasible": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:attribute_q_and_f": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:attribute_with_signature": "taste-shock solve: the taste-shock arm of 'get_max_Q_over_a' does not bind 'max_Q_over_a' to one signature-wrapped kernel",
+    "taste_shock_solve:candidate_index_0": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:candidate_index_1": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:candidate_index_2": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:candidate_index_3": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:candidate_index_4": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:candidate_index_5": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:captured_axis_rebinding": "get_max_Q_over_a: taste-route guard or discrete-axis count is rebound",
+    "taste_shock_solve:continuous_axis_prefix": "decider reducer: decider choice differs from the exact allowlisted flow",
+    "taste_shock_solve:continuous_max_slice": "decider reducer: decider choice differs from the exact allowlisted flow",
+    "taste_shock_solve:inline_f_transform": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:inline_q_transform": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:intermediate_support": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:logsum_axis_prefix": "decider reducer: expected values differs from the exact allowlisted flow",
+    "taste_shock_solve:logsum_value_slice": "decider reducer: expected values differs from the exact allowlisted flow",
+    "taste_shock_solve:q_gap": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:q_order": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:scale_transform": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:shape_axis": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:support_size": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:wrong_return": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "terminal_wrapper:duplicate_legacy_authority": "terminal output-layout wrapper: _TerminalCarryPeriodKernel class surface changed",
+    "current_iid:detour_host_replay_status": "current IID adapter: replay omits mandatory integrity",
+    "current_iid:detour_host_solve_status": "current IID adapter: solve forwarding or mandatory integrity changed",
+    "current_iid:missing_implementation_proof": "current IID adapter: expected one top-level class '_CurrentIIDDraw', found 0",
+    "current_iid:omit_dense_wrap": "current IID adapter: get_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "current_iid:omit_publication_status": "current IID adapter: solve publication omits mandatory integrity",
+    "current_iid:omit_replay_status": "current IID adapter: _replay_output forwarding or mandatory integrity changed",
+    "current_iid:omit_solve_status": "current IID adapter: _integrate_nodes forwarding or mandatory integrity changed",
+    "current_iid:omit_stream_wrap": "current IID adapter: get_streaming_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "current_iid:rewire_dense_reducer": "current IID adapter: get_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "current_iid:rewire_physical_reducer": "current IID adapter: _CurrentIIDExpectation.__call__ forwarding or mandatory integrity changed",
+    "current_iid:rewire_stream_reducer": "current IID adapter: get_streaming_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "current_iid:wrong_dense_guard": "current IID adapter: get_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "current_iid:wrong_stream_guard": "current IID adapter: get_streaming_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "type_local_decision:reducer_reads_ordinary_q_and_f": "simulate caller: live type_local_per_agent_decisions transport changed",
     "retained_prefix:multi_stub_type": "retained DC/NB dependency: "
     "nbegm_multi_interval_step_savings "
     "overload declarations changed",
