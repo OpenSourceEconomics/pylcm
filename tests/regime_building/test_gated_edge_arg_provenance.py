@@ -56,6 +56,8 @@ from _lcm.regime_building.collective import NO_ROLE
 from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.gated_edges import (
     SOURCE_PARAMS,
+    TARGET_PARAMS,
+    EdgeArgProvenance,
     _fence_edge_consumer,
     _with_qualified_params,
 )
@@ -1417,3 +1419,26 @@ def test_gate_param_named_like_an_engine_argument_solves_from_its_slot(
     )
     # Must not raise.
     _solve_fixture(spec=_make_gated_source_regimes(gate), flat_params=flat_params)
+
+
+@pytest.mark.parametrize("names", [("alpha", "beta"), ("beta", "alpha")])
+def test_binding_names_every_missing_provenance_parameter(
+    names: tuple[str, str],
+) -> None:
+    """One error names every parameter the edge callable needs and is not given."""
+    provenance = EdgeArgProvenance(
+        states=frozenset(),
+        params=frozendict({f"target_{name}": (TARGET_PARAMS, name) for name in names}),
+    )
+    with pytest.raises(KeyError) as info:
+        bind_provenance_params(
+            provenance=provenance,
+            flat_params=frozendict({"target": frozendict()}),
+            source_name="src",
+            target_name="target",
+        )
+    assert re.search(
+        r"params\['target'\]\['alpha'\].*params\['target'\]\['beta'\]",
+        str(info.value),
+        flags=re.DOTALL,
+    )

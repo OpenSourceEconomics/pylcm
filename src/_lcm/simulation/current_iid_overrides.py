@@ -18,6 +18,8 @@ from _lcm.typing import (
     RegimeNamesToIds,
     frozen_host_array,
 )
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import InvalidInitialConditionsError, InvalidSimulationInputError
 from lcm.shocks import (
     BaseInnovations,
@@ -68,7 +70,7 @@ class CurrentIIDOverrides:
         )
 
 
-def split_current_iid_inputs(  # noqa: C901, PLR0912 - distinct entry/path boundaries
+def split_current_iid_inputs(
     *,
     initial: SimulationInitialConditionsInput | pd.DataFrame,
     paths: ShockPathsInput | None,
@@ -79,8 +81,12 @@ def split_current_iid_inputs(  # noqa: C901, PLR0912 - distinct entry/path bound
     frozendict[ShockName, ShockOverride],
     frozendict[StateName, jax.Array | np.ndarray],
 ]:
-    """Extract current tags before state encoding, refusing ambiguous raw values."""
-    entries = {}
+    """Extract current tags before state encoding, refusing ambiguous raw values.
+
+    A named shock must carry a tag and only a named shock may carry one. Every
+    entry refusal is raised before any path refusal.
+    """
+    entries: frozendict[ShockName, ShockOverride] = frozendict()
     if isinstance(initial, pd.DataFrame):
         if names & set(initial.columns):
             raise InvalidInitialConditionsError(
@@ -89,41 +95,57 @@ def split_current_iid_inputs(  # noqa: C901, PLR0912 - distinct entry/path bound
             )
         ordinary = initial
     else:
-        ordinary = {}
-        for name, value in initial.items():
-            if name in names:
-                if not isinstance(value, BaseInnovations | PhysicalValues):
-                    raise InvalidInitialConditionsError(
-                        f"Current-IID entry {name!r} requires BaseInnovations "
-                        "or PhysicalValues."
-                    )
-                entries[name] = value
-            elif isinstance(value, BaseInnovations | PhysicalValues):
-                raise InvalidInitialConditionsError(
-                    f"Tagged entry {name!r} is not a named current-IID shock."
-                )
-            else:
-                ordinary[name] = value
-    current_paths, state_paths = {}, {}
-    for name, value in (paths or {}).items():
-        if name in names:
-            if not isinstance(value, BaseInnovations | PhysicalValues):
-                raise InvalidSimulationInputError(
-                    f"Current-IID path {name!r} requires BaseInnovations "
-                    "or PhysicalValues."
-                )
-            current_paths[name] = value
-        elif isinstance(value, BaseInnovations | PhysicalValues):
-            raise InvalidSimulationInputError(
-                f"Tagged path {name!r} is not a named current-IID shock."
-            )
-        else:
-            state_paths[name] = value
+        entry_errors = tuple(
+            f"Current-IID entry {name!r} requires BaseInnovations or PhysicalValues."
+            if name in names
+            else f"Tagged entry {name!r} is not a named current-IID shock."
+            for name in in_message_order(frozenset(initial))
+            if (name in names)
+            != isinstance(initial[name], BaseInnovations | PhysicalValues)
+        )
+        if entry_errors:
+            raise InvalidInitialConditionsError(format_messages(entry_errors))
+        # Past the check, a value carries a tag exactly when it names a shock.
+        ordinary = {
+            name: value
+            for name, value in initial.items()
+            if not isinstance(value, BaseInnovations | PhysicalValues)
+        }
+        entries = frozendict(
+            {
+                name: value
+                for name, value in initial.items()
+                if isinstance(value, BaseInnovations | PhysicalValues)
+            }
+        )
+    supplied_paths = paths or frozendict()
+    path_errors = tuple(
+        f"Current-IID path {name!r} requires BaseInnovations or PhysicalValues."
+        if name in names
+        else f"Tagged path {name!r} is not a named current-IID shock."
+        for name in in_message_order(frozenset(supplied_paths))
+        if (name in names)
+        != isinstance(supplied_paths[name], BaseInnovations | PhysicalValues)
+    )
+    if path_errors:
+        raise InvalidSimulationInputError(format_messages(path_errors))
     return (
         ordinary,
-        frozendict(entries),
-        frozendict(current_paths),
-        frozendict(state_paths),
+        entries,
+        frozendict(
+            {
+                name: value
+                for name, value in supplied_paths.items()
+                if isinstance(value, BaseInnovations | PhysicalValues)
+            }
+        ),
+        frozendict(
+            {
+                name: value
+                for name, value in supplied_paths.items()
+                if not isinstance(value, BaseInnovations | PhysicalValues)
+            }
+        ),
     )
 
 
@@ -191,28 +213,25 @@ def resolve_current_iid_overrides(  # noqa: C901, PLR0912 - shapes and demanded 
         raise InvalidInitialConditionsError(
             "Current-IID entry times must be on the model clock."
         )
-    normalized_entries, normalized_paths = {}, {}
-    for source, target, dated in (
-        (entries, normalized_entries, False),
-        (paths, normalized_paths, True),
-    ):
-        for name, item in source.items():
-            values = np.asarray(item.values)
-            if dated:
-                valid_shape = (values.ndim == 1 and values.size > 0) or (
-                    values.ndim == 2  # noqa: PLR2004 - row-by-period path matrix
-                    and values.shape[0] == count
-                    and values.shape[-1] > 0
-                )
-            else:
-                valid_shape = values.ndim == 1 and values.shape[0] == count
-            if not valid_shape:
-                shape = "(periods,) or (agents, periods)" if dated else "(agents,)"
-                raise InvalidSimulationInputError(
-                    f"Current-IID {'path' if dated else 'entry'} {name!r} "
-                    f"requires shape {shape} in original row order; got {values.shape}."
-                )
-            target[name] = type(item)(values=values)
+    shape_errors = tuple(
+        f"Current-IID {'path' if dated else 'entry'} {name!r} requires shape "
+        f"{'(periods,) or (agents, periods)' if dated else '(agents,)'} in original "
+        f"row order; got {np.shape(source[name].values)}."
+        for source, dated in ((entries, False), (paths, True))
+        for name in in_message_order(source)
+        if not has_valid_override_shape(
+            shape=np.shape(source[name].values), dated=dated, n_rows=count
+        )
+    )
+    if shape_errors:
+        raise InvalidSimulationInputError(format_messages(shape_errors))
+    normalized_entries, normalized_paths = (
+        {
+            name: type(item)(values=np.asarray(item.values))
+            for name, item in source.items()
+        }
+        for source in (entries, paths)
+    )
     occupancy, starts = _agent_occupancy(
         initial_ages=initial["age"],
         regime_ids=np.asarray(initial["regime_id"]),
@@ -237,6 +256,23 @@ def resolve_current_iid_overrides(  # noqa: C901, PLR0912 - shapes and demanded 
         entries=frozendict(normalized_entries),
         paths=frozendict(normalized_paths),
         starts=read_only(starts),
+    )
+
+
+def has_valid_override_shape(
+    *, shape: tuple[int, ...], dated: bool, n_rows: int
+) -> bool:
+    """Whether a tagged entry (`dated=False`) or path (`dated=True`) has a valid shape.
+
+    An entry holds one value per original row. A path is a common bank with one value
+    per period, or a row-by-period matrix with one row per original row.
+    """
+    if not dated:
+        return shape == (n_rows,)
+    return (len(shape) == 1 and shape[0] > 0) or (
+        len(shape) == 2  # noqa: PLR2004 - row-by-period path matrix
+        and shape[0] == n_rows
+        and shape[1] > 0
     )
 
 

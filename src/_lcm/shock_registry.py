@@ -25,7 +25,7 @@ from _lcm.regime_building.value_adapter import (
 )
 from _lcm.regime_law import RegimeLaw, RegimeLaws
 from _lcm.utils.containers import in_message_order
-from _lcm.utils.error_messages import path_segment_name_errors
+from _lcm.utils.error_messages import format_messages, path_segment_name_errors
 from lcm.exceptions import (
     InvalidNameError,
     InvalidParamsError,
@@ -228,25 +228,42 @@ def bind_fixed_shock_params(
         dependencies[name] = dependencies.get(name, frozenset()) | (
             binding.callable_parameters
         )
+    selected_by_group = frozendict(
+        {
+            name: selected
+            for name, leaves in dependencies.items()
+            if (selected := (leaves & fixed_params.keys()) - registry.groups.keys())
+        }
+    )
+    group_fixed = frozendict(
+        {
+            name: value
+            for name in selected_by_group
+            if isinstance(value := fixed_params.get(name, {}), Mapping)
+        }
+    )
+    # A group whose parameters are not a mapping is refused before an ambiguous one.
+    not_mappings = tuple(
+        f"Shock group {name!r} parameters must be a mapping."
+        for name in in_message_order(selected_by_group)
+        if name not in group_fixed
+    )
+    if not_mappings:
+        raise InvalidParamsError(format_messages(not_mappings))
+    ambiguous = tuple(
+        f"Ambiguous fixed shock parameters for {name!r}: "
+        f"{sorted(duplicate)!r} supplied at model and group levels."
+        for name in in_message_order(selected_by_group)
+        if (duplicate := selected_by_group[name] & group_fixed[name].keys())
+    )
+    if ambiguous:
+        raise InvalidNameError(format_messages(ambiguous))
     bound: dict[str, UserParamsNode] = {}
     consumed: set[ParameterName] = set()
-    for name, leaves in dependencies.items():
-        selected = (leaves & fixed_params.keys()) - registry.groups.keys()
-        if not selected:
-            continue
-        group_fixed = fixed_params.get(name, {})
-        if not isinstance(group_fixed, Mapping):
-            raise InvalidParamsError(
-                f"Shock group {name!r} parameters must be a mapping."
-            )
-        if duplicate := selected & group_fixed.keys():
-            raise InvalidNameError(
-                f"Ambiguous fixed shock parameters for {name!r}: "
-                f"{sorted(duplicate)!r} supplied at model and group levels."
-            )
+    for name, selected in selected_by_group.items():
         bound[name] = frozendict(
             {
-                **group_fixed,
+                **group_fixed[name],
                 # The order in which `fixed_params` declares the parameters.
                 **{
                     parameter: value
@@ -259,7 +276,7 @@ def bind_fixed_shock_params(
     return frozendict({**fixed_params, **bound}), frozenset(consumed)
 
 
-def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific law domains
+def create_shock_registry(
     *,
     shocks: frozendict[ShockGroupName, ShockGroup],
     regimes: frozendict[RegimeName, Regime],
@@ -289,27 +306,43 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
         | frozenset(regimes)
         | {"edges", "age", "period", "CE", "V", "D", "Q", "policy"}
     )
-    for name in groups:
-        if (
-            not name.isidentifier()
+    declared_shocks = tuple(
+        name
+        for group_name in in_message_order(groups)
+        for name in groups[group_name].order
+    )
+    errors = (
+        tuple(
+            f"Shock group name {name!r} conflicts with model vocabulary."
+            for name in in_message_order(groups)
+            if not name.isidentifier()
             or path_segment_name_errors(kind="Shock group", names=(name,))
             or name in {*regimes, "edges"}
-        ):
-            raise ShockDeclarationError(
-                f"Shock group name {name!r} conflicts with model vocabulary."
+        )
+        + tuple(
+            f"Shock name {name!r} has conflicting declarations."
+            for name in in_message_order(frozenset(declared_shocks))
+            if declared_shocks.count(name) > 1
+            or name in names
+            or name.endswith("_code")
+            or path_segment_name_errors(kind="Shock", names=(name,))
+        )
+        + tuple(
+            error
+            for regime_name in in_message_order(regimes)
+            for error in _regime_shock_errors(
+                regime_name=regime_name,
+                regime=regimes[regime_name],
+                groups=groups,
+                law=laws.get(regime_name),
             )
+        )
+    )
+    if errors:
+        raise ShockDeclarationError(format_messages(errors))
     innovations: dict[ShockName, BaseInnovation] = {}
     for group_name, group in groups.items():
         for name, law in group.shocks.items():
-            if (
-                name in innovations
-                or name in names
-                or name.endswith("_code")
-                or path_segment_name_errors(kind="Shock", names=(name,))
-            ):
-                raise ShockDeclarationError(
-                    f"Shock name {name!r} has conflicting declarations."
-                )
             innovations[name] = BaseInnovation(
                 group=group_name,
                 shock=name,
@@ -324,29 +357,6 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
     )
     bindings: dict[tuple[RegimeName, Phase, ShockGroupName], ShockBinding] = {}
     for regime_name, regime in regimes.items():
-        unknown = set(regime.shocks) - groups.keys()
-        if unknown:
-            raise ShockDeclarationError(
-                f"Regime {regime_name!r} references unknown shock groups "
-                f"{sorted(unknown)!r}."
-            )
-        _fail_if_a_group_is_observed_in_part(
-            regime_name=regime_name, regime=regime, groups=groups
-        )
-        continuous_codes = frozenset(
-            f"{name}_code"
-            for group_name in regime.shocks
-            for name, law in groups[group_name].shocks.items()
-            if not isinstance(law, Discrete)
-        )
-        law = laws.get(regime_name)
-        ordinary = (law.transition, law.gated_edges) if law is not None else None
-        for func in _iter_declared_callables((regime, ordinary)):
-            if reads := set(inspect.signature(func).parameters) & continuous_codes:
-                raise ShockDeclarationError(
-                    f"{sorted(reads)!r} cannot read a continuous physical shock's "
-                    "code: a physical draw has no quadrature-node position."
-                )
         for phase in ("solve", "simulate"):
             functions = _phase_functions(regime=regime, phase=phase)
             for group_name in regime.shocks:
@@ -571,25 +581,69 @@ def _create_legacy_adapters(
     return frozendict(records)
 
 
-def _fail_if_a_group_is_observed_in_part(
+def _regime_shock_errors(
     *,
     regime_name: RegimeName,
     regime: Regime,
     groups: frozendict[ShockGroupName, ShockGroup],
-) -> None:
+    law: RegimeLaw | None,
+) -> tuple[str, ...]:
+    """Collect why one regime's shock groups and shock reads are refused."""
+    unknown = frozenset(regime.shocks) - groups.keys()
+    continuous_codes = frozenset(
+        f"{name}_code"
+        for group_name in regime.shocks
+        if group_name in groups
+        for name, shock_law in groups[group_name].shocks.items()
+        if not isinstance(shock_law, Discrete)
+    )
+    ordinary = (law.transition, law.gated_edges) if law is not None else None
+    code_reads = frozenset(
+        tuple(sorted(set(inspect.signature(func).parameters) & continuous_codes))
+        for func in _iter_declared_callables((regime, ordinary))
+    ) - {()}
+    return (
+        (
+            (
+                (
+                    f"Regime {regime_name!r} references unknown shock groups "
+                    f"{sorted(unknown)!r}."
+                ),
+            )
+            if unknown
+            else ()
+        )
+        + _group_observed_in_part_errors(
+            regime_name=regime_name, regime=regime, groups=groups
+        )
+        + tuple(
+            f"{list(reads)!r} cannot read a continuous physical shock's "
+            "code: a physical draw has no quadrature-node position."
+            for reads in in_message_order(code_reads)
+        )
+    )
+
+
+def _group_observed_in_part_errors(
+    *,
+    regime_name: RegimeName,
+    regime: Regime,
+    groups: frozendict[ShockGroupName, ShockGroup],
+) -> tuple[str, ...]:
     """Refuse a decision on the composition that observes part of a shock group."""
     observed = frozenset(
         () if regime.composition_action is None else regime.composition_action.observes
     )
-    for group_name, group in groups.items():
-        seen = observed & group.shocks.keys()
-        if seen and seen != group.shocks.keys():
-            raise ShockDeclarationError(
-                f"The composition action of {regime_name!r} observes {sorted(seen)!r} "
-                "of shock "
-                f"group {group_name!r} but not {sorted(group.shocks.keys() - seen)!r}:"
-                " a group is observed whole or not at all."
-            )
+    return tuple(
+        f"The composition action of {regime_name!r} observes {sorted(seen)!r} "
+        "of shock "
+        f"group {group_name!r} but not "
+        f"{sorted(groups[group_name].shocks.keys() - seen)!r}:"
+        " a group is observed whole or not at all."
+        for group_name in in_message_order(groups)
+        if (seen := observed & groups[group_name].shocks.keys())
+        and seen != groups[group_name].shocks.keys()
+    )
 
 
 def _fail_if_shock_reads_are_unlowered(

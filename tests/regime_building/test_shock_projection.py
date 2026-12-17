@@ -1347,3 +1347,63 @@ def test_pair_values_use_the_law_of_the_regime_that_draws_the_observed_group() -
         np.broadcast_to(np.asarray(by_kept_1)[:, None], (2, 2)),
         decimal=DECIMAL_PRECISION,
     )
+
+
+def _two_group_bindings() -> frozendict[str, ShockBinding]:
+    regime = Regime(
+        states={"state": LinSpacedGrid(start=0, stop=1, n_points=2)},
+        functions={"utility": _payoff},
+        shocks=("first", "second"),
+    )
+    registry = create_shock_registry(
+        shocks=frozendict(
+            {
+                name: ShockGroup(
+                    shocks={shock: Discrete(categories=_Outcome, probs=_probabilities)},
+                    nodes=Product(),
+                )
+                for name, shock in (("first", "eps"), ("second", "eta"))
+            }
+        ),
+        regimes=frozendict({"alive": regime}),
+        legacy_regimes=frozendict({"alive": regime}),
+        model_states=frozendict(),
+    )
+    return frozendict(
+        {
+            name: registry.bindings["alive", "solve", name]
+            for name in ("first", "second")
+        }
+    )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_every_observed_shock_whose_law_reads_a_changed_state_is_named(
+    *, reverse: bool
+) -> None:
+    """One error names every observed shock whose law reads a changed state."""
+    bindings = _two_group_bindings()
+    ordered = frozendict(
+        {
+            name: bindings[name]
+            for name in (("second", "first") if reverse else ("first", "second"))
+        }
+    )
+    with pytest.raises(ShockDeclarationError) as info:
+        _validator()(
+            source="home",
+            target="alive",
+            physical_inputs=frozenset({"eps", "eta"}),
+            source_physical_inputs=frozenset({"eps", "eta"}),
+            projection=frozendict({"state": _changed}),
+            source_bindings=ordered,
+            target_bindings=ordered,
+            source_domains=bindings["first"].state_domains,
+            target_domains=bindings["first"].state_domains,
+        )
+    assert re.search(
+        r"shock 'eps' of group 'first'.*reads state 'state'"
+        r".*shock 'eta' of group 'second'.*reads state 'state'",
+        str(info.value),
+        flags=re.DOTALL,
+    )

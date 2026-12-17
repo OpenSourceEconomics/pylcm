@@ -36,6 +36,7 @@ from _lcm.processes.iid import _IIDProcess
 from _lcm.shock_registry import ShockBinding
 from _lcm.simulation.agent_groups import AgentRows
 from _lcm.simulation.current_iid_overrides import (
+    has_valid_override_shape,
     split_current_iid_inputs,
 )
 from _lcm.simulation.initial_conditions import resolve_initial_periods
@@ -52,7 +53,8 @@ from _lcm.typing import (
     frozen_host_array,
     read_only_host_array,
 )
-from _lcm.utils.containers import by_position
+from _lcm.utils.containers import by_position, in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm._solver_api.contract import ValueArraySchema
 from lcm._solver_api.identity import AxisDescriptor, AxisRole
 from lcm._solver_api.result import _NODE_AXIS_SOLUTION, SolutionResult
@@ -120,32 +122,34 @@ class NodeAxisInputs:
     """The original scientific clock, retaining its canonical dtype."""
 
     def __post_init__(self) -> None:
-        for field_name, dated, inputs in (
+        tagged = (
             ("entries", False, self.entries),
             ("paths", True, self.paths),
-        ):
-            normalized = {}
-            for name, item in inputs.items():
-                values = read_only_host_array(value=item.values)
-                valid = (
-                    (
-                        (values.ndim == 1 and values.size > 0)
-                        or (
-                            values.ndim == 2  # noqa: PLR2004 - agent-by-period bank
-                            and values.shape[0] == len(self.starts)
-                            and values.shape[1] > 0
-                        )
-                    )
-                    if dated
-                    else values.shape == (len(self.starts),)
-                )
-                if not valid:
-                    raise InvalidSimulationInputError(
-                        f"Current-IID {'path' if dated else 'entry'} {name!r} "
-                        f"has invalid shape {values.shape}."
-                    )
-                normalized[name] = type(item)(values=values)
-            object.__setattr__(self, field_name, frozendict(normalized))
+        )
+        errors = tuple(
+            f"Current-IID {'path' if dated else 'entry'} {name!r} "
+            f"has invalid shape {np.shape(inputs[name].values)}."
+            for _, dated, inputs in tagged
+            for name in in_message_order(inputs)
+            if not has_valid_override_shape(
+                shape=np.shape(inputs[name].values),
+                dated=dated,
+                n_rows=len(self.starts),
+            )
+        )
+        if errors:
+            raise InvalidSimulationInputError(format_messages(errors))
+        for field_name, _, inputs in tagged:
+            object.__setattr__(
+                self,
+                field_name,
+                frozendict(
+                    {
+                        name: type(item)(values=read_only_host_array(value=item.values))
+                        for name, item in inputs.items()
+                    }
+                ),
+            )
 
     def realise(
         self,
@@ -163,33 +167,53 @@ class NodeAxisInputs:
         Returns the physical values with the memory holding them.
         """
         rows = np.minimum(rows, len(self.starts) - 1)
+        readers_by_group = frozendict(
+            {
+                group_name: tuple(
+                    regime_names_to_ids[name]
+                    for name in by_position(
+                        items=self.regime_shocks,
+                        position=lambda name: regime_names_to_ids[name],
+                    )
+                    if group_name in self.regime_shocks[name]
+                )
+                for group_name in self.groups
+            }
+        )
+
+        def consumed_by(*, group_name: ShockGroupName, name: ShockName) -> np.ndarray:
+            return np.isin(
+                regime_ids,
+                readers_by_group[group_name]
+                if read_targets is None
+                else read_targets.get(name, ()),
+            )
+
+        # Check every path before the first producer runs: a refusal never follows
+        # a producer that has already charged `memory`.
+        errors = tuple(
+            f"Current-IID path {name!r} does not cover a consumed period."
+            for group_name in in_message_order(self.groups)
+            for name in self.groups[group_name].order
+            if name in self.paths
+            and np.any(
+                consumed_by(group_name=group_name, name=name)
+                & (periods >= np.shape(self.paths[name].values)[-1])
+            )
+        )
+        if errors:
+            raise InvalidSimulationInputError(format_messages(errors))
         physical = {}
         for group_name, group in self.groups.items():
-            readers = tuple(
-                regime_names_to_ids[name]
-                for name in by_position(
-                    items=self.regime_shocks,
-                    position=lambda name: regime_names_to_ids[name],
-                )
-                if group_name in self.regime_shocks[name]
-            )
             supplied, active, kinds = {}, {}, {}
             for name in group.order:
-                consumed = np.isin(
-                    regime_ids,
-                    readers if read_targets is None else read_targets.get(name, ()),
-                )
+                consumed = consumed_by(group_name=group_name, name=name)
                 item = self.paths.get(name, self.entries.get(name))
                 if item is None:
                     continue
                 payload = np.asarray(item.values)
                 if name in self.paths:
                     covered = periods < payload.shape[-1]
-                    if np.any(consumed & ~covered):
-                        raise InvalidSimulationInputError(
-                            f"Current-IID path {name!r} does not cover "
-                            "a consumed period."
-                        )
                     columns = np.minimum(periods, payload.shape[-1] - 1)
                     values = (
                         payload[columns]

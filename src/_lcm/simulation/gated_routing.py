@@ -127,6 +127,8 @@ from _lcm.typing import (
     RegimeNamesToIds,
     StatesPerRegime,
 )
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.typing import (
     Bool1D,
     ContinuousState,
@@ -852,29 +854,38 @@ def bind_provenance_params(
     merged here: each exposed leaf is looked up in exactly one namespace.
 
     Raises:
-        KeyError: A namespace does not carry a qname the callable declares.
+        KeyError: A namespace does not carry a qname the callable declares. One
+            error names every missing parameter.
     """
-    params_of_namespace = {
-        SOURCE_PARAMS: edge_params(flat_params, source=source_name),
-        TARGET_PARAMS: regime_kernel_params(flat_params, regime_name=target_name),
-    }
-    bound: dict[ReferenceName, ParamsLeaf] = {}
-    for exposed, (namespace, qname) in provenance.params.items():
-        namespace_params = params_of_namespace[namespace]
-        if qname not in namespace_params:
-            where = (
-                edge_user_path(source=source_name, key=qname)
-                if namespace == SOURCE_PARAMS
-                else user_path(path=(target_name, *tree_path_from_qname(qname)))
-            )
-            msg = (
-                f"A gated edge '{source_name}' -> '{target_name}' needs the "
-                f"{namespace} parameter {where}, which is not supplied (present: "
-                f"{sorted(namespace_params)})."
-            )
-            raise KeyError(msg)
-        bound[exposed] = namespace_params[qname]
-    return frozendict(bound)
+    params_of_namespace = frozendict(
+        {
+            SOURCE_PARAMS: edge_params(flat_params, source=source_name),
+            TARGET_PARAMS: regime_kernel_params(flat_params, regime_name=target_name),
+        }
+    )
+    errors = tuple(
+        f"A gated edge '{source_name}' -> '{target_name}' needs the "
+        f"{namespace} parameter {where}, which is not supplied (present: "
+        f"{sorted(params_of_namespace[namespace])})."
+        for namespace, qname in (
+            provenance.params[exposed]
+            for exposed in in_message_order(provenance.params)
+        )
+        if qname not in params_of_namespace[namespace]
+        for where in (
+            edge_user_path(source=source_name, key=qname)
+            if namespace == SOURCE_PARAMS
+            else user_path(path=(target_name, *tree_path_from_qname(qname))),
+        )
+    )
+    if errors:
+        raise KeyError(format_messages(errors))
+    return frozendict(
+        {
+            exposed: params_of_namespace[namespace][qname]
+            for exposed, (namespace, qname) in provenance.params.items()
+        }
+    )
 
 
 def _call_vmapped_with_accepted_kwargs(

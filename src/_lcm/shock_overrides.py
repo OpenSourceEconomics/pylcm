@@ -15,6 +15,8 @@ from jax.scipy.special import ndtr, ndtri
 
 from _lcm.processes.base import sealed
 from _lcm.typing import PytreeChild, ReadOnlyBoolHostArray, ReadOnlyHostArray
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ShockDeclarationError
 from lcm.shocks import (
     BaseInnovations,
@@ -118,6 +120,19 @@ class OverrideBases(NamedTuple):
     requires_witness: BoolND
 
 
+def _fail_if_overrides_are_unknown(
+    *, group: ShockGroup, overrides: frozendict[ShockName, ShockOverride]
+) -> None:
+    """Refuse every override that names no shock of the group."""
+    unknown = tuple(
+        f"Unknown shock override {name!r}."
+        for name in in_message_order(overrides)
+        if name not in group.shocks
+    )
+    if unknown:
+        raise ShockDeclarationError(format_messages(unknown))
+
+
 def apply_overrides(  # noqa: C901 - scalar law/support cases and dated activation
     *,
     group: ShockGroup,
@@ -171,10 +186,9 @@ def apply_overrides(  # noqa: C901 - scalar law/support cases and dated activati
     elif partial_physical:
         valid &= identity
     requires_witness = jnp.asarray(a=False)
+    _fail_if_overrides_are_unknown(group=group, overrides=overrides)
     coordinates, informative = {}, {}
     for name, item in overrides.items():
-        if name not in group.shocks:
-            raise ShockDeclarationError(f"Unknown shock override {name!r}.")
         if not isinstance(item, BaseInnovations | PhysicalValues):
             raise ShockDeclarationError(
                 "Shock inputs require BaseInnovations or PhysicalValues."

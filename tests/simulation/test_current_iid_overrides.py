@@ -1,5 +1,6 @@
 """Public tagged current innovations preserve original rows and producing laws."""
 
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
+from _lcm.simulation.current_iid_overrides import split_current_iid_inputs
 from _lcm.simulation.entry_inputs import capture_simulation_entry_inputs
 from lcm import (
     DiscreteGrid,
@@ -23,6 +25,7 @@ from lcm import (
 )
 from lcm.exceptions import (
     ExecutionPlanningError,
+    InvalidInitialConditionsError,
     InvalidSimulationInputError,
     ShockDeclarationError,
 )
@@ -705,3 +708,67 @@ def test_discrete_override_labels_codes_and_saved_raw_values(
         np.testing.assert_array_equal(
             loaded.raw_results[regime_name][period].shocks["eps"], values
         )
+
+
+def _tag(*, tagged: bool) -> BaseInnovations | np.ndarray:
+    values = np.zeros(1, dtype=jnp.asarray(0.0).dtype)
+    return BaseInnovations(values=values) if tagged else values
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("names", [("eps", "spare"), ("spare", "eps")])
+@pytest.mark.parametrize("where", ["entry", "path"])
+def test_every_mistagged_current_iid_input_is_named(
+    *, names: tuple[str, str], where: str
+) -> None:
+    """One error names every untagged named shock and every tagged other name."""
+    supplied = {name: _tag(tagged=name == "spare") for name in names}
+    with pytest.raises(
+        InvalidInitialConditionsError
+        if where == "entry"
+        else InvalidSimulationInputError
+    ) as info:
+        split_current_iid_inputs(
+            initial=supplied if where == "entry" else {},
+            paths=supplied if where == "path" else None,
+            names=frozenset({"eps"}),
+        )
+    assert re.search(
+        rf"{where} 'eps' requires BaseInnovations.*Tagged {where} 'spare' is not",
+        str(info.value),
+        flags=re.DOTALL,
+    )
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("names", [("eps", "eta"), ("eta", "eps")])
+def test_every_current_iid_path_of_invalid_shape_is_named(
+    names: tuple[str, str],
+) -> None:
+    """One error names every tagged path whose shape fits no path layout."""
+    group = ShockGroup(
+        shocks={name: Normal(mu=1, sigma=1) for name in names},
+        order=names,
+        nodes=MonteCarlo(2, seed=7),
+    )
+    with pytest.raises(InvalidSimulationInputError) as info:
+        _model(group=group).simulate(
+            params={"discount_factor": 0.5},
+            initial_conditions={
+                "period": np.zeros(1, dtype=np.int32),
+                "regime_id": np.zeros(1, dtype=np.int32),
+            },
+            shock_paths={
+                name: BaseInnovations(
+                    values=np.ones((4, 3), dtype=jnp.asarray(0.0).dtype)
+                )
+                for name in names
+            },
+            log_level="off",
+            runtime_checks=False,
+        )
+    assert re.search(
+        r"path 'eps' requires shape.*path 'eta' requires shape",
+        str(info.value),
+        flags=re.DOTALL,
+    )

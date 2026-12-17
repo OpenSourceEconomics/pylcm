@@ -14,6 +14,8 @@ from _lcm.dtypes import canonical_float_dtype
 from _lcm.grids import Grid
 from _lcm.processes.joint_normal import compiled_covariance_factor
 from _lcm.typing import FlatRegimeParams, RegimeNamesToIds
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.collective import CollectiveUtility
 from lcm.exceptions import (
     GridInitializationError,
@@ -136,39 +138,92 @@ def validate_joint_normal_params(
     params: FlatRegimeParams,
     regime_name: RegimeName,
 ) -> None:
-    """Validate each joint covariance and mean at the canonical parameter boundary."""
-    for group, process in joint_normal_declarations(grids).items():
-        mean = (
-            np.asarray(process.mean, dtype=canonical_float_dtype())
-            if process.mean is not None
-            else params[f"{group}__mean"]
-        )
-        cov = (
-            np.asarray(process.cov, dtype=canonical_float_dtype())
-            if process.cov is not None
-            else params[f"{group}__cov"]
-        )
-        if not isinstance(mean, (jax.Array, np.ndarray)) or not isinstance(
-            cov, (jax.Array, np.ndarray)
-        ):
-            raise InvalidParamsError(
-                f"Joint normal process '{group}' in regime '{regime_name}': "
-                "mean and cov must be numeric arrays."
+    """Validate each joint covariance and mean at the canonical parameter boundary.
+
+    Every failing process is named. Invalid parameters are refused before a
+    singular runtime covariance, each kind in one error.
+    """
+    declarations = joint_normal_declarations(grids)
+    refusals = tuple(
+        refusal
+        for group in in_message_order(declarations)
+        if (
+            refusal := _joint_normal_refusal(
+                group=group,
+                process=declarations[group],
+                params=params,
+                regime_name=regime_name,
             )
-        try:
-            process.validate_mean(mean)
-            zero_pivots = process.validate_covariance(cov)
-        except GridInitializationError as error:
-            raise InvalidParamsError(
-                f"Joint normal process '{group}' in regime '{regime_name}': {error}"
-            ) from error
-        # Only a fixed covariance carries its exact zero pivots into the factor.
-        if process.cov is None and any(zero_pivots):
-            raise GridInitializationError(
-                f"Joint normal process '{group}' in regime '{regime_name}': the "
-                "runtime cov is singular. A singular covariance must be supplied "
-                "as the declaration's fixed cov."
-            )
+        )
+        is not None
+    )
+    invalid = tuple(refusal for refusal in refusals if not refusal.singular)
+    if invalid:
+        raise InvalidParamsError(
+            format_messages(tuple(refusal.message for refusal in invalid))
+        ) from next(
+            (refusal.cause for refusal in invalid if refusal.cause is not None), None
+        )
+    singular = tuple(refusal.message for refusal in refusals if refusal.singular)
+    if singular:
+        raise GridInitializationError(format_messages(singular))
+
+
+@dataclass(frozen=True, kw_only=True)
+class _JointNormalRefusal:
+    """Why one joint normal process's parameters are refused."""
+
+    message: str
+    """The message naming the process and regime."""
+    singular: bool
+    """Whether the refusal is a singular runtime covariance."""
+    cause: GridInitializationError | None
+    """The declaration's own validation error, if that is the reason."""
+
+
+def _joint_normal_refusal(
+    *,
+    group: ProcessName,
+    process: JointNormalIIDProcess,
+    params: FlatRegimeParams,
+    regime_name: RegimeName,
+) -> _JointNormalRefusal | None:
+    """Return the refusal of one joint normal process's mean and cov, if any."""
+    prefix = f"Joint normal process '{group}' in regime '{regime_name}': "
+    mean = (
+        np.asarray(process.mean, dtype=canonical_float_dtype())
+        if process.mean is not None
+        else params[f"{group}__mean"]
+    )
+    cov = (
+        np.asarray(process.cov, dtype=canonical_float_dtype())
+        if process.cov is not None
+        else params[f"{group}__cov"]
+    )
+    if not isinstance(mean, (jax.Array, np.ndarray)) or not isinstance(
+        cov, (jax.Array, np.ndarray)
+    ):
+        return _JointNormalRefusal(
+            message=f"{prefix}mean and cov must be numeric arrays.",
+            singular=False,
+            cause=None,
+        )
+    try:
+        process.validate_mean(mean)
+        zero_pivots = process.validate_covariance(cov)
+    except GridInitializationError as error:
+        return _JointNormalRefusal(
+            message=f"{prefix}{error}", singular=False, cause=error
+        )
+    # Only a fixed covariance carries its exact zero pivots into the factor.
+    if process.cov is None and any(zero_pivots):
+        return _JointNormalRefusal(
+            message=f"{prefix}the runtime cov is singular. A singular covariance "
+            "must be supplied as the declaration's fixed cov.",
+            singular=True,
+            cause=None,
+        )
+    return None
 
 
 def lower_joint_normal_initial_conditions(

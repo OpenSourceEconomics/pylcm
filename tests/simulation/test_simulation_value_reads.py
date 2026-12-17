@@ -3,6 +3,7 @@
 import dataclasses
 import gc
 import importlib
+import re
 import weakref
 from dataclasses import replace
 from functools import partial
@@ -915,3 +916,19 @@ def test_the_turnover_observer_sees_what_it_keeps_alive() -> None:
     )
     assert lifetimes.owners_alive == ((1, 1), (2, 2), (3, 3))
     assert lifetimes.period_locals_alive == ((1, 2), (2, 4), (3, 6))
+
+
+@pytest.mark.parametrize("units", [("alive", "dead"), ("dead", "alive")])
+def test_every_misaddressed_reader_is_named(units: tuple[str, str]) -> None:
+    """One error names every declared reader that belongs to another unit."""
+    others = {"alive": "dead", "dead": "alive"}
+    with pytest.raises(ExecutionPlanningError) as info:
+        PeriodSimulationReads.open(
+            period=0,
+            devices=tuple(jax.devices()[:1]),
+            reads_by_unit=frozendict(
+                {unit: (_read(unit=others[unit]),) for unit in units}
+            ),
+            release_enabled=False,
+        )
+    assert re.search(r"unit 'alive'.*unit 'dead'", str(info.value), flags=re.DOTALL)

@@ -34,6 +34,8 @@ from _lcm.execution.value_transfer import (
 from _lcm.simulation.agent_groups import AgentGroupingRoute, type_local_transfer
 from _lcm.simulation.value_placement import simulation_value_sharding
 from _lcm.typing import FootprintTree, ReadOnlyHostArray, RegimeName
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ExecutionPlanningError
 
 type _CopyKey = tuple[Hashable, Hashable]
@@ -161,17 +163,15 @@ class PeriodSimulationReads:
         frozen_reads = frozendict(
             {unit: tuple(reads) for unit, reads in reads_by_unit.items()}
         )
-        for unit, reads in frozen_reads.items():
-            for read in reads:
-                if (
-                    read.source.source_period != period
-                    or read.source.source_regime != unit
-                ):
-                    msg = (
-                        f"Declared reader {read.source!r} does not belong to "
-                        f"period {period} and unit {unit!r}."
-                    )
-                    raise ExecutionPlanningError(msg)
+        errors = tuple(
+            f"Declared reader {read.source!r} does not belong to "
+            f"period {period} and unit {unit!r}."
+            for unit in in_message_order(frozen_reads)
+            for read in frozen_reads[unit]
+            if read.source.source_period != period or read.source.source_regime != unit
+        )
+        if errors:
+            raise ExecutionPlanningError(format_messages(errors))
         return cls(
             devices=devices,
             reads_by_unit=frozen_reads,

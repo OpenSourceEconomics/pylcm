@@ -1,7 +1,8 @@
 """Model shock declarations retain base identity without changing state layouts."""
 
+import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cloudpickle
 import jax.numpy as jnp
@@ -9,6 +10,8 @@ import numpy as np
 import pytest
 from dags import with_signature
 
+from _lcm.current_iid import resolve_group_params
+from _lcm.shock_registry import ShockRegistry, bind_fixed_shock_params
 from _lcm.solution.fingerprint import _project_user_regime_declaration
 from lcm import (
     CollectiveUtility,
@@ -26,13 +29,21 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import (
+    InvalidNameError,
     InvalidParamsError,
     ModelInitializationError,
     RegimeInitializationError,
     ShockDeclarationError,
     UnsupportedOperationError,
 )
-from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
+from lcm.shocks import (
+    Discrete,
+    GaussHermite,
+    MonteCarlo,
+    Normal,
+    Product,
+    ShockGroup,
+)
 from lcm.typing import ContinuousState, DiscreteAction, FloatND, IntND, ScalarInt
 from tests.conftest import DECIMAL_PRECISION
 
@@ -605,3 +616,146 @@ def test_phased_law_coefficient_is_refused() -> None:
             mu=Phased(solve=0.0, simulate=3.0),  # ty: ignore[invalid-argument-type]
             sigma=1.0,
         )
+
+
+def _named_group(*names: str) -> ShockGroup:
+    return ShockGroup(
+        shocks={name: Normal(mu=0.0, sigma=None) for name in names},
+        order=names,
+        nodes=MonteCarlo(1, seed=0),
+    )
+
+
+@pytest.mark.parametrize("names", [("alive", "edges"), ("edges", "alive")])
+def test_every_conflicting_group_name_is_named(names: tuple[str, str]) -> None:
+    """One error names every shock group whose name conflicts with the model."""
+    with pytest.raises(ShockDeclarationError) as info:
+        _model(
+            shocks={
+                name: _named_group(shock)
+                for name, shock in zip(names, ("eps", "eta"), strict=True)
+            }
+        )
+    assert re.search(
+        r"group name 'alive' conflicts.*group name 'edges' conflicts",
+        str(info.value),
+        flags=re.DOTALL,
+    )
+
+
+@pytest.mark.parametrize("names", [("a_code", "b_code"), ("b_code", "a_code")])
+def test_every_conflicting_shock_name_is_named(names: tuple[str, str]) -> None:
+    """One error names every shock whose name conflicts with the model."""
+    with pytest.raises(ShockDeclarationError) as info:
+        _model(shocks={"earnings": _named_group(*names)})
+    assert re.search(
+        r"Shock name 'a_code' has conflicting.*Shock name 'b_code' has conflicting",
+        str(info.value),
+        flags=re.DOTALL,
+    )
+
+
+def _reads_eps_code(eps_code: FloatND) -> FloatND:
+    return eps_code
+
+
+def _reads_eta_code(eta_code: FloatND) -> FloatND:
+    return eta_code
+
+
+@pytest.mark.parametrize("reversed_functions", [False, True])
+def test_every_read_of_a_continuous_shock_code_is_named(
+    *, reversed_functions: bool
+) -> None:
+    """One error names every function that reads a continuous shock's code."""
+    functions = {"utility": _reads_eps_code, "helper": _reads_eta_code}
+    with pytest.raises(ShockDeclarationError) as info:
+        _consumer(
+            regime=Regime(
+                functions=dict(reversed(functions.items()))
+                if reversed_functions
+                else functions,
+                shocks=("earnings",),
+            ),
+            group=_named_group("eps", "eta"),
+        )
+    assert re.search(
+        r"\['eps_code'\] cannot read.*\['eta_code'\] cannot read",
+        str(info.value),
+        flags=re.DOTALL,
+    )
+
+
+def _two_group_registry(*, groups: tuple[str, str]) -> ShockRegistry:
+    shocks = {"first": _named_group("eps"), "second": _named_group("eta")}
+    model = Model(
+        n_periods=1,
+        regimes={"alive": Regime(functions={"utility": _utility}, shocks=groups)},
+        regime_id_class=Status,
+        initial_nodes=InitialNodes(by_period={0: "alive"}),
+        edges={},
+        shocks={name: shocks[name] for name in groups},
+    )
+    return model._shock_registry
+
+
+@pytest.mark.parametrize("groups", [("first", "second"), ("second", "first")])
+def test_every_group_whose_parameters_are_not_a_mapping_is_named(
+    groups: tuple[str, str],
+) -> None:
+    """One error names every shock group given a leaf instead of a mapping."""
+    with pytest.raises(InvalidParamsError) as info:
+        resolve_group_params(
+            registry=_two_group_registry(groups=groups),
+            params={"first": 1.0, "second": 2.0},
+        )
+    assert re.search(
+        r"group 'first' parameters must be.*group 'second' parameters must be",
+        str(info.value),
+        flags=re.DOTALL,
+    )
+
+
+def _with_callable_parameters(registry: ShockRegistry) -> ShockRegistry:
+    leaves = {"first": frozenset({"p"}), "second": frozenset({"q"})}
+    return replace(
+        registry,
+        bindings=frozendict(
+            {
+                key: replace(binding, callable_parameters=leaves[key[2]])
+                for key, binding in registry.bindings.items()
+            }
+        ),
+    )
+
+
+@pytest.mark.parametrize("groups", [("first", "second"), ("second", "first")])
+@pytest.mark.parametrize(
+    ("group_values", "error", "pattern"),
+    [
+        (
+            {"first": 1.0, "second": 2.0},
+            InvalidParamsError,
+            r"group 'first' parameters must be.*group 'second' parameters must be",
+        ),
+        (
+            {"first": {"p": 0.5}, "second": {"q": 0.5}},
+            InvalidNameError,
+            r"parameters for 'first'.*parameters for 'second'",
+        ),
+    ],
+)
+def test_every_group_with_refused_fixed_callable_leaves_is_named(
+    *,
+    groups: tuple[str, str],
+    group_values: dict[str, float | dict[str, float]],
+    error: type[Exception],
+    pattern: str,
+) -> None:
+    """One error names every group whose fixed callable leaves are refused."""
+    with pytest.raises(error) as info:
+        bind_fixed_shock_params(
+            registry=_with_callable_parameters(_two_group_registry(groups=groups)),
+            fixed_params={"p": 1.0, "q": 2.0, **group_values},
+        )
+    assert re.search(pattern, str(info.value), flags=re.DOTALL)

@@ -2,6 +2,7 @@
 
 import gc
 import json
+import re
 import weakref
 from collections.abc import Callable
 from pathlib import Path
@@ -13,7 +14,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from _lcm.current_iid_node_adapter import _addressed_cell_keys, _cell_program
+from _lcm.current_iid_node_adapter import (
+    NodeAxisInputs,
+    _addressed_cell_keys,
+    _cell_program,
+)
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.memory import SimulationMemory, run_simulation_producer
 from _lcm.simulation.operand_placement import (
@@ -731,3 +736,77 @@ def test_cached_shock_producers_release_caller_arrays_and_results() -> None:
     # The next call still uses the retained model and its solution.
     again = _destination_replay(model=model, solution=solution)
     assert np.asarray(again.raw_results["child"][1].in_regime).sum() == 1
+
+
+def _node_axis_inputs(
+    *,
+    entries: dict[str, BaseInnovations],
+    paths: dict[str, BaseInnovations],
+) -> NodeAxisInputs:
+    starts = np.zeros(2, dtype=np.int32)
+    starts.flags.writeable = False
+    return NodeAxisInputs(
+        groups=frozendict(
+            {
+                "risk": ShockGroup(
+                    shocks={
+                        "a": Uniform(start=0.0, stop=1.0),
+                        "b": Uniform(start=0.0, stop=1.0),
+                    },
+                    order=("a", "b"),
+                    nodes=UserNodes(
+                        nodes=np.asarray([[0.5, 0.5]]), weights=np.asarray([1.0])
+                    ),
+                )
+            }
+        ),
+        regime_shocks=frozendict({"alive": ("risk",)}),
+        entries=frozendict(entries),
+        paths=frozendict(paths),
+        starts=starts,
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+    )
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("names", [("a", "b"), ("b", "a")])
+def test_node_axis_inputs_name_every_entry_of_invalid_shape(
+    names: tuple[str, str],
+) -> None:
+    """One error names every tagged entry whose shape is not one value per row."""
+    with pytest.raises(InvalidSimulationInputError) as info:
+        _node_axis_inputs(
+            entries={name: BaseInnovations(values=np.zeros(3)) for name in names},
+            paths={},
+        )
+    assert re.search(
+        r"entry 'a' has invalid shape.*entry 'b' has invalid shape",
+        str(info.value),
+        flags=re.DOTALL,
+    )
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("names", [("a", "b"), ("b", "a")])
+def test_node_axis_realise_names_every_path_that_misses_a_consumed_period(
+    names: tuple[str, str],
+) -> None:
+    """One error names every path too short for a period its reader consumes."""
+    bank = _node_axis_inputs(
+        entries={},
+        paths={name: BaseInnovations(values=np.zeros(1)) for name in names},
+    )
+    with pytest.raises(InvalidSimulationInputError) as info:
+        bank.realise(
+            key=jax.random.key(0),
+            rows=np.arange(2),
+            periods=np.ones(2, dtype=np.int32),
+            regime_ids=np.zeros(2, dtype=np.int32),
+            regime_names_to_ids=frozendict({"alive": jnp.int32(0)}),
+            memory=None,
+        )
+    assert re.search(
+        r"path 'a' does not cover.*path 'b' does not cover",
+        str(info.value),
+        flags=re.DOTALL,
+    )

@@ -32,8 +32,13 @@ from _lcm.typing import (
     RegimeNamesToIds,
     frozen_host_array,
 )
-from _lcm.utils.containers import invert_regime_ids, unique_in_order
+from _lcm.utils.containers import (
+    in_message_order,
+    invert_regime_ids,
+    unique_in_order,
+)
 from _lcm.utils.counts import sum_counts
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import (
     InvalidInitialConditionsError,
     InvalidSimulationInputError,
@@ -92,37 +97,39 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
         regimes=regimes,
         regime_names_to_ids=regime_names_to_ids,
     )
+    declarations_by_name = frozendict(
+        {
+            name: _shock_declarations(
+                name=name,
+                regimes=regimes,
+                post_decision_shocks=post_decision_shocks,
+                ages=ages,
+            )
+            for name in paths
+        }
+    )
+    # The name-level checks name every failing path; the per-step checks below
+    # stop at the first failing cell of a path.
+    errors = tuple(
+        error
+        for name in in_message_order(paths)
+        if (
+            error := _shock_path_name_error(
+                name=name,
+                values=np.asarray(paths[name]),
+                declarations=declarations_by_name[name],
+                n_agents=len(regime_ids),
+            )
+        )
+    )
+    if errors:
+        raise InvalidSimulationInputError(format_messages(errors))
     result: dict[StateName, ReadOnlyHostArray] = {}
     seeded = dict(initial)
     for name, path in paths.items():
-        declarations = _shock_declarations(
-            name=name,
-            regimes=regimes,
-            post_decision_shocks=post_decision_shocks,
-            ages=ages,
-        )
-        if not declarations:
-            raise InvalidSimulationInputError(
-                f"shock_paths state '{name}' is not a simulation shock."
-            )
+        declarations = declarations_by_name[name]
         values = np.asarray(path)
-        if values.ndim not in (1, 2) or values.dtype.kind not in "fiu":
-            raise InvalidSimulationInputError(
-                f"shock_paths '{name}' requires a real array of shape (steps,) "
-                "or (agents, steps)."
-            )
-        if values.ndim != 1 and values.shape[0] != len(regime_ids):
-            raise InvalidSimulationInputError(
-                f"shock_paths '{name}' has {values.shape[0]} agents; "
-                f"expected {len(regime_ids)}."
-            )
         discrete = all(isinstance(grid, DiscreteGrid) for _, grid, _, _ in declarations)
-        if discrete != any(
-            isinstance(grid, DiscreteGrid) for _, grid, _, _ in declarations
-        ):
-            raise InvalidSimulationInputError(
-                f"shock_paths '{name}' changes state type."
-            )
         dtype = np.dtype(np.int32 if discrete else canonical_float_dtype())
         with np.errstate(over="ignore", under="ignore", invalid="ignore"):
             narrowed = values.astype(dtype)
@@ -364,6 +371,33 @@ def _seed_entry_values(
             {name: np.where(draws_at_entry, entry, np.asarray(initial[name]))}
         )
     return frozendict({name: entry}) if draws_at_entry.all() else frozendict()
+
+
+def _shock_path_name_error(
+    *,
+    name: StateName,
+    values: np.ndarray,
+    declarations: tuple[
+        tuple[RegimeName, Grid, tuple[tuple[int, int], ...], bool], ...
+    ],
+    n_agents: int,
+) -> str | None:
+    """Return why one shock path is refused as a whole, before any step is read."""
+    if not declarations:
+        return f"shock_paths state '{name}' is not a simulation shock."
+    if values.ndim not in (1, 2) or values.dtype.kind not in "fiu":
+        return (
+            f"shock_paths '{name}' requires a real array of shape (steps,) "
+            "or (agents, steps)."
+        )
+    if values.ndim != 1 and values.shape[0] != n_agents:
+        return (
+            f"shock_paths '{name}' has {values.shape[0]} agents; expected {n_agents}."
+        )
+    discrete = tuple(isinstance(grid, DiscreteGrid) for _, grid, _, _ in declarations)
+    if all(discrete) != any(discrete):
+        return f"shock_paths '{name}' changes state type."
+    return None
 
 
 def _shock_declarations(

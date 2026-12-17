@@ -33,7 +33,8 @@ from _lcm.typing import (
     QAndFArg,
     QAndFKwargs,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import in_message_order, unique_in_order
+from _lcm.utils.error_messages import format_messages
 from _lcm.zero_safe import factored_weighted_term
 from lcm.exceptions import InvalidParamsError, ShockDeclarationError
 from lcm.shocks import (
@@ -61,6 +62,7 @@ from lcm.typing import (
     ScalarBool,
     UserParams,
     UserParamsLeaf,
+    UserParamsNode,
 )
 
 CURRENT_IID_ARGUMENT = "_lcm_current_iid"
@@ -445,35 +447,59 @@ def resolve_group_params(
         raise InvalidParamsError(
             f"Unknown shock group parameter roots: {sorted(unknown)!r}."
         )
-    resolved = {}
-    for name, slots in templates.items():
-        supplied = params.get(name, {})
-        fixed = fixed_params.get(name, {})
-        if not isinstance(supplied, Mapping) or not isinstance(fixed, Mapping):
-            raise InvalidParamsError(
-                f"Shock group {name!r} parameters must be a mapping."
+    errors = tuple(
+        error
+        for name in in_message_order(templates)
+        if (
+            error := _group_params_error(
+                name=name,
+                slots=templates[name],
+                supplied=params.get(name, {}),
+                fixed=fixed_params.get(name, {}),
             )
-        if supplied.keys() & fixed.keys():
-            raise InvalidParamsError(
-                f"Shock group {name!r} cannot override fixed law slots "
-                f"{sorted(supplied.keys() & fixed.keys())!r}."
-            )
-        supplied = {**fixed, **supplied}
-        missing = slots.keys() - supplied.keys()
-        unknown_slots = supplied.keys() - slots.keys()
-        if missing or unknown_slots:
-            raise InvalidParamsError(
-                f"Shock group {name!r}: missing {sorted(missing)!r}; "
-                f"unknown {sorted(unknown_slots)!r}."
-            )
-        if any(isinstance(value, Mapping) for value in supplied.values()):
-            raise InvalidParamsError(
-                f"Shock group {name!r} expects direct parameter leaves."
-            )
-        resolved[name] = frozendict(
-            cast("dict[ParameterName, UserParamsLeaf]", supplied)
         )
-    return frozendict(resolved)
+    )
+    if errors:
+        raise InvalidParamsError(format_messages(errors))
+    return frozendict(
+        {
+            name: frozendict(
+                cast(
+                    "dict[ParameterName, UserParamsLeaf]",
+                    {**fixed_params.get(name, {}), **params.get(name, {})},
+                )
+            )
+            for name in templates
+        }
+    )
+
+
+def _group_params_error(
+    *,
+    name: ShockGroupName,
+    slots: frozendict[ParameterName, str],
+    supplied: UserParamsNode,
+    fixed: UserParamsNode,
+) -> str | None:
+    """Return the first refusal for one group's supplied and fixed slots, if any."""
+    if not isinstance(supplied, Mapping) or not isinstance(fixed, Mapping):
+        return f"Shock group {name!r} parameters must be a mapping."
+    if supplied.keys() & fixed.keys():
+        return (
+            f"Shock group {name!r} cannot override fixed law slots "
+            f"{sorted(supplied.keys() & fixed.keys())!r}."
+        )
+    merged = {**fixed, **supplied}
+    missing = slots.keys() - merged.keys()
+    unknown_slots = merged.keys() - slots.keys()
+    if missing or unknown_slots:
+        return (
+            f"Shock group {name!r}: missing {sorted(missing)!r}; "
+            f"unknown {sorted(unknown_slots)!r}."
+        )
+    if any(isinstance(value, Mapping) for value in merged.values()):
+        return f"Shock group {name!r} expects direct parameter leaves."
+    return None
 
 
 @dataclass(frozen=True, kw_only=True)

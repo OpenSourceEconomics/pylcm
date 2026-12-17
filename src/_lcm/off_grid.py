@@ -20,7 +20,9 @@ from _lcm.solution.nbegm import NBEGM
 from _lcm.solution.negm import NEGM
 from _lcm.solution.nnbegm import NNBEGM
 from _lcm.typing import PytreeValue
+from _lcm.utils.containers import in_message_order
 from _lcm.utils.counts import COUNT_CAPACITY, sum_counts
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.logging import validation_enabled
 from lcm.exceptions import (
     OffGridPolicyError,
@@ -54,21 +56,25 @@ def fail_if_endogenous_grid_reads_a_clipped_grid(
     through the per-grid lookup rule, so a clipped grid on the source or on any
     of its targets is rejected here rather than silently extrapolated.
     """
-    for source, solver in solvers.items():
-        if not isinstance(solver, EGM | DCEGM | NBEGM | NEGM | NNBEGM):
-            continue
-        for regime in (source, *sorted(targets_by_regime.get(source, ()))):
-            for state, grid in grids[regime]:
-                rule = grid.off_grid if isinstance(grid, ContinuousGrid) else None
-                if rule in ("clip_lookup", "clip_state"):
-                    raise OffGridPolicyError(
-                        f"The {type(solver).__name__} solver of regime "
-                        f"{source!r} reads regime {regime!r}, whose state "
-                        f"{state!r} declares off_grid={rule!r}. Endogenous-grid "
-                        "solvers do not apply clipped lookup; declare "
-                        "off_grid='raise' or 'extrapolate' on that grid, or "
-                        f"solve {source!r} with GridSearch."
-                    )
+    errors = tuple(
+        f"The {type(solvers[source]).__name__} solver of regime "
+        f"{source!r} reads regime {regime!r}, whose state "
+        f"{state!r} declares off_grid={rule!r}. Endogenous-grid "
+        "solvers do not apply clipped lookup; declare "
+        "off_grid='raise' or 'extrapolate' on that grid, or "
+        f"solve {source!r} with GridSearch."
+        for source in in_message_order(solvers)
+        if isinstance(solvers[source], EGM | DCEGM | NBEGM | NEGM | NNBEGM)
+        for regime in (
+            source,
+            *in_message_order(targets_by_regime.get(source, frozenset())),
+        )
+        for state, grid in grids[regime]
+        if (rule := grid.off_grid if isinstance(grid, ContinuousGrid) else None)
+        in ("clip_lookup", "clip_state")
+    )
+    if errors:
+        raise OffGridPolicyError(format_messages(errors))
 
 
 @jax.jit

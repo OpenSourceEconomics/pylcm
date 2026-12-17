@@ -311,6 +311,21 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - Gate predicates and route projections keep reading such a name as an edge parameter:
   they run on the target's grid, not the source's.
 
+### A refusal names every failure
+
+- Refusals about shock declarations, shock parameters, tagged current-IID inputs and
+  paths, `shock_paths` names, discrete initial-state codes, joint normal parameters,
+  clipped grids read by endogenous-grid solvers, observed shock laws and missing
+  gated-edge parameters now name every failing element in one error, in a fixed
+  order, instead of only the first one found. A function that reads a continuous
+  shock's `_code` is reported once per distinct set of codes it reads.
+- The same holds for `InitialNodes` and `ByAge`/`ByPeriod` selectors, borrowing-bound
+  and collective-utility collisions in a `Regime`, engine functions that replace a
+  declared body, shock conditioning states and scalar law parameter ranks, policy
+  lookups off the declared grid, sharded states a regime cannot carry, budgeted
+  foreign solutions, artifact authority keys and containers, and NB-EGM liquid laws
+  not written through savings. The error type is unchanged.
+
 ### Every entry of a mapping or tuple you pass is checked
 
 - The type annotations of `Model`, `Regime`, the declaration classes, `solve`,

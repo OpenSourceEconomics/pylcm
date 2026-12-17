@@ -1,6 +1,7 @@
 """Grid policies distinguish value lookup from the economic state handoff."""
 
 import logging
+import re
 from collections.abc import Callable, Mapping
 from fractions import Fraction
 from functools import partial
@@ -16,7 +17,10 @@ from _lcm import transition_checks
 from _lcm.engine import Regime as EngineRegime
 from _lcm.engine import SimulationPhase, SolutionPhase
 from _lcm.grids.continuous import _clip_grid_value
-from _lcm.off_grid import count_off_grid
+from _lcm.off_grid import (
+    count_off_grid,
+    fail_if_endogenous_grid_reads_a_clipped_grid,
+)
 from _lcm.params.edges import regime_kernel_params
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building.V import (
@@ -2115,3 +2119,24 @@ def test_off_grid_counter_maps_only_complete_dependency_axes(
                 assert point.plan.indices.shape == (1, 1)
             else:
                 assert "repeated" not in names
+
+
+@pytest.mark.parametrize("regimes", [("first", "second"), ("second", "first")])
+def test_every_endogenous_grid_regime_reading_a_clipped_grid_is_named(
+    regimes: tuple[str, str],
+) -> None:
+    """One error names every EGM regime whose own grid is clipped."""
+    solver = EGM(savings_grid=LinSpacedGrid(start=0.0, stop=0.5, n_points=2))
+    clipped = LinSpacedGrid(start=1.0, stop=2.0, n_points=2, off_grid="clip_lookup")
+    with pytest.raises(OffGridPolicyError) as info:
+        fail_if_endogenous_grid_reads_a_clipped_grid(
+            solvers=frozendict(dict.fromkeys(regimes, solver)),
+            grids=frozendict(dict.fromkeys(regimes, (("wealth", clipped),))),
+            targets_by_regime=frozendict(),
+        )
+    assert re.search(
+        r"of regime 'first' reads regime 'first'.*of regime 'second' reads "
+        r"regime 'second'",
+        str(info.value),
+        flags=re.DOTALL,
+    )

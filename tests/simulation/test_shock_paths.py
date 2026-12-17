@@ -1,6 +1,7 @@
 """Given paths replace realisations without replacing agents' expectations."""
 
 import dataclasses
+import re
 from fractions import Fraction
 
 import jax
@@ -1540,3 +1541,24 @@ def test_staged_shock_path_supplies_each_target_its_own_column(
     assert frame.loc[frame["regime_name"] != "alive"].set_index("regime_name")[
         "health"
     ].to_dict() == {"dead": 1, "idle": 0}
+
+
+@pytest.mark.parametrize(
+    "names", [("unknown_a", "unknown_b"), ("unknown_b", "unknown_a")]
+)
+def test_every_path_that_is_not_a_simulation_shock_is_named(
+    names: tuple[str, str],
+) -> None:
+    """One error names every supplied path that is not a simulation shock."""
+    with pytest.raises(InvalidSimulationInputError) as info:
+        _model().simulate(
+            params={"discount_factor": 0.9},
+            initial_conditions=_initial(),
+            shock_paths={name: np.zeros(3) for name in names},
+            log_level="off",
+        )
+    assert re.search(
+        r"'unknown_a' is not a simulation shock.*'unknown_b' is not a simulation",
+        str(info.value),
+        flags=re.DOTALL,
+    )

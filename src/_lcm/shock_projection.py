@@ -20,7 +20,8 @@ from dags import concatenate_functions
 from _lcm.grids import Grid
 from _lcm.shock_registry import ShockBinding
 from _lcm.typing import PytreeValue, QualifiedName, read_only_host_array
-from _lcm.utils.containers import values_in_order
+from _lcm.utils.containers import in_message_order, values_in_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import PyLCMError, ShockDeclarationError
 from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
@@ -64,49 +65,92 @@ def validate_observed_laws(
     declaration that the source or target does not read.
     """
     seen = source_physical_inputs & physical_inputs
-    for group, binding in target_bindings.items():
-        own = source_bindings.get(group)
-        if own is None or not seen & binding.group.shocks.keys():
-            continue
-        for shock in binding.group.order:
-            record = _law_record(
-                shock=shock,
-                group=group,
-                binding=binding,
-                parameter_paths=target_parameter_paths,
-            )
-            context = (
-                f"Regime {source!r} observes shock {shock!r} of group {group!r} at "
-                f"its composition action into {target!r}"
-            )
-            if record != _law_record(
-                shock=shock,
-                group=group,
-                binding=own,
-                parameter_paths=source_parameter_paths,
-            ):
-                raise ShockDeclarationError(
-                    f"{context}, but its law reads different functions or "
-                    f"parameters in {source!r} and in {target!r}."
-                )
-            for state in sorted(record[1]):
-                if state not in projection or not _kept(
-                    state=state,
-                    func=projection[state],
-                    functions=projection_functions,
-                    source_domains=source_domains,
-                    target_domains=target_domains,
-                ):
-                    raise ShockDeclarationError(
-                        f"{context}, and its law reads state {state!r}, which the "
-                        "composition action's projection changes or is not proven "
-                        "to keep. The law of an observed shock must be the same at "
-                        "the source's state and at the landing state, so it may "
-                        "read only parameters and states the projection returns "
-                        "unchanged. "
-                        f"Draw {shock!r} in {source!r} and carry it to {target!r} "
-                        "as a state instead."
-                    )
+    errors = tuple(
+        error
+        for group in in_message_order(target_bindings)
+        if (own := source_bindings.get(group)) is not None
+        and seen & target_bindings[group].group.shocks.keys()
+        for shock in target_bindings[group].group.order
+        for error in _observed_shock_errors(
+            source=source,
+            target=target,
+            shock=shock,
+            group=group,
+            binding=target_bindings[group],
+            own=own,
+            projection=projection,
+            source_domains=source_domains,
+            target_domains=target_domains,
+            projection_functions=projection_functions,
+            source_parameter_paths=source_parameter_paths,
+            target_parameter_paths=target_parameter_paths,
+        )
+    )
+    if errors:
+        raise ShockDeclarationError(format_messages(errors))
+
+
+def _observed_shock_errors(
+    *,
+    source: RegimeName,
+    target: RegimeName,
+    shock: ShockName,
+    group: ShockGroupName,
+    binding: ShockBinding,
+    own: ShockBinding,
+    projection: frozendict[StateName, Callable[..., PytreeValue]],
+    source_domains: frozendict[StateName, StateEntry],
+    target_domains: frozendict[StateName, StateEntry],
+    projection_functions: frozendict[FunctionName, UserFunction],
+    source_parameter_paths: frozendict[QualifiedName, OperandPath],
+    target_parameter_paths: frozendict[QualifiedName, OperandPath],
+) -> tuple[str, ...]:
+    """Collect why one observed shock's law can differ at the source and the landing.
+
+    A law that differs between the regimes is one refusal; otherwise each state it
+    reads that the projection does not keep is one.
+    """
+    record = _law_record(
+        shock=shock,
+        group=group,
+        binding=binding,
+        parameter_paths=target_parameter_paths,
+    )
+    context = (
+        f"Regime {source!r} observes shock {shock!r} of group {group!r} at "
+        f"its composition action into {target!r}"
+    )
+    if record != _law_record(
+        shock=shock,
+        group=group,
+        binding=own,
+        parameter_paths=source_parameter_paths,
+    ):
+        return (
+            (
+                f"{context}, but its law reads different functions or "
+                f"parameters in {source!r} and in {target!r}."
+            ),
+        )
+    return tuple(
+        f"{context}, and its law reads state {state!r}, which the "
+        "composition action's projection changes or is not proven "
+        "to keep. The law of an observed shock must be the same at "
+        "the source's state and at the landing state, so it may "
+        "read only parameters and states the projection returns "
+        "unchanged. "
+        f"Draw {shock!r} in {source!r} and carry it to {target!r} "
+        "as a state instead."
+        for state in in_message_order(record[1])
+        if state not in projection
+        or not _kept(
+            state=state,
+            func=projection[state],
+            functions=projection_functions,
+            source_domains=source_domains,
+            target_domains=target_domains,
+        )
+    )
 
 
 def _kept(

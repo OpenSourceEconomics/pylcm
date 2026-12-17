@@ -18,7 +18,7 @@ import pandas as pd
 from beartype.roar import BeartypeException
 from dags import get_ancestors
 from jax import numpy as jnp
-from jaxtyping import Int32
+from jaxtyping import Float, Int, Int32
 
 from _lcm.dtypes import (
     CanonicalArrayWriter,
@@ -97,6 +97,7 @@ from _lcm.typing import (
 )
 from _lcm.utils.containers import (
     by_position,
+    in_message_order,
     invert_regime_ids,
     values_by_position,
     values_in_order,
@@ -1834,24 +1835,47 @@ def _validate_discrete_state_values(
                     regime_ids | {regime_id},
                 )
 
-    for state_name, (valid_codes, regime_ids) in discrete_info.items():
-        if state_name not in initial_states:
-            continue
-        values = initial_states[state_name]
-        # Only validate agents in regimes that have this state
-        in_relevant_regime = jnp.isin(regime_id_arr, jnp.array(sorted(regime_ids)))
-        relevant_values = values[in_relevant_regime]
-        if relevant_values.size == 0:
-            continue
-        invalid_mask = jnp.isin(
-            relevant_values, jnp.array(sorted(valid_codes)), invert=True
-        )
-        if jnp.any(invalid_mask):
-            invalid_vals = sorted({int(v) for v in relevant_values[invalid_mask]})
-            raise InvalidInitialConditionsError(
-                f"Invalid values {invalid_vals} for discrete state "
-                f"'{state_name}'. Valid codes are: {sorted(valid_codes)}"
+    errors = tuple(
+        error
+        for state_name in in_message_order(frozenset(discrete_info))
+        if state_name in initial_states
+        and (
+            error := _invalid_discrete_codes_error(
+                state_name=state_name,
+                values=initial_states[state_name],
+                valid_codes=frozenset(discrete_info[state_name][0]),
+                regime_ids=frozenset(discrete_info[state_name][1]),
+                regime_id_arr=regime_id_arr,
             )
+        )
+    )
+    if errors:
+        raise InvalidInitialConditionsError(format_messages(errors))
+
+
+def _invalid_discrete_codes_error(
+    *,
+    state_name: StateName,
+    values: Float[jax.Array, ...] | Int[jax.Array, ...],
+    valid_codes: frozenset[int],
+    regime_ids: frozenset[int],
+    regime_id_arr: Int1D,
+) -> str | None:
+    """Name the invalid codes of one discrete state among agents whose regime has it."""
+    in_relevant_regime = jnp.isin(regime_id_arr, jnp.array(sorted(regime_ids)))
+    relevant_values = values[in_relevant_regime]
+    if relevant_values.size == 0:
+        return None
+    invalid_mask = jnp.isin(
+        relevant_values, jnp.array(sorted(valid_codes)), invert=True
+    )
+    if not jnp.any(invalid_mask):
+        return None
+    invalid_vals = sorted({int(v) for v in relevant_values[invalid_mask]})
+    return (
+        f"Invalid values {invalid_vals} for discrete state "
+        f"'{state_name}'. Valid codes are: {sorted(valid_codes)}"
+    )
 
 
 # Group unbudgeted agent work heuristically. Budgeted calls profile the complete

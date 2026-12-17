@@ -1,5 +1,6 @@
 """Typed current-IID inputs retain independent bases and producing-law support."""
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -1034,3 +1035,28 @@ def test_law_keeps_no_reference_to_a_caller_numpy_array() -> None:
 
     assert discrete.probs == (0.25, 0.75)
     assert normal.sigma == 0.5
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("names", [("x", "y"), ("y", "x")])
+def test_every_unknown_override_name_is_named(names: tuple[str, str]) -> None:
+    """One error names every override that names no shock of the group."""
+    group = sh.ShockGroup(
+        shocks={"eps": sh.Normal(mu=0, sigma=1)}, nodes=sh.MonteCarlo(1, seed=0)
+    )
+    with pytest.raises(ShockDeclarationError) as info:
+        apply_overrides(
+            group=group,
+            addressed=frozendict({"eps": jnp.asarray(0.0)}),
+            overrides=frozendict(
+                {name: sh.BaseInnovations(values=jnp.asarray(0.0)) for name in names}
+            ),
+            params=frozendict({}),
+            inputs=frozendict({}),
+            admitted_correlation_support=None,
+        )
+    assert re.search(
+        r"Unknown shock override 'x'.*Unknown shock override 'y'",
+        str(info.value),
+        flags=re.DOTALL,
+    )
