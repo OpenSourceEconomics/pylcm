@@ -170,6 +170,7 @@ from _lcm.execution.workspace_planning import (
     proposed_width,
     workspace_width_candidates,
 )
+from _lcm.identity_transition import _IdentityTransition
 from _lcm.params.edges import (
     edge_params,
     is_gated_cell_slot,
@@ -8134,6 +8135,7 @@ def _build_structural_blueprint(
             require_full_next_value=_continuous_value_replica_required(
                 regime=regime, state_name=continuous_sharded_state
             ),
+            moving_axes=_moving_sharded_axes(regime=regime),
             value_axis_names=value_axis_names,
         )
         family = None if binding is None else (regime_name, period, binding.family)
@@ -8718,6 +8720,30 @@ def _continuous_value_replica_required(
     return True
 
 
+def _moving_sharded_axes(
+    *, regime: Regime
+) -> frozendict[RegimeName, frozenset[StateName]]:
+    """Per target regime, the sharded states whose law toward it is not fixed.
+
+    A state whose solve-phase law toward the target is the identity keeps its
+    code, so the read stays on the reading device's shard. Any other law can
+    send a code to another shard's code, so the read needs that axis whole.
+    """
+    return frozendict(
+        {
+            target: frozenset(
+                name
+                for name in regime.solution.sharded_state_names
+                if name in plan.outputs
+                and not isinstance(
+                    plan.outputs[name].physical_resolver, _IdentityTransition
+                )
+            )
+            for target, plan in regime.solution.transition_plans.items()
+        }
+    )
+
+
 def _resolve_program_for_execution(
     *,
     program: MaterializedCoreProgram,
@@ -8754,6 +8780,7 @@ def _prepare_abstract_program(
     source_value_template: ValueTemplate,
     source: _CoreTriple,
     require_full_next_value: bool = False,
+    moving_axes: frozendict[RegimeName, frozenset[StateName]] = frozendict({}),
     value_axis_names: frozendict[RegimeName, tuple[StateName, ...]] = frozendict({}),
 ) -> tuple[MaterializedCoreProgram, tuple[ResolvedValueTransfer, ...]]:
     """Resolve one core's exact read destinations before enumerating widths.
@@ -8767,6 +8794,7 @@ def _prepare_abstract_program(
         source_value_template=source_value_template,
         source=source,
         require_full_next_value=require_full_next_value,
+        moving_axes=moving_axes,
         value_axis_names=value_axis_names,
     )
     program = planned_for_moving_reads(
@@ -8808,6 +8836,7 @@ def _resolve_value_input_transfer_plan(
     source_value_template: ValueTemplate,
     source: _CoreTriple,
     require_full_next_value: bool = False,
+    moving_axes: frozendict[RegimeName, frozenset[StateName]] = frozendict({}),
     value_axis_names: frozendict[RegimeName, tuple[StateName, ...]] = frozendict({}),
 ) -> tuple[ResolvedValueTransfer, ...]:
     """Resolve every declared value read against its source core's placement.
@@ -8820,6 +8849,9 @@ def _resolve_value_input_transfer_plan(
     A program bound to one code of an invariant state reads every stored regime
     value carrying that state through the selected block of its code, named by
     `value_axis_names`; a value without the state is read whole.
+
+    A next-regime value is gathered along every sharded axis in
+    `moving_axes[target]`, the states whose law toward the target is not fixed.
     """
     source_execution_sharding = getattr(source_value_template, "sharding", None)
     if not isinstance(source_execution_sharding, jax.sharding.Sharding):
@@ -8848,6 +8880,9 @@ def _resolve_value_input_transfer_plan(
                 require_full_next_value
                 and read.source.channel is ValueInputChannel.NEXT_REGIME_VALUE
             ),
+            gathered_axes=moving_axes.get(read.target.regime, frozenset())
+            if read.source.channel is ValueInputChannel.NEXT_REGIME_VALUE
+            else frozenset(),
             target_regime=read.target.regime,
             source_regime=read.source.source_regime,
         )
@@ -8922,6 +8957,7 @@ def _resolve_value_transfer_layout(
     stored_sharding: jax.sharding.Sharding | None,
     source_execution_sharding: jax.sharding.Sharding,
     require_full_replica: bool = False,
+    gathered_axes: frozenset[StateName] = frozenset(),
     target_regime: RegimeName | None = None,
     source_regime: RegimeName | None = None,
 ) -> tuple[ValueTransferKind, jax.sharding.Sharding]:
@@ -8932,6 +8968,8 @@ def _resolve_value_transfer_layout(
         source_execution_sharding: Concrete layout the reading core runs on.
         require_full_replica: Whether the read consumes the complete target line
             and so needs a replica of it on the source mesh.
+        gathered_axes: Mesh axes, named after sharded states, a read on the
+            stored mesh needs whole because the state's law can change its code.
         target_regime: Regime owning the stored value, named in a refusal.
         source_regime: Regime whose core reads it, named in a refusal.
 
@@ -8965,9 +9003,25 @@ def _resolve_value_transfer_layout(
         and stored_sharding.mesh == source_execution_sharding.mesh
     ):
         # A value already resident on the source mesh remains in its stored
-        # representation. Its rank-specific partition spec need not equal the source
+        # representation, except along an axis whose state can change its code:
+        # that axis is gathered, so the plan names the collective and admission
+        # charges it. Its rank-specific partition spec need not equal the source
         # core's own output spec.
-        source_sharding = stored_sharding
+        source_sharding = (
+            jax.NamedSharding(
+                mesh=stored_sharding.mesh,
+                spec=jax.P(
+                    *(
+                        _without_axes(entry=entry, axes=gathered_axes)
+                        for entry in stored_sharding.spec
+                    )
+                ),
+                memory_kind=stored_sharding.memory_kind,
+            )
+            if isinstance(stored_sharding, jax.NamedSharding)
+            and gathered_axes & frozenset(stored_sharding.mesh.axis_names)
+            else stored_sharding
+        )
     elif isinstance(source_execution_sharding, jax.NamedSharding):
         # A value stored anywhere but the source core's own mesh — on one device,
         # or on the mesh of a regime that retains a different sharded state — is
@@ -9008,6 +9062,18 @@ def _resolve_value_transfer_layout(
             reason=str(refusal),
         ) from refusal
     return kind, source_sharding
+
+
+def _without_axes(
+    *, entry: str | tuple[str, ...] | None, axes: frozenset[StateName]
+) -> str | tuple[str, ...] | None:
+    """Drop `axes` from one partition-spec entry; an emptied entry replicates."""
+    if entry is None:
+        return None
+    if isinstance(entry, str):
+        return None if entry in axes else entry
+    kept = tuple(axis for axis in entry if axis not in axes)
+    return kept or None
 
 
 def _unsupported_value_route(

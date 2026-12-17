@@ -5,6 +5,18 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A read across a sharded discrete state that can change its code is planned and charged
+
+- In a model with `sharded_states`, a sharded state whose law toward the target regime is
+  anything other than `fixed_transition` can send a code to another device's code. The
+  solve now gathers that state's axis of the next-period value with a planned transfer,
+  promotes a dense program that reads it to a planned one, and charges the transfer's
+  bytes in budget admission. It used to plan the read as device-local and leave the
+  crossing to the compiled program, uncharged. Values are unchanged. Such a model needs
+  more device memory, and under a tight `device_memory_bytes` the solve can now raise
+  `ExecutionPlanningError` where it ran before. States with `fixed_transition` keep their
+  reads local.
+
 ### Python 3.15 and explicit orders for stages, transition outputs and policy axes
 
 - PyLCM now requires Python 3.15 or later. Use the built-in `frozendict` for immutable

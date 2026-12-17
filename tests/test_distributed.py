@@ -63,6 +63,7 @@ from lcm.grids import DiscreteGrid, LinSpacedGrid
 from lcm.model import Model
 from lcm.regime import Regime as UserRegime
 from lcm.result import SimulationResult
+from lcm.solver_api import SolutionResult
 from lcm.typing import RegimeName, ScalarFloat, ScalarInt
 from tests import conftest as test_config
 from tests.conftest import AttachResolvedOutputLayoutKwargs
@@ -2106,3 +2107,209 @@ def test_a_shard_two_eligible_keys_share_is_released_once() -> None:
     ).records
 
     assert tuple(record.artifact for record in records) == ("stored", "wider")
+
+
+@categorical(ordered=False)
+class _FlipRegimeId:
+    alive: ScalarInt
+    done: ScalarInt
+
+
+@categorical(ordered=True)
+class _FourCodes:
+    lowest: ScalarInt
+    low: ScalarInt
+    high: ScalarInt
+    highest: ScalarInt
+
+
+def _code_flow(*, z: ScalarInt) -> ScalarFloat:
+    return jnp.asarray(z, dtype=float)
+
+
+def _flip_code(*, z: ScalarInt) -> ScalarInt:
+    return 3 - z
+
+
+def _code_model(*, flipped: bool, budget: int | None = None) -> Model:
+    """One sharded discrete axis `z`, one code per device; `flipped` reverses it."""
+    return Model(
+        regimes={
+            "alive": UserRegime(functions={"utility": _code_flow}),
+            "done": UserRegime(functions={"utility": _code_flow}),
+        },
+        states={"z": DiscreteGrid(category_class=_FourCodes)},
+        state_transitions={"z": _flip_code if flipped else fixed_transition("z")},
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regime_id_class=_FlipRegimeId,
+        initial_nodes={0: "alive"},
+        edges={"alive": {"alive": 0, "done": 1}},
+        execution_config=ExecutionConfig(
+            sharded_states=("z",), device_memory_bytes=budget
+        ),
+    )
+
+
+def _code_and_wealth_utility(*, z: ScalarInt, wealth: ScalarFloat) -> ScalarFloat:
+    return z + wealth
+
+
+# Per precision (keyed by x64), a budget between the smallest one that admitted
+# `_code_and_wealth_model` with flipped codes while its read was planned as local
+# (2036 B fp32, 3652 B fp64) and the smallest one that admits it with the gather
+# charged (2548 B, 5012 B), found by bisection. The fixed model needs 1524 B, 2780 B.
+_GATHER_REFUSAL_BUDGET = frozendict({False: 2304, True: 4096})
+
+
+def _code_and_wealth_model(*, flipped: bool, budget: int) -> Model:
+    """`_code_model` with an unsharded wealth line, so the gather is not negligible."""
+    return Model(
+        regimes={
+            "alive": UserRegime(functions={"utility": _code_and_wealth_utility}),
+            "done": UserRegime(functions={"utility": _code_and_wealth_utility}),
+        },
+        states={
+            "z": DiscreteGrid(category_class=_FourCodes),
+            "wealth": LinSpacedGrid(start=0, stop=1, n_points=32),
+        },
+        state_transitions={
+            "z": _flip_code if flipped else fixed_transition("z"),
+            "wealth": fixed_transition("wealth"),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regime_id_class=_FlipRegimeId,
+        initial_nodes={0: "alive"},
+        edges={"alive": {"alive": 0, "done": 1}},
+        execution_config=ExecutionConfig(
+            sharded_states=("z",), device_memory_bytes=budget
+        ),
+    )
+
+
+def _self_read_plan(
+    *,
+    model: Model,
+    core: tuple[RegimeName, int, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[backward_induction._ProgramExecutionMetadata, SolutionResult]:
+    """Solve `model`; return the selected metadata of `core` and the solution."""
+    seen: list[backward_induction._ProgramExecutionMetadata] = []
+    real = backward_induction._execution_metadata
+
+    def observe(
+        *,
+        programs: frozendict[
+            backward_induction._CoreTriple, backward_induction.ResolvedCoreProgram
+        ],
+    ) -> frozendict[
+        backward_induction._CoreTriple, backward_induction._ProgramExecutionMetadata
+    ]:
+        result = real(programs=programs)
+        if core in result:
+            seen.append(result[core])
+        return result
+
+    monkeypatch.setattr(backward_induction, "_execution_metadata", observe)
+    solution = model.solve(params={"discount_factor": 0.5}, log_level="off")
+    assert seen
+    return seen[-1], solution
+
+
+def _reads_of_next_self(
+    *,
+    metadata: backward_induction._ProgramExecutionMetadata,
+    core: tuple[RegimeName, int, str],
+) -> tuple[ResolvedValueTransfer, ...]:
+    regime, period, _ = core
+    return tuple(
+        transfer
+        for transfer in metadata.input_transfer_plan
+        if transfer.target.regime == regime and transfer.target.period == period + 1
+    )
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("flipped", [False, True], ids=["fixed", "flipped"])
+def test_a_tiled_read_across_a_flipped_discrete_shard_is_a_planned_gather(
+    *, flipped: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`type2` flips between periods: its read gathers that axis only.
+
+    With the fixed law the read stays local (the control). Values are the
+    exact rational solution either way.
+    """
+    core = ("working_life", 3, "main")
+    metadata, solution = _self_read_plan(
+        model=_make_correct_distributed_model(
+            move_type2=flipped, exact_layout=True, cell_width=1
+        ),
+        core=core,
+        monkeypatch=monkeypatch,
+    )
+    reads = _reads_of_next_self(metadata=metadata, core=core)
+    assert metadata.disposition is CoreExecutionDisposition.PLANNED
+    assert reads
+    if flipped:
+        # Gathering one axis of the two-axis mesh is a reshard, not a replica.
+        assert {read.kind for read in reads} == {ValueTransferKind.RESHARD}
+        assert all(read.cost.per_device_bytes > 0 for read in reads)
+        assert all(
+            read.source_sharding
+            == NamedSharding(
+                read.source_sharding.mesh, PartitionSpec("type1", None, None)
+            )
+            for read in reads
+            if isinstance(read.source_sharding, NamedSharding)
+        )
+        assert all(isinstance(read.source_sharding, NamedSharding) for read in reads)
+    else:
+        assert {read.kind for read in reads} == {ValueTransferKind.ALIGNED_LOCAL}
+        assert all(read.cost.temporary_bytes == 0 for read in reads)
+    _assert_exact_layout_values(
+        values=solution.values,
+        retirement_reads_type2=True,
+        n_types=2,
+        move_type2=flipped,
+    )
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("flipped", [False, True], ids=["fixed", "flipped"])
+def test_a_dense_read_across_a_flipped_discrete_shard_is_planned_as_a_gather(
+    *, flipped: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dense core whose read crosses `z` shards is promoted to planned.
+
+    Value at code z: flow z plus half the next value at 3 - z, exact in binary.
+    """
+    core = ("alive", 0, "main")
+    metadata, solution = _self_read_plan(
+        model=_code_model(flipped=flipped), core=core, monkeypatch=monkeypatch
+    )
+    reads = _reads_of_next_self(metadata=metadata, core=core)
+    z = np.arange(4.0)
+    if flipped:
+        assert metadata.disposition is CoreExecutionDisposition.PLANNED
+        assert {read.kind for read in reads} == {ValueTransferKind.ALL_GATHER}
+        assert all(read.cost.per_device_bytes > 0 for read in reads)
+        expected = 1.5 + 0.75 * z
+    else:
+        assert metadata.disposition is CoreExecutionDisposition.DENSE
+        assert reads == ()
+        expected = 1.75 * z
+    np.testing.assert_array_equal(
+        np.asarray(solution.values[0]["alive"]).ravel(), expected
+    )
+
+
+@_skip_pytest_parallel
+def test_a_budget_without_room_for_the_flipped_gather_is_refused() -> None:
+    """The fixed model fits; the flipped one, with its gather charged, is refused."""
+    budget = _GATHER_REFUSAL_BUDGET[jax.config.x64_enabled]
+    _code_and_wealth_model(flipped=False, budget=budget).solve(
+        params={"discount_factor": 0.5}, log_level="off"
+    )
+    with pytest.raises(ExecutionPlanningError, match="transfer operators reserve"):
+        _code_and_wealth_model(flipped=True, budget=budget).solve(
+            params={"discount_factor": 0.5}, log_level="off"
+        )
