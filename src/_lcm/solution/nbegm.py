@@ -37,11 +37,11 @@ from typing import (
 
 import jax
 import jax.numpy as jnp
-import numpy as np
 from beartype import beartype
 from beartype.roar import BeartypeException
 from beartype.vale import Is
 from dags import concatenate_functions
+from dags.tree import QNAME_DELIMITER
 from jax.typing import DTypeLike
 
 import lcm.typing as lcm_typing
@@ -158,7 +158,7 @@ from _lcm.execution.reductions import (
 from _lcm.grids import ContinuousGrid
 from _lcm.grids.base import Grid
 from _lcm.materialization import DatedGenerationMaterializer
-from _lcm.params.edges import EDGES, flat_namespaces, regime_kernel_params
+from _lcm.params.edges import regime_kernel_params
 from _lcm.params.mapping_leaf import MappingLeaf, _ConstantKeyMapping
 from _lcm.post_decision_bound import PostDecisionBoundSpec, grid_origin_bound_spec
 from _lcm.solution.action_reduction import HARD_MAX_REDUCTION
@@ -4211,91 +4211,27 @@ class _ProbeArguments:
     """Arguments whose consumers annotate them with a boolean dtype."""
     mapping_leaf_arg_names: frozenset[ReferenceName] = frozenset()
     """Arguments whose consumers annotate them as grouped params."""
+    regime_name: RegimeName
+    """The probed regime."""
     param_values: frozendict[QualifiedName, ParamsLeaf] = frozendict({})
-    """The model's own parameter values, empty until `with_params` runs."""
-    contested_param_values: frozendict[
-        QualifiedName, frozendict[RegimeName, ParamsLeaf]
-    ] = frozendict({})
-    """Per parameter the probed regime does not supply and the other regimes set
-    differently, each such regime's value."""
+    """The probed regime's parameter values, empty until `with_params` runs."""
 
     @property
     def int_arg_names(self) -> frozenset[str]:
         """Every argument that must receive an integer fill."""
         return frozenset(self.int_arg_values) | self.annotated_int_arg_names
 
-    def with_params(
-        self, *, flat_params: FlatParams, regime_name: RegimeName
-    ) -> _ProbeArguments:
-        """Return a copy answering every declared parameter with its own value.
+    def with_params(self, *, flat_params: FlatParams) -> _ProbeArguments:
+        """Return a copy answering every parameter with the probed regime's value.
 
-        The regime's own flat params take precedence; the other regimes' fill in
-        underneath, because a probe may differentiate a law that carries into a
-        target regime and reads that target's params. A name the other regimes
-        set alike has that value. One they set differently has no value here:
-        `targeting` gives it the target regime's, and `fill` refuses it.
+        The probes evaluate only DAGs built from the probed regime's own
+        declarations, so its own namespace (fixed, free and edge slots) holds every
+        parameter they read. No other regime's value stands in.
         """
-        own = regime_kernel_params(flat_params, regime_name=regime_name)
-        others = frozendict(
-            {
-                path[0]: regime_params
-                for path, regime_params in flat_namespaces(flat_params)
-                if path != (regime_name,) and path[0] != EDGES
-            }
-        )
-        held = {
-            name: frozendict(
-                {
-                    regime: regime_params[name]
-                    for regime, regime_params in others.items()
-                    if name in regime_params
-                }
-            )
-            for name in sorted(
-                frozenset(
-                    name for regime_params in others.values() for name in regime_params
-                )
-                - frozenset(own)
-            )
-        }
-        agreed = {
-            name: first
-            for name, by_regime in held.items()
-            for first in (next(iter(by_regime.values())),)
-            if all(_same_leaf(left=first, right=value) for value in by_regime.values())
-        }
         return replace(
             self,
-            param_values=frozendict({**agreed, **own}),
-            contested_param_values=frozendict(
-                {
-                    name: by_regime
-                    for name, by_regime in held.items()
-                    if name not in agreed
-                }
-            ),
-        )
-
-    def targeting(self, target: RegimeName) -> _ProbeArguments:
-        """Return a copy for a law carried into `target`.
-
-        A parameter the other regimes set differently takes the value of
-        `target` where that regime supplies it.
-        """
-        from_target = {
-            name: by_regime[target]
-            for name, by_regime in self.contested_param_values.items()
-            if target in by_regime
-        }
-        return replace(
-            self,
-            param_values=frozendict({**self.param_values, **from_target}),
-            contested_param_values=frozendict(
-                {
-                    name: by_regime
-                    for name, by_regime in self.contested_param_values.items()
-                    if name not in from_target
-                }
+            param_values=regime_kernel_params(
+                flat_params, regime_name=self.regime_name
             ),
         )
 
@@ -4312,17 +4248,14 @@ class _ProbeArguments:
         """Build one argument at the given fill level and rung, with its owner.
 
         Raises:
-            InvalidParamsError: The probed regime does not supply `name`, and the
-                regimes that do set it differently.
+            InvalidParamsError: `name` is a qualified parameter name the probed
+                regime does not supply.
         """
-        if name in self.contested_param_values:
-            regimes = sorted(self.contested_param_values[name])
+        if QNAME_DELIMITER in name and name not in self.param_values:
             msg = (
-                f"The NB-EGM validation probe reads the parameter {name!r}, which "
-                "the probed regime does not supply and which the regimes "
-                f"{', '.join(map(repr, regimes))} set to different values. The "
-                "probe cannot tell whose value the probed function reads. Supply "
-                "the parameter in the probed regime, or give it one value."
+                f"The NB-EGM validation probe of regime {self.regime_name!r} reads "
+                f"the parameter {name!r}, which that regime does not supply. The "
+                "probe reads only the probed regime's own parameters."
             )
             raise InvalidParamsError(msg)
         function = functools.partial(
@@ -5150,16 +5083,14 @@ class _DeferredProbe:
             self.probe(
                 regime_name=self.regime_name,
                 probe_arguments=self.probe_arguments.with_params(
-                    flat_params=flat_params, regime_name=self.regime_name
+                    flat_params=flat_params
                 ),
                 **self.bound,
             )
             return True, materializer
         owner = self.probe(
             regime_name=self.regime_name,
-            probe_arguments=self.probe_arguments.with_params(
-                flat_params=flat_params, regime_name=self.regime_name
-            ),
+            probe_arguments=self.probe_arguments.with_params(flat_params=flat_params),
             **self.bound,
             materializer=materializer,
         )
@@ -5170,20 +5101,11 @@ def _passed(*, value: bool) -> bool:
     return value
 
 
-def _same_leaf(*, left: ParamsLeaf, right: ParamsLeaf) -> bool:
-    """Whether two parameter values have the same structure and entries."""
-    left_leaves, left_structure = jax.tree.flatten(left)
-    right_leaves, right_structure = jax.tree.flatten(right)
-    return left_structure == right_structure and all(
-        np.array_equal(np.asarray(a), np.asarray(b))
-        for a, b in zip(left_leaves, right_leaves, strict=True)
-    )
-
-
 def _probe_arguments(*, context: SolverBuildContext) -> _ProbeArguments:
     """Classify a regime's probe arguments from its grids and annotations."""
     annotation_sources = _probe_annotation_sources(context=context)
     return _ProbeArguments(
+        regime_name=context.regime_name,
         int_arg_values=frozendict(
             {
                 **_int_probe_arg_values(context.grids),
@@ -5717,7 +5639,7 @@ def _fail_if_liquid_reading_next_state_varies_within_interval[
             func=next_state_func,
             liquid_name=liquid_name,
             regime_name=regime_name,
-            probe_arguments=probe_arguments.targeting(target),
+            probe_arguments=probe_arguments,
             probe_failure=probe_failure,
             derivative_programs=derivative_programs,
             materializer=materializer,

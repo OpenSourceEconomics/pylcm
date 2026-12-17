@@ -42,7 +42,7 @@ def _probe(*, grid: jax.Array) -> _LiquidAffinityProbe:
         coh_dag=_identity_budget,
         arg_names=("wealth",),
         liquid_name="wealth",
-        probe_arguments=_ProbeArguments(),
+        probe_arguments=_ProbeArguments(regime_name="alive"),
         liquid_grid=grid,
         liquid_samples=grid,
         breakpoint_sources=(),
@@ -130,7 +130,9 @@ def test_actual_nonempty_partition_retains_original_clamp(
     probe = replace(
         _probe(grid=grid),
         breakpoint_sources=(source,),
-        probe_arguments=_ProbeArguments(param_values=frozendict({"cut": cut})),
+        probe_arguments=_ProbeArguments(
+            regime_name="alive", param_values=frozendict({"cut": cut})
+        ),
     )
     original = nbegm.probe_clamped_breakpoints
     observed: list[jax.Array] = []

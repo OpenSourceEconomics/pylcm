@@ -362,7 +362,7 @@ def test_first_solve_probe_owner_is_charged_on_a_miss_and_not_on_a_hit(
     probe = nbegm_module._DeferredProbe(
         probe=_owned_probe,
         regime_name="alive",
-        probe_arguments=nbegm_module._ProbeArguments(),
+        probe_arguments=nbegm_module._ProbeArguments(regime_name="alive"),
         probe_schedule="first_solve",
         bound=frozendict({}),
     )

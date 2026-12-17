@@ -229,6 +229,7 @@ def _production_probe_accepts(
     grid = jnp.asarray(liquid_grid, dtype=dtype)
     midpoints = 0.5 * (grid[:-1] + grid[1:])
     probe_arguments = _ProbeArguments(
+        regime_name="test",
         int_arg_values=frozendict(integer_codes or {}),
         param_values=frozendict(
             {name: jnp.asarray(value, dtype=dtype) for name, value in params.items()}
@@ -618,7 +619,7 @@ def _make_reuse_check(*, family: str, traces: list[None]) -> nbegm._DeferredProb
             else nbegm._fail_if_liquid_reading_next_state_varies_within_interval
         ),
         regime_name="test",
-        probe_arguments=nbegm._ProbeArguments(),
+        probe_arguments=nbegm._ProbeArguments(regime_name="test"),
         probe_schedule="every_solve",
         liquid_name="liquid",
         **bound,

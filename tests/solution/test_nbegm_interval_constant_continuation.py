@@ -208,6 +208,6 @@ def test_constancy_probe_sweeps_each_discrete_arguments_actual_grid_codes() -> N
             liquid_name="liquid",
             regime_name="alive",
             probe_arguments=_ProbeArguments(
-                int_arg_values=frozendict({"phase": (0, 1, 2, 3)})
+                regime_name="alive", int_arg_values=frozendict({"phase": (0, 1, 2, 3)})
             ),
         )
