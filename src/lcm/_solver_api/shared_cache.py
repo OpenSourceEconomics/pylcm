@@ -1,7 +1,8 @@
 """A process-wide cache whose entries are a frozen snapshot replaced under a lock.
 
-Its own module, with no import from `lcm` or `_lcm`, so that a module that
-`_lcm.utils.containers` imports transitively can still hold one.
+It imports nothing but the standard library and lives beside the solver API,
+which imports nothing from `_lcm`, so that the solver API and the engine hold
+the same class.
 """
 
 import functools

@@ -10,6 +10,7 @@ twin, at the active precision.
 """
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Protocol, cast
 
 import jax.numpy as jnp
@@ -39,6 +40,11 @@ from lcm import (
     post_decision_lower_bound,
     ref,
 )
+from lcm.certainty_equivalent import (
+    CertaintyEquivalent,
+    LinearExpectation,
+    PowerMean,
+)
 from lcm.collective import CollectiveUtility
 from lcm.composition_actions import PCOnActions
 from lcm.exceptions import InvalidFunctionOutputError, InvalidValueFunctionError
@@ -51,6 +57,7 @@ from lcm.typing import (
     DiscreteAction,
     DiscreteState,
     FloatND,
+    IntND,
     ScalarInt,
     UserFunction,
     UserFunctionResult,
@@ -766,7 +773,12 @@ def _ten_plus_wealth(*, wealth: ContinuousState) -> FloatND:
     return wealth + 10.0
 
 
-def _gate_model(*, predicate: UserFunction, fallback: UserFunction = _stay) -> Model:
+def _gate_model(
+    *,
+    predicate: UserFunction,
+    fallback: UserFunction = _stay,
+    certainty_equivalent: CertaintyEquivalent | None = None,
+) -> Model:
     route = MemberRoute(
         fallback=ProjectedRegimeValue(
             regime="fallback", projection={"wealth": fallback}
@@ -779,6 +791,7 @@ def _gate_model(*, predicate: UserFunction, fallback: UserFunction = _stay) -> M
                 states={"wealth": _GATE_WEALTH},
                 state_transitions={"wealth": fixed_transition("wealth")},
                 functions={"utility": _zero_array_utility},
+                certainty_equivalent=certainty_equivalent,
             ),
             "target": Regime(
                 states={"wealth": _GATE_WEALTH}, functions={"utility": _ten_plus_wealth}
@@ -1157,6 +1170,59 @@ def test_numeric_constraint_is_refused(*, form: str) -> None:
         InvalidFunctionOutputError, match=r"^Constraint 'allowed' returned dtype"
     ):
         model.solve(params=_PARAMS, log_level="off")
+
+
+@dataclass(frozen=True, kw_only=True)
+class _HarmonicExpectation(LinearExpectation):
+    """A subclass of the linear expectation that states the harmonic mean."""
+
+    def aggregate(
+        self,
+        *,
+        values: FloatND,
+        weights: FloatND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return PowerMean().aggregate(
+            values=values,
+            weights=weights,
+            params=frozendict({"risk_aversion": jnp.asarray(2.0)}),
+        )
+
+    def aggregate_scaled(
+        self,
+        *,
+        values: FloatND,
+        coefficients: FloatND,
+        shifts: IntND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return PowerMean().aggregate_scaled(
+            values=values,
+            coefficients=coefficients,
+            shifts=shifts,
+            params=frozendict({"risk_aversion": jnp.asarray(2.0)}),
+        )
+
+
+def _always(*, wealth: ContinuousState) -> BoolND:
+    return wealth >= 0.0
+
+
+@pytest.mark.parametrize(
+    "certainty_equivalent",
+    [PowerMean(), _HarmonicExpectation()],
+    ids=["power_mean", "subclass_with_its_own_mean"],
+)
+def test_a_gated_source_with_a_nonlinear_certainty_equivalent_is_refused(
+    certainty_equivalent: CertaintyEquivalent,
+) -> None:
+    """A gated edge from a regime with a nonlinear mean is refused when built.
+
+    A subclass of `LinearExpectation` that restates its mean is a nonlinear one.
+    """
+    with pytest.raises(NotImplementedError, match="certainty-equivalent source"):
+        _gate_model(predicate=_always, certainty_equivalent=certainty_equivalent)
 
 
 @pytest.mark.parametrize("form", ["python_int", "int_array"])

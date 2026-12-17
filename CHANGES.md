@@ -8,7 +8,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 ### Python 3.15 and explicit orders for stages, transition outputs and policy axes
 
 - PyLCM now requires Python 3.15 or later. Use the built-in `frozendict` for immutable
-  solver inputs and outputs.
+  solver inputs and outputs. Every model function (utility, helper functions,
+  transition laws, constraints and a callable `JointTransition.support`) that returns
+  a mapping, also inside a tuple or another mapping, must return a `frozendict`. A
+  `dict` or any other mapping raises `TypeError` when the model is solved or
+  simulated, not when it is built. Wrap the result in `frozendict(...)`.
 - Pass `Model.stages` as a tuple of pairs in chronological order. For example, use
   `stages=(("work", ("working",)), ("spend", ("spending", "final")))`.
 - For a `JointTransition` with several outputs, set `output_order` to a tuple naming
@@ -17,11 +21,32 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   These names are available even when taste shocks leave `actions` unset.
 - A regime records its state, action and constraint declarations in `state_order`,
   `action_order` and `constraint_order`. Use the returned layout for each array.
-  Discrete actions precede continuous ones on a policy grid.
+  Discrete actions precede continuous ones on a policy grid. You may also pass these
+  orders to `Regime`; each must then name every entry of its mapping exactly once, or
+  `Regime` raises `RegimeInitializationError`.
+- A transition probability whose arguments are all known when the model is built
+  (fixed parameters, or none), together with the helper functions it reads, is
+  evaluated at model construction to find edges whose probability is exactly zero. If
+  that evaluation raises, `Model()` now raises `RegimeInitializationError` naming the
+  function. It used to ignore the error and keep the edge. Make the function valid at
+  those arguments.
+- In a regime with a joint normal process, `lookup_policy` requires every state array
+  to be one-dimensional and all of them to have the same length. It raises
+  `InvalidInitialConditionsError` otherwise. It used to take the length of the first
+  state.
+- An NB-EGM piece whose case boundary is declared in `functions` under several names is
+  refused with `NBEGMCaseError`. Declare each boundary that a piece references under
+  one name.
 - When an NB-EGM budget uses several piecewise-affine schedules, each schedule
   contributes its breakpoints once, at its first use when following the budget
   function's arguments recursively in signature order. Each schedule must be
   reachable from that budget.
+- NB-EGM treats breakpoints at the same liquid value as one group. Which of them
+  is a jump, and the order in which schedules are declared or read, no longer
+  changes the solution. Earlier versions could, for a jump at the same value as a
+  kink or another jump, read cash-on-hand or a one-sided continuation limit from
+  the empty interval between them and publish a value above the feasible maximum.
+  Values change only for models with such coincident breakpoints.
 - Factored grid search refuses an argument that could bind to several other
   regimes' runtime parameters. Supply the parameter in the source regime or
   use an unambiguous qualified name.
@@ -34,6 +59,20 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `CertaintyEquivalent.aggregate` and `aggregate_scaled` now receive `params` as a
   `frozendict`. A subclass that overrides either method annotates `params` as
   `frozendict[str, FloatND]` (or `Mapping[str, FloatND]`) and must not modify it.
+- `SimulationResult.save` only writes. The result keeps its values, solution and
+  regimes and stays usable after `save`. To free its device memory once it is saved,
+  drop it with `del result`.
+- The key of stored tuning settings lists the parameter leaves in sorted order of
+  their names, so it no longer depends on the order in which the params were
+  built. A stored entry whose leaf order was not already sorted is not found once
+  and is tuned again.
+- The durable fingerprint of a model that declares one of the fixed forms in
+  `lcm.fixed_forms` changes, because those functions no longer carry a marker
+  attribute. Rebuild results saved from such a model.
+- A `Model` pickled by an earlier version of pylcm no longer restores. Build the
+  model again with this version.
+- The durable fingerprint of every model changes, because a regime's members are
+  hashed under the name `members`. Rebuild results saved from any model.
 
 ### Public records type their frozen mappings as `frozendict`
 
@@ -75,7 +114,7 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   iteration order of a set, which differs between two Python processes.
 - Migration: select columns by name, not by position, and compare two frames by name
   when their models declare the same variables in different orders. A result saved
-  before this change keeps the names and the frame it was saved with.
+  before this change is refused (format version 2); simulate again.
 
 ### A kernel names the order of its programs; solvers hand over frozendicts
 
@@ -158,6 +197,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   state order. The order in which the kernels are written in `joint_transitions` no
   longer means anything. Results of a model with several joint kernels toward one
   target can move in the last bits.
+- With a `MonteCarlo` query, the shock groups that only the targets of a composition
+  read take their columns of draws in the order of the regime ids of the regimes they
+  land in, then in the order of each regime's `shocks`. They used to follow the order in
+  which `destinations` was written. The distribution of the estimate is unchanged, but
+  a fixed-seed estimate can change.
+- The probability mass of a regime transition is summed in the order of the regime ids
+  of its targets. It used to be summed in the order of their names. Results can move in
+  the last bits, and a choice between two alternatives whose values agree to rounding
+  can turn out the other way.
 
 ### A collective regime names its member order
 
@@ -298,7 +346,7 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   9 and the chunk-profile tag is 6. Debug snapshots, period captures and period archives
   record format version 2. Solutions, fragments, snapshots and captures written before
   are refused; solve or capture again. Model fingerprints and cached chunk profiles change.
-- `SimulationResult.save` records a format version, and `SimulationResult.load` and
+- `SimulationResult.save` records a format version (2), and `SimulationResult.load` and
   `SimulationResult.load_solution` raise `IncompatibleSolutionError` for a directory
   saved without it or under another one; simulate again. The result's metadata records each regime's members as
   `regime_to_members`.
@@ -2434,6 +2482,14 @@ unchanged. The solvers keep the derivative rules they use themselves.
 - Promotes the Iskhakov et al. (2017) retirement model to
   `lcm_examples.iskhakov_et_al_2017` (brute-force and DC-EGM variants) with an
   explanation notebook comparing the two solvers.
+
+- Files and pickles written by an earlier pylcm are not read. `lcm.load_legacy_solution`
+  is removed: a value-only HDF5 file is refused like any file without a solution
+  manifest. A tuning record (`TunedSettings.from_json`) must carry every field the
+  current writer writes. Solution archives, snapshots, period captures, component plans
+  and fragments refuse another format version as before. The removed keywords
+  `simulate_draws=` and `fold=` of the stochastic processes now fail as any unknown
+  keyword does, without a hint naming their replacement.
 
 ## 0.0.1
 

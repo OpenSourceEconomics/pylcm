@@ -443,6 +443,64 @@ def test_condition_on_two_actions_and_a_value_set_solves_like_its_pin() -> None:
     )
 
 
+_FLOAT32_LIMIT = 2**24
+
+
+@categorical(ordered=False)
+class _OneRegimeId:
+    work: ScalarInt
+
+
+def _utility_rewarding_the_top_code(
+    *, shift: DiscreteAction, hours: ContinuousAction
+) -> FloatND:
+    return 2.0 * hours + (shift - jnp.int32(_FLOAT32_LIMIT))
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [
+        (0, 0.0, _FLOAT32_LIMIT),
+        (0, _FLOAT32_LIMIT),
+        (0.0, 0, _FLOAT32_LIMIT),
+        (0.0, float(_FLOAT32_LIMIT)),
+        (0, float(_FLOAT32_LIMIT)),
+    ],
+    ids=["int-float-int", "ints", "float-int-int", "floats", "int-float"],
+)
+def test_condition_on_large_integer_values_admits_no_neighbour(
+    listed: tuple[int | float, ...],
+) -> None:
+    """A condition on integer values compares them as integers at any precision.
+
+    `2**24 + 1` is not listed and rounds to `2**24` in float32. The hours may be
+    positive only at the listed `2**24`, worth 2; at `2**24 + 1` they are pinned
+    to 0, worth 1.
+    """
+    shift = DiscreteGrid(
+        values=np.asarray([0, _FLOAT32_LIMIT, _FLOAT32_LIMIT + 1], dtype=np.int32)
+    )
+    hours = ConditionalAction(
+        grid=LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
+        active_when={"shift": listed},
+        inactive_value=0.0,
+    )
+    model = Model(
+        n_periods=1,
+        regimes={
+            "work": Regime(
+                actions={"shift": shift, "hours": hours},
+                functions={"utility": _utility_rewarding_the_top_code},
+            )
+        },
+        regime_id_class=_OneRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "work"}),
+        edges={},
+    )
+    solution = model.solve(params={}, log_level="off")
+    assert float(solution.values[0]["work"].item()) == 2.0
+
+
 def _array_annotated_utility(
     *, consumption: FloatND, hours: FloatND, labor: IntND, disutility: FloatND
 ) -> FloatND:
@@ -863,4 +921,20 @@ def test_simulated_reader_is_bound_where_agents_visit(
     )
     np.testing.assert_allclose(
         np.asarray(solution.values[period]["working"]), expected, rtol=1e-6
+    )
+
+
+@pytest.mark.parametrize("names", [("labor", "shift"), ("shift", "labor")])
+def test_conditional_action_names_every_condition_that_lists_no_value(
+    names: tuple[ActionName, ActionName],
+) -> None:
+    """Two empty conditions give one error naming both, whatever their order."""
+    with pytest.raises(GridInitializationError) as error:
+        ConditionalAction(
+            grid=HOURS_GRID, active_when=dict.fromkeys(names, ()), inactive_value=0.0
+        )
+
+    message = str(error.value)
+    assert message.index("'labor' lists no value") < message.index(
+        "'shift' lists no value"
     )

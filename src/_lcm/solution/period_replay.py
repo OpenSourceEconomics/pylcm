@@ -28,7 +28,7 @@ import numpy as np
 from _lcm.engine import Regime, StateActionSpace, _RegimeSharding
 from _lcm.execution.abstract_program_inputs import (
     abstract_program_inputs,
-    planned_for_reads_across_devices,
+    planned_for_moving_reads,
 )
 from _lcm.execution.core_program import (
     CoreExecutionDisposition,
@@ -59,6 +59,7 @@ from _lcm.solution.backward_induction import (
     _attach_resolved_output_layout,
     _edge_kwargs,
     _resolve_program_for_execution,
+    _resolve_value_input_transfer_plan,
     _run_period_kernel,
 )
 from _lcm.solution.period_capture import (
@@ -79,6 +80,8 @@ from _lcm.solution.period_capture import (
 )
 from _lcm.time import TimeAxis, age_at
 from _lcm.typing import RegimeName, ValueND
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import ArtifactKey, KernelOutput
 from lcm.typing import ContinuousState, DiscreteState
@@ -321,38 +324,55 @@ def _normalize_core_tile_widths(*, raw: _Unpickled) -> CoreTileWidths:
         msg = "Period capture 'core_tile_widths' must be a mapping."
         raise TypeError(msg)
 
-    normalized: dict[str, frozendict[str, int]] = {}
-    for core_name, raw_widths in raw.items():
-        if not isinstance(core_name, str) or not core_name:
-            msg = "Captured core names must be non-empty strings."
-            raise TypeError(msg)
-        if not isinstance(raw_widths, Mapping):
-            msg = f"Captured tile widths for core {core_name!r} must be a mapping."
-            raise TypeError(msg)
+    # Every failure is named: the type failures in one `TypeError`, raised first,
+    # then the nonpositive widths in one `ValueError`.
+    found = tuple(
+        _core_tile_width_errors(core_name=core_name, raw_widths=raw[core_name])
+        for core_name in in_message_order(frozenset(raw))
+    )
+    type_errors = tuple(error for errors, _ in found for error in errors)
+    if type_errors:
+        raise TypeError(format_messages(type_errors))
+    value_errors = tuple(error for _, errors in found for error in errors)
+    if value_errors:
+        raise ValueError(format_messages(value_errors))
+    return frozendict(
+        {core_name: frozendict(raw_widths) for core_name, raw_widths in raw.items()}
+    )
 
-        widths: dict[str, int] = {}
-        for axis_name, width in raw_widths.items():
-            if not isinstance(axis_name, str) or not axis_name:
-                msg = (
-                    f"Captured tile-width names for core {core_name!r} must be "
-                    "non-empty strings."
-                )
-                raise TypeError(msg)
-            if type(width) is not int:
-                msg = (
-                    f"Captured tile width for {core_name!r}/{axis_name!r} must be "
-                    "an exact integer."
-                )
-                raise TypeError(msg)
-            if width <= 0:
-                msg = (
-                    f"Captured tile width for {core_name!r}/{axis_name!r} must be "
-                    "positive."
-                )
-                raise ValueError(msg)
-            widths[axis_name] = width
-        normalized[core_name] = frozendict(widths)
-    return frozendict(normalized)
+
+def _core_tile_width_errors(
+    *, core_name: _Unpickled, raw_widths: _Unpickled
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Name what is malformed in one core's captured widths: type, value errors."""
+    if not isinstance(core_name, str) or not core_name:
+        return (
+            f"Captured core names must be non-empty strings, not {core_name!r}.",
+        ), ()
+    if not isinstance(raw_widths, Mapping):
+        return (
+            (f"Captured tile widths for core {core_name!r} must be a mapping.",),
+            (),
+        )
+    type_errors = []
+    value_errors = []
+    for axis_name in in_message_order(frozenset(raw_widths)):
+        width = raw_widths[axis_name]
+        if not isinstance(axis_name, str) or not axis_name:
+            type_errors.append(
+                f"Captured tile-width names for core {core_name!r} must be "
+                f"non-empty strings, not {axis_name!r}."
+            )
+        elif type(width) is not int:
+            type_errors.append(
+                f"Captured tile width for {core_name!r}/{axis_name!r} must be "
+                "an exact integer."
+            )
+        elif width <= 0:
+            value_errors.append(
+                f"Captured tile width for {core_name!r}/{axis_name!r} must be positive."
+            )
+    return tuple(type_errors), tuple(value_errors)
 
 
 def _require_exact_core_tile_widths(
@@ -444,21 +464,36 @@ def _compile_cores_for_one_period(
         source_value_template = kernel_kwargs.next_regime_to_V_arr[
             kernel_kwargs.regime_name
         ]
-        # The solve planned this program for its reads across devices; so does
-        # the replay, before the recorded plan is restored against it.
-        materialized = planned_for_reads_across_devices(
-            program=materialized,
-            execution_sharding=source_value_template.sharding,
-            consumer=(kernel_kwargs.regime_name, period, core_name),
+        # The solve planned this program when one of its reads moves its value,
+        # and recorded a plan only then; the replay restores that plan and plans
+        # the program for it alike. Without a record, the reads are resolved
+        # as the logical replay's own planned program would take them.
+        recorded = (
+            None if recorded_core_layouts is None else recorded_core_layouts[core_name]
         )
         input_transfer_plan = (
-            _restore_input_transfer_plan(
-                program=materialized,
-                recorded=recorded_core_layouts[core_name],
+            None
+            if recorded is None
+            else _restore_input_transfer_plan(
+                program=dataclasses.replace(
+                    materialized, disposition=CoreExecutionDisposition.PLANNED
+                )
+                if recorded.input_transfer_plan
+                else materialized,
+                recorded=recorded,
                 devices_by_id=replay_devices_by_id,
             )
-            if recorded_core_layouts is not None
-            else None
+        )
+        materialized = planned_for_moving_reads(
+            program=materialized,
+            transfers=_resolve_value_input_transfer_plan(
+                program=materialized,
+                source_value_template=source_value_template,
+                source=(kernel_kwargs.regime_name, period, core_name),
+            )
+            if input_transfer_plan is None
+            else input_transfer_plan,
+            consumer=(kernel_kwargs.regime_name, period, core_name),
         )
         if input_transfer_plan is not None:
             # Lower against the operand descriptors the solve lowers against: an
@@ -990,84 +1025,105 @@ def _assert_cores_match_recorded_layout(
             f"replayed={sorted(compiled_cores)!r}, recorded={sorted(recorded)!r}."
         )
         raise ValueError(msg)
-    for core_name, core in compiled_cores.items():
-        observed = describe_core(name=core_name, core=core)
+    errors = []
+    for core_name in in_message_order(compiled_cores):
+        observed = describe_core(name=core_name, core=compiled_cores[core_name])
         expectation = recorded[core_name]
         if observed is None:
-            msg = (
+            errors.append(
                 f"The executable replayed for core {core_name!r} publishes no "
                 "input or output shardings, so it cannot be checked against the "
                 "recorded placement."
             )
-            raise ValueError(msg)
-        _assert_shardings_match(
-            actual=observed.lowered_out_shardings,
-            recorded=expectation.lowered_out_shardings,
-            label=f"core {core_name!r} lowered out_shardings",
-        )
-        _assert_named_shardings_match(
-            actual=observed.compiled_input_shardings,
-            recorded=expectation.compiled_input_shardings,
-            label=f"core {core_name!r} compiled input",
-        )
-        _assert_named_shardings_match(
-            actual=observed.compiled_output_shardings,
-            recorded=expectation.compiled_output_shardings,
-            label=f"core {core_name!r} compiled output",
+            continue
+        errors.extend(
+            (
+                *_shardings_mismatches(
+                    actual=observed.lowered_out_shardings,
+                    recorded=expectation.lowered_out_shardings,
+                    label=f"core {core_name!r} lowered out_shardings",
+                ),
+                *_named_shardings_mismatches(
+                    actual=observed.compiled_input_shardings,
+                    recorded=expectation.compiled_input_shardings,
+                    label=f"core {core_name!r} compiled input",
+                ),
+                *_named_shardings_mismatches(
+                    actual=observed.compiled_output_shardings,
+                    recorded=expectation.compiled_output_shardings,
+                    label=f"core {core_name!r} compiled output",
+                ),
+            )
         )
         if observed.input_transfer_plan != expectation.input_transfer_plan:
-            msg = (
+            errors.append(
                 f"core {core_name!r} resolved a different value-transfer plan than "
                 f"the capture recorded: expected {expectation.input_transfer_plan!r}, "
                 f"got {observed.input_transfer_plan!r}."
             )
-            raise ValueError(msg)
         if observed.variant != expectation.variant:
-            msg = (
+            errors.append(
                 f"core {core_name!r} was lowered as the {observed.variant!r} variant, "
                 f"but the capture recorded {expectation.variant!r} "
                 f"(donated {expectation.donated_arguments!r})."
             )
-            raise ValueError(msg)
+    if errors:
+        raise ValueError(format_messages(tuple(errors)))
 
 
-def _assert_shardings_match(
+def _shardings_mismatches(
     *,
     actual: tuple[ShardingDescriptor, ...],
     recorded: tuple[ShardingDescriptor, ...],
     label: str,
-) -> None:
-    """Compare two positional placement lists, naming the first difference."""
+) -> tuple[str, ...]:
+    """Compare two positional placement lists, naming every difference."""
     if len(actual) != len(recorded):
-        msg = (
-            f"{label} has {len(actual)} leaves, but the capture recorded "
-            f"{len(recorded)}."
+        return (
+            (
+                f"{label} has {len(actual)} leaves, but the capture recorded "
+                f"{len(recorded)}."
+            ),
         )
-        raise ValueError(msg)
-    for index, (observed, expectation) in enumerate(zip(actual, recorded, strict=True)):
-        _assert_recorded_sharding(
-            actual=observed, recorded=expectation, label=f"{label} leaf {index}"
+    return tuple(
+        mismatch
+        for index, (observed, expectation) in enumerate(
+            zip(actual, recorded, strict=True)
         )
+        if (
+            mismatch := _recorded_sharding_mismatch(
+                actual=observed, recorded=expectation, label=f"{label} leaf {index}"
+            )
+        )
+        is not None
+    )
 
 
-def _assert_named_shardings_match(
+def _named_shardings_mismatches(
     *,
     actual: tuple[tuple[str, ShardingDescriptor], ...],
     recorded: tuple[tuple[str, ShardingDescriptor], ...],
     label: str,
-) -> None:
-    """Compare two path-keyed placement lists, naming the first difference."""
+) -> tuple[str, ...]:
+    """Compare two path-keyed placement lists, naming every difference."""
     if tuple(name for name, _ in actual) != tuple(name for name, _ in recorded):
-        msg = (
-            f"{label} shardings name different arguments: "
-            f"expected {tuple(name for name, _ in recorded)!r}, "
-            f"got {tuple(name for name, _ in actual)!r}."
+        return (
+            (
+                f"{label} shardings name different arguments: "
+                f"expected {tuple(name for name, _ in recorded)!r}, "
+                f"got {tuple(name for name, _ in actual)!r}."
+            ),
         )
-        raise ValueError(msg)
-    for (name, observed), (_, expectation) in zip(actual, recorded, strict=True):
-        _assert_recorded_sharding(
-            actual=observed, recorded=expectation, label=f"{label} {name}"
+    return tuple(
+        mismatch
+        for (name, observed), (_, expectation) in zip(actual, recorded, strict=True)
+        if (
+            mismatch := _recorded_sharding_mismatch(
+                actual=observed, recorded=expectation, label=f"{label} {name}"
+            )
         )
+        is not None
+    )
 
 
 def _assert_recorded_sharding(
@@ -1077,14 +1133,28 @@ def _assert_recorded_sharding(
     label: str,
 ) -> None:
     """Refuse a placement that differs from the recorded descriptor."""
+    mismatch = _recorded_sharding_mismatch(
+        actual=actual, recorded=recorded, label=label
+    )
+    if mismatch is not None:
+        raise ValueError(mismatch)
+
+
+def _recorded_sharding_mismatch(
+    *,
+    actual: jax.sharding.Sharding | ShardingDescriptor,
+    recorded: ShardingDescriptor,
+    label: str,
+) -> str | None:
+    """Name how a placement differs from the recorded descriptor, if it does."""
     observed = (
         actual
         if isinstance(actual, ShardingDescriptor)
         else describe_sharding(sharding=actual)
     )
-    if observed != recorded:
-        msg = (
-            f"{label} does not match the recorded layout: "
-            f"expected {recorded!r}, got {observed!r}."
-        )
-        raise ValueError(msg)
+    if observed == recorded:
+        return None
+    return (
+        f"{label} does not match the recorded layout: "
+        f"expected {recorded!r}, got {observed!r}."
+    )

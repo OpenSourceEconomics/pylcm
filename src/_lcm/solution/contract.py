@@ -91,9 +91,9 @@ from _lcm.typing import (
     StateOrActionName,
     TransitionFunctionsMapping,
 )
-from _lcm.utils.shared_cache import SharedCache
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm._solver_api.entries import _LazyEntry
+from lcm._solver_api.shared_cache import SharedCache
 from lcm._solver_api.stores import ArtifactStoreBoundary
 from lcm.solver_api import (
     EGM_CONTINUATION,

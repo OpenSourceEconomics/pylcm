@@ -44,6 +44,8 @@ from _lcm.typing import (
     UncheckedArtifact,
     ValueTemplate,
 )
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import ArtifactKey
 from lcm.typing import ReferenceName, RegimeName
@@ -408,15 +410,20 @@ class CoreExecutionRequirements:
             if names.count(name) > 1:
                 msg = f"Core program declares a duplicate axis name {name!r}."
                 raise ValueError(msg)
-        internal_inputs = dict(self.internal_inputs)
-        for name, ref in internal_inputs.items():
-            if type(name) is not str or not name:
-                msg = "An internal input must be keyed by a non-empty argument name."
-                raise TypeError(msg)
-            if not isinstance(ref, InternalInputRef):
-                msg = f"Internal input {name!r} must be an InternalInputRef."
-                raise TypeError(msg)
-        object.__setattr__(self, "internal_inputs", frozendict(internal_inputs))
+        internal_inputs = frozendict(self.internal_inputs)
+        errors = [
+            f"An internal input must be keyed by a non-empty argument name, "
+            f"not {name!r}."
+            if type(name) is not str or not name
+            else f"Internal input {name!r} must be an InternalInputRef."
+            for name in in_message_order(internal_inputs)
+            if type(name) is not str
+            or not name
+            or not isinstance(internal_inputs[name], InternalInputRef)
+        ]
+        if errors:
+            raise TypeError(format_messages(tuple(errors)))
+        object.__setattr__(self, "internal_inputs", internal_inputs)
 
     @property
     def axes(self) -> tuple[ReducedAxis | TiledOutputAxis, ...]:
@@ -952,17 +959,22 @@ def _validate_selected_internal_edges(
     argument it declares, so the scopes of the two programs must be chosen
     together rather than discovered at lowering.
     """
-    for name, program in selected.items():
-        for argument_name, ref in program.requirements.internal_inputs.items():
+    errors = []
+    for name in in_message_order(selected):
+        program = selected[name]
+        inputs = program.requirements.internal_inputs
+        for argument_name in in_message_order(inputs):
+            ref = inputs[argument_name]
             if ref.producer in selected:
                 continue
-            msg = (
+            errors.append(
                 f"CoreProgram {name!r} takes internal input {argument_name!r} from "
                 f"{ref.producer!r}, which this retention does not dispatch: "
                 f"{name!r} has scope {program.scope.value!r} and {ref.producer!r} "
                 f"has scope {graph[ref.producer].scope.value!r}."
             )
-            raise ValueError(msg)
+    if errors:
+        raise ValueError(format_messages(tuple(errors)))
 
 
 def _reject_native_duplicate_authorities(*, kernel: CoreProgramGraphAware) -> None:
@@ -1036,33 +1048,36 @@ def _validate_internal_edges(
     *, graph: frozendict[str, CoreProgram], order: tuple[str, ...]
 ) -> None:
     """Require every internal input to name a declared output and no cycle to form."""
-    for name, program in graph.items():
-        labels = [spec.label for spec in program.internal_outputs]
+    errors = []
+    for name in in_message_order(graph):
+        labels = [spec.label for spec in graph[name].internal_outputs]
         duplicates = sorted({label for label in labels if labels.count(label) > 1})
         if duplicates:
-            msg = (
+            errors.append(
                 f"CoreProgram {name!r} declares internal outputs with duplicate "
                 f"labels: {tuple(duplicates)!r}."
             )
-            raise ValueError(msg)
-    for name, program in graph.items():
-        for argument_name, ref in program.requirements.internal_inputs.items():
+    for name in in_message_order(graph):
+        inputs = graph[name].requirements.internal_inputs
+        for argument_name in in_message_order(inputs):
+            ref = inputs[argument_name]
             producer = graph.get(ref.producer)
             if producer is None:
-                msg = (
+                errors.append(
                     f"CoreProgram {name!r} takes internal input {argument_name!r} "
                     f"from {ref.producer!r}, which is not a program of the same "
                     f"graph: {order!r}."
                 )
-                raise ValueError(msg)
+                continue
             declared = tuple(spec.label for spec in producer.internal_outputs)
             if ref.label not in declared:
-                msg = (
+                errors.append(
                     f"CoreProgram {name!r} takes internal input {argument_name!r} "
                     f"labelled {ref.label!r} from {ref.producer!r}, which declares "
                     f"internal outputs {declared!r}."
                 )
-                raise ValueError(msg)
+    if errors:
+        raise ValueError(format_messages(tuple(errors)))
     _topological_program_order(graph=graph, order=order)
 
 
@@ -1104,28 +1119,36 @@ def _topological_program_order(
 
 def _validate_replay_replacements(*, graph: frozendict[str, CoreProgram]) -> None:
     """Require every replay alternative to replace one distinct values program."""
-    replacements: dict[str, str] = {}
-    for name, program in graph.items():
-        if program.scope is not ProgramScope.REPLAY:
-            continue
-        replaced_name = cast("str", program.replaces_program)
+    errors = []
+    replays = tuple(
+        name
+        for name in in_message_order(graph)
+        if graph[name].scope is ProgramScope.REPLAY
+    )
+    for name in replays:
+        replaced_name = cast("str", graph[name].replaces_program)
         replaced = graph.get(replaced_name)
         if replaced is None or replaced.scope is not ProgramScope.VALUES_ONLY:
-            msg = (
+            errors.append(
                 f"Replay CoreProgram {name!r} declares replacement target "
                 f"{replaced_name!r}, which must name a VALUES_ONLY program in the "
                 "same graph."
             )
-            raise ValueError(msg)
-        previous = replacements.get(replaced_name)
-        if previous is not None:
-            msg = (
-                f"Replay CorePrograms {previous!r} and {name!r} share replacement "
-                f"target {replaced_name!r}; one values program may have only one "
+    targets = tuple(cast("str", graph[name].replaces_program) for name in replays)
+    for replaced_name in in_message_order(frozenset(targets)):
+        sharing = tuple(
+            name
+            for name, target in zip(replays, targets, strict=True)
+            if target == replaced_name
+        )
+        if len(sharing) > 1:
+            errors.append(
+                f"Replay CorePrograms {sharing!r} share replacement target "
+                f"{replaced_name!r}; one values program may have only one "
                 "replay alternative."
             )
-            raise ValueError(msg)
-        replacements[replaced_name] = name
+    if errors:
+        raise ValueError(format_messages(tuple(errors)))
 
 
 def _validate_program_declaration(*, program: CoreProgram) -> None:

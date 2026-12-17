@@ -18,7 +18,6 @@ import pytest
 
 from _lcm import policy_queries, query_information
 from _lcm.typing import PytreeValue
-from _lcm.utils.shared_cache import SharedCache
 from lcm import (
     CollectiveUtility,
     CompositionAction,
@@ -34,6 +33,7 @@ from lcm import (
     Regime,
     categorical,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.shocks import Discrete, GaussHermite, Law, Normal, Product, ShockGroup
 from lcm.solver_api import KernelOutput
 from lcm.typing import BoolND, FloatND, IntND, ScalarInt

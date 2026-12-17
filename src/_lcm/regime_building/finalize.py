@@ -49,9 +49,9 @@ from _lcm.user_regime_validation import (
     _validate_completeness,
     inherits_shipped_form,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import in_message_order, unique_in_order
 from _lcm.utils.error_messages import format_messages
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.case_piece import CaseBoundary
 from lcm.collective import CollectiveUtility
 from lcm.composition_actions import CompositionAction, Consent, MutualConsent
@@ -176,10 +176,12 @@ def finalize_regimes(
 
     Raises:
         ModelInitializationError: If a regime has a `derived_categoricals`
-            entry conflicting with a model-level one.
-        RegimeInitializationError: If a regime is incomplete (e.g. missing
-            `utility` or state-transition coverage), with the regime name
-            prefixed.
+            entry conflicting with a model-level one; one error names every
+            conflict. Raised before any regime is built.
+        RegimeInitializationError: If regimes are incomplete (e.g. missing
+            `utility` or state-transition coverage); one error names every
+            incomplete regime, each block prefixed with the regime name, in name
+            order. Then a regime type's own structure check, in name order.
 
     """
     _fail_if_a_joint_coordinate_is_a_discrete_state(user_regimes=user_regimes)
@@ -212,13 +214,27 @@ def finalize_regimes(
             ),
             regimes=user_regimes,
         )
+    conflicts = tuple(
+        message
+        for regime_name in in_message_order(user_regimes)
+        for message in _derived_categorical_conflicts(
+            regime_name=regime_name,
+            user_regime=user_regimes[regime_name],
+            derived_categoricals=derived_categoricals,
+        )
+    )
+    if conflicts:
+        raise ModelInitializationError(format_messages(conflicts))
     adapters = SharedCache() if adapters is None else adapters
     result: dict[RegimeName, FinalizedUserRegime] = {}
+    incomplete: dict[RegimeName, tuple[str, ...]] = {}
+    # Building a regime only reads the declarations and fills `adapters`, a memo
+    # of a pure function, so building past an incomplete regime changes nothing:
+    # the completeness of every regime is checked, then one error names them all.
     for regime_name, user_regime in user_regimes.items():
         # Every slot of a regime reads that regime's own states.
         value_grids = value_grids_by_regime[regime_name]
         merged = _merge_derived_categoricals(
-            regime_name=regime_name,
             user_regime=user_regime,
             derived_categoricals=derived_categoricals,
         )
@@ -331,11 +347,17 @@ def finalize_regimes(
             reserved_value_columns=reserved_value_columns,
         )
         if error_messages:
-            raise RegimeInitializationError(
-                f"In regime '{regime_name}': {format_messages(error_messages)}"
-            )
-        finalized._validate_finalized_structure(regime_name=regime_name)  # noqa: SLF001
+            incomplete[regime_name] = error_messages
         result[regime_name] = finalized
+    if incomplete:
+        raise RegimeInitializationError(
+            "\n\n".join(
+                f"In regime '{regime_name}': {format_messages(incomplete[regime_name])}"
+                for regime_name in in_message_order(frozenset(incomplete))
+            )
+        )
+    for regime_name in in_message_order(frozenset(result)):
+        result[regime_name]._validate_finalized_structure(regime_name=regime_name)  # noqa: SLF001
     return frozendict(result)
 
 
@@ -750,14 +772,32 @@ def _annotation_for_argument(
     functions: frozendict[FunctionName, UserFunction | Phased | None],
     name: str,
 ) -> str:
-    """Return a concrete annotation used for a generated function argument."""
-    for func in functions.values():
+    """Return a concrete annotation used for a generated function argument.
+
+    Raises:
+        ModelInitializationError: If the functions annotate the argument
+            differently; the error names each function and its annotation.
+    """
+    annotations: dict[FunctionName, str] = {}
+    for function_name in in_message_order(functions):
+        func = functions[function_name]
         if not callable(func) or isinstance(func, (Condition, _AgeSpecialized)):
             continue
         annotation = ensure_annotations_are_strings(get_annotations(func)).get(name)
         if annotation not in {None, "no_annotation_found"}:
-            return annotation
-    return "no_annotation_found"
+            annotations[function_name] = annotation
+    distinct = sorted(set(annotations.values()))
+    if len(distinct) > 1:
+        listed = ", ".join(
+            f"'{function_name}': {annotation}"
+            for function_name, annotation in annotations.items()
+        )
+        msg = (
+            f"The argument '{name}' is annotated differently by the regime's "
+            f"functions ({listed}). An argument has one annotation across them."
+        )
+        raise ModelInitializationError(msg)
+    return distinct[0] if distinct else "no_annotation_found"
 
 
 def _case_output_annotation(
@@ -908,26 +948,32 @@ def _return_annotation(func: UserFunction | Phased | None) -> str:
 
 def _merge_derived_categoricals(
     *,
-    regime_name: RegimeName,
     user_regime: UserRegime,
     derived_categoricals: DeclaredDerivedCategoricals,
 ) -> frozendict[FunctionName, DiscreteGrid]:
     """Merge model-level derived categoricals into one regime's mapping.
 
     Follows the exactly-one-level rule of the other model-level regime
-    slots: a name is defined at model level or regime level, never both.
+    slots: a name is defined at model level or regime level, never both;
+    `_derived_categorical_conflicts` has refused a name defined at both.
     """
-    merged = dict(user_regime.derived_categoricals)
-    for var, grid in derived_categoricals.items():
-        if var in merged:
-            msg = (
-                f"Ambiguous specification for derived_categoricals['{var}'] "
-                f"in regime '{regime_name}': defined at model level and "
-                f"regime level. Remove one."
-            )
-            raise ModelInitializationError(msg)
-        merged[var] = grid
-    return frozendict(merged)
+    return frozendict({**user_regime.derived_categoricals, **derived_categoricals})
+
+
+def _derived_categorical_conflicts(
+    *,
+    regime_name: RegimeName,
+    user_regime: UserRegime,
+    derived_categoricals: DeclaredDerivedCategoricals,
+) -> tuple[str, ...]:
+    """Name each derived categorical defined at model level and in the regime."""
+    return tuple(
+        f"Ambiguous specification for derived_categoricals['{var}'] "
+        f"in regime '{regime_name}': defined at model level and "
+        f"regime level. Remove one."
+        for var in in_message_order(derived_categoricals)
+        if var in user_regime.derived_categoricals
+    )
 
 
 def _fail_if_continuation_slot_is_mixed(

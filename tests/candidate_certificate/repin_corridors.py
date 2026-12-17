@@ -48,6 +48,11 @@ from pathlib import Path
 from types import ModuleType
 from typing import cast
 
+try:
+    from module_bindings import single_assignment
+except ModuleNotFoundError:  # Imported as tests.candidate_certificate.repin_corridors.
+    from tests.candidate_certificate.module_bindings import single_assignment
+
 type SourcePath = str
 
 
@@ -109,12 +114,28 @@ def collect_pins(*, tree: ast.Module, module: ModuleType) -> tuple[CorridorPin, 
     pins: list[CorridorPin] = []
     for key_node, value_node in zip(store.keys, store.values, strict=True):
         source = _resolve_source_key(node=key_node, module=module)
-        if source is None or not isinstance(value_node, ast.Tuple):
-            continue
-        if len(value_node.elts) != 2:
-            continue
-        surface_node, inner_node = value_node.elts
+        surface_node, inner_node = (
+            value_node.elts
+            if isinstance(value_node, ast.Tuple) and len(value_node.elts) == 2
+            else (None, None)
+        )
+        if (
+            source is None
+            or surface_node is None
+            or not isinstance(inner_node, ast.Dict)
+        ):
+            raise ValueError(
+                f"{DIRECT_FLOW_PATH}:{value_node.lineno}: cannot read a store entry "
+                "as `<source>: (<surface digest or None>, {<name>: <digest>})`"
+            )
         surface = _digest_literal(surface_node)
+        if surface is None and not (
+            isinstance(surface_node, ast.Constant) and surface_node.value is None
+        ):
+            raise ValueError(
+                f"{DIRECT_FLOW_PATH}:{surface_node.lineno}: cannot read the module "
+                f"surface pin of {source}"
+            )
         if surface is not None:
             pins.append(
                 CorridorPin(
@@ -126,8 +147,7 @@ def collect_pins(*, tree: ast.Module, module: ModuleType) -> tuple[CorridorPin, 
                     column=surface_node.col_offset,
                 )
             )
-        if isinstance(inner_node, ast.Dict):
-            pins.extend(_callable_pins(source=source, contracts=inner_node))
+        pins.extend(_callable_pins(source=source, contracts=inner_node))
     return tuple(pins)
 
 
@@ -234,6 +254,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Re-pin the named sources' corridors, or report drift under `--check`."""
     args = _parser().parse_args(argv)
     repo_root = args.repo_root.resolve()
+    if args.closure:
+        print(format_closure(closure(repo_root=repo_root)))
+        return 0
     changed_sources = frozenset(args.changed_source)
 
     unknown = sorted(s for s in changed_sources if not (repo_root / s).is_file())
@@ -292,6 +315,14 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="report drift and exit non-zero without writing",
     )
+    parser.add_argument(
+        "--closure",
+        action="store_true",
+        help=(
+            "list every unpinned project function a pinned body reaches, with "
+            "its size and the pinned bodies reaching it; writes nothing"
+        ),
+    )
     return parser
 
 
@@ -334,6 +365,15 @@ def _recompute(*, pin: CorridorPin, tree: ast.Module, module: ModuleType) -> str
     """Recompute one pin with the certificate's own hashing helpers."""
     if pin.kind == "module surface":
         return str(module._transport_module_surface(tree))
+    return str(
+        module._callable_ast_sha256(_pinned_node(pin=pin, tree=tree, module=module))
+    )
+
+
+def _pinned_node(
+    *, pin: CorridorPin, tree: ast.Module, module: ModuleType
+) -> ast.FunctionDef:
+    """Select the definition one callable pin digests, as the certificate does."""
     if pin.source == module.DYNAMIC_BOUND_SOURCE and pin.name == "get_floor_source":
         node = module._floor_source_implementation(tree=tree)
     elif (
@@ -368,7 +408,7 @@ def _recompute(*, pin: CorridorPin, tree: ast.Module, module: ModuleType) -> str
         )
     else:
         node = module._definition(tree=tree, name=pin.name)
-    return str(module._callable_ast_sha256(node))
+    return node
 
 
 def _digest_literal(node: ast.expr | None) -> str | None:
@@ -382,21 +422,13 @@ def _digest_literal(node: ast.expr | None) -> str | None:
 
 
 def _store(tree: ast.Module) -> ast.Dict:
-    """Return the literal dict assigned to the pin store."""
-    for statement in tree.body:
-        if isinstance(statement, ast.AnnAssign):
-            target = statement.target
-        elif isinstance(statement, ast.Assign) and len(statement.targets) == 1:
-            target = statement.targets[0]
-        else:
-            continue
-        if (
-            isinstance(target, ast.Name)
-            and target.id == _STORE
-            and isinstance(statement.value, ast.Dict)
-        ):
-            return statement.value
-    raise ValueError(f"{DIRECT_FLOW_PATH} has no literal {_STORE} store")
+    """Return the literal dict of the one binding of the pin store."""
+    value = single_assignment(
+        tree=tree, name=_STORE, path=DIRECT_FLOW_PATH, allow_annotation=True
+    )
+    if not isinstance(value, ast.Dict):
+        raise ValueError(f"{DIRECT_FLOW_PATH}: {_STORE} is not one literal dict")
+    return value
 
 
 def _resolve_source_key(*, node: ast.expr | None, module: ModuleType) -> str | None:
@@ -411,11 +443,15 @@ def _resolve_source_key(*, node: ast.expr | None, module: ModuleType) -> str | N
 def _callable_pins(*, source: SourcePath, contracts: ast.Dict) -> list[CorridorPin]:
     pins: list[CorridorPin] = []
     for key_node, value_node in zip(contracts.keys, contracts.values, strict=True):
-        if not (isinstance(key_node, ast.Constant) and isinstance(key_node.value, str)):
-            continue
         digest = _digest_literal(value_node)
-        if digest is None:
-            continue
+        if (
+            not (isinstance(key_node, ast.Constant) and isinstance(key_node.value, str))
+            or digest is None
+        ):
+            raise ValueError(
+                f"{DIRECT_FLOW_PATH}:{value_node.lineno}: cannot read a callable pin "
+                f"of {source} as `<name>: <digest literal>`"
+            )
         pins.append(
             CorridorPin(
                 source=source,
@@ -427,6 +463,210 @@ def _callable_pins(*, source: SourcePath, contracts: ast.Dict) -> list[CorridorP
             )
         )
     return pins
+
+
+# A project function: repository-relative file and qualified name.
+type Callee = tuple[SourcePath, str]
+
+
+@dataclass(frozen=True)
+class ClosureReport:
+    """The project functions pinned bodies reach, split by whether they are pinned."""
+
+    unpinned: tuple[tuple[Callee, int, tuple[Callee, ...]], ...]
+    """Each unpinned callee, its body's line count and the pinned bodies reaching it."""
+
+    pinned_count: int
+    """Callable pins whose bodies were followed."""
+
+    unresolved: tuple[str, ...]
+    """Pins whose definition could not be selected, by message."""
+
+
+def _module_file(*, repo_root: Path, module: str) -> SourcePath | None:
+    """The source file of a project module under `src/`, or None outside it."""
+    if module.split(".", maxsplit=1)[0] not in {"_lcm", "lcm"}:
+        return None
+    base = Path("src", *module.split("."))
+    for candidate in (base.with_suffix(".py"), base / "__init__.py"):
+        if (repo_root / candidate).is_file():
+            return candidate.as_posix()
+    return None
+
+
+def _absolute_module(*, source: SourcePath, node: ast.ImportFrom) -> str:
+    """Resolve a possibly relative `from ... import` against its source file."""
+    if not node.level:
+        return node.module or ""
+    # `src/_lcm/a/b.py` and `src/_lcm/a/__init__.py` both sit in package `_lcm.a`.
+    package = list(Path(source).with_suffix("").parts[1:-1])
+    package = package[: len(package) - (node.level - 1)]
+    return ".".join([*package, *([node.module] if node.module else [])])
+
+
+def _definitions(tree: ast.Module) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
+    """Top-level functions and class methods by qualified name; the last one wins."""
+    found: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+            found[statement.name] = statement
+        elif isinstance(statement, ast.ClassDef):
+            for item in statement.body:
+                if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef):
+                    found[f"{statement.name}.{item.name}"] = item
+    return found
+
+
+def _imports(
+    *, source: SourcePath, tree: ast.Module
+) -> dict[str, tuple[str, str | None]]:
+    """Map each module-level imported name to `(module, attribute or None)`."""
+    found: dict[str, tuple[str, str | None]] = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.Import):
+            for alias in statement.names:
+                if alias.asname:
+                    found[alias.asname] = (alias.name, None)
+        elif isinstance(statement, ast.ImportFrom):
+            module = _absolute_module(source=source, node=statement)
+            for alias in statement.names:
+                found[alias.asname or alias.name] = (module, alias.name)
+    return found
+
+
+class _ProjectIndex:
+    """Parsed project sources, read lazily; resolves a call to a project function."""
+
+    def __init__(self, *, repo_root: Path) -> None:
+        self.repo_root = repo_root
+        self.trees: dict[SourcePath, ast.Module] = {}
+
+    def tree(self, source: SourcePath) -> ast.Module:
+        if source not in self.trees:
+            self.trees[source] = ast.parse(
+                (self.repo_root / source).read_text(encoding="utf-8"), filename=source
+            )
+        return self.trees[source]
+
+    def resolve_name(
+        self, *, source: SourcePath, name: str, depth: int = 0
+    ) -> Callee | None:
+        """Follow a module-level name to the project function it binds."""
+        tree = self.tree(source)
+        if name in _definitions(tree):
+            return (source, name)
+        imported = _imports(source=source, tree=tree).get(name)
+        if imported is None or depth > 8:
+            return None
+        module, attribute = imported
+        if attribute is None:
+            return None
+        target = _module_file(repo_root=self.repo_root, module=module)
+        if target is None:
+            return None
+        return self.resolve_name(source=target, name=attribute, depth=depth + 1)
+
+    def resolve_module(self, *, source: SourcePath, name: str) -> SourcePath | None:
+        """The project file a module-level name imports as a module."""
+        imported = _imports(source=source, tree=self.tree(source)).get(name)
+        if imported is None:
+            return None
+        module, attribute = imported
+        full = module if attribute is None else f"{module}.{attribute}"
+        return _module_file(repo_root=self.repo_root, module=full)
+
+    def callees(self, *, callee: Callee) -> set[Callee]:
+        """The project functions one body calls directly."""
+        source, qualname = callee
+        node = _definitions(self.tree(source)).get(qualname)
+        if node is None:
+            return set()
+        owner = qualname.split(".")[0] if "." in qualname else None
+        found: set[Callee] = set()
+        for call in ast.walk(node):
+            if not isinstance(call, ast.Call):
+                continue
+            target: Callee | None = None
+            match call.func:
+                case ast.Name(id=name):
+                    target = self.resolve_name(source=source, name=name)
+                case ast.Attribute(value=ast.Name(id="self" | "cls"), attr=attr) if (
+                    owner
+                ):
+                    method = f"{owner}.{attr}"
+                    if method in _definitions(self.tree(source)):
+                        target = (source, method)
+                case ast.Attribute(value=ast.Name(id=name), attr=attr):
+                    module_file = self.resolve_module(source=source, name=name)
+                    if module_file is not None:
+                        target = self.resolve_name(source=module_file, name=attr)
+                    elif f"{name}.{attr}" in _definitions(self.tree(source)):
+                        target = (source, f"{name}.{attr}")
+            if target is not None and target != callee:
+                found.add(target)
+        return found
+
+
+def closure(*, repo_root: Path) -> ClosureReport:
+    """Follow every pinned body through the project functions it calls.
+
+    Calls are resolved by AST: a module-level name through its imports (and
+    re-exports) to a definition under `src/_lcm` or `src/lcm`, `self.`/`cls.`
+    methods of the enclosing class, and `module.function` attributes. Calls
+    through other values, constructors and dynamic dispatch are not followed.
+    """
+    module = _load_direct_flow(root=repo_root)
+    tree = ast.parse((repo_root / DIRECT_FLOW_PATH).read_text(encoding="utf-8"))
+    pins = [
+        pin for pin in collect_pins(tree=tree, module=module) if pin.kind == "callable"
+    ]
+    index = _ProjectIndex(repo_root=repo_root)
+    pinned = {(pin.source, pin.name) for pin in pins}
+    reached_by: dict[Callee, set[Callee]] = {}
+    unresolved: list[str] = []
+    for pin in pins:
+        root = (pin.source, pin.name)
+        try:
+            _pinned_node(pin=pin, tree=index.tree(pin.source), module=module)
+        except (OSError, SyntaxError, ValueError) as error:
+            unresolved.append(f"{pin.source}::{pin.name}: {error}")
+            continue
+        seen: set[Callee] = {root}
+        frontier = [root]
+        while frontier:
+            for callee in index.callees(callee=frontier.pop()):
+                if callee in seen:
+                    continue
+                seen.add(callee)
+                frontier.append(callee)
+                if callee not in pinned:
+                    reached_by.setdefault(callee, set()).add(root)
+    rows = []
+    for callee in sorted(reached_by):
+        node = _definitions(index.tree(callee[0]))[callee[1]]
+        size = (node.end_lineno or node.lineno) - node.lineno + 1
+        rows.append((callee, size, tuple(sorted(reached_by[callee]))))
+    return ClosureReport(
+        unpinned=tuple(rows), pinned_count=len(pins), unresolved=tuple(unresolved)
+    )
+
+
+def format_closure(report: ClosureReport) -> str:
+    """One tab-separated line per unpinned callee: file, name, size, reaching pins."""
+    lines = [
+        (
+            f"# {len(report.unpinned)} unpinned project functions reached from "
+            f"{report.pinned_count} pinned bodies; "
+            f"{len(report.unresolved)} pins unresolved"
+        )
+    ]
+    lines.extend(f"# unresolved: {message}" for message in report.unresolved)
+    lines.append("file\tqualname\tbody_lines\treached_from")
+    lines.extend(
+        f"{source}\t{qualname}\t{size}\t" + ",".join(f"{a}::{b}" for a, b in reached_by)
+        for (source, qualname), size, reached_by in report.unpinned
+    )
+    return "\n".join(lines)
 
 
 def _report_hand_edits(*, repo_root: Path) -> None:

@@ -4,6 +4,7 @@ import gc
 import json
 import sys
 import weakref
+from dataclasses import replace
 from typing import NotRequired, TypedDict, Unpack
 
 import cloudpickle
@@ -146,14 +147,13 @@ def test_shared_entry_code_releases_owners_and_rechecks_each_budget() -> None:
         budget_bytes=2**20,
         operations=operations,
     )
-    padded, _ = owner.pad(initial_conditions=initial, multiple=4)
+    padded, _, owner = owner.with_padded(initial_conditions=initial, multiple=4)
     profile = next(iter(operations.cache.values()))
     references = (
         weakref.ref(source),
         weakref.ref(padded["wealth"]),
         weakref.ref(owner),
     )
-    owner.close()
     del source, initial, padded, owner
     gc.collect()
     assert all(reference() is None for reference in references)
@@ -171,13 +171,12 @@ def test_shared_entry_code_releases_owners_and_rechecks_each_budget() -> None:
     current = frozendict({"wealth": changed})
     with count_compile_requests() as counts:
         with pytest.raises(ExecutionPlanningError, match="workspace"):
-            fresh.pad(initial_conditions=current, multiple=4)
-        fresh.budget_bytes = 2**20
-        recovered, _ = fresh.pad(initial_conditions=current, multiple=4)
+            fresh.with_padded(initial_conditions=current, multiple=4)
+        fresh = replace(fresh, budget_bytes=2**20)
+        recovered, _, fresh = fresh.with_padded(initial_conditions=current, multiple=4)
     assert counts.compile_requests == 0
     np.testing.assert_array_equal(recovered["wealth"], [7.0, 8.0, 9.0, 9.0])
     assert len(operations.cache) == 1
-    fresh.close()
 
 
 def test_model_pickle_resets_entry_executables() -> None:

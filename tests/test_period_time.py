@@ -440,47 +440,6 @@ def test_age_and_period_models_have_distinct_compatibility_identity() -> None:
     )
 
 
-@pytest.mark.parametrize("declaration", [False, True])
-def test_legacy_age_model_state_restores_an_explicit_clock(
-    *, declaration: bool
-) -> None:
-    model = _age_model()
-    state = model.__getstate__()
-    # Age-only archives predate the clock and the by_period field.
-    if declaration:
-        starts = lcm.InitialNodes(by_age={0: "work"})
-        object.__delattr__(starts, "by_period")
-        state["initial_nodes"] = starts  # ty: ignore[invalid-typed-dict-key]
-    else:
-        state["initial_nodes"] = model.graph.initial_nodes  # ty: ignore[invalid-typed-dict-key]
-    del state["_time"]
-    state.pop("_post_decision_shocks", None)
-    restored = lcm.Model.__new__(lcm.Model)
-    restored.__setstate__(state)
-    assert restored._model_structure_fingerprint == model._model_structure_fingerprint
-    result = restored.simulate(
-        params={},
-        solution=model.solve(params={}, log_level="off"),
-        initial_conditions={
-            "age": jnp.array([0]),
-            "regime_id": jnp.array([RegimeId.work]),
-        },
-        seed=3,
-        log_level="off",
-    )
-    frame = result.to_dataframe()
-    np.testing.assert_array_equal(frame["age"], [0, 1, 2])
-    np.testing.assert_allclose(frame["value"], [4, 6, 8])
-
-
-def test_saved_model_without_clock_or_age_grid_is_rejected() -> None:
-    state = _model(n_periods=3).__getstate__()
-    del state["_time"]
-    restored = lcm.Model.__new__(lcm.Model)
-    with pytest.raises(ModelInitializationError, match=r"archive.*clock"):
-        restored.__setstate__(state)
-
-
 def _grid_for_period(period: int) -> lcm.LinSpacedGrid:
     if type(period) is not int:
         raise TypeError("Specialization requires an integer period.")

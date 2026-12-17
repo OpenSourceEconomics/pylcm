@@ -84,9 +84,11 @@ type _JointDeclarations = Annotated[
 
 
 # A value flowing through a fixed DAG: a parameter leaf, or whatever a user function
-# returns, including host NumPy scalars and arrays. Host values keep their own dtype
-# until the exact-zero decision, so a positive value is never rounded to zero first.
-type _FixedValue = EconFunctionArg | HostArray | np.generic
+# returns, including Python integers and host NumPy scalars and arrays. Each value
+# reaches its consumer as the model's own program hands it on, and host values keep
+# their own dtype until the exact-zero decision, so a positive value is never
+# rounded to zero first.
+type _FixedValue = EconFunctionArg | HostArray | np.generic | int
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -484,7 +486,8 @@ def _prune_cells(
                 regime=regime,
                 fixed_flat=fixed_flat,
                 ancestors=(),
-            )
+                materializer=None,
+            )[0]
             if isinstance(cell, StochasticTransition) and target not in protected
             else None
         )
@@ -512,7 +515,7 @@ def _prune_cells(
     return frozendict(retained), frozenset(removed_keys)
 
 
-def _evaluate_fixed_function(
+def _evaluate_fixed_function[M: DatedGenerationMaterializer | None](
     *,
     func: UserFunction,
     path: tuple[str, ...],
@@ -520,9 +523,13 @@ def _evaluate_fixed_function(
     regime: UserRegime,
     fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     ancestors: tuple[str, ...],
-    materializer: DatedGenerationMaterializer | None = None,
-) -> tuple[_FixedValue, frozenset[str]] | None:
-    """Evaluate a complete fixed DAG, or retain an unresolved conditional edge."""
+    materializer: M,
+) -> tuple[tuple[_FixedValue, frozenset[str]] | None, M]:
+    """Evaluate a complete fixed DAG, or retain an unresolved conditional edge.
+
+    The result comes with the owner, which holds what the evaluation placed;
+    what a refused evaluation placed is dropped with its error.
+    """
     arguments: dict[ReferenceName, _FixedValue] = {}
     keys: set[str] = set()
     roles = callable_param_roles(func)
@@ -531,10 +538,10 @@ def _evaluate_fixed_function(
             inspect.Parameter.POSITIONAL_OR_KEYWORD,
             inspect.Parameter.KEYWORD_ONLY,
         ):
-            return None
+            return None, materializer
         if _is_runtime_argument(arg_name=arg_name, regime=regime):
-            return None
-        evaluated = _resolve_fixed_argument(
+            return None, materializer
+        evaluated, materializer = _resolve_fixed_argument(
             arg_name=arg_name,
             role=roles.get(arg_name, NumericRole.AS_GIVEN),
             path=path,
@@ -545,23 +552,22 @@ def _evaluate_fixed_function(
             materializer=materializer,
         )
         if evaluated is None:
-            return None
+            return None, materializer
         arguments[arg_name], argument_keys = evaluated
         keys.update(argument_keys)
     try:
-        value = (
-            func(**arguments)
-            if materializer is None
-            else materializer.evaluate_validation(
+        if materializer is None:
+            value = func(**arguments)
+        else:
+            value, materializer = materializer.with_validation(
                 function=func, arguments=frozendict(arguments)
             )
-        )
     except BeartypeException, PyLCMError:
         raise
     except jax.errors.JAXTypeError, jax.errors.JAXIndexError:
         # JAX refuses to evaluate the function on its fixed arguments outside a
         # traced program: nothing is proved, so no structural zero is.
-        return None
+        return None, materializer
     except Exception as error:
         msg = (
             f"Evaluating {getattr(func, '__name__', func)!r} at its fixed "
@@ -572,14 +578,13 @@ def _evaluate_fixed_function(
         raise RegimeInitializationError(msg) from error
     if not isinstance(value, Array | np.ndarray | np.generic | float | int):
         # Only a numeric value can prove a structural zero.
-        return None
-    if isinstance(value, int):
-        # A constant law may return a Python integer or Boolean, such as `0`.
-        value = np.asarray(value)
-    return value, frozenset(keys)
+        return None, materializer
+    # A Python integer or Boolean stays one: the consumer sees what the model's own
+    # program gives it, and `_prune_cells` converts only the final probability.
+    return (value, frozenset(keys)), materializer
 
 
-def _resolve_fixed_argument(
+def _resolve_fixed_argument[M: DatedGenerationMaterializer | None](
     *,
     arg_name: ReferenceName,
     role: NumericRole,
@@ -588,9 +593,11 @@ def _resolve_fixed_argument(
     regime: UserRegime,
     fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     ancestors: tuple[str, ...],
-    materializer: DatedGenerationMaterializer | None = None,
-) -> tuple[_FixedValue, frozenset[str]] | None:
+    materializer: M,
+) -> tuple[tuple[_FixedValue, frozenset[str]] | None, M]:
     """Resolve one argument through its helper DAG or a fixed parameter leaf.
+
+    The value comes with the owner that holds what resolving it placed.
 
     `path` is the params path of the callable reading the argument: a regime
     function's `(regime, function)`, or a law cell's slot below
@@ -603,7 +610,7 @@ def _resolve_fixed_argument(
         helper = helper.solve if side == "solve" else helper.simulate
     if helper is not None:
         if not is_user_function(helper) or arg_name in ancestors:
-            return None
+            return None, materializer
         return _evaluate_fixed_function(
             func=helper,
             path=(regime_name, arg_name),
@@ -621,19 +628,20 @@ def _resolve_fixed_argument(
             f"at: {candidates}"
         )
     if not candidates:
-        return None
+        return None, materializer
     key = candidates[0]
     # A Series declares coordinate-indexed values; fixed parameters may
     # therefore still vary by age or model state.
     if isinstance(fixed_flat[key], pd.Series | TimeVarying):
-        return None
-    return _canonicalize_fixed_leaf(
+        return None, materializer
+    leaf, materializer = _canonicalize_fixed_leaf(
         regime_name=regime_name,
         qname=qname,
         value=fixed_flat[key],
         role=role,
         materializer=materializer,
-    ), frozenset((key,))
+    )
+    return (leaf, frozenset((key,))), materializer
 
 
 def _is_runtime_argument(*, arg_name: ReferenceName, regime: UserRegime) -> bool:
@@ -647,16 +655,19 @@ def _is_runtime_argument(*, arg_name: ReferenceName, regime: UserRegime) -> bool
     )
 
 
-def _canonicalize_fixed_leaf(
+def _canonicalize_fixed_leaf[M: DatedGenerationMaterializer | None](
     *,
     regime_name: RegimeName,
     qname: QualifiedName,
     value: UserParamsLeaf,
     role: NumericRole,
-    materializer: DatedGenerationMaterializer | None = None,
-) -> ParamsLeaf:
-    """Apply the parameter dtype boundary before executing a fixed callable."""
-    canonical = cast_params_to_canonical_dtypes(
+    materializer: M,
+) -> tuple[ParamsLeaf, M]:
+    """Apply the parameter dtype boundary before executing a fixed callable.
+
+    The leaf comes with the owner that holds its upload.
+    """
+    canonical, materializer = cast_params_to_canonical_dtypes(
         cast(
             "FlatParams",
             frozendict({regime_name: frozendict({qname: value})}),
@@ -665,7 +676,7 @@ def _canonicalize_fixed_leaf(
         roles=frozendict({qname_from_tree_path((regime_name, qname)): role}),
     )
     # The cast input holds one regime level only, so no edge level comes back.
-    return cast("FlatRegimeParams", canonical[regime_name])[qname]
+    return cast("FlatRegimeParams", canonical[regime_name])[qname], materializer
 
 
 def _targets(*, law: RegimeTransitionLaw, side: Side) -> frozenset[str]:
@@ -781,7 +792,6 @@ def _get_declared_fixed_keys(
     fixed_flat: frozendict[QualifiedName, UserParamsLeaf],
     ancestors: tuple[str, ...],
     non_params: frozenset[str] = frozenset(),
-    materializer: DatedGenerationMaterializer | None = None,
 ) -> tuple[frozenset[str], frozenset[ReferenceName]]:
     """Resolve supplied fixed leaves without evaluating an omitted handoff law.
 
@@ -810,7 +820,6 @@ def _get_declared_fixed_keys(
                 fixed_flat=fixed_flat,
                 ancestors=(*ancestors, arg_name),
                 non_params=non_params,
-                materializer=materializer,
             )
             result.update(helper_keys)
             reads.update(helper_reads)
@@ -829,7 +838,7 @@ def _get_declared_fixed_keys(
                         qname=qname,
                         value=fixed_flat[candidate],
                         role=roles.get(arg_name, NumericRole.AS_GIVEN),
-                        materializer=materializer,
+                        materializer=None,
                     )
             result.update(candidates)
     return frozenset(result), frozenset(reads)

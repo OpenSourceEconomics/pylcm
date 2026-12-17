@@ -2,11 +2,11 @@
 comparison."""
 
 import dataclasses
+import functools
 import struct
 from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
-from threading import Lock
 from typing import (
     TYPE_CHECKING,
     TypeGuard,
@@ -40,6 +40,7 @@ from lcm._solver_api.identity import (
     SolverIdentity,
     TreePath,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.typing import RegimeName
 
 if TYPE_CHECKING:
@@ -69,12 +70,12 @@ else:
     # here.
     type ArtifactContractValue = object
 
-# Registered at import time by engine modules; a frozen snapshot that a
-# registration replaces under the lock, so a reader never sees a partial update.
-_TRUSTED_ARTIFACT_STATIC_DATACLASSES_LOCK = Lock()
-_TRUSTED_ARTIFACT_STATIC_DATACLASSES: tuple[
-    tuple[type[ArtifactRecord], tuple[str, ...]], ...
-] = ()
+# Registered at import time by engine modules, keyed by the identity of the
+# class so that a lookup runs no metaclass equality or hashing. An entry is a
+# pure function of its class: the field names are checked against it.
+_TRUSTED_ARTIFACT_STATIC_DATACLASSES: SharedCache[
+    int, tuple[type[ArtifactRecord], tuple[str, ...]]
+] = SharedCache()
 _INERT_ARTIFACT_STATIC_SCALAR_TYPES = (
     type(None),
     bool,
@@ -108,17 +109,16 @@ def _artifact_static_metadata_field_names(
     cls: type[ArtifactValue],
 ) -> tuple[str, ...] | None:
     """Look up a trusted class by identity without invoking metaclass equality."""
-    for registered, field_names in _TRUSTED_ARTIFACT_STATIC_DATACLASSES:
-        if cls is registered:
-            return field_names
-    return None
+    entry = _TRUSTED_ARTIFACT_STATIC_DATACLASSES.get(id(cls))
+    if entry is None or entry[0] is not cls:
+        return None
+    return entry[1]
 
 
 def _register_artifact_static_metadata_dataclass(
     *, cls: type[ArtifactRecord], field_names: tuple[str, ...]
 ) -> None:
     """Register one engine-owned frozen dataclass for inert metadata snapshots."""
-    global _TRUSTED_ARTIFACT_STATIC_DATACLASSES  # noqa: PLW0603 - snapshot replaced under the lock
     params = getattr(cls, "__dataclass_params__", None)
     if not dataclasses.is_dataclass(cls) or params is None or not params.frozen:
         raise TypeError(
@@ -133,17 +133,17 @@ def _register_artifact_static_metadata_dataclass(
         raise ValueError(
             "Artifact static metadata registration fields differ from class."
         )
-    with _TRUSTED_ARTIFACT_STATIC_DATACLASSES_LOCK:
-        previous = _artifact_static_metadata_field_names(cls)
-        if previous is not None and previous != field_names:
-            raise ValueError(
-                "Artifact static metadata class has conflicting registrations."
-            )
-        if previous is None:
-            _TRUSTED_ARTIFACT_STATIC_DATACLASSES = (
-                *_TRUSTED_ARTIFACT_STATIC_DATACLASSES,
-                (cls, field_names),
-            )
+    _TRUSTED_ARTIFACT_STATIC_DATACLASSES.get_or_build(
+        key=id(cls),
+        build=functools.partial(_registration, cls=cls, field_names=field_names),
+    )
+
+
+def _registration(
+    *, cls: type[ArtifactRecord], field_names: tuple[str, ...]
+) -> tuple[type[ArtifactRecord], tuple[str, ...]]:
+    """Return the registry entry of one checked class."""
+    return cls, field_names
 
 
 def _snapshot_inert_pytree_metadata(  # noqa: C901

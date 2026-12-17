@@ -362,8 +362,10 @@ def test_external_reader_consumes_the_exact_validated_placed_cell(
     model = _model(solver=ReferenceSolver())
     solution = _solve(model=model)
     prepared = model._resolve_solution_result(
-        solution=solution, flat_params=model._process_params(_PARAMS)
-    )[2][0]["active"]
+        solution=solution,
+        flat_params=model._process_params(_PARAMS),
+        entry_allocations=None,
+    )[0][2][0]["active"]
     devices = tuple(jax.devices()[index] for index in agent_ids)
     owner = PeriodSimulationReads.open(
         period=0,

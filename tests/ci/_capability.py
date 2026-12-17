@@ -16,7 +16,7 @@ from pathlib import Path
 import jax
 
 from _lcm.egm.upper_envelope._exact_affine import ffi
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 
 
 def nonexistent_directory(*, prefix: str) -> Path:

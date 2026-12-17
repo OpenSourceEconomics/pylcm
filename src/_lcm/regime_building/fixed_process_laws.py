@@ -42,6 +42,8 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.namespace import ParamsQnameDepth, flatten_regime_namespace
 from lcm.exceptions import InvalidNameError, InvalidParamsError
 from lcm.phased import Phased
@@ -142,7 +144,8 @@ def _resolve_process_law_params(
         keys they came from.
 
     Raises:
-        InvalidNameError: If a process parameter is written at two levels.
+        InvalidNameError: If process parameters are written at two levels; one
+            error names every such parameter.
         InvalidParamsError: If a resolved leaf is not a numeric scalar, or is a
             leaf type the canonical boundary cast rejects.
 
@@ -152,6 +155,16 @@ def _resolve_process_law_params(
     }
     slot_owner: dict[tuple[RegimeName, str], tuple[StateName, str]] = {}
     consumed: set[str] = set()
+    if ambiguous := tuple(
+        f"Ambiguous parameter specification for {qname!r}. "
+        f"Found values at: {candidates}"
+        for qname in _process_param_qnames(user_regimes)
+        if len(
+            candidates := find_param_candidates(qname=qname, params_flat=params_flat)
+        )
+        > 1
+    ):
+        raise InvalidNameError(format_messages(ambiguous))
     for regime_name, user_regime in user_regimes.items():
         for state_name, declaration in user_regime.states.items():
             for process in _processes_in(declaration):
@@ -160,12 +173,6 @@ def _resolve_process_law_params(
                     candidates = find_param_candidates(
                         qname=qname, params_flat=params_flat
                     )
-                    if len(candidates) > 1:
-                        msg = (
-                            f"Ambiguous parameter specification for {qname!r}. "
-                            f"Found values at: {candidates}"
-                        )
-                        raise InvalidNameError(msg)
                     if not candidates:
                         continue
                     slot = qname_from_tree_path((state_name, param_name))
@@ -184,8 +191,9 @@ def _resolve_process_law_params(
     # It also raises on the leaf types no parameter may take, naming the qname.
     # Every slot is a law coefficient, so an integer becomes a float here, before
     # any integer range check could apply to it.
-    canonical = cast_params_to_canonical_dtypes(
+    canonical, _ = cast_params_to_canonical_dtypes(
         cast("FlatParams", collected),
+        array_writer=None,
         roles=frozendict(
             {
                 qname_from_tree_path((regime_name, slot)): NumericRole.FLOAT
@@ -213,6 +221,21 @@ def _resolve_process_law_params(
             for regime_name, by_state in resolved.items()
         }
     ), frozenset(consumed)
+
+
+def _process_param_qnames(
+    user_regimes: frozendict[RegimeName, UserRegime],
+) -> tuple[QualifiedName, ...]:
+    """The qualified name of every runtime process parameter, in name order."""
+    return in_message_order(
+        frozenset(
+            qname_from_tree_path((regime_name, state_name, param_name))
+            for regime_name, user_regime in user_regimes.items()
+            for state_name, declaration in user_regime.states.items()
+            for process in _processes_in(declaration)
+            for param_name in process.params_to_pass_at_runtime
+        )
+    )
 
 
 def _processes_in(

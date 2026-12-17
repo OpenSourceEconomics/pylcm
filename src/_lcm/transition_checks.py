@@ -139,7 +139,12 @@ from _lcm.typing import (
     TransitionFunctionName,
     frozen_host_array,
 )
-from _lcm.utils.containers import by_position, unique_in_order, values_in_order
+from _lcm.utils.containers import (
+    by_position,
+    in_message_order,
+    unique_in_order,
+    values_in_order,
+)
 from _lcm.utils.counts import COUNT_CAPACITY, add_counts, sum_counts
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.logging import raise_or_warn, validation_enabled
@@ -2422,7 +2427,9 @@ def validate_state_transitions_all_periods(  # noqa: C901
                     **regime_kernel_params(flat_params, regime_name=regime_name),
                 }
             )
-            for transition in regime.stochastic_state_transitions.values():
+            transitions = regime.stochastic_state_transitions
+            for transition_name in in_message_order(transitions):
+                transition = transitions[transition_name]
                 # Each demanded phase supplies its own functions and grids, and
                 # the law labelled with the phase its diagnostics name.
                 for phase_law, functions, extra_grids in _demanded_phase_contexts(

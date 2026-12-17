@@ -10,7 +10,7 @@ import dataclasses
 import functools
 import logging
 from collections.abc import Callable, Mapping
-from typing import NoReturn, cast
+from typing import NoReturn, Self, cast
 
 import jax
 import numpy as np
@@ -24,7 +24,8 @@ from _lcm.dtypes import (
     CanonicalArrayWriter,
     canonical_float_dtype,
     safe_to_float_dtype,
-    safe_to_int_dtype,
+    safe_to_float_dtype_with_writer,
+    safe_to_int_dtype_with_writer,
 )
 from _lcm.engine import PeriodRegimeSimulationData, Regime, placed_devices_for_ids
 from _lcm.execution.execution_plan import ResolvedExecution
@@ -639,14 +640,14 @@ def resolve_initial_periods(
     return np.asarray(periods), np.asarray(on_grid)
 
 
-def canonicalize_initial_conditions(
+def canonicalize_initial_conditions[W: CanonicalArrayWriter | None](
     *,
     initial_conditions: UserInitialConditions,
     regimes: frozendict[RegimeName, Regime],
-    array_writer: CanonicalArrayWriter | None = None,
+    array_writer: W,
     ages: TimeAxis | None = None,
     unread_names: frozenset[str] = frozenset(),
-) -> InitialConditions:
+) -> tuple[InitialConditions, W]:
     """Cast every initial-conditions array to its canonical pylcm dtype.
 
     This is pylcm's simulation input boundary: `"regime_id"` and discrete
@@ -691,22 +692,22 @@ def canonicalize_initial_conditions(
                 name == "age" and ages is not None and coordinate_kind(ages) == "period"
             )
         ):
-            canonical[name] = safe_to_int_dtype(
+            canonical[name], array_writer = safe_to_int_dtype_with_writer(
                 value=value, name=name, array_writer=array_writer
             )
         elif name == "age" or name in known_state_names:
-            canonical[name] = safe_to_float_dtype(
+            canonical[name], array_writer = safe_to_float_dtype_with_writer(
                 value=value, name=name, array_writer=array_writer
             )
         elif np.asarray(value).dtype.kind in "iu":
-            canonical[name] = safe_to_int_dtype(
+            canonical[name], array_writer = safe_to_int_dtype_with_writer(
                 value=value, name=name, array_writer=array_writer
             )
         else:
-            canonical[name] = safe_to_float_dtype(
+            canonical[name], array_writer = safe_to_float_dtype_with_writer(
                 value=value, name=name, array_writer=array_writer
             )
-    return frozendict(canonical)
+    return frozendict(canonical), array_writer
 
 
 def build_initial_states(
@@ -788,16 +789,31 @@ def _admitted_continuous_carrier(
 ) -> tuple[jax.Array, SimulationMemory]:
     """Range-check a continuous column on the host, then admit its device upload.
 
-    `safe_to_float_dtype` calls its writer exactly once, after the range check;
-    the writer admits against the current memory, and the next memory holds the
-    column as `SimulationMemory.run` does.
+    The cast writes exactly once, after the range check; the writer admits
+    against the current memory, and the next memory holds the column as
+    `SimulationMemory.run` does.
     """
+    column, writer = safe_to_float_dtype_with_writer(
+        value=value,
+        name=f"initial_states.{name}",
+        array_writer=_CarrierWriter(memory=memory),
+    )
+    return column, writer.memory
 
-    def write(
-        *, value: np.ndarray | jax.Array, dtype: np.dtype, name: str
-    ) -> jax.Array:
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _CarrierWriter:
+    """Admit a range-checked carrier column against the memory it holds."""
+
+    memory: SimulationMemory
+    """Every owner the next column is admitted against."""
+
+    def with_written(
+        self, *, value: np.ndarray | jax.Array, dtype: np.dtype, name: str
+    ) -> tuple[jax.Array, Self]:
+        """Cast one column on its device; return it and the writer holding it."""
         del name
-        column, _ = memory.run(
+        column, _ = self.memory.run(
             function=_cast_carrier,
             arguments=frozendict(
                 {"value": read_only_host_array(value=value, dtype=dtype)}
@@ -806,12 +822,9 @@ def _admitted_continuous_carrier(
             static_arguments=frozendict({"dtype": dtype.str}),
             agent_outputs=True,
         )
-        return column
-
-    column = safe_to_float_dtype(
-        value=value, name=f"initial_states.{name}", array_writer=write
-    )
-    return column, memory.with_held(tree=column)
+        return column, dataclasses.replace(
+            self, memory=self.memory.with_held(tree=column)
+        )
 
 
 def _build_admitted_initial_states(

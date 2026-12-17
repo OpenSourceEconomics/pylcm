@@ -331,7 +331,9 @@ def _canonicalize_declared_artifact(
             "declared authority is not applicable."
         )
     try:
-        return _canonicalize_artifact_payload(payload=payload, authority=authority)
+        return _canonicalize_artifact_payload(
+            payload=payload, authority=authority, array_copier=None
+        )[0]
     except (TypeError, ValueError) as error:
         raise RuntimeError(
             f"Regime '{regime_name}' in period {period} published {channel.value} "

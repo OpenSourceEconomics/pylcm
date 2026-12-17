@@ -21,6 +21,8 @@ from _lcm.execution.core_program import (
     _topological_program_order,
 )
 from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
 lazy from _lcm.solution.feasibility import BoundedResult
@@ -124,14 +126,18 @@ def internal_input_templates(
     not also be declared as an internal input: the two would silently disagree at
     dispatch.
     """
+    inputs = program.requirements.internal_inputs
+    names = in_message_order(inputs)
+    built = tuple(name for name in names if name in program.arguments)
+    if built:
+        msg = (
+            f"Core program {program.name!r} builds arguments {built!r} that its "
+            "internal inputs also declare."
+        )
+        raise ValueError(msg)
     templates: dict[ReferenceName, ShapeDtypePytree] = {}
-    for name, ref in program.requirements.internal_inputs.items():
-        if name in program.arguments:
-            msg = (
-                f"Core program {program.name!r} builds an argument {name!r} that its "
-                "internal inputs also declare."
-            )
-            raise ValueError(msg)
+    for name in names:
+        ref = inputs[name]
         producer = producers[ref.producer]
         spec = _declared_output(
             producer=producer, label=ref.label, consumer=program.name
@@ -152,22 +158,24 @@ def assert_internal_inputs(
     label: str,
 ) -> None:
     """Fail when a handed-over internal input departs from its declared template."""
-    for name, template in templates.items():
+    errors = []
+    for name in in_message_order(templates):
         if name not in arguments:
-            msg = (
+            errors.append(
                 f"Core program {label!r} was dispatched without internal input "
                 f"{name!r}."
             )
-            raise ValueError(msg)
-        expected = _tree_signature(tree=template)
+            continue
+        expected = _tree_signature(tree=templates[name])
         actual = _tree_signature(tree=arguments[name])
         if expected != actual:
-            msg = (
+            errors.append(
                 f"Core program {label!r} received internal input {name!r} with "
                 f"{actual!r}; its producer declares {expected!r}. Each leaf reads "
                 "as its shape, dtype and weak typing."
             )
-            raise ValueError(msg)
+    if errors:
+        raise ValueError(format_messages(tuple(errors)))
 
 
 def assert_width_invariant_internal_outputs(

@@ -16,7 +16,7 @@ import jax.numpy as jnp
 import pytest
 
 from _lcm.egm.upper_envelope._exact_affine import ffi
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExactAffineKernelUnavailableError, ModelInitializationError
 from lcm.solvers import ExactEnvelope
 from lcm.typing import FloatND, IntND

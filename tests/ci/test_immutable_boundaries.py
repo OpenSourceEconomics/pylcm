@@ -1,4 +1,3 @@
-import re
 from pathlib import Path
 
 import pytest
@@ -6,6 +5,7 @@ import pytest
 from tests.ci.immutable_boundaries import (
     WRITABLE_ARRAY_NAMES,
     BoundaryViolation,
+    checks_rebinding,
     find_boundary_violations,
     is_public_module,
     main,
@@ -1026,6 +1026,25 @@ REBINDINGS = (
         id="copy-not-bound-or-alias",
     ),
     pytest.param(
+        "class C:\n    def __init__(self) -> None:\n        self._init_x()\n"
+        "    def _init_x(self) -> None:\n        self.x = 1\n"
+        "def rebuild(*, c: C) -> None:\n    c._init_x()\n",
+        [(5, "IMM013")],
+        id="init-helper-called-outside-the-class",
+    ),
+    pytest.param(
+        "import functools\nclass C:\n    @functools.cached_property\n"
+        "    def x(self) -> int:\n        return 1\n",
+        [(3, "IMM016")],
+        id="cached-property",
+    ),
+    pytest.param(
+        "from functools import cached_property\nclass C:\n    @cached_property\n"
+        "    def x(self) -> int:\n        return 1\n",
+        [(3, "IMM016")],
+        id="cached-property-imported",
+    ),
+    pytest.param(
         "_N = 0\ndef f() -> None:\n    global _N\n    _N = 1\n",
         [(3, "IMM014")],
         id="global",
@@ -1096,6 +1115,19 @@ REBINDINGS_ALLOWED = (
         id="constructor-helpers-called-only-by-constructors",
     ),
     pytest.param(
+        "class A:\n    def __init__(self) -> None:\n        self._init_x()\n"
+        "    def _init_x(self) -> None:\n        self.x = 1\n"
+        "class B:\n    def __post_init__(self) -> None:\n        self._init_x()\n"
+        "    def _init_x(self) -> None:\n        self.y = 1\n",
+        id="two-classes-with-one-helper-name",
+    ),
+    pytest.param(
+        "import functools\nclass C:\n    @functools.cache\n"
+        "    def x(self) -> int:\n        return 1\n    @property\n"
+        "    def y(self) -> int:\n        return 1\n",
+        id="cache-and-property",
+    ),
+    pytest.param(
         "import copy\n"
         "def f(*, o: C) -> tuple[C, C]:\n"
         "    a = copy.copy(o)\n    object.__setattr__(a, 'x', 1)\n"
@@ -1135,48 +1167,96 @@ def test_state_rebound_after_construction_in_the_engine_is_reported(
     assert _summarize(find_boundary_violations(paths=[source])) == expected
 
 
+@pytest.mark.parametrize("parts", [ENGINE, ("src", "lcm", "public.py")])
 @pytest.mark.parametrize("text", REBINDINGS_ALLOWED)
-def test_construction_and_exempt_rebinding_pass(*, tmp_path: Path, text: str) -> None:
+def test_construction_and_exempt_rebinding_pass(
+    *, tmp_path: Path, text: str, parts: tuple[str, ...]
+) -> None:
     """Constructors, fresh objects, pytree callbacks, frozen flags and reads pass."""
-    source = _write_module(tmp_path=tmp_path, parts=ENGINE)
+    source = _write_module(tmp_path=tmp_path, parts=parts)
     source.write_text(text)
 
     assert find_boundary_violations(paths=[source]) == ()
 
 
-@pytest.mark.parametrize("text", [param.values[0] for param in REBINDINGS])
-def test_rebinding_rules_apply_only_to_the_engine(*, tmp_path: Path, text: str) -> None:
-    """`src/lcm` and modules outside `src/_lcm` are not checked for rebinding."""
-    sources = tuple(
-        _write_module(tmp_path=tmp_path, parts=parts)
-        for parts in (("src", "lcm", "_private.py"), ("module.py",))
-    )
-    for source in sources:
+@pytest.mark.parametrize(("text", "expected"), REBINDINGS)
+def test_rebinding_rules_apply_to_both_packages_only(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str]]
+) -> None:
+    """`src/lcm` is checked like `src/_lcm`; modules outside both are not."""
+    for parts in (
+        ("src", "lcm", "public.py"),
+        ("src", "lcm", "_private.py"),
+        ("src", "lcm", "_package", "public.py"),
+    ):
+        source = _write_module(tmp_path=tmp_path, parts=parts)
         source.write_text(text)
+        assert _summarize(find_boundary_violations(paths=[source])) == expected
+    for parts in (("module.py",), ("tests", "lcm", "model.py")):
+        source = _write_module(tmp_path=tmp_path, parts=parts)
+        source.write_text(text)
+        assert find_boundary_violations(paths=[source]) == ()
 
-    assert find_boundary_violations(paths=sources) == ()
+
+@pytest.mark.parametrize(
+    ("parts", "checked"),
+    [
+        (("src", "_lcm", "x.py"), True),
+        (("src", "lcm", "model.py"), True),
+        (("src", "lcm", "_solver_api", "authority.py"), True),
+        (("repo", "src", "lcm", "model.py"), True),
+        (("lcm", "model.py"), False),
+        (("tests", "lcm", "model.py"), False),
+        (("src", "lcm_extra", "model.py"), False),
+    ],
+)
+def test_rebinding_is_checked_below_src_lcm_and_src__lcm(
+    *, parts: tuple[str, ...], checked: bool
+) -> None:
+    """Rebinding is checked in a module below `src/_lcm` or `src/lcm` only."""
+    assert checks_rebinding(Path(*parts)) is checked
+
+
+def test_a_public_method_is_checked_for_rebinding_not_for_its_inputs(
+    tmp_path: Path,
+) -> None:
+    """The public-input exemption and the rebinding rules do not mix."""
+    source = _write_module(tmp_path=tmp_path, parts=("src", "lcm", "public.py"))
+    source.write_text(
+        "class C:\n    def update(self, *, values: dict[str, int]) -> None:\n"
+        "        self.values = values\n"
+    )
+
+    assert _summarize(find_boundary_violations(paths=[source])) == [(3, "IMM013")]
 
 
 def test_the_shared_cache_class_in_its_module_may_replace_its_snapshot(
     tmp_path: Path,
 ) -> None:
-    """Only `SharedCache` in `_lcm/utils/shared_cache.py` replaces state in methods."""
+    """Only `SharedCache` in `lcm/_solver_api/shared_cache.py` replaces its state."""
     text = "class SharedCache:\n    def put(self) -> None:\n        self._entries = 1\n"
     sanctioned = _write_module(
-        tmp_path=tmp_path, parts=("src", "_lcm", "utils", "shared_cache.py")
+        tmp_path=tmp_path, parts=("src", "lcm", "_solver_api", "shared_cache.py")
     )
     sanctioned.write_text(text)
+    old_home = _write_module(
+        tmp_path=tmp_path, parts=("src", "_lcm", "utils", "shared_cache.py")
+    )
+    old_home.write_text(text)
     other = _write_module(tmp_path=tmp_path, parts=("src", "_lcm", "utils", "other.py"))
     other.write_text(text)
 
-    assert _summarize(find_boundary_violations(paths=[sanctioned, other])) == [
-        (3, "IMM013")
-    ]
+    assert [
+        (violation.path, violation.code)
+        for violation in find_boundary_violations(paths=[sanctioned, old_home, other])
+    ] == [(old_home, "IMM013"), (other, "IMM013")]
 
 
 def test_the_real_shared_cache_passes() -> None:
     """The sanctioned holder itself reports nothing."""
-    source = Path(__file__).parents[2] / "src" / "_lcm" / "utils" / "shared_cache.py"
+    source = (
+        Path(__file__).parents[2] / "src" / "lcm" / "_solver_api" / "shared_cache.py"
+    )
 
     assert find_boundary_violations(paths=[source]) == ()
 
@@ -1189,58 +1269,6 @@ def test_rebinding_noqa_with_reason_silences(tmp_path: Path) -> None:
     )
 
     assert find_boundary_violations(paths=[source]) == ()
-
-
-PENDING = re.compile(r"(^|/)src/_lcm/pending\.py$")
-REBINDING_AND_BOUNDARY = (
-    "X: list[int] = []\n"
-    + CONTEXT_VAR
-    + "_N = 0\n"
-    + METHOD_F
-    + "        global _N\n        self.x = 1\n        _V.set(1)\n"
-)
-
-
-def test_rebinding_pending_files_silence_only_the_rebinding_codes_there(
-    tmp_path: Path,
-) -> None:
-    """A pending file keeps every other code; another file keeps the rebinding ones."""
-    pending = _write_module(tmp_path=tmp_path, parts=("src", "_lcm", "pending.py"))
-    other = _write_module(tmp_path=tmp_path, parts=ENGINE)
-    for source in (pending, other):
-        source.write_text(REBINDING_AND_BOUNDARY)
-
-    without = find_boundary_violations(paths=[pending, other])
-    silenced = find_boundary_violations(
-        paths=[pending, other], rebinding_pending_files=PENDING
-    )
-
-    kept = [(1, "IMM004"), (1, "IMM001")]
-    reported = [*kept, (7, "IMM014"), (8, "IMM013"), (9, "IMM015")]
-    assert [
-        (violation.path, violation.line, violation.code) for violation in without
-    ] == [(source, *finding) for source in (pending, other) for finding in reported]
-    assert [
-        (violation.path, violation.line, violation.code) for violation in silenced
-    ] == [
-        *((pending, *finding) for finding in kept),
-        *((other, *finding) for finding in reported),
-    ]
-
-
-def test_main_passes_the_rebinding_pending_files_on(
-    *, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """With the argument a pending file's rebinding passes; without it the run fails."""
-    pending = _write_module(tmp_path=tmp_path, parts=("src", "_lcm", "pending.py"))
-    pending.write_text(METHOD_F + "        self.x = 1\n")
-
-    assert main(paths=[pending], summary=False) == 1
-    assert "IMM013" in capsys.readouterr().out
-    assert (
-        main(paths=[pending], summary=False, rebinding_pending_files=PENDING),
-        capsys.readouterr().out,
-    ) == (0, "")
 
 
 def test_main_prints_path_line_column_code_and_message(

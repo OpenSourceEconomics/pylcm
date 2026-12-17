@@ -108,7 +108,8 @@ def aggregation(
         or LinearAggregator()
     )
     ce = user.certainty_equivalent or ctx.certainty_equivalent
-    ce = None if ce is None or isinstance(ce, LinearExpectation) else ce
+    # the exact type, as GridSearch: a subclass may restate the mean
+    ce = None if ce is None or type(ce) is LinearExpectation else ce
     if type(agg) is LinearAggregator and ce is None:
         return None, None
     if isinstance(agg, Mapping) or isinstance(ce, Mapping):
@@ -133,15 +134,23 @@ def _unphased(declaration: Declaration) -> Declaration:
     return declaration.solve if isinstance(declaration, Phased) else declaration
 
 
-def unsupported(user: Regime) -> str | None:  # noqa: C901, PLR0911, PLR0912 - one refusal per construct
+def unsupported(user: Regime) -> str | None:
     """Return why the IR cannot represent a user regime, or None.
 
     A whitelist, not a blacklist: a construct the IR does not know is refused.
+    Every reason is named, in message order, so the refusal does not depend on the
+    order in which the regime declares its parts.
     """
     if type(user) is not Regime:
         return f"is a {type(user).__name__}, not a plain Regime"
+    reasons = _unsupported_reasons(user)
+    return "; ".join(in_message_order(reasons)) if reasons else None
+
+
+def _unsupported_reasons(user: Regime) -> tuple[str, ...]:  # noqa: C901, PLR0912 - one refusal per construct
+    reasons = []
     if not isinstance(user.solver, GridSearch):
-        return f"uses solver {type(user.solver).__name__}"
+        reasons.append(f"uses solver {type(user.solver).__name__}")
     for f in dataclasses.fields(user):
         if f.name in _LOWERED_FIELDS or f.name in _DEFAULT_FIELDS:
             continue
@@ -151,8 +160,9 @@ def unsupported(user: Regime) -> str | None:  # noqa: C901, PLR0911, PLR0912 - o
             else f.default
         )
         if getattr(user, f.name) != default:
-            return f"declares {f.name!r}, a Regime field the IR does not know"
-    for name, what in _DEFAULT_FIELDS.items():
+            reasons.append(f"declares {f.name!r}, a Regime field the IR does not know")
+    for name in in_message_order(_DEFAULT_FIELDS):
+        what = _DEFAULT_FIELDS[name]
         value = getattr(user, name)
         if name == "koopmans_aggregator" and type(value) in (
             LinearAggregator,
@@ -176,19 +186,21 @@ def unsupported(user: Regime) -> str | None:  # noqa: C901, PLR0911, PLR0912 - o
                 if name in ("koopmans_aggregator", "certainty_equivalent")
                 else what
             )
-            return f"declares {shown}; the IR has no factor for it yet"
-    for name, declared in {**user.states, **user.actions}.items():
+            reasons.append(f"declares {shown}; the IR has no factor for it yet")
+    variables = frozendict({**user.states, **user.actions})
+    for name in in_message_order(variables):
+        declared = variables[name]
         if isinstance(declared, Phased) and callable(declared.solve):
             continue  # a carried state: a derived function in the solve, no grid axis
         grid = _unphased(declared)  # the solve uses the solve-phase grid
         if isinstance(grid, AgeSpecializedGrid):
             continue  # built per period group; the built grid must be a native type
         if not isinstance(grid, _NATIVE_GRIDS):
-            return f"{name!r} is a {type(grid).__name__}"
-        if getattr(grid, "off_grid", "extrapolate") == "raise" and not hasattr(
+            reasons.append(f"{name!r} is a {type(grid).__name__}")
+        elif getattr(grid, "off_grid", "extrapolate") == "raise" and not hasattr(
             grid, "compute_transition_probs"
         ):
-            return (
+            reasons.append(
                 f"{name!r} declares off_grid='raise' (needs GridSearch's landing "
                 "counts)"
             )
@@ -199,7 +211,9 @@ def unsupported(user: Regime) -> str | None:  # noqa: C901, PLR0911, PLR0912 - o
         ("function", user.functions),
     ):
         for name in sorted(declarations):
-            for leaf in _leaves(declarations[name]):
-                if isinstance(leaf, JointTransition):
-                    return f"{kind} {name!r} is a {type(leaf).__name__}"
-    return None
+            reasons.extend(
+                f"{kind} {name!r} is a {type(leaf).__name__}"
+                for leaf in _leaves(declarations[name])
+                if isinstance(leaf, JointTransition)
+            )
+    return tuple(reasons)

@@ -16,9 +16,12 @@ on every criterion evaluation. `probe_schedule` decides how often they run:
 from collections.abc import Mapping
 from typing import Literal
 
+import jax
 import jax.numpy as jnp
 import pytest
 
+from _lcm.simulation.entry_allocations import SimulationEntryAllocations
+from _lcm.simulation.entry_inputs import SimulationEntryInputs
 from _lcm.solution import nbegm as nbegm_module
 from _lcm.solution.preconditions import check_solver_params
 from lcm import (
@@ -69,6 +72,7 @@ def _run_probes(*, model: Model, params: UserParams | None = None) -> None:
         flat_params=model._process_params(
             ride_toy.build_params() if params is None else params
         ),
+        materializer=None,
     )
 
 
@@ -325,3 +329,59 @@ def test_first_solve_still_refuses_a_model_the_preconditions_reject() -> None:
 
     with pytest.raises(RegimeInitializationError, match="piecewise-constant"):
         _run_probes(model=model)
+
+
+def _owned_stage(*, value: FloatND) -> FloatND:
+    return value + 1.0
+
+
+def test_first_solve_probe_owner_is_charged_on_a_miss_and_not_on_a_hit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A first draw's owned stages are charged; a passed probe charges nothing."""
+    value = jnp.asarray(0.25)
+    runs: list[int] = []
+
+    def _owned_probe(
+        *,
+        regime_name: RegimeName,
+        probe_arguments: nbegm_module._ProbeArguments,
+        materializer: SimulationEntryAllocations,
+    ) -> SimulationEntryAllocations:
+        del regime_name, probe_arguments
+        runs.append(1)
+        _, materializer = materializer.with_validation(
+            function=_owned_stage, arguments=frozendict({"value": value})
+        )
+        return materializer
+
+    # The owned route admits only the original probes, recognized by identity.
+    monkeypatch.setattr(
+        nbegm_module, "_fail_if_budget_nonaffine_in_liquid", _owned_probe
+    )
+    probe = nbegm_module._DeferredProbe(
+        probe=_owned_probe,
+        regime_name="alive",
+        probe_arguments=nbegm_module._ProbeArguments(),
+        probe_schedule="first_solve",
+        bound=frozendict({}),
+    )
+    flat_params = frozendict({"alive": frozendict({})})
+    owner = SimulationEntryAllocations(
+        original_inputs=SimulationEntryInputs(arrays=()),
+        solution=None,
+        model_roots=(value,),
+        devices=(jax.devices("cpu")[0],),
+        budget_bytes=2**28,
+    )
+    before = owner.snapshot().spans
+
+    owner = probe.evaluate(flat_params=flat_params, materializer=owner)
+    after_miss = owner.snapshot().spans
+    assert runs == [1], _NO_PROBE_RAN
+    assert after_miss != before
+    assert probe.passed.get(True) is True
+
+    owner = probe.evaluate(flat_params=flat_params, materializer=owner)
+    assert runs == [1]
+    assert owner.snapshot().spans == after_miss

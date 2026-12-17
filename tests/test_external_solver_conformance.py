@@ -30,7 +30,6 @@ from _lcm.solution.generation import CanonicalModelGeneration, SolutionAuthority
 from _lcm.solution.model_authority import build_solution_authority
 from _lcm.typing import ArtifactPayload
 from _lcm.utils.logging import LogLevel, get_logger, validation_enabled
-from _lcm.utils.shared_cache import SharedCache
 from lcm import (
     AgeGrid,
     AgeRange,
@@ -45,6 +44,7 @@ from lcm import (
     Transition,
     categorical,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import InvalidSimulationInputError, ModelInitializationError
 from lcm.persistence import load_solution, replay_period
 from lcm.solver_api import (
@@ -140,7 +140,9 @@ def _cached_generation(*, model: Model, fingerprint: str) -> CanonicalModelGener
         == fingerprint
     )
     generation = model._acquire_generation(flat_params=flat_params)
-    generation.declared_authority(flat_params=flat_params, process_grid_resolver=None)
+    generation.declared_authority(
+        flat_params=flat_params, process_grid_resolver=None, materializer=None
+    )[0]
     return generation
 
 
@@ -1553,7 +1555,8 @@ def test_lazy_value_cannot_mutate_cached_model_authority_used_for_replay() -> No
         regimes=model._regimes,
         flat_params=flat_params,
         ages=model.ages,
-    )
+        materializer=None,
+    )[0]
     object.__setattr__(
         _cached_generation(model=model, fingerprint=fingerprint),
         "_authority",
@@ -1615,7 +1618,8 @@ def test_mutated_cached_authority_is_normalized_before_forward_simulation(
         regimes=model._regimes,
         flat_params=flat_params,
         ages=model.ages,
-    )
+        materializer=None,
+    )[0]
     policy_ref = next(
         ref for ref in cached_authority.artifact_descriptors if ref.key == POLICY_KEY
     )
@@ -1708,7 +1712,8 @@ def test_hostile_cached_value_shape_is_rejected_before_materialization() -> None
         regimes=model._regimes,
         flat_params=flat_params,
         ages=model.ages,
-    )
+        materializer=None,
+    )[0]
     object.__setattr__(
         _cached_generation(model=model, fingerprint=fingerprint),
         "_authority",
@@ -1769,7 +1774,8 @@ def test_type_different_descriptor_axis_is_rejected_before_forward_simulation(
         regimes=model._regimes,
         flat_params=flat_params,
         ages=model.ages,
-    )
+        materializer=None,
+    )[0]
     object.__setattr__(
         _cached_generation(model=model, fingerprint=fingerprint),
         "_authority",
@@ -2220,8 +2226,10 @@ def test_invalid_placed_replay_payload_is_rejected_before_reader_construction(
     model = _model(solver=ReferenceSolver())
     solution = _solve(model=model)
     prepared = model._resolve_solution_result(
-        solution=solution, flat_params=model._process_params(_PARAMS)
-    )[2][0]["active"]
+        solution=solution,
+        flat_params=model._process_params(_PARAMS),
+        entry_allocations=None,
+    )[0][2][0]["active"]
     owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[0],),
@@ -2404,9 +2412,8 @@ def test_artifact_canonicalization_rejects_type_different_static_metadata() -> N
 
     with pytest.raises(TypeError, match="PyTree static metadata"):
         solver_api_module._canonicalize_artifact_payload(
-            payload=supplied,
-            authority=authority,
-        )
+            payload=supplied, authority=authority, array_copier=None
+        )[0]
 
     with pytest.raises(TypeError, match=r"static metadata.*Meta"):
         ArtifactAuthority(

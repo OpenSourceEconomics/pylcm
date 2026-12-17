@@ -39,12 +39,14 @@ whole-solve holdout.
 import dataclasses
 import json
 import logging
+import logging.handlers
 import os
 import statistics
+import sys
 import time
 from collections.abc import Callable, Mapping
 from enum import Enum
-from typing import Literal, NotRequired, TypedDict
+from typing import Literal, TypedDict
 
 import jax
 import jaxlib
@@ -55,8 +57,8 @@ from _lcm.execution.hlo_fusions import (  # noqa: F401
     classify_reduce_fusions,
 )
 from _lcm.params.edges import flat_namespaces
-from _lcm.solution.fingerprint import _param_shape_signature
-from _lcm.typing import DataclassInstance, JSONValue
+from _lcm.solution.fingerprint import _param_shape_signature, _ParamShapeSignature
+from _lcm.typing import DataclassInstance, FlatParams, JSONValue
 from _lcm.utils.containers import ensure_containers_are_immutable
 from _lcm.utils.logging import LogLevel
 from _lcm.version import __version__ as pylcm_version
@@ -228,9 +230,9 @@ class TunedSettings:
                 _decode_candidate_outcome(outcome) for outcome in raw["outcomes"]
             ),
             evaluation_wall_seconds=raw["evaluation_wall_seconds"],
-            baseline_materialised_gather_fusions=raw.get(
+            baseline_materialised_gather_fusions=raw[
                 "baseline_materialised_gather_fusions"
-            ),
+            ],
         )
 
 
@@ -590,23 +592,9 @@ def _reason(
     return f"No candidate beat the baseline ({statuses}); the baseline stands."
 
 
-class _CompiledLabels(logging.Handler):
-    """Collect the label, and optionally the program, of every compile a solve logs."""
-
-    def __init__(self, *, collect_programs: bool) -> None:
-        super().__init__(level=logging.INFO)
-        self.collect_programs = collect_programs
-        # `emit` replaces both with a grown copy; the handler is their one owner.
-        self.labels: frozenset[str] = frozenset()
-        self.programs: tuple[jax.stages.Compiled, ...] = ()
-
-    def emit(self, record: logging.LogRecord) -> None:
-        if record.msg != _COMPILED_LINE or not isinstance(record.args, tuple):
-            return
-        self.labels = self.labels | {str(record.args[0])}
-        program = getattr(record, _COMPILED_PROGRAM_ATTRIBUTE, None)
-        if self.collect_programs and program is not None:
-            self.programs = (*self.programs, program)
+def _is_compile_line(record: logging.LogRecord) -> bool:
+    """Return whether `record` is the compile line of one program."""
+    return record.msg == _COMPILED_LINE and isinstance(record.args, tuple)
 
 
 def _prepare(
@@ -620,15 +608,32 @@ def _prepare(
     the admission selects the same widths for both. The optimized HLO of each
     compiled program is returned only when `collect_programs` is set.
     """
-    handler = _CompiledLabels(collect_programs=collect_programs)
+    handler = logging.handlers.BufferingHandler(capacity=sys.maxsize)
+    handler.setLevel(logging.INFO)
+    handler.addFilter(_is_compile_line)
     logger = logging.getLogger("lcm")
     logger.addHandler(handler)
     try:
         values = _solve_values(model=model, params=params, log_level="progress")
     finally:
         logger.removeHandler(handler)
-    programs = tuple(_program_text(program) for program in handler.programs)
-    return tuple(sorted(handler.labels)), values, programs
+    records = tuple(handler.buffer)
+    handler.close()
+    labels = frozenset(
+        str(record.args[0]) for record in records if isinstance(record.args, tuple)
+    )
+    compiled = (
+        tuple(
+            program
+            for record in records
+            if (program := getattr(record, _COMPILED_PROGRAM_ATTRIBUTE, None))
+            is not None
+        )
+        if collect_programs
+        else ()
+    )
+    programs = tuple(_program_text(program) for program in compiled)
+    return tuple(sorted(labels)), values, programs
 
 
 def _program_text(program: jax.stages.Compiled) -> str:
@@ -710,6 +715,35 @@ def _ordered_bits(values: np.ndarray) -> np.ndarray:
     return np.where(bits < 0, np.int64(-(2 ** (n_bits - 1))) - bits, bits)
 
 
+def _param_shape_text(flat_params: FlatParams) -> str:
+    """Return the shape signature of every parameter leaf as text.
+
+    Namespaces come in the order of their paths and leaves, and the entries of
+    a mapping leaf, in sorted order of their names, so the text does not depend
+    on the order in which the params were built.
+    """
+    return repr(
+        {
+            path: {
+                name: _sorted_signature(_param_shape_signature(leaves[name]))
+                for name in sorted(leaves)
+            }
+            for path, leaves in flat_namespaces(flat_params)
+        }
+    )
+
+
+def _sorted_signature(signature: _ParamShapeSignature) -> _ParamShapeSignature:
+    """Return `signature` with the entries of every mapping in sorted key order."""
+    if isinstance(signature, frozendict):
+        return frozendict(
+            {key: _sorted_signature(signature[key]) for key in sorted(signature)}
+        )
+    if len(signature) == 2 and isinstance(signature[1], str):  # noqa: PLR2004 - a leaf is (shape, dtype)
+        return signature
+    return tuple(_sorted_signature(child) for child in signature)
+
+
 def _settings_key(
     *, model: Model, config: ExecutionConfig, params: UserParams
 ) -> SettingsKey:
@@ -717,13 +751,9 @@ def _settings_key(
     execution = model._execution  # noqa: SLF001
     devices = {device.id: device for device in jax.devices()}
     flat_params = model._process_params(params)  # noqa: SLF001
-    shapes = {
-        path: {name: _param_shape_signature(value) for name, value in leaves.items()}
-        for path, leaves in flat_namespaces(flat_params)
-    }
     return SettingsKey(
         model_structure=model._model_structure_fingerprint,  # noqa: SLF001
-        param_shape_signature=repr(shapes),
+        param_shape_signature=_param_shape_text(flat_params),
         sharded_states=tuple(config.sharded_states),
         device_count=len(model.execution_devices),
         device_kind=",".join(
@@ -780,7 +810,7 @@ class _SettingsKeyJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` retur
     device_pool_limit_bytes: list[int | None]
     device_memory_bytes: int | None
     device_memory_headroom_fraction: float
-    value_storage: NotRequired[Literal["device", "host", "disk"]]
+    value_storage: Literal["device", "host", "disk"]
     precision: str
     pylcm_version: str
     jax_version: str
@@ -796,7 +826,7 @@ class _CandidateOutcomeJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` 
     resolved_widths: list[str]
     ulp_gap: int | None
     block_gains_seconds: list[float]
-    materialised_gather_fusions: NotRequired[int | None]
+    materialised_gather_fusions: int | None
 
 
 class _TunedSettingsJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` returns, decoded at once into frozen records
@@ -813,7 +843,7 @@ class _TunedSettingsJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` ret
     baseline_resolved_widths: list[str]
     outcomes: list[_CandidateOutcomeJSON]
     evaluation_wall_seconds: float
-    baseline_materialised_gather_fusions: NotRequired[int | None]
+    baseline_materialised_gather_fusions: int | None
 
 
 def _decode_settings_key(raw: _SettingsKeyJSON) -> SettingsKey:
@@ -827,8 +857,7 @@ def _decode_settings_key(raw: _SettingsKeyJSON) -> SettingsKey:
         device_pool_limit_bytes=tuple(raw["device_pool_limit_bytes"]),
         device_memory_bytes=raw["device_memory_bytes"],
         device_memory_headroom_fraction=raw["device_memory_headroom_fraction"],
-        # A record written before the field existed was taken on the device.
-        value_storage=raw.get("value_storage", "device"),
+        value_storage=raw["value_storage"],
         precision=raw["precision"],
         pylcm_version=raw["pylcm_version"],
         jax_version=raw["jax_version"],
@@ -845,7 +874,7 @@ def _decode_candidate_outcome(raw: _CandidateOutcomeJSON) -> CandidateOutcome:
         resolved_widths=tuple(raw["resolved_widths"]),
         ulp_gap=raw["ulp_gap"],
         block_gains_seconds=tuple(raw["block_gains_seconds"]),
-        materialised_gather_fusions=raw.get("materialised_gather_fusions"),
+        materialised_gather_fusions=raw["materialised_gather_fusions"],
     )
 
 

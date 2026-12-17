@@ -52,7 +52,8 @@ from _lcm.typing import (
     StateName,
 )
 from _lcm.utils.ast_inspection import _get_func_indexing_params, time_index_names
-from _lcm.utils.containers import by_position
+from _lcm.utils.containers import by_position, in_message_order
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.functools import is_user_function
 from _lcm.utils.namespace import ParamsQnameDepth
 from _lcm.value_grid_inputs import encode_grid_codes, encode_grid_values
@@ -125,15 +126,38 @@ def has_series(params: UserParams) -> bool:
     return False
 
 
-def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
+def initial_conditions_from_dataframe(
     *,
     df: pd.DataFrame,
     user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
-    array_writer: CanonicalArrayWriter | None = None,
     ages: TimeAxis | None = None,
     use_categorical_codes: bool = False,
 ) -> InitialConditions:
+    """Convert a DataFrame of initial conditions to LCM initial conditions format.
+
+    The arguments, result and errors are those of
+    `initial_conditions_from_dataframe_with_writer` without an allocation owner.
+    """
+    return initial_conditions_from_dataframe_with_writer(
+        df=df,
+        user_regimes=user_regimes,
+        regime_names_to_ids=regime_names_to_ids,
+        array_writer=None,
+        ages=ages,
+        use_categorical_codes=use_categorical_codes,
+    )[0]
+
+
+def initial_conditions_from_dataframe_with_writer[W: CanonicalArrayWriter | None](  # noqa: C901, PLR0912
+    *,
+    df: pd.DataFrame,
+    user_regimes: frozendict[RegimeName, UserRegime],
+    regime_names_to_ids: RegimeNamesToIds,
+    array_writer: W,
+    ages: TimeAxis | None = None,
+    use_categorical_codes: bool = False,
+) -> tuple[InitialConditions, W]:
     """Convert a DataFrame of initial conditions to LCM initial conditions format.
 
     Args:
@@ -142,8 +166,8 @@ def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
         user_regimes: Mapping of regime names to user-provided `Regime` instances.
         regime_names_to_ids: Immutable mapping from regime names to integer
             indices.
-        array_writer: Optional owner admitting each numeric device upload after
-            label validation and host conversion.
+        array_writer: Owner admitting each numeric device upload after label
+            validation and host conversion; `None` uses plain JAX constructors.
         use_categorical_codes: Whether discrete state columns hold integer codes.
             By default a category-class state holds its labels and a state
             declared with `values` its numbers, as `SimulationResult.to_dataframe`
@@ -272,8 +296,9 @@ def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
 
     initial_conditions: dict[
         StateName | Literal["regime_id", "own_member"], Float1D | Int1D
-    ] = {
-        col: _write_pandas_array(
+    ] = {}
+    for col, arr in result_arrays.items():
+        initial_conditions[col], array_writer = _write_pandas_array(
             value=arr,
             dtype=np.dtype(
                 jnp.int32
@@ -288,32 +313,30 @@ def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
             name=f"initial_conditions.{col}",
             array_writer=array_writer,
         )
-        for col, arr in result_arrays.items()
-    }
-    initial_conditions["regime_id"] = _write_pandas_array(
+    initial_conditions["regime_id"], array_writer = _write_pandas_array(
         value=df["regime_name"].map(dict(regime_names_to_ids)).to_numpy(),
         dtype=np.dtype(jnp.int32),
         name="initial_conditions.regime_id",
         array_writer=array_writer,
     )
     if "own_member" in df.columns:
-        initial_conditions["own_member"] = _role_codes_from_labels(
+        initial_conditions["own_member"], array_writer = _role_codes_from_labels(
             labels=df["own_member"],
             user_regimes=user_regimes,
             regime_names_to_ids=regime_names_to_ids,
             array_writer=array_writer,
         )
 
-    return frozendict(initial_conditions)
+    return frozendict(initial_conditions), array_writer
 
 
-def _role_codes_from_labels(
+def _role_codes_from_labels[W: CanonicalArrayWriter | None](
     *,
     labels: pd.Series,
     user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
-    array_writer: CanonicalArrayWriter | None = None,
-) -> Int1D:
+    array_writer: W,
+) -> tuple[Int1D, W]:
     """Convert an `own_member` label column back to role codes.
 
     A published frame names roles the way the model declares them and leaves
@@ -326,10 +349,10 @@ def _role_codes_from_labels(
             instances, the source of the role vocabulary.
         regime_names_to_ids: Immutable mapping from regime names to integer
             indices, the order in which the vocabulary numbers the roles.
-        array_writer: Optional owner admitting the role-code device upload.
+        array_writer: Owner admitting the role-code device upload, or `None`.
 
     Returns:
-        One role code per row.
+        One role code per row, and the owner holding the upload.
 
     Raises:
         ValueError: A label names no member any regime declares.
@@ -359,17 +382,17 @@ def _role_codes_from_labels(
     )
 
 
-def _write_pandas_array(
+def _write_pandas_array[W: CanonicalArrayWriter | None](
     *,
     value: np.ndarray,
     dtype: np.dtype,
     name: str,
-    array_writer: CanonicalArrayWriter | None,
-) -> Array:
+    array_writer: W,
+) -> tuple[Array, W]:
     """Materialize one host-converted leaf through its optional admission owner."""
     if array_writer is not None:
-        return array_writer(value=value, dtype=dtype, name=name)
-    return jnp.array(value, dtype=dtype)
+        return array_writer.with_written(value=value, dtype=dtype, name=name)
+    return jnp.array(value, dtype=dtype), array_writer
 
 
 def _map_discrete_labels(
@@ -405,7 +428,6 @@ def convert_series_in_params(
     regime_names_to_ids: RegimeNamesToIds,
     declared_transitions: frozendict[RegimeName, tuple[Transition, ...]],
     declared_vocabulary: frozendict[RegimeName, EdgeVocabulary],
-    array_writer: CanonicalArrayWriter | None = None,
     required_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     reachability: ModelReachability | None = None,
     phase_transitions: frozendict[Phase, frozendict[RegimeName, Transition]]
@@ -415,6 +437,47 @@ def convert_series_in_params(
     ] = frozendict({}),
     use_categorical_codes: bool = False,
 ) -> FlatParams:
+    """Convert pd.Series leaves in already-broadcast internal params to JAX arrays.
+
+    The arguments, result and errors are those of
+    `convert_series_in_params_with_writer` without an allocation owner.
+    """
+    return convert_series_in_params_with_writer(
+        flat_params=flat_params,
+        ages=ages,
+        user_regimes=user_regimes,
+        laws=laws,
+        regime_names_to_ids=regime_names_to_ids,
+        declared_transitions=declared_transitions,
+        declared_vocabulary=declared_vocabulary,
+        array_writer=None,
+        required_periods_by_regime=required_periods_by_regime,
+        reachability=reachability,
+        phase_transitions=phase_transitions,
+        query_periods_by_phase=query_periods_by_phase,
+        use_categorical_codes=use_categorical_codes,
+    )[0]
+
+
+def convert_series_in_params_with_writer[W: CanonicalArrayWriter | None](
+    *,
+    flat_params: frozendict[RegimeName, frozendict[str, UserParamsNode]],
+    ages: TimeAxis,
+    user_regimes: frozendict[RegimeName, UserRegime],
+    laws: RegimeLaws,
+    regime_names_to_ids: RegimeNamesToIds,
+    declared_transitions: frozendict[RegimeName, tuple[Transition, ...]],
+    declared_vocabulary: frozendict[RegimeName, EdgeVocabulary],
+    array_writer: W,
+    required_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
+    reachability: ModelReachability | None = None,
+    phase_transitions: frozendict[Phase, frozendict[RegimeName, Transition]]
+    | None = None,
+    query_periods_by_phase: frozendict[
+        str, frozendict[RegimeName, tuple[int, ...]]
+    ] = frozendict({}),
+    use_categorical_codes: bool = False,
+) -> tuple[FlatParams, W]:
     """Convert pd.Series leaves in already-broadcast internal params to JAX arrays.
 
     Iterate over the template-shaped `flat_params` (produced by
@@ -443,7 +506,7 @@ def convert_series_in_params(
             by the declared callable reading it.
         declared_vocabulary: Per regime, what it declares before demand prunes
             any; its discrete grids label the levels of a pruned variable.
-        array_writer: Optional owner admitting each Series upload and retaining
+        array_writer: Owner (or `None`) admitting each Series upload and retaining
             completed leaves while the parameter mapping is assembled.
         phase_transitions: Declarations retaining their owning phase, including
             inferred targets, for phase-specific temporal coverage.
@@ -462,38 +525,37 @@ def convert_series_in_params(
     result: dict[RegimeName, frozendict[str, _ConvertedParamsNode]] = {}
     for regime_name, regime_params in flat_params.items():
         if regime_name == EDGES:
-            result[EDGES] = frozendict(
-                {
-                    source: frozendict(
-                        _convert_edge_params(
-                            source=source,
-                            leaves=cast("UserParams", leaves),
-                            declared_transitions=declared_transitions.get(source, ()),
-                            ages=ages,
-                            user_regimes=user_regimes,
-                            declared_vocabulary=declared_vocabulary,
-                            regime_names_to_ids=regime_names_to_ids,
-                            array_writer=array_writer,
-                            required_periods_by_regime=required_periods_by_regime,
-                            reachability=reachability,
-                            query_periods_by_phase=query_periods_by_phase,
-                            use_categorical_codes=use_categorical_codes,
-                            declarations_by_phase=(
-                                None
-                                if phase_transitions is None
-                                else frozendict(
-                                    {
-                                        phase: laws[source]
-                                        for phase, laws in phase_transitions.items()
-                                        if source in laws
-                                    }
-                                )
-                            ),
+            converted_edges: dict[
+                RegimeName, frozendict[str, _ConvertedParamsNode]
+            ] = {}
+            for source, leaves in regime_params.items():
+                converted_source, array_writer = _convert_edge_params(
+                    source=source,
+                    leaves=cast("UserParams", leaves),
+                    declared_transitions=declared_transitions.get(source, ()),
+                    ages=ages,
+                    user_regimes=user_regimes,
+                    declared_vocabulary=declared_vocabulary,
+                    regime_names_to_ids=regime_names_to_ids,
+                    array_writer=array_writer,
+                    required_periods_by_regime=required_periods_by_regime,
+                    reachability=reachability,
+                    query_periods_by_phase=query_periods_by_phase,
+                    use_categorical_codes=use_categorical_codes,
+                    declarations_by_phase=(
+                        None
+                        if phase_transitions is None
+                        else frozendict(
+                            {
+                                phase: laws[source]
+                                for phase, laws in phase_transitions.items()
+                                if source in laws
+                            }
                         )
-                    )
-                    for source, leaves in regime_params.items()
-                }
-            )
+                    ),
+                )
+                converted_edges[source] = frozendict(converted_source)
+            result[EDGES] = frozendict(converted_edges)
             continue
         user_regime = user_regimes[regime_name]
         regime_periods = (
@@ -557,7 +619,7 @@ def convert_series_in_params(
             ):
                 func = None
 
-            converted_regime[func_param] = _convert_param_value(
+            converted_regime[func_param], array_writer = _convert_param_value(
                 value=value,
                 func=func,
                 param_name=param_name,
@@ -582,13 +644,10 @@ def convert_series_in_params(
                 ),
             )
         result[regime_name] = frozendict(converted_regime)
-    return cast(
-        "FlatParams",
-        frozendict(result),
-    )
+    return cast("FlatParams", frozendict(result)), array_writer
 
 
-def _convert_edge_params(
+def _convert_edge_params[W: CanonicalArrayWriter | None](
     *,
     source: RegimeName,
     # User leaves, keyed by slot path; the values are heterogeneous.
@@ -598,7 +657,7 @@ def _convert_edge_params(
     user_regimes: frozendict[RegimeName, UserRegime],
     declared_vocabulary: frozendict[RegimeName, EdgeVocabulary],
     regime_names_to_ids: RegimeNamesToIds,
-    array_writer: CanonicalArrayWriter | None,
+    array_writer: W,
     required_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     reachability: ModelReachability | None = None,
     declarations_by_phase: frozendict[Phase, Transition] | None = None,
@@ -606,7 +665,7 @@ def _convert_edge_params(
         str, frozendict[RegimeName, tuple[int, ...]]
     ] = frozendict({}),
     use_categorical_codes: bool = False,
-) -> frozendict[str, _ConvertedParamsNode]:
+) -> tuple[frozendict[str, _ConvertedParamsNode], W]:
     """Convert the Series leaves of one source's `edges` slots.
 
     A slot's key is the declaration path of the callable reading it, so that
@@ -625,7 +684,7 @@ def _convert_edge_params(
             any; its discrete grids label the levels of a pruned variable.
         regime_names_to_ids: Immutable mapping from regime names to integer
             indices.
-        array_writer: Optional owner admitting each Series upload.
+        array_writer: Owner admitting each Series upload, or `None`.
         use_categorical_codes: Whether a discrete level holds integer codes.
 
     Returns:
@@ -647,7 +706,7 @@ def _convert_edge_params(
         slot_readers = readers.get(slot, [])
         on_target_grid = any(runs_on_target for _, runs_on_target in slot_readers)
         regime_name = slot[0] if on_target_grid else source
-        converted[key] = _convert_param_value(
+        converted[key], array_writer = _convert_param_value(
             value=value,
             func=(
                 _variant_declaring(
@@ -684,7 +743,7 @@ def _convert_edge_params(
                 ),
             ),
         )
-    return frozendict(converted)
+    return frozendict(converted), array_writer
 
 
 def _phase_param_periods(
@@ -1048,7 +1107,7 @@ def _resolve_age_specialized(
     )
 
 
-def _convert_param_value(
+def _convert_param_value[W: CanonicalArrayWriter | None](
     *,
     value: UserParamsNode | LeafEntry,
     func: UserFunction | None,
@@ -1059,10 +1118,10 @@ def _convert_param_value(
     regime_names_to_ids: RegimeNamesToIds,
     regime_name: RegimeName | None,
     declared_categoricals: frozendict[ReferenceName, DiscreteGrid],
-    array_writer: CanonicalArrayWriter | None = None,
+    array_writer: W,
     required_periods: tuple[int, ...] | None = None,
     use_categorical_codes: bool = False,
-) -> _ConvertedParamsNode:
+) -> tuple[_ConvertedParamsNode, W]:
     """Convert a single param value, dispatching on type.
 
     Args:
@@ -1079,7 +1138,7 @@ def _convert_param_value(
         regime_name: Regime name for action grid lookup.
         declared_categoricals: The discrete grids `regime_name` declares, demand
             pruned or not.
-        array_writer: Optional owner admitting each nested Series upload.
+        array_writer: Owner admitting each nested Series upload, or `None`.
         use_categorical_codes: Whether a discrete level holds integer codes.
 
     Returns:
@@ -1108,7 +1167,6 @@ def _convert_param_value(
         regime_name=regime_name,
         declared_categoricals=declared_categoricals,
         use_categorical_codes=use_categorical_codes,
-        array_writer=array_writer,
         required_periods=required_periods,
     )
 
@@ -1152,16 +1210,36 @@ def _convert_param_value(
     # `convert_series_in_params` runs between broadcast and canonicalization,
     # so leaves are still in user form. Preserve that user form on output:
     # canonicalization happens downstream in `cast_params_to_canonical_dtypes`.
-    if isinstance(value, UserMappingLeaf):
-        return UserMappingLeaf({k: recurse(value=v) for k, v in value.data.items()})
-    if isinstance(value, UserSequenceLeaf):
-        entries = value.data
-        return UserSequenceLeaf(tuple(recurse(value=v) for v in entries))
+    if isinstance(value, (UserMappingLeaf, UserSequenceLeaf)):
+        return _convert_container(
+            value=value, recurse=recurse, array_writer=array_writer
+        )
     if isinstance(value, (Array, np.ndarray)) and value.ndim:
         _check_raw_time_array(
             managed=managed, func=func, param_name=param_name, ages=ages, name=name
         )
-    return value
+    return value, array_writer
+
+
+def _convert_container[W: CanonicalArrayWriter | None](
+    *,
+    value: UserMappingLeaf | UserSequenceLeaf,
+    recurse: Callable[..., tuple[_ConvertedParamsNode, W]],
+    array_writer: W,
+) -> tuple[UserMappingLeaf | UserSequenceLeaf, W]:
+    """Convert a container's entries in order; each sees the uploads before it."""
+    if isinstance(value, UserMappingLeaf):
+        converted_entries = {}
+        for k, v in value.data.items():
+            converted_entries[k], array_writer = recurse(
+                value=v, array_writer=array_writer
+            )
+        return UserMappingLeaf(converted_entries), array_writer
+    converted_items: tuple[_ConvertedParamsNode, ...] = ()
+    for v in value.data:
+        converted_item, array_writer = recurse(value=v, array_writer=array_writer)
+        converted_items = (*converted_items, converted_item)
+    return UserSequenceLeaf(converted_items), array_writer
 
 
 def _check_raw_time_array(
@@ -1198,7 +1276,7 @@ def _check_raw_time_array(
     )
 
 
-def array_from_series(
+def array_from_series[W: CanonicalArrayWriter | None](
     *,
     sr: pd.Series,
     func: UserFunction | None,
@@ -1209,10 +1287,10 @@ def array_from_series(
     regime_names_to_ids: RegimeNamesToIds,
     regime_name: RegimeName | None = None,
     declared_categoricals: frozendict[ReferenceName, DiscreteGrid] = frozendict({}),
-    array_writer: CanonicalArrayWriter | None = None,
+    array_writer: W,
     required_periods: tuple[int, ...] | None = None,
     use_categorical_codes: bool = False,
-) -> FloatND:
+) -> tuple[FloatND, W]:
     """Convert a pandas Series to a JAX array.
 
     Inspect `func` to determine indexing dimensions (states, actions,
@@ -1239,7 +1317,7 @@ def array_from_series(
         regime_name: Regime for grid and derived categorical lookup.
         declared_categoricals: Discrete grids `regime_name` declares, which label
             a level whose variable demand pruned from the regime.
-        array_writer: Optional owner admitting the completed numeric device array.
+        array_writer: Owner admitting the completed numeric device array, or `None`.
         use_categorical_codes: Whether a level named by a discrete variable holds
             integer codes. By default a category-class level holds its string
             labels, and a level of a grid declared with `values` holds those
@@ -1248,7 +1326,7 @@ def array_from_series(
 
     Returns:
         JAX array with axes corresponding to the indexing parameters in
-        declaration order.
+        declaration order, and the owner holding it.
 
     Raises:
         ValueError: If level names don't match or labels are invalid.
@@ -1405,28 +1483,62 @@ def _resolve_categoricals(
             grids.update(
                 {n: g for n, g in grids_mapping.items() if isinstance(g, DiscreteGrid)}
             )
-        for name, grid in user_regime.derived_categoricals.items():
-            if name in grids and grids[name].categories != grid.categories:
-                msg = (
-                    f"Derived categorical '{name}' conflicts with "
-                    f"model grid: {grid.categories} vs "
-                    f"{grids[name].categories}."
-                )
-                raise ValueError(msg)
-            grids[name] = grid
+        derived = user_regime.derived_categoricals
+        errors = tuple(
+            f"Derived categorical '{name}' conflicts with model grid: "
+            f"{derived[name].categories} vs {grids[name].categories}."
+            for name in in_message_order(frozenset(derived))
+            if name in grids and grids[name].categories != derived[name].categories
+        )
+        if errors:
+            raise ValueError(format_messages(errors))
+        grids.update(derived)
     else:
         grids.update(_build_discrete_grid_lookup(user_regimes))
-        for user_regime in user_regimes.values():
-            for name, grid in user_regime.derived_categoricals.items():
-                if name in grids and grids[name].categories != grid.categories:
-                    msg = (
-                        f"Derived categorical '{name}' conflicts with "
-                        f"model grid: {grid.categories} vs "
-                        f"{grids[name].categories}."
+        regime_names = in_message_order(user_regimes)
+        derived_names = in_message_order(
+            frozenset(
+                name
+                for regime_name in regime_names
+                for name in user_regimes[regime_name].derived_categoricals
+            )
+        )
+        errors = tuple(
+            f"Derived categorical '{name}' has conflicting categories: {conflict}."
+            for name in derived_names
+            if (
+                conflict := _category_conflict(
+                    grids=(
+                        *((("the model grid", grids[name]),) if name in grids else ()),
+                        *(
+                            (
+                                f"regime '{regime_name}'",
+                                user_regimes[regime_name].derived_categoricals[name],
+                            )
+                            for regime_name in regime_names
+                            if name in user_regimes[regime_name].derived_categoricals
+                        ),
                     )
-                    raise ValueError(msg)
-                grids[name] = grid
+                )
+            )
+        )
+        if errors:
+            raise ValueError(format_messages(errors))
+        for user_regime in user_regimes.values():
+            grids.update(user_regime.derived_categoricals)
     return frozendict(grids)
+
+
+def _category_conflict(*, grids: tuple[tuple[str, DiscreteGrid], ...]) -> str:
+    """Describe the owners of each distinct category tuple, or "" if all agree."""
+    owners: dict[tuple[str, ...], list[str]] = {}
+    for owner, grid in grids:
+        owners.setdefault(tuple(grid.categories), []).append(owner)
+    if len(owners) <= 1:
+        return ""
+    return "; ".join(
+        f"{' and '.join(names)} {categories}" for categories, names in owners.items()
+    )
 
 
 def _is_runtime_grid_param(*, func_name: FunctionName, user_regime: UserRegime) -> bool:
@@ -1652,14 +1764,14 @@ def _require_temporal_cells(
         )
 
 
-def _scatter_series(
+def _scatter_series[W: CanonicalArrayWriter | None](
     *,
     series: pd.Series,
     level_mappings: tuple[_LevelMapping, ...],
     fill_value: float = np.nan,
     name: str = "series",
-    array_writer: CanonicalArrayWriter | None = None,
-) -> FloatND:
+    array_writer: W,
+) -> tuple[FloatND, W]:
     """Scatter a MultiIndex Series into an N-dimensional JAX array.
 
     Each `_LevelMapping` defines one axis: its size, and how to map labels from
@@ -1671,10 +1783,11 @@ def _scatter_series(
         level_mappings: One mapping per axis, in output axis order.
         fill_value: Value for positions not present in the Series.
         name: Qualified parameter name attached to upload admission.
-        array_writer: Optional owner admitting the scattered device array.
+        array_writer: Owner admitting the scattered device array, or `None`.
 
     Returns:
-        JAX array with shape `[m.size for m in level_mappings]`.
+        JAX array with shape `[m.size for m in level_mappings]`, and the owner
+        holding it.
 
     """
     expected_levels = tuple(m.name for m in level_mappings)
@@ -1692,7 +1805,7 @@ def _scatter_series(
                 name=name,
                 array_writer=array_writer,
             )
-        return jnp.full(shape, fill_value, dtype=canonical_float_dtype())
+        return jnp.full(shape, fill_value, dtype=canonical_float_dtype()), array_writer
 
     index_arrays = [
         _map_level(
@@ -1911,25 +2024,54 @@ def _build_discrete_grid_lookup(
         ValueError: If two regimes define the same variable with different categories.
 
     """
+    # Per regime its discrete state grids, then its discrete action grids.
+    discrete_by_regime = frozendict(
+        {
+            regime_name: tuple(
+                frozendict(
+                    {
+                        var_name: grid
+                        for var_name, grid in grids_mapping.items()
+                        if isinstance(grid, DiscreteGrid)
+                    }
+                )
+                for grids_mapping in (
+                    _state_grids_with_carried_domains(user_regime),
+                    user_regime.actions,
+                )
+            )
+            for regime_name, user_regime in user_regimes.items()
+        }
+    )
+    regime_names = in_message_order(discrete_by_regime)
+    var_names = frozenset(
+        var_name
+        for parts in discrete_by_regime.values()
+        for part in parts
+        for var_name in part
+    )
+    errors = tuple(
+        f"Inconsistent DiscreteGrid for '{var_name}': {conflict}."
+        for var_name in in_message_order(var_names)
+        if (
+            conflict := _category_conflict(
+                grids=tuple(
+                    (f"regime '{regime_name}'", part[var_name])
+                    for regime_name in regime_names
+                    for part in discrete_by_regime[regime_name]
+                    if var_name in part
+                )
+            )
+        )
+    )
+    if errors:
+        raise ValueError(format_messages(errors))
     lookup: dict[str, DiscreteGrid] = {}
-    for regime_name, user_regime in user_regimes.items():
-        for grids_mapping in (
-            _state_grids_with_carried_domains(user_regime),
-            user_regime.actions,
-        ):
-            for var_name, grid in grids_mapping.items():
-                if isinstance(grid, DiscreteGrid):
-                    if var_name in lookup:
-                        if lookup[var_name].categories != grid.categories:
-                            msg = (
-                                f"Inconsistent DiscreteGrid for '{var_name}': "
-                                f"regime '{regime_name}' has categories "
-                                f"{grid.categories}, but a previous regime has "
-                                f"{lookup[var_name].categories}."
-                            )
-                            raise ValueError(msg)
-                    else:
-                        lookup[var_name] = grid
+    for parts in discrete_by_regime.values():
+        for part in parts:
+            for var_name, grid in part.items():
+                if var_name not in lookup:
+                    lookup[var_name] = grid
     return frozendict(lookup)
 
 

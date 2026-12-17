@@ -45,6 +45,17 @@ from tests.solution.test_solution_persistence import (
 )
 
 
+def _remember(
+    *, solution: SolutionResult, key: tuple[str, str], view: _ResolvedSolution
+) -> None:
+    """Publish `view` as the consumed view of `solution` under `key`."""
+
+    def build() -> _ResolvedSolution:
+        return view
+
+    solution._consumed_views.get_or_build(key=key, build=build)
+
+
 def _buffers(solution: SolutionResult) -> tuple[jax.Array, ...]:
     module = importlib.import_module("_lcm.solution.retained_buffers")
     return module.retained_solution_buffers(solution=solution)
@@ -61,7 +72,8 @@ def _backing_values(solution: SolutionResult) -> tuple[jax.Array, ...]:
 def _authority_arrays(solution: SolutionResult) -> tuple[jax.Array, ...]:
     arrays = []
     for authority in solution._artifact_authority.values():
-        binding = authority_module._ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS[id(authority)]
+        binding = authority_module._held_template_binding(authority)
+        assert binding is not None
         arrays.extend(binding.public_template_leaves)
         if binding.snapshot is not None:
             arrays.extend(binding.snapshot.leaves)
@@ -114,8 +126,10 @@ def test_canonical_artifact_keeps_payload_and_reconstruction_template() -> None:
     base = _make_solution()
     ref = next(iter(base.replay_artifacts))
     entry = _canonical_artifact_entry_from_authority(
-        payload=base.replay_artifacts[ref], authority=base._artifact_authority[ref]
-    )
+        payload=base.replay_artifacts[ref],
+        authority=base._artifact_authority[ref],
+        array_copier=None,
+    )[0]
     solution = replace(base, replay_artifacts=ArtifactStore(frozendict({ref: entry})))
     expected = (*_backing_values(solution), *entry.leaves, *entry.plan_snapshot.leaves)
     assert {id(array) for array in _buffers(solution)} == {
@@ -175,32 +189,20 @@ def test_owned_and_every_previously_consumed_view_remain_in_inventory() -> None:
         authority=SolutionAuthority(values=empty, replay=empty),
     )
     object.__setattr__(solution, "_engine_view", view)
-    object.__setattr__(
-        solution,
-        "_consumed_views",
-        frozendict(
-            {
-                ("first", "params"): cast(
-                    "_ResolvedSolution",
-                    (
-                        {0: {"working": arrays[3]}},
-                        {0: {"working": arrays[4]}},
-                        {},
-                        {},
-                        {},
-                    ),
-                ),
-                ("second", "params"): cast(
-                    "_ResolvedSolution",
-                    (
-                        {0: {"working": arrays[5]}},
-                        {0: {"working": arrays[6]}},
-                        {},
-                        {},
-                        {},
-                    ),
-                ),
-            }
+    _remember(
+        solution=solution,
+        key=("first", "params"),
+        view=cast(
+            "_ResolvedSolution",
+            ({0: {"working": arrays[3]}}, {0: {"working": arrays[4]}}, {}, {}, {}),
+        ),
+    )
+    _remember(
+        solution=solution,
+        key=("second", "params"),
+        view=cast(
+            "_ResolvedSolution",
+            ({0: {"working": arrays[5]}}, {0: {"working": arrays[6]}}, {}, {}, {}),
         ),
     )
     expected = (*_backing_values(solution), *arrays)
@@ -233,19 +235,14 @@ def test_consumed_reader_retains_snapshot_authorities_and_grid_context() -> None
         ),
     )
     solution = replace(base, replay_artifacts=ArtifactStore())
-    object.__setattr__(
-        solution,
-        "_consumed_views",
-        frozendict(
-            {
-                ("consumer", "params"): cast(
-                    "_ResolvedSolution", ({}, {}, {0: {"working": reader}}, {}, {})
-                )
-            }
-        ),
+    _remember(
+        solution=solution,
+        key=("consumer", "params"),
+        view=cast("_ResolvedSolution", ({}, {}, {0: {"working": reader}}, {}, {})),
     )
     authority = base._artifact_authority[ref]
-    binding = authority_module._ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS[id(authority)]
+    binding = authority_module._held_template_binding(authority)
+    assert binding is not None
     assert binding.snapshot is not None
     expected = (
         *_backing_values(solution),

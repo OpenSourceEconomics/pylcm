@@ -31,7 +31,7 @@ from lcm import (
     load_snapshot,
 )
 from lcm.exceptions import IncompatibleSolutionError, SolutionIntegrityError
-from lcm.persistence import load_legacy_solution, load_solution, save_solution
+from lcm.persistence import load_solution, save_solution
 from lcm.regime import Regime as UserRegime
 from lcm.result import SimulationResult as _PublicSimulationResult
 from lcm.solver_api import SolutionResult, ValueStore
@@ -222,7 +222,7 @@ def test_load_restores_the_agent_rows_of_the_saved_result(
 
 
 @pytest.mark.parametrize(
-    "marker", [None, "0", "2", "one"], ids=["missing", "older", "newer", "corrupt"]
+    "marker", [None, "1", "3", "one"], ids=["missing", "older", "newer", "corrupt"]
 )
 @pytest.mark.parametrize("solution_only", [False, True], ids=["load", "load_solution"])
 def test_both_readers_refuse_a_result_saved_in_another_format(
@@ -354,11 +354,11 @@ def test_save_solution_missing_parent_dir(
         save_solution(solution=solved, path=path)
 
 
-def test_legacy_value_only_archive_requires_the_explicit_migration_reader(
+def test_value_only_hdf5_file_is_refused_as_a_solution_archive(
     *, tmp_path: Path, solved: SolutionResult
 ) -> None:
-    """Keep value-only HDF5 readable only through its migration-specific API."""
-    path = tmp_path / "legacy-solution.h5"
+    """A value-only HDF5 file has no manifest, so it is not a solution archive."""
+    path = tmp_path / "value-only.h5"
     with h5py.File(path, "w") as archive:
         for period in solved.values:
             for regime_name in solved.values[period]:
@@ -369,17 +369,6 @@ def test_legacy_value_only_archive_requires_the_explicit_migration_reader(
 
     with pytest.raises(SolutionIntegrityError, match="manifest"):
         load_solution(path=path)
-
-    migrated_values = load_legacy_solution(path=path)
-    assert not isinstance(migrated_values, SolutionResult)
-    assert set(migrated_values) == set(solved.values)
-    for period in solved.values:
-        assert set(migrated_values[period]) == set(solved.values[period])
-        for regime_name in solved.values[period]:
-            assert jnp.allclose(
-                migrated_values[period][regime_name],
-                solved.value(step=period, regime=regime_name),
-            )
 
 
 # -- debug snapshots ------------------------------------------------------------------

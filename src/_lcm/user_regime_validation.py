@@ -160,54 +160,77 @@ def validate_regimes(
 def validate_composition_action_targets(
     *, regimes: frozendict[RegimeName, Regime], laws: RegimeLaws
 ) -> None:
-    """Bind declared destinations to real policy roles and complete phase states."""
-    for source, regime in regimes.items():
-        _validate_composition_action_is_common_to_both_phases(
-            source=source, regime=regime
+    """Bind declared destinations to real policy roles and complete phase states.
+
+    Raises:
+        RegimeInitializationError: Naming every source whose composition action is
+            refused, in name order. Within one source the checks run in order and
+            stop at its first refusal, since later checks read what earlier ones
+            validated; destinations in member order.
+    """
+    errors: list[str] = []
+    for source in in_message_order(regimes):
+        try:
+            _validate_composition_action_of(source=source, regimes=regimes, laws=laws)
+        except RegimeInitializationError as error:
+            # A narrower error type stays its own refusal and is raised as is.
+            if type(error) is not RegimeInitializationError:
+                raise
+            errors.append(str(error))
+    if errors:
+        raise RegimeInitializationError(format_messages(tuple(errors)))
+
+
+def _validate_composition_action_of(
+    *, source: RegimeName, regimes: frozendict[RegimeName, Regime], laws: RegimeLaws
+) -> None:
+    """Validate one source's composition action; see the caller."""
+    regime = regimes[source]
+    _validate_composition_action_is_common_to_both_phases(source=source, regime=regime)
+    for phase in ("solve", "simulate"):
+        declaration = composition_action_for_phase(
+            declaration=regime.composition_action, phase=phase
         )
-        for phase in ("solve", "simulate"):
-            declaration = composition_action_for_phase(
-                declaration=regime.composition_action, phase=phase
-            )
-            if declaration is None:
-                continue
-            _validate_renegotiation(
-                declaration=declaration,
-                source=source,
-                regime=regime,
-                law=laws[source],
-                phase=phase,
-            )
-            _validate_no_taste_shocks(source=source, regime=regime)
-            _validate_no_separate_objective(source=source, regime=regime)
-            _validate_transfer(declaration=declaration, source=source, regime=regime)
-            for target in declaration.destinations.values():
-                context = f"Composition action of {source}"
-                if target.regime not in regimes:
-                    raise RegimeInitializationError(
-                        f"{context} names unknown destination {target.regime!r}."
-                    )
-                destination = regimes[target.regime]
-                if target.role not in _declarable_roles(destination):
-                    raise RegimeInitializationError(
-                        f"{context} has invalid destination role {target.role!r}."
-                    )
-                _validate_composition_action_projection(
-                    context=context,
-                    projection=target.projection
-                    if isinstance(target.projection, Phased)
-                    else frozendict(target.projection),
-                    destination=destination,
-                    law=laws[target.regime],
-                    phase=phase,
+        if declaration is None:
+            continue
+        _validate_renegotiation(
+            declaration=declaration,
+            source=source,
+            regime=regime,
+            law=laws[source],
+            phase=phase,
+        )
+        _validate_no_taste_shocks(source=source, regime=regime)
+        _validate_no_separate_objective(source=source, regime=regime)
+        _validate_transfer(declaration=declaration, source=source, regime=regime)
+        for member in in_message_order(frozenset(declaration.destinations)):
+            target = declaration.destinations[member]
+            context = f"Composition action of {source}"
+            if target.regime not in regimes:
+                raise RegimeInitializationError(
+                    f"{context} names unknown destination {target.regime!r}."
                 )
-            _validate_counterparty(
-                declaration=declaration,
-                context=f"Composition action of {source}, counterparty",
-                regimes=regimes,
-                laws=laws,
+            destination = regimes[target.regime]
+            if target.role not in _declarable_roles(destination):
+                raise RegimeInitializationError(
+                    f"{context} has invalid destination role {target.role!r}."
+                )
+            _validate_composition_action_projection(
+                context=context,
+                projection=target.projection
+                if isinstance(target.projection, Phased)
+                else frozendict(target.projection),
+                destination=destination,
+                law=laws[target.regime],
                 phase=phase,
             )
+        _validate_counterparty(
+            declaration=declaration,
+            context=f"Composition action of {source}, counterparty",
+            regimes=regimes,
+            laws=laws,
+            phase=phase,
+        )
 
 
 def _validate_composition_action_is_common_to_both_phases(
@@ -276,9 +299,11 @@ def _validate_composition_action_is_common_to_both_phases(
                 declaration.rule.transfer.default,
             )
         )
+    errors: list[str] = []
     if isinstance(declaration.rule, MutualConsent):
         transfer = declaration.rule.transfer.name
-        for target in declaration.destinations.values():
+        for member in in_message_order(frozenset(declaration.destinations)):
+            target = declaration.destinations[member]
             projection = target.projection
             if (
                 isinstance(projection, Phased)
@@ -289,7 +314,7 @@ def _validate_composition_action_is_common_to_both_phases(
                     wanted=frozenset({transfer}),
                 )
             ):
-                raise RegimeInitializationError(
+                errors.append(
                     "The projection of the composition action from regime "
                     f"{source!r} to destination "
                     f"{target.regime!r} is declared `Phased` and reads the transfer "
@@ -304,7 +329,7 @@ def _validate_composition_action_is_common_to_both_phases(
             start=_transition_node_arg_names(function), pool=pool, wanted=differing
         )
         if name is not None:
-            raise RegimeInitializationError(
+            errors.append(
                 f"The {what} reads "
                 f"{'state' if name in regime.states else 'function'} {name!r}, which "
                 f"differs between solve and simulation. {kind} of a composition "
@@ -312,6 +337,8 @@ def _validate_composition_action_is_common_to_both_phases(
                 f"same in both: declare {name!r} without `Phased`, or read a name "
                 "that is the same in both."
             )
+    if errors:
+        raise RegimeInitializationError(format_messages(tuple(errors)))
 
 
 def _validate_renegotiation(

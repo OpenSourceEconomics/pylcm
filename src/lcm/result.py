@@ -1,10 +1,10 @@
 """User-facing `SimulationResult` with deferred DataFrame computation."""
 
-import gc
+import copy
 import inspect
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -17,7 +17,6 @@ import pandas as pd
 
 from _lcm.engine import PERSISTED_FIELD_NAMES, PeriodRegimeSimulationData, Regime
 from _lcm.entry_validation import checked_first, fail_if_mistyped
-from _lcm.regime_building.collective import NO_ROLE
 from _lcm.simulation.additional_targets import (
     _collect_all_available_targets,
     _resolve_targets,
@@ -48,7 +47,7 @@ lazy from lcm.solver_api import SolutionResult
 
 # Version of the directory layout `SimulationResult.save` writes and its readers
 # read, stored in the file `_FORMAT_VERSION_FILE` at the directory root.
-_SAVED_RESULT_FORMAT_VERSION = 1
+_SAVED_RESULT_FORMAT_VERSION = 2
 _FORMAT_VERSION_FILE = "format_version"
 
 
@@ -199,6 +198,7 @@ class SimulationResult:
         plan_summary: SimulationPlanSummary | None = None,
         dissolution_fallbacks: tuple[DissolutionFallback, ...] = (),
         agent_rows: ReadOnlyHostArray | None = None,
+        solution: SolutionResult | None = None,
     ) -> None:
         self._raw_results = raw_results
         self._regimes = regimes
@@ -209,7 +209,7 @@ class SimulationResult:
         self._step_to_regime_to_V_arr = step_to_regime_to_V_arr
         self._ages = ages
         self._agent_batch_size = agent_batch_size
-        self._solution: SolutionResult | None = None
+        self._solution = solution
         self._durable_identity = True
         # Diagnostics of the call that built this result; not saved.
         self._plan_summary = plan_summary
@@ -226,6 +226,24 @@ class SimulationResult:
             randomness=randomness,
         )
         self._available_targets = tuple(sorted(_collect_all_available_targets(regimes)))
+
+    def _with_provenance(
+        self,
+        *,
+        regimes: frozendict[RegimeName, Regime],
+        solution: SolutionResult | None,
+        durable_identity: bool,
+    ) -> SimulationResult:
+        """Return this result as the model publishes it.
+
+        The copy holds the model's canonical regimes, the solution it was
+        simulated from and the model's identity; this result is left unchanged.
+        """
+        published = copy.copy(self)
+        published._regimes = regimes  # noqa: SLF001
+        published._solution = solution  # noqa: SLF001
+        published._durable_identity = durable_identity  # noqa: SLF001
+        return published
 
     @property
     def randomness(self) -> frozendict[str, str]:
@@ -465,18 +483,11 @@ class SimulationResult:
             The directory the result was written to.
 
         Notes:
-            `save` consumes the in-memory result: on exit both
-            `self.step_to_regime_to_V_arr` and `self._regimes` are
-            empty mappings. The grid V-array (largest device-resident
-            artifact) and the regimes' compiled `simulation` /
-            `solution` phases (which pin XLA program workspaces on the
-            device) are released before orbax stages the per-agent
-            tree; otherwise the post-V-array D2H allocations exhaust
-            the device on smaller GPUs. Callers needing further
-            in-memory access after `save` must reload via
-            `SimulationResult.load`. `to_dataframe` and `metadata.pkl`
-            are produced upfront so the regimes are still available
-            for their construction.
+            `save` only writes: the result is unchanged and stays usable.
+            It keeps its value arrays and the compiled programs of its
+            regimes on the device while it writes. To free that device
+            memory, drop the result (`del result`) once it is saved; a
+            saved result is read back with `SimulationResult.load`.
 
         """
         if not self._durable_identity:
@@ -493,20 +504,10 @@ class SimulationResult:
         # The version is written last, so a save that stops midway is refused.
         (target / _FORMAT_VERSION_FILE).unlink(missing_ok=True)
 
-        # Save the solution and then drop the in-memory grid immediately. The
-        # post-V-array D2H transfers (`to_dataframe`, orbax staging) need the
-        # device pool the V-array was occupying.
         _save_period_to_regime_to_V_arr(
             period_to_regime_to_V_arr=self._step_to_regime_to_V_arr,
             output_dir=target / "V_arr",
         )
-        self._step_to_regime_to_V_arr = frozendict({})
-        self._solution = None
-        gc.collect()
-
-        # Snapshot metadata while `self._regimes` is still populated;
-        # the on-disk pickle captures the regime objects so the
-        # in-memory copy can be released afterwards.
         metadata = _SavedMetadata(
             regimes=self._regimes,
             flat_params=self._flat_params,
@@ -519,17 +520,6 @@ class SimulationResult:
         with (target / "metadata.pkl").open("wb") as fh:
             cloudpickle.dump(metadata, fh)
 
-        # Drop the compiled `simulation` / `solution` phases
-        # programs inside `self._regimes`; their XLA workspaces stay
-        # live until the Python refs go, and the per-period D2H gathers
-        # inside `to_dataframe` need a near-empty pool. When
-        # `df_additional_targets` is set, the targets DAG needs the
-        # compiled programs, so the drop is deferred until after the
-        # dataframe is built.
-        if df_additional_targets is None:
-            self._regimes = frozendict({})
-            gc.collect()
-
         # Defer the arrow write until after orbax succeeds so a partial
         # save doesn't leave stale per-agent data on disk.
         df = self.to_dataframe(
@@ -541,10 +531,6 @@ class SimulationResult:
         # categorical column dtypes.
         for name in df.select_dtypes(include=["object"]).columns:
             df[name] = df[name].map(_coerce_jax_scalar_for_arrow)
-
-        if self._regimes:
-            self._regimes = frozendict({})
-            gc.collect()
 
         small_array_tree: dict[str, _CheckpointTree] = {
             "raw_results": _raw_results_to_array_tree(self._raw_results),
@@ -627,15 +613,8 @@ class SimulationResult:
         instance._flat_params = metadata.flat_params  # noqa: SLF001
         instance._step_to_regime_to_V_arr = period_to_regime_to_V_arr  # noqa: SLF001
         instance._ages = metadata.ages  # noqa: SLF001
-        # An archive may hold the name listings as lists; loading freezes them.
-        saved_names = metadata.result_metadata
-        instance._metadata = replace(  # noqa: SLF001
-            saved_names,
-            regime_names=tuple(saved_names.regime_names),
-            state_names=tuple(saved_names.state_names),
-            action_names=tuple(saved_names.action_names),
-        )
-        instance._available_targets = tuple(metadata.available_targets)  # noqa: SLF001
+        instance._metadata = metadata.result_metadata  # noqa: SLF001
+        instance._available_targets = metadata.available_targets  # noqa: SLF001
         instance._agent_batch_size = metadata.agent_batch_size  # noqa: SLF001
         instance._agent_rows = (  # noqa: SLF001
             None
@@ -681,10 +660,10 @@ class _SavedMetadata:
     available_targets: tuple[FunctionName, ...]
     """Names of all additional targets exposed via `to_dataframe`."""
 
-    agent_batch_size: int | None = None
+    agent_batch_size: int | None
     """Agent chunk size from `simulate`, reused to bound `to_dataframe` targets."""
 
-    agent_rows: np.ndarray | None = None  # noqa: IMM011 - a pickle archive record: NumPy unpickles an array writable; `load` freezes it
+    agent_rows: np.ndarray | None  # noqa: IMM011 - a pickle archive record: NumPy unpickles an array writable; `load` freezes it
     """Original rows of a simulation of selected codes; `None` for the whole
     population."""
 
@@ -948,26 +927,15 @@ def _array_tree_to_raw_results(
 def _restored_period_data(
     tree: Mapping[str, _CheckpointTree],  # noqa: IMM001 - a level of the plain-dict tree orbax restores
 ) -> PeriodRegimeSimulationData:
-    """Rebuild one period's simulation data from its restored checkpoint level.
-
-    A checkpoint without the member or fallback leaves gets the values a
-    singleton regime without nested replay records.
-    """
-    in_regime = _restored_array(tree["in_regime"])
-    own_member = tree.get(PERSISTED_FIELD_NAMES["own_member"])
-    nested_policy_fallback = tree.get("nested_policy_fallback")
+    """Rebuild one period's simulation data from its restored checkpoint level."""
     return PeriodRegimeSimulationData(
         V_arr=_restored_array(tree["V_arr"]),
         actions=_restored_arrays(tree["actions"]),
         states=_restored_arrays(tree["states"]),
         shocks=_restored_arrays(tree.get("shocks", {})),
-        in_regime=in_regime,
-        own_member=jnp.full_like(in_regime, NO_ROLE, dtype=jnp.int32)
-        if own_member is None
-        else _restored_array(own_member),
-        nested_policy_fallback=jnp.zeros_like(in_regime, dtype=bool)
-        if nested_policy_fallback is None
-        else _restored_array(nested_policy_fallback),
+        in_regime=_restored_array(tree["in_regime"]),
+        own_member=_restored_array(tree[PERSISTED_FIELD_NAMES["own_member"]]),
+        nested_policy_fallback=_restored_array(tree["nested_policy_fallback"]),
     )
 
 

@@ -105,11 +105,11 @@ from _lcm.utils.containers import unique_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.functools import get_union_of_args
-from _lcm.utils.shared_cache import SharedCache
 from _lcm.zero_safe import (
     scaled_joint_weight,
     zero_safe_weighted_term,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ModelInitializationError, UnsupportedOperationError
 from lcm.grids import IrregSpacedGrid
 from lcm.typing import (
@@ -736,6 +736,10 @@ def get_Q_and_F_terminal_collective(
     )
 
 
+# The attribute under which a Q-and-F kernel holds its traced evaluations.
+_SHARED_EVALUATIONS = "_shared_evaluations"
+
+
 @dataclass(frozen=True, kw_only=True, eq=False)
 class _TerminalCollectiveQAndF:
     """Stacked per-member terminal payoffs and the shared feasibility at a cell."""
@@ -745,16 +749,15 @@ class _TerminalCollectiveQAndF:
     arg_names: tuple[ReferenceName, ...]
     """The published argument names, sorted by name."""
 
-    @functools.cached_property
+    @property
     def shared_evaluations(self) -> SharedEvaluations:
-        """This kernel's traced evaluations, one per abstract signature.
-
-        Two threads reaching a fresh kernel at once may each build a table; the
-        losing one is dropped and its evaluations are traced once more.
-        """
-        return SharedCache()
+        """This kernel's traced evaluations, one per abstract signature."""
+        return vars(self)[_SHARED_EVALUATIONS]
 
     def __post_init__(self) -> None:
+        # An attribute rather than a field: fingerprints and copies through
+        # `dataclasses.replace` do not carry the traced evaluations.
+        object.__setattr__(self, _SHARED_EVALUATIONS, SharedCache())
         _publish_signature(
             target=self,
             arg_names=self.arg_names,
@@ -1264,7 +1267,8 @@ def _lookup_reference_params(
 
     Raises:
         KeyError: The reference regime's params are missing from the mapping, or
-            do not carry a helper the reference regime's own grid needs.
+            do not carry helpers the reference regime's own grid needs; one error
+            names every missing helper, in name order.
     """
     if not qnames:
         return frozendict({})
@@ -1277,17 +1281,15 @@ def _lookup_reference_params(
         )
         raise KeyError(msg)
     ref_params = regime_to_params[ref_regime]
-    resolved: dict[str, ParamsLeaf] = {}
-    for arg, qname in qnames.items():
-        if qname not in ref_params:
-            msg = (
-                f"Interpolating regime '{ref_regime}''s same-period V needs its "
-                f"parameter '{qname}', which is not in flat_params"
-                f"['{ref_regime}'] (present: {sorted(ref_params)})."
-            )
-            raise KeyError(msg)
-        resolved[arg] = ref_params[qname]
-    return frozendict(resolved)
+    missing = sorted(qname for qname in qnames.values() if qname not in ref_params)
+    if missing:
+        msg = (
+            f"Interpolating regime '{ref_regime}''s same-period V needs its "
+            f"parameters {missing}, which are not in flat_params"
+            f"['{ref_regime}'] (present: {sorted(ref_params)})."
+        )
+        raise KeyError(msg)
+    return frozendict({arg: ref_params[qname] for arg, qname in qnames.items()})
 
 
 def get_Q_and_F_collective(
@@ -1554,16 +1556,15 @@ class _CollectiveQAndF:
     )
     """Assembles `W_objective`'s further arguments from the cell."""
 
-    @functools.cached_property
+    @property
     def shared_evaluations(self) -> SharedEvaluations:
-        """This kernel's traced evaluations, one per abstract signature.
-
-        Two threads reaching a fresh kernel at once may each build a table; the
-        losing one is dropped and its evaluations are traced once more.
-        """
-        return SharedCache()
+        """This kernel's traced evaluations, one per abstract signature."""
+        return vars(self)[_SHARED_EVALUATIONS]
 
     def __post_init__(self) -> None:
+        # An attribute rather than a field: fingerprints and copies through
+        # `dataclasses.replace` do not carry the traced evaluations.
+        object.__setattr__(self, _SHARED_EVALUATIONS, SharedCache())
         _publish_signature(
             target=self,
             arg_names=self.arg_names,

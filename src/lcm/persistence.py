@@ -86,7 +86,6 @@ __all__ = [
     "PeriodReplay",
     "SimulateSnapshot",
     "SolveSnapshot",
-    "load_legacy_solution",
     "load_period_capture",
     "load_snapshot",
     "load_solution",
@@ -270,19 +269,3 @@ def load_solution(
 
     """
     return load_solution_archive(path=path, verify_checksums=verify_checksums)
-
-
-def load_legacy_solution(*, path: Path) -> PeriodToRegimeToVArr:
-    """Load a pre-schema value-only HDF5 file for explicit migration.
-
-    Legacy files carry no model fingerprint, artifact schemas, omissions, or
-    checksums and cannot authenticate a complete replay result.
-
-    Args:
-        path: Legacy HDF5 file path.
-
-    Returns:
-        The immutable period/regime value mapping stored in the legacy file.
-
-    """
-    return _load_h5(path)

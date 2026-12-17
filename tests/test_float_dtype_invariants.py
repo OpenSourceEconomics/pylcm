@@ -47,9 +47,10 @@ def test_canonicalize_initial_conditions_casts_user_float64_to_canonical(
         "wealth": np.asarray([20.0, 50.0], dtype=np.float64),
         "age": np.asarray([18.0, 18.0], dtype=np.float64),
     }
-    canonical = canonicalize_initial_conditions(
+    canonical, _ = canonicalize_initial_conditions(
         initial_conditions=initial_conditions,
         regimes=model._regimes,
+        array_writer=None,
     )
     assert canonical["wealth"].dtype == canonical_float_dtype()
 

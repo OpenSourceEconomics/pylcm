@@ -39,6 +39,7 @@ def _check_probes(model: Model) -> None:
     check_solver_params(
         regimes=model._regimes,
         flat_params=model._process_params(ride_toy.build_params()),
+        materializer=None,
     )
 
 

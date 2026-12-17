@@ -53,10 +53,10 @@ from _lcm.typing import (
     read_only_host_array,
 )
 from _lcm.utils.containers import by_position
-from _lcm.utils.shared_cache import SharedCache
 from lcm._solver_api.contract import ValueArraySchema
 from lcm._solver_api.identity import AxisDescriptor, AxisRole
 from lcm._solver_api.result import _NODE_AXIS_SOLUTION, SolutionResult
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import InvalidSimulationInputError, ShockDeclarationError
 from lcm.processes import LogNormalIIDProcess, NormalIIDProcess, UniformIIDProcess
 from lcm.regime import Regime

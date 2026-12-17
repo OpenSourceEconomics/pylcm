@@ -23,6 +23,8 @@ from jaxlib import xla_client
 from _lcm.execution.core_program import CoreProgram
 from _lcm.execution.value_transfer import TransferCost, TransferOperationClass
 from _lcm.typing import JSONValue, RegimeName, StateName
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ExecutionPlanningError
 from lcm.execution import (
     AxisWidth,
@@ -529,16 +531,15 @@ def _fail_if_a_width_names_an_unknown_regime(
     regime_names: frozenset[RegimeName],
 ) -> None:
     """Reject a per-regime axis width for a regime the model does not declare."""
-    for regime_name, widths in widths_by_regime.items():
-        if regime_name in regime_names:
-            continue
-        axis_name = min(widths)
-        msg = (
-            f"ExecutionConfig.axis_widths[{axis_name!r}] names regime "
-            f"{regime_name!r}, which the model does not declare; declared regimes "
-            f"are {sorted(regime_names)!r}."
-        )
-        raise ExecutionPlanningError(msg)
+    errors = tuple(
+        f"ExecutionConfig.axis_widths[{min(widths_by_regime[regime_name])!r}] names "
+        f"regime {regime_name!r}, which the model does not declare; declared regimes "
+        f"are {sorted(regime_names)!r}."
+        for regime_name in in_message_order(widths_by_regime)
+        if regime_name not in regime_names
+    )
+    if errors:
+        raise ExecutionPlanningError(format_messages(errors))
 
 
 def fail_if_per_regime_widths_name_non_solve_axes(
@@ -565,16 +566,17 @@ def fail_if_per_regime_widths_name_non_solve_axes(
     declared = frozenset(
         name for program in solve_programs for name in program.requirements.axis_names
     )
-    for regime_name, widths in axis_widths_by_regime.items():
-        for axis_name in sorted(widths):
-            if axis_name not in declared:
-                msg = (
-                    f"ExecutionConfig.axis_widths[{axis_name!r}] fixes a width for "
-                    f"regime {regime_name!r}, but no solve program declares that "
-                    "axis; only the solve phase plans per regime, so this axis "
-                    "takes a single width for the whole model."
-                )
-                raise ExecutionPlanningError(msg)
+    errors = tuple(
+        f"ExecutionConfig.axis_widths[{axis_name!r}] fixes a width for "
+        f"regime {regime_name!r}, but no solve program declares that "
+        "axis; only the solve phase plans per regime, so this axis "
+        "takes a single width for the whole model."
+        for regime_name in in_message_order(axis_widths_by_regime)
+        for axis_name in in_message_order(axis_widths_by_regime[regime_name])
+        if axis_name not in declared
+    )
+    if errors:
+        raise ExecutionPlanningError(format_messages(errors))
 
 
 def fail_if_axis_widths_name_undeclared_axes(

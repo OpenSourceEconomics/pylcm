@@ -132,7 +132,20 @@ def test_foerster_fixture_records_current_and_original_bytes() -> None:
     )
     payload = (root / "foerster/model.py.txt").read_bytes()
     insertion = b"        tie_order=names,\n"
+    # The fixture spells the route and the projected member in the current API.
+    current_spellings = (
+        (b"    MemberRoute,\n", b"    StakeholderRoute,\n"),
+        (
+            b"MemberRoute(target_member=name",
+            b"StakeholderRoute(target_stakeholder=name",
+        ),
+        (b'member="f"', b'stakeholder="f"'),
+        (b'member="m"', b'stakeholder="m"'),
+    )
     original = payload.replace(insertion, b"", 1)
+    for current, spelled in current_spellings:
+        assert original.count(current) == 1
+        original = original.replace(current, spelled)
     original_hash = "050a1be629e7275d16bf110d10ccfffeef0d27c4859d7d5c54934fd9b40a302d"
     assert (
         entry["sha256"],

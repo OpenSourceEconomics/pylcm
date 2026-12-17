@@ -230,7 +230,7 @@ def test_deferred_targets_preserve_real_rows_and_dtypes(
     wealth = 1.0 + np.arange(n_rows, dtype=float_dtype) / 32.0
     source = wealth if leaf_kind == "numpy" else jnp.asarray(wealth)
     model = _deferred_target_model()
-    params = model._canonicalize_params(params={"offset": 0.25})
+    params = model._canonicalize_params(params={"offset": 0.25}, array_writer=None)[0]
     targets = tuple(model.user_regimes["alive"].output_only_functions)
     with jax.debug_nans(new_val=True):
         result = _compute_targets(
@@ -272,7 +272,8 @@ def test_deferred_targets_reuse_capacity_and_release_caller_storage(
     model = _deferred_target_model()
     params = [
         regime_kernel_params(
-            model._canonicalize_params(params={"offset": offset}), regime_name="alive"
+            model._canonicalize_params(params={"offset": offset}, array_writer=None)[0],
+            regime_name="alive",
         )
         for offset in (0.25, 0.5, 0.75, 0.125)
     ]

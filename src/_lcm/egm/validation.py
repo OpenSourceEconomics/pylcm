@@ -88,6 +88,8 @@ from _lcm.typing import (
     StateOrActionName,
 )
 from _lcm.user_regime_validation import inherits_shipped_form
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.functools import array_result
 from lcm.consumption_savings_regime import _DIRECT_RESOURCES_FUNCTION
 from lcm.exceptions import (
@@ -476,63 +478,75 @@ def fail_if_declared_lower_bound_disagrees_with_the_grid(
             constraints=user_regime.decomposed_constraints
         )
     )
-    for constraint_name, constraint in normalized.items():
-        bound = lower_bound_declaration(constraint=constraint)
-        if bound is None:
-            continue
-        bounded_name, declared_bound = bound
-        if bounded_name != solver.post_decision_function:
-            # A comparison against some other name is an ordinary constraint,
-            # not a claim about the savings grid. Only the convenience
-            # constructor names a margin outright, so only it can be pointed at
-            # the wrong one.
-            if isinstance(constraint.declaration, _PostDecisionLowerBound):
-                msg = (
-                    f"The declaration '{constraint_name}' of regime "
-                    f"'{regime_name}' bounds '{bounded_name}', which is not "
-                    f"the {solver_name} post-decision state "
-                    f"'{solver.post_decision_function}'. A lower bound is "
-                    "proved against the savings grid, so it can only bound the "
-                    "state that grid spans."
-                )
-                raise ModelInitializationError(msg)
-            continue
-        # Resolved only once a declaration is present: a runtime-supplied grid
-        # has no nodes to read until params arrive, and a regime that declares
-        # no bound must not be made to depend on them. Where one does, the grid
-        # is refused here rather than left to raise on the read, so the message
-        # names the grid to supply points for whatever else has run by then.
-        grid = solver.savings_grid
-        fail_if_grid_withholds_its_points(
-            grid=grid,
-            role="savings grid",
-            regime_name=regime_name,
-            solver_name=solver_name,
-        )
-        declared_start = getattr(grid, "start", None)
-        grid_low = (
-            jnp.asarray(declared_start, dtype=canonical_float_dtype())
-            if declared_start is not None
-            else grid.to_jax()[0]
-        )
-        # Put the declaration through the grid's own dtype before comparing.
-        # Both numbers are decimals the user wrote, but the grid holds its
-        # lowest node at the active precision, so widening that node to a
-        # Python float compares two representations of one decimal and refuses
-        # a faithful declaration for every decimal the dtype cannot hold —
-        # which at reduced precision is most of them.
-        disagrees = jnp.asarray(declared_bound, dtype=grid_low.dtype) != grid_low
-        if bool(disagrees):
-            msg = (
-                f"The declaration '{constraint_name}' of regime "
-                f"'{regime_name}' states a lower bound of {declared_bound} "
-                f"on '{bounded_name}', but the {solver_name} savings "
-                f"grid starts at {float(grid_low)}. The grid's lowest node is the "
-                "limit both the solve and the simulation enforce, so the two "
-                "must agree: set the grid's start to the declared bound, or "
-                "declare the bound the grid already implies."
-            )
-            raise ModelInitializationError(msg)
+    bounds = frozendict(
+        {
+            constraint_name: (constraint, bound)
+            for constraint_name in in_message_order(normalized)
+            for constraint in (normalized[constraint_name],)
+            if (bound := lower_bound_declaration(constraint=constraint)) is not None
+        }
+    )
+    # A comparison against some other name is an ordinary constraint, not a claim
+    # about the savings grid. Only the convenience constructor names a margin
+    # outright, so only it can be pointed at the wrong one.
+    misdirected = tuple(
+        f"The declaration '{constraint_name}' of regime "
+        f"'{regime_name}' bounds '{bound[0]}', which is not "
+        f"the {solver_name} post-decision state "
+        f"'{solver.post_decision_function}'. A lower bound is "
+        "proved against the savings grid, so it can only bound the "
+        "state that grid spans."
+        for constraint_name in in_message_order(bounds)
+        for constraint, bound in (bounds[constraint_name],)
+        if bound[0] != solver.post_decision_function
+        and isinstance(constraint.declaration, _PostDecisionLowerBound)
+    )
+    if misdirected:
+        raise ModelInitializationError(format_messages(misdirected))
+    on_grid = tuple(
+        (constraint_name, bounds[constraint_name][1][1])
+        for constraint_name in in_message_order(bounds)
+        if bounds[constraint_name][1][0] == solver.post_decision_function
+    )
+    if not on_grid:
+        return
+    # Resolved only once a declaration is present: a runtime-supplied grid
+    # has no nodes to read until params arrive, and a regime that declares
+    # no bound must not be made to depend on them. Where one does, the grid
+    # is refused here rather than left to raise on the read, so the message
+    # names the grid to supply points for whatever else has run by then.
+    grid = solver.savings_grid
+    fail_if_grid_withholds_its_points(
+        grid=grid,
+        role="savings grid",
+        regime_name=regime_name,
+        solver_name=solver_name,
+    )
+    declared_start = getattr(grid, "start", None)
+    grid_low = (
+        jnp.asarray(declared_start, dtype=canonical_float_dtype())
+        if declared_start is not None
+        else grid.to_jax()[0]
+    )
+    # Put the declaration through the grid's own dtype before comparing.
+    # Both numbers are decimals the user wrote, but the grid holds its
+    # lowest node at the active precision, so widening that node to a
+    # Python float compares two representations of one decimal and refuses
+    # a faithful declaration for every decimal the dtype cannot hold —
+    # which at reduced precision is most of them.
+    disagreeing = tuple(
+        f"The declaration '{constraint_name}' of regime "
+        f"'{regime_name}' states a lower bound of {declared_bound} "
+        f"on '{solver.post_decision_function}', but the {solver_name} savings "
+        f"grid starts at {float(grid_low)}. The grid's lowest node is the "
+        "limit both the solve and the simulation enforce, so the two "
+        "must agree: set the grid's start to the declared bound, or "
+        "declare the bound the grid already implies."
+        for constraint_name, declared_bound in on_grid
+        if bool(jnp.asarray(declared_bound, dtype=grid_low.dtype) != grid_low)
+    )
+    if disagreeing:
+        raise ModelInitializationError(format_messages(disagreeing))
 
 
 def fail_if_kernel_grids_withhold_their_points(

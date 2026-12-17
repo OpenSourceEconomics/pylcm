@@ -40,6 +40,7 @@ from _lcm.typing import (
     QualifiedName,
     ReadOnlyHostArray,
 )
+from _lcm.utils.containers import in_message_order
 from lcm.exceptions import GridInitializationError
 from lcm.grids import IrregSpacedGrid
 from lcm.typing import (
@@ -121,28 +122,30 @@ def unsupported_reason(  # noqa: C901, PLR0911, PLR0912 - one refusal per constr
             f"action partitions ({build.action_partitions} devices share the action "
             "product; `ExecutionConfig.action_partitions`)"
         )
+    # Every reason the targets give is named, so the refusal does not depend on the
+    # order in which a target declares its states.
+    reasons = set()
     for period in build.regimes_to_active_periods[build.regime_name]:
         infos = target_infos(build=build, period=period + 1)
         for target in targets_of_period(build=build, period=period):
             info = infos.get(target)
             if info is None:
                 continue
-            for name, grid in {
-                **info.discrete_states,
-                **info.continuous_states,
-            }.items():
+            grids = frozendict({**info.discrete_states, **info.continuous_states})
+            for name in in_message_order(grids):
+                grid = grids[name]
                 if _runtime_grid(grid):
                     continue  # its points come from the parameters, at run time
                 values = grid_values(grid)
                 if values is None or not np.all(np.isfinite(values)):
-                    return (
+                    reasons.add(
                         f"reads {target}.{name}, whose grid cannot be materialized "
                         "when the model is built"
                     )
             solver = build.user_regimes[target].solver
             if solver is not None and not isinstance(solver, GridSearch):
-                return f"reads {target}, solved by {type(solver).__name__}"
-    return None
+                reasons.add(f"reads {target}, solved by {type(solver).__name__}")
+    return "; ".join(in_message_order(frozenset(reasons))) if reasons else None
 
 
 def targets_of_period(

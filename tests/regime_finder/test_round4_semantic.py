@@ -215,7 +215,7 @@ def native_constant() -> dict[str, JSONValue]:
             "arguments": [],
             "raw_arguments": ["self"],
             "variadic": False,
-            "capture_contract": "inspection-only-frozen-bindings-1",
+            "capture_contract": "inspection-only-frozen-bindings-2",
             "bindings": {"jnp": {"kind": "module", "name": "jax.numpy"}},
             "bound_self": {
                 "type": "_lcm.regime_building.schedules._RegimeCodeConstant",

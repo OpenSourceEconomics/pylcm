@@ -472,9 +472,7 @@ def create_mahler_yum_model(
     if implementation != "paper":
         msg = (
             f"unknown implementation: {implementation!r}; "
-            "create_mahler_yum_model builds 'paper' or 'brute'. "
-            "Historical-Fortran reproduction ('legacy_fortran') is not one "
-            "of them — see this function's docstring for why."
+            "create_mahler_yum_model builds 'paper' or 'brute'."
         )
         raise ValueError(msg)
     return Model(

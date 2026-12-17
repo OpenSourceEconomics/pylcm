@@ -307,6 +307,7 @@ from _lcm.typing import (
 from _lcm.utils.containers import (
     by_position,
     ensure_containers_are_immutable,
+    in_message_order,
     unique_in_order,
     values_in_order,
 )
@@ -3204,18 +3205,21 @@ def _fail_if_a_pareto_weight_reads_an_action(user_regime: UserRegime) -> None:
     refused where it is declared rather than silently maximized.
 
     Raises:
-        ModelInitializationError: On the first weight reading an action.
+        ModelInitializationError: Naming every weight that reads an action, in
+            member-name order.
     """
     objective = user_regime.pareto_objective
     if objective is None:
         return
     actions = set(user_regime.actions)
-    for name, weight in objective.weights.items():
+    errors: list[str] = []
+    for name in in_message_order(frozenset(objective.weights)):
+        weight = objective.weights[name]
         if not is_user_function(weight):
             continue
         read = sorted(actions & set(get_union_of_args(weight)))
         if read:
-            msg = (
+            errors.append(
                 f"The Pareto weight of member {name!r} reads the "
                 f"action(s) {read}. A weight that varies with the choice it "
                 "helps make states a different Pareto-weighted objective per "
@@ -3223,7 +3227,8 @@ def _fail_if_a_pareto_weight_reads_an_action(user_regime: UserRegime) -> None:
                 "weighting. Read a state instead, or move the dependence into "
                 "the members' own utilities."
             )
-            raise ModelInitializationError(msg)
+    if errors:
+        raise ModelInitializationError(format_messages(tuple(errors)))
 
 
 def _fail_if_collective_regime_targets_unsupported(
@@ -3253,13 +3258,18 @@ def _fail_if_collective_regime_targets_unsupported(
 
     Raises:
         NotImplementedError: If a non-terminal regime's reachable target
-            declares a different `members` tuple.
+            declares a different `members` tuple; one error names every such
+            pair, in name order.
 
     """
-    for regime_name, user_regime in user_regimes.items():
+    errors: list[str] = []
+    for regime_name in in_message_order(user_regimes):
+        user_regime = user_regimes[regime_name]
         if laws[regime_name].terminal:
             continue
-        for target_regime_name in nested_transitions_by_regime.get(regime_name, {}):
+        for target_regime_name in in_message_order(
+            nested_transitions_by_regime.get(regime_name, frozendict())
+        ):
             target_regime = user_regimes.get(target_regime_name)
             if target_regime is None:
                 continue
@@ -3283,7 +3293,9 @@ def _fail_if_collective_regime_targets_unsupported(
                     "across these layouts requires a `Gate` with explicit "
                     "member routes for this target."
                 )
-                raise NotImplementedError(msg)
+                errors.append(msg)
+    if errors:
+        raise NotImplementedError(format_messages(tuple(errors)))
 
 
 def _fail_if_gated_edges_invalid(
@@ -3308,79 +3320,121 @@ def _fail_if_gated_edges_invalid(
     target is solved, so a reference that was never solved cannot be read).
 
     Raises:
-        ModelInitializationError: On the first violated declaration.
+        ModelInitializationError: Naming every invalid edge, in (source, target)
+            name order. Within one edge the checks run in the order above and
+            stop at its first violation, since each later check reads what an
+            earlier one validated.
     """
-    for regime_name in user_regimes:
-        for target_name, edge in laws[regime_name].gated_edges.items():
-            prefix = (
-                f"Regime {regime_name!r}, value-dependent transition into "
-                f"{target_name!r}: "
-            )
-            target = user_regimes.get(target_name)
-            if target is None:
-                msg = (
-                    f"{prefix}the target regime is not part of the model. "
-                    f"Known regimes: {sorted(user_regimes)}."
-                )
-                raise ModelInitializationError(msg)
-            for leg_key, leg in edge.legs.items():
-                leg_prefix = f"{prefix}leg '{leg_key}': "
-                _fail_if_target_member_invalid(
-                    leg_prefix=leg_prefix,
-                    target=target,
+    errors: list[str] = []
+    for regime_name in in_message_order(user_regimes):
+        gated_edges = laws[regime_name].gated_edges
+        for target_name in in_message_order(gated_edges):
+            try:
+                _fail_if_gated_edge_invalid(
+                    regime_name=regime_name,
                     target_name=target_name,
-                    target_member=leg.target_member,
+                    edge=gated_edges[target_name],
+                    user_regimes=user_regimes,
+                    representative_user_regimes=representative_user_regimes,
+                    regime_to_v_interpolation_info=regime_to_v_interpolation_info,
+                    regimes_to_active_periods=regimes_to_active_periods,
+                    gated_source_periods=gated_source_periods,
                 )
-                # A single reference serves both phases and so owes the wider
-                # (simulate) projection; a `Phased` one is checked against the
-                # phase that actually reads it.
-                if leg.fallback_is_phased:
-                    _fail_if_ref_invalid(
-                        prefix=f"{leg_prefix}fallback (solve) ",
-                        ref=leg.solve_fallback,
-                        user_regimes=user_regimes,
-                        representative_user_regimes=representative_user_regimes,
-                        regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-                        projection_phase="solve",
-                    )
-                    _fail_if_ref_invalid(
-                        prefix=f"{leg_prefix}fallback (simulate) ",
-                        ref=leg.simulate_fallback,
-                        user_regimes=user_regimes,
-                        representative_user_regimes=representative_user_regimes,
-                        regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-                        projection_phase="simulate",
-                    )
-                else:
-                    _fail_if_ref_invalid(
-                        prefix=f"{leg_prefix}fallback ",
-                        ref=leg.solve_fallback,
-                        user_regimes=user_regimes,
-                        representative_user_regimes=representative_user_regimes,
-                        regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-                        projection_phase="simulate",
-                    )
-            _fail_if_duplicate_fallback_regimes(
-                members=user_regimes[regime_name].members if len(edge.legs) > 1 else (),
-                prefix=prefix,
-                edge=edge,
-                target_state_names=simulate_variables_from_regime(
-                    user_regime=representative_user_regimes[target_name]
-                ).state_names,
+            except ModelInitializationError as error:
+                # A narrower error type stays its own refusal and is raised as is.
+                if type(error) is not ModelInitializationError:
+                    raise
+                errors.append(str(error))
+    if errors:
+        raise ModelInitializationError(format_messages(tuple(errors)))
+
+
+def _fail_if_gated_edge_invalid(
+    *,
+    regime_name: RegimeName,
+    target_name: RegimeName,
+    edge: GatedEdge,
+    user_regimes: frozendict[RegimeName, UserRegime],
+    representative_user_regimes: frozendict[RegimeName, FinalizedUserRegime],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
+    regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]],
+    gated_source_periods: frozendict[tuple[RegimeName, RegimeName], tuple[int, ...]],
+) -> None:
+    """Validate one `gated_edges` declaration; see `_fail_if_gated_edges_invalid`.
+
+    Raises:
+        ModelInitializationError: On the edge's first violated check, its legs
+            in name order.
+    """
+    prefix = (
+        f"Regime {regime_name!r}, value-dependent transition into {target_name!r}: "
+    )
+    target = user_regimes.get(target_name)
+    if target is None:
+        msg = (
+            f"{prefix}the target regime is not part of the model. "
+            f"Known regimes: {sorted(user_regimes)}."
+        )
+        raise ModelInitializationError(msg)
+    for leg_key in in_message_order(edge.legs):
+        leg = edge.legs[leg_key]
+        leg_prefix = f"{prefix}leg '{leg_key}': "
+        _fail_if_target_member_invalid(
+            leg_prefix=leg_prefix,
+            target=target,
+            target_name=target_name,
+            target_member=leg.target_member,
+        )
+        # A single reference serves both phases and so owes the wider
+        # (simulate) projection; a `Phased` one is checked against the
+        # phase that actually reads it.
+        if leg.fallback_is_phased:
+            _fail_if_ref_invalid(
+                prefix=f"{leg_prefix}fallback (solve) ",
+                ref=leg.solve_fallback,
+                user_regimes=user_regimes,
+                representative_user_regimes=representative_user_regimes,
+                regime_to_v_interpolation_info=regime_to_v_interpolation_info,
+                projection_phase="solve",
             )
-            _fail_if_gated_edge_references_inactive(
-                prefix=prefix,
-                source_name=regime_name,
-                target_name=target_name,
-                edge=edge,
-                regimes_to_active_periods=regimes_to_active_periods,
-                gated_periods=gated_source_periods.get((regime_name, target_name), ()),
+            _fail_if_ref_invalid(
+                prefix=f"{leg_prefix}fallback (simulate) ",
+                ref=leg.simulate_fallback,
+                user_regimes=user_regimes,
+                representative_user_regimes=representative_user_regimes,
+                regime_to_v_interpolation_info=regime_to_v_interpolation_info,
+                projection_phase="simulate",
             )
-            _fail_if_off_grid_landing_is_possible(
-                prefix=prefix,
-                edge=edge,
-                target=representative_user_regimes[target_name],
+        else:
+            _fail_if_ref_invalid(
+                prefix=f"{leg_prefix}fallback ",
+                ref=leg.solve_fallback,
+                user_regimes=user_regimes,
+                representative_user_regimes=representative_user_regimes,
+                regime_to_v_interpolation_info=regime_to_v_interpolation_info,
+                projection_phase="simulate",
             )
+    _fail_if_duplicate_fallback_regimes(
+        members=user_regimes[regime_name].members if len(edge.legs) > 1 else (),
+        prefix=prefix,
+        edge=edge,
+        target_state_names=simulate_variables_from_regime(
+            user_regime=representative_user_regimes[target_name]
+        ).state_names,
+    )
+    _fail_if_gated_edge_references_inactive(
+        prefix=prefix,
+        source_name=regime_name,
+        target_name=target_name,
+        edge=edge,
+        regimes_to_active_periods=regimes_to_active_periods,
+        gated_periods=gated_source_periods.get((regime_name, target_name), ()),
+    )
+    _fail_if_off_grid_landing_is_possible(
+        prefix=prefix,
+        edge=edge,
+        target=representative_user_regimes[target_name],
+    )
 
 
 def _fail_if_off_grid_landing_is_possible(
@@ -4689,6 +4743,8 @@ def _prepare_numerical_solution_phase(
 
     core = _process_regime_core(
         members=user_regimes[regime_name].members,
+        # The solve phase carries no simulation-only state.
+        carried_order=frozendict(),
         source_regime_name=regime_name,
         scalar_query_model=query_model,
         koopmans_aggregator=spec.solution.koopmans_aggregator,
@@ -5872,7 +5928,7 @@ def _share_finite_nbegm_policy_floor(
 
 def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     *,
-    carried_order: frozendict[RegimeName, tuple[StateName, ...]] = frozendict(),
+    carried_order: frozendict[RegimeName, tuple[StateName, ...]],
     current_iid_bindings: frozendict[ShockGroupName, ShockBinding] = frozendict({}),
     query_periods: tuple[int, ...] = (),
     acting_periods: tuple[int, ...] = (),
@@ -7016,7 +7072,7 @@ def _partition_phase_functions(
 
 def _process_regime_core(
     *,
-    carried_order: frozendict[RegimeName, tuple[StateName, ...]] = frozendict(),
+    carried_order: frozendict[RegimeName, tuple[StateName, ...]],
     members: tuple[str, ...],
     source_regime_name: RegimeName,
     functions: frozendict[FunctionName, UserFunction],
@@ -7802,9 +7858,56 @@ def _continuous_post_decision_draw(
     return process
 
 
+def _process_laws_without_node_coordinates(
+    *,
+    transitions: TransitionFunctionsMapping,
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
+    joint_transitions: frozendict[RegimeName, frozendict[str, JointTransition]],
+    source_draws: frozenset[tuple[RegimeName, ProcessName]],
+    node_coordinate_processes: frozenset[tuple[RegimeName, ProcessName]],
+) -> tuple[str, ...]:
+    """Name each law into a continuous process that reads no node coordinate.
+
+    The value function of such a target is stored on process nodes, so the
+    solve-phase law must emit node indices or interpolation-basis weights. Joint
+    kernels, their supports and draws from the source's process are lotteries,
+    not laws into the target's process, and are skipped as
+    `_build_transition_plans` skips them.
+    """
+    errors: list[str] = []
+    for target in in_message_order(transitions):
+        joint_kernels = joint_transitions.get(target, frozendict({}))
+        grids = all_grids.get(target, frozendict({}))
+        for next_state_name in in_message_order(transitions[target]):
+            if next_state_name in joint_kernels or (
+                next_state_name.startswith("support_")
+                and next_state_name.removeprefix("support_") in joint_kernels
+            ):
+                continue
+            if (target, next_state_name.removeprefix("next_")) in source_draws or (
+                next_state_name.startswith("support_next_")
+                and (target, next_state_name.removeprefix("support_next_"))
+                in source_draws
+            ):
+                continue
+            state_name = next_state_name.removeprefix("next_")
+            if not isinstance(grids.get(state_name), _ContinuousStochasticProcess):
+                continue
+            if (target, state_name) in node_coordinate_processes:
+                continue
+            qualified_name = qname_from_tree_path((target, next_state_name))
+            errors.append(
+                f"The law {qualified_name} leads into stochastic process "
+                f"{state_name} of regime {target}, whose value function is "
+                "stored on process nodes, but it was not synthesized to emit "
+                "node indices or interpolation-basis weights."
+            )
+    return tuple(errors)
+
+
 def _build_transition_plans(
     *,
-    carried_order: frozendict[RegimeName, tuple[StateName, ...]] = frozendict(),
+    carried_order: frozendict[RegimeName, tuple[StateName, ...]],
     source_regime_name: RegimeName,
     transitions: TransitionFunctionsMapping,
     processed_functions: frozendict[str, UserFunction],
@@ -7830,7 +7933,23 @@ def _build_transition_plans(
     and `target` does not carry the process. Each is a transition-local lottery
     on the source's process nodes; a process in `post_decision_shocks` is no
     state of the source and supplies its nodes from there.
+
+    Raises:
+        ModelInitializationError: If a solve-phase law into a continuous process
+            emits neither node indices nor interpolation-basis weights; one error
+            names every such law, in name order.
     """
+    if phase_name == "solution":
+        unread = _process_laws_without_node_coordinates(
+            transitions=transitions,
+            all_grids=all_grids,
+            joint_transitions=joint_transitions,
+            source_draws=source_draws,
+            node_coordinate_processes=support_index_processes
+            | explicit_entry_processes,
+        )
+        if unread:
+            raise ModelInitializationError(format_messages(unread))
     plans: dict[RegimeName, TargetTransitionPlan] = {}
     for target, bundle in transitions.items():
         lotteries: dict[str, TransitionLotteryInfo] = {}
@@ -7935,18 +8054,6 @@ def _build_transition_plans(
             )
             emits_support_index = (target, state_name) in support_index_processes
             interpolation_basis = (target, state_name) in explicit_entry_processes
-            if (
-                phase_name == "solution"
-                and continuous_process
-                and not (emits_support_index or interpolation_basis)
-            ):
-                msg = (
-                    f"The law {qualified_name} leads into stochastic process "
-                    f"{state_name} of regime {target}, whose value function is "
-                    "stored on process nodes, but it was not synthesized to emit "
-                    "node indices or interpolation-basis weights."
-                )
-                raise ModelInitializationError(msg)
 
             has_weights = weight_name in processed_functions
             joint_owner = next(
@@ -8039,6 +8146,7 @@ def _build_transition_plans(
             lotteries=frozen_lotteries,
             joint_kernels=joint_kernels,
             state_order=state_order,
+            carried_order=carried_order.get(target, ()),
             grids=all_grids.get(target, frozendict({})),
         )
         output_order = _transition_output_order(
@@ -8099,12 +8207,15 @@ def _lottery_order(
     lotteries: frozendict[str, TransitionLotteryInfo],
     joint_kernels: frozendict[str, JointTransition],
     state_order: tuple[StateName, ...],
+    carried_order: tuple[StateName, ...],
     grids: frozendict[StateOrActionName, Grid],
 ) -> tuple[str, ...]:
     """Name the lotteries toward `target` in the order of their continuation axes.
 
-    1. The draws of the source's Markov laws, in the target's state order, so the
-       written order of `state_transitions` does not matter.
+    1. The draws of the source's Markov laws, in the target's state order and
+       then in the order of its simulation-only states, so the written order of
+       `state_transitions` does not matter. A draw into a simulation-only state
+       exists in the simulation phase only and has no solve axis.
     2. The draws of the target's processes, in the target's state order.
     3. The joint kernels, each at the place of its earliest output in the
        target's state order, so the written order of `joint_transitions` does
@@ -8118,7 +8229,7 @@ def _lottery_order(
     """
     markov = tuple(
         f"next_{state}"
-        for state in state_order
+        for state in (*state_order, *carried_order)
         if f"next_{state}" in lotteries
         and lotteries[f"next_{state}"].support_origin is SupportOrigin.TARGET_GRID
         and not isinstance(grids.get(state), _ContinuousStochasticProcess)
@@ -8313,13 +8424,20 @@ def _extract_phase_transitions(*, phase_slice: RegimePhaseSpec) -> _TransitionBu
     if phase_slice.regime_transition is None:
         return frozendict({})
 
+    not_per_target = tuple(
+        f"The canonical law of state '{state_name}' is not per target."
+        for state_name in in_message_order(phase_slice.state_transitions)
+        if not isinstance(phase_slice.state_transitions[state_name], frozendict)
+    )
+    if not_per_target:
+        raise TypeError(format_messages(not_per_target))
     per_target: dict[
         RegimeName, dict[TransitionFunctionName, UserFunction | _CoarseTransitionCell]
     ] = {}
+    # Every law is per target here, so the filter only narrows the type.
     for state_name, canonical in phase_slice.state_transitions.items():
         if not isinstance(canonical, frozendict):
-            msg = f"The canonical law of state '{state_name}' is not per target."
-            raise TypeError(msg)
+            continue
         for target_regime_name, law in canonical.items():
             per_target.setdefault(target_regime_name, {})[f"next_{state_name}"] = law
     if not isinstance(phase_slice.regime_transition, frozendict):

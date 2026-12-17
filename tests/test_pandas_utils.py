@@ -357,7 +357,8 @@ def test_array_from_series_transition_basic_round_trip() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="working_life",
-    )
+        array_writer=None,
+    )[0]
     np.testing.assert_allclose(result, arr, atol=1e-7)
 
 
@@ -379,7 +380,8 @@ def test_array_from_series_transition_reordered_levels() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="working_life",
-    )
+        array_writer=None,
+    )[0]
     np.testing.assert_allclose(result, arr, atol=1e-7)
 
 
@@ -404,7 +406,8 @@ def test_array_from_series_transition_wrong_level_names_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_transition_invalid_label_raises() -> None:
@@ -427,7 +430,8 @@ def test_array_from_series_transition_invalid_label_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_transition_period_level_raises() -> None:
@@ -450,7 +454,8 @@ def test_array_from_series_transition_period_level_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_transition_duplicate_level_names_raises() -> None:
@@ -473,7 +478,8 @@ def test_array_from_series_transition_duplicate_level_names_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_surplus_ages_do_not_supply_missing_rows() -> None:
@@ -497,7 +503,8 @@ def test_array_from_series_surplus_ages_do_not_supply_missing_rows() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_transition_sparse_input_is_rejected() -> None:
@@ -524,7 +531,8 @@ def test_array_from_series_transition_sparse_input_is_rejected() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def _make_regime_probs_array() -> FloatND:
@@ -615,7 +623,8 @@ def test_array_from_series_regime_transition_basic_round_trip() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="alive",
-    )
+        array_writer=None,
+    )[0]
     np.testing.assert_allclose(result, arr, atol=1e-7)
 
 
@@ -636,7 +645,8 @@ def test_array_from_series_regime_transition_reordered_levels() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="alive",
-    )
+        array_writer=None,
+    )[0]
     np.testing.assert_allclose(result, arr, atol=1e-7)
 
 
@@ -658,7 +668,8 @@ def test_array_from_series_regime_transition_wrong_level_names_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="alive",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_regime_transition_invalid_label_raises() -> None:
@@ -680,7 +691,8 @@ def test_array_from_series_regime_transition_invalid_label_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="alive",
-        )
+            array_writer=None,
+        )[0]
 
 
 def _build_partner_probs_series(model: Model) -> pd.Series:
@@ -727,7 +739,8 @@ def test_array_from_series_fully_qualified() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="working_life",
-    )
+        array_writer=None,
+    )[0]
     assert result.shape == (3, 2, 2, 2)
     # First element: age=40, work, single, single
     assert float(result[0, 0, 0, 0]) == pytest.approx(1.0)
@@ -750,7 +763,8 @@ def test_array_from_series_scalar_param() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="working_life",
-    )
+        array_writer=None,
+    )[0]
     np.testing.assert_allclose(result, jnp.array([10.0]))
 
 
@@ -787,7 +801,8 @@ def test_array_from_series_extra_ages_dropped() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="working_life",
-    )
+        array_writer=None,
+    )[0]
     assert result.shape == (3, 2, 2, 2)
     # age=30 was idx 0 in input (vals 1-8), age=40 was idx 1 (vals 9-16)
     assert float(result[0, 0, 0, 0]) == pytest.approx(9.0)
@@ -822,7 +837,8 @@ def test_array_from_series_missing_required_ages_are_rejected() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_reordered_levels() -> None:
@@ -842,7 +858,8 @@ def test_array_from_series_reordered_levels() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="working_life",
-    )
+        array_writer=None,
+    )[0]
     assert result.shape == (3, 2, 2, 2)
     assert float(result[0, 0, 0, 0]) == pytest.approx(1.0)
 
@@ -867,7 +884,8 @@ def test_array_from_series_invalid_label_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_wrong_level_names_raises() -> None:
@@ -890,7 +908,8 @@ def test_array_from_series_wrong_level_names_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_integer_labels_rejected() -> None:
@@ -914,7 +933,8 @@ def test_array_from_series_integer_labels_rejected() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_convert_series_function_level_series() -> None:
@@ -1831,3 +1851,34 @@ def test_schedule_without_a_callable_law_cannot_consume_a_parameter() -> None:
     parameter error naming the parameter."""
     with pytest.raises(InvalidParamsError, match=r"'rate'.*no callable law"):
         _scheduled_consumer(func=ByAge(cases={61: "a"}), param_name="rate")
+
+
+def _no_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+@pytest.mark.parametrize("names", [("a", "b", "c"), ("c", "b", "a")])
+def test_build_discrete_grid_lookup_names_every_regime_of_a_conflict(
+    names: tuple[str, str, str],
+) -> None:
+    """A conflict names every regime by its categories, whatever the regime order."""
+
+    @categorical(ordered=False)
+    class HealthAlt:
+        sick: ScalarInt
+        healthy: ScalarInt
+
+    category_class = {"a": Health, "b": HealthAlt, "c": Health}
+    regimes = frozendict(
+        {
+            name: UserRegime(
+                states={"health": DiscreteGrid(category_class=category_class[name])},
+                functions={"utility": _no_utility},
+            )
+            for name in names
+        }
+    )
+    with pytest.raises(ValueError, match="Inconsistent DiscreteGrid") as error:
+        _build_discrete_grid_lookup(regimes)
+
+    assert "regime 'a' and regime 'c'" in str(error.value)

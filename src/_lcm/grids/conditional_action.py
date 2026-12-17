@@ -7,6 +7,8 @@ discrete actions; these helpers normalize its conditions and locate its inactive
 import numpy as np
 
 from _lcm.grids.continuous import ContinuousGrid
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import GridInitializationError
 from lcm.typing import ActionName, DiscreteGridValue, ScalarFloat, ScalarInt
 
@@ -28,20 +30,31 @@ def normalize_conditions(
             "The `active_when` of a ConditionalAction names no discrete action; an "
             "action without conditions is an ordinary grid."
         )
+    names = in_message_order(active_when)
+    errors = (
+        *(
+            f"A condition lists {value!r}, which is not a number or category code."
+            for name in names
+            for value in active_when[name]
+            if not isinstance(np.asarray(value).item(), int | float)
+        ),
+        *(
+            f"The condition on {name!r} lists no value, so the action would "
+            "never be active."
+            for name in names
+            if not active_when[name]
+        ),
+    )
+    if errors:
+        raise GridInitializationError(format_messages(errors))
     conditions: dict[ActionName, frozenset[DiscreteGridValue]] = {}
     for name, values in active_when.items():
         numbers = tuple(_as_python_number(value) for value in values)
-        normalized = (
+        conditions[name] = (
             frozenset(float(value) for value in numbers)
             if any(isinstance(value, float) for value in numbers)
             else frozenset(numbers)
         )
-        if not normalized:
-            raise GridInitializationError(
-                f"The condition on {name!r} lists no value, so the action would "
-                "never be active."
-            )
-        conditions[name] = normalized
     return frozendict(conditions)
 
 

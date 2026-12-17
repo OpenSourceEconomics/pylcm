@@ -60,8 +60,6 @@ _CONSTRUCTORS = frozenset({
     "ExtremeValueTasteShocks", "InitialNodes", "ByAge", "ByPeriod",
     "LinearAggregator", "fixed_transition",
     "ProjectedRegimeValue", "MemberRoute", "Gate",
-    # The route's spelling in sources written before it was named `MemberRoute`.
-    "StakeholderRoute",
 })
 _BINARY = frozendict({ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
            ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
@@ -667,24 +665,11 @@ def _identity_law(entry, state):
 
 
 def _regime_labels(model, regimes):
-    """Use authored category codes or recover the original declaration sequence."""
+    """Return the authored category codes of the regimes."""
     category = model.keyword("regime_id_class")
-    if isinstance(category, Category) and set(category.members) == regimes.keys():
-        return category.members
-    # A legacy source can rename keys or bind several keys to one Regime.
-    # A literal's key nodes preserve the source positions even for aliases.
-    entry = next(item.value for item in model.node.keywords if item.arg == "regimes")
-    if isinstance(entry, ast.Name):
-        entry = model.scope.bindings.get(entry.id, entry)
-    if isinstance(entry, ast.Dict) and None not in entry.keys:
-        labels = tuple(model.scope.evaluate(key) for key in entry.keys)
-        if len(labels) == len(regimes) and set(labels) == regimes.keys():
-            return labels
-    by_position = {(regime.node.lineno, regime.node.col_offset): name
-                   for name, regime in regimes.items()}
-    if len(by_position) != len(regimes):
-        raise SourceAdapterError("Shared declaration positions require explicit regime IDs")
-    return tuple(by_position[position] for position in sorted(by_position))
+    if not (isinstance(category, Category) and set(category.members) == regimes.keys()):
+        raise SourceAdapterError("Model requires a regime_id_class categorical whose members are the regimes keys")
+    return category.members
 
 
 def adapt_source(source_path, config=None, *, reads=None):

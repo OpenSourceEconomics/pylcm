@@ -70,7 +70,6 @@ def test_original_empty_partition_operand_matches_original_clamp(
 def test_actual_empty_partition_keeps_original_strict_domain(
     *, domain: str, owned: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dataclasses import replace  # noqa: PLC0415
 
     dtype = np.dtype(canonical_float_dtype())
     one = dtype.type(1.0)
@@ -92,29 +91,23 @@ def test_actual_empty_partition_keeps_original_strict_domain(
     grid = jnp.asarray(bounds[domain], dtype=dtype)
     probe = _probe(grid=grid)
     owner = _owner(roots=(grid,)) if owned else None
-    if owner is not None:
-        probe = replace(probe, materializer=owner)
 
     def must_not_clamp(**_: FloatND) -> FloatND:
         raise AssertionError("An empty original partition invoked its unused clamp.")
 
     monkeypatch.setattr(nbegm, "probe_clamped_breakpoints", must_not_clamp)
-    try:
-        if domain == "none":
-            with pytest.raises(ValueError, match="no representable strict interior"):
-                probe.strict_interval_samples(rung=_rung())
-        else:
-            actual = probe.strict_interval_samples(rung=_rung())
-            expected = expected_values[domain]
-            assert len(actual) == len(expected)
-            for value, literal in zip(actual, expected, strict=True):
-                reference = jnp.asarray(literal, dtype=dtype).reshape(())
-                assert value.dtype == reference.dtype
-                assert value.weak_type == reference.weak_type
-                assert np.asarray(value).tobytes() == np.asarray(reference).tobytes()
-    finally:
-        if owner is not None:
-            owner.close()
+    if domain == "none":
+        with pytest.raises(ValueError, match="no representable strict interior"):
+            probe.strict_interval_samples(rung=_rung(), materializer=owner)
+    else:
+        actual, owner = probe.strict_interval_samples(rung=_rung(), materializer=owner)
+        expected = expected_values[domain]
+        assert len(actual) == len(expected)
+        for value, literal in zip(actual, expected, strict=True):
+            reference = jnp.asarray(literal, dtype=dtype).reshape(())
+            assert value.dtype == reference.dtype
+            assert value.weak_type == reference.weak_type
+            assert np.asarray(value).tobytes() == np.asarray(reference).tobytes()
 
 
 @pytest.mark.parametrize("threshold", [2.0, np.nan, -np.inf, np.inf])
@@ -156,7 +149,7 @@ def test_actual_nonempty_partition_retains_original_clamp(
         return actual
 
     monkeypatch.setattr(nbegm, "probe_clamped_breakpoints", same_original_clamp)
-    actual = probe.strict_interval_samples(rung=_rung())
+    actual, _ = probe.strict_interval_samples(rung=_rung(), materializer=None)
     assert len(observed) == 1
     expected = (1.5, 2.5) if threshold == 2.0 else (2.0,)
     assert len(actual) == len(expected)

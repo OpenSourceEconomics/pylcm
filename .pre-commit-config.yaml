@@ -250,14 +250,12 @@ repos:
       # and stored or cached writable NumPy arrays (IMM001-IMM012, see the module
       # docstring). Over `src/lcm` too: its private modules fully, its public
       # modules except for the public-input positions the module docstring names.
+      # In both packages no object changes after construction (IMM013-IMM016:
+      # attributes set after construction, `global`/`nonlocal`, ContextVar.set,
+      # `cached_property`); the public-input positions exempt no rebinding.
       - id: immutable-boundaries
         name: engine boundaries carry immutable containers
         entry: pixi run -e type-checking python -m tests.ci.immutable_boundaries
-        # TEMPORARY: SimulationEntryAllocations is converted by the next commit;
-        # remove this argument then. In the one file it names, the rebinding rules
-        # IMM013-IMM015 do not report; every other rule does.
-        args:
-          - --rebinding-pending-files=^src/_lcm/simulation/entry_allocations\.py$
         language: system
         files: ^src/(_lcm|lcm)/.*\.py$
         require_serial: true

@@ -36,7 +36,8 @@ from _lcm.typing import (
     RegimeName,
     ValueTemplate,
 )
-from _lcm.utils.containers import freeze_json
+from _lcm.utils.containers import freeze_json, in_message_order
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.logging import get_run_policy
 from lcm.period_capture import PeriodCapture, PeriodCaptureRecord
 
@@ -351,64 +352,112 @@ def optimized_hlo_records(
     options.print_ids = False  # noqa: IMM013 - configures a fresh XLA print-options object, a library API
     options.print_large_constants = True  # noqa: IMM013 - configures a fresh XLA print-options object, a library API
     options.print_backend_config = True  # noqa: IMM013 - configures a fresh XLA print-options object, a library API
-    records = {}
-    for name, core in compiled_cores.items():
-        if not isinstance(core.compiled, jax.stages.Compiled):
-            raise TypeError("Period capture requires a compiled JAX executable.")
-        executable = core.compiled.runtime_executable()
-        if executable is None:
-            raise ValueError(f"Core {name!r} exposes no runtime executable.")
-        if any(device.platform == "gpu" for device in executable.local_devices()):
-            if not any(
-                isinstance(leaf, jax.ShapeDtypeStruct)
-                and math.prod(leaf.shape) > 0
-                and jax.dtypes.issubdtype(leaf.dtype, np.number)
-                for leaf in jax.tree.leaves(core.compiled.out_info)
-            ):
-                raise ValueError(
-                    f"Core {name!r}: GPU period capture/replay requires a nonempty "
-                    "numeric output."
-                )
-            analysis = core.compiled.memory_analysis()
-            assignment = getattr(analysis, "serialized_buffer_assignment_proto", None)
-            if not isinstance(assignment, bytes) or not assignment:
-                raise ValueError(
-                    f"Core {name!r}: GPU memory_analysis."
-                    "serialized_buffer_assignment_proto is unavailable. Public "
-                    "period capture/replay requires actual buffer-assignment "
-                    "metadata. Start a fresh process with "
-                    "JAX_ENABLE_COMPILATION_CACHE=false and retain compiler "
-                    "debug/HLO metadata. Cache-off does not guarantee that the "
-                    "runtime exposes this metadata."
-                )
-            memory = compiler_memory_reservation(
-                compiled=core.compiled, widths=core.tile_widths
+    compiled_by_core = frozendict(
+        {
+            name: compiled
+            for name, core in compiled_cores.items()
+            if isinstance(compiled := core.compiled, jax.stages.Compiled)
+        }
+    )
+    if len(compiled_by_core) != len(compiled_cores):
+        raise TypeError("Period capture requires a compiled JAX executable.")
+    executables = frozendict(
+        {
+            name: executable
+            for name, compiled in compiled_by_core.items()
+            if (executable := compiled.runtime_executable()) is not None
+        }
+    )
+    refusals = tuple(
+        refusal
+        for name in in_message_order(compiled_by_core)
+        if (
+            refusal := f"Core {name!r} exposes no runtime executable."
+            if name not in executables
+            else _gpu_capture_refusal(
+                name=name,
+                compiled=compiled_by_core[name],
+                tile_widths=compiled_cores[name].tile_widths,
             )
-            if any(record.output_bytes == 0 for record in memory.records):
-                raise ValueError(
-                    f"Core {name!r}: unsupported GPU output layout; every compiler "
-                    "memory record must report positive output allocation."
-                )
-            if any(record.peak_bytes == 0 for record in memory.records):
-                raise ValueError(
-                    f"Core {name!r}: compiler memory metadata is unavailable or "
-                    "inconsistent for a nonempty output. Start a fresh process with "
-                    "JAX_ENABLE_COMPILATION_CACHE=false and retain compiler "
-                    "debug/HLO metadata."
-                )
-        modules = executable.hlo_modules()
-        canonical = _canonicalize_optimized_hlo(
-            "\n".join(module.to_string(options) for module in modules)
+            if any(
+                device.platform == "gpu" for device in executables[name].local_devices()
+            )
+            else None
         )
-        if not canonical:
-            raise ValueError(f"Core {name!r} exposes no optimized HLO.")
-        records[name] = frozendict(
-            {
-                "sha256": hashlib.sha256(canonical.encode()).hexdigest(),
-                "text": canonical,
-            }
+        is not None
+    )
+    if refusals:
+        raise ValueError(format_messages(refusals))
+    canonical_by_core = frozendict(
+        {
+            name: _canonicalize_optimized_hlo(
+                "\n".join(
+                    module.to_string(options) for module in executable.hlo_modules()
+                )
+            )
+            for name, executable in executables.items()
+        }
+    )
+    empty = tuple(
+        f"Core {name!r} exposes no optimized HLO."
+        for name in in_message_order(canonical_by_core)
+        if not canonical_by_core[name]
+    )
+    if empty:
+        raise ValueError(format_messages(empty))
+    return frozendict(
+        {
+            name: frozendict(
+                {
+                    "sha256": hashlib.sha256(canonical.encode()).hexdigest(),
+                    "text": canonical,
+                }
+            )
+            for name, canonical in canonical_by_core.items()
+        }
+    )
+
+
+def _gpu_capture_refusal(
+    *, name: str, compiled: jax.stages.Compiled, tile_widths: frozendict[str, int]
+) -> str | None:
+    """Name why a GPU executable's compiler evidence is unusable, if it is."""
+    if not any(
+        isinstance(leaf, jax.ShapeDtypeStruct)
+        and math.prod(leaf.shape) > 0
+        and jax.dtypes.issubdtype(leaf.dtype, np.number)
+        for leaf in jax.tree.leaves(compiled.out_info)
+    ):
+        return (
+            f"Core {name!r}: GPU period capture/replay requires a nonempty "
+            "numeric output."
         )
-    return frozendict(records)
+    analysis = compiled.memory_analysis()
+    assignment = getattr(analysis, "serialized_buffer_assignment_proto", None)
+    if not isinstance(assignment, bytes) or not assignment:
+        return (
+            f"Core {name!r}: GPU memory_analysis."
+            "serialized_buffer_assignment_proto is unavailable. Public "
+            "period capture/replay requires actual buffer-assignment "
+            "metadata. Start a fresh process with "
+            "JAX_ENABLE_COMPILATION_CACHE=false and retain compiler "
+            "debug/HLO metadata. Cache-off does not guarantee that the "
+            "runtime exposes this metadata."
+        )
+    memory = compiler_memory_reservation(compiled=compiled, widths=tile_widths)
+    if any(record.output_bytes == 0 for record in memory.records):
+        return (
+            f"Core {name!r}: unsupported GPU output layout; every compiler "
+            "memory record must report positive output allocation."
+        )
+    if any(record.peak_bytes == 0 for record in memory.records):
+        return (
+            f"Core {name!r}: compiler memory metadata is unavailable or "
+            "inconsistent for a nonempty output. Start a fresh process with "
+            "JAX_ENABLE_COMPILATION_CACHE=false and retain compiler "
+            "debug/HLO metadata."
+        )
+    return None
 
 
 class _BackendJsonNumber(str):

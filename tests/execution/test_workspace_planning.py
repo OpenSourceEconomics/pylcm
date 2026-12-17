@@ -645,6 +645,21 @@ def test_an_empty_fixed_width_axis_name_is_rejected_before_compilation() -> None
         )
 
 
+@pytest.mark.parametrize("names", [("a_axis", "b_axis"), ("b_axis", "a_axis")])
+def test_every_nonpositive_fixed_width_is_named_in_one_error(
+    names: tuple[str, str],
+) -> None:
+    """Two failing axes give one error naming both, whatever the input order."""
+    with pytest.raises(ValueError, match="must be positive") as error:
+        plan_workspace(
+            axes=(_axis(),),
+            fixed_widths=frozendict(dict.fromkeys(names, 0)),
+            compile_candidate=lambda _widths: object(),
+        )
+
+    assert "('a_axis', 'b_axis')" in str(error.value)
+
+
 def test_an_axis_whose_name_was_emptied_is_rejected_at_the_planner_seam() -> None:
     """The planner refuses an axis that reaches it without a usable name.
 

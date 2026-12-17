@@ -1119,3 +1119,16 @@ def test_replay_refuses_a_capture_written_in_another_format(
 
     with pytest.raises(ValueError, match="written in another format"):
         replay_period(directory=directory)
+
+
+@pytest.mark.parametrize("cores", [("a_core", "b_core"), ("b_core", "a_core")])
+def test_every_nonpositive_captured_tile_width_is_named_in_one_error(
+    cores: tuple[str, str],
+) -> None:
+    """Two bad widths give one error naming both cores, whatever the stored order."""
+    raw = {core: {"cell": 0} for core in cores}
+    with pytest.raises(ValueError, match="must be positive") as error:
+        period_replay._normalize_core_tile_widths(raw=raw)
+
+    message = str(error.value)
+    assert message.index("'a_core'") < message.index("'b_core'")

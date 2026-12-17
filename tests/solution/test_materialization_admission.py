@@ -294,18 +294,20 @@ def test_bulk_materialization_accounts_for_source_and_copy(
         assembly_count += 1
         return original_assembly(self, period=period, regime=regime)
 
-    def observe_copy(
-        *, leaf: jax.Array, label: str, array_copier: _ArrayCopier | None = None
-    ) -> jax.Array:
+    def observe_copy[C: _ArrayCopier | None](
+        *, leaf: jax.Array, label: str, array_copier: C
+    ) -> tuple[jax.Array, C]:
         nonlocal retained_output_bytes
-        copied = original_copy(leaf=leaf, label=label, array_copier=array_copier)
+        copied, array_copier = original_copy(
+            leaf=leaf, label=label, array_copier=array_copier
+        )
         jax.block_until_ready(copied)
         # Single selected device: no replication/sharding conversion is needed.
         assert isinstance(leaf, jax.Array)
         assert copied is not leaf
         observed_copy_peaks.append(retained_output_bytes + leaf.nbytes + copied.nbytes)
         retained_output_bytes += copied.nbytes
-        return copied
+        return copied, array_copier
 
     monkeypatch.setattr(
         block_major.RetainedComponentValues, "assemble_host_value", observe_assembly

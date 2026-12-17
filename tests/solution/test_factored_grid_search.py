@@ -8,6 +8,7 @@ regime that declares `GridSearch` switched to `FactoredGridSearch`. Both are sol
 import contextlib
 import dataclasses
 import functools
+import itertools
 import os
 import pickle
 import subprocess
@@ -31,6 +32,7 @@ from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
 from _lcm.bellman_compiler.frontend.binding import bind, regime_probabilities
 from _lcm.bellman_compiler.frontend.context import ModelContext, NotRepresentable
+from _lcm.bellman_compiler.frontend.support import unsupported
 from _lcm.bellman_compiler.ir import facts
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
 from _lcm.bellman_compiler.ir.params import FlatParamsView, Params
@@ -57,11 +59,19 @@ from lcm import (
     AgeGrid,
     DiscreteGrid,
     ExecutionConfig,
+    InitialNodes,
+    JointTransition,
+    LinearExpectation,
     LinSpacedGrid,
     Model,
+    NormalIIDProcess,
+    Periods,
     Phased,
     PowerMean,
     Regime,
+    StochasticTransition,
+    Transition,
+    categorical,
 )
 from lcm import shocks as lcm_shocks
 from lcm.composition_actions import (
@@ -85,9 +95,12 @@ from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import FactoredGridSearch, GridSearch
 from lcm.typing import (
     ContinuousAction,
+    ContinuousState,
     DiscreteState,
     FloatND,
+    IntND,
     RegimeName,
+    ScalarInt,
     UserParams,
     UserParamsNode,
     ValueND,
@@ -716,6 +729,28 @@ def test_a_composition_action_beyond_the_lowered_rules_is_refused(
     )
     assert reason is not None
     assert match in reason
+
+
+def _sum_of_actions(*, first: FloatND, second: FloatND) -> FloatND:
+    return first + second
+
+
+@pytest.mark.parametrize("names", [("first", "second"), ("second", "first")])
+def test_the_refusal_names_every_unsupported_action(
+    names: tuple[str, str],
+) -> None:
+    """Every unsupported grid is named, whatever the order the regime declares."""
+    regime = Regime(
+        actions={
+            name: LinSpacedGrid(start=0, stop=1, n_points=2, off_grid="raise")
+            for name in names
+        },
+        functions={"utility": _sum_of_actions},
+    )
+    assert unsupported(regime) == (
+        "'first' declares off_grid='raise' (needs GridSearch's landing counts); "
+        "'second' declares off_grid='raise' (needs GridSearch's landing counts)"
+    )
 
 
 def test_a_composition_action_into_another_stage_is_refused() -> None:
@@ -2473,3 +2508,398 @@ def test_lowering_does_not_depend_on_the_hash_seed() -> None:
     renders = [out for out, _ in outputs]
     assert renders[1] == renders[0]
     assert renders[2] == renders[0]
+
+
+@categorical(ordered=False)
+class _SiblingRegimeId:
+    source: ScalarInt
+    target: ScalarInt
+    other: ScalarInt
+
+
+@categorical(ordered=True)
+class _Bit:
+    zero: ScalarInt
+    one: ScalarInt
+
+
+def _sibling_flow(*, a: DiscreteState, z: DiscreteState, w: DiscreteState) -> FloatND:
+    return 1.0 + a + 2.0 * z + 4.0 * w
+
+
+def _sibling_target(*, a: DiscreteState, z: DiscreteState, w: DiscreteState) -> FloatND:
+    return 1.0 + 3.0 * a * (1 - z) + 2.0 * w
+
+
+def _sibling_other(*, a: DiscreteState, z: DiscreteState, w: DiscreteState) -> FloatND:
+    return 2.0 + a + 4.0 * z * w
+
+
+def _pair_flow(*, a: DiscreteState, z: DiscreteState) -> FloatND:
+    return 1.0 + a + 2.0 * z
+
+
+def _pair_target(*, a: DiscreteState, z: DiscreteState) -> FloatND:
+    return 1.0 + 3.0 * a * (1 - z)
+
+
+def _complement_of_next_z(next_z: DiscreteState) -> DiscreteState:
+    return 1 - next_z
+
+
+def _fair_bit() -> FloatND:
+    return jnp.asarray([0.5, 0.5])
+
+
+def _sure() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _half() -> FloatND:
+    return jnp.asarray(0.5)
+
+
+def _sibling_values(
+    *,
+    order: tuple[str, ...],
+    solver: GridSearch | FactoredGridSearch,
+    nonlinear: bool,
+    targets: tuple[RegimeName, ...],
+) -> npt.NDArray[np.floating]:
+    """Solve a model whose law for `a` reads the draw `next_z` of its sibling `z`.
+
+    `order` is the declared order of the target regimes' states; the source regime
+    declares them as `(a, z, w)`, or `(a, z)` without `w`. Return the source regime's
+    first-period values.
+    """
+    grids = {s: DiscreteGrid(_Bit) for s in ("a", "z", "w") if s in order}
+    three = "w" in order
+    laws = {
+        "a": _complement_of_next_z,
+        "z": StochasticTransition(func=_fair_bit),
+        "w": StochasticTransition(func=_fair_bit),
+    }
+    source = Regime(
+        states=grids,
+        functions={"utility": _sibling_flow if three else _pair_flow},
+        state_transitions={s: dict.fromkeys(targets, laws[s]) for s in grids},
+        solver=solver,
+        certainty_equivalent=PowerMean() if nonlinear else None,
+    )
+    states = {s: grids[s] for s in order}
+    regime_weight = _half if len(targets) == 2 else _sure
+    model = Model(
+        n_periods=2,
+        regimes={
+            "source": source,
+            "target": Regime(
+                states=states,
+                functions={"utility": _sibling_target if three else _pair_target},
+            ),
+            "other": Regime(
+                states=states,
+                functions={"utility": _sibling_other if three else _pair_target},
+            ),
+        },
+        regime_id_class=_SiblingRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "source"}),
+        edges={
+            "source": Transition(
+                targets={t: Periods(values=(0,)) for t in targets},
+                law={t: StochasticTransition(func=regime_weight) for t in targets},
+            )
+        },
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+    )
+    params: UserParamsNode = {"discount_factor": 0.5}
+    if nonlinear:
+        params = {**params, "certainty_equivalent": {"risk_aversion": 1.0}}
+    return _values(model=model, params={"source": params})[(0, "source")]
+
+
+@pytest.mark.parametrize(
+    ("nonlinear", "expected"),
+    [
+        # a = 1 - z': V'(1, 0) = 4 and V'(0, 1) = 1, each with probability 1/2. Their
+        # geometric mean is 2 and their mean 5/2, discounted by 1/2 onto 1 + a + 2z
+        (True, [[2.0, 4.0], [3.0, 5.0]]),
+        (False, [[2.25, 4.25], [3.25, 5.25]]),
+    ],
+    ids=["power_mean", "linear"],
+)
+@pytest.mark.parametrize("order", [("a", "z"), ("z", "a")], ids="".join)
+def test_a_law_that_reads_a_later_sibling_draw_solves_in_either_order(
+    *, nonlinear: bool, expected: list[list[float]], order: tuple[str, ...]
+) -> None:
+    """A law for `a` that reads the draw of `z` solves whether `z` comes first or not.
+
+    The values are exact in both precisions, and main solves both orders to them.
+    """
+    values = _sibling_values(
+        order=order,
+        solver=FactoredGridSearch(),
+        nonlinear=nonlinear,
+        targets=("target",),
+    )
+    np.testing.assert_array_equal(
+        values[..., 0], np.asarray(expected, dtype=values.dtype)
+    )
+
+
+@pytest.mark.parametrize("targets", [("target",), ("target", "other")], ids="+".join)
+@pytest.mark.parametrize("nonlinear", [True, False], ids=["power_mean", "linear"])
+def test_the_order_of_a_targets_states_does_not_change_the_values(
+    *, nonlinear: bool, targets: tuple[RegimeName, ...]
+) -> None:
+    """Every order of three target states gives GridSearch's values, bitwise."""
+    expected = _sibling_values(
+        order=("a", "z", "w"), solver=GridSearch(), nonlinear=nonlinear, targets=targets
+    )
+    for order in itertools.permutations(("a", "z", "w")):
+        values = _sibling_values(
+            order=order,
+            solver=FactoredGridSearch(),
+            nonlinear=nonlinear,
+            targets=targets,
+        )
+        np.testing.assert_array_equal(values, expected, err_msg="".join(order))
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _HarmonicExpectation(LinearExpectation):
+    """A subclass of the linear expectation that states the harmonic mean."""
+
+    def aggregate(
+        self,
+        *,
+        values: FloatND,
+        weights: FloatND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return PowerMean().aggregate(
+            values=values,
+            weights=weights,
+            params=frozendict({"risk_aversion": jnp.asarray(2.0)}),
+        )
+
+    def aggregate_scaled(
+        self,
+        *,
+        values: FloatND,
+        coefficients: FloatND,
+        shifts: IntND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return PowerMean().aggregate_scaled(
+            values=values,
+            coefficients=coefficients,
+            shifts=shifts,
+            params=frozendict({"risk_aversion": jnp.asarray(2.0)}),
+        )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _InheritedExpectation(LinearExpectation):
+    """A subclass of the linear expectation that overrides nothing."""
+
+
+@categorical(ordered=False)
+class _ForkRegimeId:
+    source: ScalarInt
+    left: ScalarInt
+    right: ScalarInt
+
+
+def _no_flow(x: ContinuousState) -> FloatND:
+    return 0.0 * x
+
+
+def _no_discounting() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _halfway(x: ContinuousState) -> ContinuousState:
+    return 0.5 * x
+
+
+def _left_value(x: ContinuousState) -> FloatND:
+    return 1.0 + 2.0 * x
+
+
+def _right_value(x: ContinuousState) -> FloatND:
+    return 3.0 + 2.0 * x
+
+
+def _fork_values(
+    *,
+    solver: GridSearch | FactoredGridSearch,
+    certainty_equivalent: LinearExpectation,
+    on_model: bool,
+) -> npt.NDArray[np.floating]:
+    """Solve a regime that enters `left` or `right` with probability 1/2 each.
+
+    The source grid [0, 2] lands halfway on [0, 1] in both targets, so at x = 1 the
+    two continuations are 2 and 4. Return the source regime's first-period values.
+    """
+    grid = LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
+    source = Regime(
+        states={"x": LinSpacedGrid(start=0.0, stop=2.0, n_points=3)},
+        functions={"utility": _no_flow, "discount_factor": _no_discounting},
+        state_transitions={"x": {"left": _halfway, "right": _halfway}},
+        solver=solver,
+        certainty_equivalent=None if on_model else certainty_equivalent,
+    )
+    model = Model(
+        n_periods=2,
+        regimes={
+            "source": source,
+            "left": Regime(states={"x": grid}, functions={"utility": _left_value}),
+            "right": Regime(states={"x": grid}, functions={"utility": _right_value}),
+        },
+        regime_id_class=_ForkRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "source"}),
+        edges={
+            "source": Transition(
+                targets={"left": Periods(values=(0,)), "right": Periods(values=(0,))},
+                law={
+                    "left": StochasticTransition(func=_half),
+                    "right": StochasticTransition(func=_half),
+                },
+            )
+        },
+        certainty_equivalent=certainty_equivalent if on_model else LinearExpectation(),
+    )
+    return _values(model=model, params={})[(0, "source")][..., 0]
+
+
+@pytest.mark.parametrize("on_model", [False, True], ids=["on_regime", "on_model"])
+def test_a_subclass_that_restates_the_expectation_keeps_its_mean(
+    *, on_model: bool
+) -> None:
+    """A `LinearExpectation` subclass with a harmonic mean is solved as GridSearch.
+
+    At x = 0, 1, 2 the continuations are (1, 3), (2, 4) and (3, 5), whose harmonic
+    means are 3/2, 8/3 and 15/4; the expectation would be 2, 3 and 4.
+    """
+    expected = _fork_values(
+        solver=GridSearch(),
+        certainty_equivalent=_HarmonicExpectation(),
+        on_model=on_model,
+    )
+    np.testing.assert_allclose(
+        expected, [1.5, 8 / 3, 3.75], rtol=4 * np.finfo(expected.dtype).eps
+    )
+    values = _fork_values(
+        solver=FactoredGridSearch(),
+        certainty_equivalent=_HarmonicExpectation(),
+        on_model=on_model,
+    )
+    assert_agrees_to_ulp(got=values, expected=expected, n_ulp=4)
+
+
+def test_a_subclass_that_overrides_nothing_is_solved_as_grid_search() -> None:
+    """A subclass that keeps the linear mean is solved through its own methods."""
+    expected = _fork_values(
+        solver=GridSearch(),
+        certainty_equivalent=_InheritedExpectation(),
+        on_model=False,
+    )
+    values = _fork_values(
+        solver=FactoredGridSearch(),
+        certainty_equivalent=_InheritedExpectation(),
+        on_model=False,
+    )
+    np.testing.assert_array_equal(expected, [2.0, 3.0, 4.0])
+    np.testing.assert_array_equal(values, expected)
+
+
+@categorical(ordered=False)
+class _EntryRegimeId:
+    source: ScalarInt
+    left: ScalarInt
+    right: ScalarInt
+
+
+def _nothing() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _for_sure() -> FloatND:
+    return jnp.asarray([1.0])
+
+
+def _enter_at(match: FloatND) -> FloatND:
+    return match
+
+
+def _left_payoff(income: ContinuousState) -> FloatND:
+    return 2.5 + 1.5 * income
+
+
+def _right_payoff(income: ContinuousState) -> FloatND:
+    return 0.5 * income**2
+
+
+def _entry_model(*, mixed: bool) -> Model:
+    """A regime enters `left` at a computed income between its two process nodes.
+
+    With `mixed`, it also enters `right`, whose income is drawn from its process.
+    """
+    process = NormalIIDProcess(n_points=2, mu=0.0, sigma=1.0, gauss_hermite=True)
+    source = Regime(
+        functions={"utility": _nothing},
+        solver=FactoredGridSearch(),
+        certainty_equivalent=PowerMean(),
+        joint_transitions={
+            "left": {
+                "match": JointTransition(
+                    support_size=1,
+                    support=jnp.asarray([0.0]),
+                    probabilities=_for_sure,
+                    outputs={"income": _enter_at},
+                )
+            }
+        },
+    )
+    regimes = {
+        "source": source,
+        "left": Regime(states={"income": process}, functions={"utility": _left_payoff}),
+        "right": Regime(
+            states={"income": process}, functions={"utility": _right_payoff}
+        ),
+    }
+    targets = ("left", "right") if mixed else ("left",)
+    return Model(
+        regimes=regimes,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_EntryRegimeId,
+        initial_nodes={0: "source"},
+        edges={
+            "source": Transition(
+                targets=dict.fromkeys(targets, 0),
+                law={
+                    t: StochasticTransition(func=_half if mixed else _sure)
+                    for t in targets
+                },
+            )
+        },
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+    )
+
+
+@pytest.mark.parametrize("mixed", [True, False], ids=["mixed", "alone"])
+def test_an_entry_between_process_nodes_is_refused(*, mixed: bool) -> None:
+    """An entry interpolated between a process's nodes is refused at the solve.
+
+    Its interpolation weights are no lottery, so they must not become a draw of the
+    target, also not when another target draws a state of the same name.
+    """
+    model = _entry_model(mixed=mixed)
+    params = {
+        "source": {
+            "koopmans_aggregator": {"discount_factor": 1.0},
+            "certainty_equivalent": {"risk_aversion": 2.0},
+        }
+    }
+    with pytest.raises(UnsupportedModelError, match="weight_left__next_income"):
+        model.solve(params=params, log_level="off")

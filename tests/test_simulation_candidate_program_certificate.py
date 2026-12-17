@@ -99,8 +99,8 @@ _PROFILED_HELPER_MUTATIONS = {
     ),
     "automatic_params:copies_not_owned": (
         "src/_lcm/simulation/entry_allocations.py",
-        'self._set_stage(name="solve_params", tree=frozendict(placed))',
-        'self._set_stage(name="solve_params", tree=frozendict())',
+        'owner.with_stage(name="solve_params", tree=frozendict(placed))',
+        'owner.with_stage(name="solve_params", tree=frozendict())',
     ),
     "automatic_params:transfer_budget_omitted": (
         "src/_lcm/simulation/entry_allocations.py",
@@ -113,11 +113,13 @@ _PROFILED_HELPER_MUTATIONS = {
     "automatic_params:placed_binding_omitted": (
         "src/lcm/model.py",
         (
-            "                solution = self._solve_from_flat_params(\n"
+            "                solution, entry_allocations = "
+            "self._solve_from_flat_params(\n"
             "                    flat_params=solve_params,"
         ),
         (
-            "                solution = self._solve_from_flat_params(\n"
+            "                solution, entry_allocations = "
+            "self._solve_from_flat_params(\n"
             "                    flat_params=flat_params,"
         ),
     ),
@@ -165,20 +167,18 @@ _PROFILED_HELPER_MUTATIONS = {
     "simulation_pandas:nested_writer_omitted": (
         "src/_lcm/pandas_utils.py",
         (
-            "        array_writer=array_writer,\n"
-            "        required_periods=required_periods,\n"
-            "    )\n\n    managed = param_name in temporal_parameter_names(func)"
+            "        return _convert_container(\n"
+            "            value=value, recurse=recurse, array_writer=array_writer\n"
         ),
         (
-            "        array_writer=None,\n"
-            "        required_periods=required_periods,\n"
-            "    )\n\n    managed = param_name in temporal_parameter_names(func)"
+            "        return _convert_container(\n"
+            "            value=value, recurse=recurse, array_writer=None\n"
         ),
     ),
     "simulation_pandas:materialization_admission_bypassed": (
         "src/_lcm/pandas_utils.py",
-        "return array_writer(value=value, dtype=dtype, name=name)",
-        "return jnp.array(value, dtype=dtype)",
+        "return array_writer.with_written(value=value, dtype=dtype, name=name)",
+        "return jnp.array(value, dtype=dtype), array_writer",
     ),
     "simulation_pandas:empty_series_admission_bypassed": (
         "src/_lcm/pandas_utils.py",
@@ -203,12 +203,12 @@ _PROFILED_HELPER_MUTATIONS = {
     "simulation_pandas:completed_mapping_owner_omitted": (
         "src/lcm/model.py",
         (
-            'array_writer.publish(stage="params", tree=flat_params)\n'
-            "        flat_params = cast_params_to_canonical_dtypes("
+            'array_writer.with_published(stage="params", tree=flat_params)\n'
+            "        flat_params, array_writer = cast_params_to_canonical_dtypes("
         ),
         (
-            'array_writer.publish(stage="params", tree={})\n'
-            "        flat_params = cast_params_to_canonical_dtypes("
+            'array_writer.with_published(stage="params", tree={})\n'
+            "        flat_params, array_writer = cast_params_to_canonical_dtypes("
         ),
     ),
     "simulation_pandas:resolved_solution_owner_omitted": (
@@ -217,13 +217,14 @@ _PROFILED_HELPER_MUTATIONS = {
             '            with solve_phase(name="simulation_inputs", logger=log, '
             "call_id=call_id):\n"
             "                if entry_allocations is not None:\n"
-            "                    entry_allocations.update_solution("
+            "                    entry_allocations = entry_allocations.with_solution("
         ),
         (
             '            with solve_phase(name="simulation_inputs", logger=log, '
             "call_id=call_id):\n"
             "                if entry_allocations is not None:\n"
-            "                    (lambda **kwargs: None)("
+            "                    entry_allocations = "
+            "(lambda **kwargs: entry_allocations)("
         ),
     ),
     "simulation_entry:automatic_solve_owners_omitted": (
@@ -270,7 +271,7 @@ _PROFILED_HELPER_MUTATIONS = {
         (
             "            self.model_roots,\n"
             "            self._retained_generation_roots(),\n"
-            "            tuple(self._stages.values()),"
+            "            tuple(self.stages.values()),"
         ),
         (
             "            self.model_roots,\n"
@@ -313,29 +314,29 @@ _PROFILED_HELPER_MUTATIONS = {
     ),
     "simulation_entry:completed_output_owner_omitted": (
         "src/_lcm/simulation/entry_allocations.py",
-        "        self._pending = (*self._pending, result)\n        return result",
-        "        return result",
+        "        return result, self.replaced(pending=(*self.pending, result))",
+        "        return result, self",
     ),
     "simulation_entry:resolved_view_inventory_omitted": (
         "src/_lcm/simulation/entry_allocations.py",
-        "                        self._resolved_inputs,",
+        "                        self.resolved_inputs,",
         "                        (),",
     ),
     "simulation_entry:canonical_padding_inputs_omitted": (
         "src/_lcm/simulation/entry_allocations.py",
-        'self._set_stage(name="initial", tree=initial_conditions)',
-        'self._set_stage(name="initial", tree=frozendict({}))',
+        'self.with_stage(name="initial", tree=initial_conditions)',
+        'self.with_stage(name="initial", tree=frozendict({}))',
     ),
     "simulation_entry:padding_budget_bypassed": (
         "src/_lcm/simulation/entry_allocations.py",
         (
-            "                    live_footprint=self.snapshot,\n"
+            "                    live_footprint=owner.snapshot,\n"
             "                    budget_devices=unique_in_order("
             "(*self.devices, *live.devices)),\n"
             "                    budget_bytes=self.budget_bytes,"
         ),
         (
-            "                    live_footprint=self.snapshot,\n"
+            "                    live_footprint=owner.snapshot,\n"
             "                    budget_devices=unique_in_order("
             "(*self.devices, *live.devices)),\n"
             "                    budget_bytes=2**63 - 1,"
@@ -358,8 +359,12 @@ _PROFILED_HELPER_MUTATIONS = {
     ),
     "simulation_entry:integer_upload_bypassed": (
         "src/_lcm/dtypes.py",
-        "return array_writer(value=np_value, dtype=np.dtype(np.int32), name=name)",
-        "return jnp.asarray(np_value, dtype=jnp.int32)",
+        (
+            "        return array_writer.with_written(\n"
+            "            value=np_value, dtype=np.dtype(np.int32), name=name\n"
+            "        )"
+        ),
+        "        return jnp.asarray(np_value, dtype=jnp.int32), array_writer",
     ),
     "simulation_finite_replay:feasibility_mask_bypassed": (
         "src/_lcm/simulation/simulate.py",
@@ -590,52 +595,61 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "foreign_owner:copy_not_retained": (
         "src/_lcm/simulation/entry_allocations.py",
-        "self._foreign_copies = (*self._foreign_copies, result)",
-        "self._foreign_copies = self._foreign_copies",
+        "self.replaced(foreign_copies=(*self.foreign_copies, result))",
+        "self.replaced(foreign_copies=self.foreign_copies)",
     ),
     "foreign_owner:copy_bank_not_inventoried": (
         "src/_lcm/simulation/entry_allocations.py",
-        "                        self._foreign_copies,",
+        "                        self.foreign_copies,",
         "                        (),",
     ),
     "foreign_model:foreign_copy_dependency_omitted": (
         "src/lcm/model.py",
         (
-            "array_copier=entry_allocations.copy_solution_leaf,\n"
-            "                    native_values=NativeValueMaterializer("
+            "            resolved, entry_allocations = "
+            "self._consume_foreign_solution(\n"
+            "                solution=solution,\n"
+            "                flat_params=flat_params,\n"
+            "                expected_fingerprint=expected_fingerprint,\n"
+            "                process_grid_resolver=process_grid_resolver,\n"
+            "                entry_allocations=entry_allocations,\n"
         ),
         (
-            "array_copier=None,\n"
-            "                    native_values=NativeValueMaterializer("
+            "            resolved, _ = self._consume_foreign_solution(\n"
+            "                solution=solution,\n"
+            "                flat_params=flat_params,\n"
+            "                expected_fingerprint=expected_fingerprint,\n"
+            "                process_grid_resolver=process_grid_resolver,\n"
+            "                entry_allocations=None,\n"
         ),
     ),
     "foreign_model:copy_released_before_publication": (
         "src/lcm/model.py",
         (
-            "                entry_allocations.update_solution(\n"
-            "                    solution=solution,"
+            "            entry_allocations = entry_allocations.with_solution(\n"
+            "                solution=solution,"
         ),
         (
-            "                entry_allocations.release_foreign_copies()"
-            "\n"
-            "                entry_allocations.update_solution(\n"
-            "                    solution=solution,"
+            "            entry_allocations = "
+            "entry_allocations.without_foreign_copies()\n"
+            "            entry_allocations = entry_allocations.with_solution(\n"
+            "                solution=solution,"
         ),
     ),
     "foreign_model:owner_persisted_in_memo": (
         "src/lcm/model.py",
-        "{memo_key: resolved}",
-        "{memo_key: (resolved, entry_allocations)}",
+        "functools.partial(_published, value=resolved)",
+        "functools.partial(_published, value=(resolved, entry_allocations))",
     ),
     "foreign_model:artifact_route_guard_bypassed": (
         "src/lcm/model.py",
         (
-            "if array_copier is not None:\n"
+            "if entry_allocations is not None:\n"
             "            for regime_name, regime in self._regimes.items"
             "():"
         ),
         (
-            "if False and array_copier is not None:\n"
+            "if False and entry_allocations is not None:\n"
             "            for regime_name, regime in self._regimes.items"
             "():"
         ),
@@ -643,21 +657,26 @@ _COMBINED_INPUT_MUTATIONS = {
     "foreign_model:envelope_copy_dependency_omitted": (
         "src/lcm/model.py",
         (
-            "solution=solution, array_copier=array_copier, "
-            "native_values=native_values\n"
+            "solution, entry_allocations = self._snapshot_solution_envelope(\n"
+            "            solution=solution, entry_allocations=entry_allocations\n"
             "        )"
         ),
-        "solution=solution, array_copier=None, native_values=native_values\n        )",
+        (
+            "solution, _ = self._snapshot_solution_envelope(\n"
+            "            solution=solution, entry_allocations=None\n"
+            "        )"
+        ),
     ),
     "foreign_model:materialization_dependency_omitted": (
         "src/lcm/model.py",
         (
-            "else value_store._materialize_with_copy(  # noqa: SLF001\n"
-            "                    array_copier=array_copier"
+            "values, entry_allocations = value_store._materialize_with_copy(  "
+            "# noqa: SLF001\n"
+            "                array_copier=entry_allocations,"
         ),
         (
-            "else value_store._materialize_with_copy(  # noqa: SLF001\n"
-            "                    array_copier=None"
+            "values, _ = value_store._materialize_with_copy(  # noqa: SLF001\n"
+            "                array_copier=None,"
         ),
     ),
     "foreign_snapshot:host_upload_admitted": (
@@ -667,8 +686,8 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "foreign_entry:source_copy_dependency_omitted": (
         "src/lcm/_solver_api/entries.py",
-        "else value._fresh(array_copier=array_copier)",
-        "else value._fresh(array_copier=None)",
+        "source, array_copier = value._fresh(array_copier=array_copier)",
+        "source, _ = value._fresh(array_copier=None)",
     ),
     "foreign_entry:owner_stored": (
         "src/lcm/_solver_api/entries.py",
@@ -677,8 +696,8 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "foreign_store:load_dependency_omitted": (
         "src/lcm/_solver_api/stores.py",
-        "value = entry._fresh(array_copier=array_copier)",
-        "value = entry._fresh(array_copier=None)",
+        "value, array_copier = entry._fresh(array_copier=array_copier)",
+        "value, _ = entry._fresh(array_copier=None)",
     ),
     "solve_descriptors:metadata_validation_bypassed": (
         "src/_lcm/execution/abstract_program_inputs.py",
@@ -887,10 +906,15 @@ _COMBINED_INPUT_MUTATIONS = {
     "foreign_model:value_snapshot_dependency_omitted": (
         "src/lcm/model.py",
         (
-            'cast("ValueStore", supplied_values),\n'
-            "                    array_copier=array_copier,"
+            "values, entry_allocations = snapshot_value_store(\n"
+            '                cast("ValueStore", supplied_values),\n'
+            "                array_copier=entry_allocations,"
         ),
-        'cast("ValueStore", supplied_values),\n                    array_copier=None,',
+        (
+            "values, _ = snapshot_value_store(\n"
+            '                cast("ValueStore", supplied_values),\n'
+            "                array_copier=None,"
+        ),
     ),
     "foreign_snapshot:store_dependency_omitted": (
         "src/_lcm/solution/result_snapshot.py",
@@ -909,8 +933,13 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "foreign_store:admission_dependency_omitted": (
         "src/lcm/_solver_api/stores.py",
-        "else _canonical_value_entry(value=value, array_copier=array_copier)",
-        "else _canonical_value_entry(value=value, array_copier=None)",
+        "    return _canonical_value_entry(value=value, array_copier=array_copier)",
+        (
+            "    return (\n"
+            "        _canonical_value_entry(value=value, array_copier=None)[0],\n"
+            "        array_copier,\n"
+            "    )"
+        ),
     ),
     "foreign_store:flat_coordinate_dependency_omitted": (
         "src/lcm/_solver_api/stores.py",
@@ -925,14 +954,16 @@ _COMBINED_INPUT_MUTATIONS = {
     "foreign_store:materialize_dependency_omitted": (
         "src/lcm/_solver_api/stores.py",
         (
-            "step=step,\n"
-            "                            regime=regime,\n"
-            "                            array_copier=array_copier,"
+            "value, array_copier = self._load(\n"
+            "                    step=step,\n"
+            "                    regime=regime,\n"
+            "                    array_copier=array_copier,"
         ),
         (
-            "step=step,\n"
-            "                            regime=regime,\n"
-            "                            array_copier=None,"
+            "value, _ = self._load(\n"
+            "                    step=step,\n"
+            "                    regime=regime,\n"
+            "                    array_copier=None,"
         ),
     ),
 }

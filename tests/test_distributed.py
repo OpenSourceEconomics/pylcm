@@ -6,7 +6,7 @@ import sys
 from collections.abc import Callable, Mapping
 from fractions import Fraction
 from pathlib import Path
-from typing import Unpack, cast
+from typing import Literal, Unpack, cast
 
 import jax
 import numpy as np
@@ -70,6 +70,11 @@ from tests.simulation._profile_comparison import (
     assert_values_agree as assert_agrees_to_ulp,
 )
 from tests.solution._callback_types import RunPeriodKernelKwargs, RunPeriodKernelResult
+from tests.solution._period_lifetime import (
+    observe_period_lifetimes,
+    shared_view_model,
+    unread_pair_model,
+)
 
 _STAY_AGES = AgeRange(exclusive_stop=4)
 _EXIT_AGES = AgeRange(exclusive_stop=5)
@@ -1825,6 +1830,65 @@ def test_a_transfer_two_sources_share_is_copied_once_per_period(
 ) -> None:
     """The shared copy of `retirement`'s value is made once, not once per source."""
     assert len(shared_transfer_executions) == len(set(shared_transfer_executions))
+
+
+@_skip_pytest_parallel
+def test_no_commit_keeps_a_buffer_sharing_copy_into_the_next_period() -> None:
+    """The replicated copy sharing a stored shard is gone at the next turnover.
+
+    Releasing it would free a buffer its source still occupies, so only its last
+    reference ends it.
+    """
+    lifetimes = observe_period_lifetimes(
+        model=_make_two_source_partially_distributed_model(),
+        params={"discount_factor": 0.95},
+    )
+
+    assert len(lifetimes.copy_periods) > 1
+    assert all(alive == 0 for _, alive in lifetimes.copies_alive_at_turnover)
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("storage", ["host", "device"])
+def test_no_four_device_output_outlives_an_empty_period_unless_stored_there(
+    *, storage: Literal["device", "host"]
+) -> None:
+    """No snapshot of a period's outputs crosses an empty age on four devices."""
+    lifetimes = observe_period_lifetimes(
+        model=unread_pair_model(storage=storage, devices=(0, 1, 2, 3)),
+        params={},
+    )
+
+    ((period, alive),) = lifetimes.outputs_alive_at_turnover[1:]
+    assert period == 0
+    assert set(alive) == (
+        {(2, "first"), (2, "second")} if storage == "device" else set()
+    )
+
+
+@_skip_pytest_parallel
+def test_no_distributed_diagnostic_row_outlives_its_materialization() -> None:
+    """Once a period's sharded rows reach the host, none of its native rows remains."""
+    lifetimes = observe_period_lifetimes(
+        model=_make_two_source_partially_distributed_model(),
+        params={"discount_factor": 0.95},
+        log_level="warning",
+    )
+
+    assert lifetimes.rows_folded
+    assert all(alive == 0 for _, alive in lifetimes.rows_alive_after_materialization)
+
+
+@_skip_pytest_parallel
+def test_no_four_device_block_output_outlives_the_next_block() -> None:
+    """A written invariant block is gone before its unit runs the next block."""
+    lifetimes = observe_period_lifetimes(
+        model=shared_view_model(enable_jit=True, devices=(0, 1, 2, 3)),
+        params={"discount_factor": 0.9},
+    )
+
+    assert lifetimes.blocks_alive_at_next_block
+    assert all(alive == 0 for alive in lifetimes.blocks_alive_at_next_block)
 
 
 def _disjoint_device_shared_transfer() -> tuple[

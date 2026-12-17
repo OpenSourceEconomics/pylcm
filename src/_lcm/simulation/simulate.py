@@ -2509,7 +2509,9 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                             0.0 if gated_edge_fold_age is None else gated_edge_fold_age
                         ),
                     ),
-                    "next_regime_to_V_arr": next_regime_to_V_arr,
+                    # The fold reads only the acquired edge values; its
+                    # substitutions are merged into the raw mapping below.
+                    "next_regime_to_V_arr": frozendict({}),
                     "target_states_by_target": frozendict(
                         {
                             target: _states_for_period(

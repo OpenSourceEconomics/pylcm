@@ -23,7 +23,6 @@ from beartype import beartype
 from jaxtyping import Float, Num
 
 from _lcm.beartype_conf import SHOCK_CONF
-from _lcm.dtypes import CanonicalArrayWriter
 from _lcm.entry_validation import check_fields_first
 from _lcm.grids.categorical import DataclassInstance
 from _lcm.probability import is_represented_zero
@@ -84,7 +83,7 @@ class BaseInnovations:
 
     def __post_init__(self) -> None:
         _validate_override_array(values=self.values)
-        _own_host_values(record=self)
+        object.__setattr__(self, "values", _owned_host_values(values=self.values))
         if self.values.dtype.kind != "f":
             raise ShockDeclarationError(
                 "Base innovations require floating-point coordinates."
@@ -108,13 +107,16 @@ class PhysicalValues:
 
     def __post_init__(self) -> None:
         _validate_override_array(values=self.values)
-        _own_host_values(record=self)
+        object.__setattr__(self, "values", _owned_host_values(values=self.values))
 
 
-def _own_host_values(*, record: BaseInnovations | PhysicalValues) -> None:
-    """Keep a NumPy input as an array no caller can write, nor the record's reader."""
-    if isinstance(record.values, np.ndarray):
-        object.__setattr__(record, "values", read_only_host_array(value=record.values))
+def _owned_host_values(
+    *, values: FloatND | IntND | HostArray
+) -> FloatND | IntND | HostArray:
+    """Return a NumPy input as an array no caller can write, nor the record's reader."""
+    if isinstance(values, np.ndarray):
+        return read_only_host_array(value=values)
+    return values
 
 
 def _validate_override_array(*, values: FloatND | IntND | HostArray) -> None:
@@ -646,7 +648,6 @@ class ShockGroup:
         group_name: ShockGroupName,
         age: Fraction | int,
         coordinate_kind: str = "age",
-        array_writer: CanonicalArrayWriter | None = None,
     ) -> NodeSet:
         """Resolve a rule for an exact age or an explicitly labelled period."""
         if isinstance(age, bool) or coordinate_kind not in {"age", "period"}:
@@ -658,7 +659,6 @@ class ShockGroup:
             group_name=group_name,
             age=Fraction(age),
             coordinate_kind=coordinate_kind,
-            array_writer=array_writer,
         )
 
     def transform(

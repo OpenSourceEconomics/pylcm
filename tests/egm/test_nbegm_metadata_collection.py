@@ -60,12 +60,22 @@ def test_collect_ignores_a_none_entry() -> None:
     assert len(registry.piecewise_affine_schedules) == 1
 
 
-def test_collect_rejects_two_schedules_declaring_the_same_output() -> None:
-    """Two schedules on one output would collide in the threshold parameter names."""
-    with pytest.raises(NBEGMCaseError, match=r"both declare the output 'subsidy'"):
-        collect_nbegm_metadata(
-            functions=frozendict({"subsidy": subsidy, "subsidy_again": subsidy_again})
-        )
+@pytest.mark.parametrize("reverse", [False, True])
+def test_collect_rejects_two_schedules_declaring_the_same_output(
+    *, reverse: bool
+) -> None:
+    """Two schedules on one output would collide in the threshold parameter names.
+
+    The error names both, whatever the order of the function mapping.
+    """
+    functions = {"subsidy": subsidy, "subsidy_again": subsidy_again}
+    if reverse:
+        functions = dict(reversed(functions.items()))
+    with pytest.raises(
+        NBEGMCaseError,
+        match=r"\('subsidy', 'subsidy_again'\) declare the same output 'subsidy'",
+    ):
+        collect_nbegm_metadata(functions=frozendict(functions))
 
 
 def test_collect_rejects_a_schedule_without_breakpoints() -> None:

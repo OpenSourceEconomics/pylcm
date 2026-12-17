@@ -14,7 +14,7 @@ from _lcm.utils.containers import (
     values_by_position,
     values_in_order,
 )
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 
 
 def test_ensure_containers_are_immutable_simple_dict() -> None:

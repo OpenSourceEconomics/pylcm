@@ -68,7 +68,8 @@ from _lcm.typing import (
     RegimeNamesToIds,
     StateName,
 )
-from _lcm.utils.containers import without_key
+from _lcm.utils.containers import in_message_order, without_key
+from _lcm.utils.error_messages import format_messages
 from lcm.case_piece import (
     AffineBreakpoint,
     CaseBoundary,
@@ -265,19 +266,6 @@ _TRUSTED_TERMINAL_OBJECT_TYPES = (
     # functions it adapts, mean their user function and grids, their fields;
     # an output-role wrapper means its user function and role.
     | frozenset({ValueAdapter, AdaptedBuild, InRole})
-)
-# A fingerprint hashes the names of declaration types and fields. These keep the
-# literal `stakeholder` names they are hashed under until the single-member and
-# collective engine paths merge, so a model's durable fingerprint does not move
-# with the vocabulary.
-_DURABLE_TYPE_NAMES = frozendict(
-    {"lcm.collective.MemberRoute": "lcm.collective.StakeholderRoute"}
-)
-_DURABLE_FIELD_NAMES = frozendict(
-    {
-        ("lcm.collective.MemberRoute", "target_member"): "target_stakeholder",
-        ("lcm.collective.ProjectedRegimeValue", "member"): "stakeholder",
-    }
 )
 # Every regime declaration was hashed with these two empty slots, so they stay in
 # its record at their empty values and no model's durable fingerprint moves.
@@ -940,8 +928,7 @@ def fingerprint_model_structure(
                 ),
                 "state_names": regime.solution.state_names,
                 "action_names": regime.solution.action_names,
-                # Hashed under its kept literal name, as in `_DURABLE_FIELD_NAMES`.
-                "stakeholders": regime.members,
+                "members": regime.members,
                 "solver_identity": user_regimes[name].solver.identity,
                 "replay_identity": (
                     None
@@ -1169,8 +1156,7 @@ def _project_user_regime_declaration(
             "type": f"{declaration_type.__module__}.{declaration_type.__qualname__}",
             "fields": frozendict(
                 {
-                    # Hashed under its kept literal name, as in `_DURABLE_FIELD_NAMES`.
-                    ("stakeholders" if name == "members" else name): (
+                    name: (
                         _project_transition_slot_to_solve(value)
                         if name in _TRANSITION_SLOTS
                         else value
@@ -1682,10 +1668,10 @@ class _SemanticHasher:
                 # slots are exempt from simulate truth, and the regime
                 # declaration projects those before they reach the hasher.
                 self.frame(label="Phased-solve-start")
-                self.visit(value=value.solve)
+                self.visit(value=value.solve, executable=executable)
                 self.frame(label="Phased-solve-end")
                 self.frame(label="Phased-simulate-start")
-                self.visit(value=value.simulate)
+                self.visit(value=value.simulate, executable=executable)
                 self.frame(label="Phased-simulate-end")
                 return
             if isinstance(value, Decoupled):
@@ -1696,10 +1682,10 @@ class _SemanticHasher:
                     )
                     raise TypeError(msg)
                 self.frame(label="Decoupled-objective-start")
-                self.visit(value=value.objective)
+                self.visit(value=value.objective, executable=executable)
                 self.frame(label="Decoupled-objective-end")
                 self.frame(label="Decoupled-value-start")
-                self.visit(value=value.value)
+                self.visit(value=value.value, executable=executable)
                 self.frame(label="Decoupled-value-end")
                 return
             if isinstance(value, types.CodeType):
@@ -1725,7 +1711,6 @@ class _SemanticHasher:
                     raise TypeError(msg)
                 # Keyed declaration records keep their canonical projection.
                 # A callback can inspect both the mapping kind and iteration order.
-                # The new frame also separates such captures from older archives.
                 if executable:
                     self.frame(
                         label="executable-mapping-kind",
@@ -1832,9 +1817,7 @@ class _SemanticHasher:
             )
         )
         self.frame(label="code-bytes", payload=code.co_code)
-        self.frame(
-            label="exception-table", payload=getattr(code, "co_exceptiontable", b"")
-        )
+        self.frame(label="exception-table", payload=code.co_exceptiontable)
         constants = code.co_consts
         # A function docstring is the first code constant but is not executable
         # mathematics. Comments and source locations are absent for the same reason.
@@ -2330,18 +2313,21 @@ class _SemanticHasher:
                 "override the wrapped function."
             )
             raise TypeError(msg)
-        for index, argument in enumerate(value.args):
-            if not _is_closed_terminal_reference(value=argument):
-                raise TypeError(
-                    "Cannot durably fingerprint partial bound positional argument "
-                    f"{index}."
-                )
-        for name, argument in (value.keywords or {}).items():
-            if not _is_closed_terminal_reference(value=argument):
-                raise TypeError(
-                    "Cannot durably fingerprint partial bound keyword argument "
-                    f"{name!r}."
-                )
+        keywords = frozendict(value.keywords or {})
+        errors = (
+            *(
+                f"Cannot durably fingerprint partial bound positional argument {index}."
+                for index, argument in enumerate(value.args)
+                if not _is_closed_terminal_reference(value=argument)
+            ),
+            *(
+                f"Cannot durably fingerprint partial bound keyword argument {name!r}."
+                for name in in_message_order(keywords)
+                if not _is_closed_terminal_reference(value=keywords[name])
+            ),
+        )
+        if errors:
+            raise TypeError(format_messages(errors))
 
     def _visit_object_reference(
         self,
@@ -2569,10 +2555,9 @@ class _SemanticHasher:
         executable_fields = executable or (
             callable(value) and not _is_engine_callable_dataclass(value)
         )
-        type_name = f"{type(value).__module__}.{type(value).__qualname__}"
         self.frame(
             label="dataclass-start",
-            payload=_DURABLE_TYPE_NAMES.get(type_name, type_name).encode(),
+            payload=f"{type(value).__module__}.{type(value).__qualname__}".encode(),
         )
         # An extension can inspect the runtime namespace, including extra
         # attributes absent from fields() and assignment order unlike field order.
@@ -2589,10 +2574,7 @@ class _SemanticHasher:
                 )
             ):
                 continue
-            field_name = _DURABLE_FIELD_NAMES.get(
-                (type_name, declaration.name), declaration.name
-            )
-            self.frame(label="field", payload=field_name.encode())
+            self.frame(label="field", payload=declaration.name.encode())
             self.visit(
                 value=getattr(value, declaration.name), executable=executable_fields
             )

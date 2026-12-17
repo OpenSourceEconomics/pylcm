@@ -9,11 +9,9 @@ from fractions import Fraction
 import jax.numpy as jnp
 import numpy as np
 import scipy
-from jax.dtypes import canonicalize_dtype
 from scipy.special import ndtr, ndtri
 from scipy.stats import qmc
 
-from _lcm.dtypes import CanonicalArrayWriter, canonical_float_dtype
 from _lcm.utils.containers import values_in_order
 from lcm.exceptions import ShockDeclarationError
 from lcm.grids import DiscreteGrid
@@ -45,7 +43,6 @@ def resolve_nodes(
     group_name: ShockGroupName,
     age: Fraction,
     coordinate_kind: str,
-    array_writer: CanonicalArrayWriter | None = None,
 ) -> NodeSet:
     continuous = tuple(
         name for name in group.order if not isinstance(group.shocks[name], Discrete)
@@ -102,38 +99,14 @@ def resolve_nodes(
     else:
         raise ShockDeclarationError("Unsupported or missing node rule.")
     _validate_weights(weights=weights, rule=type(rule).__name__)
-    rounded_weights = (
-        jnp.asarray(weights)
-        if array_writer is None
-        else array_writer(
-            value=weights,
-            dtype=np.dtype(canonicalize_dtype(weights.dtype)),
-            name=f"{group_name}:validation_weights",
-        )
-    )
+    rounded_weights = jnp.asarray(weights)
     _validate_weights(weights=np.asarray(rounded_weights), rule=type(rule).__name__)
     del rounded_weights
     points, weights, codes = _enumerate_categories(
         group=group, points=points, weights=weights, continuous=continuous
     )
-    active_nodes = (
-        jnp.asarray(points, dtype=jnp.result_type(0.0))
-        if array_writer is None
-        else array_writer(
-            value=points,
-            dtype=np.dtype(canonical_float_dtype()),
-            name=f"{group_name}:base_nodes",
-        )
-    )
-    active_weights = (
-        jnp.asarray(weights, dtype=jnp.result_type(0.0))
-        if array_writer is None
-        else array_writer(
-            value=weights,
-            dtype=np.dtype(canonical_float_dtype()),
-            name=f"{group_name}:weights",
-        )
-    )
+    active_nodes = jnp.asarray(points, dtype=jnp.result_type(0.0))
+    active_weights = jnp.asarray(weights, dtype=jnp.result_type(0.0))
     identity = _fingerprint(
         (
             "shock-node-rule",
@@ -163,15 +136,7 @@ def resolve_nodes(
         weights=active_weights,
         discrete_codes=frozendict(
             {
-                name: (
-                    jnp.asarray(values, dtype=jnp.int32)
-                    if array_writer is None
-                    else array_writer(
-                        value=values,
-                        dtype=np.dtype(np.int32),
-                        name=f"{group_name}:codes:{name}",
-                    )
-                )
+                name: jnp.asarray(values, dtype=jnp.int32)
                 for name, values in codes.items()
             }
         ),

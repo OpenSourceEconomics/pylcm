@@ -35,7 +35,6 @@ from _lcm.simulation.program_types import (
 from _lcm.simulation.programs import KeptPartsPrograms, with_kept_action_parts
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.typing import PytreeValue
-from _lcm.utils.shared_cache import SharedCache
 from lcm import (
     AgeGrid,
     DiscreteGrid,
@@ -45,6 +44,7 @@ from lcm import (
     PowerMean,
     categorical,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import InvalidSimulationInputError
 from lcm.regime import Regime
 from lcm.result import PolicyLookup

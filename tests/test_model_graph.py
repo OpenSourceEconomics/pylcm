@@ -1,5 +1,6 @@
 """Explicit model topology separates admissible edges from transition kernels."""
 
+import itertools
 from collections.abc import Mapping
 from typing import cast
 
@@ -12,9 +13,12 @@ from lcm import (
     AgeGrid,
     ByAge,
     DeterministicTransition,
+    Gate,
     LinSpacedGrid,
+    MemberRoute,
     Model,
     Phased,
+    ProjectedRegimeValue,
     StochasticTransition,
     Transition,
     categorical,
@@ -26,7 +30,7 @@ from lcm.exceptions import (
 from lcm.initial_nodes import UserInitialNodes
 from lcm.regime import Regime
 from lcm.transition import ModelEdges
-from lcm.typing import DataclassInstance, FloatND, RegimeName, ScalarInt
+from lcm.typing import BoolND, DataclassInstance, FloatND, RegimeName, ScalarInt
 from tests.hash_seed import run_with_hash_seed
 from tests.test_models import n_nbegm_toy
 
@@ -696,3 +700,100 @@ def test_pruned_edges_list_targets_in_declared_regime_order(hash_seed: int) -> N
     got = run_with_hash_seed(script=script, hash_seed=hash_seed)
 
     assert got == {"solve": expected, "simulate": expected}
+
+
+@categorical(ordered=False)
+class _GateChainRegimeId:
+    s: ScalarInt
+    a: ScalarInt
+    b: ScalarInt
+    c: ScalarInt
+    d: ScalarInt
+
+
+def _gate_open() -> BoolND:
+    return jnp.ones((), dtype=bool)
+
+
+def _certain_mass() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _zero_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _gate_falling_back_to(name: RegimeName) -> Gate:
+    return Gate(
+        predicate=_gate_open,
+        routes={
+            "self": MemberRoute(
+                fallback=ProjectedRegimeValue(regime=name, projection={})
+            )
+        },
+    )
+
+
+def _gate_chain_model(
+    *,
+    fallbacks: tuple[tuple[RegimeName, RegimeName], ...],
+    targets: Mapping[RegimeName, int | tuple[int, ...]] | None,
+) -> Model:
+    """`s` moves to `a` at age 0 and to `b` at age 1; each gate target falls back."""
+    names = ("s", "a", "b", "c", "d")
+    mass = StochasticTransition(func=_certain_mass)
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regimes={name: Regime(functions={"utility": _zero_utility}) for name in names},
+        regime_id_class=_GateChainRegimeId,
+        initial_nodes=(
+            (0, "s"),
+            (1, "s"),
+            *((age, name) for age in (1, 2) for name in names[1:]),
+        ),
+        edges={
+            "s": Transition(
+                law=ByAge(cases={0: {"a": mass}, 1: {"b": mass}}),
+                gates={
+                    target: _gate_falling_back_to(fallback)
+                    for target, fallback in fallbacks
+                },
+                targets=targets,
+            )
+        },
+        enable_jit=False,
+    )
+
+
+_GATE_CHAINS = {
+    "two-links": (
+        (("a", "b"), ("b", "c")),
+        {"a": (0,), "b": (0, 1), "c": (0, 1)},
+    ),
+    "three-links": (
+        (("a", "b"), ("b", "c"), ("c", "d")),
+        {"a": (0,), "b": (0, 1), "c": (0, 1), "d": (0, 1)},
+    ),
+    "cycle": (
+        (("a", "b"), ("b", "a")),
+        {"a": (0, 1), "b": (0, 1)},
+    ),
+}
+
+
+@pytest.mark.parametrize("explicit_targets", [False, True])
+@pytest.mark.parametrize("chain", list(_GATE_CHAINS))
+def test_gate_fallback_support_does_not_depend_on_gate_order(
+    *, chain: str, explicit_targets: bool
+) -> None:
+    """A fallback is admitted at every age its gate target is, in any gate order."""
+    fallbacks, expected = _GATE_CHAINS[chain]
+    for order in itertools.permutations(fallbacks):
+        model = _gate_chain_model(
+            fallbacks=order, targets=expected if explicit_targets else None
+        )
+        for phase in ("solve", "simulate"):
+            edges = getattr(model.graph.edges, phase)["s"]
+            assert {name: tuple(sorted(ages)) for name, ages in edges.items()} == (
+                expected
+            ), (order, phase)

@@ -466,7 +466,8 @@ def _converted_table(*, sr: pd.Series, use_categorical_codes: bool) -> np.ndarra
             regime_names_to_ids=_MODEL.regime_names_to_ids,
             regime_name="alive",
             use_categorical_codes=use_categorical_codes,
-        )
+            array_writer=None,
+        )[0]
     )
 
 
@@ -537,7 +538,8 @@ def test_params_series_label_grid_keeps_string_labels() -> None:
         user_regimes=_MODEL.user_regimes,
         regime_names_to_ids=_MODEL.regime_names_to_ids,
         regime_name="alive",
-    )
+        array_writer=None,
+    )[0]
     aaae(np.asarray(got), [0.0, 0.2], DECIMAL_PRECISION)
 
 

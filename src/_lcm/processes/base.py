@@ -66,12 +66,6 @@ def _gauss_hermite_normal(
     return nodes, weights
 
 
-SIMULATE_DRAWS_RENAMED = (
-    "The `simulate_draws=` argument was renamed. Pass `simulated_draws=` instead, "
-    'with the same values "continuous" or "nodes".'
-)
-
-
 @dataclass(frozen=True, kw_only=True)
 class _ContinuousStochasticProcess(ContinuousGrid):
     """Base class for discretized continuous stochastic processes.
@@ -80,15 +74,6 @@ class _ContinuousStochasticProcess(ContinuousGrid):
     Parameters set to `None` must be supplied at runtime via `params`.
 
     """
-
-    def __new__(
-        cls,
-        *args: object,  # noqa: ARG004, PAN001 - refuses removed keywords first
-        **kwargs: object,  # noqa: PAN001 - refuses removed keywords before any check
-    ) -> Self:
-        if "simulate_draws" in kwargs:
-            raise TypeError(SIMULATE_DRAWS_RENAMED)
-        return super().__new__(cls)
 
     n_points: int
     """The number of points for the discretization of the process."""

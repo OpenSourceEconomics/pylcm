@@ -75,16 +75,9 @@ with contextlib.suppress(ImportError):
 # User-facing constructors stack an explicit `@beartype(conf=...)` decorator
 # that maps violations to the relevant project exception (see
 # `_lcm.beartype_conf`).
-# beartype 0.22.9 ships a stray `print(f'Detecting C-based callable {func!r}
-# isomorphism...')` at `beartype._util.func.utilfunctest:1083`. It fires once
-# per imported pseudo-callable (jaxlib PjitFunction at every pylcm import),
-# polluting every pytask / test invocation. Silence it before the claw runs.
-import beartype._util.func.utilfunctest as _beartype_utilfunctest
 from beartype.claw import beartype_package
 
 from _lcm.beartype_conf import INTERNAL_CONF, PUBLIC_CONF
-
-_beartype_utilfunctest.print = lambda *_args, **_kwargs: None  # ty: ignore[missing-attribute]
 
 beartype_package("_lcm", conf=INTERNAL_CONF)
 beartype_package("lcm", conf=PUBLIC_CONF)
@@ -161,7 +154,6 @@ from lcm.model import Model  # noqa: E402
 from lcm.persistence import (  # noqa: E402
     SimulateSnapshot,
     SolveSnapshot,
-    load_legacy_solution,
     load_snapshot,
     load_solution,
     save_solution,
@@ -315,7 +307,6 @@ __all__ = [
     "implies",
     "liquid_law_from_resources",
     "liquid_law_from_savings",
-    "load_legacy_solution",
     "load_snapshot",
     "load_solution",
     "outer_unchanged",

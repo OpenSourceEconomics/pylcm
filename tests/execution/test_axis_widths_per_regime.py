@@ -323,6 +323,19 @@ def test_model_rejects_a_per_regime_width_for_an_unknown_regime() -> None:
         _model_with(ExecutionConfig(axis_widths={_CELL_AXIS: {"nope": 2}}))
 
 
+@pytest.mark.parametrize("names", [("nope_a", "nope_b"), ("nope_b", "nope_a")])
+def test_model_names_every_unknown_regime_of_a_per_regime_width(
+    names: tuple[str, str],
+) -> None:
+    """Two unknown regimes give one error naming both, whatever the input order."""
+    widths = dict.fromkeys(names, 2)
+    with pytest.raises(ExecutionPlanningError) as error:
+        _model_with(ExecutionConfig(axis_widths={_CELL_AXIS: widths}))
+
+    message = str(error.value)
+    assert message.index("'nope_a', which") < message.index("'nope_b', which")
+
+
 def test_model_rejects_a_per_regime_width_for_an_unknown_axis() -> None:
     """A per-regime width for an axis no core program declares is refused."""
     with pytest.raises(ExecutionPlanningError, match="axis_widths names 'nope'"):

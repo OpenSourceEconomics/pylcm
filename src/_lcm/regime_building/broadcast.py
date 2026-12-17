@@ -151,12 +151,17 @@ def merge_model_slots(
 
     Raises:
         ModelInitializationError: If a name is defined at both levels, or a
-            regime masks a name no model-level slot provides.
+            regime masks a name no model-level slot provides; one error names
+            every such failure, by regime name. Raised first.
+        RegimeInitializationError: If regimes do not define their
+            `output_only_functions`; one error names every such regime, in name
+            order.
 
     """
     # Filed by regime: the message lists them by regime name, whatever the
     # order the regimes were written in.
     errors_by_regime: dict[RegimeName, tuple[str, ...]] = {}
+    undefined_outputs_by_regime: dict[RegimeName, str] = {}
     merged_regimes: dict[RegimeName, UserRegime] = {}
     broadcast_variables: dict[RegimeName, frozenset[StateOrActionName]] = {}
     resolved_outputs: set[FunctionName] = set()
@@ -241,6 +246,19 @@ def merge_model_slots(
                 *(state_transitions[name] for name in sorted(state_transitions)),
             ),
         )
+        defined = set(functions) | set(constraints)
+        duplicate = set(output_only_functions) & set(user_regime.output_only_functions)
+        duplicate_errors = (
+            (
+                (
+                    f"Ambiguous output_only_functions {sorted(duplicate)} in "
+                    f"regime '{regime_name}': declared at model level and regime "
+                    "level. Remove one."
+                ),
+            )
+            if duplicate
+            else ()
+        )
         errors_by_regime[regime_name] = (
             *function_errors,
             *constraint_errors,
@@ -248,24 +266,16 @@ def merge_model_slots(
             *state_transition_errors,
             *action_errors,
             *pin_errors,
+            *duplicate_errors,
         )
-        if not any(errors_by_regime.values()):
-            defined = set(functions) | set(constraints)
-            duplicate = set(output_only_functions) & set(
-                user_regime.output_only_functions
+        missing = set(user_regime.output_only_functions) - defined
+        if missing:
+            undefined_outputs_by_regime[regime_name] = (
+                f"Regime '{regime_name}' does not define output_only_functions "
+                f"{sorted(missing)}."
             )
-            if duplicate:
-                raise ModelInitializationError(
-                    f"Ambiguous output_only_functions {sorted(duplicate)} in regime "
-                    f"'{regime_name}': declared at model level and regime level. "
-                    "Remove one."
-                )
-            missing = set(user_regime.output_only_functions) - defined
-            if missing:
-                raise RegimeInitializationError(
-                    f"Regime '{regime_name}' does not define output_only_functions "
-                    f"{sorted(missing)}."
-                )
+        # A regime is built only while no regime has been refused.
+        if not any(errors_by_regime.values()) and not undefined_outputs_by_regime:
             broadcast_outputs = tuple(
                 name for name in output_only_functions if name in defined
             )
@@ -299,6 +309,15 @@ def merge_model_slots(
     )
     if errors:
         raise ModelInitializationError(format_messages(errors))
+    if undefined_outputs_by_regime:
+        raise RegimeInitializationError(
+            format_messages(
+                tuple(
+                    undefined_outputs_by_regime[regime_name]
+                    for regime_name in sorted(undefined_outputs_by_regime)
+                )
+            )
+        )
     missing_outputs = set(output_only_functions) - resolved_outputs
     if missing_outputs:
         raise ModelInitializationError(

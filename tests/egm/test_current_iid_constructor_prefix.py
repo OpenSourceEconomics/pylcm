@@ -45,16 +45,13 @@ def test_passive_canonical_jit_does_not_admit_executable_validator_early_stage(
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
     value = jnp.asarray(0.25)
     owner = _owner(roots=(value,))
-    try:
-        with pytest.raises(ExecutionPlanningError, match="JAX_EARLY"):
-            owner.evaluate_validation(
-                function=_original_log1p_declaration,
-                arguments=frozendict({"value": value}),
-            )
-        assert not owner.operations.cache
-        assert not owner._pending
-    finally:
-        owner.close()
+    with pytest.raises(ExecutionPlanningError, match="JAX_EARLY"):
+        owner.with_validation(
+            function=_original_log1p_declaration,
+            arguments=frozendict({"value": value}),
+        )
+    assert not owner.operations.cache
+    assert not owner.pending
 
 
 def _unsupported_fixed_probability(*, value: FloatND) -> FloatND:
@@ -77,38 +74,36 @@ def test_fixed_zero_pruning_raises_an_ordinary_error_and_propagates_admission() 
     regime = Regime(functions={"utility": _terminal_utility})
     fixed = frozendict({"r__law__value": np.asarray(0.5)})
     owner = _owner()
-    try:
-        with pytest.raises(RegimeInitializationError, match=_ORDINARY_ERROR):
-            _evaluate_fixed_function(
-                func=_invalid_fixed_probability,
-                path=("r", "law"),
-                side="solve",
-                regime=regime,
-                fixed_flat=fixed,
-                ancestors=(),
-            )
-        with pytest.raises(RegimeInitializationError, match=_ORDINARY_ERROR):
-            _evaluate_fixed_function(
-                func=_invalid_fixed_probability,
-                materializer=owner,
-                path=("r", "law"),
-                side="solve",
-                regime=regime,
-                fixed_flat=fixed,
-                ancestors=(),
-            )
-        with pytest.raises(ExecutionPlanningError, match="JAX_EARLY"):
-            _evaluate_fixed_function(
-                func=_unsupported_fixed_probability,
-                materializer=owner,
-                path=("r", "law"),
-                side="solve",
-                regime=regime,
-                fixed_flat=fixed,
-                ancestors=(),
-            )
-    finally:
-        owner.close()
+    with pytest.raises(RegimeInitializationError, match=_ORDINARY_ERROR):
+        _evaluate_fixed_function(
+            func=_invalid_fixed_probability,
+            materializer=None,
+            path=("r", "law"),
+            side="solve",
+            regime=regime,
+            fixed_flat=fixed,
+            ancestors=(),
+        )
+    with pytest.raises(RegimeInitializationError, match=_ORDINARY_ERROR):
+        _evaluate_fixed_function(
+            func=_invalid_fixed_probability,
+            materializer=owner,
+            path=("r", "law"),
+            side="solve",
+            regime=regime,
+            fixed_flat=fixed,
+            ancestors=(),
+        )
+    with pytest.raises(ExecutionPlanningError, match="JAX_EARLY"):
+        _evaluate_fixed_function(
+            func=_unsupported_fixed_probability,
+            materializer=owner,
+            path=("r", "law"),
+            side="solve",
+            regime=regime,
+            fixed_flat=fixed,
+            ancestors=(),
+        )
 
 
 def test_hardware_prefix_reuses_pool_rule_and_final_name_validation_order() -> None:

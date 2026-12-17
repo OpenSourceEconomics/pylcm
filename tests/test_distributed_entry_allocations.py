@@ -4,16 +4,17 @@ Run alone in a fresh four-CPU-device process.
 """
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from functools import partialmethod
 from pathlib import Path
 from types import MethodType
-from typing import Never, NotRequired, TypedDict, Unpack
+from typing import Never, NotRequired, Self, TypedDict, Unpack
 
 import jax
 import numpy as np
 import pytest
 
-from _lcm.dtypes import safe_to_int_dtype
+from _lcm.dtypes import safe_to_int_dtype_with_writer
 from _lcm.engine import Regime as EngineRegime
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.simulation import process_grids
@@ -52,6 +53,24 @@ from lcm.typing import (
     ValueND,
 )
 from tests.simulation._process_grid_owner import ProcessGridOwner
+
+
+@dataclass(frozen=True, kw_only=True)
+class _FunctionWriter:
+    """An owner that places each leaf with `write`, copies plainly, holds nothing."""
+
+    write: Callable[..., jax.Array]
+
+    def with_written(
+        self, *, value: np.ndarray | jax.Array, dtype: np.dtype, name: str
+    ) -> tuple[jax.Array, Self]:
+        return self.write(value=value, dtype=dtype, name=name), self
+
+    def with_copied_leaf(
+        self, *, leaf: jax.Array, label: str
+    ) -> tuple[jax.Array, Self]:
+        del label
+        return jax.device_put(leaf, may_alias=False), self
 
 
 class PrepareChunkArguments(TypedDict):
@@ -143,18 +162,18 @@ def test_numeric_entry_stages_and_pads_on_the_first_actual_device(
         devices=devices,
         budget_bytes=2**20,
     )
-    initial = canonicalize_initial_conditions(
+    initial, owner = canonicalize_initial_conditions(
         initial_conditions={"regime_id": source},
         regimes=frozendict({}),
         array_writer=owner,
     )
-    owner.publish(stage="initial", tree=initial)
+    owner = owner.with_published(stage="initial", tree=initial)
     assert initial["regime_id"].devices() == {devices[0]}
-    padded, count = owner.pad(initial_conditions=initial, multiple=3)
+    padded, count, owner = owner.with_padded(initial_conditions=initial, multiple=3)
     assert count == 7
     assert padded["regime_id"].devices() == {devices[0]}
     np.testing.assert_array_equal(padded["regime_id"], [0, 1, 2, 3, 4, 5, 6, 6, 6])
-    owner.publish(stage="initial", tree=padded)
+    owner = owner.with_published(stage="initial", tree=padded)
     placed = place_simulation_arguments(
         arguments=frozendict(padded),
         agent_arg_names=("regime_id",),
@@ -185,7 +204,7 @@ def test_retained_source_on_an_excluded_device_still_consumes_its_budget() -> No
         budget_bytes=63,
     )
     with pytest.raises(ExecutionPlanningError, match="budget"):
-        safe_to_int_dtype(
+        safe_to_int_dtype_with_writer(
             value=np.array([1], dtype=np.int64), name="small", array_writer=owner
         )
     np.testing.assert_array_equal(source, np.arange(16, dtype=np.int32))
@@ -209,19 +228,18 @@ def test_foreign_value_copies_preserve_ordered_source_mesh(
         devices=tuple(jax.devices()[1:3]),
         budget_bytes=2**20,
     )
-    first = owner.copy_solution_leaf(leaf=source, label="first")
-    second = owner.copy_solution_leaf(leaf=source, label="second")
+    first, owner = owner.with_copied_leaf(leaf=source, label="first")
+    second, owner = owner.with_copied_leaf(leaf=source, label="second")
     assert len(owner.operations.cache) == 1
     for array in (first, second):
         assert array.sharding == sharding
         assert isinstance(array.sharding, jax.NamedSharding)
         assert tuple(array.sharding.mesh.devices.flat) == devices
         np.testing.assert_array_equal(array, levels)
-    owner.release_foreign_copies()
+    owner = owner.without_foreign_copies()
     first.delete()
     np.testing.assert_array_equal(source, levels)
     np.testing.assert_array_equal(second, levels)
-    owner.close()
 
 
 def test_foreign_copy_peak_is_charged_on_excluded_source_device(
@@ -236,12 +254,12 @@ def test_foreign_copy_peak_is_charged_on_excluded_source_device(
         devices=tuple(jax.devices()[1:]),
         budget_bytes=2**20,
     )
-    copied = owner.copy_solution_leaf(leaf=source, label="profile")
+    copied, owner = owner.with_copied_leaf(leaf=source, label="profile")
     assert copied.devices() == {jax.devices()[0]}
     compiled = next(iter(owner.operations.cache.values()))
-    owner.release_foreign_copies()
+    owner = owner.without_foreign_copies()
     copied.delete()
-    owner.budget_bytes = compiled.peak_bytes - 1
+    owner = replace(owner, budget_bytes=compiled.peak_bytes - 1)
     assert owner.budget_bytes >= source.nbytes
 
     def forbidden[T](*args: T, **kwargs: T) -> Never:
@@ -250,7 +268,7 @@ def test_foreign_copy_peak_is_charged_on_excluded_source_device(
 
     monkeypatch.setattr(jax.stages.Compiled, "__call__", forbidden)
     with pytest.raises(ExecutionPlanningError, match="budget"):
-        owner.copy_solution_leaf(leaf=source, label="rejected")
+        owner.with_copied_leaf(leaf=source, label="rejected")
     np.testing.assert_array_equal(source, np.arange(257, dtype=np.float32))
 
 
@@ -269,11 +287,10 @@ def test_foreign_copy_cache_distinguishes_source_device_order() -> None:
             jax.make_mesh((3,), ("source",), devices=devices), jax.P("source")
         )
         source = jax.device_put(np.arange(12, dtype=np.float32), layout)
-        copy = owner.copy_solution_leaf(leaf=source, label="ordered")
+        copy, owner = owner.with_copied_leaf(leaf=source, label="ordered")
         assert copy.sharding == layout
         np.testing.assert_array_equal(copy, np.arange(12, dtype=np.float32))
     assert len(owner.operations.cache) == 2
-    owner.close()
 
 
 @pytest.mark.parametrize("order", [(3, 1, 2), (2, 3, 1)])
@@ -321,7 +338,10 @@ def test_native_archive_upload_and_copy_keep_actual_device_ownership(
 
         for entry in entries:
             entry._materialize(
-                template=None, template_snapshot=None, array_writer=preload
+                template=None,
+                template_snapshot=None,
+                array_copier=_FunctionWriter(write=preload),
+                host_uploads=True,
             )
     actual = model.simulate(
         params=params, initial_conditions=initial, solution=loaded, log_level="off"
@@ -349,7 +369,7 @@ def test_native_archive_upload_and_copy_keep_actual_device_ownership(
         assert all(value.devices() == {first_selected} for value in cache_arrays)
     # Resolved private leaves preserve cache layout even when its source mesh
     # includes a same-platform device excluded from the simulation execution mesh.
-    resolved = next(iter(loaded._consumed_views.values()))[0]
+    resolved = next(iter(loaded._consumed_views.entries.values()))[0]
     for period, by_regime in resolved.items():
         for regime, value in by_regime.items():
             cached = _native_cache(_native_entries(loaded)[(period, regime)]).leaves[0]
@@ -408,7 +428,12 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
         return jax.device_put(value, jax.NamedSharding(source_mesh, spec))
 
     for entry in entries:
-        entry._materialize(template=None, template_snapshot=None, array_writer=preload)
+        entry._materialize(
+            template=None,
+            template_snapshot=None,
+            array_copier=_FunctionWriter(write=preload),
+            host_uploads=True,
+        )
     original_prepare = model_module.prepare_simulation_chunks
     original_required = chunk_admission._required_bytes
     banks: list[jax.Array] = []

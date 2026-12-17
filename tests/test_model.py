@@ -1,9 +1,12 @@
+import copy
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Literal
 
+import cloudpickle
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from numpy.testing import assert_array_almost_equal as aaae
 
@@ -31,6 +34,7 @@ from lcm.exceptions import (
     RegimeInitializationError,
 )
 from lcm.regime import Regime as UserRegime
+from lcm.solver_api import SolutionResult
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -38,10 +42,13 @@ from lcm.typing import (
     DiscreteState,
     FloatND,
     FunctionName,
+    RegimeName,
     ScalarInt,
     UserFunction,
+    UserParams,
 )
 from tests.conftest import DECIMAL_PRECISION, bind_laws
+from tests.test_models.deterministic import regression
 
 
 def test_regime_invalid_functions_values() -> None:
@@ -990,3 +997,84 @@ def test_constraints_read_their_helpers_and_need_no_output_declaration(
             build()
     else:
         assert "report" in build().user_regimes["alive"].functions
+
+
+def _regression_run() -> tuple[Model, UserParams, dict[str, FloatND]]:
+    model = regression.get_model(n_periods=3)
+    params = regression.get_params(n_periods=3)
+    initial_conditions = {
+        "wealth": jnp.array([20.0, 50.0]),
+        "age": jnp.array([18.0, 18.0]),
+        "regime_id": jnp.array([regression.RegimeId.working_life] * 2),
+    }
+    return model, params, initial_conditions
+
+
+def _value_arrays(
+    solution: SolutionResult,
+) -> dict[tuple[int, RegimeName], np.ndarray]:
+    return {
+        (step, regime): np.asarray(solution.values[step][regime])
+        for step in sorted(solution.values)
+        for regime in sorted(solution.values[step])
+    }
+
+
+def _same_values(*, got: SolutionResult, expected: SolutionResult) -> bool:
+    got_arrays, expected_arrays = _value_arrays(got), _value_arrays(expected)
+    return got_arrays.keys() == expected_arrays.keys() and all(
+        np.array_equal(got_arrays[key], expected_arrays[key])
+        for key in sorted(expected_arrays)
+    )
+
+
+def _bindings(owner: object) -> dict[str, int]:  # noqa: PAN001 - any object's attributes
+    return {name: id(value) for name, value in vars(owner).items()}
+
+
+def test_model_attributes_are_not_rebound_by_solve_and_simulate() -> None:
+    """Solving and simulating leave every attribute of the model bound as built."""
+    model, params, initial_conditions = _regression_run()
+    built = _bindings(model)
+
+    solution = model.solve(params=params, log_level="off")
+    model.simulate(
+        params=params,
+        initial_conditions=initial_conditions,
+        solution=solution,
+        log_level="off",
+    )
+    model.simulate(
+        params=params, initial_conditions=initial_conditions, log_level="off"
+    )
+
+    assert _bindings(model) == built
+
+
+def test_model_pickle_does_not_depend_on_use() -> None:
+    """A model pickles to the same size before and after it solves."""
+    model, params, _ = _regression_run()
+    built = len(cloudpickle.dumps(model))
+
+    model.solve(params=params, log_level="off")
+
+    assert len(cloudpickle.dumps(model)) == built
+
+
+def test_model_copies_and_pickles_start_with_empty_caches() -> None:
+    """A copy, deep copy or pickle of a used model solves alike from empty caches."""
+    model, params, _ = _regression_run()
+    expected = model.solve(params=params, log_level="off")
+    assert len(model._validated_selection_params) == 1
+
+    for other in (
+        copy.copy(model),
+        copy.deepcopy(model),
+        cloudpickle.loads(cloudpickle.dumps(model)),
+    ):
+        assert other != model
+        assert hash(other) != hash(model)
+        assert len(other._validated_selection_params) == 0
+        assert _same_values(
+            got=other.solve(params=params, log_level="off"), expected=expected
+        )

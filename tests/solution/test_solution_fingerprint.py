@@ -9,7 +9,7 @@ from enum import Enum
 from fractions import Fraction
 from functools import partial, singledispatch
 from types import CodeType, FunctionType, ModuleType, SimpleNamespace
-from typing import ClassVar, TypeAliasType, TypedDict, Unpack, cast
+from typing import ClassVar, Protocol, TypeAliasType, TypedDict, Unpack, cast
 
 import dags.exceptions as dags_exceptions
 import jax
@@ -44,6 +44,7 @@ from _lcm.typing import (
 from _lcm.utils.functools import _PositionalAdapter, allow_args
 from lcm import (
     AgeGrid,
+    Decoupled,
     DiscreteGrid,
     InitialNodes,
     LinearExpectation,
@@ -88,6 +89,7 @@ from lcm.typing import (
     RegimeName,
     ScalarInt,
     StateName,
+    UserFunction,
 )
 from tests.test_models.taste_shocks_toy import (
     get_model as get_toy_model,
@@ -1099,6 +1101,307 @@ def test_phased_protocol_subclass_fails_closed() -> None:
         fingerprints._semantic_fingerprint(
             _PhasedSubclass(solve=_solve_law, simulate=_truth_law_a)
         )
+
+
+type _Entries = tuple[tuple[str, int], ...]
+type _EntriesConfig = Phased[dict[str, int], dict[str, int]]
+type _Carried = _EntriesConfig | Decoupled
+type _CarrierReader = Callable[[_Carried], float]
+
+
+class _Utility(Protocol):
+    def __call__(self, *, wealth: float) -> float: ...
+
+
+class _Carrier(Protocol):
+    def __call__(self, *, config: _Carried, reader: _CarrierReader) -> _Utility: ...
+
+
+def _first_solve_entry(config: _Carried) -> float:
+    if not isinstance(config, Phased):
+        raise TypeError(config)
+    return next(iter(config.solve.values()))
+
+
+def _first_simulate_entry(config: _Carried) -> float:
+    if not isinstance(config, Phased):
+        raise TypeError(config)
+    return next(iter(config.simulate.values()))
+
+
+def _is_decoupled(config: _Carried) -> float:
+    return float(isinstance(config, Decoupled))
+
+
+def _carried_in_tuple(*, config: _Carried, reader: _CarrierReader) -> _Utility:
+    carrier = (config,)
+
+    def utility(*, wealth: float) -> float:
+        return reader(carrier[0]) * wealth
+
+    return utility
+
+
+def _carried_in_frozenset(*, config: _Carried, reader: _CarrierReader) -> _Utility:
+    carrier = frozenset({config})
+
+    def utility(*, wealth: float) -> float:
+        return reader(next(iter(carrier))) * wealth
+
+    return utility
+
+
+def _carried_as_frozendict_value(
+    *, config: _Carried, reader: _CarrierReader
+) -> _Utility:
+    carrier = frozendict({"config": config})
+
+    def utility(*, wealth: float) -> float:
+        return reader(carrier["config"]) * wealth
+
+    return utility
+
+
+def _carried_nested(*, config: _Carried, reader: _CarrierReader) -> _Utility:
+    carrier = frozendict({"configs": ((config,),)})
+
+    def utility(*, wealth: float) -> float:
+        return reader(carrier["configs"][0][0]) * wealth
+
+    return utility
+
+
+def _carried_in_closure_cell(*, config: _Carried, reader: _CarrierReader) -> _Utility:
+    def utility(*, wealth: float) -> float:
+        return reader(config) * wealth
+
+    return utility
+
+
+def _carried_as_default(*, config: _Carried, reader: _CarrierReader) -> _Utility:
+    def utility(*, wealth: float, carried: _Carried = config) -> float:
+        return reader(carried) * wealth
+
+    return utility
+
+
+def _scaled_reading(
+    *, wealth: float, config: _Carried, reader: _CarrierReader
+) -> float:
+    return reader(config) * wealth
+
+
+def _carried_in_partial(*, config: _Carried, reader: _CarrierReader) -> _Utility:
+    return partial(_scaled_reading, config=config, reader=reader)
+
+
+_CARRIERS = (
+    _carried_in_tuple,
+    _carried_in_frozenset,
+    _carried_as_frozendict_value,
+    _carried_nested,
+    _carried_in_closure_cell,
+    _carried_as_default,
+    _carried_in_partial,
+)
+_CARRIER_IDS = tuple(carrier.__name__ for carrier in _CARRIERS)
+_GAIN_FIRST: _Entries = (("gain", 1), ("loss", -1))
+
+
+def _solve_entries(entries: _Entries) -> _EntriesConfig:
+    return Phased(solve=dict(entries), simulate={})
+
+
+def _simulate_entries(entries: _Entries) -> _EntriesConfig:
+    return Phased(solve={}, simulate=dict(entries))
+
+
+@pytest.mark.parametrize("carrier", _CARRIERS, ids=_CARRIER_IDS)
+@pytest.mark.parametrize(
+    ("build", "reader"),
+    [(_solve_entries, _first_solve_entry), (_simulate_entries, _first_simulate_entry)],
+    ids=["solve", "simulate"],
+)
+def test_a_carried_phased_field_keeps_the_order_its_callback_reads(
+    *,
+    carrier: _Carrier,
+    build: Callable[[_Entries], _EntriesConfig],
+    reader: _CarrierReader,
+) -> None:
+    """Reversed entries of one `Phased` field return another value, so they
+    are another model; rebuilding the same entries is the same model."""
+    forward = fingerprints._semantic_fingerprint(
+        carrier(config=build(_GAIN_FIRST), reader=reader)
+    )
+    rebuilt = fingerprints._semantic_fingerprint(
+        carrier(config=build(_GAIN_FIRST), reader=reader)
+    )
+    reversed_entries = fingerprints._semantic_fingerprint(
+        carrier(config=build(_GAIN_FIRST[::-1]), reader=reader)
+    )
+
+    assert forward == rebuilt
+    assert forward != reversed_entries
+
+
+def _halved(*, utility: float, continuation: float) -> float:
+    return 0.5 * (utility + continuation)
+
+
+def _summed(*, utility: float, continuation: float) -> float:
+    return utility + continuation
+
+
+_DECOUPLED_PAIRS = (
+    (
+        Decoupled(objective=_halved, value=_summed),
+        Decoupled(objective=_summed, value=_summed),
+    ),
+    (
+        Decoupled(objective=_summed, value=_halved),
+        Decoupled(objective=_summed, value=_summed),
+    ),
+    (
+        Decoupled(objective=Phased(solve=_summed, simulate=_halved), value=_summed),
+        Decoupled(objective=Phased(solve=_summed, simulate=_summed), value=_summed),
+    ),
+    (
+        Decoupled(objective=Phased(solve=_halved, simulate=_summed), value=_summed),
+        Decoupled(objective=Phased(solve=_summed, simulate=_summed), value=_summed),
+    ),
+)
+_DECOUPLED_PAIR_IDS = (
+    "objective",
+    "value",
+    "phased-objective-simulate",
+    "phased-objective-solve",
+)
+
+
+@pytest.mark.parametrize(("left", "right"), _DECOUPLED_PAIRS, ids=_DECOUPLED_PAIR_IDS)
+def test_every_decoupled_field_is_model_identity(
+    *, left: Decoupled, right: Decoupled
+) -> None:
+    """Two `Decoupled` declarations differing in one field differ."""
+    assert fingerprints._semantic_fingerprint(
+        left
+    ) != fingerprints._semantic_fingerprint(right)
+
+
+@pytest.mark.parametrize("carrier", _CARRIERS, ids=_CARRIER_IDS)
+def test_a_captured_decoupled_fails_closed(*, carrier: _Carrier) -> None:
+    """A callback cannot capture a `Decoupled`: its identity is not projected."""
+    with pytest.raises(TypeError, match="Cannot durably fingerprint"):
+        fingerprints._semantic_fingerprint(
+            carrier(
+                config=Decoupled(objective=_summed, value=_halved),
+                reader=_is_decoupled,
+            )
+        )
+
+
+def _reads_simulate_gain(weight: float) -> Callable[[float], float]:
+    config = Phased(solve={}, simulate={"gain": weight})
+
+    def utility(wealth: float) -> float:
+        return config.simulate["gain"] * wealth
+
+    return utility
+
+
+def _reads_first_solve_entry(entries: _Entries) -> Callable[[float], float]:
+    config = _solve_entries(entries)
+
+    def utility(wealth: float) -> float:
+        return next(iter(config.solve.values())) * wealth
+
+    return utility
+
+
+type _DecoupledFields = tuple[
+    UserFunction | Phased[UserFunction, UserFunction], UserFunction
+]
+
+
+def _reads_decoupled_fields(
+    *, objective: UserFunction, value: UserFunction
+) -> Callable[[float], _DecoupledFields]:
+    declaration = Decoupled(objective=objective, value=value)
+
+    def utility(wealth: float) -> _DecoupledFields:
+        del wealth
+        return declaration.objective, declaration.value
+
+    return utility
+
+
+def test_a_direct_read_of_a_phased_or_decoupled_field_is_model_identity() -> None:
+    """A callback may read a field of a captured `Phased` or `Decoupled`; the
+    value it reads, and the order of its entries, are model identity."""
+    digest = fingerprints._semantic_fingerprint
+
+    assert digest(_reads_simulate_gain(1.0)) == digest(_reads_simulate_gain(1.0))
+    assert digest(_reads_simulate_gain(1.0)) != digest(_reads_simulate_gain(-1.0))
+    assert digest(_reads_first_solve_entry(_GAIN_FIRST)) != digest(
+        _reads_first_solve_entry(_GAIN_FIRST[::-1])
+    )
+    assert digest(_reads_decoupled_fields(objective=_halved, value=_summed)) != digest(
+        _reads_decoupled_fields(objective=_summed, value=_summed)
+    )
+    assert digest(_reads_decoupled_fields(objective=_summed, value=_halved)) != digest(
+        _reads_decoupled_fields(objective=_summed, value=_summed)
+    )
+
+
+def _model_with_utility(
+    utility: Callable[..., FloatND],
+) -> lcm_model.Model:
+    return lcm_model.Model(
+        regimes={
+            "alive": UserRegime(
+                states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+                functions={"utility": utility},
+            )
+        },
+        n_periods=1,
+        regime_id_class=_PartialRegime,
+        initial_nodes=InitialNodes(by_period={0: "alive"}),
+        edges={},
+    )
+
+
+def _model_reading_first_entry(entries: _Entries) -> lcm_model.Model:
+    configs = (_simulate_entries(entries),)
+
+    def utility(*, wealth: ContinuousState) -> FloatND:
+        return next(iter(configs[0].simulate.values())) * wealth
+
+    return _model_with_utility(utility)
+
+
+def _model_reading_gain(weight: float) -> lcm_model.Model:
+    config = Phased(solve={}, simulate={"gain": weight})
+
+    def utility(*, wealth: ContinuousState) -> FloatND:
+        return config.simulate["gain"] * wealth
+
+    return _model_with_utility(utility)
+
+
+def test_models_differing_in_a_carried_phased_field_have_different_identities() -> None:
+    """A saved solution of one model is not accepted by the other."""
+    forward = _model_reading_first_entry(_GAIN_FIRST)._declaration_fingerprint
+    rebuilt = _model_reading_first_entry(_GAIN_FIRST)._declaration_fingerprint
+    reversed_entries = _model_reading_first_entry(
+        _GAIN_FIRST[::-1]
+    )._declaration_fingerprint
+
+    assert forward == rebuilt
+    assert forward != reversed_entries
+    assert (
+        _model_reading_gain(1.0)._declaration_fingerprint
+        != _model_reading_gain(-1.0)._declaration_fingerprint
+    )
 
 
 def test_regime_description_is_not_mathematical_identity() -> None:

@@ -103,5 +103,5 @@ def process_params(
         params=params, template=params_template, required=True
     )
     return cast_params_to_canonical_dtypes(
-        internal, roles=template_roles(params_template)
-    )
+        internal, array_writer=None, roles=template_roles(params_template)
+    )[0]

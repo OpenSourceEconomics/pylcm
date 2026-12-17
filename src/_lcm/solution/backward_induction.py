@@ -49,7 +49,7 @@ from _lcm.engine import (
 from _lcm.execution import value_transfer
 from _lcm.execution.abstract_program_inputs import (
     abstract_program_inputs,
-    planned_for_reads_across_devices,
+    planned_for_moving_reads,
 )
 from _lcm.execution.compiler_inputs import compiler_input_paths
 from _lcm.execution.compiler_memory import (
@@ -306,8 +306,14 @@ from _lcm.typing import (
     ValueND,
     ValueTemplate,
 )
-from _lcm.utils.containers import by_position, unique_in_order
+from _lcm.utils.containers import (
+    by_position,
+    in_message_order,
+    unique_in_order,
+    values_in_order,
+)
 from _lcm.utils.counts import add_counts
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.logging import (
     format_duration,
     log_period_header,
@@ -316,7 +322,7 @@ from _lcm.utils.logging import (
     validation_enabled,
     validation_raises,
 )
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import (
     ExecutionPlanningError,
     InvalidParamsError,
@@ -874,13 +880,12 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     tuple[RegimeName, ArtifactKey], ArtifactPayload
                 ] = {}
 
-                period_inputs = SolveInputMappings(
-                    next_regime_to_V_arr=next_regime_to_V_arr,
-                    next_regime_to_continuation=next_regime_to_continuation,
-                    next_edge_to_V_arr=next_edge_to_V_arr,
-                )
                 buffer_registry = register_rolled_inputs(
-                    inputs=period_inputs,
+                    inputs=SolveInputMappings(
+                        next_regime_to_V_arr=next_regime_to_V_arr,
+                        next_regime_to_continuation=next_regime_to_continuation,
+                        next_edge_to_V_arr=next_edge_to_V_arr,
+                    ),
                     next_period=step + 1,
                     ledger=input_liveness,
                     registry=buffer_registry,
@@ -909,6 +914,13 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                             {
                                 regime_name: compiled_functions[(regime_name, step)]
                                 for regime_name in active_regimes
+                            }
+                        ),
+                        program_order_by_regime=frozendict(
+                            {
+                                regime_name: program_keys_by_cell[(regime_name, step)]
+                                for regime_name in regime_order
+                                if regime_name in active_regimes
                             }
                         ),
                         generation=transfer_generation,
@@ -984,6 +996,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         # earlier than the first core reading it would have made it.
                         unit_copies = _prepare_shared_transfer_copies(
                             cores=selected_cores,
+                            program_order=unit.programs,
                             cache=period_transfer_cache,
                             inputs=SolveInputMappings(
                                 next_regime_to_V_arr=next_regime_to_V_arr,
@@ -1055,13 +1068,12 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                             if bound.kind == "dag"
                         )
                         if runtime_bounds:
-                            statuses = (
-                                output.bound_status
-                                if type(output) is FeasibilityKernelOutput
-                                else ()
-                            )
                             validate_runtime_bound_status(
-                                statuses=statuses,
+                                statuses=(
+                                    output.bound_status
+                                    if type(output) is FeasibilityKernelOutput
+                                    else ()
+                                ),
                                 bound_specs=runtime_bounds,
                                 regime_name=regime_name,
                                 period=step,
@@ -1303,33 +1315,27 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                             if pending_work is None
                             else pending_work.before_delete,
                         )
-                        if result.continuation_read_counts is not None:
-                            result = dataclasses.replace(
-                                result, continuation_read_counts=None
-                            )
-                    # Every unit of the wave has appended its outputs by now.
-                    wave_pending_outputs = tuple(period_pending_outputs)
-                    for unit in wave:
-                        for key in regime_shared_transfer_keys.get(
-                            unit.regime, frozenset()
-                        ):
-                            transfer_commit = (
-                                period_transfer_cache.with_committed_consumer(
-                                    key=key,
-                                    pending_outputs=wave_pending_outputs,
-                                    registry=buffer_registry,
-                                )
-                            )
-                            period_transfer_cache = transfer_commit.cache
-                            buffer_registry = transfer_commit.outcome.registry
-                        input_liveness, newly_closed = input_liveness.with_committed(
-                            dispatch=(step, unit.regime)
-                        )
-                        period_release_candidates = _with_newly_closed(
-                            candidates=period_release_candidates,
-                            newly_closed=newly_closed,
-                            dispatch=(step, unit.regime),
-                        )
+                        # The unit's outputs live on in the period mappings and the
+                        # registry; these names must not carry them into the next
+                        # unit, or past an empty step into the next period.
+                        del output, result, V_arr, fold, dispatch_outputs
+                        del donated_inputs, query_status
+                    (
+                        period_transfer_cache,
+                        buffer_registry,
+                        input_liveness,
+                        period_release_candidates,
+                    ) = _commit_wave(
+                        wave=wave,
+                        step=step,
+                        keys_by_regime=regime_shared_transfer_keys,
+                        cache=period_transfer_cache,
+                        # Every unit of the wave has appended its outputs by now.
+                        pending_outputs=tuple(period_pending_outputs),
+                        registry=buffer_registry,
+                        liveness=input_liveness,
+                        candidates=period_release_candidates,
+                    )
                     (
                         next_regime_to_V_arr,
                         next_regime_to_continuation,
@@ -1372,6 +1378,8 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     period_rows=tuple(period_rows),
                     enabled=logger.isEnabledFor(logging.WARNING),
                 )
+                # The host rows replace the native ones, which go with the list.
+                del period_rows
                 diagnostic_rows.extend(materialized_rows)
                 # Every active regime is solved: the period's values are final.
                 period_values = frozendict(period_solution)
@@ -1424,6 +1432,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     outputs=folded_edge_to_V_arr,
                 )
                 next_edge_to_V_arr = folded_edge_to_V_arr
+                del folded_edge_to_V_arr
                 # A fold is a consumer of the period's raw values in its own right, so
                 # each edge folded above commits the dispatch declared for it. An edge
                 # the same enumeration left unfolded declared none and commits nothing.
@@ -1487,12 +1496,13 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     if store_on_host and period_values
                     else period_values
                 )
+                del period_values
                 if stored_values:
                     solution[step] = stored_values
                 stored_policies: frozendict[RegimeName, SimulationPolicy] = frozendict(
                     {}
                 )
-                if period_values and (retain_replay or period_simulation_policies):
+                if stored_values and (retain_replay or period_simulation_policies):
                     # Under host storage policies travel as values do; device
                     # storage moves them to the CPU device before going on.
                     if store_on_host:
@@ -2026,15 +2036,20 @@ def _run_dispatch_unit(
                         bound_status, output.bound_status, strict=True
                     )
                 )
-            counts = output.feasibility_counts
             feasibility_counts = (
-                counts
+                output.feasibility_counts
                 if feasibility_counts is None
                 else add_feasibility_counts(
                     total=feasibility_counts,
                     block=(
-                        jax.device_put(counts[0], feasibility_counts[0].sharding),
-                        jax.device_put(counts[1], feasibility_counts[1].sharding),
+                        jax.device_put(
+                            output.feasibility_counts[0],
+                            feasibility_counts[0].sharding,
+                        ),
+                        jax.device_put(
+                            output.feasibility_counts[1],
+                            feasibility_counts[1].sharding,
+                        ),
                     ),
                 )
             )
@@ -2045,6 +2060,8 @@ def _run_dispatch_unit(
             axis=axis_names.index(binding.state_name),
             template=value_template,
         )
+        # The block is written: its output must not live through the next block.
+        del output, block_query
     return (
         _literal_dispatch_unit_output(
             value=cast("FloatND", value),
@@ -2166,6 +2183,7 @@ class _UnitTransferCopies:
 def _prepare_shared_transfer_copies(
     *,
     cores: frozendict[str, PlannedCore],
+    program_order: tuple[str, ...],
     cache: PeriodTransferCache,
     inputs: SolveInputMappings[FloatND],
     pending_work: PendingSolveWork | None,
@@ -2179,34 +2197,54 @@ def _prepare_shared_transfer_copies(
     an `ExecutionPlanningError`. Under a device-memory budget each copy first
     completes the earlier work on its two endpoint devices and is then handed
     to the solve's completion owner, as a core's own transfer is.
+    Copies are made in the unit's declared program order, never in the order
+    of the `cores` mapping.
     """
+    transfers = frozenset(
+        transfer
+        for core in cores.values()
+        for transfer in core.input_transfer_plan
+        if transfer.reused_by_several_consumers and not transfer.delivers_stored_buffer
+    )
+    # A pure check pass names every refused transfer before any copy is made.
+    stored_arrays = frozendict(
+        {
+            transfer: stored
+            for transfer in transfers
+            if isinstance(
+                stored := locate_artifact(inputs=inputs, artifact=transfer.target),
+                jax.Array,
+            )
+        }
+    )
+    errors = []
+    for transfer in in_message_order(transfers):
+        if transfer not in stored_arrays:
+            errors.append(
+                f"The shared transfer of {transfer.target!r} finds no stored "
+                "array in the period's inputs."
+            )
+        elif (cached := cache.get(transfer=transfer)) is not None and (
+            cached.is_deleted()
+        ):
+            errors.append(
+                f"The shared copy of {transfer.target!r} was deleted while "
+                "the period still reads it."
+            )
+    if errors:
+        raise ExecutionPlanningError(format_messages(tuple(errors)))
     shared: dict[ResolvedValueTransfer, SharedTransferCopy] = {}
-    for core in cores.values():
+    for core in values_in_order(mapping=cores, names=program_order):
         for transfer in core.input_transfer_plan:
-            if (
-                not transfer.reused_by_several_consumers
-                or transfer.delivers_stored_buffer
-            ):
+            if transfer not in transfers:
                 continue
-            stored = locate_artifact(inputs=inputs, artifact=transfer.target)
-            if not isinstance(stored, jax.Array):
-                msg = (
-                    f"The shared transfer of {transfer.target!r} finds no stored "
-                    "array in the period's inputs."
-                )
-                raise ExecutionPlanningError(msg)
+            stored = stored_arrays[transfer]
             copy = cache.get(transfer=transfer)
             if copy is None:
                 copy = _shared_transfer_copy(
                     stored=stored, transfer=transfer, pending_work=pending_work
                 )
                 cache = cache.with_copy(transfer=transfer, array=copy, stored=stored)
-            elif copy.is_deleted():
-                msg = (
-                    f"The shared copy of {transfer.target!r} was deleted while "
-                    "the period still reads it."
-                )
-                raise ExecutionPlanningError(msg)
             shared[transfer] = SharedTransferCopy(stored=stored, copy=copy)
     return _UnitTransferCopies(cache=cache, shared_copies=frozendict(shared))
 
@@ -2249,10 +2287,11 @@ def _regime_device_ids(
 def _period_shared_transfer_plan(
     *,
     compiled_cores_by_regime: frozendict[RegimeName, frozendict[str, PlannedCore]],
+    program_order_by_regime: frozendict[RegimeName, tuple[str, ...]],
     generation: Hashable = None,
 ) -> tuple[
     frozendict[tuple[Hashable, Hashable], int],
-    frozendict[RegimeName, frozenset[tuple[Hashable, Hashable]]],
+    frozendict[RegimeName, tuple[tuple[Hashable, Hashable], ...]],
 ]:
     """Count, per shared transfer, how many of this period's regimes read it.
 
@@ -2267,35 +2306,40 @@ def _period_shared_transfer_plan(
 
     Returns:
         Tuple of the declared consumer count per shared-transfer key, and the
-        set of shared-transfer keys each regime's dispatch commits.
+        keys each regime's dispatch commits, in the order of their first read:
+        the regime's declared program order, then each program's transfer plan.
+        That order is the order of the releases the commits make; neither a
+        mapping's order nor a key's hash or generation decides it.
 
     """
-    keys_by_regime: dict[RegimeName, set[tuple[Hashable, Hashable]]] = {}
-    for regime_name, cores in compiled_cores_by_regime.items():
-        regime_keys: set[tuple[Hashable, Hashable]] = set()
-        for core in cores.values():
-            for transfer in core.input_transfer_plan:
-                if (
-                    transfer.reused_by_several_consumers
-                    and not transfer.delivers_stored_buffer
-                ):
-                    regime_keys.add(
-                        transfer_result_key(transfer=transfer, generation=generation)
+    read_keys = frozendict(
+        {
+            regime_name: unique_in_order(
+                tuple(
+                    transfer_result_key(transfer=transfer, generation=generation)
+                    for core in values_in_order(
+                        mapping=cores, names=program_order_by_regime[regime_name]
                     )
-        if regime_keys:
-            keys_by_regime[regime_name] = regime_keys
-    consumer_counts: dict[tuple[Hashable, Hashable], int] = {}
-    for regime_keys in keys_by_regime.values():
-        for key in regime_keys:
-            consumer_counts[key] = consumer_counts.get(key, 0) + 1
+                    for transfer in core.input_transfer_plan
+                    if transfer.reused_by_several_consumers
+                    and not transfer.delivers_stored_buffer
+                )
+            )
+            for regime_name, cores in compiled_cores_by_regime.items()
+        }
+    )
+    keys_by_regime = frozendict(
+        {regime_name: keys for regime_name, keys in read_keys.items() if keys}
+    )
     return (
-        frozendict(consumer_counts),
         frozendict(
             {
-                regime_name: frozenset(keys)
-                for regime_name, keys in keys_by_regime.items()
+                key: sum(key in keys for keys in keys_by_regime.values())
+                for keys in keys_by_regime.values()
+                for key in keys
             }
         ),
+        keys_by_regime,
     )
 
 
@@ -2454,7 +2498,9 @@ def _reject_edge_fold_state_param_collisions(
     slot is qualified as `<target>__<entry>__<param>`, which contains the path
     delimiter, and no state name may contain it.
     """
-    for source_name, source in regimes.items():
+    errors = []
+    for source_name in in_message_order(regimes):
+        source = regimes[source_name]
         if not source.gated_edges:
             continue
         source_param_names = {
@@ -2462,7 +2508,8 @@ def _reject_edge_fold_state_param_collisions(
             for key in edge_params(flat_params, source=source_name)
             if is_gated_cell_slot(key)
         }
-        for target_name, edge in source.gated_edges.items():
+        for target_name in in_message_order(source.gated_edges):
+            edge = source.gated_edges[target_name]
             if not edge.folds_by_period:
                 # The target regime is active in no period, so it holds no
                 # value to fold and no fold was compiled, so there is no `Wbar`
@@ -2500,7 +2547,7 @@ def _reject_edge_fold_state_param_collisions(
                 engine_args & (source_param_names | target_state_names)
             )
             if engine_collisions:
-                msg = (
+                errors.append(
                     f"The gated edge '{source_name}' -> '{target_name}' has a gate "
                     f"or projection argument {engine_collisions} that shadows a "
                     "reserved internal engine argument name "
@@ -2512,7 +2559,8 @@ def _reject_edge_fold_state_param_collisions(
                     "mapping). Rename the source parameter (or the target state) so "
                     "it does not collide with a reserved engine argument."
                 )
-                raise ModelInitializationError(msg)
+    if errors:
+        raise ModelInitializationError(format_messages(tuple(errors)))
 
 
 def _evaluate_edge_fold(
@@ -2953,7 +3001,9 @@ def _fail_if_carried_rouwenhorst_nodes_differ(
     spaces: frozendict[RegimeName, StateActionSpace],
 ) -> None:
     """Check resolved nodes where both regimes carry one declared solve law."""
-    for source_name, source in regimes.items():
+    errors = []
+    for source_name in in_message_order(regimes):
+        source = regimes[source_name]
         runtime_states = tuple(
             state_name
             for state_name in source.solution.state_names
@@ -2981,12 +3031,13 @@ def _fail_if_carried_rouwenhorst_nodes_differ(
                     continue
                 left, right = jax.device_get((source_nodes, target_nodes))
                 if not np.array_equal(left, right):
-                    msg = (
+                    errors.append(
                         f"Rouwenhorst process '{state_name}' carried from "
                         f"'{source_name}' to '{target_name}' requires identical "
                         f"solve nodes. Got {left.tolist()} and {right.tolist()}."
                     )
-                    raise InvalidParamsError(msg)
+    if errors:
+        raise InvalidParamsError(format_messages(tuple(errors)))
 
 
 def _drain_V_arr_shards(
@@ -3242,6 +3293,51 @@ def _build_planned_input_liveness(
         retained_artifacts=retained,
         aliases=_rolled_aliases(regimes=regimes, artifacts=known),
     )
+
+
+def _commit_wave(
+    *,
+    wave: tuple[DispatchUnit, ...],
+    step: int,
+    keys_by_regime: frozendict[RegimeName, tuple[tuple[Hashable, Hashable], ...]],
+    cache: PeriodTransferCache,
+    pending_outputs: tuple[ValueND, ...],
+    registry: BufferRegistry,
+    liveness: PlannedInputLiveness[_InputDispatch, ValueArtifactAddress],
+    candidates: tuple[tuple[ValueArtifactAddress, _InputDispatch], ...],
+) -> tuple[
+    PeriodTransferCache,
+    BufferRegistry,
+    PlannedInputLiveness[_InputDispatch, ValueArtifactAddress],
+    tuple[tuple[ValueArtifactAddress, _InputDispatch], ...],
+]:
+    """Commit every unit of a dispatched wave, in unit order.
+
+    Each unit commits its shared transfer keys in their declared order, then
+    its planned inputs. A commit returns the cache it leaves behind next to the
+    one it was made on; both, and the snapshot of the period's outputs a
+    release waits for, end with this frame, so no earlier cache keeps a copy
+    alive past the wave that closed it.
+
+    Returns:
+        Tuple of the cache, the registry, the input ledger and the period's
+        release candidates after the wave's commits.
+
+    """
+    for unit in wave:
+        for key in keys_by_regime.get(unit.regime, ()):
+            commit = cache.with_committed_consumer(
+                key=key, pending_outputs=pending_outputs, registry=registry
+            )
+            cache = commit.cache
+            registry = commit.outcome.registry
+        liveness, newly_closed = liveness.with_committed(dispatch=(step, unit.regime))
+        candidates = _with_newly_closed(
+            candidates=candidates,
+            newly_closed=newly_closed,
+            dispatch=(step, unit.regime),
+        )
+    return cache, registry, liveness, candidates
 
 
 def _with_newly_closed(
@@ -8657,23 +8753,24 @@ def _prepare_abstract_program(
     require_full_next_value: bool = False,
     value_axis_names: frozendict[RegimeName, tuple[StateName, ...]] = frozendict({}),
 ) -> tuple[MaterializedCoreProgram, tuple[ResolvedValueTransfer, ...]]:
-    """Resolve one core's exact read destinations before enumerating widths."""
-    program = planned_for_reads_across_devices(
+    """Resolve one core's exact read destinations before enumerating widths.
+
+    The reads are resolved as a planned program takes them, so a dense program
+    one of whose reads moves its value is planned with them; one that stays
+    dense reads every value where it is stored.
+    """
+    transfers = _resolve_value_input_transfer_plan(
         program=program,
-        execution_sharding=source_value_template.sharding,
-        consumer=source,
+        source_value_template=source_value_template,
+        source=source,
+        require_full_next_value=require_full_next_value,
+        value_axis_names=value_axis_names,
     )
-    transfers = (
-        _resolve_value_input_transfer_plan(
-            program=program,
-            source_value_template=source_value_template,
-            source=source,
-            require_full_next_value=require_full_next_value,
-            value_axis_names=value_axis_names,
-        )
-        if program.disposition is CoreExecutionDisposition.PLANNED
-        else ()
+    program = planned_for_moving_reads(
+        program=program, transfers=transfers, consumer=source
     )
+    if program.disposition is not CoreExecutionDisposition.PLANNED:
+        transfers = ()
     views = {
         transfer.source: transfer.view
         for transfer in transfers

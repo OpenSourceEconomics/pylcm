@@ -96,18 +96,19 @@ def time_gather_indices(
     return tuple(positions.get(step, -1) for step in range(step_count(ages)))
 
 
-def align_time_varying(
+def align_time_varying[W: CanonicalArrayWriter | None](
     *,
     value: TimeVarying,
     ages: TimeAxis,
     required_periods: tuple[int, ...],
     name: str,
-    array_writer: CanonicalArrayWriter | None = None,
-) -> ValueND | np.ndarray:
+    array_writer: W,
+) -> tuple[ValueND | np.ndarray, W]:
     """Gather static coordinates while keeping numeric values differentiable.
 
     A NumPy table stays NumPy with its own dtype, so the canonical cast range-checks
-    the supplied values rather than values JAX already narrowed.
+    the supplied values rather than values JAX already narrowed. The allocation
+    owner comes back holding the array it placed; `None` places nothing.
     """
     # Exactly one of the two is set; `TimeVarying` refuses anything else.
     labels = value.periods if value.periods is not None else (value.ages or ())
@@ -124,7 +125,7 @@ def align_time_varying(
         )
         selected = np.asarray(indices) >= 0
         host[selected] = np.asarray(value.values)[np.asarray(indices)[selected]]
-        return array_writer(value=host, dtype=host.dtype, name=name)
+        return array_writer.with_written(value=host, dtype=host.dtype, name=name)
     # Only structurally unread slots receive zeros. No required observation is
     # synthesized; coverage was checked before constructing a numeric array.
     if isinstance(value.values, np.ndarray):
@@ -133,9 +134,15 @@ def align_time_varying(
         )
         selected = np.asarray(indices) >= 0
         host[selected] = value.values[np.asarray(indices)[selected]]
-        return host
+        return host, array_writer
     values = jnp.asarray(value.values)
     if not values.shape[0]:
-        return jnp.zeros((step_count(ages), *values.shape[1:]), dtype=values.dtype)
+        return (
+            jnp.zeros((step_count(ages), *values.shape[1:]), dtype=values.dtype),
+            array_writer,
+        )
     gather = tuple(i if i >= 0 else values.shape[0] for i in indices)
-    return jnp.take(values, jnp.asarray(gather), axis=0, mode="fill", fill_value=0)
+    return (
+        jnp.take(values, jnp.asarray(gather), axis=0, mode="fill", fill_value=0),
+        array_writer,
+    )

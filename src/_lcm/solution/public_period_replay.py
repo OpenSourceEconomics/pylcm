@@ -48,6 +48,8 @@ from _lcm.solution.public_period_capture import (
 from _lcm.solution.v_topology import _get_regime_V_shapes_and_shardings
 from _lcm.time import TimeAxis
 from _lcm.typing import FlatParams, FrozenJSONValue, ReadOnlyHostArray, RegimeName
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.logging import LogLevel, RunPolicy, get_logger
 from lcm.period_capture import CapturedPeriodReplay
 
@@ -360,7 +362,10 @@ def _validate_recorded_admission(
     """Recheck the selected executable under its recorded production residency."""
     if set(cores) != set(records):
         raise ValueError("Captured admission core identities differ.")
-    for name, core in cores.items():
+    incompatible = []
+    over_budget = []
+    for name in in_message_order(cores):
+        core = cores[name]
         record = records[name]
         memory = compiler_memory_reservation(
             compiled=core.compiled, widths=core.tile_widths
@@ -373,19 +378,34 @@ def _validate_recorded_admission(
             or (budget is None) != (resident is None)
             or (resident is not None and resident < 0)
         ):
-            raise ValueError(
+            incompatible.append(
                 "Captured admission is incompatible with the replay executable: "
                 f"core={name!r}, captured={record.archive_text()}, "
                 f"replay_budget={budget!r}, "
                 f"replay_reservation={memory.reservation_bytes!r}, "
                 f"replay_peak={memory.peak_bytes!r}."
             )
-        if (
+        elif (
             budget is not None
             and resident is not None
             and resident + memory.reservation_bytes > budget
         ):
-            raise ValueError("Replay exceeds the recorded admission budget.")
+            over_budget.append(name)
+    errors = (
+        *incompatible,
+        *(
+            (
+                (
+                    "Replay exceeds the recorded admission budget for cores "
+                    f"{tuple(over_budget)!r}."
+                ),
+            )
+            if over_budget
+            else ()
+        ),
+    )
+    if errors:
+        raise ValueError(format_messages(errors))
 
 
 class _Malformed(Enum):

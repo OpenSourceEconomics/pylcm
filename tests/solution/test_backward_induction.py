@@ -2,7 +2,7 @@ import dataclasses
 import functools
 from collections.abc import Callable, Hashable, Mapping
 from types import SimpleNamespace
-from typing import cast
+from typing import Literal, cast
 
 import jax
 import jax.numpy as jnp
@@ -62,6 +62,11 @@ from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import ArtifactAuthority, ArtifactKey
 from lcm.typing import BoolND, Float1D, FloatND, IntND, RegimeName
 from tests.single_member import SELF, SELF_PARETO_WEIGHTS, with_member_axis
+from tests.solution._period_lifetime import (
+    observe_period_lifetimes,
+    shared_view_model,
+    unread_pair_model,
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -651,3 +656,66 @@ def test_planning_maps_round_trip_through_jax_tree_utilities[T](
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
     assert (type(rebuilt), dict(rebuilt)) == (frozendict, dict(built))
+
+
+@pytest.mark.parametrize("enable_jit", [False, True])
+def test_no_commit_of_a_period_keeps_its_shared_copies_into_the_next(
+    *, enable_jit: bool
+) -> None:
+    """A period's shared copies are gone when the next period first dispatches.
+
+    Eager solves never delete a copy, so only the last reference ends it; the
+    compiled solve deletes it at its last commit and is the control.
+    """
+    lifetimes = observe_period_lifetimes(
+        model=shared_view_model(enable_jit=enable_jit, devices=(0,)),
+        params={"discount_factor": 0.9},
+    )
+
+    assert lifetimes.copy_periods == {1}
+    assert (0, 0) in lifetimes.copies_alive_at_turnover
+    assert all(alive == 0 for _, alive in lifetimes.copies_alive_at_turnover)
+
+
+@pytest.mark.parametrize("storage", ["host", "device"])
+def test_no_device_output_outlives_an_empty_period_unless_stored_there(
+    *, storage: Literal["device", "host"]
+) -> None:
+    """Unread outputs of the last age are held on device only by device storage.
+
+    No snapshot of a period's outputs crosses an age with no demanded node into
+    the next dispatching period.
+    """
+    lifetimes = observe_period_lifetimes(
+        model=unread_pair_model(storage=storage, devices=(0,)),
+        params={},
+    )
+
+    ((period, alive),) = lifetimes.outputs_alive_at_turnover[1:]
+    assert period == 0
+    assert set(alive) == (
+        {(2, "first"), (2, "second")} if storage == "device" else set()
+    )
+
+
+def test_no_native_diagnostic_row_outlives_its_materialization() -> None:
+    """Once a period's rows reach the host, none of its native rows remains."""
+    lifetimes = observe_period_lifetimes(
+        model=shared_view_model(enable_jit=True, devices=(0,)),
+        params={"discount_factor": 0.9},
+        log_level="warning",
+    )
+
+    assert lifetimes.rows_folded
+    assert all(alive == 0 for _, alive in lifetimes.rows_alive_after_materialization)
+
+
+def test_no_block_output_outlives_the_next_block_of_its_unit() -> None:
+    """A written invariant block is gone before the unit runs its next block."""
+    lifetimes = observe_period_lifetimes(
+        model=shared_view_model(enable_jit=True, devices=(0,)),
+        params={"discount_factor": 0.9},
+    )
+
+    assert lifetimes.blocks_alive_at_next_block
+    assert all(alive == 0 for alive in lifetimes.blocks_alive_at_next_block)

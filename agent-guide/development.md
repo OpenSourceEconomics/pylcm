@@ -59,9 +59,12 @@
 
 #### Accepted exceptions to "no state changes after construction"
 
-Inside the engine core no object changes after construction: a value changes by being
-returned anew. The `immutable-boundaries` hook (`tests/ci/immutable_boundaries.py`)
-enforces this. Three objects are accepted exceptions. Each changing line carries a
+Inside `src/_lcm` and `src/lcm` no object changes after construction: a value changes
+by being returned anew. `Model` is the object a user holds and the engine reads; it is
+complete when its constructor returns. A value computed from an object's own fields is
+computed in its constructor, never in a `functools.cached_property`. The
+`immutable-boundaries` hook (`tests/ci/immutable_boundaries.py`) enforces this
+(`IMM013` to `IMM016`). Three objects are accepted exceptions. Each changing line carries a
 `# noqa: IMMxxx - <reason>` that names the exception; the gate has no class-level
 exemption.
 

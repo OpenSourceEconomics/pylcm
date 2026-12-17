@@ -295,7 +295,9 @@ _TWO_DEVICE_COPY_SCRIPT = textwrap.dedent(
                 leaf = jnp.zeros(3) + 1.0
             if committed:
                 leaf = jax.device_put(leaf, device)
-            copied = _copy_artifact_array_leaf(leaf=leaf, label="leaf")
+            copied, _ = _copy_artifact_array_leaf(
+            leaf=leaf, label="leaf", array_copier=None
+        )
             assert copied.sharding == leaf.sharding, (copied.sharding, leaf.sharding)
             assert copied.committed is leaf.committed
             assert copied.unsafe_buffer_pointer() != leaf.unsafe_buffer_pointer()

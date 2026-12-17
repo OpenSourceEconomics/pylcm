@@ -56,7 +56,7 @@ type _PlanSummary = tuple[
 
 
 class _CanonicalizeKwargs(TypedDict):
-    array_writer: NotRequired[SimulationEntryAllocations | None]
+    array_writer: SimulationEntryAllocations | None
     use_categorical_codes: NotRequired[bool]
 
 
@@ -372,8 +372,8 @@ def _respecify_processed_params(
 
     def processed(
         params: UserParams, **kwargs: Unpack[_CanonicalizeKwargs]
-    ) -> FlatParams:
-        flat_params = process(params, **kwargs)
+    ) -> tuple[FlatParams, SimulationEntryAllocations | None]:
+        flat_params, array_writer = process(params, **kwargs)
         memo: dict[int, jax.Array] = {}
         respecified = frozendict(
             {
@@ -389,7 +389,7 @@ def _respecify_processed_params(
         leaves = jax.tree.leaves(respecified)
         assert any(leaf.weak_type for leaf in leaves) is weak
         assert any(leaf.committed for leaf in leaves) is committed
-        return respecified
+        return respecified, array_writer
 
     monkeypatch.setattr(model, "_canonicalize_params", processed)
 

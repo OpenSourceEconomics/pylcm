@@ -110,7 +110,7 @@ _ENGINE_REDESIGN_CORRIDOR_SOURCES = (
 # supplied-node AR1 machinery split out of `ar1.py`.
 # The structural-blueprint store became a `SharedCache`; its module joined the
 # corridor with it.
-_SHARED_STORE_CORRIDOR_SOURCES = ("src/_lcm/utils/shared_cache.py",)
+_SHARED_STORE_CORRIDOR_SOURCES = ("src/lcm/_solver_api/shared_cache.py",)
 _PUBLIC_SHELL_CORRIDOR_SOURCES = (
     "src/_lcm/processes/ar1_on_nodes.py",
     "src/lcm/grids.py",
@@ -122,7 +122,7 @@ _PUBLIC_SHELL_CORRIDOR_SOURCES = (
 def test_normal_controls_preserve_all_historical_populations() -> None:
     root = Path(__file__).parents[1]
     population = direct_flow.normal_process_mutation_specs(repo_root=root)
-    assert len(population) == 17
+    assert len(population) == 16
     assert (
         hashlib.sha256(("\n".join(sorted(population)) + "\n").encode()).hexdigest()
         == direct_flow.EXPECTED_NORMAL_PROCESS_MUTATION_NAMES_SHA256
@@ -172,8 +172,11 @@ def test_normal_controls_preserve_all_historical_populations() -> None:
     # Making the process supports a value deleted uniform_grid:binding_cleanup_omitted
     # (one value holds supports and bindings, so one cleanup control covers both)
     # and uniform_grid:failure_lifetime_cycle (the value holds no reference to its
-    # owner).
-    assert len(historical) == 544
+    # owner). Making the entry owner a frozen value deleted
+    # uniform_grid:grid_cleanup_omitted: no statement releases the supports.
+    # The fault-case audit retired allocation_reservation:runtime_peak_only: its
+    # injected `compiler_peak_bytes` is unbound in runtime.py.
+    assert len(historical) == 542
     historical = historical - exact_count_controls
     added_feasibility_controls = {
         "feasibility_summary:published_value_changed",
@@ -205,16 +208,18 @@ def test_normal_controls_preserve_all_historical_populations() -> None:
     # inverted and native_graph:collective_output_role_dropped with their targets;
     # the fold-machinery removal deleted ten streaming fold controls and two
     # supplemental s02_status:fold_weight_* controls with theirs.
-    assert len(historical) == 542
+    assert len(historical) == 540
     historical_before_s1 = historical - added_rng_controls - added_engine_controls
-    assert len(historical_before_s1) == 540
-    assert len(historical_before_s1 - added_initial_controls) == 528
+    assert len(historical_before_s1) == 538
+    assert len(historical_before_s1 - added_initial_controls) == 526
     assert (
         len(historical_before_s1 - added_initial_controls - added_feasibility_controls)
-        == 526
+        == 524
     )
     assert "src/_lcm/solution/feasibility.py" in direct_flow._CERTIFIED_CORRIDOR_SOURCES
-    assert len(direct_flow._CERTIFIED_CORRIDOR_SOURCES) == 181
+    # Deleting the removed-keyword guard left src/_lcm/processes/iid.py one abstract
+    # method and no statement a mutation could change; it left the corridor.
+    assert len(direct_flow._CERTIFIED_CORRIDOR_SOURCES) == 180
     added_corridor_sources = (
         set(_S1_CORRIDOR_SOURCES)
         | set(_CURRENT_IID_CORRIDOR_SOURCES)

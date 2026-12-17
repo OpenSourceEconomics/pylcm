@@ -224,7 +224,10 @@ def live_states(
             sid = relation["source"]
             source = facts.cells[sid]
             for tid in relation.get("targets", []):
-                for target_axis in tuple(live[tid]):
+                # Declared order, so the first axis to explain a state is the same in
+                # every process.
+                declared = facts.cells[tid].get("state_order", sorted(facts.cells[tid]["states"]))
+                for target_axis in [axis for axis in declared if axis in live[tid]]:
                     if "produces" in relation and target_axis not in relation["produces"]:
                         continue
                     needed = update_reads(facts, relation, target_axis) & set(source["states"]) - set(facts.constants[sid])

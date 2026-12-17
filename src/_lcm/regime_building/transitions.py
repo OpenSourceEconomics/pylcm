@@ -20,6 +20,8 @@ from _lcm.identity_transition import _IdentityTransition
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.processes.joint_normal_lowering import JointStateEntry
 from _lcm.typing import RegimeName, StateName, TransitionFunctionName
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import (
     RegimeInitializationError,
 )
@@ -58,24 +60,29 @@ def collect_state_transitions(
     rejected by validation there, so only callables, StochasticTransition, and
     per-target dicts remain.
 
+    Raises:
+        RegimeInitializationError: If states have no entry in `state_transitions`;
+            one error names every such state, in name order.
+
     """
+    missing = tuple(
+        f"State '{name}' has no entry in state_transitions. "
+        "Use `fixed_transition(state_name)` for fixed states."
+        for name in in_message_order(states)
+        if not _is_process_state(states[name])
+        and name not in state_transitions
+        and name not in joint_output_names
+    )
+    if missing:
+        raise RegimeInitializationError(format_messages(missing))
+
     transitions: dict[TransitionFunctionName, UserFunction | Phased] = {}
     for name, grid in states.items():
         # Process transitions built directly in _process_regime_core
-        if isinstance(grid, _ContinuousStochasticProcess) or (
-            isinstance(grid, Phased)
-            and isinstance(grid.solve, _ContinuousStochasticProcess)
-        ):
+        if _is_process_state(grid):
             continue
-
         if name not in state_transitions:
-            if name in joint_output_names:
-                continue
-            msg = (
-                f"State '{name}' has no entry in state_transitions. "
-                "Use `fixed_transition(state_name)` for fixed states."
-            )
-            raise RegimeInitializationError(msg)
+            continue
 
         raw = _select_phase(law=state_transitions[name], phase=phase)
         if isinstance(raw, _IdentityTransition):
@@ -94,6 +101,14 @@ def collect_state_transitions(
                 transitions |= _raw_transitions(name=name, raw=selected)
 
     return frozendict(transitions)
+
+
+def _is_process_state(grid: JointStateEntry) -> bool:
+    """Whether a state's transition is built from its process, not declared."""
+    return isinstance(grid, _ContinuousStochasticProcess) or (
+        isinstance(grid, Phased)
+        and isinstance(grid.solve, _ContinuousStochasticProcess)
+    )
 
 
 def _select_phase(

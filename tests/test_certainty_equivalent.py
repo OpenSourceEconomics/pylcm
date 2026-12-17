@@ -250,6 +250,7 @@ def _check_probes(model: Model) -> None:
     check_solver_params(
         regimes=model._regimes,
         flat_params=model._process_params(params),
+        materializer=None,
     )
 
 

@@ -180,7 +180,7 @@ def test_the_factory_builds_only_the_paper_and_brute_implementations() -> None:
     for it is an unknown implementation like any other.
     """
     assert "compatibility" not in inspect.signature(create_mahler_yum_model).parameters
-    with pytest.raises(ValueError, match="legacy_fortran"):
+    with pytest.raises(ValueError, match="unknown implementation: 'legacy_fortran'"):
         create_mahler_yum_model(implementation="legacy_fortran")
 
 

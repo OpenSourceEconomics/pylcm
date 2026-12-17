@@ -31,6 +31,8 @@ from _lcm.typing import (
     ReadOnlyHostArray,
     RegimeNamesToIds,
 )
+from _lcm.utils.containers import in_message_order, unique_in_order
+from _lcm.utils.error_messages import format_messages
 from lcm.collective import CollectiveUtility
 from lcm.exceptions import RegimeInitializationError
 from lcm.grids import DiscreteGrid
@@ -464,14 +466,24 @@ def _rename_law_params(
     params: UserParams,
     splits: frozendict[str, FixedComponentSplit],
 ) -> frozendict[str, UserParamsNode]:
-    """Rename function slots without inspecting their parameter payloads."""
+    """Rename function slots without inspecting their parameter payloads.
+
+    Raises:
+        ValueError: Naming every state whose law slot is declared under both its
+            own and its renamed key, in name order.
+    """
+    if errors := tuple(
+        f"Parameters declare both 'next_{name}' and 'next_{name}_rest'."
+        for name in in_message_order(splits)
+        if isinstance(params.get(f"next_{name}"), Mapping)
+        and f"next_{name}_rest" in params
+    ):
+        raise ValueError(format_messages(errors))
     renamed = dict(params)
     for name in splits:
         key, replacement = f"next_{name}", f"next_{name}_rest"
         if key not in params or not isinstance(params[key], Mapping):
             continue
-        if replacement in params:
-            raise ValueError(f"Parameters declare both {key!r} and {replacement!r}.")
         renamed[replacement] = renamed.pop(key)
     return frozendict(renamed)
 
@@ -487,12 +499,17 @@ def _fail_if_value_grid_is_factored(
     Factoring replaces the declared grid with category grids for the group and the
     rest before user functions are wrapped to receive values, so the values would
     reach them as codes.
+
+    Raises:
+        RegimeInitializationError: Naming every such state and declaration, by
+            state name.
     """
     declarations = (
         ("the model", states),
         *((f"regime {name!r}", regimes[name].states) for name in sorted(regimes)),
     )
-    for name, grouping in groups.items():
+    errors: list[str] = []
+    for name in in_message_order(groups):
         for owner, owned in declarations:
             entry = owned.get(name)
             grids = (
@@ -502,14 +519,16 @@ def _fail_if_value_grid_is_factored(
                 isinstance(grid, DiscreteGrid) and grid.values is not None  # noqa: PD011
                 for grid in grids
             ):
-                raise RegimeInitializationError(
+                errors.append(
                     f"State {name!r} in {owner} is declared as "
                     "`DiscreteGrid(values=...)` and its transition declares "
-                    f"`fixed_component={grouping}`. Fixed-component factoring "
+                    f"`fixed_component={groups[name]}`. Fixed-component factoring "
                     "replaces the grid with category grids before user functions "
                     "receive values, so declare the state with a category class "
                     "or drop the fixed component."
                 )
+    if errors:
+        raise RegimeInitializationError(format_messages(tuple(errors)))
 
 
 def _collect_groups(
@@ -517,8 +536,14 @@ def _collect_groups(
     regimes: frozendict[str, Regime],
     state_transitions: frozendict[StateName, StateTransitionEntry],
 ) -> frozendict[StateName, tuple[int, ...]]:
-    """Require one declared grouping across all law leaves."""
+    """Require one declared grouping across all law leaves.
+
+    Raises:
+        RegimeInitializationError: Naming every state whose declarations differ,
+            in name order.
+    """
     groups: dict[str, tuple[int, ...]] = {}
+    differing: set[str] = set()
     for laws in (
         state_transitions,
         *(regimes[name].state_transitions for name in sorted(regimes)),
@@ -531,11 +556,17 @@ def _collect_groups(
                 ):
                     previous = groups.setdefault(name, leaf.fixed_component)
                     if previous != leaf.fixed_component:
-                        raise RegimeInitializationError(
-                            f"StochasticTransition.fixed_component for {name!r} "
-                            "differs "
-                            "between declarations; one state needs one grouping."
-                        )
+                        differing.add(name)
+    if differing:
+        raise RegimeInitializationError(
+            format_messages(
+                tuple(
+                    f"StochasticTransition.fixed_component for {name!r} differs "
+                    "between declarations; one state needs one grouping."
+                    for name in in_message_order(frozenset(differing))
+                )
+            )
+        )
     return frozendict(groups)
 
 
@@ -548,41 +579,28 @@ def _create_splits(
     frozendict[StateName, FixedComponentSplit],
     frozendict[StateName, ReadOnlyHostArray],
 ]:
-    """Resolve every original carrier before replacing any grid or law."""
+    """Resolve every original carrier before replacing any grid or law.
+
+    Raises:
+        RegimeInitializationError: Naming every state that cannot be factored, by
+            state and regime name. Raised before any split is built.
+    """
+    if errors := _split_errors(regimes=regimes, groups=groups, occupied=occupied):
+        raise RegimeInitializationError(format_messages(errors))
     splits: dict[str, FixedComponentSplit] = {}
     parts: dict[str, ReadOnlyHostArray] = {}
     for name, grouping in groups.items():
-        taken = sorted({f"{name}_rest", f"{name}_fixed"} & occupied)
-        if taken:
-            raise RegimeInitializationError(
-                f"Factoring the fixed component of {name!r} needs the names "
-                f"{taken}, which the model or a regime already uses."
-            )
         grids: dict[str, DiscreteGrid] = {}
         for regime_name, regime in regimes.items():
-            if name not in regime.states:
-                if name in regime.state_transitions:
-                    raise RegimeInitializationError(
-                        f"Fixed component of {name!r} cannot preserve an ingress/reset "
-                        f"from regime {regime_name!r} without that state."
-                    )
-                continue
-            grid = regime.states[name]
+            grid = regime.states.get(name)
             if not isinstance(grid, DiscreteGrid):
-                raise RegimeInitializationError(
-                    f"StochasticTransition.fixed_component on {name!r} in regime "
-                    f"{regime_name!r} needs a DiscreteGrid state."
-                )
+                continue
             _, table = _group_codes(
                 name=name, fixed_component=grouping, n_codes=len(grid.codes)
             )
             table.flags.writeable = False
             grids[regime_name] = grid
             parts[name] = table
-        if not grids:
-            raise RegimeInitializationError(
-                f"Fixed component of {name!r} has no state carrier."
-            )
         table = parts[name]
         rest_of_code = np.empty(len(grouping), dtype=np.int32)
         for rest, codes in enumerate(table):
@@ -595,6 +613,51 @@ def _create_splits(
             fixed_of_code=grouping,
         )
     return frozendict(splits), frozendict(parts)
+
+
+def _split_errors(
+    *,
+    regimes: frozendict[str, Regime],
+    groups: frozendict[str, tuple[int, ...]],
+    occupied: frozenset[str],
+) -> tuple[str, ...]:
+    """Name each state whose fixed component `_create_splits` cannot factor."""
+    errors: list[str] = []
+    for name in in_message_order(groups):
+        if taken := sorted({f"{name}_rest", f"{name}_fixed"} & occupied):
+            errors.append(
+                f"Factoring the fixed component of {name!r} needs the names "
+                f"{taken}, which the model or a regime already uses."
+            )
+            continue
+        carried = False
+        for regime_name in in_message_order(regimes):
+            regime = regimes[regime_name]
+            if name not in regime.states:
+                if name in regime.state_transitions:
+                    errors.append(
+                        f"Fixed component of {name!r} cannot preserve an ingress/reset "
+                        f"from regime {regime_name!r} without that state."
+                    )
+                continue
+            carried = True
+            grid = regime.states[name]
+            if not isinstance(grid, DiscreteGrid):
+                errors.append(
+                    f"StochasticTransition.fixed_component on {name!r} in regime "
+                    f"{regime_name!r} needs a DiscreteGrid state."
+                )
+                continue
+            try:
+                _group_codes(
+                    name=name, fixed_component=groups[name], n_codes=len(grid.codes)
+                )
+            except RegimeInitializationError as error:
+                errors.append(str(error))
+        if not carried:
+            errors.append(f"Fixed component of {name!r} has no state carrier.")
+    # Regimes holding one grid of a state repeat its grouping error.
+    return unique_in_order(tuple(errors))
 
 
 def _read_initial_codes(

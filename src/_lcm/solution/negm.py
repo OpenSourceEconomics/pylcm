@@ -1845,13 +1845,16 @@ def _stack_carry_template(
     return stack_egm_carries(candidates=(template,) * n_candidates)
 
 
-def _stack_owned_carry_template(
+def _stack_owned_carry_template[M: DatedGenerationMaterializer](
     *,
     template: EGMCarry,
     n_candidates: int,
-    materializer: DatedGenerationMaterializer,
-) -> EGMCarry:
-    """Reconstruct ordinary carry metadata outside admitted leaf broadcasts."""
+    materializer: M,
+) -> tuple[EGMCarry, M]:
+    """Reconstruct ordinary carry metadata outside admitted leaf broadcasts.
+
+    The template comes with the owner that holds its broadcast leaves.
+    """
     if (
         type(template) is not EGMCarry
         or template.query_data_for_transport() is not None
@@ -1860,20 +1863,22 @@ def _stack_owned_carry_template(
             "Owned NEGM carry stacking requires its original query-free template."
         )
     leaves = template.leaves()
-    stacked = {
-        name: materializer.evaluate_validation(
+    stacked: dict[str, FloatND] = {}
+    for name in ("endog_grid", "value", "marginal_utility"):
+        stacked[name], materializer = materializer.with_validation(
             function=functools.partial(
                 _broadcast_over_candidates, n_candidates=n_candidates
             ),
             arguments=frozendict({"arr": leaves[(name,)]}),
         )
-        for name in ("endog_grid", "value", "marginal_utility")
-    }
-    return EGMCarry(
-        endog_grid=stacked["endog_grid"],
-        value=stacked["value"],
-        marginal_utility=stacked["marginal_utility"],
-        taste_shock_scale=leaves[("taste_shock_scale",)],
+    return (
+        EGMCarry(
+            endog_grid=stacked["endog_grid"],
+            value=stacked["value"],
+            marginal_utility=stacked["marginal_utility"],
+            taste_shock_scale=leaves[("taste_shock_scale",)],
+        ),
+        materializer,
     )
 
 

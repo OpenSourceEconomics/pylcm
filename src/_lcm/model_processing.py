@@ -33,6 +33,7 @@ from _lcm.params.processing import (
 )
 from _lcm.params.regime_template import iter_transition_callables
 from _lcm.params.sequence_leaf import SequenceLeaf
+from _lcm.post_decision_bound import PostDecisionBoundSpec
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.reachability import PhaseName
 from _lcm.regime_building.age_normalization import (
@@ -80,6 +81,7 @@ from _lcm.typing import (
     StateName,
     VmappedRegimeTransitionFunction,
 )
+from _lcm.utils.containers import in_message_order
 from _lcm.utils.error_messages import format_messages, path_segment_name_errors
 from _lcm.utils.functools import is_user_function
 from lcm.exceptions import (
@@ -314,8 +316,8 @@ def _normalize_fixed_parameters(
             {name: regime.required_periods for name, regime in metadata.items()}
         ),
     )
-    fixed_flat_params = cast_params_to_canonical_dtypes(
-        fixed_flat_params, roles=template_roles(raw_params_template)
+    fixed_flat_params, _ = cast_params_to_canonical_dtypes(
+        fixed_flat_params, array_writer=None, roles=template_roles(raw_params_template)
     )
     _validate_param_types(fixed_flat_params)
 
@@ -345,72 +347,113 @@ def _validate_borrowing_bound_routes(
     ages: TimeAxis,
     active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
 ) -> None:
-    """Validate floor identities before admitting a numerical solver route."""
-    for regime_name, user_regime in user_regimes.items():
-        specs = validate_declared_bounds(
-            user_regime=user_regime,
-            regime_name=regime_name,
-            law=laws[regime_name],
-            ages=ages,
-            periods=active_periods_by_regime.get(regime_name, ()),
-        )
-        post_decision = _post_decision_function_of_solver(user_regime.solver)
-        if post_decision is not None and len(specs) > 1:
-            first = specs[0]
-            for other in specs[1:]:
-                same = (
-                    first.kind == other.kind
-                    and first.dependency_identity == other.dependency_identity
-                )
-                if first.kind == other.kind == "literal":
-                    same = bool(
-                        jnp.array_equal(
-                            jnp.asarray(first.literal_value),
-                            jnp.asarray(other.literal_value),
-                        )
-                    )
-                if not same:
-                    raise ModelInitializationError(
-                        f"Regime '{regime_name}' declares distinct lower "
-                        f"bounds '{first.declaration_names[0]}' "
-                        f"and '{other.declaration_names[0]}'; its solver "
-                        f"cannot jointly construct them."
-                    )
-        if any(spec.kind == "dag" for spec in specs) and post_decision is not None:
-            _validate_callable_borrowing_solver(
-                user_regime=user_regime, regime_name=regime_name
+    """Validate floor identities before admitting a numerical solver route.
+
+    Every regime's declared floors are resolved first, so a malformed declaration
+    stops here, in regime-name order. The route checks are then a pure pass that
+    names every failing regime in one error.
+    """
+    names = in_message_order(user_regimes)
+    specs_by_regime = frozendict(
+        {
+            regime_name: validate_declared_bounds(
+                user_regime=user_regimes[regime_name],
+                regime_name=regime_name,
+                law=laws[regime_name],
+                ages=ages,
+                periods=active_periods_by_regime.get(regime_name, ()),
             )
+            for regime_name in names
+        }
+    )
+    errors = tuple(
+        error
+        for regime_name in names
+        for error in _borrowing_bound_route_errors(
+            user_regime=user_regimes[regime_name],
+            regime_name=regime_name,
+            specs=specs_by_regime[regime_name],
+        )
+    )
+    if errors:
+        raise ModelInitializationError(format_messages(errors))
+
+
+def _borrowing_bound_route_errors(
+    *,
+    user_regime: UserRegime,
+    regime_name: RegimeName,
+    specs: tuple[PostDecisionBoundSpec, ...],
+) -> tuple[str, ...]:
+    """Return why one regime's solver cannot construct its declared floors."""
+    if _post_decision_function_of_solver(user_regime.solver) is None:
+        return ()
+    first = specs[0] if specs else None
+    distinct = tuple(
+        f"Regime '{regime_name}' declares distinct lower bounds "
+        f"'{first.declaration_names[0]}' and '{other.declaration_names[0]}'; its "
+        "solver cannot jointly construct them."
+        for other in specs[1:]
+        if first is not None and not _same_bound(first=first, other=other)
+    )
+    if any(spec.kind == "dag" for spec in specs):
+        return (
+            *distinct,
+            *_validate_callable_borrowing_solver(
+                user_regime=user_regime, regime_name=regime_name
+            ),
+        )
+    return distinct
+
+
+def _same_bound(*, first: PostDecisionBoundSpec, other: PostDecisionBoundSpec) -> bool:
+    if first.kind == other.kind == "literal":
+        return bool(
+            jnp.array_equal(
+                jnp.asarray(first.literal_value), jnp.asarray(other.literal_value)
+            )
+        )
+    return (
+        first.kind == other.kind
+        and first.dependency_identity == other.dependency_identity
+    )
 
 
 def _validate_callable_borrowing_solver(
     *, user_regime: UserRegime, regime_name: RegimeName
-) -> None:
-    """Require static saving offsets and a solver route that owns dynamic floors."""
+) -> tuple[str, ...]:
+    """Name why the solver route cannot own dynamic floors, if it cannot."""
     solver = user_regime.solver
     while (inner := getattr(solver, "inner", None)) is not None:
         solver = inner
     if getattr(getattr(solver, "savings_grid", None), "pass_points_at_runtime", False):
-        raise ModelInitializationError(
-            f"Regime '{regime_name}' declares a callable borrowing "
-            f"bound but its savings grid supplies points only at runtime."
+        return (
+            (
+                f"Regime '{regime_name}' declares a callable borrowing "
+                f"bound but its savings grid supplies points only at runtime."
+            ),
         )
     if isinstance(
         user_regime.solver, _BoundEGM | _BoundDCEGM | _BoundNBEGM | _BoundNEGM
     ):
-        return
+        return ()
     if isinstance(user_regime.solver, _BoundNNBEGM):
         if isinstance(user_regime.solver.outer_search, FiniteOuterGrid):
-            return
+            return ()
         if isinstance(user_regime.solver.outer_search, AdaptiveOuterMesh):
-            raise ModelInitializationError(
-                f"Regime '{regime_name}' declares a callable borrowing bound, but "
-                "adaptive outer search supports only literal floors: honouring a "
-                "callable floor at every refined outer node is prohibitively slow. "
-                "Use a literal `lower`, or a `FiniteOuterGrid` outer search."
+            return (
+                (
+                    f"Regime '{regime_name}' declares a callable borrowing bound, but "
+                    "adaptive outer search supports only literal floors: honouring a "
+                    "callable floor at every refined outer node is prohibitively slow. "
+                    "Use a literal `lower`, or a `FiniteOuterGrid` outer search."
+                ),
             )
-    raise ModelInitializationError(
-        f"Regime '{regime_name}' declares a callable borrowing bound; "
-        f"its EGM-family route does not implement dynamic floors."
+    return (
+        (
+            f"Regime '{regime_name}' declares a callable borrowing bound; "
+            f"its EGM-family route does not implement dynamic floors."
+        ),
     )
 
 
@@ -1556,16 +1599,20 @@ def fail_if_nonpositive_taste_shock_scale(flat_params: FlatParams) -> None:
     positive. The hard maximum is the no-taste-shocks model, reached by not
     declaring taste shocks — not by `scale = 0`.
     """
-    for regime_name, regime_params in flat_params.items():
+    errors = []
+    for regime_name in in_message_order(flat_params):
         if regime_name == EDGES:
             continue
-        scale = cast("FlatRegimeParams", regime_params).get(TASTE_SHOCK_SCALE_PARAM)
+        scale = cast("FlatRegimeParams", flat_params[regime_name]).get(
+            TASTE_SHOCK_SCALE_PARAM
+        )
         if isinstance(scale, Array) and not 0 < float(scale) < jnp.inf:
-            msg = (
+            errors.append(
                 f"The taste-shock scale of regime {regime_name!r} is "
                 f"{float(scale)}, but it must be strictly positive and finite."
             )
-            raise InvalidParamsError(msg)
+    if errors:
+        raise InvalidParamsError(format_messages(tuple(errors)))
 
 
 def _check_leaf(*, value: ParamsLeaf, path: str) -> None:

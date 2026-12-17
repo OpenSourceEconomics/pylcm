@@ -74,7 +74,7 @@ from _lcm.solution.backward_induction import (
 )
 from _lcm.solution.solve_phase_records import nested_phase
 from _lcm.typing import ArgumentTree, HostArray, PytreeValue, ShapeDtypePytree
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
 

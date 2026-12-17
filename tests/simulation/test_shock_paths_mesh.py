@@ -19,7 +19,7 @@ from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.simulation.entry_inputs import SimulationEntryInputs
 from _lcm.simulation.residency import measure_buffer_footprint, resident_bytes_by_device
 from _lcm.simulation.runtime import SimulationRuntime
-from _lcm.typing import PlacedTree, PytreeValue
+from _lcm.typing import FlatParams, PlacedTree, PytreeValue
 from lcm import (
     CompositionAction,
     Destination,
@@ -386,6 +386,25 @@ def test_tagged_composition_action_paths_keep_producing_law_on_agent_mesh(
     assert_frame_equal(frames[1], frames[0], check_exact=True)
 
 
+def _check_refused_query_copies_are_released(
+    *,
+    owner: SimulationEntryAllocations,
+    flat: FlatParams,
+    model: Model,
+    copies: list[weakref.ReferenceType[jax.Array]],
+    target: jax.Array,
+) -> None:
+    devices = target.devices()
+    with pytest.raises(ExecutionPlanningError, match="budget"):
+        owner.with_query_solve_parameters(flat_params=flat, regimes=model._regimes)
+    assert copies
+    # The refused call's completed copy is released with its frames.
+    gc.collect()
+    assert all(copy() is None for copy in copies)
+    np.testing.assert_array_equal(target, 0.25)
+    assert target.devices() == devices
+
+
 @pytest.mark.parametrize("refuse_later", [False, True])
 def test_query_parameter_copies_keep_sources_and_completed_views(
     *, refuse_later: bool, monkeypatch: pytest.MonkeyPatch
@@ -425,12 +444,15 @@ def test_query_parameter_copies_keep_sources_and_completed_views(
             "source": frozendict({name: source}),
         }
     )
-    copies = []
+    copies: list[weakref.ReferenceType[jax.Array]] = []
+    lowered: list[bool] = []
     native_place = entry_allocations_module.place_simulation_arguments
 
     def observe(
         **kwargs: Unpack[OperandPlacement],
     ) -> frozendict[str, PlacedTree]:
+        if lowered:
+            kwargs["budget_bytes"] = 1
         live = kwargs["live_footprint"]
         assert live is not None
         missing = resident_bytes_by_device(
@@ -456,36 +478,28 @@ def test_query_parameter_copies_keep_sources_and_completed_views(
                 if refuse_later:
                     # The next native admission must refuse while this completed
                     # copy and both original source owners remain charged.
-                    owner.budget_bytes = 1
+                    lowered.append(True)
         return output
 
     monkeypatch.setattr(entry_allocations_module, "place_simulation_arguments", observe)
     if refuse_later:
-        with pytest.raises(ExecutionPlanningError, match="budget"):
-            owner._place_query_solve_parameters(
-                flat_params=flat, regimes=model._regimes
-            )
-    else:
-        owner._place_query_solve_parameters(flat_params=flat, regimes=model._regimes)
-    # The refusing case copies the source original and keeps the target one.
-    copied_from, kept_name, kept = (
-        (source, "target", target) if refuse_later else (target, "source", source)
-    )
-    copied = owner.solve_parameter_views["source"][
-        "source" if refuse_later else "target"
-    ][name]
+        # The refusing case puts the source original on the target device, so its
+        # copy completes before the target's placement is refused.
+        _check_refused_query_copies_are_released(
+            owner=owner, flat=flat, model=model, copies=copies, target=target
+        )
+        return
+    owner = owner.with_query_solve_parameters(flat_params=flat, regimes=model._regimes)
+    copied = owner.solve_parameter_views["source"]["target"][name]
     assert isinstance(copied, jax.Array)
-    assert copied is not copied_from
+    assert copied is not target
     assert copied.devices() == {source_device}
-    np.testing.assert_array_equal(copied, copied_from)
-    assert [source.devices(), target.devices()] == [
-        {target_device if refuse_later else source_device},
-        {target_device},
-    ]
-    assert owner.solve_parameter_views["source"][kept_name][name] is kept
+    np.testing.assert_array_equal(copied, 0.25)
+    np.testing.assert_array_equal(target, 0.25)
+    assert [source.devices(), target.devices()] == [{source_device}, {target_device}]
+    assert owner.solve_parameter_views["source"]["source"][name] is source
     assert len(copies) == 1
     retained = weakref.ref(copied)
-    owner.close()
-    del copied
+    del owner, copied
     gc.collect()
     assert retained() is None

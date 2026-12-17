@@ -13,10 +13,9 @@ from typing import TYPE_CHECKING
 
 import jax
 
-from _lcm.dtypes import CanonicalArrayWriter
 from _lcm.solution.contract import SolvedValues
 from _lcm.solution.host_values import HostValueEntry, is_host_value
-from _lcm.solution.native_values import NativeValueMaterializer
+from _lcm.solution.native_values import require_native_value_entry
 from _lcm.typing import ArtifactPayload, JSONScalar
 from lcm._solver_api.authority import _ArrayCopier
 from lcm._solver_api.stores import ArtifactStoreBoundary, ValueStoreBoundary
@@ -139,14 +138,18 @@ def snapshot_artifact_ref(ref: ArtifactRef) -> ArtifactRef:
     )
 
 
-def snapshot_artifact_store(
+def snapshot_artifact_store[C: _ArrayCopier | None](
     *,
     store: _UntrustedArtifactStore,
     authorities: _AuthoritiesInput | None = None,
-    array_writer: CanonicalArrayWriter | None = None,
-    array_copier: _ArrayCopier | None = None,
-) -> ArtifactStoreBoundary:
-    """Copy addresses and detach every authority-backed eager payload."""
+    array_copier: C,
+    host_uploads: bool = False,
+) -> tuple[ArtifactStoreBoundary, C]:
+    """Copy addresses and detach every authority-backed eager payload.
+
+    With `host_uploads` the owner of the copies also admits the upload of a host
+    leaf. The store comes with the owner that holds its leaves.
+    """
     if type(store) is not ArtifactStore:
         raise TypeError("Artifact stores must be exact ArtifactStore objects.")
     entries = capture_exact_mapping(
@@ -162,54 +165,56 @@ def snapshot_artifact_store(
             if authority is None:
                 continue
             if type(payload) is _CanonicalArtifactEntry:
-                owned_payload = payload.materialize_from_template_snapshot(
+                (
+                    owned_payload,
+                    array_copier,
+                ) = payload.materialize_from_template_snapshot(
                     template_snapshot=payload.plan_snapshot,
-                    array_writer=array_writer,
                     array_copier=array_copier,
+                    host_uploads=host_uploads,
                 )
             elif isinstance(payload, _LazyEntry):
                 continue
             else:
                 owned_payload = payload
-            detached[ref] = _canonical_artifact_entry_from_authority(
+            detached[ref], array_copier = _canonical_artifact_entry_from_authority(
                 payload=owned_payload,
                 authority=authority,
-                array_writer=array_writer,
                 array_copier=array_copier,
+                host_uploads=host_uploads,
             )
         entries = frozendict(detached)
-    return ArtifactStore(entries)
+    return ArtifactStore(entries), array_copier
 
 
-def own_artifact_store(
+def own_artifact_store[C: _ArrayCopier | None](
     *,
     entries: frozendict[ArtifactRef, ArtifactPayload | _LazyEntry],
     authorities: frozendict[ArtifactRef, ArtifactAuthority],
-    array_copier: _ArrayCopier | None = None,
-) -> ArtifactStoreBoundary:
+    array_copier: C,
+) -> tuple[ArtifactStoreBoundary, C]:
     """Build a store around buffers the engine's own solve allocated.
 
     Each authority-backed payload is validated against its authority and kept by
     reference rather than copied: nothing outside the engine holds these arrays.
     A payload without an authority, or one that is a lazy entry, is stored as
-    supplied.
+    supplied. The store comes with the owner of the template copies.
     """
     owned: dict[ArtifactRef, ArtifactPayload | _LazyEntry] = {}
     for ref, payload in entries.items():
         authority = authorities.get(ref)
-        owned[ref] = (
-            payload
-            # A lazy entry, such as a policy a solve wrote to disk, reads its own
-            # payload back when it is looked up.
-            if authority is None or isinstance(payload, _LazyEntry)
-            else _canonical_artifact_entry_from_authority(
+        # A lazy entry, such as a policy a solve wrote to disk, reads its own
+        # payload back when it is looked up.
+        if authority is None or isinstance(payload, _LazyEntry):
+            owned[ref] = payload
+        else:
+            owned[ref], array_copier = _canonical_artifact_entry_from_authority(
                 payload=payload,
                 authority=authority,
                 borrow=True,
                 array_copier=array_copier,
             )
-        )
-    return ArtifactStore(frozendict(owned))
+    return ArtifactStore(frozendict(owned)), array_copier
 
 
 # keyword-only-exempt: primary-argument=values
@@ -250,13 +255,17 @@ def own_value_store(
 
 
 # keyword-only-exempt: primary-argument=store
-def snapshot_value_store(
+def snapshot_value_store[C: _ArrayCopier | None](
     store: _UntrustedValueStore,
     *,
-    array_copier: _ArrayCopier | None = None,
-    native_values: NativeValueMaterializer | None = None,
-) -> ValueStoreBoundary:
-    """Own value coordinates and detach eager payloads before later lazy reads."""
+    array_copier: C,
+    native_values: bool = False,
+) -> tuple[ValueStoreBoundary, C]:
+    """Own value coordinates and detach eager payloads before later lazy reads.
+
+    With `native_values` an exact built-in archive value entry stays lazy for the
+    native loader. The store comes with the owner that holds its copies.
+    """
     if type(store) is not ValueStore:
         raise TypeError("Solution values must be an exact ValueStore.")
     entries = capture_exact_mapping(
@@ -268,8 +277,8 @@ def snapshot_value_store(
     if array_copier is not None:
         for entry in entries.values():
             if type(entry) is not _CanonicalValueEntry:
-                if native_values is not None:
-                    native_values.require_entry(entry=entry)
+                if native_values:
+                    require_native_value_entry(entry=entry)
                     continue
                 raise ExecutionPlanningError(
                     "Budgeted foreign value materialization requires eager canonical "
@@ -280,7 +289,7 @@ def snapshot_value_store(
         return ValueStore._from_entries_with_copy(  # noqa: SLF001 — trusted store boundary
             entries=entries, array_copier=array_copier
         )
-    return ValueStore(entries)
+    return ValueStore(entries), array_copier
 
 
 def snapshot_omissions(
@@ -424,27 +433,39 @@ def snapshot_artifact_descriptor(
 
 
 # keyword-only-exempt: primary-argument=authorities
-def snapshot_artifact_authorities(
+def snapshot_artifact_authorities[C: _ArrayCopier | None](
     authorities: _AuthoritiesInput,
     *,
-    array_copier: _ArrayCopier | None = None,
-) -> frozendict[ArtifactRef, ArtifactAuthority]:
-    """Copy private authority wrappers while preserving trusted templates/types."""
-    return capture_exact_mapping(
+    array_copier: C,
+) -> tuple[frozendict[ArtifactRef, ArtifactAuthority], C]:
+    """Copy private authority wrappers while preserving trusted templates/types.
+
+    Every address is reconstructed before the first wrapper is copied. The
+    wrappers come with the owner that holds their template copies.
+    """
+    copied: dict[ArtifactRef, ArtifactAuthority] = {}
+    for ref, authority in capture_exact_mapping(
         authorities,
         label="Artifact authority",
         snapshot_key=snapshot_artifact_ref,
-        snapshot_value=partial(_snapshot_artifact_authority, array_copier=array_copier),
-    )
+        snapshot_value=_keep_payload,
+    ).items():
+        copied[ref], array_copier = _snapshot_artifact_authority(
+            authority, array_copier=array_copier
+        )
+    return frozendict(copied), array_copier
 
 
 # keyword-only-exempt: primary-argument=authority
-def snapshot_artifact_template_declaration(
+def snapshot_artifact_template_declaration[C: _ArrayCopier | None](
     authority: ArtifactAuthority,
     *,
-    array_copier: _ArrayCopier | None = None,
-) -> _CanonicalArtifactTemplate | None:
-    """Return an owned cached declaration without rerunning its flatten callback."""
+    array_copier: C,
+) -> tuple[_CanonicalArtifactTemplate | None, C]:
+    """Return an owned cached declaration without rerunning its flatten callback.
+
+    The declaration comes with the owner that holds its copies.
+    """
     try:
         return _artifact_authority_template_snapshot(
             authority, array_copier=array_copier
@@ -456,14 +477,17 @@ def snapshot_artifact_template_declaration(
 
 
 # keyword-only-exempt: primary-argument=authority
-def _snapshot_artifact_authority(
-    authority: ArtifactAuthority, *, array_copier: _ArrayCopier | None = None
-) -> ArtifactAuthority:
-    """Rebuild one authority wrapper from its cached PyTree declaration."""
+def _snapshot_artifact_authority[C: _ArrayCopier | None](
+    authority: ArtifactAuthority, *, array_copier: C
+) -> tuple[ArtifactAuthority, C]:
+    """Rebuild one authority wrapper from its cached PyTree declaration.
+
+    The wrapper comes with the owner that holds its template copies.
+    """
     if type(authority) is not ArtifactAuthority:
         raise TypeError("Artifact authorities must be exact ArtifactAuthority objects.")
     try:
-        template_snapshot = _artifact_authority_template_snapshot(
+        template_snapshot, array_copier = _artifact_authority_template_snapshot(
             authority, array_copier=array_copier
         )
     except TypeError, ValueError:

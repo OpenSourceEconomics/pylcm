@@ -6,10 +6,10 @@ import threading
 import weakref
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partialmethod
 from pathlib import Path
-from typing import Concatenate, Never, TypedDict, Unpack, cast
+from typing import Concatenate, Never, NotRequired, Self, TypedDict, Unpack, cast
 
 import h5py
 import jax
@@ -22,16 +22,17 @@ import lcm.model as model_module
 from _lcm.persistence import solution as archive
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.simulation.entry_inputs import SimulationEntryInputs
+from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.residency import (
     measure_buffer_footprint,
     resident_bytes_by_device,
     union_buffer_footprints,
 )
 from _lcm.solution import native_values as native_module
-from _lcm.solution.native_values import NativeValueMaterializer
+from _lcm.solution.native_values import materialize_native_value
 from _lcm.solution.result_snapshot import snapshot_artifact_template_declaration
 from _lcm.solution.retained_buffers import retained_artifact_authority_buffers
-from _lcm.typing import ArtifactPayload, PytreeValue
+from _lcm.typing import ArtifactPayload, PytreeValue, SolutionResultBoundary
 from lcm import ExecutionConfig
 from lcm._solver_api.entries import _LazyEntry
 from lcm.exceptions import (
@@ -42,10 +43,6 @@ from lcm.exceptions import (
 )
 from lcm.persistence import load_solution
 from lcm.solver_api import ArtifactStore, LoadState, SolutionResult, ValueStore
-from tests.simulation.test_foreign_result_allocation import (
-    _capture_owner,
-    _EntryOwnerInputs,
-)
 from tests.solution.test_solution_persistence import (
     _make_stateful_pytree_solution,
     _make_values_only_solution,
@@ -54,17 +51,33 @@ from tests.solution.test_solution_persistence import (
 from tests.solution.test_solution_result import _small_grid_search_inputs
 
 
+@dataclass(frozen=True, kw_only=True)
+class _WriteObservingOwner:
+    """An entry owner that calls `before_write` ahead of each of its uploads."""
+
+    owner: SimulationEntryAllocations
+    before_write: Callable[..., None]
+
+    def with_written(
+        self, *, value: np.ndarray | jax.Array, dtype: np.dtype, name: str
+    ) -> tuple[jax.Array, Self]:
+        self.before_write(owner=self.owner, name=name)
+        result, owner = self.owner.with_written(value=value, dtype=dtype, name=name)
+        return result, replace(self, owner=owner)
+
+    def with_copied_leaf(
+        self, *, leaf: jax.Array, label: str
+    ) -> tuple[jax.Array, Self]:
+        result, owner = self.owner.with_copied_leaf(leaf=leaf, label=label)
+        return result, replace(self, owner=owner)
+
+
 class _NativeReadInputs(TypedDict):
     path: archive.Path
     label: str
     address: str
     identity: frozendict[str, archive.FrozenJSONValue]
     leaves: tuple[archive._LeafRecord, ...]
-
-
-class _NativeLoaderInputs(TypedDict):
-    array_writer: native_module.CanonicalArrayWriter
-    array_copier: native_module._ArrayCopier
 
 
 @pytest.mark.parametrize("preloaded", [False, True])
@@ -98,17 +111,17 @@ def test_budgeted_native_value_archive_replays_and_reuses_its_resolution(
     if preloaded:
         loaded.values.materialize()
     pairs: list[tuple[jax.Array, jax.Array]] = []
-    original_copy = SimulationEntryAllocations.copy_solution_leaf
+    original_copy = SimulationEntryAllocations.with_copied_leaf
 
     # keyword-only-exempt: library-callback=pytest.MonkeyPatch.setattr
     def observe_copy(
         self: SimulationEntryAllocations, *, leaf: jax.Array, label: str
-    ) -> jax.Array:
-        detached = original_copy(self, leaf=leaf, label=label)
+    ) -> tuple[jax.Array, SimulationEntryAllocations]:
+        detached, owner = original_copy(self, leaf=leaf, label=label)
         pairs.append((leaf, detached))
-        return detached
+        return detached, owner
 
-    monkeypatch.setattr(SimulationEntryAllocations, "copy_solution_leaf", observe_copy)
+    monkeypatch.setattr(SimulationEntryAllocations, "with_copied_leaf", observe_copy)
     actual = model.simulate(
         params=params,
         initial_conditions=initial,
@@ -149,8 +162,41 @@ def test_budgeted_native_value_archive_replays_and_reuses_its_resolution(
     assert hashlib.sha256(path.read_bytes()).digest() == digest
 
 
+class _EntryOwnerInputs(TypedDict):
+    original_inputs: SimulationEntryInputs
+    solution: SolutionResultBoundary | None
+    model_roots: tuple[PytreeValue, ...]
+    devices: tuple[jax.Device, ...]
+    budget_bytes: int
+    operations: NotRequired[ProfiledSimulationOperations]
+
+
 class _UnadmittedAllocationError(AssertionError):
     """A real allocation reached the sentinel after headroom was exhausted."""
+
+
+# keyword-only-exempt: library-callback=functools.partialmethod
+def _fill_budget_before_verified_upload(
+    self: SimulationEntryAllocations,
+    *,
+    original: Callable[..., tuple[jax.Array, SimulationEntryAllocations]],
+    verified: list[np.ndarray],
+    value: np.ndarray | jax.Array,
+    dtype: np.dtype,
+    name: str,
+) -> tuple[jax.Array, SimulationEntryAllocations]:
+    owner = self
+    if any(value is array for array in verified):
+        live = self.snapshot()
+        owner = replace(
+            self,
+            budget_bytes=max(
+                sum(stop - start for start, stop in spans)
+                for spans in live.spans.values()
+            ),
+        )
+        assert owner.budget_bytes > 1
+    return original(owner, value=value, dtype=dtype, name=name)
 
 
 @pytest.mark.parametrize("failed_upload", [False, True])
@@ -163,7 +209,6 @@ def test_native_upload_is_admitted_after_verification_before_device_put(
     )
     original = model.solve(params=params, log_level="off")
     loaded = load_solution(path=original.save(path=tmp_path / "values.h5"))
-    owners = _capture_owner(monkeypatch)
     verified: list[np.ndarray] = []
     detections: list[bool] = []
     original_read = archive._read_and_verify_leaves
@@ -185,19 +230,22 @@ def test_native_upload_is_admitted_after_verification_before_device_put(
     def read(**kwargs: Unpack[_NativeReadInputs]) -> tuple[np.ndarray, ...]:
         arrays = original_read(**kwargs)
         verified.extend(arrays)
-        live = owners[-1].snapshot()
-        if not failed_upload:
-            owners[-1].budget_bytes = max(
-                sum(stop - start for start, stop in spans)
-                for spans in live.spans.values()
-            )
-        assert owners[-1].budget_bytes > 1
         with pytest.raises(_UnadmittedAllocationError):
             jax.device_put(arrays[0])
         return arrays
 
     monkeypatch.setattr(archive, "_read_and_verify_leaves", read)
     monkeypatch.setattr(jax, "device_put", wrap_put(original_put))
+    if not failed_upload:
+        monkeypatch.setattr(
+            SimulationEntryAllocations,
+            "with_written",
+            partialmethod(
+                _fill_budget_before_verified_upload,
+                original=SimulationEntryAllocations.with_written,
+                verified=verified,
+            ),
+        )
     with pytest.raises(
         _UnadmittedAllocationError if failed_upload else ExecutionPlanningError
     ):
@@ -222,15 +270,17 @@ def _limit_after_first_copy(
     *,
     leaf: jax.Array,
     label: str,
-    original: Callable[..., jax.Array],
+    original: Callable[..., tuple[jax.Array, SimulationEntryAllocations]],
     completed: list[weakref.ReferenceType[jax.Array]],
     requested: list[bool],
     snapshots: list[bool],
-) -> jax.Array:
+    owners: list[weakref.ReferenceType[SimulationEntryAllocations]],
+) -> tuple[jax.Array, SimulationEntryAllocations]:
     requested.append(True)
-    result = original(self, leaf=leaf, label=label)
+    result, owner = original(self, leaf=leaf, label=label)
+    owners.append(weakref.ref(owner))
     completed.append(weakref.ref(result))
-    live = self.snapshot()
+    live = owner.snapshot()
     expected = measure_buffer_footprint(tree=(leaf, result))
     missing = resident_bytes_by_device(
         live=expected,
@@ -241,10 +291,14 @@ def _limit_after_first_copy(
         "Cache upload and detached copy must remain charged"
     )
     snapshots.append(True)
-    self.budget_bytes = max(
-        sum(stop - start for start, stop in spans) for spans in live.spans.values()
+    limited = replace(
+        owner,
+        budget_bytes=max(
+            sum(stop - start for start, stop in spans) for spans in live.spans.values()
+        ),
     )
-    return result
+    owners.append(weakref.ref(limited))
+    return result, limited
 
 
 def test_native_detached_copy_bank_is_charged_before_the_next_dispatch(
@@ -261,7 +315,7 @@ def test_native_detached_copy_bank_is_charged_before_the_next_dispatch(
     # Preload the bank so the next admission is a copy of another entry.
     assert isinstance(loaded.values, ValueStore)
     loaded.values.materialize()
-    owners = _capture_owner(monkeypatch)
+    owners: list[weakref.ReferenceType[SimulationEntryAllocations]] = []
     completed: list[weakref.ReferenceType[jax.Array]] = []
     requested: list[bool] = []
     snapshots: list[bool] = []
@@ -278,13 +332,14 @@ def test_native_detached_copy_bank_is_charged_before_the_next_dispatch(
 
     monkeypatch.setattr(
         SimulationEntryAllocations,
-        "copy_solution_leaf",
+        "with_copied_leaf",
         partialmethod(
             _limit_after_first_copy,
-            original=SimulationEntryAllocations.copy_solution_leaf,
+            original=SimulationEntryAllocations.with_copied_leaf,
             completed=completed,
             requested=requested,
             snapshots=snapshots,
+            owners=owners,
         ),
     )
     monkeypatch.setattr(jax.stages.Compiled, "__call__", dispatch)
@@ -299,7 +354,8 @@ def test_native_detached_copy_bank_is_charged_before_the_next_dispatch(
     assert requested == [True, True], "Refusal must follow a successful first copy"
     assert snapshots == [True]
     assert len(completed) == 1
-    assert not owners[-1]._foreign_copies
+    assert owners
+    assert all(owner() is None for owner in owners)
     cached = [
         entry
         for entry in _native_entries(loaded).values()
@@ -363,22 +419,22 @@ def test_native_checksum_failure_leaves_no_uploaded_cache(
     with h5py.File(path, "r+") as handle:
         dataset = handle[first.leaves[0].dataset]
         dataset[...] = np.asarray(dataset[()]) + 1
-    original_write = SimulationEntryAllocations.__call__
+    original_write = SimulationEntryAllocations.with_written
 
-    # keyword-only-exempt: library-callback=SimulationEntryAllocations.__call__
+    # keyword-only-exempt: library-callback=SimulationEntryAllocations.with_written
     def guard(
         self: SimulationEntryAllocations,
         *,
         name: str,
         value: np.ndarray | jax.Array,
         dtype: np.dtype,
-    ) -> jax.Array:
+    ) -> tuple[jax.Array, SimulationEntryAllocations]:
         assert not name.startswith("native_value:"), (
             "Corrupt native value reached upload"
         )
         return original_write(self, name=name, value=value, dtype=dtype)
 
-    monkeypatch.setattr(SimulationEntryAllocations, "__call__", guard)
+    monkeypatch.setattr(SimulationEntryAllocations, "with_written", guard)
     with pytest.raises(SolutionIntegrityError, match="checksum"):
         model.simulate(
             params=params, initial_conditions=initial, solution=loaded, log_level="off"
@@ -415,11 +471,7 @@ def test_concurrent_native_materialization_observes_unlocked_cache_bank(
     )
 
     def run(index: int) -> ArtifactPayload:
-        owner = owners[index]
-
-        def write(
-            *, value: np.ndarray | jax.Array, dtype: np.dtype, name: str
-        ) -> jax.Array:
+        def before_write(*, owner: SimulationEntryAllocations, name: str) -> None:
             counts.append(name)
             if uploads is not None:
                 uploads.wait(timeout=10)
@@ -432,13 +484,14 @@ def test_concurrent_native_materialization_observes_unlocked_cache_bank(
             if uploads is not None:
                 uploads.wait(timeout=10)
             owner.snapshot()
-            return owner(value=value, dtype=dtype, name=name)
 
-        materializer = NativeValueMaterializer(
-            array_writer=write, array_copier=owner.copy_solution_leaf
-        )
         starts.wait(timeout=10)
-        return materializer(entry=selected[index])
+        return materialize_native_value(
+            entry=selected[index],
+            array_copier=_WriteObservingOwner(
+                owner=owners[index], before_write=before_write
+            ),
+        )[0]
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = tuple(executor.submit(run, index) for index in range(2))
@@ -448,8 +501,6 @@ def test_concurrent_native_materialization_observes_unlocked_cache_bank(
         assert isinstance(result, jax.Array)
         assert result is not _native_cache(entry).leaves[0]
         np.testing.assert_array_equal(result, _native_cache(entry).leaves[0])
-    for owner in owners:
-        owner.close()
 
 
 @pytest.mark.parametrize("fail_copy", [False, True])
@@ -463,7 +514,6 @@ def test_native_dependencies_and_temporary_copies_do_not_escape_the_call(
     original = model.solve(params=params, log_level="off")
     loaded = load_solution(path=original.save(path=tmp_path / "values.h5"))
     owners: list[weakref.ReferenceType[SimulationEntryAllocations]] = []
-    loaders: list[weakref.ReferenceType[NativeValueMaterializer]] = []
     temporaries: list[weakref.ReferenceType[jax.Array]] = []
 
     def create_owner(**kwargs: Unpack[_EntryOwnerInputs]) -> SimulationEntryAllocations:
@@ -471,26 +521,21 @@ def test_native_dependencies_and_temporary_copies_do_not_escape_the_call(
         owners.append(weakref.ref(owner))
         return owner
 
-    def create_loader(**kwargs: Unpack[_NativeLoaderInputs]) -> NativeValueMaterializer:
-        loader = NativeValueMaterializer(**kwargs)
-        loaders.append(weakref.ref(loader))
-        return loader
+    original_copy = SimulationEntryAllocations.with_copied_leaf
 
-    original_copy = SimulationEntryAllocations.copy_solution_leaf
-
-    # keyword-only-exempt: library-callback=copy_solution_leaf
+    # keyword-only-exempt: library-callback=with_copied_leaf
     def copy(
         self: SimulationEntryAllocations, *, leaf: jax.Array, label: str
-    ) -> jax.Array:
-        result = original_copy(self, leaf=leaf, label=label)
+    ) -> tuple[jax.Array, SimulationEntryAllocations]:
+        result, owner = original_copy(self, leaf=leaf, label=label)
         temporaries.append(weakref.ref(result))
+        owners.append(weakref.ref(owner))
         if fail_copy:
             raise RuntimeError("injected later-copy failure")
-        return result
+        return result, owner
 
     monkeypatch.setattr(model_module, "SimulationEntryAllocations", create_owner)
-    monkeypatch.setattr(model_module, "NativeValueMaterializer", create_loader)
-    monkeypatch.setattr(SimulationEntryAllocations, "copy_solution_leaf", copy)
+    monkeypatch.setattr(SimulationEntryAllocations, "with_copied_leaf", copy)
     if fail_copy:
         # The copy validation boundary normalizes unexpected copier errors.
         with pytest.raises(InvalidSimulationInputError, match="copied safely"):
@@ -506,9 +551,8 @@ def test_native_dependencies_and_temporary_copies_do_not_escape_the_call(
         )
     gc.collect()
     assert owners
-    assert loaders
     assert temporaries
-    assert all(ref() is None for ref in owners + loaders)
+    assert all(ref() is None for ref in owners)
     if fail_copy:
         assert all(ref() is None for ref in temporaries)
     cache_arrays = tuple(
@@ -537,23 +581,20 @@ def test_admitted_native_upload_refuses_dtype_narrowing_before_writer(
         budget_bytes=2**20,
     )
 
-    def forbidden(
-        *, value: np.ndarray | jax.Array, dtype: np.dtype, name: str
-    ) -> jax.Array:
-        del value, dtype, name
+    def forbidden(*, owner: SimulationEntryAllocations, name: str) -> None:
+        del owner, name
         raise AssertionError("Narrowed native dtype reached its upload writer")
 
-    loader = NativeValueMaterializer(
-        array_writer=forbidden, array_copier=owner.copy_solution_leaf
-    )
     entry = next(iter(_native_entries(loaded).values()))
     with (
         jax.enable_x64(new_val=False),
         pytest.raises(IncompatibleSolutionError, match="would materialize it as"),
     ):
-        loader(entry=entry)
+        materialize_native_value(
+            entry=entry,
+            array_copier=_WriteObservingOwner(owner=owner, before_write=forbidden),
+        )
     assert entry.load_state is LoadState.UNLOADED
-    owner.close()
 
 
 def _native_entries(
@@ -584,7 +625,9 @@ def _pytree_archive_owner(
     source, ref = _make_stateful_pytree_solution()
     loaded = load_solution(path=source.save(path=tmp_path / "pytree-admission.lcm"))
     authority = source._artifact_authority[ref]
-    declaration = snapshot_artifact_template_declaration(authority)
+    declaration = snapshot_artifact_template_declaration(authority, array_copier=None)[
+        0
+    ]
     assert declaration is not None
     entry = loaded.replay_artifacts._entries[ref]
     assert type(entry) is archive._LazyHdf5Entry
@@ -636,14 +679,6 @@ def test_pytree_upload_admits_verified_leaves_before_device_put(  # noqa: PLR091
             nonlocal probing
             arrays = original_read(**kwargs)
             verified.extend(arrays)
-            assert owner is not None
-            if exhausted:
-                live = owner.snapshot()
-                owner.budget_bytes = max(
-                    sum(stop - start for start, stop in spans)
-                    for spans in live.spans.values()
-                )
-                assert owner.budget_bytes > 1
             probing = True
             try:
                 with pytest.raises(_UnadmittedAllocationError):
@@ -655,23 +690,34 @@ def test_pytree_upload_admits_verified_leaves_before_device_put(  # noqa: PLR091
         monkeypatch.setattr(archive, "_read_and_verify_leaves", read)
         monkeypatch.setattr(jax, "device_put", wrap_put(original_put))
         if exhausted:
+            # Nothing is placed before the archive read, so the live footprint
+            # at the upload is the one the owner has now.
+            live = owner.snapshot()
+            owner = replace(
+                owner,
+                budget_bytes=max(
+                    sum(stop - start for start, stop in spans)
+                    for spans in live.spans.values()
+                ),
+            )
+            assert owner.budget_bytes > 1
             with pytest.raises(ExecutionPlanningError):
                 entry._materialize(
                     template=None,
                     template_snapshot=declaration,
-                    array_writer=owner,
-                    array_copier=owner.copy_solution_leaf,
+                    array_copier=owner,
+                    host_uploads=True,
                 )
             assert effects == ["probe"]
             assert entry.load_state is LoadState.UNLOADED
-            assert not owner._pending
-            assert not owner._foreign_copies
+            assert not owner.pending
+            assert not owner.foreign_copies
         else:
-            payload = entry._materialize(
+            payload, owner = entry._materialize(
                 template=None,
                 template_snapshot=declaration,
-                array_writer=owner,
-                array_copier=owner.copy_solution_leaf,
+                array_copier=owner,
+                host_uploads=True,
             )
             assert isinstance(payload, _StatefulPersistenceTree)
             actual = cast("_StatefulPersistenceTree[jax.Array]", payload)
@@ -697,8 +743,6 @@ def test_pytree_upload_admits_verified_leaves_before_device_put(  # noqa: PLR091
         assert _StatefulPersistenceTree.emitted_leaves == []
         assert _StatefulPersistenceTree.unflatten_count == 0
     finally:
-        if owner is not None:
-            owner.close()
         _StatefulPersistenceTree.reset()
 
 
@@ -712,6 +756,7 @@ def test_pytree_completed_cache_and_copy_bank_admit_before_next_dispatch(  # noq
         completed: list[weakref.ReferenceType[jax.Array]] = []
         requested: list[bool] = []
         snapshots: list[bool] = []
+        owners: list[weakref.ReferenceType[SimulationEntryAllocations]] = []
         compiled: list[jax.stages.Compiled] = []
         original_dispatch = jax.stages.Compiled.__call__
 
@@ -727,21 +772,22 @@ def test_pytree_completed_cache_and_copy_bank_admit_before_next_dispatch(  # noq
 
         monkeypatch.setattr(
             SimulationEntryAllocations,
-            "copy_solution_leaf",
+            "with_copied_leaf",
             partialmethod(
                 _limit_after_first_copy,
-                original=SimulationEntryAllocations.copy_solution_leaf,
+                original=SimulationEntryAllocations.with_copied_leaf,
                 completed=completed,
                 requested=requested,
                 snapshots=snapshots,
+                owners=owners,
             ),
         )
         monkeypatch.setattr(jax.stages.Compiled, "__call__", dispatch)
-        payload = entry._materialize(
+        payload, owner = entry._materialize(
             template=None,
             template_snapshot=declaration,
-            array_writer=owner,
-            array_copier=owner.copy_solution_leaf,
+            array_copier=owner,
+            host_uploads=True,
         )
         assert isinstance(payload, _StatefulPersistenceTree)
         actual = cast("_StatefulPersistenceTree[jax.Array]", payload)
@@ -761,7 +807,7 @@ def test_pytree_completed_cache_and_copy_bank_admit_before_next_dispatch(  # noq
             del kwargs
             raise AssertionError("A loaded PyTree unexpectedly read its archive again")
 
-        # keyword-only-exempt: library-callback=SimulationEntryAllocations.__call__
+        # keyword-only-exempt: library-callback=SimulationEntryAllocations.with_written
         def forbidden_write(
             self: SimulationEntryAllocations,
             *,
@@ -774,13 +820,13 @@ def test_pytree_completed_cache_and_copy_bank_admit_before_next_dispatch(  # noq
 
         with monkeypatch.context() as patch:
             patch.setattr(archive, "_read_and_verify_leaves", forbidden_read)
-            patch.setattr(SimulationEntryAllocations, "__call__", forbidden_write)
+            patch.setattr(SimulationEntryAllocations, "with_written", forbidden_write)
             with pytest.raises(ExecutionPlanningError):
                 entry._materialize(
                     template=None,
                     template_snapshot=declaration,
-                    array_writer=owner,
-                    array_copier=owner.copy_solution_leaf,
+                    array_copier=owner,
+                    host_uploads=True,
                 )
         assert requested == [True, True]
         assert snapshots == [True]
@@ -797,8 +843,6 @@ def test_pytree_completed_cache_and_copy_bank_admit_before_next_dispatch(  # noq
         assert _StatefulPersistenceTree.emitted_leaves == []
         assert _StatefulPersistenceTree.unflatten_count == 0
     finally:
-        if owner is not None:
-            owner.close()
         _StatefulPersistenceTree.reset()
 
 
@@ -823,10 +867,10 @@ def test_owned_artifact_store_refuses_unknown_entry_before_override(
             self,
             *,
             template_snapshot: archive._CanonicalArtifactTemplate,
-            array_writer: native_module.CanonicalArrayWriter | None = None,
-            array_copier: native_module._ArrayCopier | None = None,
+            array_copier: native_module._ArrayCopier | None,
+            host_uploads: bool = False,
         ) -> Never:
-            del template_snapshot, array_writer, array_copier
+            del template_snapshot, array_copier, host_uploads
             effects.append("snapshot")
             raise _UnadmittedAllocationError("Unknown snapshot override executed")
 
@@ -840,7 +884,9 @@ def test_owned_artifact_store_refuses_unknown_entry_before_override(
         )
         unknown = UnknownEntry()
         with pytest.raises(_UnadmittedAllocationError):
-            unknown.materialize_from_template_snapshot(template_snapshot=declaration)
+            unknown.materialize_from_template_snapshot(
+                template_snapshot=declaration, array_copier=None
+            )
         assert effects == ["snapshot"]
         effects.clear()
         store = ArtifactStore(frozendict({ref: unknown}))
@@ -852,13 +898,11 @@ def test_owned_artifact_store_refuses_unknown_entry_before_override(
             materialize(
                 ref,
                 template_snapshot=declaration,
-                array_writer=owner,
-                array_copier=owner.copy_solution_leaf,
+                array_copier=owner,
+                host_uploads=True,
             )
         assert effects == []
         assert unknown.load_state is LoadState.UNLOADED
         assert original.load_state is LoadState.UNLOADED
     finally:
-        if owner is not None:
-            owner.close()
         _StatefulPersistenceTree.reset()

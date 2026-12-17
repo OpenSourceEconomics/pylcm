@@ -2,7 +2,6 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from functools import cached_property
 from typing import Literal
 
 import jax.numpy as jnp
@@ -40,6 +39,38 @@ class ModelTime:
 
     stages: Stages = ()
     """Each stage of a period, in order, with its regimes; empty for one stage."""
+
+    def __post_init__(self) -> None:
+        # Attributes rather than fields: equality, hashing and fingerprints read
+        # the three fields above, of which these are functions.
+        object.__setattr__(
+            self,
+            "_stage_of",
+            frozendict(
+                {
+                    name: position
+                    for position, (_, names) in enumerate(self.stages)
+                    for name in names
+                }
+            ),
+        )
+        n_stages = max(1, len(self.stages))
+        if self.ages is None:
+            values = jnp.arange(self.n_steps // n_stages, dtype=jnp.int32)
+            labels: tuple[UserAge, ...] = tuple(range(self.n_steps // n_stages))
+        else:
+            values = self.ages.values
+            labels = self.ages.exact_values
+        object.__setattr__(
+            self,
+            "_values",
+            values if n_stages == 1 else jnp.repeat(values, n_stages),
+        )
+        object.__setattr__(
+            self,
+            "_exact_values",
+            tuple(label for label in labels for _ in range(n_stages)),
+        )
 
     @classmethod
     def from_inputs(
@@ -84,35 +115,20 @@ class ModelTime:
         """The clock of periods, one step per period."""
         return ModelTime(n_steps=self.n_steps // self.n_stages, ages=self.ages)
 
-    @cached_property
+    @property
     def stage_of(self) -> frozendict[RegimeName, int]:
         """The position of each regime's stage within its period."""
-        return frozendict(
-            {
-                name: position
-                for position, (_, names) in enumerate(self.stages)
-                for name in names
-            }
-        )
+        return vars(self)["_stage_of"]
 
-    @cached_property
+    @property
     def values(self) -> Int1D | Float1D:
         """Coordinates indexed by step."""
-        if self.ages is None:
-            values = jnp.arange(self.n_steps // self.n_stages, dtype=jnp.int32)
-        else:
-            values = self.ages.values
-        return values if self.n_stages == 1 else jnp.repeat(values, self.n_stages)
+        return vars(self)["_values"]
 
-    @cached_property
+    @property
     def exact_values(self) -> tuple[UserAge, ...]:
         """Exact public coordinates, with no float conversion."""
-        labels = (
-            tuple(range(self.n_steps // self.n_stages))
-            if self.ages is None
-            else self.ages.exact_values
-        )
-        return tuple(label for label in labels for _ in range(self.n_stages))
+        return vars(self)["_exact_values"]
 
 
 def _validated_stages(

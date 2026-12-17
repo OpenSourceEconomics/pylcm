@@ -18,6 +18,7 @@ from numpy.typing import ArrayLike
 from _lcm import dtypes
 from _lcm.egm.nbegm_step import _NBEGMQueryStep, _OwnedNBEGMQueryStep
 from _lcm.params import processing as parameter_processing
+from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.solution import nbegm
 from _lcm.typing import FlatParams
 from lcm import Model
@@ -132,7 +133,9 @@ def _source_files(
     original_step: _Step,
     original_solve: Callable[..., SolutionResult],
     original_simulate: Callable[..., SimulationResult],
-    original_process: Callable[..., FlatParams],
+    original_process: Callable[
+        ..., tuple[FlatParams, SimulationEntryAllocations | None]
+    ],
 ) -> dict[str, str]:
     expected = (
         (fixture, fixture),
@@ -423,7 +426,9 @@ def _create_step_observer(
 
 def _create_model_observers(
     *,
-    original_process: Callable[..., FlatParams],
+    original_process: Callable[
+        ..., tuple[FlatParams, SimulationEntryAllocations | None]
+    ],
     original_solve: Callable[..., SolutionResult],
     original_simulate: Callable[..., SimulationResult],
     active: dict[str, str],
@@ -436,7 +441,7 @@ def _create_model_observers(
     calls: list[_Invocation],
     save: _Save,
 ) -> tuple[
-    Callable[..., FlatParams],
+    Callable[..., tuple[FlatParams, SimulationEntryAllocations | None]],
     Callable[..., SolutionResult],
     Callable[..., SimulationResult],
 ]:
@@ -447,8 +452,8 @@ def _create_model_observers(
         self: Model,
         params: UserParams,
         **kwargs: object,  # noqa: PAN001 - forwards the method's keyword options
-    ) -> FlatParams:
-        result = original_process(self, params, **kwargs)
+    ) -> tuple[FlatParams, SimulationEntryAllocations | None]:
+        result, array_writer = original_process(self, params, **kwargs)
         solver, operation = active["solver"], active["operation"]
         key = (solver, operation)
         if key in processed:
@@ -464,7 +469,7 @@ def _create_model_observers(
             calls=processed_calls,
         )
         processed[key] = result
-        return result
+        return result, array_writer
 
     # keyword-only-exempt: library-callback=lcm.model.Model.solve
     def observe_solve(

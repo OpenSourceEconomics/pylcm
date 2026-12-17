@@ -205,29 +205,35 @@ def _compile_surface(
     )
 
 
-def bind_feasibility_surfaces(
+def bind_feasibility_surfaces[O](
     *,
     program: NBEGMFeasibilityBoundaryProgram,
-    bind_literal: Callable[[float], ScalarFloat],
-) -> tuple[BoundFeasibilitySurface, ...]:
+    bind_literal: Callable[..., tuple[ScalarFloat, O]],
+    owner: O,
+) -> tuple[tuple[BoundFeasibilitySurface, ...], O]:
     """Bind every literal threshold of one program while its kernel is built.
 
-    `bind_literal` materializes a literal, a flag read as `0.0` or `1.0`, at the
-    precision of the kernel being bound, so no Python number reaches the traced
-    boundary resolution.
+    `bind_literal(value=..., owner=...)` materializes a literal, a flag read as
+    `0.0` or `1.0`, at the precision of the kernel being bound, so no Python
+    number reaches the traced boundary resolution; it returns the literal with
+    the owner that holds it. The surfaces come with that owner.
     """
-    return tuple(
-        BoundFeasibilitySurface(
-            threshold=(
-                bind_literal(float(surface.threshold.value))
-                if isinstance(surface.threshold, Const)
-                else surface.threshold
-            ),
-            feasible_side=surface.feasible_side,
-            includes_boundary=surface.includes_boundary,
+    bound: list[BoundFeasibilitySurface] = []
+    for surface in program.surfaces:
+        if isinstance(surface.threshold, Const):
+            threshold, owner = bind_literal(
+                value=float(surface.threshold.value), owner=owner
+            )
+        else:
+            threshold = surface.threshold
+        bound.append(
+            BoundFeasibilitySurface(
+                threshold=threshold,
+                feasible_side=surface.feasible_side,
+                includes_boundary=surface.includes_boundary,
+            )
         )
-        for surface in program.surfaces
-    )
+    return tuple(bound), owner
 
 
 def feasibility_axis_boundaries(

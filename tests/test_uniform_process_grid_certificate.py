@@ -75,9 +75,11 @@ def test_uniform_controls_preserve_both_historical_mutation_populations() -> Non
     # Making the process supports a value deleted binding_cleanup_omitted (one
     # value holds supports and bindings, so one cleanup control covers both) and
     # failure_lifetime_cycle (the value holds no reference to its owner).
-    assert len(uniform) == 35
+    # Making the entry owner a frozen value deleted grid_cleanup_omitted: its
+    # supports are released with the last value that holds them, by no statement.
+    assert len(uniform) == 34
     assert _name_digest(uniform) == (
-        "34eaa483392270c425f4a03dd58f813b375a52c07b9e452896ef36f419b36857"
+        "4fbdcb296d5bf23c480f11f539555cad118f1a659b918b1155f2853ee3236336"
     )
     assert not set(uniform) & (set(registered) | set(supplemental))
     assert set(direct_flow._UNIFORM_PROCESS_SOURCES) <= {

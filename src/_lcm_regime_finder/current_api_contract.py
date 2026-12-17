@@ -27,7 +27,7 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = 'e81ab7e52505be333c4d82eeba5077d4c9ee9472dd37dbce42da128eea630333'
+_TRANSITION_FILE = '44b8a5f7c2af0f2fa69e4e3a3147cf8a981e8b7ed40b1e26b01ff252c09a95ed'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`; the
@@ -81,7 +81,9 @@ _AUTHORITIES = frozendict({
           '02253c66a4e8e3418f4302994f3baba69d5cbdb9ada4b51aae85babed3509279',
           'c206386ea47f44ad74992d44099afdad07723538f6cc8e25829247d15ce01f5a',
           '6b61c1555294edd1251709de1a6e3a98bee71bdbadc6675132ea003c098dfa35',
-          'a4f434fb66144e1a7dd7431ba55b4999a621f425c4453c8553ef042092fb0b9e')),
+          'a4f434fb66144e1a7dd7431ba55b4999a621f425c4453c8553ef042092fb0b9e',
+          '243b20c3974aef2f46327ccd2c9c40f2886ddd4b8dba0eb1711295ebe6d47a0c',
+          '6b6057e060bfd342b67d6d2f736a222d24c73aab9b1495293c639da5e5e1ad2d')),
         ('46d796380a1afe65bf0c94fe9264db510394599c4a34f2adcfd949e94849c5b5',
          ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',)),
     ),
@@ -117,6 +119,8 @@ _NATIVE_CALL_SOURCES = frozendict({
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('a4f434fb66144e1a7dd7431ba55b4999a621f425c4453c8553ef042092fb0b9e',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
+        ('6b6057e060bfd342b67d6d2f736a222d24c73aab9b1495293c639da5e5e1ad2d',
+         'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',
          '991053e32d97e7ea21bf0cb93648389d63d2cb6133e858de90074786457ed618'),
     }),
@@ -131,7 +135,7 @@ _CONVERTER_SOURCES = frozendict({
     'as_canonical_float': 'ef6ed4b3697c23cb57c944670ecdee2982143e2517e21a891cd289001b62b2b9',
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
 })
-_CONVERTER_FILE = 'aaac9a8cfceeebf3d1e52fcfbf23b86a12f0b1bc3049ef4bb7db8a8ded2af786'
+_CONVERTER_FILE = '6d69b7a5c73cd112a16c3af2d447c6cbceea6ecc4030e513fe7bac1b1184815c'
 _TEMPORAL_FILE = '79607678f1c17dee0636985471d15f12841fd1b52c3e53a25ca4d5c4abf079f7'
 _TEMPORAL_FACTORY = 'd02518d4dc773dfd14f399d4dba039cc188240313946a1d8e3b47b0d9b426100'
 _TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
@@ -565,7 +569,8 @@ def inspect_native_first_array_return(
         return None
     try:
         source = Path(filename).read_bytes().replace(b'\r\n', b'\n')
-        if hashlib.sha256(source).hexdigest() != '581ff6f28b29a4a056bb072579518709555fb1b4a55bf6bd547690b1aa327bc7':
+        if hashlib.sha256(source).hexdigest() not in {'581ff6f28b29a4a056bb072579518709555fb1b4a55bf6bd547690b1aa327bc7',
+                                                     '267390f2ad59623f29f443742fde518c91c2a51877eb2ec408add615e292e6df'}:
             return None
         evaluator = _native_array_alias_evaluator(alias, native_typing, source, filename, name='ValueND', dtype_name='Shaped')
         if evaluator is None:
@@ -865,7 +870,8 @@ def inspect_native_floatnd_alias(value: object) -> dict[str, JSONValue] | None:
         source, file_hash = _source_file(filename)
         _, array_hash = _source_file(array_filename)
         if (file_hash not in {'581ff6f28b29a4a056bb072579518709555fb1b4a55bf6bd547690b1aa327bc7',
-                             '5335c3c4cdfdcc48c231bd7ba3e44285d93be331242d77404d7778f977fe6c99'}
+                             '5335c3c4cdfdcc48c231bd7ba3e44285d93be331242d77404d7778f977fe6c99',
+                             '267390f2ad59623f29f443742fde518c91c2a51877eb2ec408add615e292e6df'}
                 or array_hash != 'e63908f56c995f24cbed97d9ba820c8b5fd98bc0301dfb4095cde3ab7d5dd1e4'):
             return None
         from _lcm.solution import fingerprint as numerical

@@ -139,7 +139,7 @@ from _lcm.typing import (
 )
 from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.dispatchers import map_over_leading_axis, productmap
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError
 from lcm.shocks import Discrete
 from lcm.typing import (

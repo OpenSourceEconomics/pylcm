@@ -23,21 +23,9 @@ solves identically under either solver and the agreement tests keep their
 meaning.
 """
 
-from types import FunctionType
-
 from lcm.typing import ContinuousAction, ContinuousState, FloatND
 
-# Marker naming a declaration, readable through the wrappers the DAG applies.
-FIXED_FORM_ATTRIBUTE = "lcm_fixed_form"
 
-
-def _declared(func: FunctionType) -> FunctionType:
-    """Stamp a form with its own name so the solver can recognize it."""
-    setattr(func, FIXED_FORM_ATTRIBUTE, func.__name__)
-    return func
-
-
-@_declared
 def liquid_law_from_savings(
     *, savings: FloatND, return_liquid: FloatND, income: FloatND
 ) -> ContinuousState:
@@ -58,7 +46,6 @@ def liquid_law_from_savings(
     return (1.0 + return_liquid) * savings + income
 
 
-@_declared
 def liquid_law_from_resources(
     *,
     resources: FloatND,
@@ -84,7 +71,6 @@ def liquid_law_from_resources(
     return (1.0 + return_liquid) * (resources - consumption) + income
 
 
-@_declared
 def cash_on_hand_with_subsidy(*, liquid: ContinuousState, subsidy: FloatND) -> FloatND:
     """Return `liquid + subsidy`.
 

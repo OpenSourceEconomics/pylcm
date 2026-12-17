@@ -24,8 +24,10 @@ from _lcm.regime_law import RegimeLaw
 from _lcm.solution.dcegm import _BoundDCEGM
 from _lcm.solution.negm import _BoundNEGM
 from _lcm.typing import ActionName, FunctionName, RegimeName, StateName
+from _lcm.utils.containers import in_message_order
 from _lcm.utils.functools import array_result, get_union_of_args
 from _lcm.variables import from_regime, get_grids
+from lcm.exceptions import ModelInitializationError
 from lcm.phased import Phased
 from lcm.regime import Regime as UserRegime
 from lcm.solvers import DCEGM, NEGM
@@ -334,10 +336,27 @@ def _annotation_of_arg(
     """Return the annotation the regime's functions use for one argument.
 
     Falls back to `"FloatND"` when no function annotates it.
+
+    Raises:
+        ModelInitializationError: If the functions annotate the argument
+            differently; the error names each function and its annotation.
     """
-    for func in functions.values():
-        annotations = ensure_annotations_are_strings(get_annotations(func))
-        annotation = annotations.get(arg_name, "no_annotation_found")
+    annotations: dict[str, str] = {}
+    for function_name in in_message_order(functions):
+        annotation = ensure_annotations_are_strings(
+            get_annotations(functions[function_name])
+        ).get(arg_name, "no_annotation_found")
         if annotation != "no_annotation_found":
-            return annotation
-    return "FloatND"
+            annotations[function_name] = annotation
+    distinct = sorted(set(annotations.values()))
+    if len(distinct) > 1:
+        listed = ", ".join(
+            f"'{function_name}': {annotation}"
+            for function_name, annotation in annotations.items()
+        )
+        msg = (
+            f"The argument '{arg_name}' is annotated differently by the regime's "
+            f"functions ({listed}). An argument has one annotation across them."
+        )
+        raise ModelInitializationError(msg)
+    return distinct[0] if distinct else "FloatND"

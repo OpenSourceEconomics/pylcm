@@ -4183,6 +4183,90 @@ def _invert_euler_over_rows(
     )
 
 
+def _case_interval_ranges(
+    *,
+    breakpoints: Float1D,
+    jump_positions: tuple[JumpPosition | int, ...],
+    last_interval: int,
+) -> tuple[tuple[IntND | int, ...], tuple[IntND | int, ...]]:
+    """First and last interval of each continuous case between the jumps.
+
+    Interval `i` is `[breakpoints[i-1], breakpoints[i])`. Breakpoints that compare
+    equal in the working format form one group; the intervals between them are
+    empty. Every jump ends its left case at the last interval before its whole
+    group and starts its right case at the first interval after it, so a case reads
+    its cash-on-hand, and extends it linearly past its edge, only from intervals
+    that hold liquid on its own side, wherever the jump sits in the group. Between
+    two jumps of one group the case's range is reversed and its liquid mask
+    `[b, b)` is empty, so it offers no candidate.
+
+    Args:
+        breakpoints: Sorted ascending liquid breakpoints, length N.
+        jump_positions: Indices of the jump breakpoints, static or traced.
+        last_interval: Index of the last interval, N.
+
+    Returns:
+        The cases' first intervals and their last intervals, J+1 each.
+
+    """
+    groups = tuple(
+        _tie_group_edges(breakpoints=breakpoints, cut=breakpoints[position])
+        for position in jump_positions
+    )
+    return (
+        (0, *(past for _first, past in groups)),
+        (*(first for first, _past in groups), last_interval),
+    )
+
+
+def _neighbouring_breakpoints(
+    *,
+    breakpoints: Float1D,
+    cut: ScalarFloat,
+    below: ScalarFloat,
+    above: ScalarFloat,
+) -> tuple[ScalarFloat, ScalarFloat]:
+    """The nearest breakpoints strictly below and strictly above `cut`'s group.
+
+    A one-sided continuation read at a cliff is bounded by its neighbouring cliffs.
+    A breakpoint coincident with `cut` is not a neighbour: it would bound the read
+    to an empty segment. `below` and `above` stand in where no breakpoint lies on
+    that side.
+
+    Args:
+        breakpoints: Sorted ascending breakpoints, at least one.
+        cut: One of the breakpoints.
+        below: The bound when no breakpoint lies below `cut`.
+        above: The bound when no breakpoint lies above `cut`.
+
+    Returns:
+        The lower and upper neighbour of `cut`.
+
+    """
+    n_breakpoints = breakpoints.shape[0]
+    first, past = _tie_group_edges(breakpoints=breakpoints, cut=cut)
+    return (
+        jnp.where(first > 0, breakpoints[jnp.maximum(first - 1, 0)], below),
+        jnp.where(
+            past < n_breakpoints,
+            breakpoints[jnp.minimum(past, n_breakpoints - 1)],
+            above,
+        ),
+    )
+
+
+def _tie_group_edges(*, breakpoints: Float1D, cut: ScalarFloat) -> tuple[IntND, IntND]:
+    """Index of the first breakpoint equal to `cut` and one past the last.
+
+    Equality is the working format's: breakpoints one ulp apart are distinct and
+    the interval between them holds that ulp of liquid.
+    """
+    return (
+        jnp.searchsorted(breakpoints, cut, side="left"),
+        jnp.searchsorted(breakpoints, cut, side="right"),
+    )
+
+
 @overload
 def nbegm_unified_step_savings(
     *,
@@ -4275,7 +4359,8 @@ def nbegm_unified_step_savings(
     case's range — and the case is masked to its liquid interval. Each case adds
     its hard-borrowing corner. The cases plus corners merge by the branch-aware
     upper envelope. The pure-kink budget (no jump) reduces to the same answer as
-    `nbegm_multi_interval_step_savings`.
+    `nbegm_multi_interval_step_savings`. Coincident breakpoints form one group (see
+    `_case_interval_ranges`): which of them carries the jump does not matter.
 
     Args:
         cont_value: Expected continuation value at each savings node.
@@ -4308,10 +4393,12 @@ def nbegm_unified_step_savings(
         policy, each on `liquid_grid`.
 
     """
-    last_interval = coh_slopes.shape[0] - 1
     n_cases = len(jump_positions) + 1
-    case_starts = (0, *(position + 1 for position in jump_positions))
-    case_ends = (*jump_positions, last_interval)
+    case_starts, case_ends = _case_interval_ranges(
+        breakpoints=breakpoints,
+        jump_positions=jump_positions,
+        last_interval=coh_slopes.shape[0] - 1,
+    )
     case_stride = 4 * (savings_grid.shape[0] + liquid_grid.shape[0])
 
     # The expected marginal already carries `dR/ds`, so the Euler inversion reads
@@ -4347,8 +4434,8 @@ def nbegm_unified_step_savings(
             consumption
         )
         # The first case opens at the lower grid edge and the last closes at the
-        # upper edge; interior case edges are the adjacent breakpoints, gathered at
-        # the (possibly per-cell traced) jump positions `start - 1` and `end`.
+        # upper edge; interior case edges are the jump coordinates, gathered at the
+        # (possibly per-cell traced) breakpoints `start - 1` and `end`.
         lower = -jnp.inf if case == 0 else breakpoints[start - 1]
         upper = jnp.inf if case == n_cases - 1 else breakpoints[end]
         in_case = (liquid_endog >= lower) & (liquid_endog < upper) & (~degenerate)
@@ -4947,6 +5034,8 @@ def nbegm_unified_step(
     side of every jump plus the hard borrowing corner; all merge by the
     branch-aware upper envelope.
     The pure-kink (no jump) and pure-jump (slope-1) budgets are special cases.
+    Coincident breakpoints form one group (see `_case_interval_ranges` and
+    `_neighbouring_breakpoints`): which of them carries the jump does not matter.
 
     Args:
         next_value: Next period's value on `next_liquid_grid`.
@@ -4988,15 +5077,18 @@ def nbegm_unified_step(
     """
     reads: NBEGMChildReads = ()
     n_breakpoints = breakpoints.shape[0]
-    last_interval = coh_slopes.shape[0] - 1
     jump_positions = tuple(j for j in range(n_breakpoints) if jump_mask[j])
+    n_cases = len(jump_positions) + 1
     jump_breakpoints = (
         breakpoints[jnp.asarray(jump_positions)]
         if jump_positions
         else jnp.zeros((0,), dtype=breakpoints.dtype)
     )
-    case_starts = (0, *(p + 1 for p in jump_positions))
-    case_ends = (*jump_positions, last_interval)
+    case_starts, case_ends = _case_interval_ranges(
+        breakpoints=breakpoints,
+        jump_positions=jump_positions,
+        last_interval=coh_slopes.shape[0] - 1,
+    )
     case_stride = 4 * (savings_grid.shape[0] + liquid_grid.shape[0])
 
     if continuation_read is None:
@@ -5044,8 +5136,8 @@ def nbegm_unified_step(
         marginal_endog = coh_slopes[endog_interval] * preferences.marginal_utility(
             consumption
         )
-        lower = -jnp.inf if start == 0 else breakpoints[start - 1]
-        upper = jnp.inf if end == last_interval else breakpoints[end]
+        lower = -jnp.inf if case == 0 else breakpoints[start - 1]
+        upper = jnp.inf if case == n_cases - 1 else breakpoints[end]
         in_case = (liquid_endog >= lower) & (liquid_endog < upper) & (~degenerate)
         interior = mask_dead_candidates(
             endog_grid=liquid_endog,
@@ -5091,13 +5183,11 @@ def nbegm_unified_step(
             cliff = breakpoints[jump_idx]
             # Bound each one-sided continuation read to the segment between this
             # cliff and its neighbour, so close cliffs don't bridge.
-            prev_limit = (
-                breakpoints[jump_idx - 1] if jump_idx > 0 else liquid_grid[0] - 1.0
-            )
-            next_limit = (
-                breakpoints[jump_idx + 1]
-                if jump_idx < n_breakpoints - 1
-                else liquid_grid[-1] + 1.0
+            prev_limit, next_limit = _neighbouring_breakpoints(
+                breakpoints=breakpoints,
+                cut=cliff,
+                below=liquid_grid[0] - 1.0,
+                above=liquid_grid[-1] + 1.0,
             )
             for side in ("below", "above"):
                 kink, kink_reads = _boundary_targeting_coh(
@@ -5778,9 +5868,11 @@ def _recurring_jump_case(
     n_boundary_branches = 0
     for j in range(n_cliffs):
         cliff = jump_breakpoints[j]
-        prev_cliff = jump_breakpoints[j - 1] if j > 0 else liquid_grid[0] - 1.0
-        next_cliff = (
-            jump_breakpoints[j + 1] if j < n_cliffs - 1 else liquid_grid[-1] + 1.0
+        prev_cliff, next_cliff = _neighbouring_breakpoints(
+            breakpoints=jump_breakpoints,
+            cut=cliff,
+            below=liquid_grid[0] - 1.0,
+            above=liquid_grid[-1] + 1.0,
         )
         for side in ("below", "above"):
             kink, kink_reads = _boundary_targeting_branch(
@@ -5883,8 +5975,12 @@ def _jump_aware_interp(
         limit_at = jnp.asarray(limit, dtype=grid.dtype)
         # Bound each side's stencil to the interval between adjacent cliffs, so a
         # one-sided limit never extrapolates across a neighbouring jump.
-        prev_limit = breakpoints[j - 1] if j > 0 else grid[0] - 1.0
-        next_limit = breakpoints[j + 1] if j < n_bp - 1 else grid[-1] + 1.0
+        prev_limit, next_limit = _neighbouring_breakpoints(
+            breakpoints=breakpoints,
+            cut=limit,
+            below=grid[0] - 1.0,
+            above=grid[-1] + 1.0,
+        )
         left_at = _bounded_limit_below(
             grid=grid, values=values, limit=limit_at, prev_limit=prev_limit, n=n
         )

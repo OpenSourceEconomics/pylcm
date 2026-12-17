@@ -55,7 +55,9 @@ logsum and taste-noise helpers are pinned too.
 # ruff: noqa: E501
 
 import ast
+import builtins
 import copy
+import functools
 import hashlib
 import json
 import sys
@@ -157,6 +159,20 @@ except ModuleNotFoundError:
 
 
 try:
+    from module_bindings import (
+        binding_form,
+        binding_statements,
+        free_name_binding_errors,
+    )
+except ModuleNotFoundError:
+    from tests.candidate_certificate.module_bindings import (
+        binding_form,
+        binding_statements,
+        free_name_binding_errors,
+    )
+
+
+try:
     from checked_dc_selection import select_checked_dc_runtime
 except ModuleNotFoundError:
     from tests.candidate_certificate.checked_dc_selection import (
@@ -253,7 +269,6 @@ CONTINUOUS_GRID_SOURCE = "src/_lcm/grids/continuous.py"
 PIECEWISE_GRID_SOURCE = "src/_lcm/grids/piecewise.py"
 PROCESSES_INIT_SOURCE = "src/_lcm/processes/__init__.py"
 PROCESS_BASE_SOURCE = "src/_lcm/processes/base.py"
-PROCESS_IID_SOURCE = "src/_lcm/processes/iid.py"
 PROCESS_AR1_SOURCE = "src/_lcm/processes/ar1.py"
 PROCESS_AR1_ON_NODES_SOURCE = "src/_lcm/processes/ar1_on_nodes.py"
 LCM_GRIDS_SOURCE = "src/lcm/grids.py"
@@ -349,7 +364,7 @@ SOLVE_PENDING_WORK_SOURCE = "src/_lcm/execution/pending_work.py"
 NATIVE_VALUES_SOURCE = "src/_lcm/solution/native_values.py"
 NATIVE_ARCHIVE_SOURCE = "src/_lcm/persistence/solution.py"
 STRUCTURAL_BLUEPRINTS_SOURCE = "src/_lcm/solution/structural_blueprints.py"
-SHARED_CACHE_SOURCE = "src/_lcm/utils/shared_cache.py"
+SHARED_CACHE_SOURCE = "src/lcm/_solver_api/shared_cache.py"
 
 _ACTION_GRID_SOURCES = (ACTION_GRID_SOURCE,)
 
@@ -554,7 +569,6 @@ _CERTIFIED_CORRIDOR_SOURCES = (
     PIECEWISE_GRID_SOURCE,
     PROCESSES_INIT_SOURCE,
     PROCESS_BASE_SOURCE,
-    PROCESS_IID_SOURCE,
     PROCESS_AR1_SOURCE,
     PROCESS_AR1_ON_NODES_SOURCE,
     LCM_GRIDS_SOURCE,
@@ -595,7 +609,7 @@ _SOURCE_SEALS = {
     "src/_lcm/egm/continuation.py": "119973c3d85177674f63e0e34b3f848eaa32abc1209d562dfb55892788d91c27",
     "src/_lcm/egm/dcegm_query.py": "51921071fed5e8ccf6ba843e415cad9254416e9e8ab00e9a0452b1211a831a01",
     "src/_lcm/egm/dcegm_query_model.py": "5900aa7c3d566a92a75c63415484edf284c5544c09da153199cf373b7d558705",
-    "src/_lcm/egm/regime_introspection.py": "8ac627d99acb5c303d498bd4dfe00f1f26ba7eb185001dc2570c6a6074aa85e6",
+    "src/_lcm/egm/regime_introspection.py": "34a907ce9ec670d320d4939741abb53b973d31bfa75fe811eecb25f6a2dde690",
     "src/_lcm/egm/step.py": "edc1892f078e1ab3b11cd3b9fffd7aa8e1828520be432a52884ef9422237d36d",
     "src/_lcm/egm/step_core.py": "4c915148ef723ccdc91ebd25e5fa3e2e7aa7911d83793e085991c20d401dbc4b",
     "src/_lcm/solution/dcegm.py": "3dfa98c6cfd7a9a7378f6058d873ece5f26c9251fd3f81515ef80795a9c9a90d",
@@ -613,35 +627,35 @@ _SOURCE_SEALS = {
     S02__LCM_EGM_BUDGET_SOURCE: "49891e63ef3f8be0b02b538dde19c52051f0d529360aee305f711d464abf2813",
     S02__LCM_EGM_CARRY_SOURCE: "add220d0c53d0b5b2cb8a5adb502f90aaad5fe739132271fab7c4921c7ab12ac",
     S02__LCM_EGM_QUERY_DATA_SOURCE: "3292f84cf2c67bbbcd0ea64ccac06537977cbc6901e09a176bf33094e4fd9e5f",
-    S02__LCM_REGIME_BUILDING_Q_AND_F_SOURCE: "9a5198b1082a9fe3144f06dc7268f77d06b9a22a7caef2968f9cfab783968f1c",
+    S02__LCM_REGIME_BUILDING_Q_AND_F_SOURCE: "c75c9d6fea346471551dca38e08cc7c172b0a22427f041fd7b0ca6a962460dff",
     S02__LCM_SIMULATION_AGENT_PARALLEL_SOURCE: "2fe3b8b8079a97c64f77551ba39e5ce924970a997d1dcef87a48288c1a64445a",
     S02__LCM_SOLUTION_EGM_SOURCE: "183e1ea1758f47f2a2ff4f4116b2a194f10fdad834f0d1c7c4027ecea827d394",
-    S02__LCM_SOLUTION_KERNEL_OUTPUT_SOURCE: "72e7a13a7a66249578ac71fbff02b20b8e46021fa6328310a17929438384f737",
+    S02__LCM_SOLUTION_KERNEL_OUTPUT_SOURCE: "94db2b236dec7dae067ba724820e7b6427df760dd71b422625278c437f19b491",
     AGE_BOUND_NORMALIZATION_SOURCE: "9e89145a1faeebc2a51221df8eec756290d2ca4df468728b924607cf1a949c21",
     DYNAMIC_BOUND_SOURCE: "68a56a974e3851ee69fb5abdc84a3a2886cffa93f50519860d011bb3b566cbce",
     POST_DECISION_BOUND_SOURCE: "4ff8b8c7b64be2395c821acb5f328765c7a9ac2c5198fd0b2be3960227837f6c",
     BOUND_PROOF_SOURCE: "b001df34cfbeff170c40f7d052de76408508e03b50395531d77122ae4279d72a",
     BOUND_NORMALIZATION_SOURCE: "b8120b70c94512290b77cc66c64072289f1006b704fab138a9492236f38a523a",
-    USER_REGIME_BOUND_SOURCE: "478534e0699bbf92d2883a0652b58bdbc2ab736fad3e98ed0f53c9a2bb3d711a",
+    USER_REGIME_BOUND_SOURCE: "b76c13455172b0ebb409973f5c5fd454cdbef9183fa19fc9e390ade05bcc2af4",
     LIQUID_BOUND_DECLARATION_SOURCE: "fc3fce925d627b04f6e5b890828c887e8caf8af23ffb7152be98f7b2cf346e4a",
     FEASIBILITY_SOURCE: "a12ee5c91a436140bc5d4066de666331a5f515fd6a64ae1cb1ac30a17679a3cf",
     ACTION_GRID_SOURCE: "1b58968012a3afa04baf8f2afdc8b9372abf7756c29f9f32d0ba6c8834b72476",
-    SUPPORT_TRANSITION_CHECKS_SOURCE: "9fbfade9732f497c903d1705a1b5853ebb2cc31e828496c2451a30315e1f18b5",
+    SUPPORT_TRANSITION_CHECKS_SOURCE: "c79c932f324e68e940fb9a28c2bd738b5868345317d4e77265562cae3e5206c3",
     SUPPORT_DIAGNOSTICS_SOURCE: "cb0cc50b5a4cb012b9435d8c68aba07ba4558b41325ce639a01d4e5f5890f33f",
-    SUPPORT_PRECONDITIONS_SOURCE: "f7608ddcd329ed950d908783cd86c6fa13d08b2d96655529ca9e17fed61febf0",
-    SUPPORT_AUTHORITY_SOURCE: "445f4a1e90bdd09109751878d103ee3800220bb2dede777136c02842778040fe",
-    SUPPORT_FINGERPRINT_SOURCE: "f15875cd4457eb29d5ee631684ef8ccf477c7b52efc8fd32f6400407e1a9d46a",
+    SUPPORT_PRECONDITIONS_SOURCE: "e256c674cea99546d214b2790607bb790ae2aa7876cafbfd3aa42d5b04440fdd",
+    SUPPORT_AUTHORITY_SOURCE: "fde7c80b772666142906cf104c65142bfa361f4e87428095c69c40fa64d54940",
+    SUPPORT_FINGERPRINT_SOURCE: "1d7e527eeee3b77f4e8de39b82cc6c548c1d2cec6a112852635d10868a98ede8",
     UNIFORM_PROCESS_GRID_SOURCE: "7ab7cd30bffa6b99e189b00a6a0f7c8b4b69b30ba9ef134c014ce43a8ff2528e",
     EAGER_STAGE_SOURCE: "08fe68cab844ecc8fd85ee5ffe7fc4142aabb7869ebf4029dbfbfc63ac517903",
     PROCESS_GRID_RESOLUTION_SOURCE: "9c273e5300163f63a70c62d2dd145abbaec33fa7c542d665086e504265aa6198",
-    NATIVE_VALUES_SOURCE: "8e2e9ad29068852baf9464af7dfdf1b62b75f8c881dd7c065175635d8d26e882",
-    NATIVE_ARCHIVE_SOURCE: "066436186097b9de3564d19f980fe58810ddc847fb72a867ff2ea594db59c205",
-    STRUCTURAL_BLUEPRINTS_SOURCE: "9662527b208d03907efd6d1cde0fb175ebb7c5902b6e08fd60d06c1bd38bb619",
-    SHARED_CACHE_SOURCE: "8bf1927ffd6d66eaebd3bd03875a1e683a7fd3fc812cdc6855f8f2f1ea70024f",
+    NATIVE_VALUES_SOURCE: "e88d37f7ca7e1bd08fe163679013fb318be8011669f483e772465d570ab55460",
+    NATIVE_ARCHIVE_SOURCE: "1a983b270d5167a716cd2fa72e77fd7be1faae08ef0d09cdc62aeb8826a6989a",
+    STRUCTURAL_BLUEPRINTS_SOURCE: "5b106438f690f377b9ec63e3a40351cc4d39d1d6eb3da1cb884e9eb2e626bcb9",
+    SHARED_CACHE_SOURCE: "9a6fc76fe864e85ad7857365cb7530af3e825553c4e84c2213ca7a7a0dc70920",
     SOLVE_PENDING_WORK_SOURCE: "57f7b7a038b46e3bf7ac58abe129da261fdda48eae5bfd1280fa7236a32449fe",
     EAGER_CORE_SOURCE: "6ec1783865a2be321bc00df48e9e45065fa5619e33e02c07c2a894245a1e3bc8",
     RUNTIME_SHARDING_SOURCE: "13f6b68846532c6631f27db1c84b47f6c866a992e037dfd8e40c791c16f50f90",
-    COMBINED_ABSTRACT_PROGRAM_INPUTS_SOURCE: "c8557f91e529099a37b769ede21f335e4f83c94fd0a418353db62a3d2b9457f2",
+    COMBINED_ABSTRACT_PROGRAM_INPUTS_SOURCE: "1cd56f79246ab8bc011534470d00139cdd346f025c5754463feedb6b492b4ec6",
     COMBINED_ASSEMBLY_SOURCE: "dfbe9fcedb7bde3f0e237c313725ca57279a5b77d5d7d6c9ecb0c9d278a2189b",
     COMBINED_CHUNK_ADMISSION_SOURCE: "a0c7a3d945e8a398283b6087faec65a6314dea56b352c4c8d3f3ea056401e6e9",
     COMBINED_CHUNK_OFFLOAD_SOURCE: "53ea762fc6997422847047b80f4d5cc75af443f1341a2029e81fc99030248193",
@@ -650,26 +664,26 @@ _SOURCE_SEALS = {
     COMBINED_CHUNK_PROFILE_INVENTORY_SOURCE: "b19ed20b0d0bd1995450a4e282e4e941aed049e9007dcaea0c514b29ce1e6d5f",
     COMBINED_CHUNK_PROFILES_SOURCE: "7141391caffe172f2f46c0654441b303817ab5bbc00e8572116a6b643efbc0e5",
     COMBINED_DIAGNOSTIC_OPERATIONS_SOURCE: "0c5ab49791b2b3e4e8dda1f36913bc218fd04b7bd66b21943213717a6eca693d",
-    COMBINED_FORWARD_PROGRAM_PROFILES_SOURCE: "b329da3f24432403b2b6dbdbde10b14b040e3c2fd5b4d7a19a7b1cafb94a90a4",
+    COMBINED_FORWARD_PROGRAM_PROFILES_SOURCE: "cfbf7ae2480f71bcc9856914f314557fb5601c51c3ad907c42ed1ef53346439f",
     COMBINED_POPULATION_OPERATIONS_SOURCE: "aa0cd1df7f87f84743b0a1d2d29674e188a143acf48aad077dc87c126314da2e",
     COMBINED_PROGRAM_ARGUMENTS_SOURCE: "b35bb12233c75bbb7166a8e751746d9d6d6245403a0ec679cb478c5d488a3861",
     COMBINED_SOLUTION_COPIES_SOURCE: "ffa65b56d520f8e3eb696804db4d89f759336ea36f0fdf9216690d463aeca58b",
-    COMBINED_RESULT_SNAPSHOT_SOURCE: "bfbb1331c84fd65e2e6f20ab36666e06a97972217553a5c362b990a7224a1c2e",
+    COMBINED_RESULT_SNAPSHOT_SOURCE: "bd4ba7394e21f67da156838c2508339c7fab026fe833b94e7b1f8b6c6c522144",
     COMBINED_VALIDATE_V_SOURCE: "8ef10fa06261d4347d5921b9ea9837a63adc39e358dfa95a3ee1987abd737660",
     COMBINED_LOGGING_SOURCE: "e2c2e5c8c9bbc14afd743db5f851465eec6ca7c7cf574c8ce167cfcf5d783f5b",
-    COMBINED_AUTHORITY_SOURCE: "178b5351fd4865a95b73f597ed73aba23eee2114fd8b0e54e7bf5a59253e8da9",
-    COMBINED_ENTRIES_SOURCE: "6676247ba57ab7770d11dc9e5bb8756521d461dd3c423793572e0acb25d78caa",
-    COMBINED_STORES_SOURCE: "4acc6bb6529d852bc18be8f4c7f7c1005d1a3eb2b3e311116d6677a0c1b69e5e",
+    COMBINED_AUTHORITY_SOURCE: "eb28c995a42c615615882fb2be135a01b7491b50d34c76b684015b62ef18cb28",
+    COMBINED_ENTRIES_SOURCE: "18e2beb5d483ae3ac15fe51e2da307254d68992bf32c1d39aebe9ebe20eaecf4",
+    COMBINED_STORES_SOURCE: "ad9ebfbe018212f5905836515cdcfabc2ac3f58e8ba081dbc1351026321fd544",
     SIMULATION_POLICY_PROGRAMS_SOURCE: "f164e84e98980b290e7962707cb241813d33f931a1515b6210ad19b99dd81b87",
     PUBLISHED_POLICY_SOURCE: "7b31b503c2f5f6c0019caf83a582e5935c7db4e78aad5cf0f74798bd99e90a40",
-    SIMULATION_ENTRY_ALLOCATIONS_SOURCE: "b8c7cbdd43909a33ce4d74212bfd4af1bdf8a2275f22dac0dcfff41c608da561",
-    NBEGM_SOURCE: "a723fbdb73e38009f68f35f0711b01df8892c9f4ef8c50870e307435af198021",
+    SIMULATION_ENTRY_ALLOCATIONS_SOURCE: "d9ac50d9523822952e8970ba2aeb1e29641df2909dfa6025348b00329dd9699d",
+    NBEGM_SOURCE: "e4e1f9fe1a80b22d7395af60dd37811ed5e8fa8c7268efac6d4dd232b4b91bc9",
     CONTINUATION_ARGUMENTS_SOURCE: "f83ef040d338ac48cd8e8de945d01d63ccf6ca2a2c960f50e8fbf0a4fabd681d",
     SIMULATION_TASTE_STREAM_SOURCE: "95a136e3d359a87ee4c9003713669f0712e821bd720dfcd3ee66314a7f044935",
     SIMULATION_MEMBERSHIP_SOURCE: "963664d6e5f651f67dcad8ef6c3489fb3a1b3683abaac5780b3f6dba0afc9212",
     COMPILER_INPUTS_SOURCE: "92c4660bd76b393c552606e5cecf6687967c3ccfb2e07992bea0264f38798a7f",
     SIMULATION_OPERANDS_SOURCE: "47bc7d8e89f8f3f422bff37b04401b1539a64ad85170f977390af86a4892cd09",
-    SIMULATION_HOST_SOURCE: "06b38094895dab0207e8e599596d1cdb0913d02d057a23a65492fee6cb9fbd24",
+    SIMULATION_HOST_SOURCE: "bdd8c353d60e01bbaa6c01b70e6e2aa31240c14e8d1b6510db88178e358814a7",
     SIMULATION_MEMORY_SOURCE: "cc6b36c4a603d74fd7efe389aed62664692950c80df843369946c66cc2d68bbc",
     SIMULATION_PERIOD_INPUTS_SOURCE: "dfdd2db20d9e6f804b6616de191358e8d9e687a7e19f5a0ec752dfded7e86f8d",
     SIMULATION_REPLAY_INPUTS_SOURCE: "3749ed7976dbf09ecd3c5eea4ac050677239066e4c0f6248e582010096f4fff6",
@@ -680,25 +694,25 @@ _SOURCE_SEALS = {
     SIMULATION_RESIDENCY_SOURCE: "e83769875b2bb2e6bd44b0aa0d82da4fe2ae2a8558b8ef720ba2af83f49231f0",
     SIMULATION_GATED_ROUTING_SOURCE: "bf2283251186ddb37303c9038501e2ea0cf7ad5a55628b0b5610f9a43f95090b",
     VALUE_TOPOLOGY_SOURCE: "e76ef0fe8990eb191a491be6a0cdf35fb82befa0c391d063a237267332b4965f",
-    RETAINED_BUFFERS_SOURCE: "01af43cb05c501c7283d35f9b85729014a420c465560f83a55b485f68fb2d395",
+    RETAINED_BUFFERS_SOURCE: "f331d80ae6ed0996be3d6f3bd28d8a7c488bb7f6d38c392631c5d548e5b84b1d",
     SCHEDULER_SOURCE: "340dace15436db579a46d524e8139ab5578ad5b7e6c06b37d9256cba2d2332fd",
     LIVENESS_SOURCE: "4226138a1da37ca9bf2e6fb874727f8d81b380a5ebae18abcaae33a2dded612b",
     CONTINUATION_READS_SOURCE: "14f65433f9d89d2901865fc486e193d92d9c97db9ec02d3032f130f5304f14b2",
-    WORKSPACE_PLANNING_SOURCE: "3cef3475402a0e74d193fdd17e380c1af1fa3ce0058f9d98856623ba7be504f1",
-    SIMULATION_PROGRAMS_SOURCE: "524a8b794829afb72cdcf2bf77cd819ffd8d958afe42d2f4af98fc427a6640b3",
+    WORKSPACE_PLANNING_SOURCE: "69542beaf64d033cbf8db88a449f9419ddcbdffbaa7f46b83304d5b9eba78972",
+    SIMULATION_PROGRAMS_SOURCE: "2b1481d35cee3122490535b0e61dc0d7f3c9ecee05b7b4a2f87e632a3bb55152",
     SIMULATION_PROGRAM_TYPES_SOURCE: "135ec11dc6993cfc134753b35ed6df1f738f7deb0fb7a252d3c48bcc0a8feee8",
-    SIMULATION_RUNTIME_SOURCE: "8b6c5d76b825673d1b98ff8b53f14d53f8d3b65671bc2228b52e269f2f70e768",
+    SIMULATION_RUNTIME_SOURCE: "f6de8b4a6d1ea8eb256f3e69f6b0e92c8977ef095745551e567ecbd0e4ebfd69",
     LOGSUM_SOURCE: "e12061dd4f0f0176324182a2eb875cb6ebe4b97174091c597d46a622df93ff1b",
     ARGMAX_SOURCE: "eccb5bec3d09bf3386091437dc2e23132d0b65f68d2ac46391a8da6926722a2b",
     COLLECTIVE_SOURCE: "32e52ff15b9bb3c1fb4aca7d9f524f94779182f41ade3df048b995579bf9b388",
     MAX_Q_SOURCE: "3cffd7ef0e0428366c519d73d1f074bcc4190a93371d9949087ab05f56ea4b71",
-    PROCESSING_SOURCE: "a70c28d57b6590232d01c9fcdc0d7834a941d55272e8deae8e82321dab17bef8",
+    PROCESSING_SOURCE: "321b3529d0886a0a19ba9ebd506b171bc797a34cfc661ed19b99cfbfb7cf67a4",
     GRID_SEARCH_SOURCE: "e9df98ba746bc7a5c07fa1adc7d5658c7d7fb656b516e1b4d8b069ad4ad1e55a",
-    CORE_PROGRAM_SOURCE: "d3c7e4353677fa6fad463c6682402eee4ae8bbf73c8882821dff2200c5e11a7d",
+    CORE_PROGRAM_SOURCE: "8f33bb6e2b9fb99ffe6646e1100cfe3ee251f25fd096f39372322e62ada1f4bb",
     OUTPUT_LAYOUT_SOURCE: "7b06879d050cb5c608db1efaca3dab8c3a04bcdea09b3b9b45ddc393fba5bd3d",
     VALUE_TRANSFER_SOURCE: "95bc1e8e529f3ec62f33393f5ac68bcc458557e825efcc72ff456209f73442b5",
     FOOTPRINT_SOURCE: "63c62e16d164385d62d4be513045db68c447b7ea7e53e82e14ac71005e06bfc9",
-    INTERNAL_OUTPUTS_SOURCE: "744f04d857e92060272220f11f167aa905eca044bba4254ed58c850669ab2ff5",
+    INTERNAL_OUTPUTS_SOURCE: "2c084c8af5f276cd430fcbf6ffefeaf3eca551fac611ae3658a03522af53ea9f",
     ACTION_STREAMING_SOURCE: "7340990c7657263082eb91e0ab046eca03d2761b27b050566c65f45b9414a5e2",
     ACTION_REDUCTION_SOURCE: "bb61d2f5e9b8688fff218d2dd5f126b6f1fc45615036a87da40ecdb53573161e",
     COLLECTIVE_ACTION_REDUCTION_SOURCE: "828d0569b071704516d99a766f7c681b2278770ebaac231c27acc409dfdf1d8a",
@@ -709,43 +723,42 @@ _SOURCE_SEALS = {
     PROBABILITY_SOURCE: "beb2f017cf9c1ffc155701bb5c8f099b0ffbe49f204b0aa53745f69373724ada",
     ENGINE_SOURCE: "f1d2f2a6bead657ff6f7e1abc29a56f9cec84b33b204491c6a620128e3636557",
     STATE_ACTION_SPACE_SOURCE: "e3987c2da4c3ae9320156ae9101e6c67ecf0b4371ff42af67688cb55973426be",
-    SIMULATION_SOURCE: "af3b1065a526d2208f2b6ff9f0872dfa2cf3d6285b2ef1c4f31ed577d1c4c610",
+    SIMULATION_SOURCE: "8c886334fd952560fa4ac84438bfeab4c2f853a2058b9d600306cdb79f0fa22f",
     SIMULATION_TRANSITIONS_SOURCE: "0b5f26d4e6df16f1614b76a50842762ff66e64f8c64cdca46bb48746f1d94c7e",
     SIMULATION_COMPILE_SOURCE: "898e187adca3a5ca41831faaf5e11cca8c58e2cae92942c2b3deb6cbeb1816a8",
-    MODEL_SOURCE: "588ede01ac3202366b4fa3990ac3506b31de364eab7bc7e76259411c308e54a7",
+    MODEL_SOURCE: "f643b5fa4e14a8bf29d26d2cd1a820723c8e97fc0e5828502ff126baa2f96062",
     SOLVER_API_SOURCE: "84b5ca689c21b2715a1fc18ec6e8fd1573c55c27c841651b6f93e125dd81443b",
-    BACKWARD_INDUCTION_SOURCE: "af7fc3cb2ff5ad777bb371abbb32694da104cd55e6f3b432846d14baf0fc4e64",
-    PERIOD_REPLAY_SOURCE: "40e382a5ae8880d76b19216430c26b3010f15ac6c6fd30401364fc93fff40f10",
-    INITIAL_CONDITIONS_SOURCE: "3c5573084d4a0ee51d0c493055adf8c7a4b36977e809e81ca46ccb402adbd21b",
-    RESULT_SOURCE: "323cf15d089d6ba71ef01424074a52de21651343e4bd3fd7aaf3e8cd7c767d85",
+    BACKWARD_INDUCTION_SOURCE: "d71bfa11387760de00dc3d3159294e6e882102967134c3cfaeb4461c67c8dec3",
+    PERIOD_REPLAY_SOURCE: "dc185db7c41eff5b1f6c204b3b83a95ed45e240f5e0bc0173a1d36d729d702ef",
+    INITIAL_CONDITIONS_SOURCE: "4e33f8d5fd41db06bce4174b2682327fb2281696e418d4db0fcbf1812a4557a0",
+    RESULT_SOURCE: "29504fdf2ce0b608166437e7b4ca1dded37f26367803c5c36e54e5672aa698b3",
     RESULT_DATAFRAME_SOURCE: "e8f71517fa0af2df1f135f495edbc318c727f87f339cd57af88e6c36f2bda16b",
-    RESULT_METADATA_SOURCE: "74e25482ffdd837e392471ec30202e9ff0edaf107797c6adb04ead3addde50c9",
+    RESULT_METADATA_SOURCE: "1bde2ee875bbb4b40b1d6da96802083d6f58e3e894fcfc00f6c455261cfb2b67",
     ADDITIONAL_TARGETS_SOURCE: "a4dba9bc001c4c43f96d8bf97794ad0baa8e2da2cd57a3e5fd48107c11b97c9f",
     SIMULATION_RANDOM_SOURCE: "5298cd5e589e1d4a6d630326efaeebe9da81d5c742501c871ff73cad9e7928ea",
     FOLD_ZERO_SAFE_SOURCE: "f5555202874e514a33026a5e0d8a96fa153dcd378468316927fb88f355765650",
-    SOLUTION_CONTRACT_SOURCE: "a67b35baabd6f79a3881edc14a4572ee1adf23ff4f5783e84e6b4299d8d74a31",
+    SOLUTION_CONTRACT_SOURCE: "6c7b5363093b114d95f270670729b7264e9b5c4c65622a5ab92cdb2b5f19cc4a",
     GRIDS_INIT_SOURCE: "a3b489f06a70dc3604b6d46f7e085a3b2fd7747b5788855c4c9859a0c6341f50",
     GRID_BASE_SOURCE: "2d9c7f1a0827f3ca172417a2ee2bf60b15c9ccb3dcedf3a94fb502e2d57538de",
     GRID_COORDINATES_SOURCE: "b4e39028df9514ac4f2195d6f2136fb299d7f96c2884938ef46b0c3d02cdd91c",
-    DISCRETE_GRID_SOURCE: "81233de109e53881437d696f39f359c1b4815818aef34e1c24c19e764c51edf1",
+    DISCRETE_GRID_SOURCE: "880b5876acb0ebe38cef82e37fd18277a6d4f53948ea062f9dd43d217ad69bf4",
     CONTINUOUS_GRID_SOURCE: "1b0668d833e77064ea6aa8bc768232fa4c75985be5bde7ae938bfc9f905b8b65",
     PIECEWISE_GRID_SOURCE: "c7f4e4e41866860ce6f9d7c8d89f4d3b01c8c749b4e6b7da0851f6a402a0c6ff",
     PROCESSES_INIT_SOURCE: "fbce6ed4c889cf4c30f5242c142b4dcf2fa9e186b75cd17be1557f827abff00a",
-    PROCESS_BASE_SOURCE: "fef8afdb17f1bc34e0552741ffc56654f34f515c0f1de0d4ee8c0d474ce57dc7",
-    PROCESS_IID_SOURCE: "e0d080e517d786db8c67304cbb63d6c5d3678a2d72a02ce83a8cb683b5127cd0",
+    PROCESS_BASE_SOURCE: "3a5b7b1dcc0f42c1ad2f0de2b684fe44efd65f4605eabaeb399520a101b209a8",
     PROCESS_AR1_SOURCE: "0c914854f3bde803cca8c1311448ee74802eddb24312acded8d98ac29d41b2b3",
     PROCESS_AR1_ON_NODES_SOURCE: "1da6c847824d8ca4afc8d4c06235b987163fcc89791c4ab71f913d0b07f1c292",
     LCM_GRIDS_SOURCE: "55694ac666f4c7becef0d8dbcd816a1f4af9ee403824b37bf8f89d09b3b895d1",
-    LCM_PROCESSES_SOURCE: "4e60f34287b7e30cc7cd1409af051893277d098ed0182841cf34bcd7c28ab786",
+    LCM_PROCESSES_SOURCE: "5a947ba3fa27cfab7b47208315e9bfdef42954e0106a866e294442c2f72fd67d",
     LCM_STATE_CONDITIONED_SOURCE: "1a513e7a504a7ce8adcbfd256022d9617b31670181b6b75ca98b262af3935bc1",
     VARIABLES_SOURCE: "ce0078b02b6844d8aaaf6df44b02c81eee5d09d5327f18e18f68894f7c41ad64",
-    PARAMS_REGIME_TEMPLATE_SOURCE: "d5c5cd316ba3ef5920d3a9508b60a308d2707e3d743061d744de236c45ae50f2",
-    PARAMS_PROCESSING_SOURCE: "5cf2f4f4d4725e3405961815498fe1cb321c77089b5b33d4307eff49d909fc42",
-    DTYPES_SOURCE: "aaac9a8cfceeebf3d1e52fcfbf23b86a12f0b1bc3049ef4bb7db8a8ded2af786",
-    LCM_TYPING_SOURCE: "581ff6f28b29a4a056bb072579518709555fb1b4a55bf6bd547690b1aa327bc7",
+    PARAMS_REGIME_TEMPLATE_SOURCE: "c6a71c3a54266f074cddbe95df9dc285a5ddcdd5bfbdcce6969ad4e4e4d01406",
+    PARAMS_PROCESSING_SOURCE: "46eed239f458a7947ed4b440afa3300f22da3699532099699d3c76e2fea09826",
+    DTYPES_SOURCE: "6d69b7a5c73cd112a16c3af2d447c6cbceea6ecc4030e513fe7bac1b1184815c",
+    LCM_TYPING_SOURCE: "267390f2ad59623f29f443742fde518c91c2a51877eb2ec408add615e292e6df",
     NAMESPACE_SOURCE: "4b235ac066df7269dc19b05de30380a538c6337e14cfa3e7961d48f0219e692a",
-    PANDAS_UTILS_SOURCE: "c19f5b36e22a484e22ace6298ea4b556fcded16ba33053f3bfbd87b0e120344f",
-    MODEL_PROCESSING_SOURCE: "8fa3038d5ec90900c550c77ea6e5baaf6154d76f8c4db3b41bceb9c8bd4f1f52",
+    PANDAS_UTILS_SOURCE: "a9edb7f0e37ed8f2f4ec7005fca71b912f32f8adb29749a8c288ccaff4d2e7fa",
+    MODEL_PROCESSING_SOURCE: "6756ac5ecc70cc13f3aa9a9a1ea7b92355cf7cc00af35eb6efafaf88be8a4d2d",
     "src/_lcm/egm/upper_envelope/__init__.py": "2615b9a364b7ca1c927ca68b752cff17b318268adddbb2c234c145ed59c196d8",
     "src/_lcm/egm/upper_envelope/segment_envelope.py": "bb6357aba8ec1bda844078d0bc44b880eff63b44bff8703fa5216c932fcb5f37",
     "src/_lcm/egm/nested_floor.py": "8983b037774946af7a90aa106268659a69963e2d8f5dd4b55c6f5532dd2dbb72",
@@ -753,21 +766,21 @@ _SOURCE_SEALS = {
     "src/_lcm/egm/adaptive_nbegm_producer.py": "cebef5c943abb0c3bee23b3d364c9ee1144c2e4f0d80b10f1fde54e9b02692da",
     "src/_lcm/egm/nbegm_query_model.py": "4a087b8ab5d3f337768870a0c9fa806845d6b97ecb36153ef298efef3d3bf58e",
     "src/_lcm/egm/nbegm_query.py": "405042be8a6caa02d9caa603ff4f8c76d51db1727f662d35a6371d3638d0b92e",
-    "src/_lcm/solution/negm.py": "e3d7ae618759b3e6a207fa772c78092e4b22022132eeabfec3ac6cbb1dbcaff8",
-    "src/_lcm/solution/nnbegm.py": "65151175e7885954d3e8f807c47856a1fc7813c5b61457371eaa11e1ba8a6daa",
+    "src/_lcm/solution/negm.py": "dbd380e1a49ae318075fd1a2a9599df02ae7255bf753cf59774267198760d0ef",
+    "src/_lcm/solution/nnbegm.py": "4661b6bfc1f1285ce00a2062f75ace4e374f4df8d56c7a1e55b9c716dc1f0370",
     "src/_lcm/egm/outer_candidates.py": "efb2b1b6b091d32ae3584ef8ad0f815cd2cf3573644f795e4f2abcc3e2749e4b",
     "src/_lcm/egm/outer_interpolation.py": "2b1ec6fe0de427f994df39abade21f38cd05317b0e50a80da95fad8dd24ce6df",
     "src/_lcm/egm/outer_refinement.py": "03f1fc3529d3ec003948d515940407118533799f966dc5ca7f4a1ec4329de109",
     "src/_lcm/optimization/golden_section.py": "9e76572097e0281e76e59c0b7b430929cc9147754354780a6321f500bcd53f85",
     "src/_lcm/egm/upper_envelope/query.py": "c555477ccb82c30b5ef4b037b3bffb7867664963da0304479e16e3726bce4487",
     "src/_lcm/utils/counts.py": "6a601490a8d16f729a619efaa6d203326102d70b25433b3d112e5219b9fbb526",
-    "src/_lcm/egm/nbegm_step.py": "e1f9933509fbd63f9347169cf0a37da622385bfb2cd501725f01e9510b310090",
+    "src/_lcm/egm/nbegm_step.py": "062431ebf3ffa5a8b3633cf62d4cdc8c44b6aacd506edc379eea58c5cd23792d",
     "src/_lcm/egm/nbegm_segments.py": "658a74ca40e3da1c025c3d03e0f8bf695feb45953113521a4700f2c1d1890505",
     "src/_lcm/egm/framed_arithmetic.py": "f4b1fa68cc765fc1450222f7370256306d22b92a6488b40c3575e98f44e43877",
     "src/_lcm/egm/ez_kernel.py": "1cbc9e887fcb5916c16ca4a93a8f1855eee4885760892e16e7ab564a85b95d00",
     "src/_lcm/power_mean.py": "c6765430269abadea3d46196071be20173411632836848b73844b9a8c833b60c",
     "src/_lcm/simulation/random_address.py": "8ae34699a5f1f2c9f04467cd51023f5bb229f92b45d45eeeaa83d447d7b0d598",
-    "src/lcm/shocks.py": "e76cb97c9dec2b95ba5fe4151dbf053d196a08c885a168216bcd36a2d678637d",
+    "src/lcm/shocks.py": "ccf4ce4d7b5e8ed2733eeb1390a95d22f34ff41c77fa3b8edd6cee2adfad8e19",
     "src/_lcm/shock_overrides.py": "da01dd13430d31d60dd01f3d5cf59e1234f2a334ae53bfa08b1f2c9ec2433ba7",
     "src/_lcm/simulation/current_iid_overrides.py": "2122c03b9199f5529123f81d1836c006aeb8355e9ff68c03f77e6c4007c24813",
 }
@@ -780,9 +793,9 @@ EXPECTED_SUPPLEMENTAL_MUTATION_COUNT = 94
 EXPECTED_SUPPLEMENTAL_MUTATION_NAMES_SHA256 = (
     "7608b456ddbde38de63537034bbecdfdaa3f443b84ced77ed1e6ea1a558679ba"
 )
-EXPECTED_UNIFORM_PROCESS_MUTATION_COUNT = 35
+EXPECTED_UNIFORM_PROCESS_MUTATION_COUNT = 34
 EXPECTED_UNIFORM_PROCESS_MUTATION_NAMES_SHA256 = (
-    "34eaa483392270c425f4a03dd58f813b375a52c07b9e452896ef36f419b36857"
+    "4fbdcb296d5bf23c480f11f539555cad118f1a659b918b1155f2853ee3236336"
 )
 
 
@@ -794,10 +807,10 @@ EXPECTED_UNIFORM_PROCESS_MUTATION_NAMES_SHA256 = (
 # that no family selects is a verifier error rather than a silent no-op.
 _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
     "src/lcm/shocks.py": (
-        "c90a6345f291b6693214cd2e4f0f8ee4759432a3fad04f6f55447395affc39b1",
+        "7e7616e35b252662ac44b7ff6147f7c59be9f31e2a6b0854b42675ca603a5a02",
         {
-            "BaseInnovations.__post_init__": "2c6b9e0388e21acbf93a4d021d85426818cd0bba0dbdd8decfc28dc88f504160",
-            "PhysicalValues.__post_init__": "5a739e8b85689156dc779d3824b77210ce77f68908067310a47ad47ca33fb27d",
+            "BaseInnovations.__post_init__": "cd0f21f4bc475607eb08754b66bf2358801f9aeae39c011f1f832959f5daba05",
+            "PhysicalValues.__post_init__": "197659855833cd6e1e432cb4b591d34825b74814c7a8a557d3215b66c0fc6b85",
             "ShockGroup._correlation_factor": "7da55119c17739dcbf16d5c8a8a7ffe96ac0c89adc30709103d95b6ba77fefa9",
             "ShockGroup._has_identity_correlation": "1e25f2dda842a05bddee592d8af5c8b2468cc2c13492c8a39da9e345ac9e4faf",
             "ShockGroup._realise": "3cf776a5646e204bd5ea3a5d470c83e6c1f8fe67a85481bcbdd7d33ca0207d54",
@@ -950,7 +963,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     "src/_lcm/solution/contract.py": (
-        "54c384d139e514ddf8a136d06e41e63bd07a09ae2d661bd742d0a768710aed6e",
+        "fefeb04e798dbc193828e46f071f3e64ec61e8c4a89f096cf5513b06c5ac497f",
         {
             "SolutionKernels.__post_init__": "912d8964292f775063febd9b04fd1ca3bc519ee0206c3ed0d35724eeb4b8261a",
         },
@@ -1010,9 +1023,10 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     USER_REGIME_BOUND_SOURCE: (
-        "e555b9aacc6d3246cc37f633f68229fcaac0b46f09c178ccb44c7bbbf3f037fd",
+        "527cba26a619ddbaa915980e34b5cb3a649ff8d2749e69348471ff6481510804",
         {
-            "Regime.decomposed_functions": "e7676c10389d0ff6a11879cbde6f60b99a75c45abc5dc0ea0f4eba5bd06a0546",
+            "Regime.decomposed_functions": "fe6314f38e5ef3efc951791944268b3e7354fd27a73b48224ee12faa5d639752",
+            "Regime._decompose_functions": "0198268a2169038ca6e6326b310f7e9194ec155fd3aed50b15841c3cd26c887e",
             "Regime.decomposed_constraints": "c2eb0670d4915b052ca3c633e74fe6f1ac4412fb7e98ef89deada53a8babcc86",
             "Regime.get_all_functions": "a1c4884afb9dd2bc1b05f7604fc78dc14fc8c55827d6c12a9eb5146fe33d38bf",
             "Regime._restore_floor_sources": "69769741b760abcada212f118e95506de0d69c49d9f3634d78f2affad9ea1b8f",
@@ -1065,59 +1079,66 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     PANDAS_UTILS_SOURCE: (
-        "2a2c1facc48532ed5ecfcf1a73245d03aebf5d5daf0dd889611be9eafcc281e9",
+        "1ae0e5295f4e5fa87ca88f9794c290146781cfda8838b4df264ea6504f79c2ad",
         {
-            "initial_conditions_from_dataframe": "0aa2ca9c8bd321304a2e1b1a4d07f54a2203dff7a4c8c29a792f0bcf80789907",
-            "_role_codes_from_labels": "2bd8597f1998aa1048bb346701543775711a4d85b996d32a74f73e0c8906f995",
-            "_write_pandas_array": "46cce9bf117f45d4100565ae0259d1ce7f0a2911eb7fa276f5e1809209b81ff0",
-            "convert_series_in_params": "12ceb8f867bf8cab380ce77bdb6eb05b4779e1f4c76ba5dfc963b2a868d54e32",
-            "_convert_param_value": "a09387875b1aaf6aaa15d5817a6ebb870b79805e9395d7ae53a5019077bdda40",
-            "array_from_series": "ace92bcee75753202ae661f1c1099da7679709a82c69041ed98cd7ba0906dece",
-            "_scatter_series": "8f16ff27beda2ee23f23787b6dba20ec3d84b6b10938eae55948c421fd4aba97",
+            "initial_conditions_from_dataframe": "0ca125046ec331548d871ed8f8c7fa1b09e4b966ccfa7e3ecf0703412aac8fcf",
+            "_role_codes_from_labels": "98290080f2adb24214512e81fdef58ea21da1828ab013110312d7459031d6aa3",
+            "_write_pandas_array": "1b3ce1eba81b1e1ac90bfad4220dc419e847caa1863ef5c32493bc7e455fdf95",
+            "convert_series_in_params": "a36ab39c00cf2305d01a1637c5beba66f5d2c35caa262fe19ed018ce24b97dd8",
+            "_convert_param_value": "1ceafe93a6c3ae6d87eaf75cc6de5d81bb8833d07fd104addae49364355fd75f",
+            "array_from_series": "6b795f49e8ac350553a36afe9c10b110836a3f0bef86a3c4888356c70f040bd0",
+            "initial_conditions_from_dataframe_with_writer": "5783ce9e62b2008b7b97bd51f2cbb2817ffc4e135937cb4efb83d55a3f7729be",
+            "convert_series_in_params_with_writer": "4fbbe86af4f9fe2287deb7fd6801b00fbad90ff1de01e7d109c53df8166bf0bb",
+            "_convert_container": "c608d8ef6cfb43986bf3d22dcc128beebc2644bd259f55bf394b452a159b6cba",
+            "_scatter_series": "aa76e3ddeed66e297d5db1720a9ef190522a5356dbcd04c5c34e43af4a1ee140",
         },
     ),
     LCM_TYPING_SOURCE: (
-        "0bd09c08635750ac5619ed5ab47116a0f3398baf265ed21b155e8c08678c7252",
+        "2da7badb02ee47b9519b28755800fa4d8a5d22ec6305fc5ab5d3d3471103ed3d",
         {
-            "CanonicalArrayWriter.__call__": "ab4060b11291a3531a1f286123881ab93d931dcb62c5c5f61948efee21298059",
+            "CanonicalArrayWriter.with_written": "dedd9c8f71dcba126393d7d1ff43f0d15e256c5a921ef8adec088fafd0493739",
         },
     ),
     DTYPES_SOURCE: (
-        "297ed4ebbf78d33c9e1bdbd44caf047fbcfb2b3fb8221ee7d89d3ceb71749b86",
+        "3311a87648bc7ff6993e1c9152728c65998cd8c652dae421fbe014243f67cafb",
         {
             "canonical_float_dtype": "080e8d16ca87a4a6d651cf4a05dd1553007fa00c07f678d6914b534643024890",
-            "safe_to_int_dtype": "35257f5156d6700d74037b99786a1626ad9a7c390e232834a45305a9e3762a82",
-            "safe_to_float_dtype": "c71c6b96c9e21832c21e1136614b2a1ebdabec37065553b2ebf9e512bae70544",
+            "safe_to_int_dtype": "af9441ea13e44d8623d84d07067d7adbf2c766c06feb464dd178f0f3629a770c",
+            "safe_to_float_dtype": "a3a157f5c432c2964d9df606fd0cec3c98d17679681e9f351277ac3c4c189ecb",
+            "safe_to_int_dtype_with_writer": "020a0ad9e2c8bac1d89761a2cd5fa78eb942f6d4761ec7e6e508826b8b6babea",
+            "safe_to_float_dtype_with_writer": "7c9a71afa9430ea9e37220768a412a55ead3ae085eaed1dc51d72c6d6ca97377",
         },
     ),
     PARAMS_PROCESSING_SOURCE: (
-        "d47f2c604dd8ba136b429b51f43cea6ed455b584ae0ed4931601cc3c6045aed6",
+        "f3f65e9c33e5e04e365f6624023344d165b678de181c33242744f14820b5568e",
         {
-            "cast_params_to_canonical_dtypes": "1726076e0a0861196a4b9f48a29485ceda3ebc8e55eae2f13226445ac3959afb",
-            "_cast_leaves_to_canonical_dtype": "a46da5ed6330159dd2b0f719f95f7bb7300e34cd1a51c69b58f8fd09473d953f",
+            "cast_params_to_canonical_dtypes": "dd71ed4228371fdad78e14e21a7fcd0fd6f7d8c901e969065cb4a9b15d8ef89d",
+            "_cast_leaves_to_canonical_dtype": "d1da83fc716e20c1325e4ea50141e68e57fff752c3be34c29550c76fd19e6631",
         },
     ),
     SIMULATION_ENTRY_ALLOCATIONS_SOURCE: (
-        "569bb18b704812ea3217d4a8cd9dd0f47fde25477c30235c86b443b09564173d",
+        "b0af6a8e66f8caa2791b52dc210c707152d0fd6a8baf9f8b5732fde6b6f8a49f",
         {
-            "SimulationEntryAllocations.snapshot": "2ef478415a23c96cd246d4e16a5867c72c5d7f6026bfddb8a63070ad535c56f1",
-            "SimulationEntryAllocations._set_stage": "361c0933f251b1238a1a8a0f1317ad5de2ab4a4bf9b164dfbe074fc009873080",
-            "SimulationEntryAllocations.solve_input_roots": "3321cd28451599162b2719c99e4b0a35f6f4763386214fd4c932b8a352933be1",
-            "SimulationEntryAllocations.__call__": "3517532f1d96582f724914a847dd5550521a063273aa1415e74364443c02e355",
-            "SimulationEntryAllocations.publish": "d5463579d778b3459ff9167ae75d6f82c00c4e6c2c83886f6b2a63bd241eb261",
-            "SimulationEntryAllocations.pad": "cdb3646fe8ad1ee2d378b90098daf073c87f0668a865374855262912b0d03f9e",
-            "SimulationEntryAllocations.update_solution": "d7e920deb5c9cddadc6a1709ec543dae87232e41d76c527d0d3ce6557e4258d4",
-            "SimulationEntryAllocations.close": "59a86d1a59be0b52c96cf2291be985d4523face8c9df2d1fb276a9bbb58e9502",
+            "SimulationEntryAllocations.snapshot": "b8dec8511cc4f7e1602ada64078c009db835225f8fb836ed3036d8c16a8c7eb2",
+            "SimulationEntryAllocations.with_stage": "7489add6a4db74d353b3983a509edd6f7885d311bb26305658c8c0c3aae5a387",
+            "SimulationEntryAllocations.solve_input_roots": "b409272139ea2056d22acf368ca82d8eccca2ea993e0795723b2b6ea84e43c61",
             "_pad_initial_leaf": "79b541bbf4496d758ebd10e77ba950627c8d33fd32238d0621c259c448fab953",
-            "SimulationEntryAllocations.place_solve_parameters": "b9e8a5c36e9b86854f80dddd68826a232205d2c5221945725834ef8b98a9042d",
-            "SimulationEntryAllocations.copy_solution_leaf": "ac45bdaae63a62db0475e80de85113b865065332a616d937e5c24ae880117679",
-            "SimulationEntryAllocations.release_foreign_copies": "53c47a6052bfb023ad47e3ea36ac35c9c82a92cd5e2f13c91a467865f2702084",
-            "SimulationEntryAllocations.__post_init__": "0edb38d5a908a338482b9b010def0881d116e9aa55ac93c630dec0761efda839",
-            "SimulationEntryAllocations.admit_process_supports": "f13c96f0eeb018ee343b5782438d4368c7bea0c3375aea6fedcd35dfa1a3abfb",
+            "SimulationEntryAllocations.process_grid_resolver": "dc0c7fbcea033dfd49fd0b3cf19a2fe63d5f5d91afdb48a30ccafcc56a31846d",
+            "SimulationEntryAllocations.with_process_supports": "0243040edcd5032c3560d0ebcba19dbac3b3a9dffbb53a60cd25eab99b871197",
+            "SimulationEntryAllocations.with_copied_leaf": "59f28cd42798d4b39ddf6ccd9809d9e5ba53d664bb4908489d187db4577899dc",
+            "SimulationEntryAllocations.without_foreign_copies": "c855cfff0b22e39340993596b09f2fe367257386e1692c4d0165c3c60b6796d6",
+            "SimulationEntryAllocations.with_written": "1eb1a6b8bdc128192ec10e51052924fe98f5eff13c0135567aa069d5b0473f16",
+            "SimulationEntryAllocations.with_published": "a0bd0e50941155067e33c6c823165092216d85c1a578a0f5b270ad8e1e42882c",
+            "SimulationEntryAllocations.with_padded": "c60874fc9c1d16d98ec10b6f0caccb2cb88fc32fbac9f2ea3e0a9d3ab0183ae8",
+            "SimulationEntryAllocations.with_solution": "f6c4bbf0df3339f4c47a58f93b1d4e307505bb4fce981bd656c78b7d51854922",
+            "SimulationEntryAllocations.with_solve_parameters": "11231f4fc329b6f0b84da3f83526944ad3a2d009140ee5e74f9c510a3d280df9",
+            "SimulationEntryAllocations.with_query_solve_parameters": "e075b3e7be48b7b091f5a0d2e9319652741637b1182178a6f1d5aca5053a4c2d",
+            "SimulationEntryAllocations.with_query_view": "38d310727b3e0e00d1cf923432f9741f8aeb8821eaba7c66ec653088b94e132b",
+            "SimulationEntryAllocations.replaced": "c043ff000ee1485bc0eb63bacbeaa5def8265e8297c5f939e378663665f8c813",
         },
     ),
     INITIAL_CONDITIONS_SOURCE: (
-        "d39345f13eaa6983d0f7fd9b3daa22a2aeb3b946575d163e5eec3466556a5054",
+        "bff72bdba177dd9b236104ace87c74e9f805972900c1590780a2f8d714a14711",
         {
             "validate_simulation_inputs": "8e269b36bbd07c46f331b9da7037aa328439582889d97388fcb7ee4b8b75b2c9",
             "_preflight_memory": "51abe31e93145a6309206947957d3fb73bd4c694e56700094e5b4f2f83721d3a",
@@ -1143,8 +1164,9 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_gather_feasibility_inputs": "056c4543eff9ee3d5b51dfb899c0fa1b8592f5ce2ccb5af24c8e3ce6e2de3e11",
             "_agent_feasibility_flag": "2f1a77d269fcda11790b55ed176c92747a883548e789f8f77abf806a20364582",
             "_constant_feasibility_flag": "01ebb7f6a04682121c33974ea7cbeef1288d3889904b3b2c2dda1fe1ab8d6f31",
-            "canonicalize_initial_conditions": "a8137de569c0cb1d708f2e73b3c86d48ca52bc50c72d2deb12d68f446d46c970",
-            "_admitted_continuous_carrier": "9abd05f164725450979d09a5fc1422e8bb61a5a5b61ce283ce50c3d1a6a57860",
+            "canonicalize_initial_conditions": "591db9e9d1990abd553f6e4a92d31af290263ec8e8775cccdfdc47ba13d1bd6d",
+            "_admitted_continuous_carrier": "4c006a136ab5ef1babd7251dcfd3ff8c8121b76d37ebf16f050743dd85044131",
+            "_CarrierWriter.with_written": "f210b3f9e8e77fbcf93166f6177ed89f896391dffba296680371fe92c6f3949c",
             "_build_admitted_initial_states": "95861591880c84479c2e7ad4ef56ff7083e098eecf16f27990da416ce3f7a961",
             "_cast_carrier": "32c3b77f6018ea7367f1154bb307bcdfc5ef03dc0a8554a9e86cb1c0c3c31a8d",
             "_fill_carrier": "a73e576c161908dd4d852abed155fc04fa57f9597fe3c8eb5810ea86e705515a",
@@ -1241,7 +1263,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     SIMULATION_HOST_SOURCE: (
-        "116884653cdbe99b8824ef09fb93437a7ca55796aa6b4f7c694db79ef28b0f18",
+        "d52dc7bac09558ecaa71635a73a35bc8831ee05577c58c4e1ea034ea78c46186",
         {
             "ProfiledSimulationOperations.dispatch": "db6ff837b6c62df97e7d9b628d53e080f0e8c895bd739390da2fb94111ff9c9c",
             "ProfiledSimulationOperations.compile_candidate": "3265831d0609e3fe7a85a969a46e89652add65343c51ce5f867b46be7ae34b9d",
@@ -1401,11 +1423,11 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
     RETAINED_BUFFERS_SOURCE: (
         "c3be9b8450493ab9749ceb2f038cf489431ff6660c69cedb78b8d72816d7f735",
         {
-            "retained_solution_buffers": "5b94bbbfd847f9e80179bdaa98f54dfdc87de656a9139888f1a5d18f23335236",
+            "retained_solution_buffers": "53ec264a3a42b986705068b3d0958b27e638a291e071356eba9dfc471e5aa82e",
             "_collect": "9a6a1caabc6bd55221a019112cd5191216df119cabe6f9108fbe0826fcfb9af0",
             "_children": "ec62f119deb445ea2b7f0c16de291b56a3d1bf676ce3cf884426c66716a2aacd",
             "_lazy_children": "aadfb9fdb882e89228b5796cdcf23aa46351e97d187798567eb76e498afcefd1",
-            "_authority_children": "0c1c88479aff88f87998a24b63411a01b5876834d2ce9b043032b0bfa93e0e6d",
+            "_authority_children": "b2583fbc85a8e681084c910e21e1d822529cdf42d20856afd5d3cd01c0c9aa96",
             "_reader_children": "a7841b47c190d248386bd38ab1324f41db7bbd6e8c6a9aea965fdee2b034b149",
             "_unsupported": "eb9f21d42e55b8138ab66c9dba327d786cc422aac6247d36abfbce598b01e9ec",
         },
@@ -1469,7 +1491,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     WORKSPACE_PLANNING_SOURCE: (
-        "f8647b4c1169e6ec2bdca324cb0352aaeca7c892d5029fdc764ac10b5ee0222f",
+        "68850b60f1b50edb2ff8922704fc512eb6efbe0f77b8d4030499a4fcb0d1afef",
         {
             "workspace_width_candidates": "25e95cd24f91e89c9ecdebea74864994dd2145806aeb50946357cb76d2046fab",
             "plan_workspace": "c8c6bae53ab7405104ae9e0ef76e0f3638ec8811254e8b2ce4f0a459c4d2ab41",
@@ -1479,7 +1501,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_validate_axes": "983e0203adf6f37fcd65a408fa1b0a42184353a063384f58ccec671766fa1286",
             "_validate_axis": "c374f63df681b39dd7aba5eddacfee4db3b7807cf7901122b118eb991e3ca780",
             "_validate_coordinates": "a5bf1eb7349b4bce77cb35f40dd6ac918097b4b9286885f49587e658f4d1ced5",
-            "_validate_fixed_widths": "4a0f54ba7d1feed03277053c25d8ce21922806191a600076ffa0f8b1c1b5e59f",
+            "_validate_fixed_widths": "efa327cdaa174016d1cee12c300c2db34fc52ba46689d8366eb44df8d5403dff",
             "_validate_budget": "8fa88a6633c1ddfd9f2aaf5f39a4a564301d270702e20755e1dd78866ec01a70",
             "_validate_resident_bytes": "d61d1a349bea19510f186bc8dcaa572e55557733ebf89d4b7ea4ca0e4e338fbd",
             "bootstrap_width": "d036e1f0a2c0b48f54d6b5cb92c0e22adab80dd9057d4dfd6d50da7172c69ab7",
@@ -1543,7 +1565,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
     COMBINED_FORWARD_PROGRAM_PROFILES_SOURCE: (
         "31cd113c979c8d808d7cc60c12813d2553a08208a6499ea6ea8a0e3cf590ab19",
         {
-            "profile_forward_unit": "5c188ce412fb55efdab4c85300b61e4d57f5ea3494301d041171470b52694765",
+            "profile_forward_unit": "c4768f68c6f01a78aa007d6b2534631c556d31ec41a1a8d3fbde5d4b3b00102b",
             "_descriptor_arguments": "8676655d432b72a3604aac99cf86c851d97102daabb26ed8ad1d5502d3623b19",
             "_has_descriptor_leaves": "7e0e5064ec6baa3359f91ae4748599cd451e641fa68118a9c50b217c29ab846d",
             "_profile_finite_decision": "07c91be10616b384acc8a829f7d1f74ee4579cf32f264ec5acb9c64ff1b56e1a",
@@ -1574,7 +1596,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         {
             "simulate": "368088f7ec90b67423214265e9e0d8544f31a0edc279749b2771cf73872d22e0",
             "simulate_with_progress": "ca427b4cfe3e4ef551d25f299ce47267a3048daff1423ca26f9405e969631b91",
-            "_simulate_regime_in_period": "119ada80b7e68cf5d58c9c50fa03bda6dfea1a63b9f0ff45134c8c0d1cc62cf5",
+            "_simulate_regime_in_period": "c9bf373bf444e99aa166f32ce55bd6271bdc29c51aedb918ad350ef4b058c1a5",
             "_execute_finite_replay": "a941e492da78b931c1849f7a9f58c5dde29288c06b9b9f53d0d6f1e7d8acd819",
             "_compute_starting_periods": "7d881c4c1348be6cc324f29720bceeca780bab5d79849536d31a03ba63441eec",
             "_concatenate_chunk_results": "91b23f5570831cbf0256425b992086569566ec1e0039b32e68332624729d33d4",
@@ -1596,34 +1618,35 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     MODEL_SOURCE: (
-        "a248cbbd3f8b2ef17aeb9f8f0a96ce0fb94fa4627b60b90b5bcd5a6e8d99ff23",
+        "c5403d72cb7b773bb1421f6ea7091c61b912109e5a5270bfd35c48e01d1a8864",
         {
             "_validate_sharded_state_capability": "13def48ab474b07a426e27ab3730402bceabf94c01c1ae08ed86d031a6774772",
             "_supports_continuous_sharding_vocabulary": "eed323d88521f750ec03f1b6d50c5a21a80e0d0af4e8b9adfd60edf703509a3a",
             "_supports_unsharded_continuous_process": "423ffa0887aa863ad744680906ba7480fc021be1bb450edd85e051655d5f79e6",
-            "Model.__init__": "fb1fdd33c24548df65fdc04be16be02ea8e5c54b65d748905c13fbee5c73d61f",
+            "Model.__init__": "e9dd07a5ec97411ceb230e8d372f7078843f7cafa753fca6b30096d001dac082",
             "Model.simulate": "b08ad46d1476ca15f9ede3b0a84bbea4cb0978b174ae7057bb8ecaeb585a0c96",
-            "Model._simulate_codes": "4697c05dd50896db68b73dbb759361f052d404c5656ba8e9b164bd78e1e9f664",
+            "Model._simulate_codes": "4edb2cb3d4884b2d8983f643b5172906731630e62b4d166569d567496b75357c",
             "Model._open_entry_allocations": "ef0e5078cd19cbf6455c08fe2526640c85525c28ae44f5b790bcdcb2007d96a6",
-            "Model._check_solution_result_structure": "ab7c97bfb2a331c3b25f5c2b35bb8cd929b11af5ca77ac91a6fd8b6eb11ae06e",
-            "Model._consume_foreign_solution": "ad89abeb6bf7b7d4c67bab733bad2e0c1c983369bffbf29b9a3074768f47c09b",
+            "Model._check_solution_result_structure": "d63967bdd0f5ad1c3d5a624e19dc91128019c62e87939af2f4798edeb9809143",
+            "Model._consume_foreign_solution": "27b299f4bd0bde4910e936f7e2a118af91bca74a3dc87d3086ab72d3514ff864",
             "Model._resolve_compile_batch_size": "cc8adc9e2b805a0dbbd5800232f1e6c03a6473fc453e6281be0469c9e887789d",
-            "Model._resolve_solution_result": "3e257472258f07d624e0031a55ff066f70adf4f9951c65af5338660a2589135e",
-            "Model._snapshot_solution_envelope": "22092b1ece3bfa1c651ab7ff39bfe5ca1cabfd586f4a0f65c78467db048a743d",
-            "Model._declared_solution_authority": "c488aac5a8ff962fdb7a92f9a852c96fbdacd0900920240eb2daf1d5a3087e60",
+            "Model._resolve_solution_result": "c6f7b7308cff83777904d372036d2cf190fb05d6ee060c40348c53191234cef0",
+            "Model._snapshot_solution_envelope": "66cae13f1fda59920c7141edaf3141bf0c1ce1fafd59b832ef1c8074d14c297c",
+            "Model._declared_solution_authority": "3334626e1b890c9fe789039d6fd8862b25c7a1aa7c8acc58ca20679bda3a3bf2",
             "Model._model_fingerprint": "9981a7d9894ea43569aee6349a64aec300822f3cff74b19b87a69128c636a454",
-            "Model.solve": "48694209cdd76f9764382c4c96b93c58e83a19d9daf0c87d22ce5ba042d68a55",
-            "Model._solve_from_flat_params": "6a540291d1e3729a082797f516c274d6e22ba1670200279a740c84388f5207e6",
-            "Model._solve_into": "a079d3edd61367e9ffaafd188f054afd62b02f21a6cf111412f25c0408045bb4",
-            "Model._solve_compiled": "6ab3a25c9839fc71bb167e5793776f9961b8207722829e35d26b3e8254d6f29e",
+            "Model.solve": "73b64a190d0f3b2e64799346bd9ddfc3026a0d7ad806e59224f3bf2d8246d492",
+            "Model._solve_from_flat_params": "61a42f83070b6ff9b8d38969fc0399bb688233614586d4d9c1aff3c0a4f8f14f",
+            "Model._solve_into": "7e1ce43a02c1be3696549e0ff75af082863fbcb9b22dae5b1b2159f8d18c90d2",
+            "Model._solve_compiled": "7a4568c0f46f13da92bfbd5cbb33b6e66b59226fb312b628939c72d61dba39e7",
             "Model._consume_owned_solution": "1e4f19e6d62abb7b1c275f2bb8a2ff5dacc78d500f3c484a6655fbe1d0c470cd",
             "Model._build_external_replay_readers": "8b43936c82949d23188b663f0a8f6f858238bc6c88a35bd1dd74983d919d354a",
             "Model._runtime_regimes_for_shape": "8c7dad5adee22abd9a8b24c2520121d6326ce257198ebe14b0669b64375e72c2",
-            "Model._process_params": "8a9e9c77d62728735ec13f0d1212c0ccc6afa417754d769f05bdced009ac719d",
-            "Model._canonicalize_params": "74cf17ab8da7a98a697a953f7a20533db789b9f16ad067b0e87dc8663c784843",
-            "Model._validate_canonical_params": "82fecedab12fee39714574997adda9c6453760c0eefa5eaa33ff70f30bd429dd",
+            "Model._process_params": "f904e22abe9580ab2335e1ec43ae3b4adb58300c352747ecd4bb12e657ba7c86",
+            "Model._process_params_with_writer": "79395a988752a58aa5740a36e465ec535a6e3ff44fdb95c92d7a40e8d9e73235",
+            "Model._canonicalize_params": "08a473fe809af9fcbd6e3d615ea025a3c3843495f45a2af3799254e3c41dae1a",
+            "Model._validate_canonical_params": "01910df3ffbf8a00bcf395ab414a6f779ccc801a2a0998c9c87924bb1f292c5b",
             "_simulation_programs": "654ea275ddfbb8546e02d86e5f323c88ed7d6d0a0f7fad22fef2d632d5764d7a",
-            "Model._lookup_policy": "e4f77bd7a8f68df7ff68857e58b88f83739e2e2890300906a1a85c6cc9bb5a68",
+            "Model._lookup_policy": "e165fc0261c7d510f9abe8011dc3fa67c8f7d04da68978612c5e4c8ec3a011c5",
         },
     ),
     OUTPUT_LAYOUT_SOURCE: (
@@ -1691,20 +1714,20 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     BACKWARD_INDUCTION_SOURCE: (
-        "8375d974c380901528e0ccfa8bd96ff99e8c82c18755b49c1c1e4cd411f6a6cc",
+        "fe5fc29edad48041c8d590ec8d374e20658fd4521a9b162d52e3354ae549ad97",
         {
             "_period_transfer_scratch_reservations": "d1d032c8b4153b9aabcaf0523a121462a8eafddd37f990513e5a6fcf9ac906d1",
             "_written_period_entries": "173118dfcb36b41a7dccf6dffddd6cce236278822acb2b0f3e3ff85c3b7e4e39",
             "_continuous_value_replica_required": "b50f6e686f152debdb92cf0b062273ddf71747a2d2dbb33322dbe9ed0f3bf127",
             "_compile_all_functions": "9534b90844de239cf1ac709da5ff2cd3e2c70a6a81ac6fd900034ebe49be1d82",
             "_prepare_solve_programs": "b5b603b6544e6a65802b9ac300c7d00f8955b64dea56c02de42f701924aa783d",
-            "solve": "1403bbc9cc2af46a36aa77fad04943c6fca195ea6c6a8e3ce9033774a2bd0adc",
+            "solve": "c6b9363e23caea5cfa1a79df7aa6d51107299e78e842f40e7f10646b1fc0b630",
             "_cores_with_shared_copies": "03bad9120fabc94a8bdc17318ef1e5e4f49072430da6c30054c2b059fe8a6625",
-            "_prepare_shared_transfer_copies": "a4fecbf760f3f497ea344cca8fce7864f69a6677d1b9c36b29929d0b8ddf2c16",
+            "_prepare_shared_transfer_copies": "f2a7357573eda5085c296fdac3dd0e868e90a0a5f8b19aa26547314cfcc6f571",
             "_shared_transfer_copy": "82089ba9b50fb846534b32ce180a300dae909eb667189fdede313a2aeb770e6a",
             "_release_closed_period_inputs": "f441b3355f63591d07f0ea83b3ef6fc9f0fec177daf29cb54443f59277e73f91",
             "_retire_donated_inputs": "4f1ce0721e618932b638d4e307263f9fccd1e245e554e19adb49bdd350939bf5",
-            "_prepare_abstract_program": "e69599bae4f5348eeeaf73fbad13291bfb443e4761451364f789458838254126",
+            "_prepare_abstract_program": "6230f071f4c36d0ad8c8c5e7713e1271f2169f24531fd62d164fa916a1b7c9ac",
             "_build_continuation_templates": "b3765df3aff5ce90e1e1ec0996542e5435a791c12a354478b4706db06f136f87",
             "_iter_edge_topologies": "2fbb5fbd642abfe182f1ce91a2933a2d413f79de3fb12446a718d0e4833beb82",
             "_build_base_state_action_spaces": "22adf0ae970af94f1ad281fab82ff57e862324ad1e2738a6688da3289b7c495d",
@@ -1752,7 +1775,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_base_space_arrays": "550d17e354411e32aebe03562be07e2162f07f5b3d0b4b9f1c4ef8987c505169",
             "_current_iid_node_arrays": "87f6bd862a7159adbae4b4962e6f2b2303697cbaec6bf59dba4f9972fa101f20",
             "_CandidateResidencyLookup.__call__": "572f7d9571ce2a8af289d7021799c8cdb9dbb5ae2e5aa2a5add2811fcd6b1086",
-            "_run_dispatch_unit": "ec0f1ea07aede2cf146681f7581ec9127942553262a87e2b211849c83b92909a",
+            "_run_dispatch_unit": "1cb3bfca75ec302f3210e5aeb9582ea8a50833566f230816590c926ffeb81d63",
             "_accumulate_landing_totals": "e126309f7f7ac5c8ceb585bdb9c781168aefeacae68cadacfb75d00ae75943d1",
             "_match_leaf_pair_sharding": "c1e90ffc5beee2681a8bc92dfbbcae17ffaf4ff6663379ccd3bbe29ffe3fdb09",
             "_match_leaf_template_sharding": "5a843f0a163f6c07c671e13d204de11e55a2bfc8ca4892aacca2371a94b73cda",
@@ -1794,25 +1817,25 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     NATIVE_VALUES_SOURCE: (
-        "868390c1c5d77d173a9168c0fb9f634e730a55dda06e26c091ee38bf85ca8ce6",
+        "7992addbfa6a7fcb13a0d7281034ace4b114f9e71fff059a6335bb82642a6137",
         {
-            "NativeValueMaterializer.require_entry": "a9571b1952ae2a6140550061e4009bff1979f421a689fbcf337b217c51b43fa7",
-            "NativeValueMaterializer.__call__": "3b515f4003c77303cb274b0ba816b80ebfa97e9b5a3c70ff4d797018348deb1c",
+            "require_native_value_entry": "67496028dcaeedbf43c150457b674358168964734d5e33af403f3dbeb6271d77",
+            "materialize_native_value": "3be84fd8a50f18f92129082afeaf3defe794277d00dcffe4197c7b7c92df3fb0",
         },
     ),
     NATIVE_ARCHIVE_SOURCE: (
-        "1095c7ce3c11593f64015221d390ae807e5fc1ac68c4c625378b7200dd29607c",
+        "8d89346a0995fc36d379462845c32a9dcbb9a8a589e4169fe900fa5f92149c8c",
         {
-            "_LazyHdf5Entry._materialize": "bdef93da52cadc63e173e6c1f650f6609edad93fb83f84ecbeef4e2a96ceac8c",
+            "_LazyHdf5Entry._materialize": "d85f3144fc11c1a3f2b514a83b3e48408515ca65652c14bc62ea91eb93de7f33",
             "_read_and_verify_leaves": "a16e87d9819148741000fd49831d6feddd4d828700e7ffb50c88c4cf3580ad05",
             "_require_local_group": "0762fc69e72351646aa73de759446485cb1e585a7cbcaf39d0cf223b831f86bc",
             "_require_local_dataset": "a2568e87d9d0016feef4698f0207cd3ee48933815acfcd0d8ee9f70bfa80143f",
             "_array_checksum": "c35c985ef5a65191a197d8c921f98b54721d8ccc8c452be6161597f4fb15fa70",
-            "_to_jax_without_narrowing": "351c59937222ef98b450d8065083f7cdd9cb5faf1e5da621fdc583efffc6e939",
+            "_to_jax_without_narrowing": "67afc48e66ec03b972f50fcdc0048649346e20f64123caa3fa0a19ea593317dd",
         },
     ),
     COMBINED_ABSTRACT_PROGRAM_INPUTS_SOURCE: (
-        "3acff3cf377ed63be5fb5445fbb6c3469ad942e7c0fb592cb15c8da251d65661",
+        "c8794ccfd0d579d7a1a73aa5662dcff07785885384942c9a50d59f48c16f5eeb",
         {
             "abstract_program_inputs": "1ba1e02514ca5cef901c22fb65dbe06150b45d7adcaf9378b736effad3155682",
             "_OperandDescriptor.__call__": "f714815b2b37a9317fcd53daaad3dfb54f3b5cd4debd0cd03394f1d903ad737e",
@@ -1907,9 +1930,9 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     COMBINED_RESULT_SNAPSHOT_SOURCE: (
-        "90dfb0b26f4fed5e6bca653248b405bea7e7e342c44bccfbdc6663b86381567c",
+        "4831c5e5095dab77e35c5b972b49336942e1938056122a8bbd9c5c9a10d9c570",
         {
-            "snapshot_value_store": "48340c8931b89827ef60462e7e9f1a5a6a3b826c9b4a7fde87690143f9d1d91b",
+            "snapshot_value_store": "8cf5ab77bdffa9bcea10129ec1abc6f92aabfb9a7ac6eca1ef349d5274aff30e",
             "_snapshot_value_coordinate": "f5bf83fbf38c2adccc9c658cc9bd1490c07750aedd9c70a2012d02fc5105e931",
             "_keep_payload": "22d558b09eee237fa5d73c8e9e1acfd04e847be99e2ad84d4ba989ce899a098f",
         },
@@ -1933,44 +1956,44 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     COMBINED_AUTHORITY_SOURCE: (
-        "1fd96c25ec85df7a861c8ed80b3a700321f6dc959cc0947d8d58d11e96791fdc",
+        "417513b095ac54f2bcb685fbfa07171705f796ebda9426164e773000a03b1f07",
         {
-            "_ArrayCopier.__call__": "41e61f9b421451d22398c2377eecc4d5eb8caac60ae10d48722dbf92ca7312d2",
-            "_copy_artifact_array_leaf": "37e2248220c146387625f88e36f8050ccf645bed9beadc51e08404071ae59ecb",
+            "_ArrayCopier.with_copied_leaf": "2f0e32540e2701b42cad2903fc5619e7f840f8f09b23e8f49a1c7efa5c6cf8a3",
+            "_copy_artifact_array_leaf": "cf472bd78d89527104e3b894953ba3a406a488abd85a71d05cb375d8ab3f94ca",
         },
     ),
     COMBINED_ENTRIES_SOURCE: (
-        "08a130103fb88e90a78ed989eef03bf2dc241d28e57ddcca301bc141a46ecf89",
+        "40cc6d2167515aa19bb359ebd53dce9c55df764ef92831ad366ce29501baa46c",
         {
-            "_ValueMaterializer.__call__": "377138bbadf9f35a1404b479c2334fb0ff025dfffe42a7549678a5f73318d4f4",
-            "_copy_solution_value": "4399489ec8f7c316f73e9ea4085fe2891661e4f38a3c75e98dff67a9c1f164af",
-            "_CanonicalValueEntry.materialize": "0d9d05761f361ec35a5326d4ceae9d9dbe92b248a3593106adfb34933e1aa8ad",
-            "_CanonicalValueEntry._fresh": "76a276055dc3ceab8121f0378073c4a9fb997b82f4de9d69f277e182d3c5bd79",
-            "_canonical_value_entry": "bb76088eed231adf99ad0f83da798a00b28c5f9f59db453f24fe2d895be93ea1",
+            "_ValueMaterializer.__call__": "3164d06682aa50b1acd7319c494dbc30edde9e7a4407568e79a513fd09221fe9",
+            "_copy_solution_value": "4bd4c46083e200b21c1348d66c8650ca26b249c1045392412afd9e5d5c467622",
+            "_CanonicalValueEntry.materialize": "8d2528280b31779e4ebdcce950859f2635fd101f0b13217c563ed88ed7909fec",
+            "_CanonicalValueEntry._fresh": "047a8ff0baa71c564c3f6e3a3dd4ecfe5755cf22b0c935458188d212e4825427",
+            "_canonical_value_entry": "9c3eeb47e67496dad2fd687b8a17162ad74575c57be9ab6c576ef7fdaa3588da",
         },
     ),
     COMBINED_STORES_SOURCE: (
-        "f606a69cb9baf5acbd495d05a82a2c2d7e53d277bb4e23f45432991d996afb55",
+        "2356c979060f22970f703d8622063389837a0fdbeccf2dfc3ccd515f2259b105",
         {
             "_value_coordinate": "7963ac6aefcd6d6010f008dc4fb064dbd02987e5f45e3b1481b89b7e1a63ee89",
-            "_owned_value_entry": "2dd7f7312617a270e07d490464629c78716faac82d543f6f1dda9b659c3c916b",
-            "ValueStore.__post_init__": "02d62a2abc303107f490bc1ba2d10348eb24eeae8a5d4dfc7b287d7a118eaa38",
-            "ValueStore._initialize": "44bab95b45b76b8664a04607cb18182d9d73fc5dad4d74a30e8bc65d98131a3d",
-            "ValueStore._from_entries_with_copy": "8222c0ec6506c942c20c029b87149bb7b314ea324bfeadd28c938c29371760f4",
-            "ValueStore._load": "0016417951238bef0ad5938c57567d0b5625d161db968d246518ffe70844cd1f",
-            "ValueStore.materialize": "a03ef1127d7a544588b0f5e9d52cebca6aae2eb41417ff7c55ef40f2bce09a69",
-            "ValueStore._materialize_with_copy": "4dde852ba729f85481acac805f48b33d30614123aa34f59ddc9eeab6aa0c2133",
+            "_owned_value_entry": "d953dcf02408a62082fc43442db6236f87516f2aef08284b4ce850e83d517040",
+            "ValueStore.__post_init__": "cec3666e34bcf6e1a47aa00cb3846f3acd1bc1d8d17d0c67cf519647fe815055",
+            "ValueStore._initialize": "449493f7f21ae7c03b2dd3cb4ac966be643b6e6a30f849a1d4e5e6b074e430fd",
+            "ValueStore._from_entries_with_copy": "e110261e6e2b588bf40b0f94015753995675e05404b3b15e6cdb11d6d213dcc7",
+            "ValueStore._load": "d3d480e86e89f631946a2edcc0ede358afd9ff6471ab9f8bb78af2914193a7ef",
+            "ValueStore.materialize": "e6a8f33be41854df293d05efd717445d545191796e6b350ece65598cba27886a",
+            "ValueStore._materialize_with_copy": "a1b4f26a1376a00e599aedde6d2baec44d3607f3924e7cdaeda7bdf32cf0afe6",
         },
     ),
     CORE_PROGRAM_SOURCE: (
-        "5ad528027ef4cb6e4b7fd29170ef52baae701ef99f3e5a1eab4725419668d34c",
+        "30f2403873167eb5eccab0fa25f25280394cd8c368d4f4b1fe72236abf352e54",
         {
             "_validate_abstract_inputs": "d6cd2ccf3d4d0d82d299e33bb5493d5f96638a07e577a61e3d4c1a66a65ea9fd",
             "ValueRead.__post_init__": "d17bd14b3f3be5dd61f70d3cc6beab127fa89e744af9e4219517a7b1d8fd265d",
             "ReducedAxis.__post_init__": "74d0fea3b207139391bfb96c5780431811eba6f6cdcd4d3bb4a9c0e3f66c8646",
             "ReducedAxis.extent": "f275a2d6cef3a8a608011de2a3e887a5da6ee9faee226c643f7fefa7c6786702",
             "TiledOutputAxis.__post_init__": "9c93ecd81f2a231aa24a8d651b30ab6b59fcaf21f8a42631dc8ed581a0982cb2",
-            "CoreExecutionRequirements.__post_init__": "38c8d32f7559ec075f26aa5d78c9478ff1ce96774e645859f757f61df94d7ed8",
+            "CoreExecutionRequirements.__post_init__": "5e173d44c14962093aab5aa8c35c3c3ca528311808fd4d4f02c83bae19117a0f",
             "CoreBuildContext.__post_init__": "d03661e585b52793285ad6cae657e956ad0ad8a747220377e4e30d65c8fc290d",
             "CoreProgram.__post_init__": "2d730bdc11c7b25c60c75356785f27b6564a37d1763873fee3a740dffdf340eb",
             "MaterializedCoreProgram.__post_init__": "73b80cfdb48a201145e38d58b007359bfac937a02739762ce366f2d64fd006b4",
@@ -1978,7 +2001,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "core_program_graph": "5e2d6fb33728b2247948a05ab7dbb71b7c8cf8068440922cc844a0692916c862",
             "_reject_native_duplicate_authorities": "5e9af09cc0096cdb3b28e29c2aaa95f07731d3a8be2c73e7eca5f23eb21e5822",
             "_snapshot_and_validate_graph": "cfda230764377a05d58af27fc8abd5592eece7dd625b5f0991ea04c81fd36ddb",
-            "_validate_replay_replacements": "099a0685c088e002320d97acdb7eecc83166da0724b7879f204699a16480181d",
+            "_validate_replay_replacements": "b4a5fee372ca6f657d91e177132ced425f3405fa7d348738088fac6fae9b64e4",
             "_validate_program_declaration": "0ee41be4332f61bd8a057863a1ce2e94284a715207b9c15dc115c1ee58c0ef69",
             "_validate_retention_declaration": "bc07d0d172975097ae050ae36d99df9463fc026ed50111f9eea8a1668f6e9674",
             "_validate_retained_artifact_payload_types": "fc45883972ae49c29ba1ebdae04d38cdcb8a98bd613a5ab58a0a6bc919fe243c",
@@ -2049,7 +2072,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     SIMULATION_RUNTIME_SOURCE: (
-        "61bcde50f04dd34899bb7cc969a094fca99bfbe959c5abf6fdd47f6f5b7d6add",
+        "0857972449bf6ad01cd2a294ebd3d8bf6fd576e462a12c01bf81ee5197abc06c",
         {
             "SimulationDispatchContext.__post_init__": "b96cfb47e402e95537de97dd097b945c690adbb3bfde8802190ee1edb547a35b",
             "SimulationRuntime.prepare_abstract": "c7ec26b24a805d8bb1c5c303d72c0fc47a2cbd6784cbd52da88ec0a1ee7af753",
@@ -2097,7 +2120,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     STRUCTURAL_BLUEPRINTS_SOURCE: (
-        "4c6494c86f4ddc4119f0c62341bd16bb2c6c2f150817d2c213a3b306296f0a17",
+        "a53a230dac0193d0004b0ecc66e8a7af042ade1e3a18c7c3ed4c89bf6c1a5ad4",
         {
             "empty_structural_blueprints": "d79cd27ec7857eaac8f0ecfaf18f0a034b85d7c2c5846acda5a24669c18e1f10",
             "abstract_schema": "23a917b4a02217e7e53ec70c1d6d97aefe8d13c1b24fe5d1731978b0a02770ae",
@@ -2128,14 +2151,14 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     MODEL_PROCESSING_SOURCE: (
-        "887d6d127dc446d5f9c77b7a8ee1fdde5e676c49e0687c90110d6bc243ae17f1",
+        "c511f4e76e00cf16e4bc066c3d22351c3784a108b8f2152e8d878d90380b18b2",
         {
             "validate_model_inputs": "ae6c648ed5f57aa27bce633edd6c37803cfc2022a2b7cc4a0fff49156edecae5",
-            "_validate_borrowing_bound_routes": "37442e8e13726729053ece15f95140e14911bda0bcc822171f2004a53dc1247c",
+            "_validate_borrowing_bound_routes": "7fdcac63d307aa4a92a29095996d6e8198737a9725cbb91fb234e6a01e5ffb67",
             "_law_phase_varies": "ca7d2130332955de5de84d6bd97787a586d3a7ec1a195021552053a61fd40dbc",
             "_is_solve_proved_post_decision_lower_bound": "6191cf4b491d93f15e80ff165409817e55f6915802e895a0ddc102016f233a44",
             "build_regimes_and_template": "7299c4777e120695c6d11fb75bb2fc55550797492cc00f772acaaf0c8fe09479",
-            "_validate_callable_borrowing_solver": "5d7e4429120d4ef6b2f63c174d35fb32812e42b74965a13e5d02b50ff803dc48",
+            "_validate_callable_borrowing_solver": "d34e8f340ad91674ee11be71bacda09a5d4d539c8a8b879b6dc019689f784c33",
         },
     ),
     ENGINE_SOURCE: (
@@ -2171,22 +2194,22 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     SUPPORT_FINGERPRINT_SOURCE: (
-        "4b55bd9094cabfd774a85babd6fbb23039a32f867b9dd07eb5168c03dd72b2c4",
+        "3f4d78774b65b960020b666cdc3a49f69d6b7a87fba923758bf0010cadb6e9e3",
         {
             "fingerprint_solution_support": "a259cb359860aa065384ceb929f288e7ce28f2a258a53ed97299b0974110dffd",
             "fingerprint_model": "4dde88170fcfc4043e6a624a100e2947d983dfdfb6134e9542a3dc85d0e27da9",
             "_grid_support": "b610b8026f8631f777bd6d8f1071bd61e686b7d115a9a49f422897444efd1ed6",
-            "fingerprint_model_structure": "944a5b22895559e095bd08b6df319c8c62dd78e6cb615a9176545f7142c14230",
+            "fingerprint_model_structure": "f4420e9d7a6f21eaa4068852fb248cb8746513650cff7ec09640beb0cad5ebd1",
             "_query_semantic_descriptor": "8e143e4e8c551103472d50f32f707c09bba92a7b9e3f9d468e8f52ba772bbedc",
-            "_project_user_regime_declaration": "8328fd8fbd0d7ab378268b5f6c2e4c7cf91573986939f364bad006ac3c3d1506",
+            "_project_user_regime_declaration": "8196fe1bdcfa104327f418121a60fa1b78d0979f5cfe93323e634d8092f16fe7",
             "_semantic_fingerprint": "2764e8f1dc4d1070be5f06704bcdc53f510d97e4087d650be6892db7670c0910",
             "_SemanticHasher.visit": "36ec076cc7a3676ad11f6cfc631dd101157710749d458dda4cace041d09ec38b",
         },
     ),
     SUPPORT_AUTHORITY_SOURCE: (
-        "4364cc4e9eea607f2d9568d47f38e05badd03bb81f9dc13def36d5d1e6f0d5aa",
+        "1a71747ee5b9e303a526157d449b041ae50734d248e74ac85e9d89346949f23f",
         {
-            "build_solution_authority": "a93fdb3634553839a4c375bea06f90bdf81f497c5b24477297d95813903d545a",
+            "build_solution_authority": "7df679f007de4f564f9a29778dca4a560dbdaceb1c1e860b3eb74b39dfce0070",
             "_validate_model_query_spec": "3422bd510e91b8961882e942570bb8a04bb03f344993a4a1a7abdd12b3bfbbb8",
             "_egm_carry_artifact_layout": "cbb4ac362f18ff2f27032e629f8b9a9fc3f776eafe9309deb9b23b568e7f68fa",
             "_query_leaf_axis_names": "ac9aaa5fe522d5046519bf475b2eb9b08f5897d86ce3749eb4694783a937606b",
@@ -2197,14 +2220,14 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     SUPPORT_PRECONDITIONS_SOURCE: (
-        "52eac10f85df4c822af48cf8a8e549decd4b4ab45784cdda0bc392eb8ccfbd01",
+        "a4636b65765b6409303d0f9d4c3e5d2e9aed5bf1a49c33f349abb4bd57cb3284",
         {
             "check_pareto_weights": "75253655c0676640eae8e3b670700a0cd73132db064b93da7f4f56d87b8a435b",
             "_check_one_regimes_weights": "8a7c0661f40fc5652d26ed11eddeebeaf87a3dc2ecef67dcff3a13752592fb78",
         },
     ),
     SUPPORT_TRANSITION_CHECKS_SOURCE: (
-        "008707e7f5b7c606626ac7bdc3efff92259ddbd1fc4bee59944154600b859fff",
+        "aacc5ad0413a6bb8a03265a28c0a92f4e3ca30cb9365ae823c2061dddda33322",
         {
             "_ValidationSummary.state_action_space": "82afe54fda266c358fd4e11d987d8f18d867e6388aa2e513b56cb32b0772ec34",
             "validate_transitions": "f5e6eb4f82328f325417b6214b68e991f592e327a5ad037d928b544ac032a984",
@@ -2215,7 +2238,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_regime_probability_law": "06a800512735cc14956e646ed366b37daa117aa80a4cbd71dc44f7a0df5fe018",
             "_check_and_release_regime_probability": "f287f5a5efcc3ce8dcdbaf640acbd10b66c5977fb481f2dc9bf151ba1c127d91",
             "_validate_regime_transition_probs": "0bd0472b93f0d87142145b71b348ce825ad6907c62c10fa93d033a101b1f2210",
-            "validate_state_transitions_all_periods": "6ac1ca2c70fdfc71b2078cc0787d1f4f2141685094989f7d469783043dae3000",
+            "validate_state_transitions_all_periods": "469e9f049b0225772f81022c433e334b4fc96e05d7a25db435f65f2127fa5e37",
             "validate_joint_transitions_all_periods": "2577cc4259e9a6038b3278568b36b899dff491db57d953ae2fdcc70930defa7d",
             "_set_transition_outputs": "aa28dc2131c83a150658eb520126ee885a119a2f4baeb49c3a2aa169e6f0b2a2",
             "_transition_owner_tree": "3e6e2b1796ba206488abba468b0c1f13f6c112de205d719ed71972134e77d1b4",
@@ -2432,17 +2455,17 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     INTERNAL_OUTPUTS_SOURCE: (
-        "ab21fb482edc941f10a2d7889d4e5828a4725c04e887b439865c54267abacdf0",
+        "ba96816c7eb062b98ff9ac9745e24989dd59e66a358650d653cb8414be460cd0",
         {
             "resolve_producer": "6d71c36c1ff9614c82d599fafb99715f9b07b1c5f1b884637bb14618c4b921d3",
             "assert_width_invariant_internal_outputs": "2f41b59ed0e642fb84034254b7ffb5f87bb20b43550308eaaaa902529bf3aa08",
             "consumed_producer_names": "2faaea97f4d8ef345c163d54a0b56a97b3197aa3697bb3e05ca99be83df0406a",
-            "internal_input_templates": "51f582570ac2bb7dab9f03c6d38d3e59c57696a772b5616ebc33adabc6a36b51",
+            "internal_input_templates": "d32a0156a777356547ac103eb353f18f48e5de6ec7c88783d7dfd9e8034de46f",
             "_select_path": "8fca73525a105c81006f901192bfed50212fe615f8e584bf1acf122a3991ef15",
             "_leaf_signature": "659bc48f0ac9c787ed1b43fc9b71d6b763bfb9f05748f137aee07e487880ba2f",
             "_published_signature": "9a83a5dd2105efc58828cef952ba13e8e1f46fa48e63c82a2f66fcfe9c1adf2b",
             "_tree_signature": "c57a22c6b9a853efd207b0af69dba6f2fa02498402ea6665f8d05df52b4dc0c1",
-            "assert_internal_inputs": "697f3d73154a7f0fc07fa0f124126184867a9144b36293280ac1147c54cf5be1",
+            "assert_internal_inputs": "f8e09b0b5e77733e422874114bc5b500a688ac2417bd20e1ee5f5d557f14c7cd",
         },
     ),
     COLLECTIVE_ACTION_REDUCTION_SOURCE: (
@@ -2458,7 +2481,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     PROCESSING_SOURCE: (
-        "8fde69c6c81106e4bd4a8b4bff2e8cbc3b848f2ecc31de5282b5219dcb651e35",
+        "0908fe4555589c6a90b6c7be7ca2c49db4f5f209d6d22f8f0c5474ab111234d1",
         {
             "_build_per_agent_decisions_per_period": "34099c634ca5cb93273d366a3a72a5037a2041cae86204df70307b4902643a24",
             "process_regimes": "c4e5b448891c788925f00434daa29530d7762016f850f928c95d0fd7b970741a",
@@ -2470,7 +2493,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_prepare_scalar_egm_query_models": "1e12b31f6da668e0b34063ec0002a2621018d474f6d68878fd6491fb5fa98684",
             "_fail_if_a_declaration_moved_more_than_the_kernels": "3ebc4016ea51cf464d11730c9a9dcdc94db94eaca371c5559f57528f716a868c",
             "_fail_if_a_continuation_demand_is_unmet": "85564bf3a1fdc7423d5b6145a442182ee880f716ea7669faa5f1381aec2ac962",
-            "_process_regime_core": "63e9c41d3aaede89f9e80362bb113a422906db9b4c62d987071b2bbeffde8bff",
+            "_process_regime_core": "b5b080ac786022c68b2c713a44f0cd574d85e27683def73dc39f615dd5e22e20",
             "_prepare_dcegm_query_models": "50c56616977a834af83bee06584739b0d7f257c969d1e0cf6103983cde6a9e55",
             "_canonical_constraint_routing_inputs": "4cf45554079ab34c1c43e987467e5a769ab4683c1a22c924df095f33d7391c1f",
             "_prepare_nbegm_query_models": "b8a48a6d3f1690b55eee56f6ca7ae90cf1987cb63e7c845702761138827632c7",
@@ -2479,11 +2502,11 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_nbegm_query_function_pools": "82f7694ecb3f5c9011b98bafa5cdca1972c11095dc62880c1456e0fd06a45259",
             "_nbegm_query_row_state_names": "629208a8e48728d7b0f0238ff9c872dc15ebd674e3cecf3f1e7175c299a1cb7e",
             "_solver_with_query_authority": "2dea0ea04d26161e9f329a4814217259f2ae47e554997c5cd33da5dac20597b1",
-            "_build_simulation_phase": "cd26727efbc99cf29431fe0fb0ef56d3082fa508573cd735412603709ad7119a",
+            "_build_simulation_phase": "1905c611345f99c10ae5a6fe408fba790919e35c45b59e61c94647d7b2fcd4f4",
         },
     ),
     SIMULATION_PROGRAMS_SOURCE: (
-        "ddf0747deb34b03a1491b2ce28400580fe706fe61fa663606f2d712ae6bb11fc",
+        "0e9328986ea0aacb9b21b6804e796a0b76b316a1b0eb5b50ad016d5fb5d757e9",
         {
             "build_simulation_programs": "65ba552f18fc39af63fdde06a8517d055c7923e1cff10e25d17739d9ea26eaef",
             "_decision_programs": "e6a5018a3b2423ce224d3de53ff770632734bc91b562169d55ada6483b5db5d7",
@@ -2523,7 +2546,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     NBEGM_SOURCE: (
-        "9bfc1bbfda490f41145897c1926b8d6f2254e84705d6d8cb6ffe1c20f1b3643b",
+        "6c749f52df81d450b1f9e543704da8b4a6dd246c1427f27051459437c50046e3",
         {
             "ride_along_carry_reads": "afcb467682e3f1d03663e415e3c18eaa11366e4a3ad0a8a2ac21ceacf16af20c",
             "NBEGM.declare_continuation_reads": "5fedd35fb6ad5a8f586976a247d53aebcaeb00e66ab44befcfbce3e87412235d",
@@ -2532,8 +2555,8 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_rides_marginal_leaf": "787e892d34e384b3427e821b20afafb0c654329ca75854d3830258089a8e2149",
             "_NBEGMDiscreteCore.__call__": "5a7e12a31a0feefa43e2e0bc19946fc788cc32a86b460d2956945cc1823fdc4d",
             "_NBEGMScheduleDiscreteCore.__call__": "5a7e12a31a0feefa43e2e0bc19946fc788cc32a86b460d2956945cc1823fdc4d",
-            "_collect_nbegm_discrete_spec": "ef911c5f495396c43bbb2951fad4f18791b3738554474184d3cfb05c888acf98",
-            "_collect_nbegm_schedule_discrete_spec": "4c62740612f5d4c691355993c8313e0f5afe4c63c1bb47f8bf5489a37656ade0",
+            "_collect_nbegm_discrete_spec": "87099158c1ac1e99593e6e23669cbe60c6bccd509016842dbd0fe3fe4fde75f6",
+            "_collect_nbegm_schedule_discrete_spec": "47dba54e5b21dd3e2e50097f99d32638afd3faf9e8983b558dfb83f0b3a49668",
             "_NBEGMOwnedSingleAxisCore.__call__": "0ad0050723d60ad2ce6f91c33e3b29561b3906c1387b0714fffaaa083125ced6",
             "_nbegm_bounded_output_roles": "0504e46af14eae282405ddb8f44cf8490afb1e884841f4d7be0508ef32cbfc0f",
             "_ride_along_output_roles": "26d43216fa49066253b5b427d437fd05e9e715b47e4e2a9ddcef637f68cb75eb",
@@ -2566,7 +2589,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         None,
         {
             "replay_period": "822701015795c1d66961b910f053bd07fb866cfc0e6023bb25a001bf35d32c32",
-            "_compile_cores_for_one_period": "aa56248c54f8d5d73b9951da41c36abe75ebb9583aeb14765f8303af8e1fbc29",
+            "_compile_cores_for_one_period": "145717e892ccf941a2de436e700bd2d6e8bb22e94a63ec6c68705f2380cbc83d",
             "_core_build_context_for_one_period": "7deac1bb10423da9cb173178c2f6c4fce3e09b2ddff56296d25f1df2bac7c31e",
         },
     ),
@@ -2667,7 +2690,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     "src/_lcm/regime_building/Q_and_F.py": (
-        "54493a9415c5c2f35641775400e1565462ee081367bdb503b5b58b8be1de6573",
+        "89b562b17e415c1de0c7e541383140ec70069ad7de973366d32ce3e86b1e62a8",
         {
             "runtime_bound_specs": "2c313af78cc0c0d2e39517a700690392ac1ffd824413bf8bb185be23a29d2796",
             "BoundedQAndF.__post_init__": "172b7e529ba282844e872f10e960bf635e0fa1212291424048804197eb1c3cb2",
@@ -2839,11 +2862,11 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         {},
     ),
     "src/_lcm/egm/regime_introspection.py": (
-        "6baa85db35b79ec348466bbe0f148c61899345624fbde46d6a1d85562703b618",
+        "f12783d387e05e02d408966690afc59041d4dadb4fefa6dde899705f3eb8d9a4",
         {
             "_IdentityResources.__call__": "e750e0e4ed1c6d7f595953a04b017a6e8b0bb05c168e1378a698e6fb7333c65b",
             "_KeeperNoAdjustment.__call__": "3e420c4790d50efae8c6361c73b2619cbd69ffbf20da52972a2aebaf8d292e37",
-            "_annotation_of_arg": "e96ba3263859482523cb0155c6b2915342c7b4bea9a7b6821b544402336372cd",
+            "_annotation_of_arg": "156ed2f9ec4eb5605daa159f77479d57485d50e87e09c1d7240c33fff1102225",
             "_as_dcegm": "2ca10a678c77149fb07ead2318a61e9c7b73f493bcdc3fc094ac448deb7b48ac",
             "_concatenate_child_resources": "e964199562e44193ec9589a4413aa29b03c5443511ca45d58be9abf282c07945",
             "_get_child_discrete_actions": "640eb7a6584726f0d4ed282f4af739e3a9b8b0b5dcf624ed36bfa0bac8ae2b20",
@@ -2981,7 +3004,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     "src/_lcm/egm/nbegm_step.py": (
-        "8d109cab072fc3ce4ba6594c1ece8d25e4eb62f5c880e838fd01633c358de100",
+        "68eebbbefed0d0ada75ec19dcbde0658a3303277da0582aa08e4ebb245cd5a8e",
         {
             "_IntervalCaseSolver.__call__": "b589a533d70918fcbccc03c360b5f773cbfafb872ea3dc4739c7aa0eb202b7f2",
             "_IntervalWinnerStep.__call__": "eeeb7a8bce6914f276b5ff82bba6e6327bd170176765818353a194db8467cf13",
@@ -3188,9 +3211,9 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     "src/_lcm/solution/negm.py": (
-        "d69b5817bde08d7d055c636a0d924a9e12a1d867b68d35e15ede22f81de9d687",
+        "a9a688d199e00fdae0bc0e84adc6888e8461e65ebc988d91c0f3827ac5151cc2",
         {
-            "_stack_owned_carry_template": "8fcad349af2104e1dee4367feca928f9cc7ce906a5161895bb05fb264c7dbe84",
+            "_stack_owned_carry_template": "3439fbb5ee9cfa47a76d94e72e77fd2f97503de983ce283eebfe21fa28e6ddbb",
             "_broadcast_over_candidates": "455bdb32bf996b86167c21b74a702b4670c8c4984a8423e9e8e3e0a5fa3373ef",
             "NEGM.build_period_kernels": "0f0f434a07bfdcdaa34fbfc3577cbec974eec7c9ed5fc08de174a9d8a92ddba8",
             "_NEGMPeriodKernel.__call__": "fd2b78ab18abcbdc36389a2bc758d8d47cfb78cc96b98076f7f8894c515f8c6e",
@@ -3213,9 +3236,9 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     "src/_lcm/solution/nnbegm.py": (
-        "1b011b90b9e50a8b2d8e4c783245b14caabb17369655b411f0ff0ba25ab5243a",
+        "a16d1ecc62212c2b12dcf9bd63558ad7e255e6b5177eedd53e3c055e2d78ea85",
         {
-            "NNBEGM.build_period_kernels": "582e49562841b591a8b62fffa85b8a058a02054e6fbae6aab1cb91644498d4d1",
+            "NNBEGM.build_period_kernels": "139d8b1c477d65ca92778d599d19562374cfdf498ad2872975c69271f7d95ade",
             "_AdaptiveNNBEGMPeriodKernel._solve_outer": "e3d6fb7bb21e5e14bb967debf4183c4d4d35c0eccf337ce923d3ed1201304077",
             "_AdaptiveNodeSolver.__call__": "0d6c826b0f5cdb7c85adde85616d1316ec498d6bab61e32a520ead0c73c25f48",
             "_FiniteNNBEGMPeriodKernel._solve_outer": "1a3db62769a1b5882f6a4725747f2f43403371b0be6182839051c9598ce86e6c",
@@ -3727,7 +3750,8 @@ def _final_nested_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
             errors.append(f"final nested dependency: {error}")
     if _transport_module_surface(tree) != surface:
         errors.append(f"final nested dependency: {source} declaration surface changed")
-    return errors
+    # One finding once: a refused class selection fails every method pin alike.
+    return list(dict.fromkeys(errors))
 
 
 EXPECTED_FINAL_NESTED_MUTATION_COUNT = 101
@@ -3924,6 +3948,63 @@ def _stored_name_count(*, node: ast.AST, name: str) -> int:
     )
 
 
+@functools.lru_cache(maxsize=1024)
+def _scope_bindings(
+    scope: ast.Module | ast.ClassDef,
+) -> dict[str, tuple[ast.stmt, ...]]:
+    """Every statement binding each name in one module or class body.
+
+    Keyed by node identity; the cache holds the node, so an identity is never
+    reused while cached, and selectors only read the trees they are given.
+    """
+    return binding_statements(
+        tree=ast.Module(body=list(scope.body), type_ignores=[]),
+        in_class=isinstance(scope, ast.ClassDef),
+    )
+
+
+def _require_sole_binding(
+    *, scope: ast.Module | ast.ClassDef, name: str, node: ast.stmt
+) -> None:
+    """Refuse a selected definition whose name another statement also binds."""
+    statements = _scope_bindings(scope).get(name, ())
+    if len(statements) != 1 or statements[0] is not node:
+        forms = ", ".join(
+            binding_form(statement=s, name=name, with_line=False) for s in statements
+        )
+        raise ValueError(
+            f"expected {name!r} to be bound only by its definition; found {forms}"
+        )
+
+
+@functools.lru_cache(maxsize=1024)
+def _class_attribute_stores(tree: ast.Module) -> frozenset[str]:
+    """Names whose attributes are assigned, deleted or `setattr`-ed anywhere."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        match node:
+            case ast.Attribute(value=ast.Name(id=name), ctx=ast.Store() | ast.Del()):
+                names.add(name)
+            case ast.Call(
+                func=ast.Name(id="setattr" | "delattr"), args=[ast.Name(id=name), *_]
+            ):
+                names.add(name)
+    return frozenset(names)
+
+
+def _rebinds(*, tree: ast.Module, names: set[str]) -> bool:
+    """Whether a name is bound other than once (or, for a builtin, at all).
+
+    Every binding form counts: annotated, augmented, conditional and nested
+    assignments, imports, definitions, and `global` writes inside functions.
+    """
+    bindings = _scope_bindings(tree)
+    return any(
+        len(bindings.get(name, ())) != (0 if hasattr(builtins, name) else 1)
+        for name in names
+    )
+
+
 def _definition(*, tree: ast.Module, name: str) -> ast.FunctionDef:
     if name == "_read_one_row_dc_child":
         return select_checked_dc_runtime(
@@ -3938,6 +4019,7 @@ def _definition(*, tree: ast.Module, name: str) -> ast.FunctionDef:
         raise ValueError(
             f"expected one top-level function {name!r}, found {len(matches)}"
         )
+    _require_sole_binding(scope=tree, name=name, node=matches[0])
     return matches[0]
 
 
@@ -4457,6 +4539,9 @@ def _class_definition(*, tree: ast.Module, name: str) -> ast.ClassDef:
     ]
     if len(matches) != 1:
         raise ValueError(f"expected one top-level class {name!r}, found {len(matches)}")
+    _require_sole_binding(scope=tree, name=name, node=matches[0])
+    if name in _class_attribute_stores(tree):
+        raise ValueError(f"class {name!r} is patched by an attribute store or setattr")
     return matches[0]
 
 
@@ -4477,6 +4562,7 @@ def _method_definition(
         raise ValueError(
             f"expected one {class_name}.{method_name}, found {len(methods)}"
         )
+    _require_sole_binding(scope=cls, name=method_name, node=methods[0])
     return cls, methods[0]
 
 
@@ -5827,15 +5913,7 @@ ARTIFACT = "artifact"
             )
         ):
             errors.append("core-program scope contract changed")
-    version_assignments = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign)
-        and any(
-            _target_names(target) == ("_CORE_PROGRAM_VERSION",)
-            for target in statement.targets
-        )
-    ]
+    version_assignments = list(_scope_bindings(tree).get("_CORE_PROGRAM_VERSION", ()))
     if not _statements_match(
         observed=version_assignments,
         expected_source="_CORE_PROGRAM_VERSION = 8",
@@ -6288,12 +6366,7 @@ def _output_layout_errors(tree: ast.Module) -> list[str]:
             contracts=_OUTPUT_LAYOUT_PINS,
         )
     )
-    assignments = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign)
-        and any(_target_names(target) == ("VALUE",) for target in statement.targets)
-    ]
+    assignments = list(_scope_bindings(tree).get("VALUE", ()))
     if not _statements_match(
         observed=assignments,
         expected_source="""VALUE = OutputRole.VALUE
@@ -6536,15 +6609,7 @@ COLLECTIVE = "collective"
         ):
             errors.append(f"value transfer: {class_name} enum contract changed")
 
-    version_assignments = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign)
-        and any(
-            _target_names(target) == ("_VALUE_TRANSFER_VERSION",)
-            for target in statement.targets
-        )
-    ]
+    version_assignments = list(_scope_bindings(tree).get("_VALUE_TRANSFER_VERSION", ()))
     if not _statements_match(
         observed=version_assignments,
         expected_source="_VALUE_TRANSFER_VERSION = 2",
@@ -7023,6 +7088,7 @@ _SIMULATION_DISPATCH_CORRIDOR_CONTRACTS = _contracts(
             "Model._solve_compiled",
             "Model._build_external_replay_readers",
             "Model._process_params",
+            "Model._process_params_with_writer",
             "Model._canonicalize_params",
             "Model._validate_canonical_params",
             "_simulation_programs",
@@ -7091,12 +7157,17 @@ _SIMULATION_ADAPTER_CONTRACTS = _contracts(
             "_convert_param_value",
             "array_from_series",
             "_scatter_series",
+            "initial_conditions_from_dataframe_with_writer",
+            "convert_series_in_params_with_writer",
+            "_convert_container",
         ),
-        LCM_TYPING_SOURCE: ("CanonicalArrayWriter.__call__",),
+        LCM_TYPING_SOURCE: ("CanonicalArrayWriter.with_written",),
         DTYPES_SOURCE: (
             "canonical_float_dtype",
             "safe_to_int_dtype",
             "safe_to_float_dtype",
+            "safe_to_int_dtype_with_writer",
+            "safe_to_float_dtype_with_writer",
         ),
         PARAMS_PROCESSING_SOURCE: (
             "cast_params_to_canonical_dtypes",
@@ -7105,14 +7176,16 @@ _SIMULATION_ADAPTER_CONTRACTS = _contracts(
         SIMULATION_ENTRY_ALLOCATIONS_SOURCE: (
             "SimulationEntryAllocations.snapshot",
             "SimulationEntryAllocations.solve_input_roots",
-            "SimulationEntryAllocations.__call__",
-            "SimulationEntryAllocations.publish",
-            "SimulationEntryAllocations._set_stage",
-            "SimulationEntryAllocations.pad",
-            "SimulationEntryAllocations.update_solution",
-            "SimulationEntryAllocations.close",
+            "SimulationEntryAllocations.with_stage",
             "_pad_initial_leaf",
-            "SimulationEntryAllocations.place_solve_parameters",
+            "SimulationEntryAllocations.with_written",
+            "SimulationEntryAllocations.with_published",
+            "SimulationEntryAllocations.with_padded",
+            "SimulationEntryAllocations.with_solution",
+            "SimulationEntryAllocations.with_solve_parameters",
+            "SimulationEntryAllocations.with_query_solve_parameters",
+            "SimulationEntryAllocations.with_query_view",
+            "SimulationEntryAllocations.replaced",
         ),
         # The entry coordinator preserves both validation families and passes the
         # real retained inventory to each newly profiled summary allocation.
@@ -7759,8 +7832,8 @@ _COMBINED_INPUT_CONTRACTS = _contracts(
         # Trusted single-array native values only. Artifact codec reconstruction
         # remains outside this claim; module surfaces pin imports and cache schemas.
         NATIVE_VALUES_SOURCE: (
-            "NativeValueMaterializer.require_entry",
-            "NativeValueMaterializer.__call__",
+            "require_native_value_entry",
+            "materialize_native_value",
         ),
         NATIVE_ARCHIVE_SOURCE: (
             "_LazyHdf5Entry._materialize",
@@ -7894,7 +7967,7 @@ _COMBINED_INPUT_CONTRACTS = _contracts(
             "validation_raises",
         ),
         COMBINED_AUTHORITY_SOURCE: (
-            "_ArrayCopier.__call__",
+            "_ArrayCopier.with_copied_leaf",
             "_copy_artifact_array_leaf",
         ),
         COMBINED_ENTRIES_SOURCE: (
@@ -7946,8 +8019,8 @@ _COMBINED_INPUT_CONTRACTS = _contracts(
             "prepare_simulation_call_inputs",
         ),
         "src/_lcm/simulation/entry_allocations.py": (
-            "SimulationEntryAllocations.copy_solution_leaf",
-            "SimulationEntryAllocations.release_foreign_copies",
+            "SimulationEntryAllocations.with_copied_leaf",
+            "SimulationEntryAllocations.without_foreign_copies",
         ),
         "src/_lcm/simulation/host_operations.py": (
             "ProfiledSimulationOperations.prepare_abstract",
@@ -7962,6 +8035,7 @@ _COMBINED_INPUT_CONTRACTS = _contracts(
         ),
         "src/_lcm/simulation/initial_conditions.py": (
             "_admitted_continuous_carrier",
+            "_CarrierWriter.with_written",
             "_build_admitted_initial_states",
             "_cast_carrier",
             "_fill_carrier",
@@ -8077,6 +8151,7 @@ _BORROWING_BOUND_CONTRACTS = _contracts(
         ),
         USER_REGIME_BOUND_SOURCE: (
             "Regime.decomposed_functions",
+            "Regime._decompose_functions",
             "Regime.decomposed_constraints",
             "Regime.get_all_functions",
             "Regime._restore_floor_sources",
@@ -9293,7 +9368,7 @@ def _backward_output_layout_errors(tree: ast.Module) -> list[str]:
             ]
             if len(starts) == len(ends) == 1 and starts[0] <= ends[0]:
                 corridors.append(loop.body[starts[0] : ends[0] + 1])
-        expected = "331a8c7a6db11c2e564d96533762954259647062513c64d9e4d48e6cd81a24c8"
+        expected = "b1fcba7e2ee8ba530c402a847c46cd19123a5be0e4e131348f0e587751e35817"
         if len(corridors) != 1 or _statements_ast_sha256(corridors[0]) != expected:
             errors.append(
                 "backward output-layout transport: solve publication corridor changed"
@@ -9535,25 +9610,18 @@ return scale * (gumbel - EULER_GAMMA)
     if imports != expected_imports:
         errors.append("taste noise: JAX/logsum import bindings changed")
 
-    constants = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign)
-        and any(
-            _target_names(target) == ("TASTE_SHOCK_SCALE_PARAM",)
-            for target in statement.targets
-        )
-    ]
+    constants = list(_scope_bindings(tree).get("TASTE_SHOCK_SCALE_PARAM", ()))
     if not (
         len(constants) == 1
+        and isinstance(constants[0], ast.Assign)
         and isinstance(constants[0].value, ast.Constant)
         and constants[0].value.value == "taste_shocks__scale"
     ):
         errors.append("taste noise: taste-shock scale parameter binding changed")
 
-    if any(
-        isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and {
+    if _rebinds(
+        tree=tree,
+        names={
             "cast",
             "draw_taste_shock_noise",
             "functools",
@@ -9563,9 +9631,7 @@ return scale * (gumbel - EULER_GAMMA)
             "range",
             "tuple",
             "EULER_GAMMA",
-        }
-        & _assigned_names(statement)
-        for statement in tree.body
+        },
     ):
         errors.append(
             "taste noise: module-level helper/import rebinding is not allowlisted"
@@ -9608,26 +9674,15 @@ return smoothed, probs
     )
     if imports != expected_imports:
         errors.append("logsum reducer: JAX/logsumexp import bindings changed")
-    gamma = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign)
-        and any(
-            _target_names(target) == ("EULER_GAMMA",) for target in statement.targets
-        )
-    ]
+    gamma = list(_scope_bindings(tree).get("EULER_GAMMA", ()))
     if not (
         len(gamma) == 1
+        and isinstance(gamma[0], ast.Assign)
         and isinstance(gamma[0].value, ast.Constant)
         and gamma[0].value.value == 0.5772156649015329
     ):
         errors.append("logsum reducer: Euler-Gamma centering constant changed")
-    if any(
-        isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and {"logsum_and_softmax", "jax", "jnp", "logsumexp"}
-        & _assigned_names(statement)
-        for statement in tree.body
-    ):
+    if _rebinds(tree=tree, names={"logsum_and_softmax", "jax", "jnp", "logsumexp"}):
         errors.append("logsum reducer: module-level rebinding is not allowlisted")
     return errors
 
@@ -9758,12 +9813,7 @@ return a.transpose((*front_axes, *axes))
         errors.append(
             "argmax reducer: the paired primal is not an identity-initialized `lax.reduce`"
         )
-    refusal_wiring = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and "_paired_max_no_derivative" in _assigned_names(statement)
-    ]
+    refusal_wiring = list(_scope_bindings(tree).get("_paired_max_no_derivative", ()))
     if not (
         len(refusal_wiring) == 1
         and isinstance(refusal_wiring[0], ast.Assign)
@@ -9820,12 +9870,9 @@ return a.transpose((*front_axes, *axes))
         )
     ):
         errors.append("argmax reducer: encoded key comparison changed")
-    lexicographic_wiring = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and "_lexicographic_max_no_derivative" in _assigned_names(statement)
-    ]
+    lexicographic_wiring = list(
+        _scope_bindings(tree).get("_lexicographic_max_no_derivative", ())
+    )
     if not (
         len(lexicographic_wiring) == 1
         and isinstance(lexicographic_wiring[0], ast.Assign)
@@ -9868,14 +9915,10 @@ return a.transpose((*front_axes, *axes))
             errors.append(
                 "argmax reducer: the lexicographic household reduction changed"
             )
-    no_id = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign)
-        and any(_target_names(target) == ("NO_ID",) for target in statement.targets)
-    ]
+    no_id = list(_scope_bindings(tree).get("NO_ID", ()))
     if not (
         len(no_id) == 1
+        and isinstance(no_id[0], ast.Assign)
         and _expression_matches(node=no_id[0].value, source="jnp.iinfo(jnp.int32).max")
     ):
         errors.append("argmax reducer: the no-identity sentinel is not int32 max")
@@ -9890,9 +9933,9 @@ return a.transpose((*front_axes, *axes))
             "representation change"
         )
 
-    if any(
-        isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and {
+    if _rebinds(
+        tree=tree,
+        names={
             "max_and_smallest_id",
             "_paired_max",
             "_float_order_key",
@@ -9908,17 +9951,97 @@ return a.transpose((*front_axes, *axes))
             "_lexicographically_larger",
             "_move_axes_to_back",
             "_flatten_last_n_axes",
-        }
-        & _assigned_names(statement)
-        for statement in tree.body
+        },
     ):
         errors.append("argmax reducer: module-level rebinding is not allowlisted")
     return errors
 
 
+# Each module name a pinned collective or decider body reads, and the one binding
+# it must resolve to: a builtin the module never binds, or the exact import or
+# definition. Name resolution is outside every body digest, so a `def`, import,
+# assignment or `global` write that rebinds one of these changes the readout
+# while the bodies stay byte-identical.
+_COLLECTIVE_BODIES = frozenset(
+    {
+        "collective_argmax_and_readout",
+        "collective_readout",
+        "_weighted_sum",
+        "_actions_last",
+        "decider_choice",
+        "decider_smoothed_readout",
+        "decider_expected_values",
+        "member_tie_keys",
+        "values_from_tie_keys",
+    }
+)
+_COLLECTIVE_BINDINGS = frozendict(
+    {
+        "NO_ID": "from _lcm.regime_building.argmax import NO_ID",
+        "ValueError": "builtin",
+        "_actions_last": "def _actions_last",
+        "_flatten_last_n_axes": (
+            "from _lcm.regime_building.argmax import _flatten_last_n_axes"
+        ),
+        "_move_axes_to_back": "from _lcm.regime_building.argmax import _move_axes_to_back",
+        "_sole_decider": "def _sole_decider",
+        "_weighted_sum": "def _weighted_sum",
+        "collective_argmax_and_readout": "def collective_argmax_and_readout",
+        "decider_choice": "def decider_choice",
+        "decider_expected_values": "def decider_expected_values",
+        "frozendict": "builtin",
+        "jax": "import jax",
+        "jnp": "import jax.numpy as jnp",
+        "len": "builtin",
+        "logsum_and_softmax": "from _lcm.logsum import logsum_and_softmax",
+        "math": "import math",
+        "max_lexicographic_and_smallest_id": (
+            "from _lcm.regime_building.argmax import max_lexicographic_and_smallest_id"
+        ),
+        "member_tie_keys": "def member_tie_keys",
+        "set": "builtin",
+        "sorted": "builtin",
+        "sum_in_value_order": "from _lcm.zero_safe import sum_in_value_order",
+        "tuple": "builtin",
+        "values_from_tie_keys": "def values_from_tie_keys",
+        "zero_safe_weighted_term": "from _lcm.zero_safe import zero_safe_weighted_term",
+        "zip": "builtin",
+    }
+)
+
+
+def _pinned_free_name_errors(*, source: SourcePath, text: SourceText) -> list[str]:
+    """Check the module names every store-pinned body of one source reads.
+
+    Each must be bound exactly once, by an import, definition or assignment the
+    source's pinned module surface records, or be an unshadowed builtin; a
+    `global` declaration of it anywhere is refused.
+    """
+    try:
+        return free_name_binding_errors(
+            tree=ast.parse(text, filename=source),
+            text=text,
+            path=source,
+            functions=frozenset(_CORRIDOR_PINS[source][1]),
+        )
+    except (SyntaxError, ValueError) as error:
+        return [f"{source}: free-name bindings unresolved: {error}"]
+
+
 def _collective_reducer_errors(tree: ast.Module) -> list[str]:
     """Certify collective scalarization, argmax, delegation, and layout exactly."""
-    errors: list[str] = []
+    try:
+        errors = [
+            f"collective reducer: {error}"
+            for error in free_name_binding_errors(
+                tree=tree,
+                path=COLLECTIVE_SOURCE,
+                functions=_COLLECTIVE_BODIES,
+                expected=_COLLECTIVE_BINDINGS,
+            )
+        ]
+    except ValueError as error:
+        return [f"collective reducer: {error}"]
     try:
         argmax_node = _definition(tree=tree, name="collective_argmax_and_readout")
         readout_node = _definition(tree=tree, name="collective_readout")
@@ -10032,17 +10155,15 @@ return _flatten_last_n_axes(
                 f"collective reducer: {label} differs from the exact allowlisted flow"
             )
 
-    if any(
-        isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and {
+    if _rebinds(
+        tree=tree,
+        names={
             "collective_argmax_and_readout",
             "collective_readout",
             "_weighted_sum",
             "_actions_last",
             "max_lexicographic_and_smallest_id",
-        }
-        & _assigned_names(statement)
-        for statement in tree.body
+        },
     ):
         errors.append("collective reducer: module-level rebinding is not allowlisted")
     return errors
@@ -10182,21 +10303,16 @@ return positive & (jnp.sum(positive) == 1)
             errors.append(
                 f"decider reducer: {label} differs from the exact allowlisted flow"
             )
-    if any(
-        isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and {
+    if _rebinds(
+        tree=tree,
+        names={
             "decider_choice",
             "decider_smoothed_readout",
             "decider_expected_values",
             "logsum_and_softmax",
-        }
-        & _assigned_names(statement)
-        for statement in tree.body
-    ) or any(
-        isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and {"member_tie_keys", "values_from_tie_keys", "_sole_decider"}
-        & _assigned_names(statement)
-        for statement in tree.body
+        },
+    ) or _rebinds(
+        tree=tree, names={"member_tie_keys", "values_from_tie_keys", "_sole_decider"}
     ):
         errors.append("decider reducer: module-level rebinding is not allowlisted")
     return errors
@@ -10592,9 +10708,13 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
                     f"got {actual_sha256}"
                 )
                 offending.add(relative)
-            parsed[relative] = ast.parse(
-                path.read_text(encoding="utf-8"), filename=str(path)
-            )
+            text = path.read_text(encoding="utf-8")
+            parsed[relative] = ast.parse(text, filename=str(path))
+            if relative in _CORRIDOR_PINS:
+                binding_errors = _pinned_free_name_errors(source=relative, text=text)
+                errors.extend(binding_errors)
+                if binding_errors:
+                    offending.add(relative)
         except (KeyError, OSError, SyntaxError, UnicodeError) as error:
             errors.append(f"{relative}: {error}")
             offending.add(relative)
@@ -11641,8 +11761,8 @@ _SUPPLEMENTAL_SOURCE_MUTATIONS = {
     ),
     "foreign_authority:copy_admission_bypassed": (
         "src/lcm/_solver_api/authority.py",
-        "else array_copier(leaf=leaf, label=label)",
-        "else jax.numpy.array(leaf, copy=True)",
+        "copied, owner = array_copier.with_copied_leaf(leaf=leaf, label=label)",
+        "copied = jax.numpy.array(leaf, copy=True)",
     ),
     "foreign_entry:canonical_copy_dependency_omitted": (
         "src/lcm/_solver_api/entries.py",
@@ -11651,8 +11771,8 @@ _SUPPLEMENTAL_SOURCE_MUTATIONS = {
     ),
     "foreign_store:copy_constructor_dependency_omitted": (
         "src/lcm/_solver_api/stores.py",
-        "store._initialize(array_copier=array_copier)",
-        "store._initialize(array_copier=None)",
+        "supplied=entries, array_copier=array_copier",
+        "supplied=entries, array_copier=None",
     ),
     "simulation_finite_policy:consumer_locator_shifted": (
         SIMULATION_POLICY_PROGRAMS_SOURCE,
@@ -11732,13 +11852,13 @@ _SUPPLEMENTAL_SOURCE_MUTATIONS = {
     # semantic AST rejections, separate from executable topology evidence.
     "native_values:entry_scope_guard_bypassed": (
         "src/_lcm/solution/native_values.py",
-        "            type(entry) is not _LazyHdf5Entry",
-        "            False and type(entry) is not _LazyHdf5Entry",
+        "        type(entry) is not _LazyHdf5Entry",
+        "        False and type(entry) is not _LazyHdf5Entry",
     ),
     "native_values:upload_writer_omitted": (
         "src/_lcm/solution/native_values.py",
-        "            array_writer=self.array_writer,",
-        "            array_writer=None,",
+        "        host_uploads=True,",
+        "        host_uploads=False,",
     ),
     "native_values:first_detached_copy_borrowed": (
         "src/_lcm/persistence/solution.py",
@@ -11747,18 +11867,18 @@ _SUPPLEMENTAL_SOURCE_MUTATIONS = {
     ),
     "native_values:second_detached_copy_borrowed": (
         "src/lcm/_solver_api/stores.py",
-        "                else _copy_solution_value(\n                    value=value, label=label, array_copier=array_copier\n                )",
-        "                else value",
+        "        if type(entry) is not _CanonicalValueEntry:\n            value, array_copier = _copy_solution_value(",
+        "        if type(entry) is not _CanonicalValueEntry and array_copier is None:\n            value, array_copier = _copy_solution_value(",
     ),
     "native_values:store_loader_forwarding_omitted": (
         "src/lcm/_solver_api/stores.py",
-        "                            value_materializer=value_materializer,",
-        "                            value_materializer=None,",
+        "                    value_materializer=value_materializer,",
+        "                    value_materializer=None,",
     ),
     "native_values:materialization_precedes_metadata_validation": (
         "src/lcm/model.py",
-        "            solution=solution, array_copier=array_copier, native_values=native_values\n        )\n        metadata = solution.metadata",
-        "            solution=solution, array_copier=array_copier, native_values=native_values\n        )\n        solution.values._materialize_with_copy(\n            array_copier=array_copier, value_materializer=native_values\n        )\n        metadata = solution.metadata",
+        "            solution=solution, entry_allocations=entry_allocations\n        )\n        metadata = solution.metadata",
+        "            solution=solution, entry_allocations=entry_allocations\n        )\n        _, entry_allocations = solution.values._materialize_with_copy(\n            array_copier=entry_allocations,\n            value_materializer=(\n                None if entry_allocations is None else materialize_native_value\n            ),\n        )\n        metadata = solution.metadata",
     ),
     "native_values:first_load_serialization_omitted": (
         "src/_lcm/persistence/solution.py",
@@ -11768,25 +11888,13 @@ _SUPPLEMENTAL_SOURCE_MUTATIONS = {
     "native_values:observation_lock_spans_upload": (
         "src/_lcm/persistence/solution.py",
         (
-            "                private_leaves = tuple(\n"
-            "                    _to_jax_without_narrowing(\n"
-            "                        array=array,\n"
-            '                        label=f"{self.label} leaf {index}",\n'
-            "                        array_writer=array_writer,\n"
-            "                    )\n"
-            "                    for index, array in enumerate(arrays)\n"
-            "                )"
+            "                uploaded: list[jax.Array] = []\n"
+            "                for index, array in enumerate(arrays):\n"
         ),
         (
+            "                uploaded: list[jax.Array] = []\n"
             "                with self._cache.lock:\n"
-            "                    private_leaves = tuple(\n"
-            "                        _to_jax_without_narrowing(\n"
-            "                            array=array,\n"
-            '                            label=f"{self.label} leaf {index}",\n'
-            "                            array_writer=array_writer,\n"
-            "                        )\n"
-            "                        for index, array in enumerate(arrays)\n"
-            "                    )"
+            "                  for index, array in enumerate(arrays):\n"
         ),
     ),
     "native_values:upload_readiness_omitted": (
@@ -12145,11 +12253,10 @@ _UNIFORM_PROCESS_CONTRACTS: dict[str, tuple[str, dict[str, str]]] = _contracts(
         ),
         "src/_lcm/simulation/compile.py": ("bind_simulation_runtime",),
         "src/_lcm/simulation/entry_allocations.py": (
-            "SimulationEntryAllocations.__post_init__",
+            "SimulationEntryAllocations.process_grid_resolver",
             "SimulationEntryAllocations.snapshot",
             "SimulationEntryAllocations.solve_input_roots",
-            "SimulationEntryAllocations.close",
-            "SimulationEntryAllocations.admit_process_supports",
+            "SimulationEntryAllocations.with_process_supports",
         ),
         "src/_lcm/simulation/initial_conditions.py": (
             "validate_simulation_inputs",
@@ -12809,14 +12916,6 @@ _UNIFORM_PROCESS_MUTATIONS = {
         "DeviceBufferFootprint(spans=frozendict({}))",
         1,
     ),
-    "uniform_grid:grid_cleanup_omitted": (
-        SIMULATION_ENTRY_ALLOCATIONS_SOURCE,
-        "SimulationEntryAllocations.close",
-        "expression",
-        "SimulationProcessGrids(devices=self.devices, budget_bytes=self.budget_bytes)",
-        "self.process_grid_resolver",
-        1,
-    ),
     "uniform_grid:fixed_endpoint_dtype_changed": (
         UNIFORM_PROCESS_GRID_SOURCE,
         "_uniform_parameters",
@@ -12862,10 +12961,10 @@ _UNIFORM_PROCESS_MUTATIONS = {
     ),
     "uniform_grid:entry_seal_omitted": (
         SIMULATION_ENTRY_ALLOCATIONS_SOURCE,
-        "SimulationEntryAllocations.admit_process_supports",
+        "SimulationEntryAllocations.with_process_supports",
         "expression",
-        "supports.with_seal()",
-        "supports",
+        "owner.process_grid_resolver.with_seal()",
+        "owner.process_grid_resolver",
         1,
     ),
     "uniform_grid:engine_scope_broadened": (
@@ -13024,14 +13123,6 @@ _NORMAL_PROCESS_MUTATIONS = {
         "temporary",
         1,
     ),
-    "normal_grid:failure_cleanup_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids._produce_normal",
-        "expression",
-        "_NO_TEMPORARY_ROOTS",
-        "self.temporary_roots",
-        1,
-    ),
     "normal_grid:lower_sign_changed": (
         UNIFORM_PROCESS_GRID_SOURCE,
         "_compute_normal_stage",
@@ -13066,9 +13157,13 @@ _NORMAL_PROCESS_MUTATIONS = {
     ),
 }
 
-EXPECTED_NORMAL_PROCESS_MUTATION_COUNT = 17
+# `normal_grid:failure_cleanup_omitted` is retired: the grids became a frozen value
+# with no temporary-root field, so its injected read could only fail by attribute
+# before any placement. The runtime test
+# `test_failed_normal_stage_leaves_no_temporary_root_reachable` covers the property.
+EXPECTED_NORMAL_PROCESS_MUTATION_COUNT = 16
 EXPECTED_NORMAL_PROCESS_MUTATION_NAMES_SHA256 = (
-    "98d86363f29e07e87e17d9a38e3460dab4aaac4bf75d9ff9dfb7d86c55ae1dfe"
+    "fd2498c30e1fc74a519ad896b341883b680622991a4dec341b20aeed58df4ccd"
 )
 
 
@@ -13323,27 +13418,14 @@ _ALLOCATION_RESERVATION_MUTATIONS = {
         "compiled.memory.peak_bytes",
         1,
     ),
-    "allocation_reservation:runtime_peak_only": (
-        SIMULATION_RUNTIME_SOURCE,
-        "_with_compiler_memory",
-        "expression",
-        (
-            "compiler_memory_reservation("
-            "compiled=cast('jax.stages.Compiled', compiled.executable), "
-            "widths=compiled.widths)"
-        ),
-        (
-            "compiler_peak_bytes("
-            "compiled=cast('jax.stages.Compiled', compiled.executable), "
-            "widths=compiled.widths)"
-        ),
-        1,
-    ),
 }
 
-EXPECTED_ALLOCATION_RESERVATION_MUTATION_COUNT = 14
+# `allocation_reservation:runtime_peak_only` is retired: it substituted
+# `compiler_peak_bytes`, which `runtime.py` never binds and which returns an `int`
+# where a reservation is required, so the fault could only fail by name.
+EXPECTED_ALLOCATION_RESERVATION_MUTATION_COUNT = 13
 EXPECTED_ALLOCATION_RESERVATION_MUTATION_NAMES_SHA256 = (
-    "e2c9b6ce3ec5e2abd7e258aa9fcbe24deff0f3dfa1c46ce940f2c7f25f0ded03"
+    "1f2ec71b9f34d961fcaa86d7e63c7b5d9d267989aa7a503b74ab4ecfc62d80bd"
 )
 
 
@@ -14549,7 +14631,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
     piecewise_grid_source = (root / PIECEWISE_GRID_SOURCE).read_text(encoding="utf-8")
     processes_init_source = (root / PROCESSES_INIT_SOURCE).read_text(encoding="utf-8")
     process_base_source = (root / PROCESS_BASE_SOURCE).read_text(encoding="utf-8")
-    process_iid_source = (root / PROCESS_IID_SOURCE).read_text(encoding="utf-8")
     process_ar1_source = (root / PROCESS_AR1_SOURCE).read_text(encoding="utf-8")
     process_ar1_on_nodes_source = (root / PROCESS_AR1_ON_NODES_SOURCE).read_text(
         encoding="utf-8"
@@ -15006,7 +15087,7 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
         "value_access:grid_edge_refs_widened": replace_once(
             source=grid_source,
             old="    for target in target_regimes:",
-            new="    for target in source.gated_edges:",
+            new="    for target in law.gated_edges:",
             label="GridSearch reachable edge-reference census",
         ),
     }
@@ -15611,20 +15692,20 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
         "internal_outputs:template_argument_collision_check_bypassed": replace_once(
             source=internal_outputs_source,
             old=(
-                "        if name in program.arguments:\n"
-                "            msg = (\n"
-                '                f"Core program {program.name!r} builds an argument {name!r} that its "\n'
-                '                "internal inputs also declare."\n'
-                "            )\n"
-                "            raise ValueError(msg)"
+                "    if built:\n"
+                "        msg = (\n"
+                '            f"Core program {program.name!r} builds arguments {built!r} that its "\n'
+                '            "internal inputs also declare."\n'
+                "        )\n"
+                "        raise ValueError(msg)"
             ),
             new=(
-                "        if False:\n"
-                "            msg = (\n"
-                '                f"Core program {program.name!r} builds an argument {name!r} that its "\n'
-                '                "internal inputs also declare."\n'
-                "            )\n"
-                "            raise ValueError(msg)"
+                "    if False:\n"
+                "        msg = (\n"
+                '            f"Core program {program.name!r} builds arguments {built!r} that its "\n'
+                '            "internal inputs also declare."\n'
+                "        )\n"
+                "        raise ValueError(msg)"
             ),
             label="internal-input/argument collision refusal",
         ),
@@ -16715,7 +16796,7 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             "source": replace_once(
                 source=simulation_random_source,
                 old="row_low=rows[:, 1],",
-                new=("row_low=jnp.roll(rows[:, 1], 1, axis=0),"),
+                new=("row_low=jax.numpy.roll(rows[:, 1], 1, axis=0),"),
                 label="grouped agent innovation reassignment",
             ),
         },
@@ -16873,17 +16954,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                     "        _n_points_operand=jnp.int32(n_points),"
                 ),
                 label="uniform grid point-count omission",
-            ),
-        },
-        "public_shell:drop_iid_removed_keyword_guard": {
-            "path": PROCESS_IID_SOURCE,
-            "source": replace_once(
-                source=process_iid_source,
-                old=(
-                    '        if "fold" in kwargs:\n            raise TypeError(FOLD_REMOVED)\n'
-                ),
-                new="",
-                label="IID removed-keyword guard deletion",
             ),
         },
         "public_shell:drop_last_innovation_node": {
@@ -17109,7 +17179,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
         PIECEWISE_GRID_SOURCE: piecewise_grid_source,
         PROCESSES_INIT_SOURCE: processes_init_source,
         PROCESS_BASE_SOURCE: process_base_source,
-        PROCESS_IID_SOURCE: process_iid_source,
         PROCESS_AR1_SOURCE: process_ar1_source,
         PROCESS_AR1_ON_NODES_SOURCE: process_ar1_on_nodes_source,
         LCM_GRIDS_SOURCE: lcm_grids_source,

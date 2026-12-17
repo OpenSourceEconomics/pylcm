@@ -5,12 +5,15 @@ import threading
 from dataclasses import dataclass, replace
 from typing import cast
 
+import jax
 import jax.numpy as jnp
 import pytest
 
 import lcm.model as model_module
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from _lcm.params.mapping_leaf import MappingLeaf
+from _lcm.simulation.entry_allocations import SimulationEntryAllocations
+from _lcm.simulation.entry_inputs import SimulationEntryInputs
 from _lcm.simulation.residency import measure_buffer_footprint, union_buffer_footprints
 from _lcm.solution import model_authority
 from _lcm.solution.generation import (
@@ -31,6 +34,7 @@ from lcm.solver_api import (
 )
 from tests.solution.test_solution_result import _small_grid_search_inputs
 from tests.test_models import n_nbegm_discrete_toy as discrete_toy
+from tests.test_models import nbegm_ride_discrete_toy as ride_toy
 from tests.test_models.n_nbegm_toy import RegimeId
 
 _PARAMS = {"discount_factor": 0.95, "alive": {"premium": 1.0}}
@@ -332,7 +336,7 @@ def test_an_evicted_generation_leaves_the_cache_with_its_last_holder() -> None:
 def test_published_generation_live_roots_include_lazy_authority_templates() -> None:
     """Real policy authority storage joins its already-published generation roots."""
     model = discrete_toy.build_model(variant="n_nbegm", n_periods=2)
-    flat, generation = model._prepare_call(params=_PARAMS)
+    flat, generation, _ = model._prepare_call(params=_PARAMS, array_writer=None)
     assert model._generation_cache._cached.entries[generation.key] is generation
     assert not generation._authority
     original = canonical_generation_roots(declarations=(generation.roots,))
@@ -347,8 +351,8 @@ def test_published_generation_live_roots_include_lazy_authority_templates() -> N
     )
 
     authority = generation.declared_authority(
-        flat_params=flat, process_grid_resolver=None
-    )
+        flat_params=flat, process_grid_resolver=None, materializer=None
+    )[0]
     assert generation._authority.get(True) is authority
     policy = authority.artifacts[
         ArtifactRef(step=0, regime="alive", key=SIMULATION_POLICY)
@@ -401,3 +405,36 @@ def test_canonical_group_mapping_leaf_schema_is_not_an_object_scalar() -> None:
     assert canonical_parameter_schema(
         flat_params=parameters(size=2, value=1.0)
     ) != canonical_parameter_schema(flat_params=parameters(size=3, value=1.0))
+
+
+def _entry_owner() -> SimulationEntryAllocations:
+    return SimulationEntryAllocations(
+        original_inputs=SimulationEntryInputs(arrays=()),
+        solution=None,
+        model_roots=(),
+        devices=(jax.devices("cpu")[0],),
+        budget_bytes=2**28,
+    )
+
+
+def test_declared_authority_miss_charges_its_build_and_a_hit_charges_nothing() -> None:
+    """An owner is charged for the authority it built, never for a published one."""
+    model = ride_toy.build_model(variant="nbegm")
+    flat, generation, _ = model._prepare_call(
+        params=ride_toy.build_params(), array_writer=None
+    )
+    owner = _entry_owner()
+    before = owner.snapshot().spans
+
+    built, owner = generation.declared_authority(
+        flat_params=flat, process_grid_resolver=None, materializer=owner
+    )
+    after_miss = owner.snapshot().spans
+    assert after_miss != before
+    assert generation._authority.get(True) is built
+
+    again, owner = generation.declared_authority(
+        flat_params=flat, process_grid_resolver=None, materializer=owner
+    )
+    assert again is built
+    assert owner.snapshot().spans == after_miss

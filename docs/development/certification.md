@@ -60,8 +60,7 @@ naming inventory paths the profile drops. The slot is the only hand-maintained p
 the file: regeneration keeps it, and the verifier refuses an exclusion that names a path
 absent from the inventory or names one twice. The profile contract and an explicit
 derived policy are compared against each profile's resolved set. `schema_version` is
-`"2"`; `generate_sources.py` upgrades a schema-1 inventory, whose profiles repeated the
-whole list, by turning each omitted path into an exclusion.
+`"2"`; `generate_sources.py` refuses an inventory in another schema.
 
 **AST corridor pins.** For each certified source, `direct_flow.py` pins a *module
 transport surface* digest and a per-callable AST digest for every callable the corridor
@@ -95,9 +94,9 @@ the string.
 ## The pre-commit gate
 
 `.pre-commit-config.yaml` runs `candidate-certificate-seals` on any change under `src/`,
-to `tests/candidate_certificate/`, or to the certificate module itself. It takes well
-under a second, and it exists because a stale seal fails the certificate tests on every
-CI platform and nowhere earlier.
+to `tests/candidate_certificate/`, or to the certificate module itself. It takes a few
+seconds, and it exists because a stale seal fails the certificate tests on every CI
+platform and nowhere earlier.
 
 pre-commit.ci skips it, as it skips every hook that needs Pixi. The `hooks` job in
 `.github/workflows/ty.yml` runs it instead, on every pull request, together with the
@@ -144,6 +143,11 @@ failure, not a pass.
   counts for a reviewer to edit.
 - `--check` reports drift and exits non-zero without writing, so it is safe to run on a
   tree you do not intend to change.
+- It reads the pin store from its one binding and refuses an entry it cannot read,
+  rather than skipping it.
+- `--closure` lists every unpinned project function a pinned body reaches (calls
+  resolved by AST through imports, `self.` methods and module attributes), with its size
+  and the pinned bodies that reach it. It writes nothing and pins nothing.
 
 The governing rule, which the architecture transition ledger also states:
 
@@ -177,6 +181,15 @@ explicable in one sentence, it is a regression until shown otherwise.
     repaired by re-pinning. Either the statement is candidate-preserving and belongs in
     the allowlist with a reviewed justification, or the route no longer proves what the
     certificate claims.
+
+Every table these tools read out of a source by AST (the regime finder's `_AUTHORITIES`,
+`_SOURCE_SEALS`, `_CORRIDOR_PINS`, a family's constants and helpers, the certificate's
+generated matrices) is read from its one binding. A second binding in any form, an
+annotated, augmented, conditional or nested one, an import, a `def`, or a `global` write
+inside a function is refused with an error naming the form, as is an empty or missing
+table. `--fix` replaces a stale authority file digest only where the table reads it; a
+digest that also stands elsewhere in the file (for `src/_lcm/output_roles.py`, in
+`_NATIVE_CALL_SOURCES`) is refused for a hand repin.
 
 One exit-2 failure is neither of the three. If the message is a plain
 `source seal mismatch` that survived a `--fix` which reported success, the reseal

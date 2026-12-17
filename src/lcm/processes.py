@@ -24,7 +24,7 @@ in `_lcm.processes`.
 import math
 from dataclasses import dataclass, field, fields
 from math import comb
-from typing import Literal, Self
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
@@ -41,14 +41,13 @@ from _lcm.processes.ar1 import (
     _prepare_innovation_quadrature,
 )
 from _lcm.processes.base import (
-    SIMULATE_DRAWS_RENAMED,
     _gauss_hermite_normal,
     _mixture_cdf,
     _validate_gauss_hermite_grid,
     sealed,
     standard_normal,
 )
-from _lcm.processes.iid import FOLD_REMOVED, _IIDProcess
+from _lcm.processes.iid import _IIDProcess
 from _lcm.processes.joint_normal import (
     HostNormalArray,
     NormalCovariance,
@@ -408,7 +407,6 @@ class TauchenAR1Process(_AR1Process):
         n_quadrature: int | None = None,
         innovation_nodes: UserVector | None = None,
         innovation_weights: UserVector | None = None,
-        **removed: object,  # noqa: PAN001 - refuses the renamed keyword
     ) -> TauchenAR1Process:
         """Bin an AR(1) law on finite increasing physical nodes.
 
@@ -427,11 +425,6 @@ class TauchenAR1Process(_AR1Process):
         `nodes` is a one-dimensional NumPy or JAX array of integer or floating
         dtype; lists and tuples are refused.
         """
-        if "simulate_draws" in removed:
-            raise TypeError(SIMULATE_DRAWS_RENAMED)
-        if removed:
-            msg = f"Unexpected keyword arguments: {sorted(removed)}."
-            raise TypeError(msg)
         fail_if_not_a_numeric_vector(
             value=nodes,
             argument="nodes",
@@ -787,17 +780,8 @@ class JointNormalIIDProcess:
 
     `None` where the rounded covariance is not positive semidefinite."""
 
-    def __new__(
-        cls,
-        *args: object,  # noqa: ARG004, PAN001 - refuses removed keywords first
-        **kwargs: object,  # noqa: PAN001 - refuses removed keywords before any check
-    ) -> Self:
-        if "fold" in kwargs:
-            raise TypeError(FOLD_REMOVED)
-        return super().__new__(cls)
-
     def __post_init__(self) -> None:
-        self._store_law_values_as_floats()
+        self._init_law_values_as_floats()
         if not self.states or len(set(self.states)) != len(self.states):
             raise GridInitializationError(
                 "Joint normal states must be nonempty and unique."
@@ -843,7 +827,7 @@ class JointNormalIIDProcess:
                 ),
             )
 
-    def _store_law_values_as_floats(self) -> None:
+    def _init_law_values_as_floats(self) -> None:
         """Store `mean`, `cov` and `n_std` as Python floats before validating them.
 
         A Boolean entry names no number and is refused.

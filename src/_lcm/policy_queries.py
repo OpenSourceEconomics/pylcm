@@ -100,7 +100,7 @@ from _lcm.typing import (
 from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap, vary_carry_like_body
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError, UnsupportedOperationError
 from lcm.grids import DiscreteGrid
 from lcm.shocks import MonteCarlo, QuasiMonteCarlo, ShockGroupName, ShockName
@@ -857,10 +857,29 @@ class ScalarPolicyQueries:
             }
         )
 
-    @functools.cached_property
+    def __post_init__(self) -> None:
+        # Attributes rather than fields: both are functions of the definitions
+        # and the root, resolved once for landings, reads and evaluation.
+        object.__setattr__(
+            self,
+            "_demanded_order",
+            _graph_order(definitions=self.definitions, root=self.root),
+        )
+        object.__setattr__(
+            self,
+            "_value_reads_by_node",
+            tuple(
+                (name, read)
+                for name in _definition_order(definitions=self.definitions)
+                for node in (self.definitions[name],)
+                for read in _node_inputs(node=node, period=node.read.period)[1]
+            ),
+        )
+
+    @property
     def _order(self) -> tuple[QueryKey, ...]:
-        """Resolve the demanded nodes once for landings and evaluation."""
-        return _graph_order(definitions=self.definitions, root=self.root)
+        """The demanded nodes, resolved once for landings and evaluation."""
+        return vars(self)["_demanded_order"]
 
     @property
     def landing_checks(self) -> tuple[QueryLandingCheck, ...]:
@@ -875,7 +894,7 @@ class ScalarPolicyQueries:
             for check in _query_landing_checks(node=node)
         )
 
-    @functools.cached_property
+    @property
     def _node_value_reads(self) -> tuple[tuple[str, ValueRead], ...]:
         """Each node's continuation reads, walked once per graph for every core key.
 
@@ -883,12 +902,7 @@ class ScalarPolicyQueries:
         Nested graphs share query instances, so the walk is linear in the distinct
         graphs rather than in the paths through them.
         """
-        return tuple(
-            (name, read)
-            for name in _definition_order(definitions=self.definitions)
-            for node in (self.definitions[name],)
-            for read in _node_inputs(node=node, period=node.read.period)[1]
-        )
+        return vars(self)["_value_reads_by_node"]
 
     def value_reads(self, *, core_key: str) -> tuple[ValueRead, ...]:
         """Address every continuation at its exact nested simulation operand."""

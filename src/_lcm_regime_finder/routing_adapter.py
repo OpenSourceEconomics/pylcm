@@ -237,9 +237,7 @@ def analyze_routing_source(source_path, api_path, config=None):
     source_regimes = scope.lookup("regimes")
     routes, by_leg = {}, {}
     for leg, route in original_routes.items():
-        # `StakeholderRoute` and `target_stakeholder` spell the route in sources
-        # written before it was named `MemberRoute`.
-        if not isinstance(route, Constructed) or route.kind not in {"MemberRoute", "StakeholderRoute"}:
+        if not isinstance(route, Constructed) or route.kind != "MemberRoute":
             raise SourceAdapterError("Only explicit MemberRoute declarations are supported")
         fallback = route.fields.get("fallback")
         if not isinstance(fallback, Constructed) or fallback.kind != "ProjectedRegimeValue":
@@ -247,7 +245,7 @@ def analyze_routing_source(source_path, api_path, config=None):
         name = fallback.fields.get("regime")
         routes[leg] = {"solve_fallback": {"regime": name}, "simulate_fallback": {"regime": name}}
         payload = _terminal_payload(source_regimes.get(name))
-        by_leg[leg] = {"leg": leg, "target_member": route.fields.get("target_member", route.fields.get("target_stakeholder")),
+        by_leg[leg] = {"leg": leg, "target_member": route.fields.get("target_member"),
                         "fallback_regime": name,
                         "projection_coordinates": sorted(fallback.fields.get("projection", {})),
                         "routing_owner": f"{factory_name}:{json.dumps(parameters,sort_keys=True)}:{leg}",

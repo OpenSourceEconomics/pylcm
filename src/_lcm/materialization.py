@@ -5,7 +5,7 @@ owner already admits host uploads and compiler-profiled pure array producers.
 """
 
 from collections.abc import Callable
-from typing import Protocol, runtime_checkable
+from typing import Protocol, Self, runtime_checkable
 
 import jax
 
@@ -19,30 +19,32 @@ from lcm.typing import Float1D, Int1D, ReferenceName
 class DatedGenerationMaterializer(CanonicalArrayWriter, Protocol):
     """Borrow the same owner for validated uploads and real template producers."""
 
-    def copy_solution_leaf(self, *, leaf: jax.Array, label: str) -> jax.Array:
-        """Admit one independent original-layout device copy before allocation."""
+    def with_copied_leaf(
+        self, *, leaf: jax.Array, label: str
+    ) -> tuple[jax.Array, Self]:
+        """Admit one independent original-layout device copy; return its owner."""
         ...
 
-    def materialize_grid(
+    def with_materialized_grid(
         self, *, spec: Grid, placeholder: bool = False
-    ) -> Float1D | Int1D:
-        """Admit original grid producers with their existing eager boundaries."""
+    ) -> tuple[Float1D | Int1D, Self]:
+        """Admit original grid producers; return the grid and its owner."""
         ...
 
-    def evaluate_validation[T: PytreeValue](
+    def with_validation[T: PytreeValue](
         self,
         *,
         function: Callable[..., T],
         arguments: frozendict[ReferenceName, PytreeValue],
-    ) -> T:
-        """Admit each original eager primitive, retaining callback captures."""
+    ) -> tuple[T, Self]:
+        """Admit each original eager primitive; return the result and its owner."""
         ...
 
-    def produce[T: PytreeValue](
+    def with_produced[T: PytreeValue](
         self,
         *,
         function: Callable[..., T],
         arguments: frozendict[ReferenceName, PytreeValue],
-    ) -> T:
-        """Admit the enclosing executable before dispatch; retain its ready leaves."""
+    ) -> tuple[T, Self]:
+        """Admit the enclosing executable; return its leaves and their owner."""
         ...

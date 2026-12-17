@@ -28,16 +28,7 @@ def test_check_mutation_anchors_reports_a_duplicated_anchor(
     path = tmp_path / relative
     path.write_text(path.read_text(encoding="utf-8") + "\n" + old, encoding="utf-8")
     monkeypatch.setattr(check_mutation_anchors, "ROOT", tmp_path)
-    monkeypatch.setattr(
-        check_mutation_anchors.direct_flow,
-        "direct_flow_mutation_specs",
-        lambda **_kwargs: {},
-    )
-    monkeypatch.setattr(
-        check_mutation_anchors.direct_flow,
-        "supplemental_direct_flow_mutation_specs",
-        lambda **_kwargs: {},
-    )
+    monkeypatch.setattr(check_mutation_anchors, "direct_flow_builders", _no_builders)
 
     status = check_mutation_anchors.main()
 
@@ -50,3 +41,50 @@ def test_check_mutation_anchors_reports_a_duplicated_anchor(
 def test_check_mutation_anchors_passes_on_the_live_tree() -> None:
     """Every registered anchor occurs exactly once in the checkout."""
     assert check_mutation_anchors.main() == 0
+
+
+def _no_builders() -> dict[str, check_mutation_anchors.SpecBuilder]:
+    return {}
+
+
+def _lost_anchor(*, repo_root: Path) -> dict[str, dict[str, str]]:
+    msg = f"normal_grid:case: expected 1 expression anchors, found 0 in {repo_root}"
+    raise ValueError(msg)
+
+
+def _lost_anchor_builders() -> dict[str, check_mutation_anchors.SpecBuilder]:
+    return {"normal_process_mutation_specs": _lost_anchor}
+
+
+def test_every_direct_flow_builder_is_built_and_named_when_it_fails(
+    *, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A builder that loses an anchor by `ValueError` is reported by its name."""
+    assert (
+        "normal_process_mutation_specs" in check_mutation_anchors.direct_flow_builders()
+    )
+    monkeypatch.setattr(
+        check_mutation_anchors, "direct_flow_builders", _lost_anchor_builders
+    )
+
+    status = check_mutation_anchors.main()
+
+    assert status == 1
+    assert (
+        "direct-flow registry normal_process_mutation_specs" in capsys.readouterr().err
+    )
+
+
+def test_an_unread_campaign_registry_is_reported(
+    *, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A new `_*_MUTATIONS` dict in the campaign cannot escape the anchor check."""
+    monkeypatch.setattr(
+        check_mutation_anchors.campaign, "_NEW_HELPER_MUTATIONS", {}, raising=False
+    )
+    monkeypatch.setattr(check_mutation_anchors, "direct_flow_builders", _no_builders)
+
+    status = check_mutation_anchors.main()
+
+    assert status == 1
+    assert "_NEW_HELPER_MUTATIONS" in capsys.readouterr().err

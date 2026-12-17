@@ -11,7 +11,6 @@ model build.
 import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from functools import cached_property
 from typing import ClassVar, Literal, TypedDict, Unpack, cast
 
 from beartype import beartype
@@ -115,6 +114,11 @@ class _SlotsBesideFunctions(TypedDict, total=False):  # noqa: IMM005 - types `**
     )
     certainty_equivalent: CertaintyEquivalent | Mapping[str, CertaintyEquivalent] | None
     description: str
+
+
+# The attribute under which a regime holds its decomposed functions. Not a
+# field: equality, hashing, `dataclasses.replace` and fingerprints do not see it.
+_DECOMPOSED_FUNCTIONS = "_decomposed_functions"
 
 
 class RegimeReplacement(_SlotsBesideFunctions, total=False):
@@ -459,7 +463,7 @@ class Regime:
         declared = self.certainty_equivalent
         return frozendict(declared) if isinstance(declared, Mapping) else declared
 
-    def _make_field_immutable(self, *, name: str) -> None:
+    def _init_immutable_field(self, *, name: str) -> None:
         """Replace the named mapping field with its immutable form."""
         value = ensure_containers_are_immutable(getattr(self, name))
         object.__setattr__(self, name, value)
@@ -490,8 +494,11 @@ class Regime:
                 slot=frozendict(self.constraints), order=self.constraint_order
             ),
         )
-        self._lower_collective_utility()
+        self._init_collective_members()
         self._fail_if_egm_solver_has_no_margin_declaration()
+        # An attribute rather than a field: equality, hashing and fingerprints
+        # read the declaration it is computed from.
+        object.__setattr__(self, _DECOMPOSED_FUNCTIONS, self._decompose_functions())
         # What depends on the law is validated once the model binds it from
         # `Model(edges=...)`; completeness (a `utility` entry, aggregator
         # injection, transition coverage) is validated when the model finalizes
@@ -500,13 +507,13 @@ class Regime:
         # which constructing that form does.
         if self.lower_joint_normal_processes() is self:
             validate_regime(self)
-        self._make_field_immutable(name="functions")
-        self._make_field_immutable(name="states")
-        self._make_field_immutable(name="state_transitions")
-        self._make_field_immutable(name="joint_transitions")
-        self._make_field_immutable(name="actions")
-        self._make_field_immutable(name="constraints")
-        self._make_field_immutable(name="derived_categoricals")
+        self._init_immutable_field(name="functions")
+        self._init_immutable_field(name="states")
+        self._init_immutable_field(name="state_transitions")
+        self._init_immutable_field(name="joint_transitions")
+        self._init_immutable_field(name="actions")
+        self._init_immutable_field(name="constraints")
+        self._init_immutable_field(name="derived_categoricals")
         # A slot keyed by member is held in member order, the order of the
         # member axis it is applied along.
         for name in ("koopmans_aggregator", "certainty_equivalent"):
@@ -550,11 +557,20 @@ class Regime:
         )
         return self.rebuild(states=states, state_order=state_order, functions=functions)
 
-    @cached_property
+    @property
     def decomposed_functions(
         self,
     ) -> frozendict[FunctionName, UserFunction | Phased | None]:
         """`functions` with any `CollectiveUtility` taken apart.
+
+        Computed when the regime is built; see `_decompose_functions`.
+        """
+        return vars(self)[_DECOMPOSED_FUNCTIONS]
+
+    def _decompose_functions(
+        self,
+    ) -> frozendict[FunctionName, UserFunction | Phased | None]:
+        """Return `functions` with any `CollectiveUtility` taken apart.
 
         A `CollectiveUtility` under `"utility"` is replaced by one
         `utility_<s>` entry per member, in the order the declaration
@@ -655,7 +671,7 @@ class Regime:
         """
         return decompose_constraints(self.constraints)
 
-    def _lower_collective_utility(self) -> None:
+    def _init_collective_members(self) -> None:
         """Derive member metadata from `functions["utility"]`."""
         declaration = self.functions.get("utility")
         if not isinstance(declaration, CollectiveUtility):

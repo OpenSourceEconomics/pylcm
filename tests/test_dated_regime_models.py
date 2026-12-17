@@ -343,6 +343,19 @@ def test_target_age_mapping_rejects_unknown_target_only_named_at_final_age() -> 
         _dated_model(edges={"working": {"dead": 25, "typo": 75}})
 
 
+@pytest.mark.parametrize("typos", [("typo_a", "typo_b"), ("typo_b", "typo_a")])
+def test_graph_names_every_unknown_target_in_one_error(
+    typos: tuple[str, str],
+) -> None:
+    """Two unknown targets give one error naming both, whatever the edge order."""
+    destinations = {"dead": 25} | dict.fromkeys(typos, 75)
+    with pytest.raises(ModelInitializationError, match="typo_a") as error:
+        _dated_model(edges={"working": destinations})
+
+    message = str(error.value)
+    assert message.index("'typo_a'") < message.index("'typo_b'")
+
+
 def test_choose_routes_to_the_returned_regime_code() -> None:
     """A deterministic selector's regime code picks the target."""
 

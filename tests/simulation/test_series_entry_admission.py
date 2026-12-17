@@ -43,7 +43,7 @@ def test_series_uploads_use_the_entry_writer(
         value = UserSequenceLeaf((series, series.copy()))
     assert model.ages is not None
     convert = partial(
-        pandas_utils.convert_series_in_params,
+        pandas_utils.convert_series_in_params_with_writer,
         flat_params=frozendict({"working_life": frozendict({key: value})}),
         user_regimes=model.user_regimes,
         laws=model.graph.laws,
@@ -53,29 +53,26 @@ def test_series_uploads_use_the_entry_writer(
         declared_vocabulary=model._declared_edge_vocabulary,
     )
     owner = _owner(budget=2**20 if fits else 1)
-    try:
-        if form == "empty":
-            with pytest.raises(InvalidParamsError, match="missing required age"):
-                convert(array_writer=owner)
-            return
-        expected = convert()
-        monkeypatch.setattr(
-            pandas_utils, "jnp", _NoDirectPandasUploads(original=pandas_utils.jnp)
-        )
-        if fits:
-            actual = convert(array_writer=owner)
-            expected_leaves, expected_tree = jax.tree.flatten(expected)
-            actual_leaves, actual_tree = jax.tree.flatten(actual)
-            assert actual_tree == expected_tree
-            for actual_leaf, expected_leaf in zip(
-                actual_leaves, expected_leaves, strict=True
-            ):
-                np.testing.assert_array_equal(actual_leaf, expected_leaf)
-        else:
-            with pytest.raises(ExecutionPlanningError, match="budget"):
-                convert(array_writer=owner)
-    finally:
-        owner.close()
+    if form == "empty":
+        with pytest.raises(InvalidParamsError, match="missing required age"):
+            convert(array_writer=owner)
+        return
+    expected, _ = convert(array_writer=None)
+    monkeypatch.setattr(
+        pandas_utils, "jnp", _NoDirectPandasUploads(original=pandas_utils.jnp)
+    )
+    if fits:
+        actual, owner = convert(array_writer=owner)
+        expected_leaves, expected_tree = jax.tree.flatten(expected)
+        actual_leaves, actual_tree = jax.tree.flatten(actual)
+        assert actual_tree == expected_tree
+        for actual_leaf, expected_leaf in zip(
+            actual_leaves, expected_leaves, strict=True
+        ):
+            np.testing.assert_array_equal(actual_leaf, expected_leaf)
+    else:
+        with pytest.raises(ExecutionPlanningError, match="budget"):
+            convert(array_writer=owner)
 
 
 def test_model_parameter_conversion_forwards_the_entry_writer(
@@ -90,13 +87,8 @@ def test_model_parameter_conversion_forwards_the_entry_writer(
     monkeypatch.setattr(
         pandas_utils, "jnp", _NoDirectPandasUploads(original=pandas_utils.jnp)
     )
-    try:
-        actual = model._process_params(params, array_writer=owner)
-        discount = cast(
-            "jax.Array", actual["working_life"]["koopmans_aggregator__discount_factor"]
-        )
-        np.testing.assert_array_equal(
-            discount, np.asarray([0.95], dtype=discount.dtype)
-        )
-    finally:
-        owner.close()
+    actual, owner = model._process_params_with_writer(params, array_writer=owner)
+    discount = cast(
+        "jax.Array", actual["working_life"]["koopmans_aggregator__discount_factor"]
+    )
+    np.testing.assert_array_equal(discount, np.asarray([0.95], dtype=discount.dtype))

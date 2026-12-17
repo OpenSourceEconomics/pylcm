@@ -31,12 +31,12 @@
     {
       "path": "foerster/model.py",
       "original_bundle_path": "project/examples/foersterUntyingKnotHow2024/current/src/lcm_zoo/foersterUntyingKnotHow2024/model.py",
-      "sha256": "6c6a1708f7f94801cabfa6760fc215d91bdfbbff2dcad037d27e53b7351ff43f",
-      "bytes": 69539,
+      "sha256": "97c8d43cc4a110c07e7c82bba42537dacc01babbe388f73b3ec324635fcb5757",
+      "bytes": 69514,
       "copy": "ADAPTED_FOR_PYTHON_315_API",
       "original_sha256": "050a1be629e7275d16bf110d10ccfffeef0d27c4859d7d5c54934fd9b40a302d",
       "original_bytes": 69514,
-      "adaptation": "Added tie_order=names in _collective; all other source bytes are unchanged from original_sha256."
+      "adaptation": "Added tie_order=names in _collective; renamed StakeholderRoute(target_stakeholder=...) to MemberRoute(target_member=...) and ProjectedRegimeValue(stakeholder=...) to member=..., the current API spelling; all other source bytes are unchanged from original_sha256."
     },
     {
       "path": "pylcm_api/processing.py",

@@ -3,7 +3,7 @@
 The certificate pins every certified source by digest twice: in the generated
 `sources.json` inventory and in the hand-maintained seal map of `direct_flow.py`.
 An edit to a certified source leaves both stale, and the drift is otherwise visible
-only as a test failure. `check_seals.py` reports the drift in well under a second,
+only as a test failure. `check_seals.py` reports the drift in a few seconds,
 names the file and both digests, and `--fix` regenerates the inventory and rewrites
 the seal map so the certificate tests pass again.
 """
@@ -16,12 +16,14 @@ from pathlib import Path
 
 import pytest
 
+from tests.candidate_certificate import check_seals
 from tests.candidate_certificate.generate_sources import sha256_file
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCRIPT = _REPO_ROOT / "tests" / "candidate_certificate" / "check_seals.py"
 _DRIFTED_SOURCE = "src/_lcm/logsum.py"
 _AUTHORITY_SOURCE = "src/_lcm/output_roles.py"
+_SOLE_PIN_AUTHORITY_SOURCE = "src/_lcm/utils/functools.py"
 _CONTRACT = "src/_lcm_regime_finder/current_api_contract.py"
 
 
@@ -114,7 +116,7 @@ def test_a_stale_authority_file_pin_fails_and_fix_repins_it(
     certified_tree: Path,
 ) -> None:
     """A regime-finder class pin beside an edited file fails, and `--fix` repins it."""
-    edited = certified_tree / _AUTHORITY_SOURCE
+    edited = certified_tree / _SOLE_PIN_AUTHORITY_SOURCE
     edited.write_text(
         edited.read_text(encoding="utf-8") + "\n# A comment moves the file pin.\n",
         encoding="utf-8",
@@ -124,7 +126,10 @@ def test_a_stale_authority_file_pin_fails_and_fix_repins_it(
     result = _run(repo_root=certified_tree)
 
     assert result.returncode == 1
-    assert "authority file pin mismatch for _lcm.output_roles.InRole" in result.stdout
+    assert (
+        "authority file pin mismatch for _lcm.utils.functools._WrappedCallable"
+        in result.stdout
+    )
     assert digest in result.stdout
 
     fixed = _run("--fix", repo_root=certified_tree)
@@ -137,14 +142,145 @@ def test_a_changed_authority_class_source_is_not_resealed(
     certified_tree: Path,
 ) -> None:
     """An edit inside a pinned class needs review, so `--fix` leaves it failing."""
-    edited = certified_tree / _AUTHORITY_SOURCE
+    edited = certified_tree / _SOLE_PIN_AUTHORITY_SOURCE
     text = edited.read_text(encoding="utf-8")
     edited.write_text(
-        text.replace("class InRole(", "class InRole(  # reviewed\n    ", 1),
+        text.replace(
+            "class _WrappedCallable[R]:", "class _WrappedCallable[R]:  # reviewed", 1
+        ),
         encoding="utf-8",
     )
 
     fixed = _run("--fix", repo_root=certified_tree)
 
     assert fixed.returncode == 2
-    assert "_lcm.output_roles.InRole: class source changed" in fixed.stdout
+    assert "_lcm.utils.functools._WrappedCallable: class source changed" in fixed.stdout
+
+
+def _contract_with(*, root: Path, text: str) -> None:
+    contract = root / _CONTRACT
+    contract.parent.mkdir(parents=True)
+    contract.write_text(text, encoding="utf-8")
+
+
+def test_a_plain_authority_table_detects_drift(*, tmp_path: Path) -> None:
+    """The one accepted table form reads every pin, so a stale file pin is named."""
+    target = tmp_path / "src/demo.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("class Role: pass", encoding="utf-8")
+    digest = sha256_file(target)
+    _contract_with(
+        root=tmp_path,
+        text=f"ENTRY = ('{digest}', ('{digest}',))\n"
+        "_AUTHORITIES = frozendict({'demo.Role': ENTRY})\n",
+    )
+    assert check_seals.check_authority_pins(repo_root=tmp_path) == ([], [], {})
+    target.write_text("class Role: pass\n# drift\n", encoding="utf-8")
+    errors, other, fixes = check_seals.check_authority_pins(repo_root=tmp_path)
+    assert len(errors) == 1
+    assert not other
+    assert fixes == {digest: sha256_file(target)}
+
+
+_TABLE = "_AUTHORITIES = frozendict({'a': ('x', ('y',))})"
+
+
+@pytest.mark.parametrize(
+    ("store", "form"),
+    [
+        ("unrelated = 1", "not bound"),
+        ("_AUTHORITIES = frozendict({})", "empty"),
+        ("_AUTHORITIES = frozendict({'a': 'x', 'a': 'y'})", "duplicate"),
+        (f"{_TABLE}\n_AUTHORITIES = frozendict({{'b': 'y'}})", "assignment at line 2"),
+        (
+            (
+                "_AUTHORITIES: dict[str, tuple[str, tuple[str, ...]]] = "
+                "frozendict({'a': ('x', ('y',))})"
+            ),
+            "annotated assignment",
+        ),
+        (f"{_TABLE}\n_AUTHORITIES |= frozendict({{'b': 'y'}})", "augmented assignment"),
+        (f"if True:\n    {_TABLE}", "conditional or nested binding"),
+        (f"try:\n    {_TABLE}\nexcept Exception:\n    pass", "conditional or nested"),
+        (
+            f"{_TABLE}\ndef reset():\n    global _AUTHORITIES\n    _AUTHORITIES = {{}}",
+            "global declaration or walrus inside reset",
+        ),
+        (f"{_TABLE}\nfrom elsewhere import _AUTHORITIES", "import"),
+        (f"{_TABLE}\ndef _AUTHORITIES(): pass", "function definition"),
+        (f"{_TABLE}\nfrom elsewhere import *", "wildcard"),
+        ("_AUTHORITIES = dict({'a': ('x', ('y',))})", "frozendict"),
+        (f"frozendict = dict\n{_TABLE}", "frozendict"),
+        ("_AUTHORITIES = frozendict({'a': ENTRY})", "`ENTRY` is not bound"),
+        (
+            (
+                "ENTRY = ('x', ('y',))\nENTRY = ('z', ('y',))\n"
+                "_AUTHORITIES = frozendict({'a': ENTRY})"
+            ),
+            "ENTRY",
+        ),
+        (
+            "ENTRY: tuple = ('x', ('y',))\n_AUTHORITIES = frozendict({'a': ENTRY})",
+            "annotated assignment",
+        ),
+        ("_AUTHORITIES = frozendict({'a': pins()})", "not a literal"),
+        ("_AUTHORITIES = frozendict({**OTHER})", "not a string"),
+    ],
+)
+def test_an_authority_table_in_any_other_form_is_refused(
+    *, tmp_path: Path, store: str, form: str
+) -> None:
+    """A table the parser cannot read whole fails, naming the binding it found."""
+    _contract_with(root=tmp_path, text=store + "\n")
+    errors, other, fixes = check_seals.check_authority_pins(repo_root=tmp_path)
+    assert not errors
+    assert not fixes
+    assert len(other) == 1
+    assert form in other[0], other
+
+
+def test_fix_refuses_a_stale_digest_written_outside_the_table(
+    *, tmp_path: Path
+) -> None:
+    """A stale file digest that also stands outside the table is not replaced blind."""
+    target = tmp_path / "src/demo.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("class Role: pass", encoding="utf-8")
+    source = sha256_file(target)
+    _contract_with(
+        root=tmp_path,
+        text=(
+            "_AUTHORITIES = frozendict("
+            f"{{'demo.Role': ('{source}', ('{source}',))}})\n"
+            f"_OTHER = ('{source}',)\n"
+        ),
+    )
+    target.write_text("class Role: pass\n# drift\n", encoding="utf-8")
+    before = (tmp_path / _CONTRACT).read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError, match="outside the authority table"):
+        check_seals.fix_authority_pins(repo_root=tmp_path)
+
+    assert (tmp_path / _CONTRACT).read_text(encoding="utf-8") == before
+
+
+def test_fix_refuses_a_file_pin_shared_with_the_native_call_sources(
+    certified_tree: Path,
+) -> None:
+    """`output_roles.py`'s digest also pins a native call body, so it is hand work.
+
+    The digest stands in `_NATIVE_CALL_SOURCES` beside a body digest this tool
+    does not check; replacing it there would vouch for a body nobody compared.
+    """
+    edited = certified_tree / _AUTHORITY_SOURCE
+    edited.write_text(
+        edited.read_text(encoding="utf-8") + "\n# A comment moves the file pin.\n",
+        encoding="utf-8",
+    )
+    before = (certified_tree / _CONTRACT).read_bytes()
+
+    fixed = _run("--fix", repo_root=certified_tree)
+
+    assert fixed.returncode == 2
+    assert "also stands outside the authority table" in fixed.stdout
+    assert (certified_tree / _CONTRACT).read_bytes() == before

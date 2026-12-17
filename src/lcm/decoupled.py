@@ -7,7 +7,8 @@ all import it without an import cycle.
 
 import itertools
 from collections.abc import Mapping
-from typing import Final, Literal
+from dataclasses import dataclass
+from typing import Literal
 
 from beartype import beartype
 
@@ -17,6 +18,8 @@ from lcm.phased import Phased
 from lcm.typing import UserFunction
 
 
+@beartype(conf=REGIME_CONF)
+@dataclass(frozen=True, slots=True, kw_only=True, eq=False)
 class Decoupled:
     """Choose actions with one aggregator and store the value of another.
 
@@ -36,33 +39,13 @@ class Decoupled:
     caveats, and the beta-delta explanation notebook works it through.
     """
 
-    __slots__ = ("_objective", "_value")
+    objective: UserFunction | Phased[UserFunction, UserFunction]
+    """The declaration used to rank actions."""
+    value: UserFunction
+    """The aggregator whose value is stored at the chosen action."""
 
-    @beartype(conf=REGIME_CONF)
-    def __init__(
-        self,
-        *,
-        objective: UserFunction | Phased[UserFunction, UserFunction],
-        value: UserFunction,
-    ) -> None:
-        _fail_if_an_objective_variant_is_not_an_aggregator(objective=objective)
-        self._objective: Final[UserFunction | Phased[UserFunction, UserFunction]] = (
-            objective
-        )
-        self._value: Final[UserFunction] = value
-
-    @property
-    def objective(self) -> UserFunction | Phased[UserFunction, UserFunction]:
-        """The declaration used to rank actions."""
-        return self._objective
-
-    @property
-    def value(self) -> UserFunction:
-        """The aggregator whose value is stored at the chosen action."""
-        return self._value
-
-    def __repr__(self) -> str:
-        return f"Decoupled(objective={self.objective!r}, value={self.value!r})"
+    def __post_init__(self) -> None:
+        _fail_if_an_objective_variant_is_not_an_aggregator(objective=self.objective)
 
 
 def _fail_if_an_objective_variant_is_not_an_aggregator(

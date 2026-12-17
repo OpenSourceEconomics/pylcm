@@ -6,7 +6,7 @@ from copy import deepcopy
 import pytest
 
 from _lcm_regime_finder import find_regimes, verify_certificate
-from _lcm_regime_finder.model_adapter import adapt_snapshot
+from _lcm_regime_finder.model_adapter import ModelAdapterError, adapt_snapshot
 from _lcm_regime_finder.facts import Record
 
 type PythonSource = str
@@ -75,6 +75,7 @@ def snapshot() -> Record:
         "n_periods": 6,
         "ages": None,
         "user_regimes": {"original": regime},
+        "regime_names_to_ids": {"original": 0},
         "reachability": reachability,
         "graph": {
             "kind": "dataclass",
@@ -213,6 +214,7 @@ def _create_alternating() -> Record:
     original["fields"]["actions"] = {}
     original["fields"]["constraints"] = {}
     source["user_regimes"] = {"A": original, "B": deepcopy(original)}
+    source["regime_names_to_ids"] = {"A": 0, "B": 1}
     nodes = [[i, "A" if i % 2 == 0 else "B"] for i in range(6)]
     phase = {
         "kind": "dataclass",
@@ -401,6 +403,13 @@ def test_mapping_order_does_not_change_effective_programs() -> None:
     regimes = source["user_regimes"]
     source["user_regimes"] = {"B": regimes["B"], "A": regimes["A"]}
     assert adapt_snapshot(source) == expected
+
+
+def test_snapshot_without_regime_ids_is_refused() -> None:
+    source = snapshot()
+    del source["regime_names_to_ids"]
+    with pytest.raises(ModelAdapterError, match="regime_names_to_ids"):
+        adapt_snapshot(source)
 
 
 @pytest.mark.parametrize("native", [False, True])

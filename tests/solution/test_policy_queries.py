@@ -2044,11 +2044,6 @@ def test_value_reads_walk_each_query_node_once(
         read=_read(kind=QueryKind.PARTICIPATING, target="target"),
         context=_CONTEXTS["target"],
     )
-    scalar = queries.ScalarPolicyQueries(
-        definitions=frozendict({"second": replace(node, ordinal=1), "first": node}),
-        root="first",
-        period=0,
-    )
     walked = []
     node_inputs = queries._node_inputs
 
@@ -2059,6 +2054,11 @@ def test_value_reads_walk_each_query_node_once(
         return node_inputs(node=node, period=period)
 
     monkeypatch.setattr(queries, "_node_inputs", counted)
+    scalar = queries.ScalarPolicyQueries(
+        definitions=frozendict({"second": replace(node, ordinal=1), "first": node}),
+        root="first",
+        period=0,
+    )
     reads = {key: scalar.value_reads(core_key=key) for key in ("a", "b", "a")}
     assert len(walked) == 2
     assert walked[0] is node

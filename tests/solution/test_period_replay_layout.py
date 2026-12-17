@@ -124,13 +124,13 @@ def test_a_layout_replay_validates_every_recorded_compiled_sharding(
     """The replay compares each compiled placement against the recorded one."""
     body = """
     compared = []
-    real = period_replay._assert_recorded_sharding
+    real = period_replay._recorded_sharding_mismatch
 
     def record(*, actual, recorded, label):
         compared.append(label)
         return real(actual=actual, recorded=recorded, label=label)
 
-    period_replay._assert_recorded_sharding = record
+    period_replay._recorded_sharding_mismatch = record
     period_replay.replay_period_on_recorded_layout(
         directory=directory, devices=tuple(replay_devices())
     )

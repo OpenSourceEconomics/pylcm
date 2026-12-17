@@ -248,11 +248,12 @@ def test_labelled_manual_age_index_is_rejected() -> None:
 
 def test_time_varying_values_remain_differentiable_leaves() -> None:
     def total(values: FloatND) -> FloatND:
-        aligned = align_time_varying(
+        aligned, _ = align_time_varying(
             value=lcm.TimeVarying(values=values, periods=(1, 9, 0)),
             ages=ModelTime(n_steps=3),
             required_periods=(0, 1),
             name="wage",
+            array_writer=None,
         )
         return aligned[0] + 2 * aligned[1]
 
@@ -1508,7 +1509,9 @@ def test_nbegm_temporal_budget_probe_checks_source_period_zero() -> None:
     params["curvature"] = lcm.TimeVarying(values=jnp.array([0.1, 0.0]), periods=(0, 1))
     with pytest.raises(lcm.exceptions.RegimeInitializationError, match="affine"):
         check_solver_params(
-            regimes=model._regimes, flat_params=model._process_params(params)
+            regimes=model._regimes,
+            flat_params=model._process_params(params),
+            materializer=None,
         )
 
 
@@ -1522,7 +1525,9 @@ def test_nbegm_temporal_budget_probe_ignores_inactive_periods() -> None:
     )
     params["curvature"] = lcm.TimeVarying(values=jnp.array([0.0, 0.1]), periods=(0, 1))
     check_solver_params(
-        regimes=model._regimes, flat_params=model._process_params(params)
+        regimes=model._regimes,
+        flat_params=model._process_params(params),
+        materializer=None,
     )
 
 
@@ -1603,7 +1608,9 @@ def test_nbegm_temporal_probe_respects_specialized_period_groups(
     )
     params["curvature"] = 0.1
     check_solver_params(
-        regimes=model._regimes, flat_params=model._process_params(params)
+        regimes=model._regimes,
+        flat_params=model._process_params(params),
+        materializer=None,
     )
 
 

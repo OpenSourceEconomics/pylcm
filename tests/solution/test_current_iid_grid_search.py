@@ -4,7 +4,7 @@ import dataclasses
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
-from typing import NotRequired, TypedDict, Unpack
+from typing import TypedDict, Unpack
 
 import jax
 import jax.numpy as jnp
@@ -14,7 +14,6 @@ from numpy.testing import assert_array_almost_equal
 
 import lcm.shocks as shocks_consumer
 from _lcm import shock_nodes
-from _lcm.dtypes import CanonicalArrayWriter
 from _lcm.execution.core_program import (
     MaterializedCoreProgram,
     SolveBuildContext,
@@ -752,7 +751,6 @@ class _ResolveNodesKwargs(TypedDict):
     group_name: ShockGroupName
     age: Fraction
     coordinate_kind: str
-    array_writer: NotRequired[CanonicalArrayWriter | None]
 
 
 def test_resolved_rule_algorithm_is_part_of_native_model_identity(
@@ -1507,7 +1505,7 @@ def test_runtime_correlation_mask_upload_uses_entry_admission(
         execution_config=ExecutionConfig(device_memory_bytes=2**26),
     )
     calls: list[str] = []
-    original = SimulationEntryAllocations.__call__
+    original = SimulationEntryAllocations.with_written
 
     # keyword-only-exempt: library-callback=monkeypatch.__call__
     def record(
@@ -1516,14 +1514,14 @@ def test_runtime_correlation_mask_upload_uses_entry_admission(
         value: np.ndarray | jax.Array,
         dtype: np.dtype,
         name: str,
-    ) -> jax.Array:
+    ) -> tuple[jax.Array, SimulationEntryAllocations]:
         calls.append(name)
         if name.endswith("_lcm_corr_zero_pivots"):
             assert isinstance(value, np.ndarray)
             assert value.dtype == np.dtype(np.bool_)
         return original(self, value=value, dtype=dtype, name=name)
 
-    monkeypatch.setattr(SimulationEntryAllocations, "__call__", record)
+    monkeypatch.setattr(SimulationEntryAllocations, "with_written", record)
     solution = (
         None
         if automatic_solve

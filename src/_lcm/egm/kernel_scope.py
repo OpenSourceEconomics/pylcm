@@ -35,6 +35,7 @@ from _lcm.typing import (
     StateName,
     TransitionFunctionsMapping,
 )
+from _lcm.utils.containers import in_message_order
 from _lcm.utils.functools import get_union_of_args
 from lcm.regime import Regime as UserRegime
 
@@ -212,7 +213,7 @@ def _find_unsupported_terminal_target_feature(
     euler_state_name: StateName,
     own_passive_state_names: tuple[StateName, ...],
 ) -> str | None:
-    """Return a message naming the first unsupported feature of a terminal target.
+    """Return a message naming every unsupported feature of a terminal target.
 
     A terminal carry covers the parent's Euler continuous state and no actions.
     It may additionally carry:
@@ -229,22 +230,24 @@ def _find_unsupported_terminal_target_feature(
     separate, unsupported gap.
     """
     own_discrete = set(own_discrete_state_names)
-    for name, grid in target_info.discrete_states.items():
-        if isinstance(grid, _ContinuousStochasticProcess):
-            return (
+    discrete_states = target_info.discrete_states
+    messages = []
+    for name in in_message_order(discrete_states):
+        if isinstance(discrete_states[name], _ContinuousStochasticProcess):
+            messages.append(
                 f"its terminal target regime '{target}' has the process state "
                 f"'{name}'; terminal carries cover deterministically-reached "
                 "discrete states only."
             )
-        if name not in own_discrete:
-            return (
+        elif name not in own_discrete:
+            messages.append(
                 f"its terminal target regime '{target}' has the discrete state "
                 f"'{name}', which the parent does not carry; a terminal carry's "
                 "discrete states must be shared with the parent's own discrete "
                 "combo axes."
             )
-        if transition_plans[target].is_lottery(f"next_{name}"):
-            return (
+        elif transition_plans[target].is_lottery(f"next_{name}"):
+            messages.append(
                 f"its terminal target regime '{target}' is reached by a "
                 f"stochastic transition into the discrete state '{name}'; a "
                 "terminal carry's discrete states must be reached "
@@ -258,14 +261,14 @@ def _find_unsupported_terminal_target_feature(
         own_passive_state_names=own_passive_state_names,
     )
     if continuous_message is not None:
-        return continuous_message
+        messages.append(continuous_message)
     if user_regime.actions:
-        return (
+        messages.append(
             f"its terminal target regime '{target}' has actions "
             f"{list(user_regime.action_order)}, so its carry is not "
             "its utility on the state grid."
         )
-    return None
+    return " ".join(in_message_order(tuple(messages))) if messages else None
 
 
 def _find_unsupported_terminal_continuous_state(

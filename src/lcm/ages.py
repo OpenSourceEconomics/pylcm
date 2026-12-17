@@ -1,6 +1,5 @@
 """User-facing `AgeGrid` for lifecycle models."""
 
-import functools
 from collections.abc import Callable, Iterable
 from fractions import Fraction
 from typing import overload
@@ -92,6 +91,12 @@ class AgeGrid:
             self._values = jnp.array(self._exact_values, dtype=jnp.int32)
         else:
             self._values = jnp.array([float(v) for v in self._exact_values])
+        self._age_to_period_map: frozendict[int | float, int] = frozendict(
+            {
+                (int(age) if self._is_integer else float(age)): period
+                for period, age in enumerate(self._exact_values)
+            }
+        )
 
     @property
     def is_integer(self) -> bool:
@@ -181,12 +186,6 @@ class AgeGrid:
             valid = sorted(self._age_to_period_map)
             msg = f"Age {age} is not a valid grid point. Valid ages: {valid}."
             raise ValueError(msg) from None
-
-    @functools.cached_property
-    def _age_to_period_map(self) -> frozendict[int | float, int]:
-        if self._is_integer:
-            return frozendict({int(v): i for i, v in enumerate(self._exact_values)})
-        return frozendict({float(v): i for i, v in enumerate(self._exact_values)})
 
     def get_periods_where(
         self, predicate: Callable[[int | float], bool]

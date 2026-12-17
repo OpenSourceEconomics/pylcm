@@ -586,14 +586,15 @@ def collect_component_jobs(
         memory=model._transition_memory(flat_params=flat_params),  # noqa: SLF001
         producers=model._simulate_entry_operations,  # noqa: SLF001
     )
-    preparation = model._prepare_solution(  # noqa: SLF001
+    preparation, _ = model._prepare_solution(  # noqa: SLF001
         flat_params=flat_params,
         log=log,
         retention=ResultRetention.VALUES_AND_REPLAY,
         process_grid_resolver=None,
         call_id=None,
+        validation_materializer=None,
     )
-    schedule = model._component_schedule(  # noqa: SLF001
+    schedule, _ = model._component_schedule(  # noqa: SLF001
         preparation=preparation,
         codes=None,
         flat_params=flat_params,
@@ -601,6 +602,7 @@ def collect_component_jobs(
         max_compilation_workers=max_compilation_workers,
         process_grid_resolver=None,
         call_id=None,
+        validation_materializer=None,
     )
     # DeclaredAuthority.values is a coordinate mapping, not a pandas object.
     value_dtypes = frozendict(
@@ -615,7 +617,7 @@ def collect_component_jobs(
         plan=plan,
         value_dtypes=value_dtypes,
     )
-    solution = model._finish_solution(  # noqa: SLF001
+    solution, _ = model._finish_solution(  # noqa: SLF001
         preparation=preparation,
         internal_result=_VALUES_RETAINED_ON_THE_HOST,
         flat_params=flat_params,
@@ -624,6 +626,7 @@ def collect_component_jobs(
         component_values=schedule.finish(
             progress=ComponentProgress(retained=retained.retained_codes)
         ),
+        validation_materializer=None,
     )
     simulation = (
         _collected_simulation(
@@ -998,14 +1001,15 @@ def _solve_job(
         memory=model._transition_memory(flat_params=flat_params),  # noqa: SLF001
         producers=model._simulate_entry_operations,  # noqa: SLF001
     )
-    preparation = model._prepare_solution(  # noqa: SLF001
+    preparation, _ = model._prepare_solution(  # noqa: SLF001
         flat_params=flat_params,
         log=log,
         retention=ResultRetention.VALUES_AND_REPLAY,
         process_grid_resolver=None,
         call_id=None,
+        validation_materializer=None,
     )
-    schedule = model._component_schedule(  # noqa: SLF001
+    schedule, _ = model._component_schedule(  # noqa: SLF001
         preparation=preparation,
         codes=codes,
         flat_params=flat_params,
@@ -1013,6 +1017,7 @@ def _solve_job(
         max_compilation_workers=max_compilation_workers,
         process_grid_resolver=None,
         call_id=None,
+        validation_materializer=None,
     )
     progress = ComponentProgress()
     for component in schedule.components:
@@ -1396,7 +1401,7 @@ def _collected_simulation(
         }
     )
     regimes = model._regimes  # noqa: SLF001
-    result = SimulationResult(
+    return SimulationResult(
         raw_results=raw_results,
         regimes=regimes,
         flat_params=flat_params,
@@ -1417,9 +1422,8 @@ def _collected_simulation(
                 "precision": cast("str", plan.identity["precision"]),
             }
         ),
+        solution=solution,
     )
-    result._solution = solution  # noqa: SLF001
-    return result
 
 
 def _reference_shardings(

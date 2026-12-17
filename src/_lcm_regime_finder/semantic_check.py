@@ -1125,7 +1125,7 @@ class SourceProof:
             self.notes.add("opaque original callback " + ident)
             return fallback
         parsed = [arg.arg for arg in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs]
-        if fn.decorator_list and meta.get("capture_contract") not in {"inspection-only-frozen-bindings-1", "inspection-only-frozen-bindings-2"}:
+        if fn.decorator_list and meta.get("capture_contract") != "inspection-only-frozen-bindings-2":
             self.notes.add("legacy decorated body is not the actual callable " + ident)
             return fallback
         if fn.args.vararg or fn.args.kwarg or set(parsed) != set(formals):
@@ -1572,7 +1572,7 @@ def _closed_native_constant(original: Mapping[str, JSONValue], captures=None) ->
         return False
     if _value_key(receiver["fields"]["value"]) != _value_key(declaration["value"]):
         return False
-    if meta.get("capture_contract") not in {"inspection-only-frozen-bindings-1", "inspection-only-frozen-bindings-2"} or meta.get("arguments") != []:
+    if meta.get("capture_contract") != "inspection-only-frozen-bindings-2" or meta.get("arguments") != []:
         return False
     if meta.get("raw_arguments") != ["self"] or meta.get("variadic") is not False:
         return False

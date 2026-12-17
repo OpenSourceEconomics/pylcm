@@ -115,6 +115,7 @@ def add_conditional_action_pins(
                 action_order=action_order,
                 action_name=action_name,
                 action=grid,
+                discrete=discrete,
                 nodes=nodes,
                 readers=readers,
             )
@@ -213,10 +214,16 @@ def _create_pin(
     action_order: tuple[ActionName, ...],
     action_name: ActionName,
     action: ConditionalAction,
+    discrete: frozendict[ActionName, DiscreteGrid],
     nodes: Float1D,
     readers: tuple[_Reader, ...],
 ) -> _SignedPin:
     """Return the pin, signed with the annotations the regime's readers give.
+
+    Each condition holds the listed values as the discrete grid takes them, so an
+    integer grid compares integers: the float `2.0**24` names the int `2**24` and
+    cannot round `2**24 + 1` onto it in float32. `_condition_errors` has checked
+    that the grid takes every listed value.
 
     A reader built per age or period is not a callable yet, so its arguments keep
     the default annotations here; `bind_specialized_annotations` signs them once
@@ -225,7 +232,14 @@ def _create_pin(
     pin = _ConditionalActionPin(
         action_name=action_name,
         conditions=tuple(
-            (name, action.active_when[name])
+            (
+                name,
+                frozenset(
+                    value
+                    for value in _values_taken(grid=discrete[name])
+                    if value in action.active_when[name]
+                ),
+            )
             for name in action_order
             if name in action.active_when
         ),

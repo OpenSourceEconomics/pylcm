@@ -442,6 +442,16 @@ def test_original_filename_and_labels_are_not_discovery_keys() -> None:
                 return ast.copy_location(ast.Constant("renamed_" + node.value), node)  # ty: ignore[unsupported-operator] - only the str labels above reach this line
             return node
 
+        def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.AnnAssign:
+            # The regime_id_class fields carry the same labels.
+            if isinstance(node.target, ast.Name) and node.target.id in (
+                "working",
+                "retired",
+                "terminal",
+            ):
+                node.target.id = "renamed_" + node.target.id
+            return node
+
     tree = RenameLabels().visit(ast.parse((source / "model.py").read_text()))
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -573,21 +583,18 @@ def test_regime_ids_bind_source_modes_to_categorical_codes() -> None:
     } == {"working_life": 0, "retirement": 1}
 
 
-def test_regime_ids_legacy_literal_can_share_declarations(tmp_path: Path) -> None:
+@pytest.mark.parametrize("regime_id_class", ["", "regime_id_class=NewsRegimeId,"])
+def test_source_without_matching_regime_id_class_is_refused(
+    tmp_path: Path, regime_id_class: str
+) -> None:
     config = json.loads((PROJECT / "examples/fetter-source.json").read_text())
     path = PROJECT / "examples" / config["source"]
-    source = (
-        path.read_text()
-        .replace("regime_id_class=RegimeId,", "")
-        .replace('"retirement": retirement,', '"retirement": working_life,')
-    )
+    source = path.read_text().replace("regime_id_class=RegimeId,", regime_id_class)
     revised = tmp_path / "model.py"
     revised.write_text(source)
     shutil.copyfile(path.with_name("calibration.py"), tmp_path / "calibration.py")
-    problem = adapt_source(revised, config)
-    assert {
-        row["program"]: row["status"]["source_mode"] for row in problem["starts"]
-    } == {"working_life": 0, "retirement": 1}
+    with pytest.raises(SourceAdapterError, match="regime_id_class"):
+        adapt_source(revised, config)
 
 
 _ADAPTER_CLI_SCRIPT = """

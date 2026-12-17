@@ -62,7 +62,8 @@ from _lcm.typing import (
     ValueND,
     frozen_host_array,
 )
-from _lcm.utils.containers import freeze_json
+from _lcm.utils.containers import freeze_json, in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm._solver_api.authority import _ArrayCopier
 from lcm._solver_api.stores import ArtifactStoreBoundary, ValueStoreBoundary
 from lcm.exceptions import (
@@ -377,49 +378,53 @@ class _LazyHdf5Entry(_LazyEntry):
             return self._materialize(
                 template=None,
                 template_snapshot=self.standard_template_snapshot,
-            )
-        return self._materialize(template=template, template_snapshot=None)
+                array_copier=None,
+            )[0]
+        return self._materialize(
+            template=template, template_snapshot=None, array_copier=None
+        )[0]
 
-    def materialize_from_template_snapshot(
+    def materialize_from_template_snapshot[C: _ArrayCopier | None](
         self,
         *,
         template_snapshot: _CanonicalArtifactTemplate,
-        array_writer: CanonicalArrayWriter | None = None,
-        array_copier: _ArrayCopier | None = None,
-    ) -> ArtifactPayload:
+        array_copier: C,
+        host_uploads: bool = False,
+    ) -> tuple[ArtifactPayload, C]:
         """Load a PyTree directly from its model-authoritative cached declaration."""
         if type(template_snapshot) is not _CanonicalArtifactTemplate:
             raise TypeError("Lazy materialization requires an exact template snapshot.")
         return self._materialize(
             template=None,
             template_snapshot=template_snapshot,
-            array_writer=array_writer,
             array_copier=array_copier,
+            host_uploads=host_uploads,
         )
 
-    def _materialize(  # noqa: C901
+    def _materialize[C: _ArrayCopier | None](  # noqa: C901, PLR0912
         self,
         *,
         template: UncheckedArtifact | None,
         template_snapshot: _CanonicalArtifactTemplate | None,
-        array_writer: CanonicalArrayWriter | None = None,
-        array_copier: _ArrayCopier | None = None,
-    ) -> ArtifactPayload:
+        array_copier: C,
+        host_uploads: bool = False,
+    ) -> tuple[ArtifactPayload, C]:
         """Cache private numerical state and return a fresh detached graph.
 
         Admission may snapshot every native cache. Hold only the separate load
         lock across callbacks, never a cache peek/publication lock, so concurrent
-        entries cannot invert observation locks. Dependencies remain call-local.
+        entries cannot invert observation locks. The owner stays call-local: with
+        `host_uploads` it admits the uploads into this entry's cache, and it
+        admits every detached copy; it comes back with the graph.
         """
-        if self.payload_kind != "array" and (
-            (
-                (array_writer is not None or array_copier is not None)
-                and template_snapshot is None
-            )
-            or ((array_writer is None) != (array_copier is None))
+        if (
+            self.payload_kind != "array"
+            and array_copier is not None
+            and (template_snapshot is None or not host_uploads)
         ):
             raise TypeError(
-                "Owned PyTree loading requires the original snapshot and paired owners."
+                "Owned PyTree loading requires the original snapshot and an owner "
+                "that admits the uploads."
             )
         if template is not None and template_snapshot is not None:
             raise TypeError("Supply a template or a template snapshot, not both.")
@@ -429,11 +434,12 @@ class _LazyHdf5Entry(_LazyEntry):
             and requested_snapshot is None
             and template is not None
         ):
-            requested_snapshot, _containers = _snapshot_artifact_template_once(
+            requested_snapshot, _containers, _ = _snapshot_artifact_template_once(
                 template=template,
                 payload_runtime_type=(
                     jax.Array if isinstance(template, jax.Array) else type(template)
                 ),
+                array_copier=None,
             )
 
         with self._cache.materialization_lock:
@@ -467,16 +473,23 @@ class _LazyHdf5Entry(_LazyEntry):
                         template_snapshot=requested_snapshot,
                         arrays=arrays,
                     )
-                private_leaves = tuple(
-                    _to_jax_without_narrowing(
-                        array=array,
-                        label=f"{self.label} leaf {index}",
-                        array_writer=array_writer,
-                    )
-                    for index, array in enumerate(arrays)
-                )
+                uploaded: list[jax.Array] = []
+                for index, array in enumerate(arrays):
+                    if host_uploads:
+                        leaf, array_copier = _to_jax_without_narrowing(
+                            array=array,
+                            label=f"{self.label} leaf {index}",
+                            array_writer=array_copier,
+                        )
+                    else:
+                        leaf, _ = _to_jax_without_narrowing(
+                            array=array,
+                            label=f"{self.label} leaf {index}",
+                            array_writer=None,
+                        )
+                    uploaded.append(leaf)
                 cached = _LoadedEntryPayload(
-                    leaves=private_leaves,
+                    leaves=tuple(uploaded),
                     template_snapshot=(
                         None if self.payload_kind == "array" else requested_snapshot
                     ),
@@ -508,17 +521,20 @@ class _LazyHdf5Entry(_LazyEntry):
             template_snapshot=reconstruction_snapshot,
             arrays=cached.leaves,
         )
-        fresh_leaves = tuple(
-            _copy_artifact_array_leaf(
+        fresh_leaves: list[jax.Array] = []
+        for index, leaf in enumerate(cached.leaves):
+            fresh, array_copier = _copy_artifact_array_leaf(
                 leaf=leaf,
                 label=f"{self.label} leaf {index}",
                 array_copier=array_copier,
             )
-            for index, leaf in enumerate(cached.leaves)
-        )
-        return _reconstruct_artifact_from_template_snapshot(
-            template_snapshot=reconstruction_snapshot,
-            leaves=fresh_leaves,
+            fresh_leaves.append(fresh)
+        return (
+            _reconstruct_artifact_from_template_snapshot(
+                template_snapshot=reconstruction_snapshot,
+                leaves=tuple(fresh_leaves),
+            ),
+            array_copier,
         )
 
     def _validate_template_snapshot(
@@ -1136,9 +1152,8 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
                 reused_artifacts.append(ref)
                 continue
             try:
-                canonical = _canonicalize_artifact_payload_snapshot(
-                    payload=store[ref],
-                    authority=authority,
+                canonical, _ = _canonicalize_artifact_payload_snapshot(
+                    payload=store[ref], authority=authority, array_copier=None
                 )
                 prepared = _prepare_canonical_artifact_payload(
                     canonical=canonical,
@@ -1375,12 +1390,16 @@ def _snapshot_solution_for_save(  # noqa: C901
 
     try:
         metadata = snapshot_solution_metadata(supplied_metadata)
-        authorities = snapshot_artifact_authorities(supplied_authorities)
-        values = snapshot_value_store(supplied_values)
+        authorities, _ = snapshot_artifact_authorities(
+            supplied_authorities, array_copier=None
+        )
+        values, _ = snapshot_value_store(supplied_values, array_copier=None)
         stores = tuple(
             (
                 channel,
-                snapshot_artifact_store(store=store, authorities=authorities),
+                snapshot_artifact_store(
+                    store=store, authorities=authorities, array_copier=None
+                )[0],
             )
             for channel, store in supplied_stores
         )
@@ -2134,10 +2153,14 @@ def _hdf5_object_address(value: h5py.Group | h5py.Dataset) -> int:
     return int(h5o.get_info(value.id).addr)
 
 
-def _to_jax_without_narrowing(
-    *, array: np.ndarray, label: str, array_writer: CanonicalArrayWriter | None = None
-) -> jax.Array:
-    """Convert one restored leaf while refusing JAX's implicit x64 narrowing."""
+def _to_jax_without_narrowing[W: CanonicalArrayWriter | None](
+    *, array: np.ndarray, label: str, array_writer: W
+) -> tuple[jax.Array, W]:
+    """Convert one restored leaf while refusing JAX's implicit x64 narrowing.
+
+    The leaf comes with the owner that holds its upload.
+    """
+    owner = array_writer
     if array_writer is not None:
         target_dtype = np.dtype(jax.dtypes.canonicalize_dtype(array.dtype))
         if target_dtype != array.dtype:
@@ -2147,13 +2170,12 @@ def _to_jax_without_narrowing(
                 "matching JAX dtype configuration instead of narrowing the solution."
             )
     try:
-        result = (
-            jnp.asarray(array)
-            if array_writer is None
-            else array_writer(
+        if array_writer is None:
+            result = jnp.asarray(array)
+        else:
+            result, owner = array_writer.with_written(
                 value=array, dtype=array.dtype, name=f"native_value:{label}"
             )
-        )
     except (TypeError, ValueError) as error:
         raise IncompatibleSolutionError(
             f"Persisted {label} has dtype {array.dtype!s}, which the active JAX "
@@ -2167,7 +2189,7 @@ def _to_jax_without_narrowing(
         )
     if array_writer is not None:
         result.block_until_ready()
-    return result
+    return result, owner
 
 
 def _array_checksum(
@@ -2435,47 +2457,64 @@ def _axis_descriptors_from_manifest(value: JSONValue) -> tuple[AxisDescriptor, .
 def _categorical_domains_from_manifest(
     value: JSONValue,
 ) -> frozendict[str, CategoryDomain]:
-    """Decode exact categorical labels, integer codes, and order."""
+    """Decode exact categorical labels, integer codes, and order.
+
+    Every malformed domain is named in one error, so a corrupt manifest reads the
+    same whatever the order of its entries.
+    """
+    raw_domains = _require_exact_dict(value=value, label="artifact categorical domains")
     result: dict[str, CategoryDomain] = {}
-    for name, raw_domain in _require_exact_dict(
-        value=value, label="artifact categorical domains"
-    ).items():
-        if not name:
-            raise SolutionIntegrityError("Artifact categorical role name is empty.")
-        domain = _require_exact_dict(
-            value=raw_domain, label=f"artifact categorical domain {name!r}"
-        )
-        if set(domain) != {"labels", "codes", "ordered"}:
-            raise SolutionIntegrityError(
-                f"Artifact categorical domain {name!r} has invalid fields."
+    errors = []
+    for name in in_message_order(raw_domains):
+        try:
+            result[name] = _categorical_domain_from_manifest(
+                name=name, raw_domain=raw_domains[name]
             )
-        codes_raw = _require_exact_list(
-            value=domain.get("codes"),
-            label=f"artifact categorical domain {name!r} codes",
+        except SolutionIntegrityError as error:
+            errors.append(str(error))
+    if errors:
+        raise SolutionIntegrityError(format_messages(tuple(errors)))
+    return frozendict({name: result[name] for name in raw_domains})
+
+
+def _categorical_domain_from_manifest(
+    *, name: str, raw_domain: JSONValue
+) -> CategoryDomain:
+    if not name:
+        raise SolutionIntegrityError("Artifact categorical role name is empty.")
+    domain = _require_exact_dict(
+        value=raw_domain, label=f"artifact categorical domain {name!r}"
+    )
+    if set(domain) != {"labels", "codes", "ordered"}:
+        raise SolutionIntegrityError(
+            f"Artifact categorical domain {name!r} has invalid fields."
         )
-        codes = _exact_ints(values=codes_raw, nonnegative=False)
-        if codes is None:
-            raise SolutionIntegrityError(
-                f"Artifact categorical domain {name!r} has non-exact codes."
+    codes_raw = _require_exact_list(
+        value=domain.get("codes"),
+        label=f"artifact categorical domain {name!r} codes",
+    )
+    codes = _exact_ints(values=codes_raw, nonnegative=False)
+    if codes is None:
+        raise SolutionIntegrityError(
+            f"Artifact categorical domain {name!r} has non-exact codes."
+        )
+    return CategoryDomain(
+        labels=tuple(
+            _require_nonempty_exact_str(
+                value=label,
+                label=f"artifact categorical domain {name!r} label",
             )
-        result[name] = CategoryDomain(
-            labels=tuple(
-                _require_nonempty_exact_str(
-                    value=label,
-                    label=f"artifact categorical domain {name!r} label",
-                )
-                for label in _require_exact_list(
-                    value=domain.get("labels"),
-                    label=f"artifact categorical domain {name!r} labels",
-                )
-            ),
-            codes=codes,
-            ordered=_require_exact_bool(
-                value=domain.get("ordered"),
-                label=f"artifact categorical domain {name!r} ordering",
-            ),
-        )
-    return frozendict(result)
+            for label in _require_exact_list(
+                value=domain.get("labels"),
+                label=f"artifact categorical domain {name!r} labels",
+            )
+        ),
+        codes=codes,
+        ordered=_require_exact_bool(
+            value=domain.get("ordered"),
+            label=f"artifact categorical domain {name!r} ordering",
+        ),
+    )
 
 
 def _required_routes_from_manifest(value: JSONValue) -> frozenset[ReplayRouteIdentity]:

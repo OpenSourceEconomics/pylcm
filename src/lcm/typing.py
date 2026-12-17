@@ -16,6 +16,7 @@ from typing import (
     ClassVar,
     Literal,
     Protocol,
+    Self,
     TypeAliasType,
     runtime_checkable,
 )
@@ -79,10 +80,10 @@ from lcm.params import TimeVarying, UserMappingLeaf, UserSequenceLeaf  # noqa: E
 class CanonicalArrayWriter(Protocol):
     """Allocate an already validated numeric leaf at an explicit destination."""
 
-    def __call__(
+    def with_written(
         self, *, value: np.ndarray | Array, dtype: np.dtype, name: str
-    ) -> Array:
-        """Write one canonical leaf without changing its preceding validation."""
+    ) -> tuple[Array, Self]:
+        """Write one canonical leaf; return it and the owner that holds it."""
         ...
 
 

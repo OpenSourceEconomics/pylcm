@@ -173,7 +173,8 @@ def _authority(model: Model) -> SolutionAuthority:
         regimes=model._regimes,
         flat_params=model._process_params({"floor_scale": 0.0}),
         ages=model.ages,
-    )
+        materializer=None,
+    )[0]
 
 
 @pytest.mark.parametrize("liquid_corner", [False, True])
@@ -292,9 +293,8 @@ def test_query_container_snapshot_has_inert_static_metadata(
         ),
     )
     snapshot, containers = _snapshot_artifact_template_once(
-        template=template,
-        payload_runtime_type=type(template),
-    )
+        template=template, payload_runtime_type=type(template), array_copier=None
+    )[:2]
     assert ("attribute:query_data", "attribute:savings") in snapshot.leaf_paths
     assert containers[("attribute:query_data",)] is type(template.query_data)
 
@@ -681,7 +681,8 @@ def test_literal_budget_descriptors_keep_feature_free_authority(*, kind: str) ->
         regimes=model._regimes,
         flat_params=model._process_params({}),
         ages=model.ages,
-    )
+        materializer=None,
+    )[0]
     ref = ArtifactRef(step=0, regime="done", key=EGM_CONTINUATION)
     assert cast("EGMCarry", authority.artifacts[ref].template).query_data is None
 

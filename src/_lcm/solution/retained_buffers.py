@@ -148,7 +148,7 @@ def retained_solution_buffers(
             solution.diagnostics,
             solution._artifact_authority,  # noqa: SLF001
             solution._engine_view,  # noqa: SLF001
-            solution._consumed_views,  # noqa: SLF001
+            solution._consumed_views.entries,  # noqa: SLF001
         )
     )
 
@@ -270,21 +270,16 @@ def _authority_children(
     authority: authority_module.ArtifactAuthority,
 ) -> tuple[_RetainedValue, ...]:
     """Observe both identity-bound leaf banks without the copying accessor."""
-    with authority_module._ARTIFACT_AUTHORITY_TEMPLATE_LOCK:  # noqa: SLF001
-        binding = authority_module._ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS.get(  # noqa: SLF001
-            id(authority)
-        )
-        if binding is None or binding.authority_ref() is not authority:
-            raise _unsupported(authority)
-        if (
-            authority.template is not binding.template
-            or authority.payload_runtime_type is not binding.payload_runtime_type
-            or authority.container_runtime_types is not binding.container_runtime_types
-            or authority.leaves is not binding.leaves
-        ):
-            raise _unsupported(authority)
-        public = binding.public_template_leaves
-        snapshot = binding.snapshot
+    binding = authority_module._held_template_binding(authority)  # noqa: SLF001
+    if binding is None or (
+        authority.template is not binding.template
+        or authority.payload_runtime_type is not binding.payload_runtime_type
+        or authority.container_runtime_types is not binding.container_runtime_types
+        or authority.leaves is not binding.leaves
+    ):
+        raise _unsupported(authority)
+    public = binding.public_template_leaves
+    snapshot = binding.snapshot
     return (public, *(() if snapshot is None else (snapshot.leaves,)))
 
 

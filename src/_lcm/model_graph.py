@@ -52,7 +52,8 @@ from _lcm.user_regime_validation import (
     fail_if_a_joint_target_is_unreachable,
     validate_regimes,
 )
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import in_message_order, unique_in_order
+from _lcm.utils.error_messages import format_messages
 from lcm.collective import Gate, MemberRoute, ProjectedRegimeValue
 from lcm.composition_actions import CompositionAction, Consent
 from lcm.exceptions import (
@@ -544,25 +545,28 @@ def _validate_graph_coordinate_kind(
 ) -> None:
     """Refuse ambiguous or mixed public selectors before graph lowering."""
     phases = (edges.solve, edges.simulate) if isinstance(edges, Phased) else (edges,)
-    for phase in phases:
-        if not isinstance(phase, Mapping):
-            continue  # The graph grammar reports malformed containers.
-        for source, declaration in phase.items():
-            selectors = (
-                declaration.targets
-                if isinstance(declaration, Transition)
-                else declaration
-            )
-            if not isinstance(selectors, Mapping):
-                continue
-            for selector in selectors.values():
-                is_period = isinstance(selector, PeriodRange | Periods)
-                if is_period != (coordinate_kind(ages) == "period"):
-                    raise ModelInitializationError(
-                        f"Graph source {source!r} uses the wrong time coordinate: "
-                        "period models require PeriodRange or Periods; age models "
-                        "require age selectors."
-                    )
+    period_model = coordinate_kind(ages) == "period"
+    wrong = frozenset(
+        source
+        for phase in phases
+        # The graph grammar reports malformed containers.
+        if isinstance(phase, Mapping)
+        for source, declaration in phase.items()
+        for selectors in (
+            declaration.targets if isinstance(declaration, Transition) else declaration,
+        )
+        if isinstance(selectors, Mapping)
+        and any(
+            isinstance(selector, PeriodRange | Periods) != period_model
+            for selector in selectors.values()
+        )
+    )
+    if wrong:
+        raise ModelInitializationError(
+            f"Graph sources {in_message_order(wrong)!r} use the wrong time "
+            "coordinate: period models require PeriodRange or Periods; age models "
+            "require age selectors."
+        )
 
 
 def bind_edge_laws(
@@ -868,19 +872,61 @@ def _derived_target_ages(
                 return None
             for name in names:
                 selected.setdefault(name, set()).add(ages.exact_values[step])
-    for target, gate in transition.gates.items():
-        for route in gate.routes.values():
-            # Both phases may name one fallback; the second update adds nothing.
-            for phase in fallback_phases:
-                fallback = (
-                    route.solve_fallback
-                    if phase == "solve"
-                    else route.simulate_fallback
-                ).regime
-                selected.setdefault(fallback, set()).update(selected.get(target, ()))
-    return frozendict(
-        {name: frozenset(found) for name, found in selected.items() if found}
+    # Each gate target with each fallback it names; both phases may name one.
+    links = frozenset(
+        (
+            target,
+            (
+                route.solve_fallback if phase == "solve" else route.simulate_fallback
+            ).regime,
+        )
+        for target, gate in transition.gates.items()
+        for route in gate.routes.values()
+        for phase in fallback_phases
     )
+    closed = _closed_under_fallbacks(
+        ages=frozendict({name: frozenset(found) for name, found in selected.items()}),
+        links=links,
+    )
+    return frozendict({name: found for name, found in closed.items() if found})
+
+
+def _closed_under_fallbacks(
+    *,
+    ages: frozendict[RegimeName, frozenset[UserAge]],
+    links: frozenset[tuple[RegimeName, RegimeName]],
+) -> frozendict[RegimeName, frozenset[UserAge]]:
+    """The least ages that hold `ages` and give each fallback its gate target's ages.
+
+    A fallback is admitted wherever its gate target is, and a fallback may be gated
+    itself, so the ages close over chains and cycles of fallbacks. Each pass builds
+    new ages from the last and the passes stop at the first that adds none; ages
+    only grow and are finite, so they stop. The order of the gates does not enter.
+
+    Args:
+        ages: The source ages at which the law names each target.
+        links: Each gate target with one of its fallbacks.
+
+    Returns:
+        The closed ages of every target and fallback.
+
+    """
+    names = frozenset(ages).union(fallback for _, fallback in links)
+    grown = frozendict(
+        {
+            name: ages.get(name, frozenset()).union(
+                *(
+                    ages.get(target, frozenset())
+                    for target, fallback in links
+                    if fallback == name
+                )
+            )
+            for name in names
+        }
+    )
+    if grown == ages:
+        return ages
+    return _closed_under_fallbacks(ages=grown, links=links)
 
 
 def _case_targets(case: CaseLaw) -> tuple[RegimeName, ...] | None:
@@ -1089,21 +1135,26 @@ def _fail_if_a_role_names_no_target(
     resolved: frozendict[Side, ResolvedEdges],
 ) -> None:
     """Refuse a `Transition.roles` key its phase's edges never reach."""
-    for side, phase in declared.items():
+    errors = []
+    for side in in_message_order(declared):
+        phase = declared[side]
         if not isinstance(phase, Mapping):
             continue
-        for source, decl in phase.items():
+        for source in in_message_order(frozenset(phase)):
+            decl = phase[source]
             if not isinstance(decl, Transition):
                 continue
             reached = resolved[side].get(source, {})
-            for target, role in decl.roles.items():
-                if target not in reached:
-                    raise ModelInitializationError(
-                        f"`Transition.roles` of '{source}' gives '{target}' the "
-                        f"role '{role}', but '{target}' is not a target of this "
-                        f"transition in the {side} edges. Its targets are "
-                        f"{sorted(reached)}."
-                    )
+            errors.extend(
+                f"`Transition.roles` of '{source}' gives '{target}' the "
+                f"role '{decl.roles[target]}', but '{target}' is not a target of "
+                f"this transition in the {side} edges. Its targets are "
+                f"{sorted(reached)}."
+                for target in in_message_order(frozenset(decl.roles))
+                if target not in reached
+            )
+    if errors:
+        raise ModelInitializationError(format_messages(tuple(errors)))
 
 
 def _identity_fallback_route(
@@ -1452,33 +1503,30 @@ def _resolve_edges(
             "`edges` must map source regimes to destination-to-source-age "
             f"selectors, or be a `Phased` of those mappings; got {edges!r}."
         )
+    sources = in_message_order(frozenset(edges))
+    errors = tuple(
+        error
+        for source in sources
+        for error in _edge_declaration_errors(
+            source=source, destinations=edges[source], regimes=regimes
+        )
+    )
+    if errors:
+        raise ModelInitializationError(format_messages(errors))
     period_by_age = _period_by_age(ages)
     resolved: dict[str, frozendict[str, frozenset[UserAge]]] = {}
-    for source, destinations in edges.items():
-        if not isinstance(source, str) or source not in regimes:
-            raise ModelInitializationError(
-                f"Graph names unknown source regime {source!r}."
-            )
-        if isinstance(destinations, Phased):
-            raise ModelInitializationError(
-                f"Graph source '{source}' maps to a `Phased` pair of transitions. "
-                "Phase the law inside one `Transition`, whose targets both phases "
-                f"share: `edges={{'{source}': Transition(targets={{...}}, "
-                "law=Phased(solve=..., simulate=...))}`. Destinations that differ "
-                "between the phases go in `Model(edges=Phased(solve={...}, "
-                "simulate={...}))`."
-            )
-        if not isinstance(destinations, Mapping):
-            raise ModelInitializationError(
-                f"Graph source '{source}' must map destinations "
-                "to source-age selectors."
-            )
+    # The check above refused every source whose destinations are not a mapping.
+    checked = frozendict(
+        {
+            source: destinations
+            for source in sources
+            if isinstance(destinations := edges[source], Mapping)
+        }
+    )
+    for source, destinations in checked.items():
         selected: dict[str, frozenset[UserAge]] = {}
-        for target, selector in destinations.items():
-            if not isinstance(target, str) or target not in regimes:
-                raise ModelInitializationError(
-                    f"Graph names unknown target regime {target!r}."
-                )
+        for target in in_message_order(frozenset(destinations)):
+            selector = destinations[target]
             selected[target] = _selected_source_ages(
                 selector=selector,
                 edge=f"'{source}' → '{target}'",
@@ -1488,6 +1536,37 @@ def _resolve_edges(
             )
         resolved[source] = frozendict(selected)
     return frozendict(resolved)
+
+
+def _edge_declaration_errors(
+    *,
+    source: RegimeName,
+    destinations: _DeclaredDestinations | Phased,
+    regimes: frozendict[RegimeName, Regime],
+) -> tuple[str, ...]:
+    """Return the errors of one source's declaration, before any selector resolves."""
+    if not isinstance(source, str) or source not in regimes:
+        return (f"Graph names unknown source regime {source!r}.",)
+    if isinstance(destinations, Phased):
+        return (
+            (
+                f"Graph source '{source}' maps to a `Phased` pair of transitions. "
+                "Phase the law inside one `Transition`, whose targets both phases "
+                f"share: `edges={{'{source}': Transition(targets={{...}}, "
+                "law=Phased(solve=..., simulate=...))}`. Destinations that differ "
+                "between the phases go in `Model(edges=Phased(solve={...}, "
+                "simulate={...}))`."
+            ),
+        )
+    if not isinstance(destinations, Mapping):
+        return (
+            f"Graph source '{source}' must map destinations to source-age selectors.",
+        )
+    return tuple(
+        f"Graph names unknown target regime {target!r}."
+        for target in in_message_order(frozenset(destinations))
+        if not isinstance(target, str) or target not in regimes
+    )
 
 
 def _selected_source_ages(

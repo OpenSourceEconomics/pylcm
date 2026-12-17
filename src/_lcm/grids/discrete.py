@@ -25,7 +25,7 @@ from _lcm.grids.categorical import (
     _validate_discrete_grid,
     get_category_codes,
 )
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import GridInitializationError
 from lcm.typing import (
     BoolND,

@@ -935,9 +935,6 @@ not part of the saved archive.
   artifact stores. Every entry is checksum verified when materialized.
 - `load_solution(path=path, verify_checksums=True)` verifies every payload without
   changing any entry from `UNLOADED` to `LOADED`.
-- `load_legacy_solution(path=path)` explicitly reads the old value-only HDF5 format for
-  migration. Legacy values have no durable model fingerprint, descriptors, omissions, or
-  checksums and are not a complete replay result.
 - `SolveSnapshot` and `SimulateSnapshot` describe diagnostic snapshots.
 - `load_snapshot(path, exclude=...)` loads a snapshot, with optional components omitted.
 

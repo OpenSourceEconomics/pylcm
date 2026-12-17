@@ -26,7 +26,7 @@ from _lcm.typing import (
     ShapeDtypePytree,
     ValueTemplate,
 )
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 
 _DEFAULT_MAX_ENTRIES = 4
 

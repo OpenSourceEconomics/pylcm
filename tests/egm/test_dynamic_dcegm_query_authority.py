@@ -100,8 +100,11 @@ def test_dc_query_authority_authenticates_full_constraints_and_actual_numeric_po
     flat_params = model._process_params(activation_params(floor=0.5, literal=False))
     if change == "none":
         result = build_solution_authority(
-            regimes=model_regimes, flat_params=flat_params, ages=model.ages
-        )
+            regimes=model_regimes,
+            flat_params=flat_params,
+            ages=model.ages,
+            materializer=None,
+        )[0]
         assert (
             ArtifactRef(step=0, regime="child", key=EGM_CONTINUATION)
             in result.artifact_descriptors
@@ -109,8 +112,11 @@ def test_dc_query_authority_authenticates_full_constraints_and_actual_numeric_po
     else:
         with pytest.raises(TypeError, match=r"Query|query"):
             build_solution_authority(
-                regimes=model_regimes, flat_params=flat_params, ages=model.ages
-            )
+                regimes=model_regimes,
+                flat_params=flat_params,
+                ages=model.ages,
+                materializer=None,
+            )[0]
 
 
 @pytest.mark.parametrize("pool", ["base", "period"])
@@ -173,5 +179,8 @@ def test_dc_query_authority_rejects_deleted_numeric_floor_despite_saved_fallback
     flat_params = model._process_params(activation_params(floor=0.5, literal=False))
     with pytest.raises(TypeError, match=r"Query|query"):
         build_solution_authority(
-            regimes=model_regimes, flat_params=flat_params, ages=model.ages
-        )
+            regimes=model_regimes,
+            flat_params=flat_params,
+            ages=model.ages,
+            materializer=None,
+        )[0]

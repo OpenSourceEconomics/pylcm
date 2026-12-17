@@ -78,7 +78,7 @@ from lcm import (
     Periods,
     ProjectedRegimeValue,
     Regime,
-    StakeholderRoute,
+    MemberRoute,
     StochasticTransition,
     Transition,
     ValueDependentConstraint,
@@ -1235,7 +1235,7 @@ def build_model(  # noqa: C901, PLR0912, PLR0915
                 zero = f"RZERO_{period}_{name}"
                 regimes[zero] = Regime(functions={"utility": _zero_terminal})
                 fallback = ProjectedRegimeValue(regime=zero, projection={})
-            routes[name] = StakeholderRoute(target_stakeholder=name, fallback=fallback)
+            routes[name] = MemberRoute(target_member=name, fallback=fallback)
         return Gate(predicate=_retired_route_closed, routes=routes)
 
     for period in range(n_periods):
@@ -1289,10 +1289,10 @@ def build_model(  # noqa: C901, PLR0912, PLR0915
                 a_state_transitions[state] = {cp_name(period): law}
         references = {
             "V_outside_f": ProjectedRegimeValue(
-                regime=c_name(period), projection=divorce_projection, stakeholder="f"
+                regime=c_name(period), projection=divorce_projection, member="f"
             ),
             "V_outside_m": ProjectedRegimeValue(
-                regime=c_name(period), projection=divorce_projection, stakeholder="m"
+                regime=c_name(period), projection=divorce_projection, member="m"
             ),
         }
         regimes[a_name(period)] = Regime(

@@ -630,10 +630,17 @@ def aggregates_nonlinearly(
     equivalent and presence separates nothing. A guard that means "this path
     does not implement a nonlinear CE" therefore asks whether the certainty
     equivalent is `LinearExpectation`; an unattached slot carries no nonlinear
-    aggregation of its own and answers False as well.
+    aggregation of its own and answers False as well. A subclass that defines its
+    own `aggregate` or `aggregate_scaled` states a different mean, so it answers
+    True; one that inherits both is the linear expectation.
     """
     if isinstance(certainty_equivalent, Mapping):
         return any(map(aggregates_nonlinearly, certainty_equivalent.values()))
-    return certainty_equivalent is not None and not isinstance(
-        certainty_equivalent, LinearExpectation
+    return certainty_equivalent is not None and not (
+        isinstance(certainty_equivalent, LinearExpectation)
+        and all(
+            getattr(type(certainty_equivalent), name)
+            is getattr(LinearExpectation, name)
+            for name in ("aggregate", "aggregate_scaled")
+        )
     )

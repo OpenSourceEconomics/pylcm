@@ -122,9 +122,8 @@ Loading one value leaves every other value and replay entry unloaded. Pass
 `verify_checksums=True` to `load_solution` to verify the entire archive without
 materializing any entry. Loading requires the exact solution-format, labelled-result
 schema, and solver-interface versions; replay also requires exact route, plugin, and
-artifact-schema identities. pylcm rejects a mismatch rather than migrating it silently.
-`load_legacy_solution(path=...)` is the explicit migration reader for the old value-only
-HDF5 format, which cannot be passed to `simulate` as a complete solution.
+artifact-schema identities. pylcm rejects a mismatch rather than migrating it. Files
+written by an earlier pylcm are not read.
 
 ### Log levels and runtime validation
 

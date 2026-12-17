@@ -41,6 +41,11 @@ except ModuleNotFoundError:  # Imported as tests.candidate_certificate.verify.
     )
 
 try:
+    from module_bindings import binding_statements
+except ModuleNotFoundError:  # Imported as tests.candidate_certificate.verify.
+    from tests.candidate_certificate.module_bindings import binding_statements
+
+try:
     from direct_flow import (
         DirectFlowReport,
         DirectMutationControls,
@@ -660,21 +665,15 @@ def _certificate_matrix_errors(certificate: Path) -> tuple[list[str], set[str]]:
         "_NONEMPTY_FEASIBILITY_MASKS": "nonempty_feasibility_masks(len(_CANDIDATES))",
         "_RANK_VECTORS": "rank_vectors(len(_CANDIDATES))",
     }
+    bindings = binding_statements(tree=tree)
     for constant, expected_assignment in sorted(generated_matrices.items()):
-        assignment: ast.expr | None = None
-        for top_level in tree.body:
-            if (
-                isinstance(top_level, ast.Assign)
-                and any(
-                    isinstance(target, ast.Name) and target.id == constant
-                    for target in top_level.targets
-                )
-            ) or (
-                isinstance(top_level, ast.AnnAssign)
-                and isinstance(top_level.target, ast.Name)
-                and top_level.target.id == constant
-            ):
-                assignment = top_level.value
+        statements = bindings.get(constant, ())
+        assignment = (
+            statements[0].value
+            if len(statements) == 1
+            and isinstance(statements[0], ast.Assign | ast.AnnAssign)
+            else None
+        )
         if assignment is None or ast.unparse(assignment) != expected_assignment:
             errors.append(
                 f"certificate matrix: {constant} must be assigned "
@@ -716,22 +715,17 @@ def _certificate_matrix_errors(certificate: Path) -> tuple[list[str], set[str]]:
         if marker not in source:
             errors.append(f"certificate architecture: missing {marker}")
             offending.add(CERTIFICATE_PATH)
-    for node in tree.body:
-        value: ast.expr | None = None
-        target: ast.expr | None = None
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target, value = node.targets[0], node.value
-        elif isinstance(node, ast.AnnAssign):
-            target, value = node.target, node.value
-        if (
-            isinstance(target, ast.Name)
-            and target.id == "CERTIFIED_SOURCES"
-            and isinstance(value, ast.Tuple)
-        ):
-            errors.append(
-                "certificate architecture: CERTIFIED_SOURCES is still a literal tuple"
-            )
-            offending.add(CERTIFICATE_PATH)
+    sources = bindings.get("CERTIFIED_SOURCES", ())
+    if not (
+        len(sources) == 1
+        and isinstance(sources[0], ast.Assign | ast.AnnAssign)
+        and isinstance(sources[0].value, ast.Call)
+    ):
+        errors.append(
+            "certificate architecture: CERTIFIED_SOURCES must be bound once, by a "
+            "call that derives it, not a literal"
+        )
+        offending.add(CERTIFICATE_PATH)
 
     direct_flow_test = functions.get(
         "test_q_and_f_arrays_reach_full_reducers_without_candidate_transformation"

@@ -26,10 +26,12 @@ from jax import numpy as jnp
 from numpy.typing import ArrayLike
 from typing_extensions import TypedDict
 
+import _lcm.simulation.simulate as simulation
 import lcm.model as model_module
 from _lcm.execution import placement, scheduler, workspace_planning
 from _lcm.execution import value_transfer as transfers_module
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     ResolvedCoreProgram,
@@ -67,7 +69,9 @@ from _lcm.regime_building import processing
 from _lcm.simulation import entry_allocations, process_grids
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.simulation.initial_conditions import build_initial_states
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.process_grids import SimulationProcessGrids
+from _lcm.simulation.program_types import SimulationPrograms
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
     measure_buffer_footprint,
@@ -79,17 +83,27 @@ from _lcm.solution.solve_inputs import SolveInputMappings
 from _lcm.solution.v_topology import _get_regime_V_shapes_and_shardings
 from _lcm.typing import ArgumentTree, PytreeValue, RegimeName
 from _lcm.utils.logging import LogLevel
-from lcm import DeterministicTransition, Transition, fixed_transition
+from lcm import (
+    ByAge,
+    DeterministicTransition,
+    Gate,
+    MemberRoute,
+    ProjectedRegimeValue,
+    StochasticTransition,
+    Transition,
+    fixed_transition,
+)
 from lcm.ages import AgeGrid
 from lcm.exceptions import ExecutionPlanningError
 from lcm.execution import ExecutionConfig
 from lcm.grids import DiscreteGrid, LinSpacedGrid
 from lcm.model import Model
-from lcm.persistence import PeriodCapture
+from lcm.persistence import PeriodCapture, load_solution
 from lcm.regime import Regime as UserRegime
 from lcm.solver_api import ContinuationReader, SolutionResult
 from lcm.solvers import GridSearch, Solver
 from lcm.typing import (
+    BoolND,
     ContinuousAction,
     ContinuousState,
     DiscreteState,
@@ -270,7 +284,7 @@ class _SolvePlacementOriginal(Protocol):
         self,
         allocations: SimulationEntryAllocations,
         **kwargs: Unpack[_SolvePlacementArguments],
-    ) -> entry_allocations.FlatParams: ...
+    ) -> tuple[entry_allocations.FlatParams, SimulationEntryAllocations]: ...
 
 
 class _ProcessOriginal(Protocol):
@@ -1979,6 +1993,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
         # The solve loop makes the shared copy before the unit dispatches.
         prepared = backward_induction._prepare_shared_transfer_copies(
             cores=frozendict({"main": core}),
+            program_order=("main",),
             cache=PeriodTransferCache(
                 consumer_counts=frozendict({(address, required): 1}),
             ),
@@ -2141,10 +2156,10 @@ def test_automatic_parameter_transfer_refuses_before_allocating_a_copy(
     calls: list[bool] = []
     monkeypatch.setattr(
         SimulationEntryAllocations,
-        "place_solve_parameters",
+        "with_solve_parameters",
         functools.partialmethod(
             _exhaust_solve_parameter_budget,
-            original=SimulationEntryAllocations.place_solve_parameters,
+            original=SimulationEntryAllocations.with_solve_parameters,
             monkeypatch=monkeypatch,
             calls=calls,
         ),
@@ -2167,12 +2182,11 @@ def _exhaust_solve_parameter_budget(
     monkeypatch: pytest.MonkeyPatch,
     calls: list[bool],
     **kwargs: Unpack[_SolvePlacementArguments],
-) -> entry_allocations.FlatParams:
+) -> tuple[entry_allocations.FlatParams, SimulationEntryAllocations]:
     calls.append(True)
-    self.budget_bytes = 0
     with monkeypatch.context() as probe:
         probe.setattr(jax, "device_put", _forbid_solve_parameter_copy)
-        return original(self, **kwargs)
+        return original(dataclasses.replace(self, budget_bytes=0), **kwargs)
 
 
 def _forbid_solve_parameter_copy[Arg, Kwarg](*_args: Arg, **_kwargs: Kwarg) -> NoReturn:
@@ -2430,3 +2444,132 @@ def test_solve_counter_reservation_keeps_every_original_fixed_owner(
         any(fixed.get(0, 0) >= 8 for fixed, _ in expected),
         observed,
     ) == (True, expected)
+
+
+@categorical(ordered=False)
+class _GateRegimeId:
+    latent: ScalarInt
+    end: ScalarInt
+
+
+def _gate_utility(*, wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
+def _gate_end_utility(*, wealth: ContinuousState) -> FloatND:
+    return 2.0 * wealth
+
+
+def _gate_probability() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _gate_open(*, wealth: ContinuousState) -> BoolND:
+    return wealth > 1.6
+
+
+def _gate_projection(*, wealth: ContinuousState) -> ContinuousState:
+    return wealth * 0.0 + 1.0
+
+
+def _gate_regime(*, terminal: bool) -> UserRegime:
+    return UserRegime(
+        states={"wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=5)},
+        state_transitions={} if terminal else {"wealth": fixed_transition("wealth")},
+        functions={"utility": _gate_end_utility if terminal else _gate_utility},
+    )
+
+
+class _UnitProgramKwargs(TypedDict):
+    programs: SimulationPrograms
+    family: str
+    period: int
+    arguments: CoreArguments
+    n_agents: int
+    memory: SimulationMemory | None
+
+
+@_skip_pytest_parallel
+def test_the_gate_fold_receives_only_the_values_its_reads_acquired(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """No raw continuation reaches the fold, so none moves outside a declared read.
+
+    `end` is stored on device 0 and the agents run on devices 0 and 1; the fold's
+    declared read acquires `end` on both. The raw mapping the caller keeps is
+    merged with the fold's substitutions afterwards, so the fold needs none of it.
+    """
+    model = Model(
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regimes={
+            "latent": _gate_regime(terminal=False),
+            "end": _gate_regime(terminal=True),
+        },
+        regime_id_class=_GateRegimeId,
+        initial_nodes={0: "latent"},
+        edges={
+            "latent": Transition(
+                targets={"end": 0},
+                law=ByAge(
+                    cases={0: {"end": StochasticTransition(func=_gate_probability)}}
+                ),
+                gates={
+                    "end": Gate(
+                        predicate=_gate_open,
+                        routes={
+                            "only": MemberRoute(
+                                target_member=None,
+                                fallback=ProjectedRegimeValue(
+                                    regime="end",
+                                    projection={"wealth": _gate_projection},
+                                ),
+                            )
+                        },
+                    )
+                },
+            )
+        },
+        execution_config=ExecutionConfig(
+            devices=(0, 1), simulation_sharding="agents", device_memory_bytes=2**28
+        ),
+    )
+    params = {"discount_factor": 0.5}
+    stored = load_solution(
+        path=model.solve(params=params, log_level="off").save(
+            path=tmp_path / "values.h5"
+        )
+    )
+    fold_arguments: list[CoreArguments] = []
+    real = simulation.execute_unit_program
+
+    def record(
+        **kwargs: Unpack[_UnitProgramKwargs],
+    ) -> tuple[PytreeValue, SimulationMemory | None]:
+        if kwargs["family"] == "gate_fold":
+            fold_arguments.append(kwargs["arguments"])
+        return real(**kwargs)
+
+    monkeypatch.setattr(simulation, "execute_unit_program", record)
+    result = model.simulate(
+        params=params,
+        initial_conditions={
+            "wealth": jnp.asarray([1.0, 1.25, 1.5, 2.0]),
+            "age": jnp.zeros(4),
+            "regime_id": jnp.full(4, model.regime_names_to_ids["latent"]),
+        },
+        solution=stored,
+        log_level="off",
+        seed=7,
+    )
+
+    ((arguments),) = fold_arguments
+    edge_values = cast(
+        "frozendict[RegimeName, frozendict[RegimeName, FloatND]]",
+        arguments["edge_values"],
+    )
+    assert tuple(edge_values) == ("end",)
+    assert arguments["next_regime_to_V_arr"] == frozendict({})
+    np.testing.assert_array_equal(
+        result.to_dataframe()["value"].to_numpy(dtype=float),
+        [2.0, 2.0, 2.25, 2.0, 2.5, 2.0, 4.0, 4.0],
+    )

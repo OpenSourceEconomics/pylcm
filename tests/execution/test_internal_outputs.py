@@ -384,6 +384,22 @@ def test_dispatching_a_wrongly_shaped_internal_input_is_refused() -> None:
         )
 
 
+@pytest.mark.parametrize("names", [("a_value", "b_value"), ("b_value", "a_value")])
+def test_dispatching_names_every_wrongly_shaped_internal_input(
+    names: tuple[str, str],
+) -> None:
+    """Two misshapen inputs give one error naming both, whatever the input order."""
+    templates = frozendict(
+        {name: jax.ShapeDtypeStruct((3,), jnp.float32) for name in names}
+    )
+    arguments = frozendict({name: jnp.zeros((4,), dtype=jnp.float32) for name in names})
+    with pytest.raises(ValueError, match="a_value") as error:
+        assert_internal_inputs(arguments=arguments, templates=templates, label="c")
+
+    message = str(error.value)
+    assert message.index("'a_value'") < message.index("'b_value'")
+
+
 @pytest.mark.parametrize(
     ("bad_ref", "match"),
     [

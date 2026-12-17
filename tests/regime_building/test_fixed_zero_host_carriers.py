@@ -45,6 +45,10 @@ def _python_zero() -> float:
     return 0.0
 
 
+def _python_int_zero() -> int:
+    return 0
+
+
 def _jax_zero() -> FloatND:
     return jnp.asarray(0.0)
 
@@ -59,6 +63,7 @@ def _numpy_0d_float32_zero() -> NDArray[np.float32]:
 
 _ZERO_CELLS = [
     pytest.param(_python_zero, id="python-float"),
+    pytest.param(_python_int_zero, id="python-int"),
     pytest.param(_jax_zero, id="jax-array"),
     pytest.param(_numpy_float32_zero, id="numpy-float32"),
     pytest.param(_numpy_0d_float32_zero, id="numpy-0d-float32"),
@@ -154,3 +159,49 @@ def test_only_an_exact_zero_removes_a_fixed_host_cell(
     )
 
     assert tuple(retained) == (("sink",) if pruned else ("sink", "unused"))
+
+
+def _two_utility() -> FloatND:
+    return jnp.asarray(2.0)
+
+
+def _denominator() -> int:
+    return 2
+
+
+def _reciprocal(*, denominator: int) -> float:
+    # NumPy refuses negative integer powers of its integers; Python does not.
+    return denominator**-1
+
+
+def test_fixed_helper_keeps_its_python_integer() -> None:
+    """The structural-zero check feeds a helper's Python `int` on unchanged.
+
+    The model's own program hands `denominator` to `_reciprocal` as the Python
+    `int` 2, so `2 ** -1` is 0.5. The check must evaluate the same expression:
+    as a NumPy integer it raises, and the valid model would be refused.
+    """
+    model = Model(
+        regimes={
+            "source": Regime(
+                functions={"utility": _utility, "denominator": _denominator}
+            ),
+            "sink": Regime(functions={"utility": _utility}),
+            "unused": Regime(functions={"utility": _two_utility}),
+        },
+        ages=AgeGrid(start=25, inclusive_stop=26, step="Y"),
+        regime_id_class=_RegimeId,
+        edges={
+            "source": Transition(
+                law={
+                    "sink": StochasticTransition(func=_reciprocal),  # ty: ignore[invalid-argument-type] -- a Python scalar on purpose
+                    "unused": StochasticTransition(func=_reciprocal),  # ty: ignore[invalid-argument-type] -- a Python scalar on purpose
+                }
+            )
+        },
+        initial_nodes=InitialNodes(by_age={25: "source"}),
+    )
+
+    assert (25, "source", "unused") not in model.graph.pruned_edges["simulate"]
+    solution = model.solve(params={"discount_factor": 0.5}, log_level="off")
+    assert float(solution.values[0]["source"].item()) == 0.5

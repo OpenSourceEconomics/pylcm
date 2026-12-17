@@ -59,7 +59,7 @@ from _lcm.typing import (
     QualifiedName,
     ShapeDtypePytree,
 )
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import UnsupportedModelError
 from lcm.typing import (
     FloatND,

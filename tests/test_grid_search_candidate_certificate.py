@@ -629,7 +629,6 @@ def test_q_and_f_arrays_reach_full_reducers_without_candidate_transformation() -
     assert isinstance(_parse("src/_lcm/grids/piecewise.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/processes/__init__.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/processes/base.py"), ast.Module)
-    assert isinstance(_parse("src/_lcm/processes/iid.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/processes/ar1.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/variables.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/params/regime_template.py"), ast.Module)
@@ -736,7 +735,7 @@ _STRUCTURAL_BLUEPRINT_SOURCE = "src/_lcm/solution/structural_blueprints.py"
 def test_structural_blueprint_store_is_a_certified_corridor_source() -> None:
     """Warm solves bind stored blueprints only through a sealed store and key."""
     assert isinstance(_parse("src/_lcm/solution/structural_blueprints.py"), ast.Module)
-    assert isinstance(_parse("src/_lcm/utils/shared_cache.py"), ast.Module)
+    assert isinstance(_parse("src/lcm/_solver_api/shared_cache.py"), ast.Module)
     result = verify_direct_candidate_flow(repo_root=_SRC_ROOT.parent)
 
     assert _STRUCTURAL_BLUEPRINT_SOURCE in result["certified_corridor_sources"]
@@ -748,7 +747,7 @@ def test_structural_blueprint_store_is_a_certified_corridor_source() -> None:
         # The store is a `SharedCache`, so a hit that ignores its key is seeded there.
         (
             "structural_blueprint:cache_hit_ignores_key",
-            "src/_lcm/utils/shared_cache.py",
+            "src/lcm/_solver_api/shared_cache.py",
         ),
         ("structural_blueprint:schema_drops_dtype", _STRUCTURAL_BLUEPRINT_SOURCE),
     ],

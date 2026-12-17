@@ -670,6 +670,26 @@ def test_native_graph_rejects_two_replays_replacing_one_values_program() -> None
         )
 
 
+@pytest.mark.parametrize("names", [("replay-a", "replay-b"), ("replay-b", "replay-a")])
+def test_native_graph_names_every_replay_without_a_values_alternative(
+    names: tuple[str, str],
+) -> None:
+    """Two failing replays give one error naming both, whatever the graph's order."""
+    graph = {
+        name: _scoped_program(
+            name=name, scope=ProgramScope.REPLAY, replaces_program=f"missing-{name}"
+        )
+        for name in names
+    }
+
+    with pytest.raises(ValueError, match="VALUES_ONLY") as error:
+        core_program_graph(kernel=_NativeKernel(graph=graph, order=names))
+
+    message = str(error.value)
+    assert message.index("'replay-a'") < message.index("'replay-b'")
+    assert message.count("VALUES_ONLY") == 2
+
+
 # Each mapping below is wrong in every entry, so beartype's one sampled entry is
 # always a wrong one and the refusal does not depend on which entry it samples.
 

@@ -305,8 +305,10 @@ def test_raw_decision_values_are_counted_during_action_lookup(
     assert reached
 
 
-def _reject_private_copy[Ignored](*, value: Ignored, label: str) -> Never:
-    del value, label
+def _reject_private_copy[Ignored](
+    *, value: Ignored, label: str, array_copier: Ignored
+) -> Never:
+    del value, label, array_copier
     raise AssertionError("Foreign solution payload copied before the one-byte refusal")
 
 

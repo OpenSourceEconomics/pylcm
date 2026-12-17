@@ -20,8 +20,7 @@ from _lcm.typing import PeriodToRegimeToVArr
 from lcm._solver_api.entries import _LazyEntry
 from lcm.typing import FloatND
 
-# Version 2 stores value arrays with the trailing member axis; a snapshot
-# without a version predates it.
+# Version 2 stores value arrays with the trailing member axis.
 SNAPSHOT_FORMAT_VERSION = 2
 
 # What a snapshot or a period capture pickles: a model, its parameters and initial

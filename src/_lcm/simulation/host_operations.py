@@ -66,7 +66,7 @@ from _lcm.typing import (
     ShapeDtypePytree,
     TransitionFunction,
 )
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName, RegimeName, ValueND
 

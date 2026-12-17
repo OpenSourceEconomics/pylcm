@@ -15,7 +15,7 @@ import math
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
-from .records import JSONValue, Record, unique_in_order
+from .records import JSONValue, Record
 
 from .source_adapter import CallbackAnalysis, Function, SourceAdapterError
 from .callable_identity import primitive_operation
@@ -516,13 +516,11 @@ def adapt_snapshot(snapshot: Record, *, name: str = "Constructed pylcm model") -
            for key in ('composition_action',)):
         raise ModelAdapterError('Legacy scalar adapter cannot represent policy-query owners; use find_regimes(native_snapshot) production normalization')
     ages = sorted({a for aa in nodes.values() for a in aa})
-    # Native IDs resolve parallel intervals. Older snapshots instead carry
-    # an explicit sequence of admitted nodes in the effective graph.
+    # Native IDs resolve parallel intervals.
     ids = snapshot.get("regime_names_to_ids")
     if ids is None:
-        labels = unique_in_order(regime for _, regime in rational)
-        ids = {label: index for index, label in enumerate(labels)}
-    elif isinstance(ids, dict):
+        raise ModelAdapterError("Snapshot carries no regime_names_to_ids; recapture it with read_model")
+    if isinstance(ids, dict):
         # Native categorical codes are captured as scalar int32 arrays.
         ids = {key: plain(ids.get(key)) for key in nodes}
     if (not isinstance(ids, dict) or any(type(ids.get(key)) is not int for key in nodes)

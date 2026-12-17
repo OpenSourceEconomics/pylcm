@@ -24,9 +24,9 @@ from _lcm.typing import (
     PeriodToRegimeToVArr,
     SimulationPolicy,
 )
-from _lcm.utils.shared_cache import SharedCache
 from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.identity import LoadState
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError, ValueStorageError
 from lcm.typing import FloatND, RegimeName
 

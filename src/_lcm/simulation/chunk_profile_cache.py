@@ -33,7 +33,7 @@ from collections.abc import Callable, Hashable
 from functools import partial
 
 from _lcm.simulation.chunk_planning import SimulationChunkProfile
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 
 # Capacity policy: documented, fixed bounds shared by every model runtime in
 # this process. Both bounds are enforced together; either one being exceeded

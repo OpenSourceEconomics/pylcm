@@ -41,7 +41,7 @@ from jaxtyping._array_types import _MetaAbstractArray
 
 from _lcm.beartype_conf import PUBLIC_CONF
 from _lcm.utils.error_messages import format_messages
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.typing import DataclassInstance
 
 _MAPPING_ORIGINS = frozenset({Mapping, dict, frozendict})

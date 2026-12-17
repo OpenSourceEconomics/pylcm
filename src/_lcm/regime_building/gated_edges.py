@@ -34,7 +34,6 @@ simulation, which evaluates the projection at the realized point, would route on
 the other number.
 """
 
-import functools
 import inspect
 from collections.abc import Callable, Container
 from dataclasses import dataclass, replace
@@ -88,7 +87,7 @@ from _lcm.typing import (
 )
 from _lcm.utils.containers import unique_in_order
 from _lcm.utils.functools import get_union_of_args
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ModelInitializationError
 from lcm.typing import (
     BoolND,
@@ -440,6 +439,10 @@ class ResolvedMemberRoute:
         )
 
 
+# The attribute under which a gated edge holds its compiled population calls.
+_POPULATION_CALLS = "_population_calls"
+
+
 @dataclass(frozen=True, kw_only=True)
 class ResolvedGatedEdge:
     """Engine-side form of a user `GatedEdge`, resolved at model processing."""
@@ -511,18 +514,21 @@ class ResolvedGatedEdge:
     target's grid as well.
     """
 
-    @functools.cached_property
+    def __post_init__(self) -> None:
+        # An attribute rather than a field: equality, hashing and copies through
+        # `dataclasses.replace` do not carry the compiled calls.
+        object.__setattr__(self, _POPULATION_CALLS, SharedCache())
+
+    @property
     def population_calls(
         self,
     ) -> PopulationCalls:
-        """The compiled population calls of this edge's callables, built on first use.
+        """The compiled population calls of this edge's callables, built on use.
 
         Keyed by callable, population size and agent width. The edge owns the
-        callables, so the compiled calls go with the edge. Two threads reaching a
-        fresh edge at once may each build a table; the losing one is dropped and
-        its calls are compiled once more.
+        callables, so the compiled calls go with the edge.
         """
-        return SharedCache()
+        return vars(self)[_POPULATION_CALLS]
 
     @property
     def interpolated_regimes(self) -> tuple[RegimeName, ...]:

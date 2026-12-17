@@ -38,7 +38,6 @@ from _lcm.regime_building.value_adapter import (
     adapt_entry,
     adapt_user_function,
 )
-from _lcm.utils.shared_cache import SharedCache
 from lcm import (
     AgeGrid,
     AgeSpecializedFunction,
@@ -48,6 +47,7 @@ from lcm import (
     Regime,
     categorical,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.typing import DiscreteState, FloatND, ScalarInt, UserFunction, ValueND
 
 

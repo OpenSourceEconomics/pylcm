@@ -149,7 +149,7 @@ def selected_persistable_artifact_refs(
     return frozenset(required)
 
 
-def build_solution_result(  # noqa: C901, PLR0912
+def build_solution_result[C: _ArrayCopier | None](  # noqa: C901, PLR0912, PLR0915
     *,
     internal_result: BackwardInductionResult,
     retention: ResultRetention,
@@ -167,9 +167,12 @@ def build_solution_result(  # noqa: C901, PLR0912
     process_grid_resolver: ProcessGridResolver | None = None,
     component_values: RetainedComponentValues | None = None,
     device_memory_bytes: int | None = None,
-    array_copier: _ArrayCopier | None = None,
-) -> SolutionResult:
+    array_copier: C,
+) -> tuple[SolutionResult, C]:
     """Label existing engine outputs without changing their numerical meaning.
+
+    The result comes with the owner that holds the template copies its stores
+    were validated against.
 
     A block-major solve passes its host retention as `component_values`; its
     values then come from there, one lazy entry per solved coordinate, and the
@@ -310,7 +313,27 @@ def build_solution_result(  # noqa: C901, PLR0912
             omissions[ref] = OmissionReason.UNSUPPORTED
 
     frozen_replay = frozendict(replay)
-    return SolutionResult._built_by_engine(  # noqa: SLF001 - the engine's constructor
+    retained_store, array_copier = own_artifact_store(
+        entries=frozendict(retained_continuations),
+        authorities=authority.artifacts,
+        array_copier=array_copier,
+    )
+    replay_store, array_copier = own_artifact_store(
+        entries=frozen_replay,
+        authorities=authority.artifacts,
+        array_copier=array_copier,
+    )
+    auxiliary_store, array_copier = own_artifact_store(
+        entries=frozendict(auxiliary),
+        authorities=authority.artifacts,
+        array_copier=array_copier,
+    )
+    diagnostics_store, array_copier = own_artifact_store(
+        entries=diagnostics,
+        authorities=authority.artifacts,
+        array_copier=array_copier,
+    )
+    result = SolutionResult._built_by_engine(  # noqa: SLF001 - the engine's constructor
         values=(
             own_value_store(
                 internal_result.value_functions,
@@ -320,21 +343,9 @@ def build_solution_result(  # noqa: C901, PLR0912
             if component_values is None
             else component_values.value_store()
         ),
-        retained_continuations=own_artifact_store(
-            entries=frozendict(retained_continuations),
-            authorities=authority.artifacts,
-            array_copier=array_copier,
-        ),
-        replay_artifacts=own_artifact_store(
-            entries=frozen_replay,
-            authorities=authority.artifacts,
-            array_copier=array_copier,
-        ),
-        auxiliary_artifacts=own_artifact_store(
-            entries=frozendict(auxiliary),
-            authorities=authority.artifacts,
-            array_copier=array_copier,
-        ),
+        retained_continuations=retained_store,
+        replay_artifacts=replay_store,
+        auxiliary_artifacts=auxiliary_store,
         metadata=SolutionMetadata(
             retention=retention,
             n_steps=n_steps,
@@ -404,11 +415,7 @@ def build_solution_result(  # noqa: C901, PLR0912
             ),
         ),
         omissions=frozendict(omissions),
-        diagnostics=own_artifact_store(
-            entries=diagnostics,
-            authorities=authority.artifacts,
-            array_copier=array_copier,
-        ),
+        diagnostics=diagnostics_store,
         artifact_authority=frozendict(authority.artifacts),
         engine_view=OwnedSolutionView(
             model_instance_id=model_instance_id,
@@ -437,6 +444,7 @@ def build_solution_result(  # noqa: C901, PLR0912
             generation=generation,
         ),
     )
+    return result, array_copier
 
 
 def _holds_no_lazy_entry(

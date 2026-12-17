@@ -18,7 +18,7 @@ import jax
 
 from _lcm.solution.fingerprint import _semantic_fingerprint
 from _lcm.typing import FrozenJSONValue, JSONValue
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError
 
 _PROC_MAPS_FIELD_COUNT = 6

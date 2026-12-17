@@ -33,13 +33,15 @@ from lcm.typing import FloatND
 lazy from _lcm.solution.nbegm import _DeferredProbe
 
 
-def check_solver_params(
+def check_solver_params[M: DatedGenerationMaterializer | None](
     *,
     regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
-    materializer: DatedGenerationMaterializer | None = None,
-) -> None:
+    materializer: M,
+) -> M:
     """Run every regime solver's parameter-dependent preconditions.
+
+    Returns the materializer, which holds what the deferred probes placed.
 
     Each check receives the regime's *complete* parameter vector — the params
     supplied to `solve` overlaid on the ones fixed at model construction. A
@@ -74,9 +76,12 @@ def check_solver_params(
                 check(flat_params=complete)
                 continue
             if type(check) is _DeferredProbe:
-                check.evaluate(flat_params=complete, materializer=materializer)
+                materializer = check.evaluate(
+                    flat_params=complete, materializer=materializer
+                )
             else:
                 check(flat_params=complete)
+    return materializer
 
 
 def check_pareto_weights(

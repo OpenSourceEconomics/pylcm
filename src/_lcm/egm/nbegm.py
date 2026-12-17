@@ -12,6 +12,8 @@ import inspect
 from dataclasses import dataclass
 
 from _lcm.typing import EconFunctionsMapping, FunctionName
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.case_piece import CaseBoundary, PieceMeta, PiecewiseAffineMeta
 from lcm.exceptions import NBEGMCaseError
 from lcm.phased import Phased
@@ -138,54 +140,65 @@ def resolve_declaration_pool(
             callable, so its declarations cannot be read.
 
     """
-    resolved: dict[FunctionName, UserFunction] = {}
-    for name, func in functions.items():
-        entry = func.solve if isinstance(func, Phased) else func
-        if entry is None:
-            continue
-        if not callable(entry):
-            msg = (
-                f"Regime function {name!r} is a {type(entry).__name__}, which "
-                "NBEGM cannot inspect for case-piece or piecewise-affine "
-                "declarations. Provide a callable (or a `Phased` pair of them)."
-            )
-            raise NBEGMCaseError(msg)
-        resolved[name] = entry
-    return frozendict(resolved)
+    entries = frozendict(
+        {
+            name: func.solve if isinstance(func, Phased) else func
+            for name, func in functions.items()
+        }
+    )
+    errors = tuple(
+        f"Regime function {name!r} is a {type(entries[name]).__name__}, which "
+        "NBEGM cannot inspect for case-piece or piecewise-affine "
+        "declarations. Provide a callable (or a `Phased` pair of them)."
+        for name in in_message_order(entries)
+        if entries[name] is not None and not callable(entries[name])
+    )
+    if errors:
+        raise NBEGMCaseError(format_messages(errors))
+    return frozendict(
+        {name: entry for name, entry in entries.items() if entry is not None}
+    )
 
 
 def _collect_piecewise_affine_schedules(
     functions: frozendict[FunctionName, UserFunction],
 ) -> frozendict[FunctionName, PiecewiseAffineMeta]:
     """Read every declared piecewise-affine schedule, one per schedule output."""
-    schedules: dict[FunctionName, PiecewiseAffineMeta] = {}
-    declaring_function: dict[FunctionName, FunctionName] = {}
-    for name, func in functions.items():
-        meta: PiecewiseAffineMeta | None = getattr(
-            func, "__lcm_piecewise_affine__", None
-        )
-        if meta is None:
-            continue
-        if not meta.breakpoints:
-            msg = (
-                f"Piecewise-affine schedule {name!r} declares no breakpoint. Add "
-                "at least one `lcm.affine_breakpoint(threshold=..., kind=...)`, or "
-                "drop the decorator — an empty schedule still routes the regime "
-                "through the breakpoint-aware kernels."
-            )
-            raise NBEGMCaseError(msg)
-        if meta.output in declaring_function:
-            msg = (
-                f"Piecewise-affine schedules {declaring_function[meta.output]!r} "
-                f"and {name!r} both declare the output {meta.output!r}. NBEGM "
-                "reads one schedule per output; its threshold parameters are "
-                "keyed by output name and would collide. Merge them into one "
-                "schedule with all breakpoints."
-            )
-            raise NBEGMCaseError(msg)
-        declaring_function[meta.output] = name
-        schedules[name] = meta
-    return frozendict(schedules)
+    schedules: frozendict[FunctionName, PiecewiseAffineMeta] = frozendict(
+        {
+            name: meta
+            for name, func in functions.items()
+            if (meta := getattr(func, "__lcm_piecewise_affine__", None)) is not None
+        }
+    )
+    names = in_message_order(schedules)
+    empty = tuple(
+        f"Piecewise-affine schedule {name!r} declares no breakpoint. Add "
+        "at least one `lcm.affine_breakpoint(threshold=..., kind=...)`, or "
+        "drop the decorator — an empty schedule still routes the regime "
+        "through the breakpoint-aware kernels."
+        for name in names
+        if not schedules[name].breakpoints
+    )
+    outputs = in_message_order(frozenset(meta.output for meta in schedules.values()))
+    declaring = frozendict(
+        {
+            output: tuple(name for name in names if schedules[name].output == output)
+            for output in outputs
+        }
+    )
+    shared = tuple(
+        f"Piecewise-affine schedules {declaring[output]!r} declare the same "
+        f"output {output!r}. NBEGM "
+        "reads one schedule per output; its threshold parameters are "
+        "keyed by output name and would collide. Merge them into one "
+        "schedule with all breakpoints."
+        for output in outputs
+        if len(declaring[output]) > 1
+    )
+    if empty or shared:
+        raise NBEGMCaseError(format_messages((*empty, *shared)))
+    return schedules
 
 
 def _collect_boundaries(
@@ -204,6 +217,31 @@ def _collect_boundaries(
     return frozendict(boundaries)
 
 
+def _piece_boundary_errors(
+    *,
+    pieces: frozendict[FunctionName, PieceMeta],
+    boundary_names_by_identity: frozendict[int, frozenset[FunctionName]],
+) -> tuple[str, ...]:
+    """Name every piece whose case boundary is missing or has several names."""
+    errors = []
+    for name in in_message_order(pieces):
+        meta = pieces[name]
+        predicate_names = boundary_names_by_identity.get(id(meta.predicate))
+        if predicate_names is None:
+            errors.append(
+                f"Piece {name!r} splits {meta.output!r} on a case boundary that "
+                "is not present in the regime's function mapping. Add that exact "
+                "`lcm.case_boundary(...)` object to `functions`."
+            )
+        elif len(predicate_names) != 1:
+            errors.append(
+                f"Piece {name!r} references a case boundary declared under multiple "
+                f"names {sorted(predicate_names)!r}. Give each referenced boundary "
+                "one name so its parameter namespace is unambiguous."
+            )
+    return tuple(errors)
+
+
 def _collect_piece_sets(
     *,
     functions: frozendict[FunctionName, UserFunction],
@@ -213,40 +251,44 @@ def _collect_piece_sets(
 
     The piece sets are ordered by output name, then by predicate name.
     """
-    boundary_names_by_identity: dict[int, set[FunctionName]] = {}
-    for name, boundary in boundaries.items():
-        boundary_names_by_identity.setdefault(id(boundary), set()).add(name)
+    boundary_names_by_identity = frozendict(
+        {
+            identity: frozenset(
+                name for name in boundaries if id(boundaries[name]) == identity
+            )
+            for identity in frozenset(map(id, boundaries.values()))
+        }
+    )
+    pieces: frozendict[FunctionName, PieceMeta] = frozendict(
+        {
+            name: meta
+            for name, func in functions.items()
+            if (meta := getattr(func, "__lcm_piece__", None)) is not None
+        }
+    )
+    names = in_message_order(pieces)
+    errors = _piece_boundary_errors(
+        pieces=pieces, boundary_names_by_identity=boundary_names_by_identity
+    )
+    if errors:
+        raise NBEGMCaseError(format_messages(errors))
+    covering: dict[tuple[FunctionName, FunctionName, str], list[FunctionName]] = {}
+    for name in names:
+        meta = pieces[name]
+        (predicate_name,) = boundary_names_by_identity[id(meta.predicate)]
+        covering.setdefault((meta.output, predicate_name, meta.side), []).append(name)
+    duplicated = tuple(
+        f"Output {key[0]!r} has {len(covering[key])} {key[2]!r} pieces for "
+        f"{key[1]!r} {tuple(covering[key])!r}; each side must be covered "
+        "exactly once."
+        for key in in_message_order(frozenset(covering))
+        if len(covering[key]) > 1
+    )
+    if duplicated:
+        raise NBEGMCaseError(format_messages(duplicated))
     sides: dict[tuple[FunctionName, FunctionName], dict[str, FunctionName]] = {}
-    for name, func in functions.items():
-        meta: PieceMeta | None = getattr(func, "__lcm_piece__", None)
-        if meta is None:
-            continue
-        predicate_names = boundary_names_by_identity.get(id(meta.predicate))
-        if predicate_names is None:
-            msg = (
-                f"Piece {name!r} splits {meta.output!r} on a case boundary that "
-                "is not present in the regime's function mapping. Add that exact "
-                "`lcm.case_boundary(...)` object to `functions`."
-            )
-            raise NBEGMCaseError(msg)
-        if len(predicate_names) != 1:
-            msg = (
-                f"Piece {name!r} references a case boundary declared under multiple "
-                f"names {sorted(predicate_names)!r}. Give each referenced boundary "
-                "one name so its parameter namespace is unambiguous."
-            )
-            raise NBEGMCaseError(msg)
-        (predicate_name,) = predicate_names
-        key = (meta.output, predicate_name)
-        bucket = sides.setdefault(key, {})
-        if meta.side in bucket:
-            msg = (
-                f"Output {meta.output!r} has two {meta.side!r} pieces for "
-                f"{predicate_name!r} ({bucket[meta.side]!r} and {name!r}); "
-                f"each side must be covered exactly once."
-            )
-            raise NBEGMCaseError(msg)
-        bucket[meta.side] = name
+    for (output, predicate_name, side), (name,) in covering.items():
+        sides.setdefault((output, predicate_name), {})[side] = name
 
     piece_sets: list[PieceSet] = []
     for output, predicate_name in sorted(sides):

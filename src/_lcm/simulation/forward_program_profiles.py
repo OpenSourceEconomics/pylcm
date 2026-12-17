@@ -227,7 +227,8 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                     flat_params=_shared_tree(tree=flat_params, devices=devices),
                     fold_age=age,
                 ),
-                "next_regime_to_V_arr": _shared_tree(tree=next_values, devices=devices),
+                # As the live fold: edge values only, substitutions merged below.
+                "next_regime_to_V_arr": frozendict({}),
                 "target_states_by_target": _shared_tree(
                     tree=frozendict(
                         {

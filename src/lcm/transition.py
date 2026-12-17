@@ -626,9 +626,9 @@ class JointTransition:
             object.__setattr__(self, "support", freeze_joint_support(self.support))
 
         object.__setattr__(self, "outputs", frozendict(self.outputs))
-        self._resolve_output_order()
+        self._init_output_order()
 
-    def _resolve_output_order(self) -> None:
+    def _init_output_order(self) -> None:
         """Infer the unique singleton order or check the supplied permutation."""
         if len(self.outputs) == 1 and not self.output_order:
             (only,) = self.outputs

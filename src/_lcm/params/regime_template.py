@@ -59,8 +59,8 @@ from _lcm.typing import (
     StateName,
     TransitionFunctionName,
 )
-from _lcm.utils.containers import unique_in_order
-from _lcm.utils.error_messages import path_segment_name_errors
+from _lcm.utils.containers import in_message_order, unique_in_order
+from _lcm.utils.error_messages import format_messages, path_segment_name_errors
 from _lcm.utils.functools import is_user_function
 from lcm.certainty_equivalent import CertaintyEquivalent
 from lcm.collective import Gate, ProjectedRegimeValue
@@ -1715,20 +1715,18 @@ def _koopmans_aggregator_params(
         "utility",
         "CE",
     }
-    added: dict[FunctionName, frozendict[str, str]] = {}
-    for entry, declaration in dict(
+    entries = frozendict(
         member_slots(
             base="koopmans_aggregator",
             declaration=cast("KoopmansDeclaration", declared),
             members=user_regime.members,
         )
-    ).items():
-        if entry in taken or entry in added:
-            raise InvalidNameError(
-                "The regime declares `koopmans_aggregator`, whose parameters "
-                f"live under the pseudo-function name '{entry}' in the params — "
-                "this conflicts with a regime function of the same name."
-            )
+    )
+    _fail_if_a_pseudo_function_name_is_taken(
+        slot="koopmans_aggregator", entries=frozenset(entries), taken=taken
+    )
+    added: dict[FunctionName, frozendict[str, str]] = {}
+    for entry, declaration in entries.items():
         # Every aggregator the slot runs reads its params from one namespace,
         # so a name that two of them declare is one parameter.
         tree: frozendict[str, str] = frozendict()
@@ -1803,20 +1801,36 @@ def _certainty_equivalent_params(
     `certainty_equivalent_<m>` when the slot is keyed by member; a regime
     function of that name collides and is rejected.
     """
+    entries = _certainty_equivalent_entries(user_regime=user_regime)
+    _fail_if_a_pseudo_function_name_is_taken(
+        slot="certainty_equivalent", entries=frozenset(entries), taken=taken
+    )
     added: dict[FunctionName, frozendict[str, str]] = {}
-    for entry, certainty_equivalent in _certainty_equivalent_entries(
-        user_regime=user_regime
-    ).items():
-        if entry in taken or entry in added:
-            raise InvalidNameError(
-                "The regime declares `certainty_equivalent`, whose parameters "
-                f"live under the pseudo-function name '{entry}' in the params — "
-                "this conflicts with a regime function of the same name."
-            )
+    for entry, certainty_equivalent in entries.items():
         added[entry] = frozendict.fromkeys(
             sorted(certainty_equivalent.param_names), _float_slot()
         )
     return frozendict(added)
+
+
+def _fail_if_a_pseudo_function_name_is_taken(
+    *,
+    slot: str,
+    entries: frozenset[FunctionName],
+    taken: frozenset[FunctionName],
+) -> None:
+    """Refuse the pseudo-function names of a slot that a regime function takes.
+
+    Raises:
+        InvalidNameError: Naming every such entry, in name order.
+    """
+    if errors := tuple(
+        f"The regime declares `{slot}`, whose parameters "
+        f"live under the pseudo-function name '{entry}' in the params — "
+        "this conflicts with a regime function of the same name."
+        for entry in in_message_order(entries & taken)
+    ):
+        raise InvalidNameError(format_messages(errors))
 
 
 def _certainty_equivalent_entries(
@@ -2284,10 +2298,35 @@ def _fail_if_an_argument_names_another_regimes_variable(
             the regime when omitted.
         path: Path of `branches` below the regime's parameters.
 
+    Raises:
+        ModelInitializationError: Naming every such argument, depth first in
+            name order.
+
     """
-    for key, node in branches.items():
+    if errors := _arguments_naming_another_regimes_variable(
+        regime_name=regime_name,
+        branches=branches,
+        variable_owners=variable_owners,
+        reader=reader,
+        path=path,
+    ):
+        raise ModelInitializationError(format_messages(errors))
+
+
+def _arguments_naming_another_regimes_variable(
+    *,
+    regime_name: RegimeName | None,
+    branches: frozendict[str, RegimeParamsTemplateNode],
+    variable_owners: frozendict[ReferenceName, tuple[RegimeName, ...]],
+    reader: str | None,
+    path: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Name each argument below `path` that is another regime's variable."""
+    errors: list[str] = []
+    for key in in_message_order(branches):
+        node = branches[key]
         if isinstance(node, frozendict):
-            _fail_if_an_argument_names_another_regimes_variable(
+            errors += _arguments_naming_another_regimes_variable(
                 regime_name=regime_name,
                 branches=node,
                 variable_owners=variable_owners,
@@ -2305,13 +2344,14 @@ def _fail_if_an_argument_names_another_regimes_variable(
             if reader is None
             else reader
         )
-        raise ModelInitializationError(
+        errors.append(
             f"{introduction} reads '{key}', a state or action of regime(s) "
             f"{owners} only. A regime's functions, constraints and laws run on its "
             f"own states and actions, so the argument would silently become a "
             f"parameter. Declare '{key}' in '{regime_name}' as a state, an action "
             "or a function, or rename the argument if it is a parameter."
         )
+    return tuple(errors)
 
 
 def _validate_no_shadowing(
@@ -2319,13 +2359,17 @@ def _validate_no_shadowing(
     function_params: frozendict[FunctionName, frozendict[str, str]],
     user_regime: UserRegime,
 ) -> None:
-    """Raise if any discovered parameter shadows a state or action name."""
+    """Raise if any discovered parameter shadows a state or action name.
+
+    Raises:
+        InvalidNameError: Naming every such function, in name order.
+    """
     state_action_names = set(user_regime.states) | set(user_regime.actions)
-    for func_name, params in function_params.items():
-        shadows = set(params) & state_action_names
-        if shadows:
-            raise InvalidNameError(
-                f"Function '{func_name}' has parameter(s) {sorted(shadows)} that "
-                f"shadow state/action variable(s) with the same name. Please rename "
-                f"the parameter(s) or the state(s)/action(s) to avoid ambiguity."
-            )
+    if errors := tuple(
+        f"Function '{func_name}' has parameter(s) {sorted(shadows)} that "
+        f"shadow state/action variable(s) with the same name. Please rename "
+        f"the parameter(s) or the state(s)/action(s) to avoid ambiguity."
+        for func_name in in_message_order(function_params)
+        if (shadows := set(function_params[func_name]) & state_action_names)
+    ):
+        raise InvalidNameError(format_messages(errors))

@@ -136,34 +136,6 @@ def test_nodes_is_not_a_distribution_parameter() -> None:
     assert set(process.params_to_pass_at_runtime) == {"mu", "sigma"}
 
 
-@pytest.mark.parametrize(
-    "build",
-    [
-        lambda: NormalIIDProcess(
-            n_points=3,
-            gauss_hermite=True,
-            simulate_draws="nodes",  # ty: ignore[unknown-argument]
-        ),
-        lambda: TauchenAR1Process(
-            n_points=3,
-            gauss_hermite=False,
-            n_std=2.0,
-            simulate_draws="nodes",  # ty: ignore[unknown-argument]
-        ),
-        lambda: TauchenAR1Process.on_nodes(
-            nodes=jnp.array([-1.0, 0.0, 1.0]),
-            simulate_draws="nodes",
-        ),
-    ],
-    ids=["iid", "ar1", "ar1-on-nodes"],
-)
-def test_renamed_draw_mode_keyword_names_its_replacement(
-    build: Callable[[], _ContinuousStochasticProcess],
-) -> None:
-    with pytest.raises(TypeError, match=r"simulate_draws=.*renamed.*simulated_draws="):
-        build()
-
-
 def test_phased_ar1_keeps_solve_law_and_uses_distinct_forward_law() -> None:
     """A different forward persistence and variance leave perceived values intact."""
     solve = TauchenAR1Process(

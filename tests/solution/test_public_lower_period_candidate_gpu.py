@@ -187,8 +187,8 @@ def _run_gpu_reference(
 
     def observe_prepare(
         self: lcm.Model, **kwargs: Unpack[_PrepareKwargs]
-    ) -> _SolutionPreparation:
-        result = prepare(self, **kwargs)
+    ) -> tuple[_SolutionPreparation, None]:
+        result, owner = prepare(self, **kwargs)
         authority.update(
             model_identity=result.model_fingerprint,
             program_identity=result.program_fingerprint,
@@ -197,7 +197,7 @@ def _run_gpu_reference(
             ),
             artifact_refs=_describe(result.persistable_artifact_refs),
         )
-        return result
+        return result, owner
 
     resolve = engine._resolve_output_layouts_and_lowering_keys
 

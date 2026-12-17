@@ -36,8 +36,10 @@ from _lcm.regime_building.schedules import RegimeTransitionLaw
 from _lcm.regime_law import RegimeLaw, RegimeLaws
 from _lcm.typing import AgeValue, EconFunctionArg, FunctionName, RegimeName
 from _lcm.utils.ast_inspection import value_indexed_arrays
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.functools import is_user_function
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.collective import CollectiveUtility, ProjectedRegimeValue
 from lcm.condition import Condition
 from lcm.decoupled import Decoupled
@@ -195,21 +197,24 @@ def collect_value_grids(
         for value_grid in [next((g for _, g in grids if g.values is not None), None)]
         if value_grid is not None
     }
-    for name, value_grid in value_grids.items():
-        expected_key = _value_grid_key(grid=value_grid)
-        mismatched = [
-            regime_name
-            for regime_name, grid in declarations[name]
-            if _value_grid_key(grid=grid) != expected_key
-        ]
-        if mismatched:
-            raise RegimeInitializationError(
-                f"'{name}' is a `DiscreteGrid(values=...)` with values "
-                f"{value_grid.values} and tolerance {value_grid.tolerance}, but "
-                f"{mismatched} declare it differently. Declare it with the same "
-                "values and tolerance everywhere. The numeric kind (all integers "
-                "or all floats) must also match."
-            )
+    if mismatches := tuple(
+        f"'{name}' is a `DiscreteGrid(values=...)` with values "
+        f"{value_grids[name].values} and tolerance {value_grids[name].tolerance}, "
+        f"but {mismatched} declare it differently. Declare it with the same "
+        "values and tolerance everywhere. The numeric kind (all integers "
+        "or all floats) must also match."
+        for name in in_message_order(frozenset(value_grids))
+        if (
+            mismatched := [
+                regime_name
+                for regime_name, grid in declarations[name]
+                if _value_grid_key(grid=grid) != _value_grid_key(grid=value_grids[name])
+            ]
+        )
+    ):
+        raise RegimeInitializationError(format_messages(mismatches))
+    for name in in_message_order(frozenset(value_grids)):
+        value_grid = value_grids[name]
         # A grid built at another precision holds its nodes at the model's
         # from here on; values that do not survive that precision raise now.
         value_grid.values_to_jax()
@@ -343,15 +348,20 @@ def fail_if_a_fixed_entry_is_off_a_read_node(
     the simulation draws it.
 
     Raises:
-        ModelInitializationError: If such a law names a value on none of the
-            target's nodes.
+        ModelInitializationError: If such laws name a value on none of the
+            target's nodes; one error names every such law, by source, state and
+            target name.
 
     """
-    for source, regime in regimes.items():
-        for name, entry in regime.state_transitions.items():
+    errors: list[str] = []
+    for source in in_message_order(regimes):
+        transitions = regimes[source].state_transitions
+        for name in in_message_order(frozenset(transitions)):
+            entry = transitions[name]
             if not isinstance(entry, Mapping):
                 continue
-            for target, law in entry.items():
+            for target in in_message_order(frozenset(entry)):
+                law = entry[target]
                 process = process_code_reads.get(target, {}).get(name)
                 if (
                     process is None
@@ -363,13 +373,15 @@ def fail_if_a_fixed_entry_is_off_a_read_node(
                 nodes = jnp.asarray(process.to_jax())
                 value = jnp.asarray(law(), dtype=nodes.dtype)
                 if not bool(jnp.any(value == nodes)):
-                    raise ModelInitializationError(
+                    errors.append(
                         f"The entry law of '{name}' from regime '{source}' into "
                         f"regime '{target}' names {float(value)}, off the process's "
                         f"nodes {nodes.tolist()}: '{target}' reads its node "
                         f"position `{name}{CODE_SUFFIX}`, which exists only at a "
                         "node. Enter at one of its nodes."
                     )
+    if errors:
+        raise ModelInitializationError(format_messages(tuple(errors)))
 
 
 def _local_binding(

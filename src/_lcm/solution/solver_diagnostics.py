@@ -269,8 +269,9 @@ def diagnostics_template_snapshot(
 ) -> _CanonicalArtifactTemplate:
     """Return the reconstruction plan for the payload a descriptor describes."""
     template = diagnostics_template_from_descriptor(descriptor=descriptor, label=label)
-    snapshot, _containers = _snapshot_artifact_template_once(
+    snapshot, _containers, _ = _snapshot_artifact_template_once(
         template=template,
         payload_runtime_type=SolverDiagnostics,
+        array_copier=None,
     )
     return snapshot

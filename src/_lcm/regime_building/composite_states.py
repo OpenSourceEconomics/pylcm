@@ -49,6 +49,8 @@ from _lcm.typing import (
     RegimeNamesToIds,
     StateName,
 )
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.functools import publish_signature
 from _lcm.utils.namespace import flatten_regime_namespace
 from lcm.composite_state import CompositeState
@@ -254,29 +256,37 @@ def _fail_if_members_are_unsupported(
     members: tuple[StateName, ...],
     regimes: frozendict[RegimeName, Regime],
 ) -> None:
-    """Refuse phase-specific members and members held on differing grids."""
+    """Refuse phase-specific members and members held on differing grids.
+
+    Raises:
+        ModelInitializationError: Naming every such member, by regime and member
+            name.
+    """
+    errors: list[str] = []
     grids: dict[StateName, set[tuple[str, ...]]] = {}
-    for regime_name, regime in regimes.items():
-        for member in members:
+    for regime_name in in_message_order(regimes):
+        regime = regimes[regime_name]
+        for member in in_message_order(members):
             if isinstance(regime.state_transitions.get(member), Phased) or isinstance(
                 regime.states.get(member), Phased
             ):
-                msg = (
+                errors.append(
                     f"Member {member!r} of {name!r} is phase-specific in regime "
                     f"{regime_name!r}; composite members need one law and one grid "
                     "for both phases."
                 )
-                raise ModelInitializationError(msg)
+                continue
             grid = regime.states.get(member)
             if isinstance(grid, DiscreteGrid):
                 grids.setdefault(member, set()).add(tuple(grid.categories))
-    for member, categories in grids.items():
-        if len(categories) > 1:
-            msg = (
-                f"Member {member!r} of {name!r} is held on different grids "
-                f"{sorted(categories)}; every carrying regime needs the same one."
-            )
-            raise ModelInitializationError(msg)
+    errors += [
+        f"Member {member!r} of {name!r} is held on different grids "
+        f"{sorted(grids[member])}; every carrying regime needs the same one."
+        for member in in_message_order(frozenset(grids))
+        if len(grids[member]) > 1
+    ]
+    if errors:
+        raise ModelInitializationError(format_messages(tuple(errors)))
 
 
 def _value_grid_inputs(
@@ -353,6 +363,12 @@ def lower_composite_initial_conditions(
         return initial_conditions
     if isinstance(initial_conditions, pd.DataFrame):
         return _lower_labelled_frame(frame=initial_conditions, lowerings=lowerings)
+    if errors := _member_column_errors(
+        initial_conditions=initial_conditions,
+        lowerings=lowerings,
+        regime_names_to_ids=regime_names_to_ids,
+    ):
+        raise InvalidInitialConditionsError(format_messages(errors))
     out = dict(initial_conditions)
     for name, lowering in lowerings.items():
         present = [member for member in lowering.members if member in out]
@@ -367,15 +383,6 @@ def lower_composite_initial_conditions(
             if "regime_id" in out
             else len(columns[present[0]])
         )
-        wrong_length = sorted(
-            member for member, codes in columns.items() if len(codes) != n_agents
-        )
-        if wrong_length:
-            msg = (
-                f"Initial member columns {wrong_length} must give one code per "
-                f"agent ({n_agents})."
-            )
-            raise InvalidInitialConditionsError(msg)
         carrying = (
             np.isin(
                 np.asarray(out["regime_id"]),
@@ -386,13 +393,6 @@ def lower_composite_initial_conditions(
         )
         composite = np.full(n_agents, MISSING_CAT_CODE, dtype=np.int32)
         if carrying.any():
-            missing = sorted(set(lowering.members) - set(present))
-            if missing:
-                msg = (
-                    f"Initial conditions give {present} but not {missing}, which "
-                    "agents starting in a regime that carries them need."
-                )
-                raise InvalidInitialConditionsError(msg)
             rows = np.stack(
                 [columns[member] for member in lowering.members], axis=1
             ).astype(np.int64)
@@ -403,10 +403,90 @@ def lower_composite_initial_conditions(
     return frozendict(out)
 
 
+def _member_column_errors(
+    *,
+    initial_conditions: UserInitialConditions,
+    lowerings: frozendict[StateName, CompositeLowering],
+    regime_names_to_ids: RegimeNamesToIds,
+) -> tuple[str, ...]:
+    """Name each composite whose member columns are of the wrong length or missing.
+
+    A member column gives one code per agent, and every member of a composite is
+    given once any agent starts in a regime that carries it. Composites in name
+    order.
+    """
+    errors: list[str] = []
+    for name in in_message_order(lowerings):
+        lowering = lowerings[name]
+        present = [
+            member for member in lowering.members if member in initial_conditions
+        ]
+        if not present:
+            continue
+        lengths = {
+            member: len(np.asarray(initial_conditions[member])) for member in present
+        }
+        n_agents = (
+            len(np.asarray(initial_conditions["regime_id"]))
+            if "regime_id" in initial_conditions
+            else lengths[present[0]]
+        )
+        if wrong_length := sorted(
+            member for member in present if lengths[member] != n_agents
+        ):
+            errors.append(
+                f"Initial member columns {wrong_length} must give one code per "
+                f"agent ({n_agents})."
+            )
+            continue
+        carrying = (
+            np.isin(
+                np.asarray(initial_conditions["regime_id"]),
+                [int(regime_names_to_ids[regime]) for regime in lowering.carriers],  # noqa: MOR006 - membership test by np.isin
+            ).any()
+            if "regime_id" in initial_conditions
+            else n_agents > 0
+        )
+        if carrying and (missing := sorted(set(lowering.members) - set(present))):
+            errors.append(
+                f"Initial conditions give {present} but not {missing}, which "
+                "agents starting in a regime that carries them need."
+            )
+    return tuple(errors)
+
+
+def _unknown_label_errors(
+    *, frame: pd.DataFrame, lowerings: frozendict[StateName, CompositeLowering]
+) -> tuple[str, ...]:
+    """Name each member whose given labels are not among its categories.
+
+    Composites in name order, their members in declared order.
+    """
+    errors: list[str] = []
+    for name in in_message_order(lowerings):
+        lowering = lowerings[name]
+        if not any(member in frame for member in lowering.members):
+            continue
+        members = frame.reindex(columns=list(lowering.members))
+        carrying = frame["regime_name"].isin(lowering.carriers).to_numpy()
+        given = carrying & members.notna().all(axis=1).to_numpy()
+        for member, labels in zip(
+            lowering.members, lowering.member_labels, strict=True
+        ):
+            if unknown := sorted(set(members[member][given].astype(str)) - set(labels)):
+                errors.append(
+                    f"Initial labels {unknown} of {member!r} are not among its "
+                    f"categories {list(labels)}."
+                )
+    return tuple(errors)
+
+
 def _lower_labelled_frame(
     *, frame: pd.DataFrame, lowerings: frozendict[StateName, CompositeLowering]
 ) -> pd.DataFrame:
     """Replace member label columns by composite labels on carrying agents."""
+    if errors := _unknown_label_errors(frame=frame, lowerings=lowerings):
+        raise InvalidInitialConditionsError(format_messages(errors))
     out = frame.copy()
     for name, lowering in lowerings.items():
         if not any(member in out for member in lowering.members):
@@ -414,16 +494,6 @@ def _lower_labelled_frame(
         members = out.reindex(columns=list(lowering.members))
         carrying = out["regime_name"].isin(lowering.carriers).to_numpy()
         given = carrying & members.notna().all(axis=1).to_numpy()
-        for member, labels in zip(
-            lowering.members, lowering.member_labels, strict=True
-        ):
-            unknown = sorted(set(members[member][given].astype(str)) - set(labels))
-            if unknown:
-                msg = (
-                    f"Initial labels {unknown} of {member!r} are not among its "
-                    f"categories {list(labels)}."
-                )
-                raise InvalidInitialConditionsError(msg)
         rows = np.stack(
             [
                 pd.Categorical(members[member], categories=labels).codes
@@ -701,23 +771,36 @@ def _composite_law(
         for member in members
     ):
         return fixed_transition(name)
-    encoders = {}
-    for target, laws in engine_transitions.items():
-        combined = concatenate_functions(
+    combined_by_target = {
+        target: concatenate_functions(
             functions=dict(laws),
             targets=[f"next_{member}" for member in members],
             return_type="tuple",
             enforce_signature=False,
             set_annotations=True,
         )
-        parameters = inspect.signature(combined).parameters
-        if read := sorted((set(parameters) - set(fixed)) & value_inputs):
-            msg = (
-                f"The member laws {sorted(laws)} of {name!r} toward {target!r} read "
-                f"{read}, which are declared by their values; a composite state's "
-                "member laws can only read category grids."
+        for target, laws in engine_transitions.items()
+    }
+    if errors := tuple(
+        f"The member laws {sorted(engine_transitions[target])} of {name!r} toward "
+        f"{target!r} read {read}, which are declared by their values; a composite "
+        "state's member laws can only read category grids."
+        for target in in_message_order(engine_transitions)
+        if (
+            read := sorted(
+                (
+                    set(inspect.signature(combined_by_target[target]).parameters)
+                    - set(fixed)
+                )
+                & value_inputs
             )
-            raise ModelInitializationError(msg)
+        )
+    ):
+        raise ModelInitializationError(format_messages(errors))
+    encoders = {}
+    for target in engine_transitions:
+        combined = combined_by_target[target]
+        parameters = inspect.signature(combined).parameters
         encoder = _CompositeEncoder(
             laws=combined,
             law_args=tuple(parameters),  # noqa: MOR002 - the declared parameter order of the combined laws' signature

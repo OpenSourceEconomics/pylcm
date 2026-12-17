@@ -272,7 +272,7 @@ def _wrapped_behavior_changing_budget(
     *, liquid: ContinuousState, subsidy: FloatND
 ) -> FloatND:
     """A wrapped declaration whose behavior differs from the supplied form."""
-    return resources(liquid, subsidy) + 1.0
+    return resources(liquid=liquid, subsidy=subsidy) + 1.0
 
 
 @pytest.mark.parametrize(

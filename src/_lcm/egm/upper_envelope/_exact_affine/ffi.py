@@ -34,7 +34,7 @@ import jax.numpy as jnp
 from _lcm.egm.upper_envelope._exact_affine.handler_symbols import (
     EXACT_AFFINE_HANDLER_SYMBOLS,
 )
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExactAffineKernelUnavailableError
 from lcm.typing import BoolND, FloatND, IntND
 

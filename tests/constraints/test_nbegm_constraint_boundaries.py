@@ -134,9 +134,11 @@ def test_compiled_surfaces_resolve_runtime_thresholds_inside_jit() -> None:
     program = disposition.program.payload
     assert isinstance(program, NBEGMFeasibilityBoundaryProgram)
 
-    surfaces = bind_feasibility_surfaces(
-        program=program,
-        bind_literal=lambda value: jnp.asarray(value, dtype=jnp.float32),
+    def bind_literal(*, value: float, owner: None) -> tuple[FloatND, None]:
+        return jnp.asarray(value, dtype=jnp.float32), owner
+
+    surfaces, _ = bind_feasibility_surfaces(
+        program=program, bind_literal=bind_literal, owner=None
     )
 
     def resolve_values(limit: FloatND) -> tuple[FloatND, BoolND]:

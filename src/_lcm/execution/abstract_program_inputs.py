@@ -11,60 +11,60 @@ from _lcm.execution.core_program import (
     _validate_transfer_argument_metadata,
     _value_read_argument_leaf,
 )
-from _lcm.execution.value_transfer import ResolvedValueTransfer
+from _lcm.execution.value_transfer import ResolvedValueTransfer, ValueTransferKind
 from _lcm.typing import PytreeValue, RegimeName, ShapeDtypePytree
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
 
 
-def planned_for_reads_across_devices(
+def planned_for_moving_reads(
     *,
     program: MaterializedCoreProgram,
-    execution_sharding: jax.sharding.Sharding,
+    transfers: tuple[ResolvedValueTransfer, ...],
     consumer: tuple[RegimeName, int, str],
 ) -> MaterializedCoreProgram:
-    """Return the program planned when a declared read crosses devices.
+    """Return the program planned when a declared read has to move its value.
 
     The engine plans the transfers of a planned program's reads. A dense program
     whose body streams nothing is the same program run at its one full width, so a
-    dense program that reads a value stored on other devices than its own is
-    planned, with no reason, and its reads get their transfers. The decision
-    rests on the devices each read's stored value sits on, so one device never
-    promotes anything. A host-driven program's loop dispatches it repeatedly and
-    cannot take a planned transfer: such a read is refused, naming the regime,
-    core, period, read and both device lists.
+    dense program one of whose reads moves its value is planned, with no reason,
+    and its reads get their transfers. `transfers` are the program's reads
+    resolved as a planned program takes them: a read moves its value unless its
+    operator is `ALIGNED_LOCAL`, whether the value sits on other devices or the
+    read needs a full replica of a line split across the program's own. A dense
+    program left dense moves nothing, so no collective arises inside it that the
+    plan does not name and admission does not charge. A host-driven program's
+    loop dispatches it repeatedly and cannot take a planned transfer: such a
+    read is refused, naming the regime, core, period, read, its operator and
+    both device lists.
 
     Raises:
-        ExecutionPlanningError: A host-driven program reads across devices.
+        ExecutionPlanningError: A host-driven program has a read that moves its
+            value.
 
     """
     if program.disposition is CoreExecutionDisposition.PLANNED:
         return program
-    execution_ids = sorted(device.id for device in execution_sharding.device_set)
-    crossing = tuple(
-        (read, stored_ids)
-        for read in program.requirements.value_reads
-        if (
-            stored_ids := sorted(
-                device.id
-                for device in _value_read_argument_leaf(
-                    program=program, read=read
-                ).sharding.device_set
-            )
-        )
-        != execution_ids
+    moving = tuple(
+        transfer
+        for transfer in transfers
+        if transfer.kind is not ValueTransferKind.ALIGNED_LOCAL
     )
-    if not crossing:
+    if not moving:
         return program
     if program.disposition is CoreExecutionDisposition.HOST_DRIVEN:
         regime_name, period, core_name = consumer
-        read, stored_ids = crossing[0]
+        transfer = moving[0]
+        execution_ids = sorted(
+            device.id for device in transfer.source_sharding.device_set
+        )
+        stored_ids = sorted(device.id for device in transfer.stored_sharding.device_set)
         msg = (
             f"Regime {regime_name!r}, core {core_name!r}, period {period} runs on "
             f"devices {execution_ids} and has disposition 'host_driven', but it "
-            f"reads {read.target!r} on devices {stored_ids}. A host loop dispatches "
-            "the program repeatedly, and the engine plans a transfer across "
-            "devices for a single dispatch only."
+            f"reads {transfer.target!r} on devices {stored_ids} through a "
+            f"{transfer.kind.value}. A host loop dispatches the program "
+            "repeatedly, and the engine plans a transfer for a single dispatch only."
         )
         raise ExecutionPlanningError(msg)
     return replace(

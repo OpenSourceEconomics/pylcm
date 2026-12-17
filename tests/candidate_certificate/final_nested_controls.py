@@ -160,6 +160,12 @@ _SURFACE_COOWNERS = {
 }
 
 
+_EXTRA_CLASS_BINDING = (
+    "final nested dependency: expected 'NBEGMQuery' to be bound only by its "
+    "definition; found class definition, assignment"
+)
+
+
 def primary_diagnostic(*, name: str) -> str:
     """Return the required owned diagnostic of one literal control."""
     if name.startswith("final_nested:body:"):
@@ -168,6 +174,10 @@ def primary_diagnostic(*, name: str) -> str:
     if name.startswith("final_nested:surface:"):
         source = name.removeprefix("final_nested:surface:")
         return f"final nested dependency: {source} declaration surface changed"
+    if name == "final_nested:overload:extra_class_binding":
+        # A second module binding of the class is refused where the class is
+        # selected, before the overload declarations are compared.
+        return _EXTRA_CLASS_BINDING
     if name.startswith("final_nested:overload:"):
         return (
             "final nested dependency: "
@@ -193,6 +203,20 @@ def expected_errors(*, source: SourcePath, diagnostic: str) -> tuple[str, ...]:
             errors.append("NB-EGM donation declaration: module bindings changed")
         if source == "src/_lcm/solution/feasibility.py":
             errors.append("native feasibility summary: module surface changed")
+    elif diagnostic == _EXTRA_CLASS_BINDING:
+        # The class name every pinned body reads is bound twice, and the module
+        # surface moved for every surface co-owner.
+        errors.append(
+            f"{source}: `NBEGMQuery` read by build_nbegm_query must be bound once; "
+            "found class definition, assignment"
+        )
+        errors.extend(
+            expected_errors(
+                source=source,
+                diagnostic=f"final nested dependency: {source} declaration surface "
+                "changed",
+            )
+        )
     elif diagnostic == (
         "final nested dependency: NBEGMQuery.read_choices overload declarations changed"
     ):

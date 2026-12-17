@@ -154,8 +154,8 @@ from _lcm.typing import (
     SimulationPolicy,
 )
 from _lcm.utils.containers import unique_in_order, values_in_order
-from _lcm.utils.shared_cache import SharedCache
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import (
     ModelInitializationError,
     RegimeInitializationError,
@@ -508,13 +508,20 @@ class NNBEGM(TwoMarginSolver):
         bound = cast("_BoundNNBEGM", self)
         bound.inner.validate_build(context=context)
 
-    def build_period_kernels(  # noqa: C901, PLR0915
+    def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
+        """Build one nested period adapter per period, wrapping inner kernels."""
+        return self._build_owned_period_kernels(context=context, materializer=None)[0]
+
+    def _build_owned_period_kernels[M: DatedGenerationMaterializer | None](  # noqa: C901, PLR0912, PLR0915
         self,
         *,
         context: SolverBuildContext,
-        materializer: DatedGenerationMaterializer | None = None,
-    ) -> SolutionKernels:
+        materializer: M,
+    ) -> tuple[SolutionKernels, M]:
         r"""Build one nested period adapter per period, wrapping inner kernels.
+
+        The kernels come with the owner, which holds the grids and templates the
+        build placed.
 
         Mirrors the NEGM keeper/adjuster split with an NB-EGM inner:
 
@@ -589,8 +596,10 @@ class NNBEGM(TwoMarginSolver):
                 )
             # The inner kernels publish values without the member axis; the
             # republished programs append it.
-            adjuster_group = bound.inner.build_inner_period_kernels(
-                context=adjuster_context, materializer=materializer
+            adjuster_group, materializer = (
+                bound.inner._build_owned_inner_period_kernels(  # noqa: SLF001
+                    context=adjuster_context, materializer=materializer
+                )
             )
             no_adjustment_func = (
                 group_context.functions[bound.outer_no_adjustment_candidate]
@@ -620,7 +629,7 @@ class NNBEGM(TwoMarginSolver):
                     keeper_context,
                     nbegm_source_query_model=inner_models["keeper"],
                 )
-            keeper_group = bound.inner.build_inner_period_kernels(
+            keeper_group, materializer = bound.inner._build_owned_inner_period_kernels(  # noqa: SLF001
                 context=keeper_context, materializer=materializer
             )
             group_capabilities, group_authorities = _nnbegm_reader_contracts(
@@ -681,18 +690,17 @@ class NNBEGM(TwoMarginSolver):
                 build_kernel = functools.partial(
                     _FiniteNNBEGMPeriodKernel, outer_search=search
                 )
-                outer_grid_values = (
-                    search.grid.to_jax()
-                    if materializer is None
-                    else materializer.materialize_grid(spec=search.grid)
-                )
                 if materializer is None:
+                    outer_grid_values = search.grid.to_jax()
                     template = _stack_carry_template(
                         template=cast("EGMCarry", inner_template),
                         n_candidates=int(outer_grid_values.shape[0]) + 1,
                     )
                 else:
-                    template = _stack_owned_carry_template(
+                    outer_grid_values, materializer = (
+                        materializer.with_materialized_grid(spec=search.grid)
+                    )
+                    template, materializer = _stack_owned_carry_template(
                         template=cast("EGMCarry", inner_template),
                         n_candidates=int(outer_grid_values.shape[0]) + 1,
                         materializer=materializer,
@@ -743,23 +751,22 @@ class NNBEGM(TwoMarginSolver):
         # The representative age's outer nodes. Each period's own endpoints are
         # read off that period's nodes wherever it declares them, so this is
         # only the fallback for an age-invariant outer grid.
-        representative_outer_values = (
-            context.grids[bound.outer_state].to_jax()
-            if materializer is None
-            else materializer.materialize_grid(spec=context.grids[bound.outer_state])
-        )
-        owned_savings = (
-            None
-            if materializer is None
-            else materializer.materialize_grid(spec=spec.savings_grid)
-        )
-        owned_liquid = (
-            None
-            if materializer is None
-            else materializer.materialize_grid(
+        owned_savings = None
+        owned_liquid = None
+        if materializer is None:
+            representative_outer_values = context.grids[bound.outer_state].to_jax()
+        else:
+            representative_outer_values, materializer = (
+                materializer.with_materialized_grid(
+                    spec=context.grids[bound.outer_state]
+                )
+            )
+            owned_savings, materializer = materializer.with_materialized_grid(
+                spec=spec.savings_grid
+            )
+            owned_liquid, materializer = materializer.with_materialized_grid(
                 spec=context.grids[spec.continuous_state]
             )
-        )
         layout = (
             self.egm_continuation_layout
             if materializer is None
@@ -779,73 +786,72 @@ class NNBEGM(TwoMarginSolver):
             }
         )
 
-        period_kernels = frozendict(
-            {
-                period: build_kernel(
-                    keeper_kernel=keeper_by_period[period],
-                    adjuster_kernel=adjuster_kernel,
-                    regime_name=context.regime_name,
-                    outer_grid_values=outer_grid_values,
-                    outer_state_name=bound.outer_state,
-                    outer_state_domain=_outer_state_domain_at(
-                        period=period,
-                        period_to_state_nodes=context.period_to_state_nodes,
-                        outer_state=bound.outer_state,
-                        representative_outer_values=representative_outer_values,
-                        materializer=materializer,
-                    ),
-                    outer_post_decision=bound.outer_post_decision,
-                    outer_target_function=outer_target_function_by_period[period],
-                    outer_dispatch_width=context.axis_widths.get(OUTER_CANDIDATE_AXIS),
-                    outer_action=bound.outer_action,
-                    inner_action=inner_action,
-                    resources_target=spec.budget_target,
-                    savings_lower_bound=float(spec.savings_grid.to_jax()[0])
-                    if materializer is None
-                    else float(
-                        materializer.evaluate_validation(
-                            function=_nnbegm_grid_first,
-                            arguments=frozendict({"points": owned_savings}),
-                        )
-                    ),
-                    liquid_grid_values=context.grids[spec.continuous_state].to_jax()
-                    if materializer is None
-                    else owned_liquid,
-                    liquid_state_name=spec.continuous_state,
-                    outer_no_adjustment_name=bound.outer_no_adjustment_candidate,
-                    inverse_marginal=_nested_inverse_marginal(
-                        context=resolved_by_period[period],
-                        rows_on_state_grid=layout.rows_share_state_grid,
-                        inner_action=inner_action,
-                        savings_top=float(spec.savings_grid.to_jax()[-1])
-                        if materializer is None
-                        else float(
-                            materializer.evaluate_validation(
-                                function=_nnbegm_grid_last,
-                                arguments=frozendict({"points": owned_savings}),
-                            )
-                        ),
-                    ),
-                    row_discrete_state_names=row_discrete_state_names,
-                    row_passive_state_names=row_passive_state_names,
-                    inner_discrete_action_names=context.state_action_space.discrete_action_names,
-                    replay_functions=resolved_by_period[period].functions,
-                    replay_bindable_names=(
-                        context.flat_param_names
-                        | {"period", "age"}
-                        | set(context.state_action_space.state_names)
-                    ),
-                    replay_state_names=frozenset(
-                        context.state_action_space.state_names
-                    ),
-                    branch_fixed_cost=branch_aggregation_by_period[period][0],
-                    branch_scale_function=branch_aggregation_by_period[period][1],
-                    query_model=query_model,
-                    members=context.members,
+        built_kernels: dict[int, _NNBEGMPeriodKernel] = {}
+        for period, adjuster_kernel in adjuster_by_period.items():
+            # The owner's reads keep the original argument order: domain, then
+            # the savings grid's first and last node.
+            outer_state_domain, materializer = _outer_state_domain_at(
+                period=period,
+                period_to_state_nodes=context.period_to_state_nodes,
+                outer_state=bound.outer_state,
+                representative_outer_values=representative_outer_values,
+                materializer=materializer,
+            )
+            if materializer is None:
+                savings_lower_bound = float(spec.savings_grid.to_jax()[0])
+                savings_top = float(spec.savings_grid.to_jax()[-1])
+                liquid_grid_values = context.grids[spec.continuous_state].to_jax()
+            else:
+                savings_first, materializer = materializer.with_validation(
+                    function=_nnbegm_grid_first,
+                    arguments=frozendict({"points": owned_savings}),
                 )
-                for period, adjuster_kernel in adjuster_by_period.items()
-            }
-        )
+                savings_lower_bound = float(savings_first)
+                liquid_grid_values = cast("Float1D", owned_liquid)
+                savings_last, materializer = materializer.with_validation(
+                    function=_nnbegm_grid_last,
+                    arguments=frozendict({"points": owned_savings}),
+                )
+                savings_top = float(savings_last)
+            built_kernels[period] = build_kernel(
+                keeper_kernel=keeper_by_period[period],
+                adjuster_kernel=adjuster_kernel,
+                regime_name=context.regime_name,
+                outer_grid_values=outer_grid_values,
+                outer_state_name=bound.outer_state,
+                outer_state_domain=outer_state_domain,
+                outer_post_decision=bound.outer_post_decision,
+                outer_target_function=outer_target_function_by_period[period],
+                outer_dispatch_width=context.axis_widths.get(OUTER_CANDIDATE_AXIS),
+                outer_action=bound.outer_action,
+                inner_action=inner_action,
+                resources_target=spec.budget_target,
+                savings_lower_bound=savings_lower_bound,
+                liquid_grid_values=liquid_grid_values,
+                liquid_state_name=spec.continuous_state,
+                outer_no_adjustment_name=bound.outer_no_adjustment_candidate,
+                inverse_marginal=_nested_inverse_marginal(
+                    context=resolved_by_period[period],
+                    rows_on_state_grid=layout.rows_share_state_grid,
+                    inner_action=inner_action,
+                    savings_top=savings_top,
+                ),
+                row_discrete_state_names=row_discrete_state_names,
+                row_passive_state_names=row_passive_state_names,
+                inner_discrete_action_names=context.state_action_space.discrete_action_names,
+                replay_functions=resolved_by_period[period].functions,
+                replay_bindable_names=(
+                    context.flat_param_names
+                    | {"period", "age"}
+                    | set(context.state_action_space.state_names)
+                ),
+                replay_state_names=frozenset(context.state_action_space.state_names),
+                branch_fixed_cost=branch_aggregation_by_period[period][0],
+                branch_scale_function=branch_aggregation_by_period[period][1],
+                query_model=query_model,
+                members=context.members,
+            )
+        period_kernels = frozendict(built_kernels)
         # The bridged outer envelope folds candidates pointwise on shared inner
         # abscissae. Plain rows use the liquid grid; compiled feasibility augments
         # keeper and adjuster identically, and the forwarded spec retains that
@@ -885,7 +891,7 @@ class NNBEGM(TwoMarginSolver):
                 if scale_check is None
                 else (*grouped_param_checks, scale_check)
             ),
-        )
+        ), materializer
 
 
 def _nnbegm_outer_replay_function(
@@ -2836,14 +2842,14 @@ def _nnbegm_inner_action(
     return names[0]
 
 
-def _outer_state_domain_at(
+def _outer_state_domain_at[M: DatedGenerationMaterializer | None](
     *,
     period: int,
     period_to_state_nodes: (frozendict[int, frozendict[StateName, Float1D]] | None),
     outer_state: StateName,
     representative_outer_values: Float1D,
-    materializer: DatedGenerationMaterializer | None = None,
-) -> tuple[float, float]:
+    materializer: M,
+) -> tuple[tuple[float, float], M]:
     """Return the outer state's declared endpoints in one period.
 
     A domain endpoint is a node value, so it is the solved period's own. With an
@@ -2861,7 +2867,8 @@ def _outer_state_domain_at(
             wherever the period declares none of its own.
 
     Returns:
-        Tuple of the outer state's lowest and highest node in that period.
+        Tuple of the outer state's lowest and highest node in that period, and
+        the owner that holds what reading them placed.
     """
     nodes = (
         representative_outer_values
@@ -2870,20 +2877,15 @@ def _outer_state_domain_at(
             outer_state, representative_outer_values
         )
     )
-    if materializer is not None:
-        return (
-            float(
-                materializer.evaluate_validation(
-                    function=_nnbegm_grid_first, arguments=frozendict({"points": nodes})
-                )
-            ),
-            float(
-                materializer.evaluate_validation(
-                    function=_nnbegm_grid_last, arguments=frozendict({"points": nodes})
-                )
-            ),
-        )
-    return float(nodes[0]), float(nodes[-1])
+    if materializer is None:
+        return (float(nodes[0]), float(nodes[-1])), materializer
+    first, materializer = materializer.with_validation(
+        function=_nnbegm_grid_first, arguments=frozendict({"points": nodes})
+    )
+    last, materializer = materializer.with_validation(
+        function=_nnbegm_grid_last, arguments=frozendict({"points": nodes})
+    )
+    return (float(first), float(last)), materializer
 
 
 def _nested_inverse_marginal(

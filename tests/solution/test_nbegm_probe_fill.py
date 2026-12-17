@@ -755,7 +755,7 @@ def test_probe_refuses_a_parameter_two_other_regimes_set_differently(
         InvalidParamsError,
         match=r"resources__rate.*'disabled', 'retired'",
     ):
-        arguments.fill(name="resources__rate", fill=1.0)
+        arguments.fill(name="resources__rate", fill=1.0, materializer=None)
 
 
 @pytest.mark.parametrize("order", _NAMESPACE_ORDERS)
@@ -768,7 +768,7 @@ def test_probe_reads_a_carried_law_parameter_from_the_regime_it_targets(
     """A law carried into a target regime reads that regime's value."""
     arguments = _three_regime_probe_arguments(order=order).targeting(target)
 
-    value = arguments.fill(name="resources__rate", fill=1.0)
+    value, _ = arguments.fill(name="resources__rate", fill=1.0, materializer=None)
 
     assert float(cast("FloatND", value)) == pytest.approx(expected)
 
@@ -782,7 +782,7 @@ def test_probe_takes_a_parameter_every_other_regime_sets_alike(
         order=order, retired_rate=0.04, disabled_rate=0.04
     )
 
-    value = arguments.fill(name="resources__rate", fill=1.0)
+    value, _ = arguments.fill(name="resources__rate", fill=1.0, materializer=None)
 
     assert float(cast("FloatND", value)) == pytest.approx(0.04)
 
@@ -797,7 +797,7 @@ def test_probe_prefers_the_probed_regimes_own_value(
     if target is not None:
         arguments = arguments.targeting(target)
 
-    value = arguments.fill(name="utility__crra", fill=1.0)
+    value, _ = arguments.fill(name="utility__crra", fill=1.0, materializer=None)
 
     assert float(cast("FloatND", value)) == 2.5
 

@@ -231,6 +231,7 @@ def _core(*, case: _Case, owner: PendingSolveWork, shared: bool) -> PlannedCore:
     transfer = case.transfers[0]
     prepared = backward_induction._prepare_shared_transfer_copies(
         cores=frozendict({"main": core}),
+        program_order=("main",),
         cache=PeriodTransferCache(
             consumer_counts=frozendict(
                 {(transfer.target, transfer.source_sharding): 1}

@@ -61,6 +61,7 @@ def _enter_between_nodes() -> ScalarFloat:
 
 
 class _TransitionPlanKwargs(TypedDict):
+    carried_order: frozendict[processing.RegimeName, tuple[processing.StateName, ...]]
     source_regime_name: processing.RegimeName
     transitions: processing.TransitionFunctionsMapping
     processed_functions: frozendict[str, processing.UserFunction]

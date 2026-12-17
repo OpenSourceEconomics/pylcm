@@ -363,3 +363,257 @@ def test_fix_rewrites_seal_lines_inside_the_seal_map_only(
     check_seals.fix(repo_root=certificate_root)
 
     assert decoy in path.read_text(encoding="utf-8").split("\n")
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "frozendict = dict",
+        "from builtins import dict as frozendict",
+        "def frozendict(values): return {k: -v for k, v in values.items()}",
+        "if True: tuple = list",
+        "def assign():\n    global frozendict\n    frozendict = dict",
+        "match {}:\n    case {**frozendict}: pass",
+        "def helper(a=(frozendict := dict)): pass",
+        "from builtins import *",
+    ],
+)
+def test_collective_constructor_shadow_is_rejected(*, suffix: str) -> None:
+    """Changing name resolution leaves the readout bodies byte-identical."""
+    path = _REPO_ROOT / direct_flow.COLLECTIVE_SOURCE
+    source = path.read_text(encoding="utf-8")
+    assert direct_flow._collective_reducer_errors(ast.parse(source)) == []
+    mutant = ast.parse(f"{source}\n{suffix}\n")
+    errors = direct_flow._collective_reducer_errors(mutant)
+    assert any("builtin" in error for error in errors)
+
+
+def test_collective_unrelated_local_is_allowed() -> None:
+    """A local in an unrelated function cannot shadow the readout's builtin."""
+    path = _REPO_ROOT / direct_flow.COLLECTIVE_SOURCE
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(f"{source}\ndef helper(frozendict): return frozendict\n")
+    assert direct_flow._collective_reducer_errors(tree) == []
+
+
+@pytest.mark.parametrize(
+    ("suffix", "name"),
+    [
+        ("def max_lexicographic_and_smallest_id(**kw): pass", "max_lexicographic"),
+        (
+            "from builtins import max as max_lexicographic_and_smallest_id",
+            "max_lexicographic",
+        ),
+        ("import numpy as jnp", "jnp"),
+        ("def zip(*args, **kwargs): pass", "zip"),
+        ("def rebind():\n    global jnp\n    jnp = None", "jnp"),
+        ("try:\n    pass\nexcept Exception as NO_ID:\n    pass", "NO_ID"),
+        ("for _sole_decider in (): pass", "_sole_decider"),
+        ("with open(__file__) as math: pass", "math"),
+        ("from _lcm.zero_safe import sum_in_value_order as zip", "zip"),
+    ],
+)
+def test_collective_module_name_rebinding_is_rejected(
+    *, suffix: str, name: str
+) -> None:
+    """Every name a collective body reads resolves to its one recorded binding."""
+    source = (_REPO_ROOT / direct_flow.COLLECTIVE_SOURCE).read_text(encoding="utf-8")
+    errors = direct_flow._collective_reducer_errors(ast.parse(f"{source}\n{suffix}\n"))
+    assert any(name in error for error in errors), errors
+
+
+def test_collective_import_origin_is_recorded() -> None:
+    """Moving an import to another module changes what the readout calls."""
+    source = (_REPO_ROOT / direct_flow.COLLECTIVE_SOURCE).read_text(encoding="utf-8")
+    assert source.count("\nimport math\n") == 1
+    mutant = source.replace("\nimport math\n", "\nimport cmath as math\n")
+    errors = direct_flow._collective_reducer_errors(ast.parse(mutant))
+    assert any("import cmath as math" in error for error in errors), errors
+
+
+def test_pinned_bodies_read_singly_bound_names_on_the_tree() -> None:
+    """Every store-pinned body of every source reads names bound exactly once."""
+    errors = [
+        error
+        for source in direct_flow._CORRIDOR_PINS
+        for error in direct_flow._pinned_free_name_errors(
+            source=source,
+            text=(_REPO_ROOT / source).read_text(encoding="utf-8"),
+        )
+    ]
+    assert errors == []
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "def _rebind():\n    global jnp\n    jnp = None",
+        "if True:\n    jnp = None",
+        "def len(value): return 0",
+    ],
+)
+def test_a_pinned_body_name_rebound_elsewhere_is_rejected(*, suffix: str) -> None:
+    """A module-level or `global` rebinding no body pin covers is still refused."""
+    source = "src/lcm/shocks.py"
+    assert source in direct_flow._CORRIDOR_PINS
+    text = (_REPO_ROOT / source).read_text(encoding="utf-8") + f"\n{suffix}\n"
+    errors = direct_flow._pinned_free_name_errors(source=source, text=text)
+    assert errors, suffix
+
+
+_REBINDING_WITNESSES = {
+    "logsum_annotated_constant": ("LOGSUM_SOURCE", "EULER_GAMMA: float = 0.6"),
+    "logsum_conditional_constant": ("LOGSUM_SOURCE", "if True:\n    EULER_GAMMA = 0.6"),
+    "logsum_import_shadow": (
+        "LOGSUM_SOURCE",
+        "from math import fsum as logsum_and_softmax",
+    ),
+    "logsum_conditional_shadow": (
+        "LOGSUM_SOURCE",
+        "if True:\n    logsum_and_softmax = print",
+    ),
+    "argmax_annotated_sentinel": ("ARGMAX_SOURCE", "NO_ID: int = 0"),
+    "argmax_conditional_refusal": (
+        "ARGMAX_SOURCE",
+        "if True:\n    _paired_max_no_derivative = _paired_max",
+    ),
+    "argmax_conditional_helper": (
+        "ARGMAX_SOURCE",
+        "if True:\n    max_and_smallest_id = _paired_max",
+    ),
+    "argmax_import_helper": ("ARGMAX_SOURCE", "from math import fsum as _paired_max"),
+    "collective_conditional_entry": (
+        "COLLECTIVE_SOURCE",
+        "if True:\n    collective_readout = _weighted_sum",
+    ),
+    "decider_import_entry": (
+        "COLLECTIVE_SOURCE",
+        "from math import fsum as decider_choice",
+    ),
+    "core_program_global_version": (
+        "CORE_PROGRAM_SOURCE",
+        (
+            "def _rewrite():\n"
+            "    global _CORE_PROGRAM_VERSION\n"
+            "    _CORE_PROGRAM_VERSION = 9"
+        ),
+    ),
+    "taste_noise_global_parameter": (
+        "MAX_Q_SOURCE",
+        (
+            "def _rewrite():\n"
+            "    global TASTE_SHOCK_SCALE_PARAM\n"
+            "    TASTE_SHOCK_SCALE_PARAM = 'x'"
+        ),
+    ),
+    "grid_base_attribute_patch": ("GRID_BASE_SOURCE", "Grid.__getattr__ = Grid.to_jax"),
+    "grid_base_conditional_class": (
+        "GRID_BASE_SOURCE",
+        "if True:\n    class Grid:\n        pass",
+    ),
+}
+
+_FAMILY_CHECKS = {
+    "LOGSUM_SOURCE": ("_logsum_reducer_errors",),
+    "ARGMAX_SOURCE": ("_argmax_reducer_errors",),
+    "COLLECTIVE_SOURCE": ("_collective_reducer_errors", "_decider_reducer_errors"),
+    "CORE_PROGRAM_SOURCE": ("_core_program_transport_errors",),
+    "MAX_Q_SOURCE": ("_taste_noise_errors",),
+    "GRID_BASE_SOURCE": ("_grid_base_errors",),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_REBINDING_WITNESSES))
+def test_a_family_constant_or_helper_rebound_in_any_form_is_rejected(
+    *, case: str
+) -> None:
+    """A family reading a source without a surface pin sees every binding form."""
+    constant, suffix = _REBINDING_WITNESSES[case]
+    source = (_REPO_ROOT / getattr(direct_flow, constant)).read_text(encoding="utf-8")
+    checks = [getattr(direct_flow, name) for name in _FAMILY_CHECKS[constant]]
+    assert [error for check in checks for error in check(ast.parse(source))] == []
+    mutant = ast.parse(f"{source}\n{suffix}\n")
+    assert [error for check in checks for error in check(mutant)] != []
+
+
+def test_a_selected_function_rebound_after_its_definition_is_refused() -> None:
+    """`_definition` refuses a top-level function that a later statement rebinds."""
+    text = (_REPO_ROOT / direct_flow.PERIOD_REPLAY_SOURCE).read_text(encoding="utf-8")
+    tree = ast.parse(f"{text}\nreplay_period = run_recorded_period\n")
+    with pytest.raises(ValueError, match="bound only by its definition"):
+        direct_flow._definition(tree=tree, name="replay_period")
+
+
+def test_a_selected_method_patched_on_its_class_is_refused() -> None:
+    """`_method_definition` refuses a class patched from outside its body."""
+    text = (_REPO_ROOT / direct_flow.ACTION_REDUCTION_SOURCE).read_text(
+        encoding="utf-8"
+    )
+    tree = ast.parse(
+        f"{text}\nHardMaxReduction.semantic_key = HardMaxReduction.exactness\n"
+    )
+    with pytest.raises(ValueError, match="patched by an attribute store"):
+        direct_flow._method_definition(
+            tree=tree, class_name="HardMaxReduction", method_name="semantic_key"
+        )
+
+
+def test_a_selected_method_rebound_in_its_class_body_is_refused() -> None:
+    """`_method_definition` refuses a method the class body binds a second time."""
+    text = (_REPO_ROOT / direct_flow.ACTION_REDUCTION_SOURCE).read_text(
+        encoding="utf-8"
+    )
+    tree = ast.parse(text)
+    cls = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "HardMaxReduction"
+    )
+    cls.body.append(ast.parse("semantic_key = None").body[0])
+    with pytest.raises(ValueError, match="bound only by its definition"):
+        direct_flow._method_definition(
+            tree=tree, class_name="HardMaxReduction", method_name="semantic_key"
+        )
+
+
+_STORE_ENTRY = "'src/a.py': (None, {'f': '" + "0" * 64 + "'})"
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (f"_CORRIDOR_PINS = {{{_STORE_ENTRY}}}\n_CORRIDOR_PINS |= {{}}", "augmented"),
+        (
+            f"_CORRIDOR_PINS = {{{_STORE_ENTRY}}}\n_CORRIDOR_PINS = {{}}",
+            "assignment at line 2",
+        ),
+        (f"if True:\n    _CORRIDOR_PINS = {{{_STORE_ENTRY}}}", "conditional"),
+        (
+            (
+                f"_CORRIDOR_PINS = {{{_STORE_ENTRY}}}\n"
+                "def _reset():\n    global _CORRIDOR_PINS\n    _CORRIDOR_PINS = {}"
+            ),
+            "global declaration",
+        ),
+        ("_CORRIDOR_PINS = dict(STORE)", "literal"),
+    ],
+)
+def test_the_pin_store_is_read_from_its_one_literal_binding(
+    *, text: str, message: str
+) -> None:
+    """A second, augmented, nested or non-literal store binding is refused."""
+    tool = _load_tool()
+    with pytest.raises(ValueError, match=message):
+        tool._store(ast.parse(text))
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ["'f': DIGEST", "**OTHER", "'f': 'not-a-digest'"],
+)
+def test_a_callable_pin_the_tool_cannot_read_is_refused(*, entry: str) -> None:
+    """An entry `repin_corridors.py` cannot recompute is an error, not a skip."""
+    tool = _load_tool()
+    contracts = ast.parse(f"{{{entry}}}", mode="eval").body
+    with pytest.raises(ValueError, match="cannot read"):
+        tool._callable_pins(source="src/a.py", contracts=contracts)

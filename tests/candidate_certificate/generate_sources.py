@@ -4,7 +4,7 @@
 The inventory lists each certified source once, under `sources`. Each profile in
 `derived_policy.profiles` references that list by name and carries one explicit
 override slot, `exclude_sources`; `profile_sources` resolves the effective set of
-every profile, and `upgrade_inventory` carries an older-schema inventory forward.
+every profile.
 """
 
 import argparse
@@ -23,8 +23,6 @@ type ProfileName = str
 class ProfileEntry(TypedDict, total=False):
     inventory: str
     exclude_sources: list[SourcePath]
-    candidate_sources: list[SourceRecord]
-    source_count: int
 
 
 class DerivedPolicy(TypedDict):
@@ -86,40 +84,6 @@ def inventory_digest(sources: list[dict[str, str]]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def upgrade_inventory(payload: Inventory) -> Inventory:
-    """Return `payload` in the current schema, carrying every profile override.
-
-    Schema 1 repeated the whole source list in each profile. A profile that listed
-    every inventory source becomes a plain reference; one that listed a subset
-    becomes a reference whose `exclude_sources` names the omitted paths. A schema-1
-    profile entry absent from the inventory has no exclusion form and is refused.
-    """
-    version = payload.get("schema_version")
-    if version == SCHEMA_VERSION:
-        return payload
-    if version != "1":
-        raise ValueError(f"unknown inventory schema_version {version!r}")
-    paths = [item["path"] for item in payload.get("sources", [])]
-    profiles: dict[ProfileName, ProfileEntry] = {}
-    for profile, entry in payload.get("derived_policy", {}).get("profiles", {}).items():
-        listed = [item["path"] for item in entry.get("candidate_sources", [])]
-        stray = sorted(set(listed) - set(paths))
-        if stray:
-            raise ValueError(
-                f"schema-1 profile {profile!r} lists sources outside the inventory: "
-                f"{stray}"
-            )
-        profiles[profile] = {
-            "inventory": INVENTORY_KEY,
-            "exclude_sources": [path for path in paths if path not in listed],
-        }
-    return {
-        **payload,
-        "schema_version": SCHEMA_VERSION,
-        "derived_policy": {"profiles": profiles},
-    }
-
-
 def profile_sources(payload: Inventory) -> dict[str, list[SourceRecord]]:
     """Resolve each required profile's candidate sources from the one inventory.
 
@@ -172,8 +136,8 @@ def _committed_overrides(root: Path) -> dict[str, list[str]]:
     """Read each profile's hand-set exclusions from the committed inventory.
 
     The override slot is the one hand-maintained part of the inventory, so
-    regeneration carries it forward, upgrading an older schema on the way. A
-    missing or unreadable inventory has no overrides.
+    regeneration carries it forward. A missing or unreadable inventory has no
+    overrides; one in another schema is refused.
     """
     try:
         committed = json.loads((root / INVENTORY_PATH).read_text(encoding="utf-8"))
@@ -181,7 +145,12 @@ def _committed_overrides(root: Path) -> dict[str, list[str]]:
         return {}
     if not isinstance(committed, dict):
         return {}
-    profiles = upgrade_inventory(committed)["derived_policy"]["profiles"]
+    version = committed.get("schema_version")
+    if version != SCHEMA_VERSION:
+        raise ValueError(
+            f"inventory schema_version {version!r} is not {SCHEMA_VERSION!r}"
+        )
+    profiles = committed["derived_policy"]["profiles"]
     return {
         profile: list(entry.get("exclude_sources", []))
         for profile, entry in profiles.items()

@@ -231,3 +231,72 @@ def test_a_status_a_callback_never_reads_does_not_split_its_cache(
         for code in (0, 1):
             dense.callback_reads(callback, cell, "solve", statuses={axis: code})
     assert len(interpreted) == before
+
+
+_LIVENESS_REASON_SCRIPT = """
+from lcm import AgeGrid, LinSpacedGrid, Model, Regime, categorical, fixed_transition
+from lcm.graphs import find_regimes
+from lcm.typing import ContinuousState, FloatND, ScalarInt
+
+
+@categorical(ordered=False)
+class RegimeId:
+    early: ScalarInt
+    late: ScalarInt
+
+
+def now() -> FloatND:
+    return 0.0
+
+
+def first(x: ContinuousState) -> ContinuousState:
+    return x
+
+
+def second(x: ContinuousState) -> ContinuousState:
+    return 1.0 - x
+
+
+def payoff(*, a: ContinuousState, b: ContinuousState) -> FloatND:
+    return a + 2.0 * b
+
+
+grid = LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
+model = Model(
+    regimes={
+        "early": Regime(
+            states={"x": grid},
+            state_transitions={"a": first, "b": second, "x": fixed_transition("x")},
+            functions={"utility": now},
+        ),
+        "late": Regime(states={"a": grid, "b": grid}, functions={"utility": payoff}),
+    },
+    ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+    regime_id_class=RegimeId,
+    initial_nodes={0: "early"},
+    edges={"early": {"late": 0}},
+    enable_jit=False,
+)
+analysis = find_regimes(model, facts_backend="metadata")["analysis"]
+early = next(
+    cell["id"] for cell in analysis["declarations"]["cells"] if cell["regime"] == "early"
+)
+(option,) = analysis["interfaces"][early]["options"]
+report(option["witnesses"][0]["retained"]["x"])
+"""
+
+
+@pytest.mark.parametrize("hash_seed", [0, 1, 2, 3])
+def test_a_liveness_reason_names_the_first_declared_target_state(
+    hash_seed: int,
+) -> None:
+    """Both `a` and `b` of the late regime keep `x` live; the reason names `a`,
+    the first one the late regime declares, in every process."""
+    from tests.hash_seed import run_with_hash_seed
+
+    reason = run_with_hash_seed(script=_LIVENESS_REASON_SCRIPT, hash_seed=hash_seed)
+
+    assert isinstance(reason, list)
+    assert len(reason) == 1
+    assert isinstance(reason[0], str)
+    assert reason[0].endswith("/a")

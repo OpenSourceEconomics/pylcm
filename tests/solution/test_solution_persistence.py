@@ -726,14 +726,15 @@ def test_lazy_custom_pytree_restore_is_fresh_and_callback_free(
     _StatefulPersistenceTree.reset()
 
     try:
-        declaration = snapshot_artifact_template_declaration(authority)
+        declaration = snapshot_artifact_template_declaration(
+            authority, array_copier=None
+        )[0]
         assert declaration is not None
         first = cast(
             "_StatefulPersistenceTree",
             restored.replay_artifacts._materialize_from_template_snapshot(
-                ref,
-                template_snapshot=declaration,
-            ),
+                ref, template_snapshot=declaration, array_copier=None
+            )[0],
         )
         first_leaf = cast("jax.Array", first.value)
         first_leaf.delete()
@@ -745,14 +746,12 @@ def test_lazy_custom_pytree_restore_is_fresh_and_callback_free(
         materialized = cast(
             "_StatefulPersistenceTree",
             restored.replay_artifacts._materialize_from_template_snapshot(
-                ref,
-                template_snapshot=declaration,
-            ),
+                ref, template_snapshot=declaration, array_copier=None
+            )[0],
         )
         canonical = solver_api_module._canonicalize_artifact_payload(
-            payload=materialized,
-            authority=authority,
-        )
+            payload=materialized, authority=authority, array_copier=None
+        )[0]
 
         assert _StatefulPersistenceTree.flatten_sources == []
         assert _StatefulPersistenceTree.emitted_leaves == []
@@ -798,12 +797,13 @@ def test_authority_plan_overrides_a_previously_cached_raw_plan(tmp_path: Path) -
         raw_leaf = cast("jax.Array", raw.value)
         raw_leaf.delete()
 
-        declaration = snapshot_artifact_template_declaration(authority)
+        declaration = snapshot_artifact_template_declaration(
+            authority, array_copier=None
+        )[0]
         assert declaration is not None
         authoritative = restored.replay_artifacts._materialize_from_template_snapshot(
-            ref,
-            template_snapshot=declaration,
-        )
+            ref, template_snapshot=declaration, array_copier=None
+        )[0]
 
         assert isinstance(authoritative, _StatefulPersistenceTree)
         assert authoritative.source == "canonical-template"
@@ -903,12 +903,13 @@ def test_safe_zero_leaf_nodes_survive_lazy_persistence_roundtrip(
             path=tmp_path / "zero-leaf-safe-nodes.lcm",
         )
     )
-    declaration = snapshot_artifact_template_declaration(tuple_authority)
+    declaration = snapshot_artifact_template_declaration(
+        tuple_authority, array_copier=None
+    )[0]
     assert declaration is not None
     materialized = restored.replay_artifacts._materialize_from_template_snapshot(
-        ref,
-        template_snapshot=declaration,
-    )
+        ref, template_snapshot=declaration, array_copier=None
+    )[0]
 
     assert type(materialized) is tuple
     np.testing.assert_array_equal(materialized[0], numerical)
@@ -1606,15 +1607,14 @@ def test_save_detaches_eager_artifact_before_lazy_value_mutates_it(
             )
         )
         declaration = snapshot_artifact_template_declaration(
-            source._artifact_authority[ref]
-        )
+            source._artifact_authority[ref], array_copier=None
+        )[0]
         assert declaration is not None
         materialized = cast(
             "_StatefulPersistenceTree",
             restored.replay_artifacts._materialize_from_template_snapshot(
-                ref,
-                template_snapshot=declaration,
-            ),
+                ref, template_snapshot=declaration, array_copier=None
+            )[0],
         )
 
         assert adversarial.materialization_count == 1
@@ -2116,11 +2116,13 @@ def test_leaf_authority_mapping_order_does_not_set_leaf_positions(
     restored = load_solution(
         path=save_solution(solution=result, path=tmp_path / "leaf-order.lcm")
     )
-    declaration = snapshot_artifact_template_declaration(authority)
+    declaration = snapshot_artifact_template_declaration(authority, array_copier=None)[
+        0
+    ]
     assert declaration is not None
     materialized = restored.replay_artifacts._materialize_from_template_snapshot(
-        ref, template_snapshot=declaration
-    )
+        ref, template_snapshot=declaration, array_copier=None
+    )[0]
 
     assert restored.metadata.artifact_descriptors[ref].leaf_descriptors == (
         descriptor.leaf_descriptors
@@ -2129,3 +2131,18 @@ def test_leaf_authority_mapping_order_does_not_set_leaf_positions(
     np.testing.assert_array_equal(materialized[0], first)
     assert np.asarray(materialized[1]).dtype == second.dtype
     np.testing.assert_array_equal(materialized[1], second)
+
+
+@pytest.mark.parametrize("names", [("health", "partner"), ("partner", "health")])
+def test_every_malformed_categorical_domain_is_named_in_one_error(
+    names: tuple[str, str],
+) -> None:
+    """Two corrupt domains give one error naming both, whatever the stored order."""
+    manifest = {name: {"labels": ["a"], "codes": [0]} for name in names}
+    with pytest.raises(SolutionIntegrityError) as error:
+        solution_persistence._categorical_domains_from_manifest(manifest)
+
+    message = str(error.value)
+    assert message.index("'health' has invalid") < message.index(
+        "'partner' has invalid"
+    )

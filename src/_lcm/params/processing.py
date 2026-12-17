@@ -34,7 +34,11 @@ import pandas as pd
 from dags.tree import QNAME_DELIMITER, qname_from_tree_path, tree_path_from_qname
 from jax import Array
 
-from _lcm.dtypes import CanonicalArrayWriter, safe_to_float_dtype, safe_to_int_dtype
+from _lcm.dtypes import (
+    CanonicalArrayWriter,
+    safe_to_float_dtype_with_writer,
+    safe_to_int_dtype_with_writer,
+)
 from _lcm.entry_validation import fail_if_mistyped
 from _lcm.params.edges import EDGES, user_path
 from _lcm.params.mapping_leaf import MappingLeaf
@@ -52,8 +56,8 @@ from _lcm.typing import (
     RegimeParamsTemplate,
     RegimeParamsTemplateNode,
 )
-from _lcm.utils.containers import ensure_containers_are_immutable
-from _lcm.utils.error_messages import path_segment_name_errors
+from _lcm.utils.containers import ensure_containers_are_immutable, in_message_order
+from _lcm.utils.error_messages import format_messages, path_segment_name_errors
 from _lcm.utils.namespace import ParamsQnameDepth, flatten_regime_namespace
 from lcm.exceptions import InvalidNameError, InvalidParamsError
 from lcm.params import LeafEntry, UserMappingLeaf, UserSequenceLeaf
@@ -255,12 +259,12 @@ def materialize_granular_transition_params(
 
 
 # keyword-only-exempt: primary-argument=flat_params
-def cast_params_to_canonical_dtypes(
+def cast_params_to_canonical_dtypes[W: CanonicalArrayWriter | None](
     flat_params: FlatParams,
     *,
-    array_writer: CanonicalArrayWriter | None = None,
+    array_writer: W,
     roles: frozendict[QualifiedName, NumericRole] = frozendict({}),
-) -> FlatParams:
+) -> tuple[FlatParams, W]:
     """Cast every numeric leaf of `flat_params` to its canonical pylcm dtype.
 
     Runs as a separate pass so the orchestrator can interpose
@@ -270,14 +274,16 @@ def cast_params_to_canonical_dtypes(
     Args:
         flat_params: Output of `broadcast_to_template`, optionally
             after `convert_series_in_params`.
-        array_writer: Optional owner admitting each validated canonical leaf before
-            its device upload; traversal and top-level identity memo stay unchanged.
+        array_writer: Owner admitting each validated canonical leaf before its
+            device upload, or `None` for plain JAX constructors; traversal and
+            top-level identity memo are the same either way.
         roles: Mapping of each slot's full qualified name — `regime__func__param`,
             or `edges__source__...__param` — to its numeric role. A slot it does not
             name keeps the kind of its value.
 
     Returns:
-        New immutable mapping with every leaf cast to its canonical dtype.
+        New immutable mapping with every leaf cast to its canonical dtype, and
+        the owner holding every leaf it placed.
 
     """
     # One cast per distinct input object and conversion: a value broadcast into
@@ -308,7 +314,7 @@ def cast_params_to_canonical_dtypes(
                 # as-given slots stays one leaf.
                 key = (id(value), to_float and _holds_integers(value))
                 if key not in memo:
-                    memo[key] = _cast_leaves_to_canonical_dtype(
+                    memo[key], array_writer = _cast_leaves_to_canonical_dtype(
                         value=value,
                         name=name,
                         array_writer=array_writer,
@@ -319,7 +325,7 @@ def cast_params_to_canonical_dtypes(
         cast_params[regime] = (
             frozendict(cast_groups) if regime == EDGES else cast_groups[regime]
         )
-    return frozendict(cast_params)
+    return frozendict(cast_params), array_writer
 
 
 def _holds_integers(value: LeafEntry) -> bool:
@@ -333,12 +339,12 @@ def _holds_integers(value: LeafEntry) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _cast_integer(
+def _cast_integer[W: CanonicalArrayWriter | None](
     *,
     value: int | Array | np.ndarray,
     name: str,
-    array_writer: CanonicalArrayWriter | None,
-) -> IntND:
+    array_writer: W,
+) -> tuple[IntND, W]:
     """Cast an integer param to `int32`; an overflow says how to make it a float.
 
     A slot keeps its value's integer kind unless the argument reading it is
@@ -346,7 +352,9 @@ def _cast_integer(
     here, and the message names the annotation that would convert it.
     """
     try:
-        return safe_to_int_dtype(value=value, name=name, array_writer=array_writer)
+        return safe_to_int_dtype_with_writer(
+            value=value, name=name, array_writer=array_writer
+        )
     except ValueError as error:
         msg = (
             f"{error} If `{name}` is meant to be a float, annotate the argument "
@@ -355,13 +363,13 @@ def _cast_integer(
         raise ValueError(msg) from error
 
 
-def _cast_leaves_to_canonical_dtype(  # noqa: C901, PLR0911
+def _cast_leaves_to_canonical_dtype[W: CanonicalArrayWriter | None](  # noqa: C901, PLR0911, PLR0912
     *,
     value: LeafEntry,
     name: str,
-    array_writer: CanonicalArrayWriter | None,
+    array_writer: W,
     to_float: bool = False,
-) -> ParamsLeaf:
+) -> tuple[ParamsLeaf, W]:
     """Cast a single params leaf to its canonical pylcm dtype.
 
     Strict whitelist — every code path either casts or raises.
@@ -394,33 +402,26 @@ def _cast_leaves_to_canonical_dtype(  # noqa: C901, PLR0911
     # `UserMappingLeaf` covers both user (wide) and canonical (`MappingLeaf`)
     # variants — recursing always emits a canonical `MappingLeaf`.
     if isinstance(value, UserMappingLeaf):
-        return MappingLeaf(
-            frozendict(
-                {
-                    k: _cast_leaves_to_canonical_dtype(
-                        value=v,
-                        name=f"{name}.{k}",
-                        array_writer=array_writer,
-                        to_float=to_float,
-                    )
-                    for k, v in value.data.items()
-                }
+        cast_entries: dict[str, ParamsLeaf] = {}
+        for k, v in value.data.items():
+            cast_entries[k], array_writer = _cast_leaves_to_canonical_dtype(
+                value=v,
+                name=f"{name}.{k}",
+                array_writer=array_writer,
+                to_float=to_float,
             )
-        )
+        return MappingLeaf(frozendict(cast_entries)), array_writer
     if isinstance(value, UserSequenceLeaf):
-        return SequenceLeaf(
-            tuple(
-                [
-                    _cast_leaves_to_canonical_dtype(
-                        value=v,
-                        name=f"{name}[{i}]",
-                        array_writer=array_writer,
-                        to_float=to_float,
-                    )
-                    for i, v in enumerate(value.data)  # noqa: MOR004 - UserSequenceLeaf.data is a sequence
-                ]
+        cast_items: list[ParamsLeaf] = []
+        for i, v in enumerate(value.data):  # noqa: MOR004 - UserSequenceLeaf.data is a sequence
+            cast_item, array_writer = _cast_leaves_to_canonical_dtype(
+                value=v,
+                name=f"{name}[{i}]",
+                array_writer=array_writer,
+                to_float=to_float,
             )
-        )
+            cast_items.append(cast_item)
+        return SequenceLeaf(tuple(cast_items)), array_writer
     if isinstance(value, pd.Series):
         msg = (
             f"{name!r}: pd.Series leaf reached the dtype cast — "
@@ -431,12 +432,12 @@ def _cast_leaves_to_canonical_dtype(  # noqa: C901, PLR0911
     # `bool` before `int` — `True` is a Python `int` subclass.
     if isinstance(value, bool):
         if array_writer is not None:
-            return array_writer(
+            return array_writer.with_written(
                 value=np.asarray(value), dtype=np.dtype(np.bool_), name=name
             )
-        return jnp.bool_(value)
+        return jnp.bool_(value), array_writer
     if isinstance(value, float) or (isinstance(value, int) and to_float):
-        return safe_to_float_dtype(
+        return safe_to_float_dtype_with_writer(
             value=float(value), name=name, array_writer=array_writer
         )
     if isinstance(value, int):
@@ -445,12 +446,14 @@ def _cast_leaves_to_canonical_dtype(  # noqa: C901, PLR0911
         kind = value.dtype.kind
         if kind == "b":
             if array_writer is not None:
-                return array_writer(value=value, dtype=np.dtype(np.bool_), name=name)
-            return jnp.asarray(value, dtype=jnp.bool_)
+                return array_writer.with_written(
+                    value=value, dtype=np.dtype(np.bool_), name=name
+                )
+            return jnp.asarray(value, dtype=jnp.bool_), array_writer
         if kind in ("i", "u") and not to_float:
             return _cast_integer(value=value, name=name, array_writer=array_writer)
         if kind in ("i", "u", "f"):
-            return safe_to_float_dtype(
+            return safe_to_float_dtype_with_writer(
                 value=value, name=name, array_writer=array_writer
             )
         msg = (
@@ -576,8 +579,9 @@ def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and compo
         The parameter template.
 
     Raises:
-        InvalidNameError: If names are not disjoint, contain the separator, or
-            name the edge namespace.
+        InvalidNameError: If entries are malformed, then if names are not
+            disjoint, contain the separator, or name the edge namespace. One error
+            names every malformed entry, in message order.
 
     """
     template: dict[
@@ -587,42 +591,49 @@ def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and compo
     regime_names: set[RegimeName] = set(regimes)
     function_names: set[FunctionName] = set()
     arg_names = _edge_arg_names(regimes)
-
     for name, regime in regimes.items():
         # Query-only canonical contexts read parameters without publishing Full.
-        regime_template = (
+        template[name] = (
             dict(regime.regime_params_template)
             if regime.active_periods
             or any(periods.get(name) for periods in query_periods_by_phase.values())
             else {}
         )
-        template[name] = regime_template
 
-        for key, val in regime_template.items():
+    # Every malformed entry is collected and named by one error, in name order;
+    # the names are collected into sets, so the order does not reach them.
+    errors: list[str] = []
+    for name in in_message_order(frozenset(template)):
+        regime_template = template[name]
+        for key in in_message_order(frozenset(regime_template)):
+            val = regime_template[key]
             if not isinstance(val, (dict, Mapping)):
-                raise InvalidNameError(
+                errors.append(
                     f"Parameter {key!r} in regime {name!r} must be nested under "
                     f"a function name, e.g., {{'function_name': {{'{key}': type}}}}"
                 )
+                continue
             if key == "composition_action":
-                # Which path is refused first: sorted at the message boundary.
                 for path in sorted(_leaf_paths(val)):
-                    if errors := path_segment_name_errors(
+                    if path_errors := path_segment_name_errors(
                         kind="Composition action parameter", names=path
                     ):
-                        raise InvalidNameError(errors[0])
+                        errors += path_errors
+                        continue
                     arg_names |= frozenset((path[-1],))
             elif key in regime_names:
                 # A target branch: per-target transition params nested under
                 # the target regime's name.
-                for func_key, func_val in val.items():
+                for func_key in in_message_order(frozenset(val)):
+                    func_val = val[func_key]
                     if not isinstance(func_val, frozendict):
-                        raise InvalidNameError(
+                        errors.append(
                             f"{key!r} in regime {name!r} is a regime name, so "
                             f"its entries must be per-target transition "
                             f"functions with nested params; {func_key!r} maps "
                             f"to a bare leaf."
                         )
+                        continue
                     function_names.add(func_key)
                     nested_roles = {
                         role
@@ -638,27 +649,31 @@ def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and compo
                         if set(role_branches) != {"support", "probabilities"} or (
                             len(role_branches) != len(func_val)
                         ):
-                            raise InvalidNameError(
+                            errors.append(
                                 f"Joint transition kernel {func_key!r} in regime "
                                 f"{name!r} must contain exactly 'support' and "
                                 "'probabilities' role mappings."
                             )
-                        for role, role_params in role_branches.items():
-                            arg_names |= _validated_arg_names(
+                            continue
+                        for role in ("support", "probabilities"):
+                            errors += _arg_name_errors(
                                 func_name=f"{func_key}.{role}",
-                                params=role_params,
+                                params=role_branches[role],
                                 regime_name=name,
                             )
+                            arg_names |= frozenset(role_branches[role])
                     else:
-                        arg_names |= _validated_arg_names(
+                        errors += _arg_name_errors(
                             func_name=func_key, params=func_val, regime_name=name
                         )
+                        arg_names |= frozenset(func_val)
             else:
                 function_names.add(key)
-                arg_names |= _validated_arg_names(
-                    func_name=key, params=val, regime_name=name
-                )
+                errors += _arg_name_errors(func_name=key, params=val, regime_name=name)
+                arg_names |= frozenset(val)
 
+    if errors:
+        raise InvalidNameError(format_messages(tuple(errors)))
     _fail_if_template_names_invalid(
         regime_names=frozenset(regime_names),
         function_names=frozenset(function_names),
@@ -705,31 +720,28 @@ def _leaf_paths(
     )
 
 
-def _validated_arg_names(
+def _arg_name_errors(
     *,
     func_name: FunctionName,
     params: frozendict[str, RegimeParamsTemplateNode],
     regime_name: RegimeName,
-) -> frozenset[ReferenceName]:
-    """Return a function entry's argument names, validating each leaf.
+) -> tuple[str, ...]:
+    """Name each malformed argument of a function entry, in name order.
 
     Argument names must be valid parameter-path segments and map to bare leaves
     — a nested mapping at this depth means the user nested params one level too
     deep.
     """
-    if errors := path_segment_name_errors(
-        kind=f"{func_name!r} argument", names=tuple(sorted(params))
-    ):
-        raise InvalidNameError(errors[0])
-    arg_names: set[ReferenceName] = set()
-    for arg_name, leaf in params.items():
-        if isinstance(leaf, Mapping):
-            raise InvalidNameError(
-                f"Parameter {arg_name!r} in regime {regime_name!r} is "
-                f"nested too deeply."
-            )
-        arg_names.add(arg_name)
-    return frozenset(arg_names)
+    return (
+        *path_segment_name_errors(
+            kind=f"{func_name!r} argument", names=in_message_order(params)
+        ),
+        *(
+            f"Parameter {arg_name!r} in regime {regime_name!r} is nested too deeply."
+            for arg_name in in_message_order(params)
+            if isinstance(params[arg_name], Mapping)
+        ),
+    )
 
 
 def _fail_if_template_names_invalid(

@@ -228,6 +228,7 @@ class _PrepareKwargs(TypedDict):
     retention: ResultRetention
     process_grid_resolver: engine.ProcessGridResolver | None
     call_id: engine.CallId | None
+    validation_materializer: None
 
 
 pytestmark = [
@@ -382,8 +383,8 @@ def test_public_lower_period_candidate_matches_solve(
 
     def observe_prepare(
         self: lcm.Model, **kwargs: Unpack[_PrepareKwargs]
-    ) -> _SolutionPreparation:
-        result = prepare(self, **kwargs)
+    ) -> tuple[_SolutionPreparation, None]:
+        result, owner = prepare(self, **kwargs)
         authority.update(
             model_identity=result.model_fingerprint,
             program_identity=result.program_fingerprint,
@@ -392,7 +393,7 @@ def test_public_lower_period_candidate_matches_solve(
             ),
             artifact_refs=_describe(result.persistable_artifact_refs),
         )
-        return result
+        return result, owner
 
     observe_context = functools.partial(
         _observe_context,

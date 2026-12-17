@@ -888,18 +888,10 @@ def test_save_writes_simulated_data_arrow_matching_to_dataframe(tmp_path: Path) 
     assert_frame_equal(pd.read_feather(arrow_path), expected, check_exact=True)
 
 
-def test_save_clears_regimes_to_release_compiled_program_workspaces(
-    tmp_path: Path,
-) -> None:
-    """`save` drops `self._regimes` after pickling metadata to free the JIT cache.
+def test_save_leaves_the_result_usable_and_unchanged(tmp_path: Path) -> None:
+    """`save` only writes: the result keeps its values, solution and regimes.
 
-    Each `Regime` holds numerical functions whose compiled workspaces can stay
-    pinned on the device for as long as a Python reference exists. Once `save` has
-    serialised the regimes into `metadata.pkl`, the in-memory mapping
-    is replaced with an empty `frozendict` so the next allocator
-    pressure (orbax's per-leaf D2H transfers) has a near-empty pool to
-    work with. Callers needing the regimes after `save` must reload
-    via `SimulationResult.load`.
+    A caller frees the result's device memory by dropping the result.
     """
     model = get_model(n_periods=3)
     params = get_params(n_periods=3)
@@ -912,41 +904,45 @@ def test_save_clears_regimes_to_release_compiled_program_workspaces(
             "regime_id": jnp.array([RegimeId.working_life] * 2),
         },
     )
-    assert len(result._regimes) > 0
-
-    result.save(directory=tmp_path / "result")
-
-    assert dict(result._regimes) == {}
-
-
-def test_save_clears_step_to_regime_to_V_arr_to_free_device_memory(
-    tmp_path: Path,
-) -> None:
-    """`save` drops the in-memory `step_to_regime_to_V_arr` after persisting it.
-
-    The grid V-array is the largest device-resident artifact at save time. The
-    orbax checkpoint that follows needs the device to be near-empty, so `save`
-    chunks the V-array to disk first, releases the references, and only then
-    invokes orbax. After `save` returns, `result.step_to_regime_to_V_arr`
-    is therefore an empty mapping; callers that still need the values must
-    reload from disk via `SimulationResult.load`.
-    """
-    model = get_model(n_periods=3)
-    params = get_params(n_periods=3)
-    result = model.simulate(
-        log_level="debug",
-        params=params,
-        initial_conditions={
-            "wealth": jnp.array([20.0, 50.0]),
-            "age": jnp.array([18.0, 18.0]),
-            "regime_id": jnp.array([RegimeId.working_life] * 2),
-        },
-    )
+    before = {name: id(value) for name, value in vars(result).items()}
+    expected = result.to_dataframe(use_categorical_codes=False)
     assert len(result.step_to_regime_to_V_arr) > 0
+    assert result.solution is not None
 
     result.save(directory=tmp_path / "result")
 
-    assert dict(result.step_to_regime_to_V_arr) == {}
+    assert {name: id(value) for name, value in vars(result).items()} == before
+    assert len(result.step_to_regime_to_V_arr) > 0
+    assert_frame_equal(
+        result.to_dataframe(use_categorical_codes=False), expected, check_exact=True
+    )
+
+
+def test_simulation_result_with_provenance_returns_a_new_result() -> None:
+    """The published copy carries the provenance; the original is unchanged."""
+    model = get_model(n_periods=3)
+    params = get_params(n_periods=3)
+    result = model.simulate(
+        log_level="off",
+        params=params,
+        initial_conditions={
+            "wealth": jnp.array([20.0, 50.0]),
+            "age": jnp.array([18.0, 18.0]),
+            "regime_id": jnp.array([RegimeId.working_life] * 2),
+        },
+    )
+    before = {name: id(value) for name, value in vars(result).items()}
+
+    published = result._with_provenance(
+        regimes=frozendict({}), solution=None, durable_identity=False
+    )
+
+    assert published is not result
+    assert {name: id(value) for name, value in vars(result).items()} == before
+    assert published._regimes == frozendict({})
+    assert published.solution is None
+    assert published._durable_identity is False
+    assert published._raw_results is result._raw_results
 
 
 def test_collect_array_tree_leaf_sizes_orders_leaves_by_size_descending() -> None:

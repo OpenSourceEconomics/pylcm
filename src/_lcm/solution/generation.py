@@ -22,8 +22,8 @@ from _lcm.solution.fingerprint import (
 )
 from _lcm.typing import FlatParams, PytreeValue
 from _lcm.utils.containers import in_message_order
-from _lcm.utils.shared_cache import SharedCache
-from lcm._solver_api.authority import ArtifactAuthority, _ArrayCopier
+from lcm._solver_api.authority import ArtifactAuthority
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.grids import DiscreteGrid
 lazy from _lcm.solution.model_authority import build_solution_authority
 lazy from _lcm.solution.retained_buffers import retained_artifact_authority_buffers
@@ -169,31 +169,56 @@ class CanonicalModelGeneration:
             ),
         )
 
-    def declared_authority(
+    def declared_authority[M: DatedGenerationMaterializer | None](
         self,
         *,
         flat_params: FlatParams,
         process_grid_resolver: ProcessGridResolver | None,
-        materializer: DatedGenerationMaterializer | None = None,
-        array_copier: _ArrayCopier | None = None,
-    ) -> SolutionAuthority:
-        """Derive authority at its original validation frontier, single-flight."""
-        return self._authority.get_or_build(
-            key=True,
-            build=functools.partial(
-                build_solution_authority,
-                regimes=self.execution._regimes,  # noqa: SLF001 - canonical generation owns this private lifecycle handoff
-                flat_params=flat_params,
-                ages=self.execution._time,  # noqa: SLF001 - canonical generation owns this private lifecycle handoff
-                process_grid_resolver=process_grid_resolver,
-                materializer=materializer,
-                array_copier=array_copier,
+        materializer: M,
+    ) -> tuple[SolutionAuthority, M]:
+        """Derive authority at its original validation frontier.
+
+        Without a materializer the build is single-flight inside the cache. With
+        one, a published authority is returned and the materializer admits
+        nothing; a missing authority is built outside the cache, where the
+        materializer admits its templates and comes back holding them, and is
+        then published. Two calls that both miss may both build; the first
+        publication is the authority of both.
+        """
+        build = functools.partial(
+            build_solution_authority,
+            regimes=self.execution._regimes,  # noqa: SLF001 - canonical generation owns this private lifecycle handoff
+            flat_params=flat_params,
+            ages=self.execution._time,  # noqa: SLF001 - canonical generation owns this private lifecycle handoff
+            process_grid_resolver=process_grid_resolver,
+        )
+        if materializer is None:
+            return (
+                self._authority.get_or_build(
+                    key=True, build=functools.partial(_built_without_owner, build=build)
+                ),
+                materializer,
+            )
+        published = self._authority.get(True)
+        if published is not None:
+            return published, materializer
+        built, materializer = build(materializer=materializer)
+        return (
+            self._authority.get_or_build_outside_lock(
+                key=True, build=functools.partial(_derived, authority=built)
             ),
+            materializer,
         )
 
 
 def _derived(*, authority: SolutionAuthority) -> SolutionAuthority:
     return authority
+
+
+def _built_without_owner(
+    *, build: Callable[..., tuple[SolutionAuthority, None]]
+) -> SolutionAuthority:
+    return build(materializer=None)[0]
 
 
 @dataclass(kw_only=True)

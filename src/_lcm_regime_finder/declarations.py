@@ -235,7 +235,11 @@ def declaration_graph(source,regimes,times,starts,coordinate_kind):
     if 'edges' not in source:raise DeclarationError('Pre-program spec needs original edges or an explicitly captured effective graph')
     phases={};laws={};gates={};n=len(times)
     # Legacy JSON declarations can lack IDs. Canonicalize their labels on input.
-    ids = source.get("regime_names_to_ids") or {}
+    raw_ids=source.get('regime_names_to_ids') or {}
+    if not isinstance(raw_ids,dict):raise DeclarationError('Regime IDs must be a mapping')
+    # read_declarations captures a scalar array code as an array record; decode it.
+    ids={name:plain(code) for name,code in raw_ids.items()}
+    if any(type(code) is not int for code in ids.values()) or len(set(ids.values()))!=len(ids):raise DeclarationError('Regime IDs must be distinct scalar integers')
     def priority(name):return (0,ids[name]) if name in ids else (1,name)
     for phase in ('solve','simulation'):
         edge_source=_select(source['edges'],phase,0,times[0])
@@ -370,7 +374,7 @@ class ScalarSource:
         tree=ast.parse(self.metadata.get("source",""))
         fn=next((n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))),None)
         if fn is None or isinstance(fn,ast.AsyncFunctionDef):raise DeclarationError("No synchronous source function")
-        if fn.decorator_list and self.metadata.get('capture_contract') not in {'inspection-only-frozen-bindings-1','inspection-only-frozen-bindings-2'}:
+        if fn.decorator_list and self.metadata.get('capture_contract')!='inspection-only-frozen-bindings-2':
             raise DeclarationError('Legacy decorated source is not evidence of the callable body that actually runs')
         original=[a.arg for a in fn.args.posonlyargs+fn.args.args+fn.args.kwonlyargs]
         if set(self.arguments)-set(original):raise DeclarationError('Evaluated signature has arguments absent from captured source; wrapper interpretation is unresolved')

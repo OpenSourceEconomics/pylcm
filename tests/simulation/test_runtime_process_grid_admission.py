@@ -1,10 +1,12 @@
 """Composite runtime process supports use exact admitted eager stages."""
 
 import dataclasses
+import gc
 import math
 import os
 import subprocess
 import sys
+import weakref
 from collections.abc import Callable, Hashable
 from functools import partial, partialmethod
 from pathlib import Path
@@ -31,6 +33,7 @@ from lcm import (
     LinSpacedGrid,
     LogNormalIIDProcess,
     Model,
+    NormalIIDProcess,
     Regime,
     RouwenhorstAR1Process,
     TauchenAR1Process,
@@ -960,3 +963,71 @@ def test_reading_a_sealed_support_changes_nothing() -> None:
         sealed.bindings is bindings,
         sealed.grids is grids,
     ) == (True, True, True)
+
+
+@pytest.mark.parametrize("keep_roots", [False, True], ids=["released", "control"])
+@pytest.mark.parametrize("failing_stage", [2, 3, 4, 5])
+def test_failed_normal_stage_leaves_no_temporary_root_reachable(
+    *, failing_stage: int, keep_roots: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After any refused normal producer stage, no placed or staged root survives.
+
+    The five stages (two offsets, two endpoints, the grid) each see the placed
+    operands and every completed stage as temporaries; placement reuses the
+    caller's device operands, so a failure at a later stage is the case with
+    roots this call owns. Once the refusal leaves
+    `with_support`, nothing may still reach them. The control keeps strong
+    references and must see them alive, so the probe can report a leak.
+    """
+    spec = NormalIIDProcess(n_points=5, gauss_hermite=False)
+    runtime = frozendict(
+        {
+            name: jax.numpy.asarray(value)
+            for name, value in {"mu": 0.1415, "sigma": 1.876, "n_std": 3.2}.items()
+        }
+    )
+    owner = _owner(parameters=runtime)
+    original = process_grids.SimulationProcessGrids._produce
+    references: list[weakref.ref[jax.Array]] = []
+    kept: list[jax.Array] = []
+    attempts = 0
+
+    def observe(root: jax.Array) -> None:
+        if not any(root is value for value in runtime.values()):
+            references.append(weakref.ref(root))
+            if keep_roots:
+                kept.append(root)
+
+    def produce_then_refuse(
+        self: process_grids.SimulationProcessGrids, **kwargs: Unpack[_ProduceArguments]
+    ) -> ValueND:
+        nonlocal attempts
+        attempts += 1
+        for root in jax.tree.leaves(kwargs["temporary"]):
+            observe(root)
+        if attempts == failing_stage:
+            raise RuntimeError("controlled normal stage failure")
+        result = original(self, **kwargs)
+        observe(result)
+        return result
+
+    monkeypatch.setattr(
+        process_grids.SimulationProcessGrids, "_produce", produce_then_refuse
+    )
+    with pytest.raises(RuntimeError, match="controlled normal stage failure") as raised:
+        owner(
+            spec=spec,
+            parameters=runtime,
+            required=jax.sharding.make_single_device_sharding(jax.devices()[0]),
+        )
+    # The traceback holds the failed frames and their temporaries; drop it first.
+    del raised
+    gc.collect()
+
+    alive = [reference for reference in references if reference() is not None]
+    assert (attempts, bool(references), owner.supports.grids) == (
+        failing_stage,
+        True,
+        frozendict(),
+    )
+    assert (len(alive) == len(references)) if keep_roots else (alive == [])

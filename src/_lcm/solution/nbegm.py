@@ -252,8 +252,8 @@ from _lcm.utils.containers import key_by_names, unique_in_order, values_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import map_over_leading_axis
 from _lcm.utils.functools import array_result, is_user_function
-from _lcm.utils.shared_cache import SharedCache
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.case_piece import CaseBoundary, EqualityOwner, PiecewiseAffineMeta
 from lcm.condition import Ref
 from lcm.exceptions import (
@@ -885,29 +885,31 @@ class NBEGM(OneMarginSolver):
             ),
         )
 
-    def build_period_kernels(
-        self,
-        *,
-        context: SolverBuildContext,
-        materializer: DatedGenerationMaterializer | None = None,
-    ) -> SolutionKernels:
+    def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
         """Build one case-piece EGM period adapter per active period."""
         return publish_member_axis(
-            kernels=self.build_inner_period_kernels(
-                context=context, materializer=materializer
-            ),
+            kernels=self.build_inner_period_kernels(context=context),
             members=context.members,
         )
 
     def build_inner_period_kernels(
-        self,
-        *,
-        context: SolverBuildContext,
-        materializer: DatedGenerationMaterializer | None = None,
+        self, *, context: SolverBuildContext
     ) -> SolutionKernels:
         """Build the period kernels whose values carry no member axis.
 
         An outer solver nesting this one appends the axis to its own programs.
+        """
+        return self._build_owned_inner_period_kernels(
+            context=context, materializer=None
+        )[0]
+
+    def _build_owned_inner_period_kernels[M: DatedGenerationMaterializer | None](
+        self, *, context: SolverBuildContext, materializer: M
+    ) -> tuple[SolutionKernels, M]:
+        """Build the member-free period kernels through an optional owner.
+
+        The kernels come with the owner, which holds the grids, literals and
+        templates the build placed.
         """
         bound = cast("_BoundNBEGM", self)
         representative_period = context.regimes_to_active_periods[context.regime_name][
@@ -916,12 +918,13 @@ class NBEGM(OneMarginSolver):
         representative_context = resolve_solver_build_context(
             context=context, period=representative_period
         )
-        savings_grid = (
-            self.savings_grid.to_jax()
-            if materializer is None
-            else materializer.materialize_grid(spec=self.savings_grid)
-        )
-        feasibility_constraints = _bind_nbegm_feasibility_literals(
+        if materializer is None:
+            savings_grid = self.savings_grid.to_jax()
+        else:
+            savings_grid, materializer = materializer.with_materialized_grid(
+                spec=self.savings_grid
+            )
+        feasibility_constraints, materializer = _bind_nbegm_feasibility_literals(
             constraints=_consume_nbegm_feasibility_constraints(
                 context=context,
                 solver_path=("nbegm",),
@@ -979,8 +982,9 @@ class NBEGM(OneMarginSolver):
             if is_schedule_discrete
             else None
         )
-        schedule_spec = (
-            _collect_nbegm_schedule_spec(
+        schedule_spec = None
+        if is_schedule:
+            schedule_spec, materializer = _collect_nbegm_schedule_spec(
                 context=representative_context,
                 budget_target=bound.budget_target,
                 continuous_state=bound.continuous_state,
@@ -989,9 +993,6 @@ class NBEGM(OneMarginSolver):
                 probe_schedule=self.probe_schedule,
                 materializer=materializer,
             )
-            if is_schedule
-            else None
-        )
         if schedule_spec is not None and (
             schedule_spec.ride_along_state_names or draws_post_decision_shocks
         ):
@@ -1020,15 +1021,18 @@ class NBEGM(OneMarginSolver):
             raise UnsupportedOperationError(
                 "Owned nested NB requires its original ride-along schedule."
             )
-        return self._build_single_liquid_kernels(
-            context=context,
-            representative_context=representative_context,
-            feasibility_constraints=feasibility_constraints,
-            savings_grid=savings_grid,
-            schedule_spec=schedule_spec,
-            schedule_discrete_spec=schedule_discrete_spec,
-            is_schedule=is_schedule,
-            is_discrete=is_discrete,
+        return (
+            self._build_single_liquid_kernels(
+                context=context,
+                representative_context=representative_context,
+                feasibility_constraints=feasibility_constraints,
+                savings_grid=savings_grid,
+                schedule_spec=schedule_spec,
+                schedule_discrete_spec=schedule_discrete_spec,
+                is_schedule=is_schedule,
+                is_discrete=is_discrete,
+            ),
+            materializer,
         )
 
     def _build_single_liquid_kernels(
@@ -1427,15 +1431,15 @@ class NBEGM(OneMarginSolver):
         liquid_state_name = cast("_BoundNBEGM", self).continuous_state
         return any(name != liquid_state_name for name in space.state_names)
 
-    def _build_ride_along_kernels(
+    def _build_ride_along_kernels[M: DatedGenerationMaterializer | None](  # noqa: C901, PLR0912, PLR0915
         self,
         *,
         context: SolverBuildContext,
         savings_grid: Float1D,
         schedule_spec: _NBEGMScheduleSpec,
         feasibility_constraints: tuple[_NBEGMFeasibilityConstraint, ...] = (),
-        materializer: DatedGenerationMaterializer | None = None,
-    ) -> SolutionKernels:
+        materializer: M,
+    ) -> tuple[SolutionKernels, M]:
         """Build the case-piece kernels for a regime carrying a ride-along co-state.
 
         The continuation is read through the transition-aware reader, so each
@@ -1443,27 +1447,26 @@ class NBEGM(OneMarginSolver):
         are deduplicated by that split. Each period's kernel publishes a native
         two-program graph; both programs run the tile-local core that reads a
         cell block's continuation and runs its 1-D liquid solve before the next
-        block.
+        block. The kernels come with the owner that holds what the build placed.
         """
         bound = cast("_BoundNBEGM", self)
 
-        liquid_grid = (
-            context.grids[schedule_spec.liquid_state_name].to_jax()
-            if materializer is None
-            else materializer.materialize_grid(
+        if materializer is None:
+            liquid_grid = context.grids[schedule_spec.liquid_state_name].to_jax()
+        else:
+            liquid_grid, materializer = materializer.with_materialized_grid(
                 spec=context.grids[schedule_spec.liquid_state_name]
             )
-        )
-        ride_shape = tuple(
-            int(
-                (
-                    context.grids[name].to_jax()
-                    if materializer is None
-                    else materializer.materialize_grid(spec=context.grids[name])
-                ).shape[0]
-            )
-            for name in schedule_spec.ride_along_state_names
-        )
+        ride_extents: list[int] = []
+        for name in schedule_spec.ride_along_state_names:
+            if materializer is None:
+                ride_grid = context.grids[name].to_jax()
+            else:
+                ride_grid, materializer = materializer.with_materialized_grid(
+                    spec=context.grids[name]
+                )
+            ride_extents.append(int(ride_grid.shape[0]))
+        ride_shape = tuple(ride_extents)
         query_model = context.nbegm_source_query_model or (
             context.nbegm_query_models or {}
         ).get(context.regime_name)
@@ -1599,7 +1602,7 @@ class NBEGM(OneMarginSolver):
                 bound=bound.post_decision_bound,
                 savings_grid=savings_grid,
             )
-            group_spec = _collect_nbegm_schedule_spec(
+            group_spec, materializer = _collect_nbegm_schedule_spec(
                 context=resolved,
                 budget_target=bound.budget_target,
                 continuous_state=bound.continuous_state,
@@ -1643,7 +1646,7 @@ class NBEGM(OneMarginSolver):
                         probe_schedule=self.probe_schedule,
                     )
                 )
-                statics = _nbegm_ride_along_statics(
+                statics, materializer = _nbegm_ride_along_statics(
                     savings_grid=savings_grid,
                     schedule_spec=group_spec,
                     continuation_plan=plan,
@@ -1695,7 +1698,7 @@ class NBEGM(OneMarginSolver):
                     statics.n_published_jumps > 0
                     and context.regime_name in plan.child_reads
                 )
-                envelope_build = _build_nbegm_envelope_core(
+                envelope_build, materializer = _build_nbegm_envelope_core(
                     savings_grid=savings_grid,
                     schedule_spec=group_spec
                     if materializer is None
@@ -1766,7 +1769,20 @@ class NBEGM(OneMarginSolver):
         ) + sum(
             len(constraint.program.surfaces) for constraint in feasibility_constraints
         )
-        return SolutionKernels(
+        carry_template = None
+        if query_template is None:
+            carry_template, materializer = _owned_ride_along_carry_template(
+                materializer=materializer,
+                liquid_grid=liquid_grid,
+                ride_shape=ride_shape,
+                n_breakpoints=n_carry_breakpoints,
+                # Match `_assemble_ride_carry`'s carry_policy predicate:
+                # continuous-only (no ride discrete action) and jump-free.
+                carry_policy=(
+                    not schedule_spec.discrete_actions and n_carry_breakpoints == 0
+                ),
+            )
+        kernels = SolutionKernels(
             continuation_reader_capabilities=(
                 frozendict(reader_capabilities) if reader_capabilities else None
             ),
@@ -1780,18 +1796,7 @@ class NBEGM(OneMarginSolver):
                 if query_template is not None
                 else _shard_ride_carry_template(
                     state_order=context.state_action_space.state_names,
-                    template=_build_ride_along_carry_template(
-                        materializer=materializer,
-                        liquid_grid=liquid_grid,
-                        ride_shape=ride_shape,
-                        n_breakpoints=n_carry_breakpoints,
-                        # Match `_assemble_ride_carry`'s carry_policy predicate:
-                        # continuous-only (no ride discrete action) and jump-free.
-                        carry_policy=(
-                            not schedule_spec.discrete_actions
-                            and n_carry_breakpoints == 0
-                        ),
-                    ),
+                    template=cast("EGMCarry", carry_template),
                     grids=context.grids,
                     ride_along_state_names=schedule_spec.ride_along_state_names,
                     sharded_state_names=context.sharded_state_names,
@@ -1812,6 +1817,7 @@ class NBEGM(OneMarginSolver):
             ),
             param_checks=tuple(param_checks),
         )
+        return kernels, materializer
 
 
 @dataclass(frozen=True)
@@ -1828,30 +1834,36 @@ class _NBEGMFeasibilityConstraint:
     """The program's surfaces with literal thresholds bound; `None` until bound."""
 
 
-def _bind_nbegm_feasibility_literals(
+def _bind_nbegm_feasibility_literals[M: DatedGenerationMaterializer | None](
     *,
     constraints: tuple[_NBEGMFeasibilityConstraint, ...],
     dtype: DTypeLike,
-    materializer: DatedGenerationMaterializer | None,
-) -> tuple[_NBEGMFeasibilityConstraint, ...]:
-    """Bind every literal threshold at the precision of the kernel being built."""
+    materializer: M,
+) -> tuple[tuple[_NBEGMFeasibilityConstraint, ...], M]:
+    """Bind every literal threshold at the precision of the kernel being built.
 
-    def bind_literal(value: float) -> ScalarFloat:
-        if materializer is None:
-            return jnp.asarray(value, dtype=dtype)
-        return materializer.evaluate_validation(
-            function=functools.partial(jnp.asarray, value, dtype=dtype),
-            arguments=frozendict({}),
+    The constraints come with the owner that holds the bound literals.
+    """
+    bound: list[_NBEGMFeasibilityConstraint] = []
+    for constraint in constraints:
+        surfaces, materializer = bind_feasibility_surfaces(
+            program=constraint.program,
+            bind_literal=functools.partial(_bind_feasibility_literal, dtype=dtype),
+            owner=materializer,
         )
+        bound.append(replace(constraint, bound_surfaces=surfaces))
+    return tuple(bound), materializer
 
-    return tuple(
-        replace(
-            constraint,
-            bound_surfaces=bind_feasibility_surfaces(
-                program=constraint.program, bind_literal=bind_literal
-            ),
-        )
-        for constraint in constraints
+
+def _bind_feasibility_literal[M: DatedGenerationMaterializer | None](
+    *, value: float, owner: M, dtype: DTypeLike
+) -> tuple[ScalarFloat, M]:
+    """Materialize one literal threshold, through the owner when there is one."""
+    if owner is None:
+        return jnp.asarray(value, dtype=dtype), owner
+    return owner.with_validation(
+        function=functools.partial(jnp.asarray, value, dtype=dtype),
+        arguments=frozendict({}),
     )
 
 
@@ -3825,7 +3837,7 @@ def _liquid_affinity_grid_samples(*, grid: Float1D) -> Float1D:
     return jnp.sort(a=jnp.concatenate([grid, midpoints]))
 
 
-def _budget_affinity_check(
+def _budget_affinity_check[M: DatedGenerationMaterializer | None](
     *,
     context: SolverBuildContext,
     coh_dag: Callable[..., FloatND],
@@ -3834,23 +3846,26 @@ def _budget_affinity_check(
     probe_failure: Literal["reject", "assume_declared"],
     probe_schedule: Literal["first_solve", "every_solve", "never"] = "never",
     breakpoint_sources: tuple[_NBEGMSource, ...] = (),
-    materializer: DatedGenerationMaterializer | None = None,
-) -> ParamCheck:
-    """Configure the shared all-branch, resolved-interval affinity preflight."""
-    liquid_grid = (
-        context.grids[liquid_state_name].to_jax()
-        if materializer is None
-        else materializer.materialize_grid(spec=context.grids[liquid_state_name])
-    )
-    liquid_samples = (
-        _liquid_affinity_samples(context=context, liquid_state_name=liquid_state_name)
-        if materializer is None
-        else materializer.evaluate_validation(
+    materializer: M,
+) -> tuple[ParamCheck, M]:
+    """Configure the shared all-branch, resolved-interval affinity preflight.
+
+    The check comes with the owner that holds its grid and samples.
+    """
+    if materializer is None:
+        liquid_grid = context.grids[liquid_state_name].to_jax()
+        liquid_samples = _liquid_affinity_samples(
+            context=context, liquid_state_name=liquid_state_name
+        )
+    else:
+        liquid_grid, materializer = materializer.with_materialized_grid(
+            spec=context.grids[liquid_state_name]
+        )
+        liquid_samples, materializer = materializer.with_validation(
             function=_liquid_affinity_grid_samples,
             arguments=frozendict({"grid": liquid_grid}),
         )
-    )
-    return _deferred_probe(
+    check = _deferred_probe(
         probe=_fail_if_budget_nonaffine_in_liquid,
         regime_name=context.regime_name,
         probe_arguments=_probe_arguments(context=context),
@@ -3863,9 +3878,10 @@ def _budget_affinity_check(
         require_unit_slope=require_unit_slope,
         probe_failure=probe_failure,
     )
+    return check, materializer
 
 
-def _fail_if_budget_nonaffine_in_liquid(  # noqa: C901 - two probes, each with its refusals
+def _fail_if_budget_nonaffine_in_liquid[M: DatedGenerationMaterializer | None](  # noqa: C901 - two probes, each with its refusals
     *,
     coh_dag: Callable[..., FloatND],
     liquid_name: str,
@@ -3877,9 +3893,12 @@ def _fail_if_budget_nonaffine_in_liquid(  # noqa: C901 - two probes, each with i
     breakpoint_sources: tuple[_NBEGMSource, ...] = (),
     probe_failure: Literal["reject", "assume_declared"] = "reject",
     derivative_programs: frozendict[int, _BudgetProbeProgram] | None = None,
-    materializer: DatedGenerationMaterializer | None = None,
-) -> None:
+    materializer: M | None = None,
+) -> M | None:
     """Reject budgets violating affinity or required slope on any live interval.
+
+    Returns the owner, which holds what the successful rungs placed; what a
+    failed rung placed is dropped with its error.
 
     NBEGM reconstructs each declared economic interval from the cash-on-hand value
     and derivative at an interior point. The pure all-jump path reconstructs only
@@ -3897,7 +3916,7 @@ def _fail_if_budget_nonaffine_in_liquid(  # noqa: C901 - two probes, each with i
     """
     arg_names = tuple(inspect.signature(coh_dag).parameters)
     if liquid_name not in arg_names:
-        return
+        return materializer
 
     dtype = canonical_float_dtype()
     tol = max(1e-6, 64.0 * float(jnp.finfo(dtype).eps))
@@ -3914,7 +3933,6 @@ def _fail_if_budget_nonaffine_in_liquid(  # noqa: C901 - two probes, each with i
             arg_names=arg_names, int_arg_values=probe_arguments.int_arg_values
         ),
         derivative_programs=derivative_programs,
-        materializer=materializer,
     )
     unprobeable = functools.partial(
         _fail_unprobeable,
@@ -3924,9 +3942,11 @@ def _fail_if_budget_nonaffine_in_liquid(  # noqa: C901 - two probes, each with i
     )
 
     try:
-        second_derivatives = _evaluate_probe_fill_rungs(
+        second_derivatives, materializer = _evaluate_probe_fill_rungs(
             evaluate=functools.partial(
-                _second_liquid_derivative_magnitudes, probe=probe
+                _second_liquid_derivative_magnitudes,
+                probe=probe,
+                materializer=materializer,
             ),
             materializer=materializer,
         )
@@ -3952,8 +3972,10 @@ def _fail_if_budget_nonaffine_in_liquid(  # noqa: C901 - two probes, each with i
     slopes: tuple[float, ...] | None = None
     if require_unit_slope:
         try:
-            slopes = _evaluate_probe_fill_rungs(
-                evaluate=functools.partial(_liquid_slopes, probe=probe),
+            slopes, materializer = _evaluate_probe_fill_rungs(
+                evaluate=functools.partial(
+                    _liquid_slopes, probe=probe, materializer=materializer
+                ),
                 materializer=materializer,
             )
         except BeartypeException:
@@ -3985,6 +4007,7 @@ def _fail_if_budget_nonaffine_in_liquid(  # noqa: C901 - two probes, each with i
             "mixed step, or keep the jump-only budget additive (unit slope)."
         )
         raise RegimeInitializationError(msg)
+    return materializer
 
 
 @dataclass(frozen=True)
@@ -4276,7 +4299,7 @@ class _ProbeArguments:
             ),
         )
 
-    def fill(
+    def fill[M: DatedGenerationMaterializer | None](
         self,
         *,
         name: str,
@@ -4284,9 +4307,9 @@ class _ProbeArguments:
         array_floats: bool = False,
         array_rank: int = 1,
         leaf_rank: int = 1,
-        materializer: DatedGenerationMaterializer | None = None,
-    ) -> ParamsLeaf:
-        """Build one argument at the given fill level and rung.
+        materializer: M,
+    ) -> tuple[ParamsLeaf, M]:
+        """Build one argument at the given fill level and rung, with its owner.
 
         Raises:
             InvalidParamsError: The probed regime does not supply `name`, and the
@@ -4343,14 +4366,14 @@ class _ProbeFillRung:
     int_overrides: frozendict[str, int]
     """Integer-coded arguments pinned to one grid code each."""
 
-    def argument(
+    def argument[M: DatedGenerationMaterializer | None](
         self,
         *,
         name: str,
         probe_arguments: _ProbeArguments,
-        materializer: DatedGenerationMaterializer | None = None,
-    ) -> ParamsLeaf:
-        """Build one argument of the probed function at this rung."""
+        materializer: M,
+    ) -> tuple[ParamsLeaf, M]:
+        """Build one argument of the probed function at this rung, with its owner."""
         if name in self.int_overrides:
             return evaluate_probe_stage(
                 function=functools.partial(
@@ -4395,7 +4418,9 @@ class _FilledScalarFunction:
             name: (
                 value
                 if name == self.varied_name
-                else self.rung.argument(name=name, probe_arguments=self.probe_arguments)
+                else self.rung.argument(
+                    name=name, probe_arguments=self.probe_arguments, materializer=None
+                )[0]
             )
             for name in self.arg_names
         }
@@ -4432,8 +4457,6 @@ class _LiquidAffinityProbe:
     """The one-at-a-time integer-code overrides every fill is swept over."""
     derivative_programs: frozendict[int, _BudgetProbeProgram] | None = None
     """Model-owned derivatives with current filled arguments supplied dynamically."""
-    materializer: DatedGenerationMaterializer | None = None
-    """Call-local validation owner, never retained by a source core or check."""
 
     def budget_of_liquid(self, *, rung: _ProbeFillRung) -> _FilledScalarFunction:
         """The budget as a scalar function of the liquid state at one rung."""
@@ -4445,10 +4468,13 @@ class _LiquidAffinityProbe:
             rung=rung,
         )
 
-    def resolved_breakpoint(
-        self, *, source: _NBEGMSource, rung: _ProbeFillRung
-    ) -> FloatND:
-        """Resolve one declared breakpoint into its liquid-space value."""
+    def resolved_breakpoint[M: DatedGenerationMaterializer | None](
+        self, *, source: _NBEGMSource, rung: _ProbeFillRung, materializer: M
+    ) -> tuple[FloatND, M]:
+        """Resolve one declared breakpoint into its liquid-space value.
+
+        The value comes with the owner that holds what its stages placed.
+        """
         cell_names = frozenset(
             name
             for name in (
@@ -4457,22 +4483,20 @@ class _LiquidAffinityProbe:
             )
             if name is not None
         )
-        cell = frozendict(
-            {
-                name: rung.argument(
-                    name=name,
-                    probe_arguments=self.probe_arguments,
-                    materializer=self.materializer,
-                )
-                for name in cell_names
-            }
-        )
-        table = rung.argument(
+        cell_values: dict[str, ParamsLeaf] = {}
+        for name in cell_names:
+            cell_values[name], materializer = rung.argument(
+                name=name,
+                probe_arguments=self.probe_arguments,
+                materializer=materializer,
+            )
+        cell = frozendict(cell_values)
+        table, materializer = rung.argument(
             name=source.threshold_param_name,
             probe_arguments=self.probe_arguments,
-            materializer=self.materializer,
+            materializer=materializer,
         )
-        threshold_value = evaluate_probe_stage(
+        threshold_value, materializer = evaluate_probe_stage(
             function=functools.partial(
                 _indexed_threshold_value,
                 subkey=source.threshold_subkey,
@@ -4480,12 +4504,12 @@ class _LiquidAffinityProbe:
                 static_index=source.threshold_static_index,
             ),
             arguments=frozendict({"table": table, "cell": cell}),
-            materializer=self.materializer,
+            materializer=materializer,
         )
-        threshold = evaluate_probe_stage(
+        threshold, materializer = evaluate_probe_stage(
             function=functools.partial(probe_scalar, dtype=self.dtype),
             arguments=frozendict({"value": threshold_value}),
-            materializer=self.materializer,
+            materializer=materializer,
         )
         if source.derived_of_liquid_dag is None:
             return evaluate_probe_stage(
@@ -4495,151 +4519,150 @@ class _LiquidAffinityProbe:
                     dtype=self.dtype,
                 ),
                 arguments=frozendict({"threshold": threshold}),
-                materializer=self.materializer,
+                materializer=materializer,
             )
-        if self.materializer is not None:
+        if materializer is not None:
             raise UnsupportedOperationError(
                 "Cold NB derived-schedule validation is not installed."
             )
 
         dag = source.derived_of_liquid_dag
-        return linear_asset_selection_preimage(
-            z_of_liquid=_FilledScalarFunction(
-                func=dag,
-                arg_names=tuple(inspect.signature(dag).parameters),
-                varied_name=self.liquid_name,
-                probe_arguments=self.probe_arguments,
-                rung=rung,
+        return (
+            linear_asset_selection_preimage(
+                z_of_liquid=_FilledScalarFunction(
+                    func=dag,
+                    arg_names=tuple(inspect.signature(dag).parameters),
+                    varied_name=self.liquid_name,
+                    probe_arguments=self.probe_arguments,
+                    rung=rung,
+                ),
+                threshold=threshold,
+                equality_owner=source.equality_owner,
             ),
-            threshold=threshold,
-            equality_owner=source.equality_owner,
+            materializer,
         )
 
-    def strict_interval_samples(self, *, rung: _ProbeFillRung) -> tuple[FloatND, ...]:
-        """One representable strict interior per live resolved interval."""
+    def strict_interval_samples[M: DatedGenerationMaterializer | None](  # noqa: C901, PLR0912
+        self, *, rung: _ProbeFillRung, materializer: M
+    ) -> tuple[tuple[FloatND, ...], M]:
+        """One representable strict interior per live resolved interval.
+
+        The interiors come with the owner that holds what their stages placed.
+        """
         dtype = self.dtype
-        raw = evaluate_probe_stage(
+        resolved: list[FloatND] = []
+        for source in self.breakpoint_sources:
+            value, materializer = self.resolved_breakpoint(
+                source=source, rung=rung, materializer=materializer
+            )
+            resolved.append(value)
+        raw, materializer = evaluate_probe_stage(
             function=functools.partial(probe_raw_breakpoints, dtype=dtype),
-            arguments=frozendict(
-                {
-                    "values": tuple(
-                        self.resolved_breakpoint(source=source, rung=rung)
-                        for source in self.breakpoint_sources
-                    )
-                }
-            ),
-            materializer=self.materializer,
+            arguments=frozendict({"values": tuple(resolved)}),
+            materializer=materializer,
         )
         # The original raw stage already owns the explicit-dtype empty vector.
         # With no declared boundaries, clamping cannot change any element; keep
         # domain endpoint reads and every strict-interior check below unchanged.
-        clamped = (
-            evaluate_probe_stage(
+        if self.breakpoint_sources:
+            clamped, materializer = evaluate_probe_stage(
                 function=functools.partial(probe_clamped_breakpoints, dtype=dtype),
                 arguments=frozendict({"raw": raw, "liquid_grid": self.liquid_grid}),
-                materializer=self.materializer,
+                materializer=materializer,
             )
-            if self.breakpoint_sources
-            else raw
-        )
-        domain_start = evaluate_probe_stage(
+        else:
+            clamped = raw
+        domain_start, materializer = evaluate_probe_stage(
             function=functools.partial(probe_grid_scalar, index=0, dtype=dtype),
             arguments=frozendict({"grid": self.liquid_grid}),
-            materializer=self.materializer,
+            materializer=materializer,
         )
-        domain_stop = evaluate_probe_stage(
+        domain_stop, materializer = evaluate_probe_stage(
             function=functools.partial(probe_grid_scalar, index=-1, dtype=dtype),
             arguments=frozendict({"grid": self.liquid_grid}),
-            materializer=self.materializer,
+            materializer=materializer,
         )
 
         internal: list[FloatND] = []
-        sorted_values = evaluate_probe_stage(
+        sorted_values, materializer = evaluate_probe_stage(
             function=probe_sorted,
             arguments=frozendict({"values": clamped}),
-            materializer=self.materializer,
+            materializer=materializer,
         )
-        boundaries = (
-            evaluate_probe_stage(
+        if sorted_values.shape[0]:
+            boundaries, materializer = evaluate_probe_stage(
                 function=probe_unstack,
                 arguments=frozendict({"values": sorted_values}),
-                materializer=self.materializer,
+                materializer=materializer,
             )
-            if sorted_values.shape[0]
-            else ()
-        )
+        else:
+            boundaries = ()
         for raw_boundary in boundaries:
-            boundary = evaluate_probe_stage(
+            boundary, materializer = evaluate_probe_stage(
                 function=functools.partial(probe_scalar, dtype=dtype),
                 arguments=frozendict({"value": raw_boundary}),
-                materializer=self.materializer,
+                materializer=materializer,
             )
-            if bool(
-                evaluate_probe_stage(
-                    function=probe_between,
-                    arguments=frozendict(
-                        {
-                            "value": boundary,
-                            "lower": domain_start,
-                            "upper": domain_stop,
-                        }
-                    ),
-                    materializer=self.materializer,
+            between, materializer = evaluate_probe_stage(
+                function=probe_between,
+                arguments=frozendict(
+                    {
+                        "value": boundary,
+                        "lower": domain_start,
+                        "upper": domain_stop,
+                    }
+                ),
+                materializer=materializer,
+            )
+            if not bool(between):
+                continue
+            if internal:
+                distinct, materializer = evaluate_probe_stage(
+                    function=probe_distinct,
+                    arguments=frozendict({"value": boundary, "previous": internal[-1]}),
+                    materializer=materializer,
                 )
-            ) and (
-                not internal
-                or bool(
-                    evaluate_probe_stage(
-                        function=probe_distinct,
-                        arguments=frozendict(
-                            {"value": boundary, "previous": internal[-1]}
-                        ),
-                        materializer=self.materializer,
-                    )
-                )
-            ):
-                internal.append(boundary)
+                if not bool(distinct):
+                    continue
+            internal.append(boundary)
 
         edges = (domain_start, *internal, domain_stop)
         representatives: list[FloatND] = []
         for lower, upper in itertools.pairwise(edges):
-            if not bool(
-                evaluate_probe_stage(
-                    function=probe_greater,
-                    arguments=frozendict({"upper": upper, "lower": lower}),
-                    materializer=self.materializer,
-                )
-            ):
+            greater, materializer = evaluate_probe_stage(
+                function=probe_greater,
+                arguments=frozendict({"upper": upper, "lower": lower}),
+                materializer=materializer,
+            )
+            if not bool(greater):
                 continue
-            midpoint = evaluate_probe_stage(
+            midpoint, materializer = evaluate_probe_stage(
                 function=probe_midpoint,
                 arguments=frozendict({"lower": lower, "upper": upper}),
-                materializer=self.materializer,
+                materializer=materializer,
             )
-            inside = functools.partial(
-                evaluate_probe_stage,
+            inside, materializer = evaluate_probe_stage(
                 function=probe_between,
-                materializer=self.materializer,
+                arguments=frozendict(
+                    {"value": midpoint, "lower": lower, "upper": upper}
+                ),
+                materializer=materializer,
             )
-            if not bool(
-                inside(
-                    arguments=frozendict(
-                        {"value": midpoint, "lower": lower, "upper": upper}
-                    )
-                )
-            ):
-                midpoint = evaluate_probe_stage(
+            if not bool(inside):
+                midpoint, materializer = evaluate_probe_stage(
                     function=probe_nextafter,
                     arguments=frozendict({"lower": lower, "upper": upper}),
-                    materializer=self.materializer,
+                    materializer=materializer,
                 )
-            if not bool(
-                inside(
-                    arguments=frozendict(
-                        {"value": midpoint, "lower": lower, "upper": upper}
-                    )
-                )
-            ):
+            # The original checks the (possibly moved) midpoint a second time.
+            inside, materializer = evaluate_probe_stage(
+                function=probe_between,
+                arguments=frozendict(
+                    {"value": midpoint, "lower": lower, "upper": upper}
+                ),
+                materializer=materializer,
+            )
+            if not bool(inside):
                 msg = (
                     "resolved economic interval has positive width but no "
                     "representable strict interior in the active float dtype: "
@@ -4647,11 +4670,15 @@ class _LiquidAffinityProbe:
                 )
                 raise ValueError(msg)
             representatives.append(midpoint)
-        return tuple(representatives)
+        return tuple(representatives), materializer
 
-    def probe_points(
-        self, *, interval_samples: tuple[FloatND, ...], with_grid_samples: bool
-    ) -> FloatND:
+    def probe_points[M: DatedGenerationMaterializer | None](
+        self,
+        *,
+        interval_samples: tuple[FloatND, ...],
+        with_grid_samples: bool,
+        materializer: M,
+    ) -> tuple[FloatND, M]:
         """Stack one rung's probe points onto a single batched axis."""
         return evaluate_probe_stage(
             function=functools.partial(
@@ -4663,46 +4690,45 @@ class _LiquidAffinityProbe:
                     "interval_samples": interval_samples,
                 }
             ),
-            materializer=self.materializer,
+            materializer=materializer,
         )
 
-    def liquid_derivative(
-        self, *, order: int, points: FloatND, rung: _ProbeFillRung
-    ) -> FloatND:
+    def liquid_derivative[M: DatedGenerationMaterializer | None](
+        self, *, order: int, points: FloatND, rung: _ProbeFillRung, materializer: M
+    ) -> tuple[FloatND, M]:
         """Evaluate the order-th liquid derivative at every probe point at once.
 
         Everything the budget reads other than the liquid state is constant for a
         given rung, so the whole rung is one compiled, vectorized call rather than
-        one traced call per point.
+        one traced call per point. The derivatives come with the owner.
         """
         if self.derivative_programs is not None:
-            arguments = frozendict(
-                {
-                    name: rung.argument(
+            filled: dict[str, ParamsLeaf] = {}
+            for name in self.arg_names:
+                if name != self.liquid_name:
+                    filled[name], materializer = rung.argument(
                         name=name,
                         probe_arguments=self.probe_arguments,
-                        materializer=self.materializer,
+                        materializer=materializer,
                     )
-                    for name in self.arg_names
-                    if name != self.liquid_name
-                }
-            )
             return evaluate_probe_stage(
                 function=functools.partial(
                     _evaluate_liquid_probe_program,
                     program=self.derivative_programs[order],
                 ),
-                arguments=frozendict({"points": points, "arguments": arguments}),
-                materializer=self.materializer,
+                arguments=frozendict(
+                    {"points": points, "arguments": frozendict(filled)}
+                ),
+                materializer=materializer,
             )
-        if self.materializer is not None:
+        if materializer is not None:
             raise UnsupportedOperationError(
                 "Owned NB probes require the original prepared derivative programs."
             )
         derivative: Callable[[FloatND], FloatND] = self.budget_of_liquid(rung=rung)
         for _ in range(order):
             derivative = jax.grad(derivative)
-        return jax.jit(jax.vmap(derivative))(points)
+        return jax.jit(jax.vmap(derivative))(points), materializer
 
 
 def _fail_unprobeable(
@@ -4736,17 +4762,19 @@ def _fail_unprobeable(
     ) from probe_error
 
 
-def _second_liquid_derivative_magnitudes(
+def _second_liquid_derivative_magnitudes[M: DatedGenerationMaterializer | None](
     *,
     array_floats: bool,
     array_rank: int,
     leaf_rank: int,
     probe: _LiquidAffinityProbe,
-) -> tuple[float, ...]:
+    materializer: M,
+) -> tuple[tuple[float, ...], M]:
     """Absolute second liquid derivatives at every probe point of one fill rung.
 
     Sweeps the constant fills and the integer-code overrides, probing the grid
-    samples together with each resolved interval's strict interior.
+    samples together with each resolved interval's strict interior. The values
+    come with the owner that holds what the rung placed.
     """
     values: list[float] = []
     for fill in (1.0, 3.0):
@@ -4758,28 +4786,38 @@ def _second_liquid_derivative_magnitudes(
                 leaf_rank=leaf_rank,
                 int_overrides=overrides,
             )
-            interval_samples = probe.strict_interval_samples(rung=rung)
-            points = probe.probe_points(
-                interval_samples=interval_samples, with_grid_samples=True
+            interval_samples, materializer = probe.strict_interval_samples(
+                rung=rung, materializer=materializer
+            )
+            points, materializer = probe.probe_points(
+                interval_samples=interval_samples,
+                with_grid_samples=True,
+                materializer=materializer,
             )
             if points.size == 0:
                 continue
-            second = probe.liquid_derivative(order=2, points=points, rung=rung)
+            second, materializer = probe.liquid_derivative(
+                order=2, points=points, rung=rung, materializer=materializer
+            )
             for value in jax.device_get(second).tolist():
                 if not math.isfinite(value):
                     raise ValueError("non-finite second derivative")
                 values.append(abs(value))
-    return tuple(values)
+    return tuple(values), materializer
 
 
-def _liquid_slopes(
+def _liquid_slopes[M: DatedGenerationMaterializer | None](
     *,
     array_floats: bool,
     array_rank: int,
     leaf_rank: int,
     probe: _LiquidAffinityProbe,
-) -> tuple[float, ...]:
-    """Liquid slopes at every resolved interval's strict interior of one rung."""
+    materializer: M,
+) -> tuple[tuple[float, ...], M]:
+    """Liquid slopes at every resolved interval's strict interior of one rung.
+
+    The slopes come with the owner that holds what the rung placed.
+    """
     slopes: list[float] = []
     for fill in (1.0, 3.0):
         for overrides in probe.int_sweeps:
@@ -4790,18 +4828,24 @@ def _liquid_slopes(
                 leaf_rank=leaf_rank,
                 int_overrides=overrides,
             )
-            interval_samples = probe.strict_interval_samples(rung=rung)
-            points = probe.probe_points(
-                interval_samples=interval_samples, with_grid_samples=False
+            interval_samples, materializer = probe.strict_interval_samples(
+                rung=rung, materializer=materializer
+            )
+            points, materializer = probe.probe_points(
+                interval_samples=interval_samples,
+                with_grid_samples=False,
+                materializer=materializer,
             )
             if points.size == 0:
                 continue
-            first = probe.liquid_derivative(order=1, points=points, rung=rung)
+            first, materializer = probe.liquid_derivative(
+                order=1, points=points, rung=rung, materializer=materializer
+            )
             for slope in jax.device_get(first).tolist():
                 if not math.isfinite(slope):
                     raise ValueError("non-finite first derivative")
                 slopes.append(slope)
-    return tuple(slopes)
+    return tuple(slopes), materializer
 
 
 # Consumption values the single-power probe reads the flow at.
@@ -4838,7 +4882,8 @@ def _flow_of_consumption(
                 array_floats=array_floats,
                 array_rank=array_rank,
                 leaf_rank=leaf_rank,
-            )
+                materializer=None,
+            )[0]
         )
         for name in arg_names
     }
@@ -5017,8 +5062,10 @@ class _DeferredProbe:
     one entry is built by that draw's evaluation.
     """
 
-    probe: Callable[..., None]
-    """The probe, called with the regime name, completed fills, and `bound`."""
+    probe: Callable[..., DatedGenerationMaterializer | None]
+    """The probe, called with the regime name, completed fills, and `bound`.
+
+    It returns the owner it was given (none without one)."""
 
     regime_name: RegimeName
     """Name of the regime whose params complete the fills."""
@@ -5041,30 +5088,55 @@ class _DeferredProbe:
         """Evaluate the probe on this draw when the schedule asks for it."""
         self.evaluate(flat_params=flat_params, materializer=None)
 
-    def evaluate(
+    def evaluate[M: DatedGenerationMaterializer | None](
         self,
         *,
         flat_params: FlatParams,
-        materializer: DatedGenerationMaterializer | None,
-    ) -> None:
-        """Keep the same schedule/check identity with an optional call-local owner."""
+        materializer: M,
+    ) -> M:
+        """Keep the same schedule/check identity with an optional call-local owner.
+
+        Returns the owner, which holds what the probe placed. Without an owner a
+        `first_solve` probe runs single-flight inside `passed`. With one, a draw
+        that finds `passed` set places nothing; a draw that does not evaluates
+        outside the cache with its owner and then publishes the pass, so two
+        concurrent first draws may both evaluate.
+        """
         if self.probe_schedule == "never":
-            return
-        evaluate = functools.partial(
-            self._evaluate, flat_params=flat_params, materializer=materializer
+            return materializer
+        if self.probe_schedule == "first_solve" and materializer is None:
+            self.passed.get_or_build(
+                key=True,
+                build=functools.partial(
+                    self._passed_without_owner, flat_params=flat_params
+                ),
+            )
+            return materializer
+        if self.probe_schedule == "first_solve" and self.passed.get(True) is not None:
+            return materializer
+        passed, materializer = self._evaluate(
+            flat_params=flat_params, materializer=materializer
         )
         if self.probe_schedule == "first_solve":
-            self.passed.get_or_build(key=True, build=evaluate)
-        else:
-            evaluate()
+            self.passed.get_or_build_outside_lock(
+                key=True, build=functools.partial(_passed, value=passed)
+            )
+        return materializer
 
-    def _evaluate(
+    def _passed_without_owner(self, *, flat_params: FlatParams) -> bool:
+        """Evaluate the probe on this draw without an owner."""
+        return self._evaluate(flat_params=flat_params, materializer=None)[0]
+
+    def _evaluate[M: DatedGenerationMaterializer | None](
         self,
         *,
         flat_params: FlatParams,
-        materializer: DatedGenerationMaterializer | None,
-    ) -> bool:
-        """Evaluate the probe on this draw; return `True` when it passed."""
+        materializer: M,
+    ) -> tuple[bool, M]:
+        """Evaluate the probe on this draw; return `True` when it passed.
+
+        The verdict comes with the owner that holds what the probe placed.
+        """
         if (
             materializer is not None
             and self.probe is not _fail_if_budget_nonaffine_in_liquid
@@ -5074,15 +5146,28 @@ class _DeferredProbe:
             raise UnsupportedOperationError(
                 "Owned NB validation requires the original scalar affinity probe."
             )
-        self.probe(
+        if materializer is None:
+            self.probe(
+                regime_name=self.regime_name,
+                probe_arguments=self.probe_arguments.with_params(
+                    flat_params=flat_params, regime_name=self.regime_name
+                ),
+                **self.bound,
+            )
+            return True, materializer
+        owner = self.probe(
             regime_name=self.regime_name,
             probe_arguments=self.probe_arguments.with_params(
                 flat_params=flat_params, regime_name=self.regime_name
             ),
             **self.bound,
-            **({} if materializer is None else {"materializer": materializer}),
+            materializer=materializer,
         )
-        return True
+        return True, cast("M", owner)
+
+
+def _passed(*, value: bool) -> bool:
+    return value
 
 
 def _same_leaf(*, left: ParamsLeaf, right: ParamsLeaf) -> bool:
@@ -5583,7 +5668,9 @@ def _int_probe_arg_values(
     )
 
 
-def _fail_if_liquid_reading_next_state_varies_within_interval(
+def _fail_if_liquid_reading_next_state_varies_within_interval[
+    M: DatedGenerationMaterializer | None
+](
     *,
     continuation_plan: ContinuationPlan,
     liquid_name: str,
@@ -5591,9 +5678,11 @@ def _fail_if_liquid_reading_next_state_varies_within_interval(
     probe_arguments: _ProbeArguments,
     probe_failure: Literal["reject", "assume_declared"] = "reject",
     derivative_programs: frozendict[_ContinuationLaw, _LawProbeProgram] | None = None,
-    materializer: DatedGenerationMaterializer | None = None,
-) -> None:
+    materializer: M | None = None,
+) -> M | None:
     """Reject a carried-state law that varies smoothly in the liquid state.
+
+    Returns the owner, which holds what the successful rungs placed.
 
     When a carried state's law of motion reads the current liquid (Euler) state,
     NBEGM binds the liquid state to each interval's node and reuses that
@@ -5624,7 +5713,7 @@ def _fail_if_liquid_reading_next_state_varies_within_interval(
             continuation_plan.child_reads[name].euler_state_func,
         )
     ):
-        worst = _max_abs_first_liquid_derivative(
+        worst, materializer = _max_abs_first_liquid_derivative(
             func=next_state_func,
             liquid_name=liquid_name,
             regime_name=regime_name,
@@ -5649,7 +5738,7 @@ def _fail_if_liquid_reading_next_state_varies_within_interval(
     # The regime-transition probabilities enter the continuation the same way: the
     # target blend must be constant within each declared interval for the
     # midpoint-bound row to be exact across the interval.
-    worst = _max_abs_first_liquid_derivative(
+    worst, materializer = _max_abs_first_liquid_derivative(
         func=continuation_plan.compute_regime_transition_probs,
         liquid_name=liquid_name,
         regime_name=regime_name,
@@ -5670,9 +5759,10 @@ def _fail_if_liquid_reading_next_state_varies_within_interval(
             "transition independent of the current liquid state."
         )
         raise RegimeInitializationError(msg)
+    return materializer
 
 
-def _max_abs_first_liquid_derivative(
+def _max_abs_first_liquid_derivative[M: DatedGenerationMaterializer | None](
     *,
     func: _ContinuationLaw,
     liquid_name: str,
@@ -5680,18 +5770,19 @@ def _max_abs_first_liquid_derivative(
     probe_arguments: _ProbeArguments,
     probe_failure: Literal["reject", "assume_declared"],
     derivative_programs: frozendict[_ContinuationLaw, _LawProbeProgram] | None = None,
-    materializer: DatedGenerationMaterializer | None = None,
-) -> float | None:
+    materializer: M,
+) -> tuple[float | None, M]:
     """Largest absolute liquid derivative of `func` over the probe's fills.
 
     The composed law returns the child's whole carried-state vector, so the
     Jacobian in the liquid argument is probed and the max taken over all outputs.
     `None` when the law does not read the liquid state, or when it cannot be
-    differentiated and the model author asserts constancy.
+    differentiated and the model author asserts constancy. The value comes with
+    the owner, which holds what the successful rung placed.
     """
     arg_names = tuple(inspect.signature(func).parameters)
     if liquid_name not in arg_names:
-        return None
+        return None, materializer
 
     try:
         return _evaluate_probe_fill_rungs(
@@ -5731,7 +5822,7 @@ def _max_abs_first_liquid_derivative(
                 "solve against an independent reference.",
                 stacklevel=2,
             )
-            return None
+            return None, materializer
         raise RegimeInitializationError(
             msg + " Restructure the law so it evaluates on scalar inputs "
             "(use `jnp.where` instead of Python branches), set "
@@ -5759,7 +5850,7 @@ class _PositionalCall:
         return self.func(**dict(zip(self.arg_names, args, strict=True)))
 
 
-def _worst_liquid_jacobian(
+def _worst_liquid_jacobian[M: DatedGenerationMaterializer | None](
     *,
     array_floats: bool,
     array_rank: int,
@@ -5769,15 +5860,18 @@ def _worst_liquid_jacobian(
     liquid_pos: int,
     probe_arguments: _ProbeArguments,
     program: _LawProbeProgram | None = None,
-    materializer: DatedGenerationMaterializer | None = None,
-) -> float:
-    """Largest absolute liquid-Jacobian entry over one fill rung's assignments."""
+    materializer: M,
+) -> tuple[float, M]:
+    """Largest absolute liquid-Jacobian entry over one fill rung's assignments.
+
+    The value comes with the owner that holds what the rung placed.
+    """
     if materializer is not None and program is None:
         raise UnsupportedOperationError(
             "Owned NB probes require the original prepared derivative programs."
         )
     worst = 0.0
-    samples = evaluate_probe_stage(
+    samples, materializer = evaluate_probe_stage(
         function=functools.partial(probe_law_samples, values=_LIQUID_PROBE_POINTS),
         arguments=frozendict({}),
         materializer=materializer,
@@ -5790,27 +5884,31 @@ def _worst_liquid_jacobian(
     )
     for fills in _fill_assignments(len(arg_names)):
         for overrides in sweeps:
-            args: tuple[ParamsLeaf, ...] = tuple(
-                probe_arguments.fill(
-                    name=name,
-                    fill=fill,
-                    array_floats=array_floats,
-                    array_rank=array_rank,
-                    leaf_rank=leaf_rank,
-                    materializer=materializer,
-                )
-                if name not in overrides
-                else evaluate_probe_stage(
-                    function=functools.partial(probe_int_fill, value=overrides[name]),
-                    arguments=frozendict({}),
-                    materializer=materializer,
-                )
-                for name, fill in zip(arg_names, fills, strict=True)
-            )
+            filled: list[ParamsLeaf] = []
+            for name, fill in zip(arg_names, fills, strict=True):
+                if name not in overrides:
+                    arg, materializer = probe_arguments.fill(
+                        name=name,
+                        fill=fill,
+                        array_floats=array_floats,
+                        array_rank=array_rank,
+                        leaf_rank=leaf_rank,
+                        materializer=materializer,
+                    )
+                else:
+                    arg, materializer = evaluate_probe_stage(
+                        function=functools.partial(
+                            probe_int_fill, value=overrides[name]
+                        ),
+                        arguments=frozendict({}),
+                        materializer=materializer,
+                    )
+                filled.append(arg)
+            args = tuple(filled)
             # Every argument but the liquid one is constant for this rung,
             # so all probe points go through one compiled, vectorized call.
-            jac = (
-                evaluate_probe_stage(
+            if program is not None:
+                jac, materializer = evaluate_probe_stage(
                     function=functools.partial(
                         _evaluate_liquid_probe_program, program=program
                     ),
@@ -5830,8 +5928,8 @@ def _worst_liquid_jacobian(
                     ),
                     materializer=materializer,
                 )
-                if program is not None
-                else jax.jit(
+            else:
+                jac = jax.jit(
                     jax.vmap(
                         jax.jacfwd(
                             _bind_all_but_liquid(
@@ -5842,7 +5940,6 @@ def _worst_liquid_jacobian(
                         )
                     )
                 )(samples)
-            )
             leaves = jax.tree_util.tree_leaves(jac)
             worst = max(
                 [
@@ -5856,7 +5953,7 @@ def _worst_liquid_jacobian(
                     ),
                 ]
             )
-    return worst
+    return worst, materializer
 
 
 def _fill_assignments(n_args: int) -> tuple[tuple[float, ...], ...]:
@@ -5872,7 +5969,7 @@ def _fill_assignments(n_args: int) -> tuple[tuple[float, ...], ...]:
     return (constant_1, constant_3, ramp_up, ramp_down)
 
 
-def _collect_nbegm_schedule_spec(
+def _collect_nbegm_schedule_spec[M: DatedGenerationMaterializer | None](
     *,
     context: SolverBuildContext,
     budget_target: FunctionName,
@@ -5880,9 +5977,11 @@ def _collect_nbegm_schedule_spec(
     consumption_action_name: ActionName,
     probe_failure: Literal["reject", "assume_declared"] = "reject",
     probe_schedule: Literal["first_solve", "every_solve", "never"] = "never",
-    materializer: DatedGenerationMaterializer | None = None,
-) -> _NBEGMScheduleSpec:
+    materializer: M,
+) -> tuple[_NBEGMScheduleSpec, M]:
     """Collect a regime's piecewise-affine schedules into one breakpoint partition.
+
+    The spec comes with the owner that holds what its affinity check placed.
 
     A regime may declare several schedules, each bracketing on its own monotone
     income variable (taxable income, MAGI, …); every threshold becomes a
@@ -6003,7 +6102,7 @@ def _collect_nbegm_schedule_spec(
     )
     breakpoint_kinds = tuple(bp.kind for bp in first_breakpoints)
     all_kinds = tuple(bp.kind for schedule in schedules for bp in schedule.breakpoints)
-    affinity_check = _budget_affinity_check(
+    affinity_check, materializer = _budget_affinity_check(
         context=context,
         coh_dag=coh_dag,
         liquid_state_name=liquid_state_name,
@@ -6019,7 +6118,7 @@ def _collect_nbegm_schedule_spec(
         probe_schedule=probe_schedule,
         materializer=materializer,
     )
-    return _NBEGMScheduleSpec(
+    spec = _NBEGMScheduleSpec(
         param_checks=(affinity_check,),
         coh_of_liquid_dag=coh_dag,
         coh_param_names=coh_param_names,
@@ -6034,6 +6133,7 @@ def _collect_nbegm_schedule_spec(
         discount_factor_dag=discount_factor_dag,
         discrete_actions=discrete_actions,
     )
+    return spec, materializer
 
 
 def _derived_variable_dag(
@@ -6788,11 +6888,11 @@ def _solve_ride_along_cell_step(
     )
 
 
-def _ride_along_jump_config(
+def _ride_along_jump_config[M: DatedGenerationMaterializer | None](
     *,
     kinds: tuple[str, ...],
-    materializer: DatedGenerationMaterializer | None = None,
-) -> tuple[BoolND, int, bool, tuple[JumpPosition, ...], bool]:
+    materializer: M,
+) -> tuple[tuple[BoolND, int, bool, tuple[JumpPosition, ...], bool], M]:
     """Derive the merged partition's jump statics from the declared breakpoint kinds.
 
     Returns the per-breakpoint jump flags, the static jump count, whether any jump
@@ -6808,33 +6908,31 @@ def _ride_along_jump_config(
     """
     jump_flags = tuple(kind == "jump" for kind in kinds)
     n_jumps = sum(jump_flags)
-    static_jump_positions = tuple(
-        (
-            jnp.asarray(index, dtype=jnp.int32)
-            if materializer is None
-            else materializer.evaluate_validation(
+    positions: list[JumpPosition] = []
+    for index, is_jump in enumerate(jump_flags):
+        if not is_jump:
+            continue
+        if materializer is None:
+            position = jnp.asarray(index, dtype=jnp.int32)
+        else:
+            position, materializer = materializer.with_validation(
                 function=functools.partial(jnp.asarray, index, dtype=jnp.int32),
                 arguments=frozendict({}),
             )
-        )
-        for index, is_jump in enumerate(jump_flags)
-        if is_jump
-    )
+        positions.append(position)
+    static_jump_positions = tuple(positions)
     dynamic_jumps = 0 < n_jumps < len(kinds)
+    if materializer is None:
+        flags = jnp.asarray(jump_flags, dtype=bool)
+    else:
+        flags, materializer = materializer.with_validation(
+            function=functools.partial(jnp.asarray, jump_flags, dtype=bool),
+            arguments=frozendict({}),
+        )
+    # dtype pinned so the zero-breakpoint (empty) case stays boolean.
     return (
-        # dtype pinned so the zero-breakpoint (empty) case stays boolean.
-        (
-            jnp.asarray(jump_flags, dtype=bool)
-            if materializer is None
-            else materializer.evaluate_validation(
-                function=functools.partial(jnp.asarray, jump_flags, dtype=bool),
-                arguments=frozendict({}),
-            )
-        ),
-        n_jumps,
-        n_jumps > 0,
-        static_jump_positions,
-        dynamic_jumps,
+        (flags, n_jumps, n_jumps > 0, static_jump_positions, dynamic_jumps),
+        materializer,
     )
 
 
@@ -7014,7 +7112,7 @@ class _NBEGMRideAlongStatics:
         return self.n_jumps if self.publish_jump_topology else 0
 
 
-def _nbegm_ride_along_statics(
+def _nbegm_ride_along_statics[M: DatedGenerationMaterializer | None](
     *,
     savings_grid: Float1D,
     schedule_spec: _NBEGMScheduleSpec,
@@ -7026,9 +7124,11 @@ def _nbegm_ride_along_statics(
     stochastic_node_width: int | None = None,
     publish_jump_topology: bool = True,
     co_map_state_names: tuple[StateName, ...] = (),
-    materializer: DatedGenerationMaterializer | None = None,
-) -> _NBEGMRideAlongStatics:
+    materializer: M,
+) -> tuple[_NBEGMRideAlongStatics, M]:
     """Derive the static config of the ride-along tile-local core.
+
+    The config comes with the owner that holds its jump literals.
 
     Partitions the schedule's breakpoints, classifies the jump structure, and reads
     each component DAG's argument names (utility, cash-on-hand, discount factor) into
@@ -7043,8 +7143,11 @@ def _nbegm_ride_along_statics(
             "with a ride-along co-state is a later slice."
         )
         raise RegimeInitializationError(msg)
+    jump_config, materializer = _ride_along_jump_config(
+        kinds=kinds, materializer=materializer
+    )
     jump_flags_arr, n_jumps, has_jump, static_jump_positions, dynamic_jumps = (
-        _ride_along_jump_config(kinds=kinds, materializer=materializer)
+        jump_config
     )
 
     liquid_name = schedule_spec.liquid_state_name
@@ -7182,7 +7285,7 @@ def _nbegm_ride_along_statics(
                 continuation_action_names=continuation_action_names,
             )
         )
-    return _NBEGMRideAlongStatics(
+    statics = _NBEGMRideAlongStatics(
         sources=sources,
         jump_flags_arr=jump_flags_arr,
         n_jumps=n_jumps,
@@ -7223,6 +7326,7 @@ def _nbegm_ride_along_statics(
         continuation_representatives=continuation_representatives,
         co_map_state_names=co_map_ride_names,
     )
+    return statics, materializer
 
 
 def _nbegm_cell_breakpoints(
@@ -9347,7 +9451,7 @@ class _NBEGMEnvelopeBuild:
     """Jump preimages plus feasibility boundaries each carry row publishes."""
 
 
-def _build_nbegm_envelope_core(
+def _build_nbegm_envelope_core[M: DatedGenerationMaterializer | None](
     *,
     savings_grid: Float1D,
     schedule_spec: _NBEGMScheduleSpec,
@@ -9357,8 +9461,8 @@ def _build_nbegm_envelope_core(
     query_model: NBEGMQueryModel | None = None,
     current_floor: _NBEGMFloor | None = None,
     current_predicates: tuple[Callable[..., BoolND], ...] | None = None,
-    materializer: DatedGenerationMaterializer | None = None,
-) -> _NBEGMEnvelopeBuild:
+    materializer: M,
+) -> tuple[_NBEGMEnvelopeBuild, M]:
     """Build the EGM/envelope half of the ride-along solve.
 
     Per ride-along cell this re-derives the budget schedule, discount factor, and
@@ -9377,30 +9481,26 @@ def _build_nbegm_envelope_core(
     # closed form to invert and its root is always bracketed numerically. The
     # clamped near-zero-marginal corner whose root exceeds the bracket lands far to
     # the right and is discarded by the upper envelope.
-    action_upper = (
-        newton_action_ceiling(savings_grid)
-        if materializer is None
-        else materializer.evaluate_validation(
+    if materializer is None:
+        action_upper = newton_action_ceiling(savings_grid)
+        action_lower = jnp.asarray(NEWTON_ACTION_FLOOR, dtype=action_upper.dtype)
+    else:
+        action_upper, materializer = materializer.with_validation(
             function=newton_action_ceiling,
             arguments=frozendict({"scale_grid": savings_grid}),
         )
-    )
-    action_lower = (
-        jnp.asarray(NEWTON_ACTION_FLOOR, dtype=action_upper.dtype)
-        if materializer is None
-        else materializer.evaluate_validation(
+        action_lower, materializer = materializer.with_validation(
             function=functools.partial(
                 jnp.asarray, NEWTON_ACTION_FLOOR, dtype=action_upper.dtype
             ),
             arguments=frozendict({}),
         )
-    )
 
     n_feasibility_boundaries = sum(
         len(constraint.program.surfaces) for constraint in feasibility_constraints
     )
     n_published_boundaries = statics.n_published_jumps + n_feasibility_boundaries
-    return _NBEGMEnvelopeBuild(
+    envelope_build = _NBEGMEnvelopeBuild(
         bind_cell=_NBEGMCellBinder(
             savings_grid=savings_grid,
             schedule_spec=schedule_spec,
@@ -9424,6 +9524,7 @@ def _build_nbegm_envelope_core(
         ),
         n_published_boundaries=n_published_boundaries,
     )
+    return envelope_build, materializer
 
 
 class _NBEGMCellGrid(NamedTuple):
@@ -10335,7 +10436,8 @@ def _collect_nbegm_discrete_spec(
         require_unit_slope=False,
         probe_failure=probe_failure,
         probe_schedule=probe_schedule,
-    )
+        materializer=None,
+    )[0]
     return _NBEGMDiscreteSpec(
         coh_of_liquid_dag=coh_dag,
         coh_param_names=coh_param_names,
@@ -10427,7 +10529,8 @@ def _collect_nbegm_schedule_discrete_spec(
         ),
         probe_failure=probe_failure,
         probe_schedule=probe_schedule,
-    )
+        materializer=None,
+    )[0]
     return _NBEGMScheduleDiscreteSpec(
         coh_of_liquid_action_dag=coh_dag,
         coh_param_names=coh_param_names,
@@ -10979,7 +11082,8 @@ def _build_nbegm_single_axis_group(
             consumption_action_name=solver.continuous_action,
             probe_failure=solver.probe_failure,
             probe_schedule=solver.probe_schedule,
-        )
+            materializer=None,
+        )[0]
         core = _build_nbegm_continuous_core(
             savings_grid=savings_grid,
             functions=context.functions,
@@ -11217,13 +11321,45 @@ def _shard_ride_carry_template(
     )
 
 
+def _owned_ride_along_carry_template[M: DatedGenerationMaterializer | None](
+    *,
+    liquid_grid: Float1D,
+    ride_shape: tuple[int, ...],
+    n_breakpoints: int,
+    carry_policy: bool,
+    materializer: M,
+) -> tuple[EGMCarry, M]:
+    """Build the ride-along carry template through an optional owner.
+
+    The template comes with the owner that holds it.
+    """
+    if materializer is None:
+        return (
+            _build_ride_along_carry_template(
+                liquid_grid=liquid_grid,
+                ride_shape=ride_shape,
+                n_breakpoints=n_breakpoints,
+                carry_policy=carry_policy,
+            ),
+            materializer,
+        )
+    return materializer.with_validation(
+        function=functools.partial(
+            _build_ride_along_carry_template,
+            ride_shape=ride_shape,
+            n_breakpoints=n_breakpoints,
+            carry_policy=carry_policy,
+        ),
+        arguments=frozendict({"liquid_grid": liquid_grid}),
+    )
+
+
 def _build_ride_along_carry_template(
     *,
     liquid_grid: Float1D,
     ride_shape: tuple[int, ...],
     n_breakpoints: int,
     carry_policy: bool,
-    materializer: DatedGenerationMaterializer | None = None,
 ) -> EGMCarry:
     """Build the all-finite case-piece carry template with ride-along axes leading.
 
@@ -11243,16 +11379,6 @@ def _build_ride_along_carry_template(
     # against this template) would have a different pytree than the runtime
     # carry. The NNBEGM collapse strips its own runtime leaf, so its
     # outer continuation stays policy-free against its own template.
-    if materializer is not None:
-        return materializer.evaluate_validation(
-            function=functools.partial(
-                _build_ride_along_carry_template,
-                ride_shape=ride_shape,
-                n_breakpoints=n_breakpoints,
-                carry_policy=carry_policy,
-            ),
-            arguments=frozendict({"liquid_grid": liquid_grid}),
-        )
     row = jnp.concatenate(
         [liquid_grid, jnp.repeat(liquid_grid[-1:], 2 * n_breakpoints)]
     )

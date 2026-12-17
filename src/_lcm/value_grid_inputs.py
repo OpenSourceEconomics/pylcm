@@ -20,7 +20,8 @@ from jax.typing import ArrayLike
 
 from _lcm.grids.discrete import MISSING_CAT_CODE
 from _lcm.typing import DiscreteGridValue, RegimeName, RegimeNamesToIds
-from _lcm.utils.containers import by_position, unique_in_order
+from _lcm.utils.containers import by_position, in_message_order, unique_in_order
+from _lcm.utils.error_messages import format_messages
 from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
 from lcm.regime import Regime as UserRegime
@@ -169,6 +170,23 @@ def encode_initial_values(
         if "regime_id" in initial_conditions
         else None
     )
+    if use_categorical_codes:
+        categoricals = tuple(
+            name
+            for name in in_message_order(frozenset(initial_conditions))
+            if _is_categorical(initial_conditions[name])
+        )
+        if categoricals:
+            raise error_type(
+                format_messages(
+                    tuple(
+                        f"initial_conditions[{name!r}]: with "
+                        "`use_categorical_codes=True` give integer codes, not a "
+                        "Categorical."
+                        for name in categoricals
+                    )
+                )
+            )
     encoded: dict[str, Array | np.ndarray] = {}
     for name, values in initial_conditions.items():
         label = f"initial_conditions[{name!r}]"
@@ -177,11 +195,6 @@ def encode_initial_values(
             for regime_name, regime_grids in grids.items()
             if name in regime_grids
         }
-        if use_categorical_codes and _is_categorical(values):
-            raise error_type(
-                f"{label}: with `use_categorical_codes=True` give integer codes, "
-                "not a Categorical."
-            )
         if use_categorical_codes or not holders:
             encoded[name] = (
                 np.asarray(values)

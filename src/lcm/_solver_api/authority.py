@@ -2,16 +2,15 @@
 canonicalization, and lazy canonical entries."""
 
 import dataclasses
-import functools
 import weakref
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from threading import RLock
 from types import GetSetDescriptorType, MemberDescriptorType
 from typing import (
     Literal,
     Protocol,
+    Self,
     SupportsIndex,
     cast,
     runtime_checkable,
@@ -184,7 +183,8 @@ class ArtifactAuthority:
     """Whether every successful solve must retain the payload."""
 
     def __post_init__(self) -> None:  # noqa: C901, PLR0912, PLR0915
-        _assert_artifact_authority_unbound(self)
+        _fail_if_bound(self)
+        object.__setattr__(self, _BINDING, _Initializing.MARK)
         if type(self.descriptor) is not ArtifactDescriptor:
             raise TypeError("ArtifactAuthority.descriptor must be exact.")
         if not isinstance(self.payload_runtime_type, type):
@@ -302,12 +302,13 @@ class ArtifactAuthority:
             )
             public_template_leaves = template_snapshot.leaves
             template = template_snapshot.payload
-            template_snapshot = _rebuild_cached_artifact_template(
+            template_snapshot, _ = _rebuild_cached_artifact_template(
                 template=template,
                 snapshot=template_snapshot,
                 payload_runtime_type=self.payload_runtime_type,
                 containers=containers,
                 leaves=leaves,
+                array_copier=None,
             )
         _fail_if_leaf_descriptors_differ(
             descriptor=self.descriptor,
@@ -323,10 +324,14 @@ class ArtifactAuthority:
         object.__setattr__(self, "action_roles", action_roles)
         object.__setattr__(self, "categorical_domains", categories)
         object.__setattr__(self, "template", template)
-        _bind_artifact_authority_template(
-            authority=self,
-            snapshot=template_snapshot,
-            public_template_leaves=public_template_leaves,
+        object.__setattr__(
+            self,
+            _BINDING,
+            _template_binding(
+                authority=self,
+                snapshot=template_snapshot,
+                public_template_leaves=public_template_leaves,
+            ),
         )
 
     def __copy__(self) -> ArtifactAuthority:
@@ -362,7 +367,7 @@ class ArtifactAuthority:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _ArtifactAuthorityTemplateBinding:
-    """Private write-once template binding for one live authority identity."""
+    """Private write-once template binding an authority holds from construction."""
 
     authority_ref: weakref.ReferenceType[ArtifactAuthority]
     template: ArtifactPayload | None
@@ -380,95 +385,33 @@ def _sealed_mapping[K, V](value: frozendict[K, V]) -> frozendict[K, V]:
     return value
 
 
-# Both registries are frozen snapshots that writers replace under the lock, so a
-# reader never sees one mid-update. The lock stays reentrant: a weakref callback
-# runs at collection time, which can come while this thread holds it.
-_ARTIFACT_AUTHORITY_TEMPLATE_LOCK = RLock()
-_ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS: frozendict[
-    int, _ArtifactAuthorityTemplateBinding
-] = frozendict()
-_ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING: frozendict[
-    int, weakref.ReferenceType[ArtifactAuthority]
-] = frozendict()
+# The attribute under which an authority holds its template binding. Not a
+# field: equality, hashing, `dataclasses.replace` and copies do not see it.
+_BINDING = "_lcm_template_binding"
 
 
-def _without_identity[V](
-    *, registry: frozendict[int, V], identity: int
-) -> frozendict[int, V]:
-    """Return `registry` without the entry of `identity`."""
-    return frozendict(
-        {key: value for key, value in registry.items() if key != identity}
-    )
+class _Initializing(Enum):
+    """Marks an authority whose constructor is running."""
+
+    MARK = auto()
 
 
-# keyword-only-exempt: library-callback=weakref.ref
-def _discard_initializing_identity(
-    dead_ref: weakref.ReferenceType[ArtifactAuthority], *, identity: int
-) -> None:
-    """Forget an initializing authority identity once its referent is collected."""
-    global _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING  # noqa: PLW0603 - snapshot replaced under the lock
-    with _ARTIFACT_AUTHORITY_TEMPLATE_LOCK:
-        current_ref = _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING.get(identity)
-        if current_ref is dead_ref:
-            _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING = _without_identity(
-                registry=_ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING, identity=identity
-            )
+def _fail_if_bound(authority: ArtifactAuthority) -> None:
+    """Refuse a second or re-entrant construction of one authority."""
+    held = vars(authority).get(_BINDING)
+    if held is _Initializing.MARK:
+        raise TypeError("Artifact authority template initialization is re-entrant.")
+    if held is not None:
+        raise TypeError("Artifact authority template binding is write-once.")
 
 
-# keyword-only-exempt: library-callback=weakref.ref
-def _discard_binding_identity(
-    dead_ref: weakref.ReferenceType[ArtifactAuthority], *, identity: int
-) -> None:
-    """Forget a template binding once the authority it belongs to is collected."""
-    global _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS  # noqa: PLW0603 - snapshot replaced under the lock
-    with _ARTIFACT_AUTHORITY_TEMPLATE_LOCK:
-        current = _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS.get(identity)
-        if current is not None and current.authority_ref is dead_ref:
-            _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS = _without_identity(
-                registry=_ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS, identity=identity
-            )
-
-
-def _assert_artifact_authority_unbound(authority: ArtifactAuthority) -> None:
-    """Reject constructor re-entry before touching any caller-replaced field."""
-    global _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING  # noqa: PLW0603 - snapshot replaced under the lock
-    identity = id(authority)
-    with _ARTIFACT_AUTHORITY_TEMPLATE_LOCK:
-        current = _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS.get(identity)
-        if current is not None and current.authority_ref() is authority:
-            raise TypeError("Artifact authority template binding is write-once.")
-        if current is not None and current.authority_ref() is not None:
-            raise TypeError("Artifact authority identity collides with a live binding.")
-        initializing = _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING.get(identity)
-        if initializing is not None and initializing() is authority:
-            raise TypeError("Artifact authority template initialization is re-entrant.")
-        if initializing is not None and initializing() is not None:
-            raise TypeError(
-                "Artifact authority identity collides with live initialization."
-            )
-
-        _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING = (
-            _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING
-            | {
-                identity: weakref.ref(
-                    authority,
-                    functools.partial(
-                        _discard_initializing_identity, identity=identity
-                    ),
-                )
-            }
-        )
-
-
-def _bind_artifact_authority_template(
+def _template_binding(
     *,
     authority: ArtifactAuthority,
     snapshot: _CanonicalArtifactTemplate | None,
     public_template_leaves: tuple[jax.Array, ...],
-) -> None:
-    """Bind one authority identity exactly once outside caller-visible fields."""
-    global _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS  # noqa: PLW0603 - snapshot replaced under the lock
-    global _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING  # noqa: PLW0603 - snapshot replaced under the lock
+) -> _ArtifactAuthorityTemplateBinding:
+    """Return the template binding `authority` holds from its construction on."""
     if type(authority) is not ArtifactAuthority:
         raise TypeError("Only an exact ArtifactAuthority can own a template binding.")
     if snapshot is not None and type(snapshot) is not _CanonicalArtifactTemplate:
@@ -477,14 +420,8 @@ def _bind_artifact_authority_template(
         not isinstance(leaf, jax.Array) for leaf in public_template_leaves
     ):
         raise TypeError("Artifact template bindings require exact public leaves.")
-    identity = id(authority)
-
-    authority_ref = weakref.ref(
-        authority,
-        functools.partial(_discard_binding_identity, identity=identity),
-    )
-    binding = _ArtifactAuthorityTemplateBinding(
-        authority_ref=authority_ref,
+    return _ArtifactAuthorityTemplateBinding(
+        authority_ref=weakref.ref(authority),
         template=authority.template,
         payload_runtime_type=authority.payload_runtime_type,
         container_runtime_types=_sealed_mapping(authority.container_runtime_types),
@@ -492,42 +429,48 @@ def _bind_artifact_authority_template(
         snapshot=snapshot,
         public_template_leaves=public_template_leaves,
     )
-    with _ARTIFACT_AUTHORITY_TEMPLATE_LOCK:
-        current = _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS.get(identity)
-        if current is not None and current.authority_ref() is authority:
-            raise TypeError("Artifact authority template binding is write-once.")
-        if current is not None and current.authority_ref() is not None:
-            raise TypeError("Artifact authority identity collides with a live binding.")
-        initializing = _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING.get(identity)
-        if initializing is not None and initializing() is not authority:
-            raise TypeError(
-                "Artifact authority identity collides with live initialization."
-            )
-        if initializing is not None:
-            _ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING = _without_identity(
-                registry=_ARTIFACT_AUTHORITY_TEMPLATE_INITIALIZING, identity=identity
-            )
-        _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS = (
-            _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS | {identity: binding}
-        )
+
+
+def _held_template_binding(
+    authority: ArtifactAuthority,
+) -> _ArtifactAuthorityTemplateBinding | None:
+    """Return the binding `authority` was built with, or `None` if it holds none.
+
+    A binding copied onto another object names its own authority, not that one.
+    """
+    binding = vars(authority).get(_BINDING)
+    if (
+        type(binding) is not _ArtifactAuthorityTemplateBinding
+        or binding.authority_ref() is not authority
+    ):
+        return None
+    return binding
 
 
 @runtime_checkable
-class _ArrayCopier(Protocol):
-    """Call-local physical copy dependency; never retained by a public store."""
+class _ArrayCopier(CanonicalArrayWriter, Protocol):
+    """Call-local owner of physical copies; never retained by a public store."""
 
-    def __call__(self, *, leaf: jax.Array, label: str) -> jax.Array:
-        """Return one independent array preserving exact dtype, shape and layout."""
+    def with_copied_leaf(
+        self, *, leaf: jax.Array, label: str
+    ) -> tuple[jax.Array, Self]:
+        """Copy one array with its exact dtype, shape and layout.
+
+        Returns the independent copy and the owner that holds it.
+        """
         ...
 
 
 # keyword-only-exempt: primary-argument=authority
-def _artifact_authority_template_snapshot(
+def _artifact_authority_template_snapshot[C: _ArrayCopier | None](
     authority: ArtifactAuthority,
     *,
-    array_copier: _ArrayCopier | None = None,
-) -> _CanonicalArtifactTemplate | None:
-    """Return a detached declaration from one identity-bound private snapshot."""
+    array_copier: C,
+) -> tuple[_CanonicalArtifactTemplate | None, C]:
+    """Return a detached declaration from one identity-bound private snapshot.
+
+    The declaration comes with the owner that holds its copies.
+    """
     if type(authority) is not ArtifactAuthority:
         raise TypeError("Artifact authorities must be exact ArtifactAuthority objects.")
 
@@ -536,27 +479,25 @@ def _artifact_authority_template_snapshot(
     payload_runtime_type = authority.payload_runtime_type
     containers = authority.container_runtime_types
     leaves = authority.leaves
-    identity = id(authority)
-    with _ARTIFACT_AUTHORITY_TEMPLATE_LOCK:
-        binding = _ARTIFACT_AUTHORITY_TEMPLATE_BINDINGS.get(identity)
-        if binding is None or binding.authority_ref() is not authority:
-            raise TypeError("Artifact authority has no identity-bound template.")
-        if (
-            template is not binding.template
-            or payload_runtime_type is not binding.payload_runtime_type
-            or containers is not binding.container_runtime_types
-            or leaves is not binding.leaves
-        ):
-            raise TypeError(
-                "Artifact authority reconstruction fields differ from its binding."
-            )
-        snapshot = binding.snapshot
-        public_template_leaves = binding.public_template_leaves
+    binding = _held_template_binding(authority)
+    if binding is None:
+        raise TypeError("Artifact authority has no identity-bound template.")
+    if (
+        template is not binding.template
+        or payload_runtime_type is not binding.payload_runtime_type
+        or containers is not binding.container_runtime_types
+        or leaves is not binding.leaves
+    ):
+        raise TypeError(
+            "Artifact authority reconstruction fields differ from its binding."
+        )
+    snapshot = binding.snapshot
+    public_template_leaves = binding.public_template_leaves
 
     if snapshot is None:
         if template is not None or containers or leaves or public_template_leaves:
             raise TypeError("Artifact authority no-template binding is inconsistent.")
-        return None
+        return None, array_copier
     if template is None:
         raise TypeError("Artifact authority template binding is inconsistent.")
     plan = _snapshot_artifact_construction_plan(
@@ -809,10 +750,14 @@ def _payload_has_runtime_type(
 _HOST_MEMORY_KIND = "pinned_host"
 
 
-def _copy_artifact_array_leaf(
-    *, leaf: ArtifactLeafArray, label: str, array_copier: _ArrayCopier | None = None
-) -> jax.Array:
-    """Make one independent exact JAX buffer for an owned artifact graph."""
+def _copy_artifact_array_leaf[C: _ArrayCopier | None](
+    *, leaf: ArtifactLeafArray, label: str, array_copier: C
+) -> tuple[jax.Array, C]:
+    """Make one independent exact JAX buffer for an owned artifact graph.
+
+    The buffer comes with the owner that holds it.
+    """
+    owner = array_copier
     if not isinstance(leaf, jax.Array):
         raise TypeError(f"{label} is not a JAX array.")
     if leaf.is_deleted():
@@ -832,15 +777,14 @@ def _copy_artifact_array_leaf(
         # an uncommitted leaf an eager core left on a non-default device stays
         # on that device and uncommitted, where `jnp.array` would move it to
         # the default device.
-        copied = (
-            (
+        if array_copier is None:
+            copied = (
                 jax.device_put(leaf, source_sharding)
                 if to_device
                 else jax.device_put(leaf, may_alias=False)
             )
-            if array_copier is None
-            else array_copier(leaf=leaf, label=label)
-        )
+        else:
+            copied, owner = array_copier.with_copied_leaf(leaf=leaf, label=label)
     except TypeError, ExecutionPlanningError:
         raise
     except Exception as error:
@@ -855,7 +799,7 @@ def _copy_artifact_array_leaf(
         raise TypeError(
             f"{label} cannot be copied with exact shape, dtype, and sharding."
         )
-    return copied
+    return copied, owner
 
 
 def _snapshot_pytree_def(
@@ -1747,19 +1691,20 @@ class _CanonicalArtifactPayload:
     payload_kind: str
 
 
-def _validate_cached_artifact_template(  # noqa: C901, PLR0912
+def _validate_cached_artifact_template[C: _ArrayCopier | None](  # noqa: C901, PLR0912
     *,
     template: UncheckedArtifact,
     snapshot: _CanonicalArtifactTemplate | None,
     payload_runtime_type: ArtifactRuntimeType,
     containers: frozendict[TreePath, ArtifactRuntimeType],
     leaves: frozendict[TreePath, LeafAuthority],
-    array_copier: _ArrayCopier | None = None,
+    array_copier: C,
 ) -> tuple[
     jax.tree_util.PyTreeDef,
     tuple[TreePath, ...],
     tuple[jax.Array, ...],
     _ConstructionPlan,
+    C,
 ]:
     """Copy a cached declaration without invoking its plugin PyTree callbacks."""
     if type(snapshot) is not _CanonicalArtifactTemplate:
@@ -1830,28 +1775,33 @@ def _validate_cached_artifact_template(  # noqa: C901, PLR0912
             raise TypeError(
                 f"Artifact cached leaf {path!r} differs from leaf authority."
             )
-        canonical_leaves.append(
-            _copy_artifact_array_leaf(
-                leaf=leaf,
-                label=f"Artifact cached leaf {path!r}",
-                array_copier=array_copier,
-            )
+        copied, array_copier = _copy_artifact_array_leaf(
+            leaf=leaf,
+            label=f"Artifact cached leaf {path!r}",
+            array_copier=array_copier,
         )
+        canonical_leaves.append(copied)
     owned_leaves = tuple(canonical_leaves)
-    return owned_tree, paths, owned_leaves, plan
+    return owned_tree, paths, owned_leaves, plan, array_copier
 
 
-def _rebuild_cached_artifact_template(
+def _rebuild_cached_artifact_template[C: _ArrayCopier | None](
     *,
     template: UncheckedArtifact,
     snapshot: _CanonicalArtifactTemplate | None,
     payload_runtime_type: ArtifactRuntimeType,
     containers: frozendict[TreePath, ArtifactRuntimeType],
     leaves: frozendict[TreePath, LeafAuthority],
-    array_copier: _ArrayCopier | None = None,
-) -> _CanonicalArtifactTemplate:
+    array_copier: C,
+) -> tuple[_CanonicalArtifactTemplate, C]:
     """Rebuild a detached template solely from its cached declaration."""
-    owned_tree, paths, canonical_leaves, plan = _validate_cached_artifact_template(
+    (
+        owned_tree,
+        paths,
+        canonical_leaves,
+        plan,
+        array_copier,
+    ) = _validate_cached_artifact_template(
         template=template,
         snapshot=snapshot,
         payload_runtime_type=payload_runtime_type,
@@ -1860,12 +1810,15 @@ def _rebuild_cached_artifact_template(
         array_copier=array_copier,
     )
     canonical = _reconstruct_artifact_from_plan(plan=plan, leaves=canonical_leaves)
-    return _CanonicalArtifactTemplate(
-        payload=canonical,
-        tree=owned_tree,
-        leaf_paths=paths,
-        leaves=canonical_leaves,
-        construction_plan=plan,
+    return (
+        _CanonicalArtifactTemplate(
+            payload=canonical,
+            tree=owned_tree,
+            leaf_paths=paths,
+            leaves=canonical_leaves,
+            construction_plan=plan,
+        ),
+        array_copier,
     )
 
 
@@ -1932,7 +1885,8 @@ def _canonicalize_declared_template_snapshot(
             _copy_artifact_array_leaf(
                 leaf=canonical,
                 label=f"Artifact template leaf {normalized!r}",
-            )
+                array_copier=None,
+            )[0]
         )
     plan = _compile_artifact_construction_plan(
         tree=owned_tree,
@@ -1950,13 +1904,16 @@ def _canonicalize_declared_template_snapshot(
     )
 
 
-def _snapshot_artifact_template_once(
+def _snapshot_artifact_template_once[C: _ArrayCopier | None](
     *,
     template: UncheckedArtifact,
     payload_runtime_type: ArtifactRuntimeType,
-    array_copier: _ArrayCopier | None = None,
-) -> tuple[_CanonicalArtifactTemplate, frozendict[TreePath, ArtifactRuntimeType]]:
-    """Observe an engine template once and derive its owned numerical layout."""
+    array_copier: C,
+) -> tuple[_CanonicalArtifactTemplate, frozendict[TreePath, ArtifactRuntimeType], C]:
+    """Observe an engine template once and derive its owned numerical layout.
+
+    The snapshot and its container types come with the owner of the copies.
+    """
     if not _payload_has_runtime_type(
         payload=template,
         expected=payload_runtime_type,
@@ -2001,13 +1958,12 @@ def _snapshot_artifact_template_once(
             raise ValueError(
                 f"The active JAX profile cannot preserve artifact leaf {normalized!r}."
             )
-        canonical_leaves.append(
-            _copy_artifact_array_leaf(
-                leaf=canonical,
-                label=f"Artifact template leaf {normalized!r}",
-                array_copier=array_copier,
-            )
+        copied, array_copier = _copy_artifact_array_leaf(
+            leaf=canonical,
+            label=f"Artifact template leaf {normalized!r}",
+            array_copier=array_copier,
         )
+        canonical_leaves.append(copied)
     plan = _compile_artifact_construction_plan(
         tree=owned_tree,
         payload_runtime_type=payload_runtime_type,
@@ -2024,6 +1980,7 @@ def _snapshot_artifact_template_once(
             construction_plan=plan,
         ),
         containers,
+        array_copier,
     )
 
 
@@ -2131,7 +2088,7 @@ def _validate_artifact_authority_declarations(  # noqa: C901, PLR0912
     _validate_axes_and_leaves(axes=axes, leaves=leaves)
 
 
-def _artifact_authority_from_template_snapshot(
+def _artifact_authority_from_template_snapshot[C: _ArrayCopier | None](
     *,
     descriptor: ArtifactDescriptor,
     payload_runtime_type: ArtifactRuntimeType,
@@ -2145,9 +2102,12 @@ def _artifact_authority_from_template_snapshot(
     consumer_route: ReplayRouteIdentity | None = None,
     applicable: bool = True,
     required: bool = False,
-    array_copier: _ArrayCopier | None = None,
-) -> ArtifactAuthority:
-    """Build a trusted authority from an already observed template declaration."""
+    array_copier: C,
+) -> tuple[ArtifactAuthority, C]:
+    """Build a trusted authority from an already observed template declaration.
+
+    The authority comes with the owner that holds its template copies.
+    """
     _validate_artifact_authority_declarations(
         descriptor=descriptor,
         payload_runtime_type=payload_runtime_type,
@@ -2173,7 +2133,7 @@ def _artifact_authority_from_template_snapshot(
     else:
         if type(template_snapshot) is not _CanonicalArtifactTemplate:
             raise TypeError("Artifact authority requires an exact template snapshot.")
-        canonical_snapshot = _rebuild_cached_artifact_template(
+        canonical_snapshot, array_copier = _rebuild_cached_artifact_template(
             template=template_snapshot.payload,
             snapshot=template_snapshot,
             payload_runtime_type=payload_runtime_type,
@@ -2183,7 +2143,7 @@ def _artifact_authority_from_template_snapshot(
         )
         template = canonical_snapshot.payload
         public_template_leaves = canonical_snapshot.leaves
-        canonical_snapshot = _rebuild_cached_artifact_template(
+        canonical_snapshot, array_copier = _rebuild_cached_artifact_template(
             template=template,
             snapshot=canonical_snapshot,
             payload_runtime_type=payload_runtime_type,
@@ -2218,12 +2178,16 @@ def _artifact_authority_from_template_snapshot(
     object.__setattr__(authority, "consumer_route", consumer_route)
     object.__setattr__(authority, "applicable", applicable)
     object.__setattr__(authority, "required", required)
-    _bind_artifact_authority_template(
-        authority=authority,
-        snapshot=canonical_snapshot,
-        public_template_leaves=public_template_leaves,
+    object.__setattr__(
+        authority,
+        _BINDING,
+        _template_binding(
+            authority=authority,
+            snapshot=canonical_snapshot,
+            public_template_leaves=public_template_leaves,
+        ),
     )
-    return authority
+    return authority, array_copier
 
 
 def _copy_artifact_authority_without_binding(
@@ -2261,8 +2225,10 @@ def _artifact_authority_pickle_state(
     """Capture a validated authority and its sealed callback-free declaration."""
     if type(authority) is not ArtifactAuthority:
         raise TypeError("Only an exact ArtifactAuthority can be transported.")
-    template_snapshot = _artifact_authority_template_snapshot(authority)
-    canonical = _artifact_authority_from_template_snapshot(
+    template_snapshot, _ = _artifact_authority_template_snapshot(
+        authority, array_copier=None
+    )
+    canonical, _ = _artifact_authority_from_template_snapshot(
         descriptor=authority.descriptor,
         payload_runtime_type=authority.payload_runtime_type,
         template_snapshot=template_snapshot,
@@ -2275,11 +2241,14 @@ def _artifact_authority_pickle_state(
         consumer_route=authority.consumer_route,
         applicable=authority.applicable,
         required=authority.required,
+        array_copier=None,
     )
     return _ArtifactAuthorityPickleState(
         descriptor=canonical.descriptor,
         payload_runtime_type=canonical.payload_runtime_type,
-        template_snapshot=_artifact_authority_template_snapshot(canonical),
+        template_snapshot=_artifact_authority_template_snapshot(
+            canonical, array_copier=None
+        )[0],
         container_runtime_types=_sealed_mapping(canonical.container_runtime_types),
         leaves=_sealed_mapping(canonical.leaves),
         axes=canonical.axes,
@@ -2300,7 +2269,7 @@ def _restore_artifact_authority_from_pickle(
     if type(state) is not _ArtifactAuthorityPickleState:
         raise TypeError("Artifact authority pickle state must be exact.")
     owned = state
-    return _artifact_authority_from_template_snapshot(
+    restored, _ = _artifact_authority_from_template_snapshot(
         descriptor=owned.descriptor,
         payload_runtime_type=owned.payload_runtime_type,
         template_snapshot=owned.template_snapshot,
@@ -2313,33 +2282,34 @@ def _restore_artifact_authority_from_pickle(
         consumer_route=owned.consumer_route,
         applicable=owned.applicable,
         required=owned.required,
+        array_copier=None,
     )
+    return restored
 
 
-def _canonicalize_artifact_payload_snapshot(  # noqa: C901
+def _canonicalize_artifact_payload_snapshot[C: _ArrayCopier | None](  # noqa: C901, PLR0912
     *,
     payload: UncheckedArtifact,
     authority: ArtifactAuthority,
     borrow: bool = False,
-    array_writer: CanonicalArrayWriter | None = None,
-    array_copier: _ArrayCopier | None = None,
-) -> _CanonicalArtifactPayload:
+    array_copier: C,
+    host_uploads: bool = False,
+) -> tuple[_CanonicalArtifactPayload, C]:
     """Canonicalize one payload once and retain the exact validated leaves.
 
     The leaves are copied into private buffers unless `borrow` is set, which an
     engine caller uses for buffers it allocated itself and nobody else holds.
+    With `host_uploads` the owner of the copies also admits the upload of a host
+    leaf; without it an owner refuses host leaves. The payload comes with the
+    owner that holds its leaves.
     """
-    if array_writer is not None and array_copier is None:
-        raise ExecutionPlanningError(
-            "Owned artifact uploads require their admitted detached-copy owner."
-        )
     expected_type = authority.payload_runtime_type
     if not _payload_has_runtime_type(payload=payload, expected=expected_type):
         raise TypeError(
             f"payload type is {type(payload).__name__!r}; expected exact "
             f"{expected_type.__name__!r}"
         )
-    template_snapshot = _artifact_authority_template_snapshot(
+    template_snapshot, array_copier = _artifact_authority_template_snapshot(
         authority, array_copier=array_copier
     )
     if template_snapshot is None:
@@ -2350,6 +2320,7 @@ def _canonicalize_artifact_payload_snapshot(  # noqa: C901
         template_paths,
         template_leaves,
         construction_plan,
+        array_copier,
     ) = _validate_cached_artifact_template(
         template=template_snapshot.payload,
         snapshot=template_snapshot,
@@ -2398,36 +2369,29 @@ def _canonicalize_artifact_payload_snapshot(  # noqa: C901
             getattr(template, "dtype", None)
         ) != np.dtype(leaf_authority.dtype):
             raise TypeError("model authority template differs from leaf authority")
-        if (
-            array_copier is not None
-            and array_writer is None
-            and not isinstance(array, jax.Array)
-        ):
+        if isinstance(array, jax.Array) or array_copier is None:
+            canonical_leaf = jax.numpy.asarray(array)
+        elif host_uploads:
+            canonical_leaf, array_copier = array_copier.with_written(
+                value=array, dtype=np.dtype(array.dtype), name=f"artifact:{path!r}"
+            )
+        else:
             raise ExecutionPlanningError(
                 "Owned artifact host leaves require their admitted upload writer."
             )
-        canonical_leaf = (
-            jax.numpy.asarray(array)
-            if array_writer is None or isinstance(array, jax.Array)
-            else array_writer(
-                value=array, dtype=np.dtype(array.dtype), name=f"artifact:{path!r}"
-            )
-        )
         if tuple(canonical_leaf.shape) != leaf_authority.shape or np.dtype(
             canonical_leaf.dtype
         ) != np.dtype(leaf_authority.dtype):
             raise ValueError(
                 f"the active JAX profile cannot preserve leaf {index} exactly"
             )
-        canonical_leaves.append(
-            canonical_leaf
-            if borrow
-            else _copy_artifact_array_leaf(
+        if not borrow:
+            canonical_leaf, array_copier = _copy_artifact_array_leaf(
                 leaf=canonical_leaf,
                 label=f"Artifact payload leaf {path!r}",
                 array_copier=array_copier,
             )
-        )
+        canonical_leaves.append(canonical_leaf)
 
     _check_approved_artifact_containers(
         payload_runtime_type=authority.payload_runtime_type,
@@ -2440,29 +2404,36 @@ def _canonicalize_artifact_payload_snapshot(  # noqa: C901
     )
     if not _payload_has_runtime_type(payload=canonical, expected=expected_type):
         raise TypeError("Artifact construction plan returned a different payload type.")
-    return _CanonicalArtifactPayload(
-        payload=canonical,
-        leaf_paths=supplied_paths,
-        leaves=owned_leaves,
-        payload_kind=(
-            "array"
-            if len(supplied_leaves) == 1 and supplied_paths == ((),)
-            else "pytree"
+    return (
+        _CanonicalArtifactPayload(
+            payload=canonical,
+            leaf_paths=supplied_paths,
+            leaves=owned_leaves,
+            payload_kind=(
+                "array"
+                if len(supplied_leaves) == 1 and supplied_paths == ((),)
+                else "pytree"
+            ),
         ),
+        array_copier,
     )
 
 
-def _canonicalize_artifact_payload(
+def _canonicalize_artifact_payload[C: _ArrayCopier | None](
     *,
     payload: UncheckedArtifact,
     authority: ArtifactAuthority,
-    array_writer: CanonicalArrayWriter | None = None,
-    array_copier: _ArrayCopier | None = None,
-) -> ArtifactPayload:
-    """Copy one payload into its model-built exact PyTree and leaf representation."""
-    return _canonicalize_artifact_payload_snapshot(
+    array_copier: C,
+    host_uploads: bool = False,
+) -> tuple[ArtifactPayload, C]:
+    """Copy one payload into its model-built exact PyTree and leaf representation.
+
+    The payload comes with the owner that holds its leaves.
+    """
+    canonical, array_copier = _canonicalize_artifact_payload_snapshot(
         payload=payload,
         authority=authority,
-        array_writer=array_writer,
         array_copier=array_copier,
-    ).payload
+        host_uploads=host_uploads,
+    )
+    return canonical.payload, array_copier

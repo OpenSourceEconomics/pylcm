@@ -50,7 +50,7 @@ from _lcm.solution.contract import SolverBuildContext
 from _lcm.solution.grid_search import GridSearch
 from _lcm.time import landing_step, period_of_step
 from _lcm.typing import PytreeValue, QualifiedName, QueryKey
-from _lcm.utils.containers import by_position, unique_in_order
+from _lcm.utils.containers import by_position, in_message_order, unique_in_order
 from _lcm.utils.functools import (
     ComposedProjection,
     NamedOperand,
@@ -58,7 +58,7 @@ from _lcm.utils.functools import (
 from _lcm.utils.functools import (
     call_with_declared_arguments as _call,
 )
-from _lcm.utils.shared_cache import SharedCache
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.composition_actions import (
     CompositionAction,
     Consent,
@@ -2331,8 +2331,8 @@ def _validate_query_projection_bindings(
                 node.context.user_regimes_at(period=period)[node.read.target].states
             ),
         )
-        for group, producer in parent.observation_sources.items():
-            origin = nodes[producer]
+        for group in in_message_order(parent.observation_sources):
+            origin = nodes[parent.observation_sources[group]]
             origin_plan = origin.context.current_iid_plans[period]
             if origin_plan is None:
                 raise RegimeInitializationError(

@@ -295,6 +295,9 @@ def _lower(
         }
     )
     fed_inner = frozenset(x for xs in lotteries.values() for x in xs)
+    _refuse_entry_bases(
+        ctx=ctx, targets=targets, lotteries=lotteries, fed_inner=fed_inner
+    )
     funcs = regime_functions(ctx=ctx, targets=targets, fed=fed | fed_inner)
     variables = frozenset(ctx.state_names) | frozenset(ctx.action_names)
     bodies = _trace_bodies(
@@ -444,6 +447,30 @@ def _lower(
         notes=(*ir.notes, *_unsupported_notes(bodies)),
         hooks=front.hooks(utility=util),
     )
+
+
+def _refuse_entry_bases(
+    *,
+    ctx: ModelContext,
+    targets: tuple[RegimeName, ...],
+    lotteries: frozendict[RegimeName, tuple[str, ...]],
+    fed_inner: frozenset[str],
+) -> None:
+    """Refuse an entry's interpolation weights that share a name with a lottery.
+
+    A law that enters a target between its process nodes has weights
+    `weight_<target>__next_<state>`; they are no lottery of that target. When
+    another target draws `next_<state>`, the name would be read as that draw.
+    """
+    for tg in targets:
+        for ts in ctx.targets[tg].state_names:
+            law, wname = f"next_{ts}", f"weight_{tg}__next_{ts}"
+            if law in fed_inner and law not in lotteries[tg] and wname in ctx.functions:
+                msg = (
+                    f"{ctx.regime}: {wname!r} interpolates an entry between the "
+                    f"nodes of {ts!r}, which no lottery toward {tg!r} draws"
+                )
+                raise NotRepresentable(msg)
 
 
 def _unsupported_notes(bodies: frozendict[FunctionName, Facts]) -> tuple[str, ...]:
@@ -1041,7 +1068,7 @@ def _target_block(
                 (
                     len(read_axes),
                     coord,
-                    ir.order(front.scope(name=name, block=target)),
+                    front.scope(name=name, block=target),
                     is_discrete(tgrid),
                     f"next_{ts}",
                 )
@@ -1077,7 +1104,13 @@ def _target_block(
         target=target,
         vid=f"v{index}",
         read_axes=tuple(read_axes),
-        coords=tuple(coords),
+        # a law may read the draw of a state that comes later in the target's
+        # order: rank the coordinates' scopes once every draw of the block has its
+        # axis position
+        coords=tuple(
+            (axis, coordinate, ir.order(scope), pinned, law)
+            for axis, coordinate, scope, pinned, law in coords
+        ),
         coords_declared=tuple(coords_declared),
         subst_notes=tuple(subst_notes),
     )

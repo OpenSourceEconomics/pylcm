@@ -120,7 +120,8 @@ def _convert(
             regime_names_to_ids=_REGIME_NAMES_TO_IDS,
             regime_name="alive",
             use_categorical_codes=use_categorical_codes,
-        )
+            array_writer=None,
+        )[0]
     )
 
 

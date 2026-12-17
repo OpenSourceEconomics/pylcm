@@ -165,10 +165,13 @@ class SolutionAuthority:
 
 
 # keyword-only-exempt: primary-argument=authority
-def snapshot_solution_authority(
-    authority: SolutionAuthority, *, array_copier: _ArrayCopier | None = None
-) -> SolutionAuthority:
-    """Detach every authority wrapper reused after a lazy value callback."""
+def snapshot_solution_authority[C: _ArrayCopier | None](
+    authority: SolutionAuthority, *, array_copier: C
+) -> tuple[SolutionAuthority, C]:
+    """Detach every authority wrapper reused after a lazy value callback.
+
+    The authority comes with the owner that holds its template copies.
+    """
     if type(authority) is not SolutionAuthority:
         raise TypeError("Solution authority must be exact SolutionAuthority.")
     for name, mapping in (
@@ -187,7 +190,7 @@ def snapshot_solution_authority(
         snapshot_artifact_ref(ref): _snapshot_replay_cell_descriptor(descriptor)
         for ref, descriptor in authority.replay.items()
     }
-    artifacts = snapshot_artifact_authorities(
+    artifacts, array_copier = snapshot_artifact_authorities(
         authority.artifacts, array_copier=array_copier
     )
     artifact_descriptors = frozendict(
@@ -221,11 +224,14 @@ def snapshot_solution_authority(
         for ref, artifact in artifacts.items()
     ):
         raise ValueError("Artifact authority keys differ from descriptor identities.")
-    return SolutionAuthority(
-        values=frozendict(values),
-        replay=frozendict(replay),
-        artifacts=artifacts,
-        artifact_descriptors=artifact_descriptors,
+    return (
+        SolutionAuthority(
+            values=frozendict(values),
+            replay=frozendict(replay),
+            artifacts=artifacts,
+            artifact_descriptors=artifact_descriptors,
+        ),
+        array_copier,
     )
 
 
@@ -754,27 +760,21 @@ class _ArtifactLayout:
     action_roles: tuple[str, ...] = ()
 
 
-def build_solution_authority(  # noqa: C901, PLR0915
+def build_solution_authority[M: DatedGenerationMaterializer | None](  # noqa: C901, PLR0915
     *,
     regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     process_grid_resolver: ProcessGridResolver | None = None,
-    materializer: DatedGenerationMaterializer | None = None,
-    array_copier: _ArrayCopier | None = None,
-) -> SolutionAuthority:
+    materializer: M,
+) -> tuple[SolutionAuthority, M]:
     """Derive active value and replay descriptions solely from the model.
 
     Runtime-supplied grid points are already present in ``flat_params``.  Resolving the
     state-action spaces here therefore gives the same exact axis lengths as the period
-    kernels without consulting any returned value or replay payload.
+    kernels without consulting any returned value or replay payload. A materializer
+    admits every template and its copies; it comes back with the authority.
     """
-    if materializer is None and array_copier is not None:
-        raise ExecutionPlanningError(
-            "Authority copies require the original template producer owner."
-        )
-    if materializer is not None and array_copier is None:
-        array_copier = materializer.copy_solution_leaf
     canonical_float = str(np.dtype(canonical_float_dtype()))
     topology = _get_regime_V_shapes_and_shardings(
         regimes=regimes,
@@ -823,26 +823,21 @@ def build_solution_authority(  # noqa: C901, PLR0915
                 regime=regime,
                 period=period,
             )
-            custom_authorities = frozendict(
-                {
-                    key: _bind_model_owned_artifact_facts(
-                        authority=custom_authority,
-                        regime=regime,
-                        state_action_space=state_action_space,
-                        array_copier=array_copier,
-                    )
-                    for key, custom_authority in (
-                        regime.solution.artifact_authorities.items()
-                    )
-                }
-            )
-            _validate_custom_continuation_authorities(
+            bound_custom: dict[ArtifactKey, ArtifactAuthority] = {}
+            for key, custom_authority in regime.solution.artifact_authorities.items():
+                bound_custom[key], materializer = _bind_model_owned_artifact_facts(
+                    authority=custom_authority,
+                    regime=regime,
+                    state_action_space=state_action_space,
+                    array_copier=materializer,
+                )
+            custom_authorities = frozendict(bound_custom)
+            materializer = _validate_custom_continuation_authorities(
                 regime_name=regime_name,
                 period=period,
                 continuation_spec=regime.solution.continuation_spec,
                 custom_authorities=custom_authorities,
                 materializer=materializer,
-                array_copier=array_copier,
             )
             _validate_artifact_producer_types(
                 regime_name=regime_name,
@@ -898,7 +893,11 @@ def build_solution_authority(  # noqa: C901, PLR0915
                 egm_node_count=egm_node_count,
             )
             if policy_type is not None:
-                policy_persistence, policy_template = _policy_persistence_and_template(
+                (
+                    policy_persistence,
+                    policy_template,
+                    materializer,
+                ) = _policy_persistence_and_template(
                     policy_read=policy_read,
                     policy_shape=policy_shape,
                     expected_replay_capability=expected_capability,
@@ -908,19 +907,21 @@ def build_solution_authority(  # noqa: C901, PLR0915
                     policy_snapshot = None
                     policy_containers = frozendict({})
                 else:
-                    policy_snapshot, policy_containers = (
-                        _snapshot_artifact_template_once(
-                            template=policy_template,
-                            payload_runtime_type=policy_type,
-                            array_copier=array_copier,
-                        )
+                    (
+                        policy_snapshot,
+                        policy_containers,
+                        materializer,
+                    ) = _snapshot_artifact_template_once(
+                        template=policy_template,
+                        payload_runtime_type=policy_type,
+                        array_copier=materializer,
                     )
                 policy_layout = _policy_artifact_layout(
                     policy_read=policy_read,
                     template_snapshot=policy_snapshot,
                     period=period,
                 )
-                policy_authority = _authority_from_observed_template(
+                policy_authority, materializer = _authority_from_observed_template(
                     key=SIMULATION_POLICY,
                     channel=ArtifactChannel.REPLAY,
                     persistence=policy_persistence,
@@ -934,13 +935,13 @@ def build_solution_authority(  # noqa: C901, PLR0915
                     consumer_route=route_identity,
                     applicable=policy_applicable,
                     required=policy_required,
-                    array_copier=array_copier,
+                    array_copier=materializer,
                 )
-                artifacts[policy_ref] = _bind_model_owned_artifact_facts(
+                artifacts[policy_ref], materializer = _bind_model_owned_artifact_facts(
                     authority=policy_authority,
                     regime=regime,
                     state_action_space=state_action_space,
-                    array_copier=array_copier,
+                    array_copier=materializer,
                 )
             elif (
                 dormant_policy_type := producer_payload_types.get(SIMULATION_POLICY)
@@ -955,7 +956,7 @@ def build_solution_authority(  # noqa: C901, PLR0915
                     template_snapshot=None,
                     period=period,
                 )
-                dormant_authority = _authority_from_template(
+                dormant_authority, materializer = _authority_from_template(
                     key=SIMULATION_POLICY,
                     channel=ArtifactChannel.REPLAY,
                     persistence=PersistencePolicy.NOT_PERSISTED,
@@ -967,13 +968,13 @@ def build_solution_authority(  # noqa: C901, PLR0915
                     action_roles=policy_layout.action_roles,
                     applicable=False,
                     required=False,
-                    array_copier=array_copier,
+                    array_copier=materializer,
                 )
-                artifacts[policy_ref] = _bind_model_owned_artifact_facts(
+                artifacts[policy_ref], materializer = _bind_model_owned_artifact_facts(
                     authority=dormant_authority,
                     regime=regime,
                     state_action_space=state_action_space,
-                    array_copier=array_copier,
+                    array_copier=materializer,
                 )
             for key, custom_authority in custom_authorities.items():
                 if key != custom_authority.descriptor.key:
@@ -1014,12 +1015,14 @@ def build_solution_authority(  # noqa: C901, PLR0915
                     if isinstance(continuation_template, EGMCarry)
                     else PersistencePolicy.NOT_PERSISTED
                 )
-                continuation_snapshot, continuation_containers = (
-                    _snapshot_artifact_template_once(
-                        template=continuation_template,
-                        payload_runtime_type=type(continuation_template),
-                        array_copier=array_copier,
-                    )
+                (
+                    continuation_snapshot,
+                    continuation_containers,
+                    materializer,
+                ) = _snapshot_artifact_template_once(
+                    template=continuation_template,
+                    payload_runtime_type=type(continuation_template),
+                    array_copier=materializer,
                 )
                 continuation_layout = (
                     _egm_carry_artifact_layout(
@@ -1031,7 +1034,10 @@ def build_solution_authority(  # noqa: C901, PLR0915
                     if isinstance(continuation_spec, EGMContinuationSpec)
                     else None
                 )
-                continuation_authority = _authority_from_observed_template(
+                (
+                    continuation_authority,
+                    materializer,
+                ) = _authority_from_observed_template(
                     key=continuation_spec.artifact_key,
                     channel=ArtifactChannel.CONTINUATION,
                     persistence=continuation_persistence,
@@ -1065,39 +1071,44 @@ def build_solution_authority(  # noqa: C901, PLR0915
                     ),
                     applicable=True,
                     required=True,
-                    array_copier=array_copier,
+                    array_copier=materializer,
                 )
-                artifacts[continuation_ref] = (
-                    _bind_model_owned_artifact_facts(
+                if continuation_layout is not None:
+                    (
+                        continuation_authority,
+                        materializer,
+                    ) = _bind_model_owned_artifact_facts(
                         authority=continuation_authority,
                         regime=regime,
                         state_action_space=state_action_space,
-                        array_copier=array_copier,
+                        array_copier=materializer,
                     )
-                    if continuation_layout is not None
-                    else continuation_authority
-                )
+                artifacts[continuation_ref] = continuation_authority
 
-    return SolutionAuthority(
-        values=frozendict(values),
-        replay=frozendict(replay),
-        artifacts=frozendict(artifacts),
-        artifact_descriptors=frozendict(
-            {ref: artifact.descriptor for ref, artifact in artifacts.items()}
+    return (
+        SolutionAuthority(
+            values=frozendict(values),
+            replay=frozendict(replay),
+            artifacts=frozendict(artifacts),
+            artifact_descriptors=frozendict(
+                {ref: artifact.descriptor for ref, artifact in artifacts.items()}
+            ),
         ),
+        materializer,
     )
 
 
-def _validate_custom_continuation_authorities(
+def _validate_custom_continuation_authorities[M: DatedGenerationMaterializer | None](
     *,
     regime_name: RegimeName,
     period: int,
     continuation_spec: ContinuationSpec | None,
     custom_authorities: frozendict[ArtifactKey, ArtifactAuthority],
-    materializer: DatedGenerationMaterializer | None = None,
-    array_copier: _ArrayCopier | None = None,
-) -> None:
+    materializer: M,
+) -> M:
     """Require a custom continuation authority to agree with its producer spec.
+
+    Returns the materializer, which holds what the comparison placed.
 
     A custom authority under the spec's key replaces the generic authority the model
     would otherwise derive below. It may choose its persistence policy and add semantic
@@ -1117,7 +1128,7 @@ def _validate_custom_continuation_authorities(
                 f"in regime {regime_name!r}, period {period}: "
                 f"{tuple(sorted(declared_continuation_keys))!r}."
             )
-        return
+        return materializer
 
     continuation_key = continuation_spec.artifact_key
     unexpected = declared_continuation_keys - {continuation_key}
@@ -1130,7 +1141,7 @@ def _validate_custom_continuation_authorities(
 
     authority = custom_authorities.get(continuation_key)
     if authority is None:
-        return
+        return materializer
     defects = tuple(
         message
         for invalid, message in (
@@ -1158,11 +1169,11 @@ def _validate_custom_continuation_authorities(
         )
 
     try:
-        _canonicalize_artifact_payload(
+        _, materializer = _canonicalize_artifact_payload(
             payload=continuation_spec.template,
             authority=authority,
-            array_writer=materializer,
-            array_copier=array_copier,
+            array_copier=materializer,
+            host_uploads=True,
         )
     except (TypeError, ValueError) as error:
         raise TypeError(
@@ -1170,6 +1181,7 @@ def _validate_custom_continuation_authorities(
             f"container, or leaf structure in regime {regime_name!r}, period "
             f"{period}: {error}."
         ) from error
+    return materializer
 
 
 def _validate_external_route_authorities(
@@ -2197,7 +2209,7 @@ def _unique_names(names: tuple[str, ...]) -> tuple[str, ...]:
     return unique_in_order(names)
 
 
-def _authority_from_template(
+def _authority_from_template[C: _ArrayCopier | None](
     *,
     key: ArtifactKey,
     channel: ArtifactChannel,
@@ -2211,14 +2223,17 @@ def _authority_from_template(
     categorical_domains: frozendict[str, CategoryDomain] | None = None,
     applicable: bool,
     required: bool,
-    array_copier: _ArrayCopier | None = None,
-) -> ArtifactAuthority:
-    """Observe one engine template once, then build its exact authority."""
+    array_copier: C,
+) -> tuple[ArtifactAuthority, C]:
+    """Observe one engine template once, then build its exact authority.
+
+    The authority comes with the owner that holds its template copies.
+    """
     if template is None:
         template_snapshot = None
         containers: frozendict[TreePath, ArtifactRuntimeType] = frozendict({})
     else:
-        template_snapshot, containers = _snapshot_artifact_template_once(
+        template_snapshot, containers, array_copier = _snapshot_artifact_template_once(
             template=template,
             payload_runtime_type=payload_runtime_type,
             array_copier=array_copier,
@@ -2241,7 +2256,7 @@ def _authority_from_template(
     )
 
 
-def _authority_from_observed_template(
+def _authority_from_observed_template[C: _ArrayCopier | None](
     *,
     key: ArtifactKey,
     channel: ArtifactChannel,
@@ -2257,9 +2272,12 @@ def _authority_from_observed_template(
     consumer_route: ReplayRouteIdentity | None = None,
     applicable: bool,
     required: bool,
-    array_copier: _ArrayCopier | None = None,
-) -> ArtifactAuthority:
-    """Build an exact authority from one already observed engine template."""
+    array_copier: C,
+) -> tuple[ArtifactAuthority, C]:
+    """Build an exact authority from one already observed engine template.
+
+    The authority comes with the owner that holds its template copies.
+    """
     categories = frozendict() if categorical_domains is None else categorical_domains
     if template_snapshot is None:
         if container_runtime_types:
@@ -2281,17 +2299,20 @@ def _authority_from_observed_template(
             ),
             required=required,
         )
-        return ArtifactAuthority(
-            descriptor=descriptor,
-            payload_runtime_type=payload_runtime_type,
-            template=None,
-            axes=authority_axes,
-            state_roles=state_roles,
-            action_roles=action_roles,
-            categorical_domains=categories,
-            consumer_route=consumer_route,
-            applicable=applicable,
-            required=required,
+        return (
+            ArtifactAuthority(
+                descriptor=descriptor,
+                payload_runtime_type=payload_runtime_type,
+                template=None,
+                axes=authority_axes,
+                state_roles=state_roles,
+                action_roles=action_roles,
+                categorical_domains=categories,
+                consumer_route=consumer_route,
+                applicable=applicable,
+                required=required,
+            ),
+            array_copier,
         )
 
     supplied_axis_names = {} if leaf_axis_names is None else leaf_axis_names
@@ -2368,15 +2389,18 @@ def _payload_type_id(payload_runtime_type: ArtifactRuntimeType) -> str:
     return f"{payload_runtime_type.__module__}.{payload_runtime_type.__qualname__}"
 
 
-def _bind_model_owned_artifact_facts(  # noqa: C901
+def _bind_model_owned_artifact_facts[C: _ArrayCopier | None](  # noqa: C901
     *,
     authority: ArtifactAuthority,
     regime: Regime,
     state_action_space: StateActionSpace,
-    array_copier: _ArrayCopier | None = None,
-) -> ArtifactAuthority:
-    """Replace declared state/action coordinates with canonical model values."""
-    template_snapshot = _artifact_authority_template_snapshot(
+    array_copier: C,
+) -> tuple[ArtifactAuthority, C]:
+    """Replace declared state/action coordinates with canonical model values.
+
+    The authority comes with the owner that holds its template copies.
+    """
+    template_snapshot, array_copier = _artifact_authority_template_snapshot(
         authority, array_copier=array_copier
     )
     if authority.descriptor.channel is ArtifactChannel.DIAGNOSTIC:
@@ -2523,14 +2547,14 @@ def _replay_model_context_from_state_action_space(
     )
 
 
-def bind_generated_solution_authority(
+def bind_generated_solution_authority[C: _ArrayCopier | None](
     *,
     authority: SolutionAuthority,
     internal_result: BackwardInductionResult,
     regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
-    array_copier: _ArrayCopier | None = None,
-) -> SolutionAuthority:
+    array_copier: C,
+) -> tuple[SolutionAuthority, C]:
     """Bind the outer nodes an adaptive solve settled on into the solve's authority.
 
     Adaptive NNBEGM decides its final shared outer mesh from exact solves, so its
@@ -2540,7 +2564,8 @@ def bind_generated_solution_authority(
     candidate axis of the nested policy, and so does the descriptor the result
     publishes. The nodes are solution-owned data: a result restored elsewhere
     presents them to its consumer through that descriptor, see
-    `bind_declared_adaptive_authority`.
+    `bind_declared_adaptive_authority`. The authority comes with the owner that
+    holds the diagnostics template copies.
     """
     if array_copier is not None and internal_result.generated_replay_authorities:
         raise ExecutionPlanningError(
@@ -2600,7 +2625,7 @@ def bind_generated_solution_authority(
         raise TypeError(msg)
     for period, regime_to_diagnostics in internal_result.diagnostics.items():
         for regime_name, diagnostics in regime_to_diagnostics.items():
-            bound = _bind_diagnostics(
+            bound, array_copier = _bind_diagnostics(
                 authority=bound,
                 ref=ArtifactRef(
                     step=period,
@@ -2610,7 +2635,7 @@ def bind_generated_solution_authority(
                 template=diagnostics,
                 array_copier=array_copier,
             )
-    return bound
+    return bound, array_copier
 
 
 def bind_declared_solution_authority(
@@ -2619,7 +2644,7 @@ def bind_declared_solution_authority(
     artifact_descriptors: DeclaredArtifactDescriptors,
     regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
-    array_copier: _ArrayCopier | None = None,
+    budgeted: bool,
 ) -> SolutionAuthority:
     """Bind everything a result declares about its own solve into model authority.
 
@@ -2629,9 +2654,10 @@ def bind_declared_solution_authority(
     every diagnostics payload it retained, see
     `diagnostics_template_from_descriptor`. Both are admitted after their own
     checks; the consumer then compares every descriptor against the bound
-    authority.
+    authority. A `budgeted` call refuses the templates that would need a
+    producer's admission.
     """
-    if array_copier is not None and (
+    if budgeted and (
         any(_is_applicable_nested_policy(item) for item in authority.replay.values())
         or any(ref.key == SOLVER_DIAGNOSTICS for ref in artifact_descriptors)
     ):
@@ -2649,13 +2675,14 @@ def bind_declared_solution_authority(
             _same_exact_artifact_contract(actual=ref.key, expected=SOLVER_DIAGNOSTICS)
         ):
             continue
-        bound = _bind_diagnostics(
+        bound, _ = _bind_diagnostics(
             authority=bound,
             ref=ref,
             template=diagnostics_template_from_descriptor(
                 descriptor=descriptor,
                 label=f"Solver diagnostics at ({ref.step}, {ref.regime!r})",
             ),
+            array_copier=None,
         )
     return bound
 
@@ -2794,9 +2821,10 @@ def _bind_adaptive_policy(
         expected_replay_capability=descriptor.expected_replay_capability,
         adaptive_outer_nodes=adaptive_outer_nodes,
     )
-    template_snapshot, template_containers = _snapshot_artifact_template_once(
+    template_snapshot, template_containers, _ = _snapshot_artifact_template_once(
         template=template,
         payload_runtime_type=old_authority.payload_runtime_type,
+        array_copier=None,
     )
     policy_layout = _nested_policy_artifact_layout(
         policy_read=policy_read,
@@ -2804,7 +2832,7 @@ def _bind_adaptive_policy(
         period=ref.step,
         adaptive_outer_nodes=adaptive_outer_nodes,
     )
-    generated_authority = _authority_from_observed_template(
+    generated_authority, _ = _authority_from_observed_template(
         key=old_authority.descriptor.key,
         channel=old_authority.descriptor.channel,
         persistence=old_authority.descriptor.persistence,
@@ -2818,6 +2846,7 @@ def _bind_adaptive_policy(
         consumer_route=old_authority.consumer_route,
         applicable=old_authority.applicable,
         required=old_authority.required,
+        array_copier=None,
     )
     state_action_space = _state_action_space_for_period(
         regime=regime,
@@ -2826,10 +2855,11 @@ def _bind_adaptive_policy(
         ),
         period=ref.step,
     )
-    bound_authority = _bind_model_owned_artifact_facts(
+    bound_authority, _ = _bind_model_owned_artifact_facts(
         authority=generated_authority,
         regime=regime,
         state_action_space=state_action_space,
+        array_copier=None,
     )
     return replace(
         authority,
@@ -2841,24 +2871,24 @@ def _bind_adaptive_policy(
     )
 
 
-def _bind_diagnostics(
+def _bind_diagnostics[C: _ArrayCopier | None](
     *,
     authority: SolutionAuthority,
     ref: ArtifactRef,
     template: SolverDiagnostics,
-    array_copier: _ArrayCopier | None = None,
-) -> SolutionAuthority:
+    array_copier: C,
+) -> tuple[SolutionAuthority, C]:
     """Return `authority` with one retained diagnostics payload described.
 
     Diagnostics are the solve's own measurements: their shapes follow the
     solver's diagnostic level and their fields follow its configuration, so
     no declaration exists before the solve. The authority is generated from
     the payload and travels with the result as a model-verifiable
-    descriptor.
+    descriptor. The authority comes with the owner of the template copies.
     """
     if ref in authority.artifacts:
         raise TypeError(f"Diagnostics at {ref!r} would shadow a declared artifact.")
-    diagnostics_authority = _authority_from_template(
+    diagnostics_authority, array_copier = _authority_from_template(
         key=SOLVER_DIAGNOSTICS,
         channel=ArtifactChannel.DIAGNOSTIC,
         persistence=PersistencePolicy.MODEL_VERIFIABLE,
@@ -2868,11 +2898,14 @@ def _bind_diagnostics(
         required=False,
         array_copier=array_copier,
     )
-    return replace(
-        authority,
-        artifacts=authority.artifacts | {ref: diagnostics_authority},
-        artifact_descriptors=authority.artifact_descriptors
-        | {ref: diagnostics_authority.descriptor},
+    return (
+        replace(
+            authority,
+            artifacts=authority.artifacts | {ref: diagnostics_authority},
+            artifact_descriptors=authority.artifact_descriptors
+            | {ref: diagnostics_authority.descriptor},
+        ),
+        array_copier,
     )
 
 
@@ -2915,50 +2948,63 @@ def _zeros_for_template(*, schema: jax.ShapeDtypeStruct) -> jax.Array:
     return jnp.zeros(schema.shape, dtype=schema.dtype)
 
 
-def _materialize_authority_zeros(
-    *, schema: jax.ShapeDtypeStruct, materializer: DatedGenerationMaterializer
-) -> jax.Array:
-    """Admit the original zero-template factory from its exact metadata schema."""
-    return materializer.produce(
+def _materialize_authority_zeros[M: DatedGenerationMaterializer](
+    *, schema: jax.ShapeDtypeStruct, materializer: M
+) -> tuple[jax.Array, M]:
+    """Admit the original zero-template factory from its exact metadata schema.
+
+    The zeros come with the materializer that holds them.
+    """
+    return materializer.with_produced(
         function=functools.partial(_zeros_for_template, schema=schema),
         arguments=frozendict({}),
     )
 
 
-def _policy_persistence_and_template(
+def _policy_persistence_and_template[M: DatedGenerationMaterializer | None](
     *,
     policy_read: EGMPolicyRead | NBEGMPolicyRead | NNBEGMPolicyRead | None,
     policy_shape: tuple[int, ...] | None,
     expected_replay_capability: OuterReplayCapability | None,
-    materializer: DatedGenerationMaterializer | None = None,
-) -> tuple[PersistencePolicy, EGMSimPolicy | NBEGMGridPolicy | NNBEGMSimPolicy | None]:
-    """Return the route's persistence policy and model-built PyTree template."""
+    materializer: M,
+) -> tuple[
+    PersistencePolicy, EGMSimPolicy | NBEGMGridPolicy | NNBEGMSimPolicy | None, M
+]:
+    """Return the route's persistence policy and model-built PyTree template.
+
+    Both come with the materializer that holds the template's zeros.
+    """
     if isinstance(policy_read, EGMPolicyRead):
         if policy_shape is None:
             raise TypeError("An EGM replay route has no model-owned policy shape.")
         if materializer is None:
             row = jnp.zeros(policy_shape, dtype=policy_read.float_dtype)
         else:
-            row = _materialize_authority_zeros(
+            row, materializer = _materialize_authority_zeros(
                 schema=jax.ShapeDtypeStruct(policy_shape, policy_read.float_dtype),
                 materializer=materializer,
             )
-        return PersistencePolicy.MODEL_VERIFIABLE, EGMSimPolicy(
-            endog_grid=row,
-            policy=row,
-            value=row,
-            marginal_utility=row,
-            row_discrete_state_names=policy_read.row_discrete_state_names,
-            row_passive_state_names=policy_read.row_passive_state_names,
-            row_discrete_action_names=policy_read.row_discrete_action_names,
+        return (
+            PersistencePolicy.MODEL_VERIFIABLE,
+            EGMSimPolicy(
+                endog_grid=row,
+                policy=row,
+                value=row,
+                marginal_utility=row,
+                row_discrete_state_names=policy_read.row_discrete_state_names,
+                row_passive_state_names=policy_read.row_passive_state_names,
+                row_discrete_action_names=policy_read.row_discrete_action_names,
+            ),
+            materializer,
         )
 
     if isinstance(policy_read, NBEGMPolicyRead):
-        return PersistencePolicy.MODEL_VERIFIABLE, _nbegm_policy_template(
+        nbegm_template, materializer = _nbegm_policy_template(
             policy_read=policy_read,
             policy_shape=policy_shape,
             materializer=materializer,
         )
+        return PersistencePolicy.MODEL_VERIFIABLE, nbegm_template, materializer
 
     if materializer is not None and isinstance(policy_read, NNBEGMPolicyRead):
         raise ExecutionPlanningError(
@@ -2971,7 +3017,7 @@ def _policy_persistence_and_template(
             # has settled the shared outer mesh; it is bound then, together with
             # the candidate axis that carries the mesh nodes. Both persist with
             # the result, so a consumer reads the nodes from the descriptor.
-            return PersistencePolicy.MODEL_VERIFIABLE, None
+            return PersistencePolicy.MODEL_VERIFIABLE, None, materializer
         if (
             policy_shape is None
             or policy_read.outer_grid_values is None
@@ -2990,58 +3036,70 @@ def _policy_persistence_and_template(
                 dtype=policy_read.integer_dtype,
             )
         )
-        return PersistencePolicy.MODEL_VERIFIABLE, NNBEGMSimPolicy(
-            candidate_inner_action=bank,
-            candidate_outer_target=bank,
-            candidate_value=bank,
-            outer_grid_values=jnp.asarray(
-                policy_read.outer_grid_values,
-                dtype=policy_read.float_dtype,
+        return (
+            PersistencePolicy.MODEL_VERIFIABLE,
+            NNBEGMSimPolicy(
+                candidate_inner_action=bank,
+                candidate_outer_target=bank,
+                candidate_value=bank,
+                outer_grid_values=jnp.asarray(
+                    policy_read.outer_grid_values,
+                    dtype=policy_read.float_dtype,
+                ),
+                state_names=policy_read.state_names,
+                inner_action_name=policy_read.inner_action_name,
+                outer_action_name=policy_read.outer_action_name,
+                n_keeper_candidates=policy_read.n_keeper_candidates,
+                replay_capability=expected_replay_capability,
+                candidate_discrete_actions=discrete_codes,
+                discrete_action_names=policy_read.discrete_action_names,
             ),
-            state_names=policy_read.state_names,
-            inner_action_name=policy_read.inner_action_name,
-            outer_action_name=policy_read.outer_action_name,
-            n_keeper_candidates=policy_read.n_keeper_candidates,
-            replay_capability=expected_replay_capability,
-            candidate_discrete_actions=discrete_codes,
-            discrete_action_names=policy_read.discrete_action_names,
+            materializer,
         )
 
-    return PersistencePolicy.NOT_PERSISTED, None
+    return PersistencePolicy.NOT_PERSISTED, None, materializer
 
 
-def _nbegm_policy_template(
+def _nbegm_policy_template[M: DatedGenerationMaterializer | None](
     *,
     policy_read: NBEGMPolicyRead,
     policy_shape: tuple[int, ...] | None,
-    materializer: DatedGenerationMaterializer | None,
-) -> NBEGMGridPolicy:
-    """Build the NB-EGM state-grid policy template from the route's facts."""
+    materializer: M,
+) -> tuple[NBEGMGridPolicy, M]:
+    """Build the NB-EGM state-grid policy template from the route's facts.
+
+    The template comes with the materializer that holds its zeros.
+    """
     if policy_shape is None:
         raise TypeError("An NB-EGM replay route has no model-owned policy shape.")
-    action = (
-        jnp.zeros(policy_shape, dtype=policy_read.float_dtype)
-        if materializer is None
-        else _materialize_authority_zeros(
+    if materializer is None:
+        action = jnp.zeros(policy_shape, dtype=policy_read.float_dtype)
+    else:
+        action, materializer = _materialize_authority_zeros(
             schema=jax.ShapeDtypeStruct(policy_shape, policy_read.float_dtype),
             materializer=materializer,
         )
-    )
     if not policy_read.discrete_action_names:
-        return NBEGMGridPolicy(action=action, state_names=policy_read.state_names)
+        return (
+            NBEGMGridPolicy(action=action, state_names=policy_read.state_names),
+            materializer,
+        )
     bank = jnp.broadcast_to(
         action, (len(policy_read.branch_discrete_action_codes), *policy_shape)
     )
-    return NBEGMGridPolicy(
-        action=action,
-        state_names=policy_read.state_names,
-        branch_inner_action=bank,
-        branch_value=bank,
-        branch_discrete_actions=jnp.asarray(
-            policy_read.branch_discrete_action_codes,
-            dtype=policy_read.integer_dtype,
+    return (
+        NBEGMGridPolicy(
+            action=action,
+            state_names=policy_read.state_names,
+            branch_inner_action=bank,
+            branch_value=bank,
+            branch_discrete_actions=jnp.asarray(
+                policy_read.branch_discrete_action_codes,
+                dtype=policy_read.integer_dtype,
+            ),
+            discrete_action_names=policy_read.discrete_action_names,
         ),
-        discrete_action_names=policy_read.discrete_action_names,
+        materializer,
     )
 
 

@@ -60,7 +60,7 @@ from _lcm.bellman_compiler.solver.admission import (
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import TimeAxis, stage_position
 from _lcm.typing import ArgumentTree, ParamsLeaf, QualifiedName, ReadOnlyHostArray
-from _lcm.utils.containers import unique_in_order
+from _lcm.utils.containers import in_message_order, unique_in_order
 from lcm.composition_actions import (
     CompositionAction,
     CompositionRule,
@@ -139,21 +139,27 @@ def unsupported_composition(  # noqa: C901, PLR0911, PLR0912 - one refusal per c
             reached += [
                 couple.composition_action.destinations[m].regime for m in couple.members
             ]
+    reasons = set()
     for destination in reached:
         if stage_position(ages=ages, regime=destination) != stage_position(
             ages=ages, regime=regime
         ):
             # a destination of another stage is read at its occurrence, as its solved
             # value; the sub-problems here evaluate a same-step problem only
-            return f"a composition action into {destination}, a regime of another stage"
-        for name, grid in user_regimes[destination].states.items():
-            mode = getattr(grid, "off_grid", "extrapolate")
+            reasons.add(
+                f"a composition action into {destination}, a regime of another stage"
+            )
+            continue
+        states = user_regimes[destination].states
+        for name in in_message_order(frozenset(states)):
+            mode = getattr(states[name], "off_grid", "extrapolate")
             if mode in ("clip_state", "raise"):
-                return (
+                reasons.add(
                     f"a composition action projecting onto {destination}.{name}, "
                     f"whose grid declares off_grid={mode!r}"
                 )
-    return None
+    # Every reason is named, so the refusal does not depend on declaration order.
+    return "; ".join(in_message_order(frozenset(reasons))) if reasons else None
 
 
 def _landing_projection(

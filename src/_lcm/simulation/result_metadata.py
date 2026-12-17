@@ -82,10 +82,9 @@ class ResultMetadata:
     regime_to_members: frozendict[RegimeName, tuple[str, ...]] = frozendict({})
     """Immutable mapping of regime names to their ordered member names.
 
-    Captured at `SimulationResult.__init__` time (when `regimes` is always fully
-    populated) so `to_dataframe` can split a regime's recorded `value` into its
-    members' columns even after `save()` has dropped the `Regime` objects
-    themselves — see `_lcm.simulation.result_dataframe._process_regime`.
+    Captured at `SimulationResult.__init__` time, so `to_dataframe` can split a
+    regime's recorded `value` into its members' columns without reading the
+    `Regime` objects — see `_lcm.simulation.result_dataframe._process_regime`.
     """
 
     member_names_to_ids: frozendict[str, int] = frozendict({})

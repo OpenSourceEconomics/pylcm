@@ -23,6 +23,7 @@ from lcm._solver_api.contract import (
     OmissionReason,
     SolutionMetadata,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm._solver_api.stores import (
     ArtifactStore,
     ArtifactStoreBoundary,
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
     from lcm.model import _ResolvedSolution
 
     type _EngineView = OwnedSolutionView
-    type _ConsumedViews = frozendict[tuple[str, str], _ResolvedSolution]
+    type _ConsumedViews = SharedCache[tuple[str, str], _ResolvedSolution]
     type _SolutionValuesInput = (
         frozendict[int, frozendict[RegimeName, FloatND]] | ValueStore
     )
@@ -111,14 +112,15 @@ class SolutionResult:
     built it in this process; `None` for every other provenance and for any
     copy made through `dataclasses.replace`."""
     _consumed_views: _ConsumedViews = field(
-        default=frozendict(),
+        default_factory=SharedCache,
         init=False,
         repr=False,
         compare=False,
     )
     """Validated engine views keyed by the consuming model and parameters, so a
-    result from elsewhere is validated and materialized once per consumer. A
-    consumer replaces the snapshot with one that adds its entry."""
+    result from elsewhere is validated and materialized once per consumer. Each
+    entry can be rebuilt by validating again; a pickle or a
+    `dataclasses.replace` starts with none."""
 
     def __post_init__(self) -> None:
         for field_name, store in (

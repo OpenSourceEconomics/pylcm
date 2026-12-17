@@ -448,17 +448,6 @@ def test_a_constraint_reading_the_draw_is_refused(*, as_state: bool) -> None:
         _model(as_state=as_state, constraints={"affordable": _cost_is_affordable})
 
 
-def test_fold_is_refused_with_the_inference_rule() -> None:
-    with pytest.raises(TypeError, match=r"(?s)fold.*removed.*next_"):
-        NormalIIDProcess(
-            n_points=N_XI,
-            gauss_hermite=True,
-            mu=0.0,
-            sigma=1.0,
-            fold=True,  # ty: ignore[unknown-argument]
-        )
-
-
 def test_a_post_decision_group_on_an_egm_regime_is_integrated_out() -> None:
     ages = AgeGrid(start=40, inclusive_stop=60, step="10Y")
     retirement = iskhakov.dcegm_retirement

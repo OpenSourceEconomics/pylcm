@@ -1,5 +1,6 @@
 """A transfer several consumers of one period share is executed once."""
 
+import dataclasses
 import logging
 from collections.abc import Hashable, Mapping
 from typing import NoReturn
@@ -21,6 +22,7 @@ from _lcm.execution.value_transfer import (
     ValueInputChannel,
     ValueTransferKind,
     apply_value_transfer_plan,
+    transfer_result_key,
 )
 from _lcm.solution.backward_induction import _period_shared_transfer_plan
 from _lcm.typing import ArgumentTree
@@ -569,11 +571,48 @@ def test_a_two_core_regime_declares_one_consumer_of_a_shared_read() -> None:
         {name: _planned_core(name=name, transfer=transfer) for name in ("main", "tail")}
     )
 
-    consumer_counts, _keys_by_regime = _period_shared_transfer_plan(
-        compiled_cores_by_regime=frozendict({"source": cores})
+    consumer_counts, keys_by_regime = _period_shared_transfer_plan(
+        compiled_cores_by_regime=frozendict({"source": cores}),
+        program_order_by_regime=frozendict({"source": ("main", "tail")}),
     )
 
     assert dict(consumer_counts) == {_key(transfer=transfer): 1}
+    assert keys_by_regime["source"] == (_key(transfer=transfer),)
+
+
+def test_a_regime_commits_its_shared_keys_in_declared_program_order() -> None:
+    """The commit order is program order, then each program's transfer order.
+
+    Neither the order of the core mapping nor the copy generation, which enters
+    every key's hash, moves a key: the order is a tuple, not a set.
+    """
+    stored_sharding, source_sharding = _shardings()
+    stored = _stored_value(sharding=stored_sharding)
+    read = _copy_transfer(reused=True, stored=stored, source_sharding=source_sharding)
+    other = dataclasses.replace(
+        read,
+        target=dataclasses.replace(read.target, regime="other"),
+        source=dataclasses.replace(read.source, path=("other",)),
+    )
+    main = _planned_core(name="main", transfer=read)
+    tail = _planned_core(name="tail", transfer=other)
+
+    for cores in (
+        frozendict({"main": main, "tail": tail}),
+        frozendict({"tail": tail, "main": main}),
+    ):
+        for salt in range(32):
+            generation = f"generation-{salt}"
+            _, keys_by_regime = _period_shared_transfer_plan(
+                compiled_cores_by_regime=frozendict({"source": cores}),
+                program_order_by_regime=frozendict({"source": ("tail", "main")}),
+                generation=generation,
+            )
+
+            assert keys_by_regime["source"] == tuple(
+                transfer_result_key(transfer=transfer, generation=generation)
+                for transfer in (other, read)
+            )
 
 
 def test_a_cache_that_does_not_release_keeps_its_copy_after_every_commit() -> None:

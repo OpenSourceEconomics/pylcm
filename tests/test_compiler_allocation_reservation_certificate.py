@@ -35,7 +35,7 @@ def allocation_mutations() -> Mapping[str, Mapping[str, str]]:
 def test_allocation_controls_are_complete_and_disjoint() -> None:
     root = Path(__file__).parents[1]
     population = direct_flow.allocation_reservation_mutation_specs(repo_root=root)
-    assert len(population) == 14
+    assert len(population) == 13
     assert (
         hashlib.sha256(("\n".join(sorted(population)) + "\n").encode()).hexdigest()
         == direct_flow.EXPECTED_ALLOCATION_RESERVATION_MUTATION_NAMES_SHA256

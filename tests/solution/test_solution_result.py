@@ -375,6 +375,22 @@ def test_value_store_missing_regime_names_stored_regimes() -> None:
         values[0]["retired"]
 
 
+def test_value_store_initialize_returns_the_canonical_store_and_writes_nothing() -> (
+    None
+):
+    """The constructor's check returns both mappings; the store sets them itself."""
+    supplied = frozendict({(1, "alive"): jnp.asarray([1.0])})
+
+    entries, regimes_by_step, owner = ValueStore._initialize(
+        supplied=supplied, array_copier=None
+    )
+
+    assert owner is None
+    assert tuple(entries) == ((1, "alive"),)
+    assert regimes_by_step == frozendict({1: ("alive",)})
+    assert ValueStore(supplied)._regimes_by_step == regimes_by_step
+
+
 def test_store_lookups_reject_nonexact_coordinates_before_hashing() -> None:
     """Reject equality-compatible lookup coordinates before mapping access."""
 
@@ -742,9 +758,9 @@ def test_direct_solution_simulation_processes_params_once(
     def _counted_canonicalize_params(
         raw_params: UserParams,
         *,
-        array_writer: SimulationEntryAllocations | None = None,
+        array_writer: SimulationEntryAllocations | None,
         use_categorical_codes: bool = False,
-    ) -> FlatParams:
+    ) -> tuple[FlatParams, SimulationEntryAllocations | None]:
         nonlocal call_count
         call_count += 1
         return original(
@@ -779,29 +795,6 @@ def test_model_instance_id_survives_pickle_for_result_replay() -> None:
     )
 
     assert result.n_agents == 1
-
-
-def test_legacy_model_pickle_backfills_solution_instance_id() -> None:
-    model, params, _ = _small_grid_search_inputs()
-    del model._solution_model_instance_id
-
-    restored = cloudpickle.loads(cloudpickle.dumps(model))
-    solution = restored.solve(params=params, log_level="off")
-
-    assert restored._solution_model_instance_id
-    assert solution.metadata.model_instance_id == restored._solution_model_instance_id
-
-
-def test_model_archive_with_dict_fixed_component_splits_restores_them_read_only() -> (
-    None
-):
-    """An archive holding the fixed-component splits as a dict restores them frozen."""
-    model, _, _ = _small_grid_search_inputs()
-    model._fixed_component_splits = dict(model._fixed_component_splits)  # ty: ignore[invalid-assignment]
-
-    restored = cloudpickle.loads(cloudpickle.dumps(model))
-
-    assert isinstance(restored._fixed_component_splits, frozendict)
 
 
 def test_retained_finite_nnbegm_result_replay_matches_automatic_solve() -> None:

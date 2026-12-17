@@ -8,11 +8,16 @@ CPU tests establish semantics and ownership only, never GPU performance.
 """
 
 import dataclasses
+import json
 import logging
+import os
+import subprocess
+import sys
 from collections.abc import Callable, Hashable
 from fractions import Fraction
 from functools import cache, partial
-from typing import Literal, Never, NotRequired, Unpack
+from pathlib import Path
+from typing import Literal, Never, NotRequired, Unpack, cast
 
 import jax
 import jax.numpy as jnp
@@ -25,7 +30,12 @@ from typing_extensions import TypedDict
 import _lcm.simulation.runtime as simulation_runtime
 import _lcm.simulation.simulate as simulation
 from _lcm.execution import output_layout, scheduler, value_transfer
-from _lcm.execution.core_program import CoreProgram, ValueRead
+from _lcm.execution.core_program import (
+    CoreExecutionDisposition,
+    CoreProgram,
+    MaterializedCoreProgram,
+    ValueRead,
+)
 from _lcm.execution.liveness import PlannedInputLiveness
 from _lcm.execution.pending_work import BeforeArrayDelete
 from _lcm.execution.value_transfer import (
@@ -44,6 +54,7 @@ from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.operand_placement import _OperandValue
 from _lcm.simulation.residency import DeviceBufferFootprint
 from _lcm.simulation.simulate import AgentChunkInputs
+from _lcm.solution import backward_induction, period_replay
 from _lcm.typing import ArgumentTree, PlacedTree, PytreeValue, ShapeDtypePytree
 from _lcm.variables import from_regime
 from lcm import (
@@ -90,6 +101,7 @@ from tests.conftest import (
 )
 from tests.simulation import test_type_grouped_simulation as grouped_simulation
 from tests.single_member import SELF, SELF_PARETO_WEIGHTS, with_member_axis
+from tests.solution.test_capture_padding import recorded_devices
 from tests.test_continuous_assets_aca_vocabulary import (
     TAUCHEN_AND_LOG_NORMAL,
 )
@@ -555,6 +567,75 @@ def test_trailing_untiled_axis_is_restored_inside_max_q(*, streamed: bool) -> No
     np.testing.assert_array_equal(result[0], expected[..., np.newaxis])
 
 
+class _ReleaseKwargs(TypedDict):
+    ledger: scheduler.ReleaseLedger
+    registry: scheduler.BufferRegistry
+    artifacts: tuple[Hashable, ...]
+    arrays_by_artifact: frozendict[Hashable, jax.Array]
+    pending_outputs: tuple[jax.Array, ...]
+    closing_dispatch: Hashable
+    logger: logging.Logger
+    before_delete: NotRequired[BeforeArrayDelete | None]
+
+
+def _without_generation(*, key: Hashable) -> str:
+    """Name a shared copy's key by its artifact and layout, not its generation."""
+    artifact, layout = cast("tuple[tuple[Hashable, ...], Hashable]", key)
+    return repr((artifact[1:] if artifact[0] == "value-view" else artifact[1], layout))
+
+
+def _shared_copy_release_trace(*, model: Model) -> tuple[str, ...]:
+    """Solve `model`; name its shared copies in the order the cache deleted them."""
+    trace: list[str] = []
+    real = scheduler.release_closed_artifacts
+
+    def record(**kwargs: Unpack[_ReleaseKwargs]) -> scheduler.ReleaseOutcome:
+        outcome = real(**kwargs)
+        trace.extend(
+            _without_generation(key=release.artifact) for release in outcome.records
+        )
+        return outcome
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(scheduler, "release_closed_artifacts", record)
+        model.solve(params={"discount_factor": 0.5}, log_level="off")
+    return tuple(trace)
+
+
+def shared_copy_release_traces() -> tuple[tuple[str, ...], ...]:
+    """Solve the two-reader model twice; return each solve's shared-copy releases."""
+    return tuple(
+        _shared_copy_release_trace(model=_model(devices=tuple(range(8)), widths=(3, 9)))
+        for _ in range(2)
+    )
+
+
+def test_shared_copies_release_in_one_order_across_runs_and_hash_seeds() -> None:
+    """Two processes with different hash seeds, two solves each: one release order.
+
+    Every copy key carries a fresh solve generation, so a set of keys iterates
+    in a different order from solve to solve; the declared order does not.
+    """
+    traces = []
+    for seed in ("0", "1"):
+        result = subprocess.run(
+            [sys.executable, "-m", "tests.test_continuous_assets_sharding"],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=Path(__file__).parent.parent,
+            env=os.environ | {"PYTHONHASHSEED": seed},
+        )
+        assert result.returncode == 0, result.stderr
+        traces.extend(
+            tuple(trace) for trace in json.loads(result.stdout.splitlines()[-1])
+        )
+
+    assert len(traces) == 4
+    assert len(set(traces[0])) > 1, "no wave released two shared copies"
+    assert set(traces) == {traces[0]}
+
+
 @pytest.mark.parametrize(
     ("grid", "widths"),
     [
@@ -890,6 +971,150 @@ def _assert_seventeen_rows(
             else:
                 np.testing.assert_array_equal(got, want)
     assert padded_calls == [24, 24]
+
+
+@categorical(ordered=False)
+class _MirrorRegimeId:
+    alive: ScalarInt
+    done: ScalarInt
+
+
+def _mirror_utility(*, assets: ContinuousState) -> FloatND:
+    return assets
+
+
+def _mirror_assets(*, assets: ContinuousState) -> ContinuousState:
+    return 7.0 - assets
+
+
+def _mirror_model(*, budget: int | None = 2**28) -> Model:
+    """One asset point per device; every point lands on another device's point.
+
+    The program reading `done` runs on the eight devices `done` is stored on,
+    so the full line it interpolates is the only reason to move anything.
+    """
+    return Model(
+        regimes={
+            "alive": Regime(
+                functions={"utility": _mirror_utility},
+                state_transitions={"assets": _mirror_assets},
+            ),
+            "done": Regime(functions={"utility": _mirror_utility}),
+        },
+        states={"assets": LinSpacedGrid(start=0, stop=7, n_points=8)},
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_MirrorRegimeId,
+        initial_nodes={0: "alive"},
+        edges={"alive": {"done": 0}},
+        execution_config=ExecutionConfig(
+            devices=tuple(range(8)),
+            sharded_states=("assets",),
+            device_memory_bytes=budget,
+        ),
+    )
+
+
+class _ApplyKwargs(TypedDict):
+    value: ArgumentTree
+    transfer: value_transfer.ResolvedValueTransfer
+    on_materialized: NotRequired[value_transfer.MaterializedTransferObserver | None]
+
+
+def _applied_transfer_kinds(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> list[tuple[RegimeName, ValueTransferKind]]:
+    """Record the reading regime and operator of every transfer applied."""
+    applied: list[tuple[RegimeName, ValueTransferKind]] = []
+    real = value_transfer.apply_value_transfer
+
+    def record(**kwargs: Unpack[_ApplyKwargs]) -> jax.Array:
+        transfer = kwargs["transfer"]
+        applied.append((transfer.source.source_regime, transfer.kind))
+        return real(**kwargs)
+
+    monkeypatch.setattr(value_transfer, "apply_value_transfer", record)
+    return applied
+
+
+def test_a_full_line_read_on_its_own_devices_is_one_planned_gather(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gather a same-mesh full-line read needs is planned, not left to XLA."""
+    applied = _applied_transfer_kinds(monkeypatch=monkeypatch)
+
+    solution = _mirror_model().solve(params={"discount_factor": 0.5}, log_level="off")
+
+    assert applied == [("alive", ValueTransferKind.ALL_GATHER)]
+    assets = np.arange(8.0)
+    np.testing.assert_array_equal(
+        np.asarray(solution.values[0]["alive"]).ravel(), assets + (7 - assets) / 2
+    )
+
+
+def test_a_full_line_read_on_its_own_devices_replays_its_gather(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A replay on the recorded layout restores the gather the solve planned."""
+    monkeypatch.setenv("LCM_CAPTURE_PERIOD", "alive@0")
+    monkeypatch.setenv("LCM_CAPTURE_DIR", str(tmp_path))
+    solution = _mirror_model().solve(params={"discount_factor": 0.5}, log_level="off")
+    applied = _applied_transfer_kinds(monkeypatch=monkeypatch)
+
+    directory = tmp_path / "alive@0"
+    replay = period_replay.replay_period_on_recorded_layout(
+        directory=directory, devices=recorded_devices(directory=directory)
+    )
+
+    assert applied == [("alive", ValueTransferKind.ALL_GATHER)]
+    np.testing.assert_array_equal(
+        np.asarray(replay.output.value), np.asarray(solution.values[0]["alive"])
+    )
+
+
+def test_a_tight_budget_refuses_a_full_line_read_with_its_gather_charged() -> None:
+    """The refusal counts the planned gather: one full line on a single device.
+
+    256 bytes admit the simulation-side transfers but no candidate of the core
+    in either precision.
+    """
+    line_bytes = 8 * jnp.asarray(0.0).dtype.itemsize
+
+    with pytest.raises(
+        ExecutionPlanningError,
+        match=rf"Regime 'alive' at period 0 .* the period's transfer operators "
+        rf"reserve up to {line_bytes} bytes on a single device",
+    ):
+        _mirror_model(budget=256).solve(
+            params={"discount_factor": 0.5}, log_level="off"
+        )
+
+
+class _PromotionKwargs(TypedDict):
+    program: MaterializedCoreProgram
+    transfers: tuple[value_transfer.ResolvedValueTransfer, ...]
+    consumer: tuple[RegimeName, int, str]
+
+
+def test_a_host_loop_with_a_full_line_read_on_its_own_devices_is_refused(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host loop cannot take the gather its full-line read on one mesh needs."""
+    real = backward_induction.planned_for_moving_reads
+
+    def host_driven(**kwargs: Unpack[_PromotionKwargs]) -> MaterializedCoreProgram:
+        if kwargs["consumer"][0] == "alive":
+            kwargs["program"] = dataclasses.replace(
+                kwargs["program"], disposition=CoreExecutionDisposition.HOST_DRIVEN
+            )
+        return real(**kwargs)
+
+    monkeypatch.setattr(backward_induction, "planned_for_moving_reads", host_driven)
+
+    with pytest.raises(
+        ExecutionPlanningError,
+        match=r"Regime 'alive', core 'main', period 0 .* 'host_driven'.* all_gather",
+    ):
+        _mirror_model().solve(params={"discount_factor": 0.5}, log_level="off")
 
 
 def test_continuous_identity_still_materializes_full_continuation(
@@ -1645,3 +1870,7 @@ def test_block_major_combined_simulation_over_assets_shards_equals_period_major(
         strict=True,
     ):
         assert np.asarray(got_leaf).tobytes() == np.asarray(want_leaf).tobytes()
+
+
+if __name__ == "__main__":
+    print(json.dumps(shared_copy_release_traces()))  # noqa: T201 - the child reports its trace on stdout

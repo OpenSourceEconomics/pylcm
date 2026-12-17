@@ -167,3 +167,37 @@ def test_self_test_workers_route_direct_flow_controls_through_the_pool(
     monkeypatch.setattr(verify, "run_direct_flow_mutation_controls", _serial)
     verify._self_tests(repo_root=_ROOT, workers=3)
     assert started == [3]
+
+
+@pytest.mark.parametrize(
+    ("suffix", "message"),
+    [
+        ("_RANK_VECTORS += ((0,),)", "_RANK_VECTORS must be assigned"),
+        (
+            "if True:\n    _NONEMPTY_FEASIBILITY_MASKS = ((True,),)",
+            "_NONEMPTY_FEASIBILITY_MASKS must be assigned",
+        ),
+        (
+            "def _reset():\n    global _RANK_VECTORS\n    _RANK_VECTORS = ()",
+            "_RANK_VECTORS must be assigned",
+        ),
+        ("CERTIFIED_SOURCES = ('src/_lcm/logsum.py',)", "CERTIFIED_SOURCES must be"),
+        (
+            "if True:\n    CERTIFIED_SOURCES = tuple(['src/_lcm/logsum.py'])",
+            "CERTIFIED_SOURCES must be",
+        ),
+    ],
+)
+def test_a_certificate_matrix_or_source_rebound_in_any_form_is_refused(
+    *, tmp_path: Path, suffix: str, message: str
+) -> None:
+    """The certificate's generated matrices and source list are bound once only."""
+    certificate = tmp_path / "certificate.py"
+    text = (_ROOT / _CERTIFICATE).read_text(encoding="utf-8")
+    certificate.write_text(text, encoding="utf-8")
+    assert verify._certificate_matrix_errors(certificate)[0] == []
+    certificate.write_text(f"{text}\n{suffix}\n", encoding="utf-8")
+
+    errors, _offending = verify._certificate_matrix_errors(certificate)
+
+    assert any(message in error for error in errors), errors

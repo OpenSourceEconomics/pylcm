@@ -23,7 +23,8 @@ from _lcm.execution.compiler_memory import (
     is_device_out_of_memory,
 )
 from _lcm.execution.core_program import ReducedAxis, TiledOutputAxis
-from _lcm.utils.containers import values_in_order
+from _lcm.utils.containers import in_message_order, values_in_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ExecutionPlanningError
 from lcm.execution import WidthSearchPolicy
 
@@ -922,36 +923,49 @@ def _validate_fixed_widths(
     *, fixed_widths: frozendict[str, int]
 ) -> frozendict[str, int]:
     """Require exact positive widths keyed by non-empty axis names."""
-    widths = dict(fixed_widths)
-    for name, width in widths.items():
-        if type(name) is not str or not name:
-            msg = "A fixed workspace width must be keyed by a non-empty axis name."
-            raise TypeError(msg)
-        if type(width) is not int:
-            msg = f"Fixed width for workspace axis {name!r} must be an integer."
-            raise TypeError(msg)
-        if width <= 0:
-            msg = f"Fixed width for workspace axis {name!r} must be positive."
-            raise ValueError(msg)
-    return frozendict(widths)
+    return _validate_axis_sizes(sizes=fixed_widths, kind="fixed workspace width")
 
 
 def _validate_width_ceilings(
     *, width_ceilings: frozendict[str, int]
 ) -> frozendict[str, int]:
     """Require exact positive ceilings keyed by non-empty axis names."""
-    ceilings = dict(width_ceilings)
-    for name, ceiling in ceilings.items():
-        if type(name) is not str or not name:
-            msg = "A workspace width ceiling must be keyed by a non-empty axis name."
-            raise TypeError(msg)
-        if type(ceiling) is not int:
-            msg = f"Width ceiling for workspace axis {name!r} must be an integer."
-            raise TypeError(msg)
-        if ceiling <= 0:
-            msg = f"Width ceiling for workspace axis {name!r} must be positive."
-            raise ValueError(msg)
-    return frozendict(ceilings)
+    return _validate_axis_sizes(sizes=width_ceilings, kind="workspace width ceiling")
+
+
+def _validate_axis_sizes(
+    *, sizes: frozendict[str, int], kind: str
+) -> frozendict[str, int]:
+    """Require exact positive sizes keyed by non-empty axis names.
+
+    Every failing axis is named: the type failures in one `TypeError`, raised
+    first, then the nonpositive sizes in one `ValueError`.
+    """
+    frozen = frozendict(sizes)
+    names = in_message_order(frozen)
+    bad_names = tuple(name for name in names if type(name) is not str or not name)
+    not_integers = tuple(name for name in names if type(frozen[name]) is not int)
+    type_errors = tuple(
+        msg
+        for failing, msg in (
+            (
+                bad_names,
+                f"A {kind} must be keyed by a non-empty axis name, not {bad_names!r}.",
+            ),
+            (
+                not_integers,
+                f"The {kind}s of workspace axes {not_integers!r} must be integers.",
+            ),
+        )
+        if failing
+    )
+    if type_errors:
+        raise TypeError(format_messages(type_errors))
+    not_positive = tuple(name for name in names if frozen[name] <= 0)
+    if not_positive:
+        msg = f"The {kind}s of workspace axes {not_positive!r} must be positive."
+        raise ValueError(msg)
+    return frozen
 
 
 def _validate_budget(*, budget_bytes: int | None) -> int | None:
