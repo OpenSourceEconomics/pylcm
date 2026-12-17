@@ -20,7 +20,7 @@ import functools
 import inspect
 import re
 from abc import ABCMeta
-from collections.abc import Callable, ItemsView, Mapping, Sequence
+from collections.abc import Callable, ItemsView, Iterator, Mapping, Sequence
 from enum import EnumType
 from types import NoneType, UnionType
 from typing import (
@@ -42,6 +42,7 @@ from jaxtyping._array_types import _MetaAbstractArray
 from _lcm.beartype_conf import PUBLIC_CONF
 from _lcm.utils.error_messages import format_messages
 from lcm._solver_api.shared_cache import SharedCache
+from lcm.phased import Phased
 from lcm.typing import DataclassInstance
 
 _MAPPING_ORIGINS = frozenset({Mapping, dict, frozendict})
@@ -57,6 +58,21 @@ class _MappingSpec:
     origin: type[object]  # noqa: PAN001 - any class
     key: object  # noqa: PAN001 - an annotation object
     value: object  # noqa: PAN001 - an annotation object
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _PhasedSpec:
+    """A `Phased[S, T]` alternative: the annotation of each phase's value."""
+
+    solve: object  # noqa: PAN001 - an annotation object
+    simulate: object  # noqa: PAN001 - an annotation object
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _Field:
+    """An attribute on the way to an entry, such as a `Phased` value's `solve`."""
+
+    name: str
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -84,6 +100,7 @@ class _Plan:
     others: tuple[object, ...]  # noqa: PAN001 - annotation objects beartype decides
     mappings: tuple[_MappingSpec, ...]
     sequences: tuple[_SequenceSpec, ...]
+    phased: tuple[_PhasedSpec, ...]
 
 
 # What `_admits_array` has found, per plan, value type and dtype.
@@ -133,26 +150,62 @@ def _check(
         return ()
     # Unannotated locals: the claw would check each assignment.
     found = None
+    for messages in _alternative_messages(
+        value=value, plan=plan, label=label, path=path
+    ):
+        if not messages:
+            return ()
+        found = messages if found is None else found
+    return found
+
+
+# The inner loop of every entry check; the claw's wrapper would double its cost.
+@no_type_check
+def _alternative_messages(
+    *,
+    value: object,  # noqa: PAN001 - any supplied value
+    plan: _Plan,
+    label: str,
+    path: tuple[object, ...],  # noqa: PAN001 - the keys and positions on the way
+) -> Iterator[tuple[str, ...]]:
+    """Describe the wrong entries per container alternative that takes `value`.
+
+    Lazy: the caller stops at the first alternative that admits every entry.
+    """
     for spec in plan.mappings:
         if isinstance(value, spec.origin) and isinstance(value, Mapping):
-            messages = _mapping_messages(
+            yield _mapping_messages(
                 entries=value.items(), spec=spec, label=label, path=path
             )
-            if not messages:
-                return ()
-            found = messages if found is None else found
     if isinstance(value, tuple | list):
         for spec in plan.sequences:
             if isinstance(value, spec.origin) and (
                 not spec.fixed or len(value) == len(spec.items)
             ):
-                messages = _sequence_messages(
-                    value=value, spec=spec, label=label, path=path
-                )
-                if not messages:
-                    return ()
-                found = messages if found is None else found
-    return found
+                yield _sequence_messages(value=value, spec=spec, label=label, path=path)
+    if isinstance(value, Phased):
+        for spec in plan.phased:
+            yield _phased_messages(value=value, spec=spec, label=label, path=path)
+
+
+def _phased_messages(
+    *,
+    value: Phased,
+    spec: _PhasedSpec,
+    label: str,
+    path: tuple[object, ...],  # noqa: PAN001 - the keys and positions on the way
+) -> tuple[str, ...]:
+    """Describe the wrong entries of each phase's value of `value`."""
+    return tuple(
+        message
+        for name, hint in (("solve", spec.solve), ("simulate", spec.simulate))
+        for message in _item_messages(
+            item=getattr(value, name),
+            plan=_plan(hint),
+            label=label,
+            path=(*path, _Field(name=name)),
+        )
+    )
 
 
 # The inner loop of every entry check; the claw's wrapper would double its cost.
@@ -231,7 +284,9 @@ def _item_messages(
 
 
 def _label(*, label: str, path: tuple[object, ...]) -> str:  # noqa: PAN001 - the keys and positions on the way
-    return label + "".join(f"[{step!r}]" for step in path)
+    return label + "".join(
+        f".{step.name}" if isinstance(step, _Field) else f"[{step!r}]" for step in path
+    )
 
 
 @functools.cache
@@ -241,7 +296,14 @@ def _plan(hint: object) -> _Plan:  # noqa: PAN001 - any annotation object
     others: list[object] = []  # noqa: PAN001 - annotation objects beartype decides
     mappings: list[_MappingSpec] = []
     sequences: list[_SequenceSpec] = []
-    for member in _members(hint):
+    members = _members(hint)
+    # `Phased[S, T]`: each phase's value is held to its own annotation.
+    phased = tuple(
+        _PhasedSpec(solve=args[0], simulate=args[1])
+        for member in members
+        if get_origin(member) is Phased and len(args := get_args(member)) == 2  # noqa: PLR2004 - solve and simulate
+    )
+    for member in tuple(item for item in members if get_origin(item) is not Phased):
         origin = get_origin(member)
         args = get_args(member)
         if origin in _MAPPING_ORIGINS and len(args) == 2:  # noqa: PLR2004 - key and value
@@ -287,6 +349,7 @@ def _plan(hint: object) -> _Plan:  # noqa: PAN001 - any annotation object
         others=tuple(others),
         mappings=tuple(mappings),
         sequences=tuple(sequences),
+        phased=phased,
     )
 
 

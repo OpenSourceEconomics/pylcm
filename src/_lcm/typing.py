@@ -520,17 +520,37 @@ def read_only_host_array(
     """Return `value` as a host array that refuses writes, never flipping a caller's.
 
     An array built here (from a scalar, a sequence, a JAX array or by a dtype
-    conversion) is marked read-only in place. A writable array that shares memory
-    with a caller's NumPy array is copied first, so the caller's array keeps its
-    flag and later writes to it cannot reach the engine's value.
+    conversion) is marked read-only in place. A caller's NumPy array is copied
+    when any array whose memory it shares can still be written, a read-only view
+    of a writable array included, so the caller's array keeps its flag and later
+    writes to it cannot reach the engine's value. A read-only array over memory
+    no one can write through is returned as is.
     """
     array = np.asarray(value, dtype=dtype)
-    if not array.flags.writeable:
-        return array
     if isinstance(value, np.ndarray) and np.may_share_memory(array, value):
+        if not _may_be_written(array):
+            return array
         array = array.copy()
+    elif not array.flags.writeable:
+        return array
     array.flags.writeable = False
     return array
+
+
+def _may_be_written(array: npt.NDArray[np.generic]) -> bool:
+    """Whether `array` or an array whose memory it views can still be written."""
+    if array.flags.writeable:
+        return True
+    base = array.base
+    if base is None:
+        return False
+    if isinstance(base, np.ndarray):
+        return _may_be_written(base)
+    if isinstance(base, memoryview):
+        # E.g. the host view of a JAX array's immutable buffer.
+        return not base.readonly
+    # Another buffer, e.g. a `bytearray` or an `mmap`, may be written elsewhere.
+    return not isinstance(base, bytes)
 
 
 def frozen_host_array[Array: np.ndarray](array: Array) -> Array:

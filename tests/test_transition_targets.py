@@ -382,3 +382,72 @@ def _certain(age: FloatND) -> FloatND:
 
 def _always_dead() -> ScalarInt:
     return _RegimeId.dead
+
+
+# A per-target law with a cell that is no law, as a caller might write it.
+type _MistypedLaw = (
+    Mapping[str, StochasticTransition | Phased | int | str | None] | Phased
+)
+
+
+@pytest.mark.parametrize(
+    "law",
+    [
+        {"alive": StochasticTransition(func=_survive), "dead": 0},
+        {"alive": StochasticTransition(func=_survive), "dead": "typo"},
+        {
+            "alive": StochasticTransition(func=_survive),
+            "dead": Phased(solve=StochasticTransition(func=_die), simulate=0),
+        },
+        Phased(
+            solve={"alive": StochasticTransition(func=_survive), "dead": 0},
+            simulate={"alive": StochasticTransition(func=_survive)},
+        ),
+    ],
+    ids=["int", "str", "phased-cell", "phased-law"],
+)
+def test_per_target_cell_that_is_no_law_is_refused_naming_the_target(
+    law: _MistypedLaw,
+) -> None:
+    """Every target's cell is checked, not only the one beartype samples."""
+    with pytest.raises(RegimeInitializationError, match=r"law.*\['dead'\]"):
+        Transition(law=law)  # ty: ignore[invalid-argument-type]
+
+
+def test_every_per_target_cell_that_is_no_law_is_named_whatever_the_order() -> None:
+    """One refusal names each wrong target, and reads the same in either order."""
+    cells = (
+        ("retired", 1),
+        ("alive", StochasticTransition(func=_survive)),
+        ("dead", None),
+    )
+    messages = []
+    for ordered in (cells, cells[::-1]):
+        with pytest.raises(RegimeInitializationError) as error:
+            Transition(law=dict(ordered))  # ty: ignore[invalid-argument-type]
+        messages.append(str(error.value))
+    assert messages[0] == messages[1]
+    assert "['retired']" in messages[0]
+    assert "['dead']" in messages[0]
+
+
+@pytest.mark.parametrize(
+    "case_law",
+    [
+        {
+            "alive": StochasticTransition(func=_survive),
+            "dead": Phased(solve=StochasticTransition(func=_die), simulate=0),
+        },
+        Phased(
+            solve={"alive": StochasticTransition(func=_survive), "dead": 0},
+            simulate={"alive": StochasticTransition(func=_survive)},
+        ),
+    ],
+    ids=["phased-cell", "phased-law"],
+)
+def test_age_case_with_a_phase_side_that_is_no_law_is_refused(
+    case_law: _MistypedLaw,
+) -> None:
+    """A `ByAge` case checks inside `Phased` too, naming the target."""
+    with pytest.raises(RegimeInitializationError, match=r"\['dead'\]"):
+        ByAge(cases={(0, 1): case_law})  # ty: ignore[invalid-argument-type]

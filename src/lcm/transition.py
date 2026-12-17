@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Literal, NoReturn, Self, cast, overload
 
 import jax
 import numpy as np
+import numpy.typing as npt
 from beartype import beartype
 from jax.tree_util import PyTreeDef
 
@@ -28,7 +29,12 @@ from _lcm.entry_validation import check_fields_first, fail_if_mistyped
 from _lcm.grids.continuous import ContinuousGrid
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, step_count
-from _lcm.typing import EconFunctionArg, PytreeValue, StateName
+from _lcm.typing import (
+    EconFunctionArg,
+    PytreeValue,
+    StateName,
+    read_only_host_array,
+)
 from lcm.collective import Gate
 from lcm.exceptions import RegimeInitializationError
 from lcm.phased import Phased
@@ -187,7 +193,7 @@ type _Snapshottable = (  # noqa: IMM002 - what `snapshot_transition_containers` 
 
 
 @check_fields_first(
-    fields=("targets", "gates", "roles"), error=RegimeInitializationError
+    fields=("targets", "law", "gates", "roles"), error=RegimeInitializationError
 )
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
@@ -466,8 +472,9 @@ def stochastic_transition(
 
 # A literal joint support as a user writes it: a JAX pytree whose mapping and
 # list nodes `JointTransition` freezes on construction.
-type LiteralJointSupport = (  # noqa: IMM002 - a literal joint support as a user writes it, lists included; `JointTransition` freezes it
+type LiteralJointSupport = (  # noqa: IMM002 - a literal joint support as a user writes it, lists and writable arrays included; `JointTransition` freezes it
     PytreeValue
+    | npt.NDArray[np.generic]
     | Mapping[str, LiteralJointSupport]
     | list[LiteralJointSupport]
     | tuple[LiteralJointSupport, ...]
@@ -475,9 +482,11 @@ type LiteralJointSupport = (  # noqa: IMM002 - a literal joint support as a user
 
 
 def freeze_joint_support(value: LiteralJointSupport) -> PytreeValue:
-    """Freeze the container structure of a literal joint-support pytree.
+    """Freeze a literal joint-support pytree: its containers and its NumPy leaves.
 
-    Idempotent: a frozen support comes back as an equal frozen tree.
+    A NumPy leaf is stored as `read_only_host_array` stores it, so a caller's later
+    write cannot reach it. Idempotent: a frozen support comes back as an equal
+    frozen tree.
     """
     if isinstance(value, Mapping):
         return frozendict(
@@ -485,6 +494,8 @@ def freeze_joint_support(value: LiteralJointSupport) -> PytreeValue:
         )
     if isinstance(value, list | tuple):
         return tuple(freeze_joint_support(item) for item in value)
+    if isinstance(value, np.ndarray):
+        return read_only_host_array(value=value)
     return value
 
 

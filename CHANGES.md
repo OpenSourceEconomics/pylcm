@@ -116,9 +116,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   edits a report in place, or tests for `dict` or `list`, must work on a copy instead,
   for example `json.loads(json.dumps(report))`; `RegimeAnalysisResult.to_dict` still
   returns plain dicts.
-- `BaseInnovations`, `PhysicalValues`, `TimeVarying`, `CapturedPeriodReplay` and
-  `PeriodCaptureRecord` store a NumPy array as a read-only copy, unless it already
-  refuses writes. A later write to the caller's array no longer reaches the record,
+- `BaseInnovations`, `PhysicalValues`, `TimeVarying`, `CapturedPeriodReplay`,
+  `PeriodCaptureRecord` and a literal `JointTransition.support` store a NumPy array as
+  a read-only copy, unless no array can write to its memory: a read-only view of a
+  writable array is copied as well. A later write to the caller's array no longer
+  reaches the record,
   and writing to the stored array raises `ValueError`. Code that changed a record
   through its array must build a new record. Fixed law parameters (`Normal`,
   `Discrete`, ...) were already stored as floats.
@@ -288,6 +290,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   entry point already raises, for example `RegimeInitializationError` for a `Regime`.
 - `category_with` checks that every key of `columns` is a string and every value a
   NumPy array.
+- Every target of a per-target `Transition.law`, also inside `Phased` and in each
+  `ByAge` case, must be a `StochasticTransition` or a function. Another value, such as
+  `{"alive": survive, "dead": 0}`, is refused with `RegimeInitializationError` naming
+  `law['dead']`; it used to fail later, in `Model`, with an internal type violation.
+  Wherever an annotation reads `Phased[S, T]`, each phase's value is now checked
+  against its own annotation.
+- `JointTransition(support=...)` accepts a writable NumPy array again.
+- `CompositeState.start_codes` is stored as a `frozendict`; a later change to the
+  caller's mapping no longer reaches the declaration.
 
 ### Fan, Seshadri and Taber (2024) and Hurst, Keys, Seru and Vavra (2016) as examples in two regime layouts
 

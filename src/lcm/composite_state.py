@@ -40,3 +40,4 @@ class CompositeState:
                 f"got {sorted(self.start_codes)}."
             )
             raise ModelInitializationError(msg)
+        object.__setattr__(self, "start_codes", frozendict(self.start_codes))

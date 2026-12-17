@@ -27,7 +27,7 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = '44b8a5f7c2af0f2fa69e4e3a3147cf8a981e8b7ed40b1e26b01ff252c09a95ed'
+_TRANSITION_FILE = '89f06dd657d5e31cc3663548ff55401ee7aca8b932edb7c13fb7796272a9bb15'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`; the
@@ -102,7 +102,7 @@ _AUTHORITIES = frozendict({
     # The finder reads `targets`, `law`, `gates` and `arrivals` of this class;
     # `validate_original_types` refuses a non-empty `roles`.
     "lcm.transition.Transition": (
-        "4b80315625e27acc492d183d57d33e9d0eb684192080ef1684b81f2bb720f26e",
+        "92e02dc54905eae72cf335b761d10262613385c6bc56696291fac5200a470782",
         (_TRANSITION_FILE,),
     ),
 })
