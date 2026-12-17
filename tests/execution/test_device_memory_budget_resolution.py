@@ -94,6 +94,20 @@ def test_a_request_at_the_pool_limit_is_capped_by_the_headroom() -> None:
     assert resolved.device_memory_bytes == _POOL_LIMIT - 7_200_000_000
 
 
+def test_a_fractional_headroom_is_rounded_up_to_a_whole_byte() -> None:
+    """The kept-free share of a pool never rounds down into the budget."""
+    resolved = resolve_execution_config(
+        config=ExecutionConfig(
+            device_memory_bytes=2_000, device_memory_headroom_fraction=0.15
+        ),
+        visible_device_ids=(0,),
+        state_names=frozenset(),
+        device_pool_limit_bytes=frozendict({0: 1_001}),
+    )
+
+    assert resolved.device_memory_bytes == 1_001 - 151
+
+
 def test_the_capped_request_is_recorded_next_to_the_effective_budget() -> None:
     """The request a caller made stays readable after the cap applies."""
     resolved = resolve_execution_config(

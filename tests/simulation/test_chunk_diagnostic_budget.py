@@ -476,3 +476,19 @@ def test_diagnostic_bindings_lower_actual_operations_without_allocating(
             arguments=frozendict({"value": value, "in_regime": mask}),
             agent_arg_names=("value", "in_regime"),
         )
+
+
+def test_budgeted_transition_counts_are_indexed_by_ascending_regime_id() -> None:
+    """Row and column `i` of the counts belong to the `i`-th smallest regime id."""
+    prev = jnp.asarray([0, 0, 1], dtype=jnp.int32)
+    new = jnp.asarray([1, 1, 1], dtype=jnp.int32)
+    logger = logging.getLogger("lcm.test_transition_counts")
+    logger.setLevel(logging.DEBUG)
+    counts, _memory_after = simulation._transition_counts(
+        logger=logger,
+        prev_regime_ids=prev,
+        new_regime_ids=new,
+        regime_ids_to_names=frozendict({1: "retired", 0: "working"}),
+        memory=_memory(inputs=(prev, new), budget=1_000_000),
+    )
+    assert counts == ((0, 2), (0, 1))

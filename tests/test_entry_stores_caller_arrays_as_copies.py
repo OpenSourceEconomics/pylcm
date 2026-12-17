@@ -6,6 +6,7 @@ import pytest
 
 from _lcm.typing import read_only_host_array
 from lcm import CompositeState, JointTransition, TimeVarying
+from lcm.model import _read_only_host_inputs, _read_only_host_leaves
 from lcm.typing import FloatND
 
 
@@ -74,3 +75,23 @@ def test_joint_transition_stores_a_literal_numpy_support_as_its_own_copy(
         False,
         True,
     )
+
+
+def test_simulate_inputs_ignore_a_later_write_to_the_callers_array() -> None:
+    """Each caller NumPy input is stored as a read-only copy of its own."""
+    wealth = np.array([1.0, 2.0])
+    stored = _read_only_host_inputs(inputs={"wealth": wealth})
+    wealth[1] = 7.0
+    assert stored["wealth"] is not wealth
+    assert (stored["wealth"].tolist(), stored["wealth"].flags.writeable) == (
+        [1.0, 2.0],
+        False,
+    )
+
+
+def test_one_caller_array_in_two_slots_stays_one_shared_copy() -> None:
+    """Slots that held one array still share one leaf after copying."""
+    shared = np.array([1.0, 2.0])
+    first, second = _read_only_host_leaves((shared, shared))
+    assert first is second
+    assert first is not shared

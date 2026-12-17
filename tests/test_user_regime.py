@@ -561,6 +561,28 @@ def test_regime_local_declaration_errors_raise_at_construction(
         UserRegime(**regime_kwargs)
 
 
+def _consumption_below_wealth(
+    *, consumption: ContinuousAction, wealth: ContinuousState
+) -> BoolND:
+    return consumption <= wealth
+
+
+def test_rebuilding_with_fewer_constraints_keeps_only_their_order() -> None:
+    """Dropping a constraint in a rebuild drops it from the declared order too."""
+    regime = UserRegime(
+        functions={"utility": utility},
+        states={"wealth": WEALTH_GRID},
+        actions={"consumption": CONSUMPTION_GRID},
+        constraints={
+            "affordable": _consumption_below_wealth,
+            "positive": _positive_consumption,
+        },
+    )
+    rebuilt = regime.rebuild(constraints={"positive": _positive_consumption})
+    assert rebuilt.constraint_order == ("positive",)
+    assert tuple(rebuilt.constraints) == ("positive",)
+
+
 def test_terminal_regime_creation() -> None:
     """A regime bound to no outgoing law is terminal and can have states and utility."""
     regime = UserRegime(

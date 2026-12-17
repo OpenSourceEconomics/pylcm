@@ -10,7 +10,7 @@ import pytest
 
 from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.simulation.initial_conditions import trim_pad_from_raw_results
-from _lcm.simulation.simulate import _concatenate_chunk_results
+from _lcm.simulation.simulate import _concatenate_chunk_results, _offload_period
 from lcm.exceptions import ExecutionPlanningError
 from tests.simulation.test_budget_lifecycle import _stateful_target_model
 from tests.simulation.test_population_allocation_budget import (
@@ -89,3 +89,20 @@ def test_final_assembly_refuses_before_allocation_and_preserves_every_field(
             np.testing.assert_array_equal(np.signbit(observed), np.signbit(reference))
     np.testing.assert_array_equal(first.V_arr, [[0.0, -0.0], [1.0, np.nan]])
     np.testing.assert_array_equal(second.V_arr, [[2.0, -0.0], [3.0, np.nan]])
+
+
+def test_offloading_a_period_keeps_every_regime_copy_in_the_memory() -> None:
+    """The host copy of each regime's record is owned by the returned memory."""
+    first, second = _record(start=0), _record(start=2)
+    memory = _memory(inputs=(_leaves(first), _leaves(second)), budget=1_000_000)
+    offloaded, after = _offload_period(
+        period=frozendict({"alive": first, "other": second}),
+        host_device=jax.devices("cpu")[0],
+        memory=memory,
+    )
+    assert after is not None
+    for name, original in (("alive", first), ("other", second)):
+        copy = offloaded[name]
+        assert any(held is copy for held in after.held)
+        for observed, reference in zip(_leaves(copy), _leaves(original), strict=True):
+            np.testing.assert_array_equal(observed, reference)

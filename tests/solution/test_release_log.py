@@ -601,3 +601,18 @@ def test_both_diagnostic_routes_leave_one_declaration_per_buffer() -> None:
     assert [len(declaring) for declaring in registry.unproduced_shards.values()] == [
         1
     ] * len(dataclasses.fields(payload))
+
+
+def test_a_key_closed_again_keeps_its_first_closer() -> None:
+    """Newly closed keys are appended in order; a listed key is not listed twice."""
+    first, second = (
+        ValueArtifactAddress(kind=ValueArtifactKind.REGIME_VALUE, period=1, regime=name)
+        for name in ("alive", "retired")
+    )
+    earlier, later = (0, "alive"), (0, "retired")
+    candidates = backward_induction._with_newly_closed(
+        candidates=((first, earlier),),
+        newly_closed=(first, second),
+        dispatch=later,
+    )
+    assert candidates == ((first, earlier), (second, later))

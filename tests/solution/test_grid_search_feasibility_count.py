@@ -15,6 +15,7 @@ from _lcm.solution.backward_induction import _period_feasibility_counter_reserva
 from _lcm.solution.diagnostics import (
     _DiagnosticRow,
     _materialize_period_feasibility_counts,
+    row_feasibility_counts,
 )
 from _lcm.solution.feasibility import (
     CountedGridSearch,
@@ -418,3 +419,16 @@ def test_counting_refuses_a_reducer_with_the_wrong_channels(
 
 def _two_channels(*, x: FloatND) -> tuple[FloatND, BoolND]:
     return x, x > 0
+
+
+def test_row_counts_keep_empty_and_other_inf_apart_and_add_per_row() -> None:
+    """Two components of one regime-period add up, each count in its own slot."""
+    rows = tuple(
+        _DiagnosticRow(
+            regime_name="alive", period=0, age=0.0, feasibility_counts=counts
+        )
+        for counts in ((3, 1), (2, 0))
+    )
+    ((key, counts),) = row_feasibility_counts(diagnostic_rows=rows).items()
+    assert key.feasibility_counts is None
+    assert counts == (5, 1)
