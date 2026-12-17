@@ -155,6 +155,19 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   may fill a mapping only where no two elements write different values under one key
   (`MOR006`).
 
+### The candidate certificate checks code, not digests (development only)
+
+- The candidate certificate no longer stores a digest per callable or per module
+  surface; `repin_corridors.py` is gone. What it certifies is the set of bodies its
+  statement and declaration checks read, listed by family in
+  `docs/development/certification.md`; everything else is covered by tests.
+- A certified source's seal is the digest of its code, the parsed module without
+  docstrings, so a comment, docstring or formatting edit leaves it unchanged. A changed
+  seal means code in that file changed; `check_seals.py --fix` renews it.
+- The fault-injection cases keep only the defects a statement or declaration check
+  rejects; each runs with its file's seal renewed and must fail for the reason its name
+  gives.
+
 ### Public records type their frozen mappings as `frozendict`
 
 - `InvalidValueFunctionError.diagnostics` and `Realisation.values` are typed as

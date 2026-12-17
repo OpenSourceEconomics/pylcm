@@ -138,13 +138,13 @@ repos:
         language: script
         pass_filenames: false
         always_run: true
-      # The candidate certificate pins every certified source by digest in two
-      # files, the generated inventory and the hand-maintained seal map. An edit
-      # under `src/` that leaves them stale fails the certificate tests on every
-      # CI platform and nowhere earlier; this check takes well under a second
-      # and names the `--fix` that reseals both. Exit 2 means the drift is an
-      # AST corridor pin instead, which `repin_corridors.py` re-anchors for the
-      # sources whose edit was intended; see docs/development/certification.md.
+      # The candidate certificate seals the code of every certified source in two
+      # files, the generated inventory and the hand-maintained seal map. A code
+      # edit under `src/` that leaves them stale fails the certificate tests on
+      # every CI platform and nowhere earlier; this check takes a few seconds and
+      # names the `--fix` that reseals both. Return status 2 means a statement or
+      # declaration check failed, which no reseal repairs; see
+      # docs/development/certification.md.
       - id: candidate-certificate-seals
         name: candidate certificate seals match the tree
         entry: pixi run python tests/candidate_certificate/check_seals.py

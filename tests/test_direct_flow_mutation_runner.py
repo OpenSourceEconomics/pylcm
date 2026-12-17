@@ -1,0 +1,98 @@
+"""The fault-injection runner can fail, and the code seal reads code only.
+
+The self-test (`verify.py --self-test`) runs every population of
+`direct_flow._MUTATION_POPULATIONS`. These controls run the same runner on a
+population of one case, so each shows one verdict of the runner in seconds.
+"""
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from tests.candidate_certificate import direct_flow
+
+_ROOT = Path(__file__).parents[1]
+# A function no statement or declaration check reads.
+_UNREAD_SOURCE = "src/_lcm/constraints/processed.py"
+_UNREAD_LINE = "        raise TypeError(msg)\n    return declaration\n"
+
+
+def _one_case(
+    *, name: str, path: direct_flow.SourcePath, source: direct_flow.SourceText
+) -> direct_flow.MutationBuilder:
+    def build(*, repo_root: Path) -> dict[str, dict[str, str]]:  # noqa: ARG001 (every builder takes the root)
+        return {name: {"path": path, "source": source}}
+
+    return build
+
+
+def _unread_edit() -> str:
+    text = (_ROOT / _UNREAD_SOURCE).read_text(encoding="utf-8")
+    assert text.count(_UNREAD_LINE) == 1
+    return text.replace(_UNREAD_LINE, _UNREAD_LINE.replace("TypeError", "ValueError"))
+
+
+def test_a_case_a_declaration_check_rejects_keeps_the_runner_green(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "child_native:overload:missing_stub"
+    spec = direct_flow.child_native_mutation_specs(repo_root=_ROOT)[name]
+    monkeypatch.setattr(
+        direct_flow,
+        "_MUTATION_POPULATIONS",
+        {"probe": _one_case(name=name, path=spec["path"], source=spec["source"])},
+    )
+
+    report = direct_flow.run_direct_flow_mutation_controls(repo_root=_ROOT)
+
+    assert (report["mutations"][name]["rejected"], report["all_rejected"]) == (
+        True,
+        True,
+    ), report["mutations"][name]["errors"]
+
+
+def test_a_case_no_check_reads_turns_the_runner_red(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "probe:unread_function_changed"
+    monkeypatch.setattr(
+        direct_flow,
+        "_MUTATION_POPULATIONS",
+        {"probe": _one_case(name=name, path=_UNREAD_SOURCE, source=_unread_edit())},
+    )
+
+    report = direct_flow.run_direct_flow_mutation_controls(repo_root=_ROOT)
+
+    assert (report["admitted_mutations"], report["all_rejected"]) == ([name], False)
+
+
+@pytest.fixture
+def certified_tree(tmp_path: Path) -> Path:
+    for relative in direct_flow._CERTIFIED_CORRIDOR_SOURCES:
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(_ROOT / relative, target)
+    return tmp_path
+
+
+def test_a_comment_edit_in_a_certified_source_verifies(certified_tree: Path) -> None:
+    path = certified_tree / _UNREAD_SOURCE
+    path.write_text(
+        path.read_text(encoding="utf-8") + "\n# A comment is not code.\n",
+        encoding="utf-8",
+    )
+
+    assert direct_flow.verify_direct_candidate_flow(repo_root=certified_tree)["ok"]
+
+
+def test_a_code_edit_in_a_certified_source_fails_its_seal(
+    certified_tree: Path,
+) -> None:
+    (certified_tree / _UNREAD_SOURCE).write_text(_unread_edit(), encoding="utf-8")
+
+    report = direct_flow.verify_direct_candidate_flow(repo_root=certified_tree)
+
+    assert [error.split(":")[:2] for error in report["errors"]] == [
+        [_UNREAD_SOURCE, " source seal mismatch"]
+    ]

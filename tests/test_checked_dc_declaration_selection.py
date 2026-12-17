@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.candidate_certificate import direct_flow, repin_corridors
+from tests.candidate_certificate import direct_flow
 from tests.candidate_certificate.checked_dc_selection import select_checked_dc_runtime
 
 _ROOT = Path(__file__).parents[1]
@@ -87,26 +87,14 @@ def _alter_import(*, tree: ast.Module, attack: str) -> None:
         raise ValueError(attack)
 
 
-def _assert_shared_rejection(
-    *, tree: ast.Module, source: direct_flow.SourcePath, qualname: str, pinned: str
-) -> None:
-    """The same changed declarations fail selector, verifier and maintained repin."""
+def _assert_shared_rejection(*, tree: ast.Module, qualname: str) -> None:
+    """The same changed declarations fail the selector and the verifier's check."""
     diagnostic = f"{qualname} overload declarations changed"
     with pytest.raises(ValueError, match="overload declarations changed"):
         select_checked_dc_runtime(tree=tree, qualname=qualname, checker=direct_flow)
-    pin = repin_corridors.CorridorPin(
-        source=source,
-        kind="callable",
-        name=qualname,
-        pinned=pinned,
-        line=1,
-        column=0,
-    )
-    with pytest.raises(ValueError, match="overload declarations changed"):
-        repin_corridors._recompute(pin=pin, tree=tree, module=direct_flow)
-    assert direct_flow._exact_callable_errors(
-        tree=tree, label="checked DC", contracts={qualname: pinned}
-    ) == [f"checked DC: {diagnostic}"]
+    assert direct_flow._checked_dc_errors(tree=tree, qualname=qualname) == [
+        f"checked DC: {diagnostic}"
+    ]
 
 
 @pytest.mark.parametrize(("source", "qualname"), _OWNERS)
@@ -116,21 +104,15 @@ def test_checked_dc_declarations_refuse_each_changed_channel(
 ) -> None:
     """Each stub, binding and import attack fails the same exact runtime authority."""
     tree = ast.parse((_ROOT / source).read_text(encoding="utf-8"))
-    runtime = select_checked_dc_runtime(
-        tree=tree, qualname=qualname, checker=direct_flow
-    )
-    pinned = direct_flow._callable_ast_sha256(runtime)
+    select_checked_dc_runtime(tree=tree, qualname=qualname, checker=direct_flow)
     _alter_declaration(tree=tree, qualname=qualname, attack=attack)
-    _assert_shared_rejection(tree=tree, source=source, qualname=qualname, pinned=pinned)
+    _assert_shared_rejection(tree=tree, qualname=qualname)
 
 
 def test_checked_dc_method_refuses_an_extra_class_binding() -> None:
     """One class definition cannot hide a second stored binding of its class name."""
     source, qualname = _OWNERS[1]
     tree = ast.parse((_ROOT / source).read_text(encoding="utf-8"))
-    runtime = select_checked_dc_runtime(
-        tree=tree, qualname=qualname, checker=direct_flow
-    )
-    pinned = direct_flow._callable_ast_sha256(runtime)
+    select_checked_dc_runtime(tree=tree, qualname=qualname, checker=direct_flow)
     tree.body.extend(ast.parse("DCEGMQuery = None").body)
-    _assert_shared_rejection(tree=tree, source=source, qualname=qualname, pinned=pinned)
+    _assert_shared_rejection(tree=tree, qualname=qualname)

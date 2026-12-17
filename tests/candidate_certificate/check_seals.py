@@ -5,23 +5,23 @@ It also checks the file digests the regime finder pins beside each native class
 source in `current_api_contract.py`; `--fix` updates a stale one when the class
 source itself is unchanged.
 
-The certificate pins every certified source by digest twice: the generated
-inventory `sources.json` and the hand-maintained `_SOURCE_SEALS` map in
-`direct_flow.py`. Editing a certified source leaves both stale, and the certificate
-tests then fail on every CI platform. This check takes a few seconds, so it
-runs as a pre-commit hook on any change under `src/` or to the certificate files.
+The certificate seals every certified source twice: the generated inventory
+`sources.json` and the hand-maintained `_SOURCE_SEALS` map in `direct_flow.py`.
+A seal is the digest of the file's code (`generate_sources.sha256_code`), so
+comments, docstrings and layout leave it unchanged. A code edit in a certified
+source leaves both stale, and the certificate tests then fail on every CI
+platform. This check takes a few seconds, so it runs as a pre-commit hook on any
+change under `src/` or to the certificate files.
 
 Exit codes:
 
 - `0` ⇒ both files agree with the tree
-- `1` ⇒ a seal drifted; each offending source is printed with its expected and
-  actual digest, and `--fix` regenerates the inventory (keeping each profile's
-  hand-set exclusions) and rewrites the seal map
-- `2` ⇒ the direct-flow verifier reports an error that is not a seal. A reseal
-  cannot repair it; `repin_corridors.py` re-anchors the AST corridor pins, which
-  stand once in the `_CORRIDOR_PINS` store, for the sources whose edit was
-  intended, and the remaining anchors — field
-  tuples, enum bodies, binding counts — are reviewed and edited by hand
+- `1` ⇒ a seal drifted: code in a certified source changed. Each offending source
+  is printed with its expected and actual digest; look at the diff, then `--fix`
+  regenerates the inventory (keeping each profile's hand-set exclusions) and
+  rewrites the seal map
+- `2` ⇒ the direct-flow verifier reports an error that is not a seal: a statement
+  or declaration check failed, and a reseal cannot repair it
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ try:
         INVENTORY_PATH,
         build_inventory,
         canonical_json,
-        sha256_file,
+        sha256_code,
     )
     from module_bindings import binding_statements, single_assignment
 except ModuleNotFoundError:  # Imported as tests.candidate_certificate.check_seals.
@@ -51,7 +51,7 @@ except ModuleNotFoundError:  # Imported as tests.candidate_certificate.check_sea
         INVENTORY_PATH,
         build_inventory,
         canonical_json,
-        sha256_file,
+        sha256_code,
     )
     from tests.candidate_certificate.module_bindings import (
         binding_statements,
@@ -287,7 +287,7 @@ def _source_seal_key(
 def _with_current_source_seals(
     *, original: str, direct_flow: ModuleType, root: Path
 ) -> str:
-    """Refresh every stored byte seal and add each explicitly certified source."""
+    """Refresh every stored code seal and add each explicitly certified source."""
     store = single_assignment(
         tree=ast.parse(original), name="_SOURCE_SEALS", path=DIRECT_FLOW_PATH
     )
@@ -303,7 +303,7 @@ def _with_current_source_seals(
     replacement = (
         "{\n"
         + "".join(
-            f'    {key}: "{sha256_file(root / source)}",\n' for source, key in entries
+            f'    {key}: "{sha256_code(root / source)}",\n' for source, key in entries
         )
         + "}"
     )
@@ -432,17 +432,12 @@ def main() -> int:
         )
         return 1
     print(
-        "\nThe direct-flow verifier reports an error a reseal cannot repair: an "
-        "AST corridor pin, not a byte seal.\n"
-        "If the edit to each certified source below was intended, re-anchor "
-        "those corridors with\n"
-        "    pixi run python tests/candidate_certificate/repin_corridors.py \\\n"
-        "        --changed-source <path> [--changed-source <path> ...]\n"
-        "which refuses to write if a pin outside the named sources drifted. "
-        "Field tuples, enum bodies\n"
-        "and binding counts it leaves alone: those are reviewed and edited by "
-        "hand.\n"
-        "See docs/development/certification.md. Never widen an anchor to make "
+        "\nThe direct-flow verifier reports an error a reseal cannot repair: a "
+        "statement or declaration check of the analysis failed.\n"
+        "Read the message: either the changed code breaks what the check proves, "
+        "or the check's reviewed\n"
+        "statement shape or declaration needs a reviewed edit in direct_flow.py.\n"
+        "See docs/development/certification.md. Never widen a check to make "
         "a changed route green."
     )
     return 2

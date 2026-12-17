@@ -370,11 +370,7 @@ def test_source_only_modules_run_only_on_the_source_contract_lane() -> None:
     )
     assert source_only == {
         "tests/test_simulation_candidate_program_certificate.py",
-        "tests/test_uniform_process_grid_certificate.py",
-        "tests/test_outer_helper_certificate.py",
-        "tests/test_final_nested_aggregate_certificate.py",
-        "tests/test_additional_helper_aggregate_certificate.py",
-        "tests/test_child_native_aggregate_certificate.py",
+        "tests/test_direct_flow_mutation_runner.py",
     }
     universe = set(ci_workloads.general_shard_universe())
     assert not (source_only & universe), (

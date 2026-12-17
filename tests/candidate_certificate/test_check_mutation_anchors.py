@@ -23,7 +23,7 @@ def test_check_mutation_anchors_reports_a_duplicated_anchor(
 ) -> None:
     """Duplicating one anchored snippet is reported by the mutation's name."""
     _tree_with_anchored_sources(tmp_path)
-    name = "solution_runtime:fixed_owner_inventory_omitted"
+    name = "solution_runtime:fixed_source_owners_omitted"
     relative, old = check_mutation_anchors.collect_anchors()[name]
     path = tmp_path / relative
     path.write_text(path.read_text(encoding="utf-8") + "\n" + old, encoding="utf-8")
@@ -48,12 +48,12 @@ def _no_builders() -> dict[str, check_mutation_anchors.SpecBuilder]:
 
 
 def _lost_anchor(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    msg = f"normal_grid:case: expected 1 expression anchors, found 0 in {repo_root}"
+    msg = f"child_native:case: expected 1 expression anchors, found 0 in {repo_root}"
     raise ValueError(msg)
 
 
 def _lost_anchor_builders() -> dict[str, check_mutation_anchors.SpecBuilder]:
-    return {"normal_process_mutation_specs": _lost_anchor}
+    return {"child_native_mutation_specs": _lost_anchor}
 
 
 def test_every_direct_flow_builder_is_built_and_named_when_it_fails(
@@ -61,7 +61,7 @@ def test_every_direct_flow_builder_is_built_and_named_when_it_fails(
 ) -> None:
     """A builder that loses an anchor by `ValueError` is reported by its name."""
     assert (
-        "normal_process_mutation_specs" in check_mutation_anchors.direct_flow_builders()
+        "child_native_mutation_specs" in check_mutation_anchors.direct_flow_builders()
     )
     monkeypatch.setattr(
         check_mutation_anchors, "direct_flow_builders", _lost_anchor_builders
@@ -70,9 +70,7 @@ def test_every_direct_flow_builder_is_built_and_named_when_it_fails(
     status = check_mutation_anchors.main()
 
     assert status == 1
-    assert (
-        "direct-flow registry normal_process_mutation_specs" in capsys.readouterr().err
-    )
+    assert "direct-flow registry child_native_mutation_specs" in capsys.readouterr().err
 
 
 def test_an_unread_campaign_registry_is_reported(

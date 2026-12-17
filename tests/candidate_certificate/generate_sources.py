@@ -11,7 +11,7 @@ import argparse
 import ast
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TypedDict
 
@@ -50,6 +50,73 @@ def sha256_file(path: Path) -> str:
     """Hash UTF-8 text with checkout-independent LF newlines."""
     canonical = path.read_text(encoding="utf-8").encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
+
+
+class UnsealableSourceError(ValueError):
+    """A certified source that does not parse has no code to seal."""
+
+
+type _WithBody = ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+
+
+def body_without_docstring(node: _WithBody) -> list[ast.stmt]:
+    """Return the statements of a module, class or function, without its docstring."""
+    body = list(node.body)
+    if (
+        body
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and isinstance(body[0].value.value, str)
+    ):
+        body.pop(0)
+    return body
+
+
+def ast_key(node: ast.AST) -> str:
+    """Return a location-independent structural representation."""
+    return ast.dump(node, annotate_fields=True, include_attributes=False)
+
+
+def sha256_code(path: Path) -> str:
+    """Hash a Python source's code: its parsed module without any docstring.
+
+    Comments, docstrings and layout leave the digest unchanged; any code edit
+    anywhere in the file changes it.
+    """
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except SyntaxError as error:
+        msg = f"{path}: cannot seal a source that does not parse: {error}"
+        raise UnsealableSourceError(msg) from error
+    return code_seal(tree)
+
+
+def _docstring_owners(node: ast.AST) -> Iterator[_WithBody]:
+    """Yield the module, classes and functions; only statements can contain them."""
+    if isinstance(
+        node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    ):
+        yield node
+    for field in ("body", "orelse", "finalbody", "handlers", "cases"):
+        for child in getattr(node, field, ()):
+            if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case)):
+                yield from _docstring_owners(child)
+
+
+def code_seal(tree: ast.Module) -> str:
+    """Hash a parsed module without its docstrings, leaving the tree as it was.
+
+    The verifier parses each certified source once and reads the same tree for
+    its checks, some of which look at docstrings.
+    """
+    bodies = [(node, node.body) for node in _docstring_owners(tree)]
+    for node, _ in bodies:
+        node.body = body_without_docstring(node)
+    try:
+        return hashlib.sha256(ast_key(tree).encode("utf-8")).hexdigest()
+    finally:
+        for node, body in bodies:
+            node.body = body
 
 
 def _call_name(node: ast.expr) -> str | None:
@@ -158,11 +225,11 @@ def _committed_overrides(root: Path) -> dict[str, list[str]]:
 
 
 def build_inventory(repo_root: Path) -> Inventory:
-    """Build the canonical inventory from certificate obligations and source bytes."""
+    """Build the canonical inventory from certificate obligations and source code."""
     root = repo_root.resolve()
     certificate = root / CERTIFICATE_PATH
     sources = [
-        {"path": relative, "sha256": sha256_file(root / relative)}
+        {"path": relative, "sha256": sha256_code(root / relative)}
         for relative in derive_source_paths(certificate)
     ]
     overrides = _committed_overrides(root)

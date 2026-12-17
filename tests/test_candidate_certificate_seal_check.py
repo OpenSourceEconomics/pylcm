@@ -17,7 +17,11 @@ from pathlib import Path
 import pytest
 
 from tests.candidate_certificate import check_seals
-from tests.candidate_certificate.generate_sources import sha256_file
+from tests.candidate_certificate.generate_sources import (
+    UnsealableSourceError,
+    sha256_code,
+    sha256_file,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCRIPT = _REPO_ROOT / "tests" / "candidate_certificate" / "check_seals.py"
@@ -50,7 +54,7 @@ def certified_tree(tmp_path: Path) -> Path:
     shutil.copy(_REPO_ROOT / certificate, tmp_path / certificate)
     drifted = tmp_path / _DRIFTED_SOURCE
     drifted.write_text(
-        drifted.read_text(encoding="utf-8") + "\n# A comment moves the seal.\n",
+        drifted.read_text(encoding="utf-8") + "\n_SEAL_PROBE = 0\n",
         encoding="utf-8",
     )
     return tmp_path
@@ -69,13 +73,13 @@ def test_a_drifted_source_is_named_with_both_digests(certified_tree: Path) -> No
 
     assert result.returncode == 1
     assert _DRIFTED_SOURCE in result.stdout
-    assert sha256_file(certified_tree / _DRIFTED_SOURCE) in result.stdout
+    assert sha256_code(certified_tree / _DRIFTED_SOURCE) in result.stdout
     assert "--fix" in result.stdout
 
 
 def test_fix_reseals_both_files_so_the_check_passes(certified_tree: Path) -> None:
     """`--fix` rewrites the inventory and the seal map to the edited source's digest."""
-    digest = sha256_file(certified_tree / _DRIFTED_SOURCE)
+    digest = sha256_code(certified_tree / _DRIFTED_SOURCE)
 
     fixed = _run("--fix", repo_root=certified_tree)
 
@@ -284,3 +288,87 @@ def test_fix_refuses_a_file_pin_shared_with_the_native_call_sources(
     assert fixed.returncode == 2
     assert "also stands outside the authority table" in fixed.stdout
     assert (certified_tree / _CONTRACT).read_bytes() == before
+
+
+# The seal hashes a file's code, not its bytes: comments, docstrings and layout
+# leave it unchanged, and any code edit anywhere in the file changes it.
+_UNREAD_SOURCE = "src/_lcm/constraints/processed.py"
+_CODE = '''"""Module docstring."""
+
+import math
+
+
+class Box:
+    """Class docstring."""
+
+    def area(self, width: float, height: float) -> float:
+        """Method docstring."""
+        return math.prod((width, height))
+
+
+def scaled(value: float, *, factor: float = 2.0) -> float:
+    """Function docstring."""
+    return value * factor
+'''
+
+
+def _seal(*, tmp_path: Path, text: str) -> str:
+    path = tmp_path / "module.py"
+    path.write_text(text, encoding="utf-8")
+    return sha256_code(path)
+
+
+def test_a_comment_edit_leaves_the_seal_equal(tmp_path: Path) -> None:
+    commented = _CODE.replace(
+        "    return value * factor",
+        "    # Scale it.\n    return value * factor  # noqa: X",
+    )
+
+    assert _seal(tmp_path=tmp_path, text=commented) == _seal(
+        tmp_path=tmp_path, text=_CODE
+    )
+
+
+def test_a_docstring_edit_leaves_the_seal_equal(tmp_path: Path) -> None:
+    edited = (
+        _CODE.replace('"""Module docstring."""', '"""Another module text."""')
+        .replace('"""Class docstring."""', '"""Another class text."""')
+        .replace('"""Method docstring."""', '"""Another method text."""')
+        .replace('"""Function docstring."""', '"""Another function text."""')
+    )
+
+    assert _seal(tmp_path=tmp_path, text=edited) == _seal(tmp_path=tmp_path, text=_CODE)
+
+
+def test_a_reformat_leaves_the_seal_equal(tmp_path: Path) -> None:
+    reformatted = _CODE.replace(
+        "def scaled(value: float, *, factor: float = 2.0) -> float:",
+        "def scaled(\n    value: float,\n    *,\n    factor: float = 2.0,\n) -> float:",
+    ).replace(
+        "return math.prod((width, height))", "return (math.prod( ( width,height ) ))"
+    )
+
+    assert _seal(tmp_path=tmp_path, text=reformatted) == _seal(
+        tmp_path=tmp_path, text=_CODE
+    )
+
+
+def test_a_one_token_edit_in_a_function_no_check_reads_changes_the_seal(
+    tmp_path: Path,
+) -> None:
+    source = (_REPO_ROOT / _UNREAD_SOURCE).read_text(encoding="utf-8")
+    old = "        raise TypeError(msg)\n    return declaration\n"
+    assert source.count(old) == 1
+    edited = source.replace(old, old.replace("TypeError", "ValueError"))
+
+    assert _seal(tmp_path=tmp_path, text=edited) != sha256_code(
+        _REPO_ROOT / _UNREAD_SOURCE
+    )
+
+
+def test_a_file_that_does_not_parse_is_refused_by_name(tmp_path: Path) -> None:
+    path = tmp_path / "broken.py"
+    path.write_text("def broken(:\n", encoding="utf-8")
+
+    with pytest.raises(UnsealableSourceError, match=r"broken\.py"):
+        sha256_code(path)

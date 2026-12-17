@@ -1,13 +1,11 @@
 """Solve publication preserves diagnostic transport."""
 
 import ast
-import copy
 from pathlib import Path
 
 from tests.candidate_certificate import direct_flow
 
 _ROOT = Path(__file__).parents[2]
-_DIAGNOSTIC = "backward output-layout transport: solve publication corridor changed"
 
 
 def _reviewed_tree() -> ast.Module:
@@ -50,14 +48,3 @@ def test_reviewed_solve_publication_preserves_exact_feature_transport() -> None:
     """Accept the solve's actual diagnostic publication."""
     errors = direct_flow._backward_output_layout_errors(_reviewed_tree())
     assert errors == []
-
-
-def test_solve_publication_rejects_missing_read_counts() -> None:
-    """Dropping the read-count transport cannot pass solve publication validation."""
-    tree = copy.deepcopy(_reviewed_tree())
-    fold = _read_count_transport(tree=tree)
-    keywords = [
-        item for item in fold.keywords if item.arg == "continuation_read_counts"
-    ]
-    keywords[0].value = ast.Constant(value=None)
-    assert direct_flow._backward_output_layout_errors(tree) == [_DIAGNOSTIC]

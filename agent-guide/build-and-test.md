@@ -56,12 +56,13 @@ These obligations apply to ordinary work:
   sides' genuine measurement evidence. Choose the reviewed semantic base, remove only
   references to deleted test paths, then regenerate with the command above. Sorting
   does not reconcile measurements; never hand-merge the JSON.
-- **Editing a certified source under `src/` stales the certificate seals.** Reseal byte
-  seals with `pixi run python tests/candidate_certificate/check_seals.py --fix`; when
-  that exits 2, the drift is an AST corridor pin and
-  `tests/candidate_certificate/repin_corridors.py --changed-source <path>` is the next
-  step. Never widen an anchor to make a changed route green. Both procedures, and the
-  list of test files CI pins by path, are in
+- **A code edit in a certified source under `src/` changes its certificate seal.** The
+  seal hashes the file's code, so comments, docstrings and formatting leave it alone.
+  Look at the diff, then renew both seal files with
+  `pixi run python tests/candidate_certificate/check_seals.py --fix`. When it returns 2,
+  a statement or declaration check of the analysis failed: no reseal repairs that, and
+  never widen a check to make a changed route green. What is certified, both procedures
+  and the list of test files CI pins by path are in
   [Certification and preflight](../docs/development/certification.md).
 
 ### Running tests

@@ -1,7 +1,6 @@
 """Canonical loaders preserve callback identity and reseal every certified owner."""
 
 import ast
-import hashlib
 import shutil
 from pathlib import Path
 from types import ModuleType
@@ -10,10 +9,10 @@ import pytest
 
 from tests.candidate_certificate import (
     check_seals,
-    repin_corridors,
     runner_replay,
     verify,
 )
+from tests.candidate_certificate.generate_sources import sha256_code
 
 _ROOT = Path(__file__).parents[2]
 _CHECKER = "tests/candidate_certificate/direct_flow.py"
@@ -21,7 +20,7 @@ _CERTIFICATE = "tests/test_grid_search_candidate_certificate.py"
 _LITERAL_OWNER = "src/_lcm/egm/asset_row.py"
 
 
-@pytest.mark.parametrize("tool", [check_seals, repin_corridors])
+@pytest.mark.parametrize("tool", [check_seals])
 def test_loaded_verifier_callbacks_resolve_the_requested_module_identity(
     *, tool: ModuleType, tmp_path: Path
 ) -> None:
@@ -54,10 +53,10 @@ def test_fix_refreshes_a_literal_path_source_seal(*, certificate_root: Path) -> 
     """A source whose seal uses a literal path receives its actual current digest."""
     source = certificate_root / _LITERAL_OWNER
     source.write_text(
-        source.read_text(encoding="utf-8") + "\n# Seal-only source probe.\n",
+        source.read_text(encoding="utf-8") + "\n_SEAL_ONLY_SOURCE_PROBE = 0\n",
         encoding="utf-8",
     )
-    expected = hashlib.sha256(source.read_text(encoding="utf-8").encode()).hexdigest()
+    expected = sha256_code(source)
     check_seals.fix(repo_root=certificate_root)
     actual = check_seals._load_direct_flow(root=certificate_root)
     assert actual._SOURCE_SEALS[_LITERAL_OWNER] == expected
@@ -78,7 +77,7 @@ def _source_key(*, key: ast.expr | None, module: ModuleType) -> str:
 def test_fix_creates_a_missing_seal_for_an_already_certified_owner(
     *, certificate_root: Path, owner: str
 ) -> None:
-    """Every explicitly certified source obtains exactly one truthful byte seal."""
+    """Every explicitly certified source obtains exactly one truthful code seal."""
     module = check_seals._load_direct_flow(root=certificate_root)
     assert owner in module._CERTIFIED_CORRIDOR_SOURCES
     assert owner in module._SOURCE_SEALS
@@ -110,9 +109,7 @@ def test_fix_creates_a_missing_seal_for_an_already_certified_owner(
     lines = original.splitlines(keepends=True)
     del lines[key.lineno - 1]
     checker.write_text("".join(lines), encoding="utf-8")
-    expected = hashlib.sha256(
-        (certificate_root / owner).read_text(encoding="utf-8").encode()
-    ).hexdigest()
+    expected = sha256_code(certificate_root / owner)
     check_seals.fix(repo_root=certificate_root)
     actual = check_seals._load_direct_flow(root=certificate_root)
     assert actual._SOURCE_SEALS[owner] == expected

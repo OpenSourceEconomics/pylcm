@@ -92,7 +92,7 @@ def test_every_campaign_test_file_runs_it(
 ) -> None:
     """Each test file the campaign step names triggers the campaign on its own."""
     files = _campaign_test_files()
-    assert len(files) == 6
+    assert len(files) == 2
     assert [
         _decision(
             event="pull_request",

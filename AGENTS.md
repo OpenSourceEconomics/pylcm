@@ -43,19 +43,19 @@ agent cannot infer from the code. Read the ones whose rules your change can brea
 follow a dependency a file names when your task reaches it. A small change inside one
 surface rarely needs more than that surface's row. Paths are repository-relative.
 
-| Task or affected surface                                                                | Rules live in                                                                                                                           |
-| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Implementation, review, verification, evidence or tooling                               | `.ai-instructions/AGENTS.md`                                                                                                            |
-| Python code or fixtures, including fixture-only edits                                   | `.ai-instructions/profiles/tier-a.md` (and its shared, beartype and math imports); `agent-guide/development.md`; `agent-guide/style.md` |
-| Any test, build, dependency or environment work                                         | `agent-guide/build-and-test.md`; `agent-guide/testing.md`; `docs/development/continuous_integration.md`; applicable memory skill        |
-| Certificate or corridor anchors, the CI workload manifest, or moving a pinned test file | `docs/development/certification.md`; `agent-guide/build-and-test.md`                                                                    |
-| Numerical/JAX code, numerical assertions, solvers, RNG or transformations               | `.ai-instructions/modules/math.md`; `.ai-instructions/modules/jax.md`; `agent-guide/testing.md`                                         |
-| DAG signatures, processing, transitions or model fixtures                               | `.ai-instructions/modules/dags.md`; `agent-guide/architecture.md`; `agent-guide/model-interface.md`                                     |
-| Model/regime/solver/result API or its documentation                                     | `agent-guide/architecture.md`; `agent-guide/model-interface.md`                                                                         |
-| Sharding, transfers, execution planning, memory lifetime or admission                   | `agent-guide/execution-and-audits.md`; `.ai-instructions/modules/jax.md`                                                                |
-| External audit, Pro handoff, reply intake, ACA/cluster work or pending receipts         | `agent-guide/execution-and-audits.md`; the applicable audit/cluster skill and its complete required reading                             |
-| Documentation, comments, docstrings, plots or notebooks                                 | `agent-guide/style.md`; `agent-guide/development.md` (including notebook rules); `.ai-instructions/AGENTS.md`                           |
-| Task handoff, delegation, escalation or checkpoint update                               | `agent-guide/workflow.md`                                                                                                               |
+| Task or affected surface                                                        | Rules live in                                                                                                                           |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Implementation, review, verification, evidence or tooling                       | `.ai-instructions/AGENTS.md`                                                                                                            |
+| Python code or fixtures, including fixture-only edits                           | `.ai-instructions/profiles/tier-a.md` (and its shared, beartype and math imports); `agent-guide/development.md`; `agent-guide/style.md` |
+| Any test, build, dependency or environment work                                 | `agent-guide/build-and-test.md`; `agent-guide/testing.md`; `docs/development/continuous_integration.md`; applicable memory skill        |
+| Certificate seals or checks, the CI workload manifest, or a pinned test file    | `docs/development/certification.md`; `agent-guide/build-and-test.md`                                                                    |
+| Numerical/JAX code, numerical assertions, solvers, RNG or transformations       | `.ai-instructions/modules/math.md`; `.ai-instructions/modules/jax.md`; `agent-guide/testing.md`                                         |
+| DAG signatures, processing, transitions or model fixtures                       | `.ai-instructions/modules/dags.md`; `agent-guide/architecture.md`; `agent-guide/model-interface.md`                                     |
+| Model/regime/solver/result API or its documentation                             | `agent-guide/architecture.md`; `agent-guide/model-interface.md`                                                                         |
+| Sharding, transfers, execution planning, memory lifetime or admission           | `agent-guide/execution-and-audits.md`; `.ai-instructions/modules/jax.md`                                                                |
+| External audit, Pro handoff, reply intake, ACA/cluster work or pending receipts | `agent-guide/execution-and-audits.md`; the applicable audit/cluster skill and its complete required reading                             |
+| Documentation, comments, docstrings, plots or notebooks                         | `agent-guide/style.md`; `agent-guide/development.md` (including notebook rules); `.ai-instructions/AGENTS.md`                           |
+| Task handoff, delegation, escalation or checkpoint update                       | `agent-guide/workflow.md`                                                                                                               |
 
 Full API examples belong in the topic files, and full plans remain in their
 authoritative location. For the next bounded task, use the templates linked from

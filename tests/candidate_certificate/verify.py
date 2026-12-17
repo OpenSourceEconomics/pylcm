@@ -2,7 +2,7 @@
 """Unified standard-library verifier for the candidate-set certificate.
 
 The verifier joins one AST-derived source inventory to its committed JSON, the
-source bytes, an optional explicit profile contract, an optional derived policy,
+source code, an optional explicit profile contract, an optional derived policy,
 and the JAX-backed certificate matrix. It also owns the independent scalar
 masked-argmax oracle and the mutation controls used by the bounded repair.
 """
@@ -25,6 +25,7 @@ try:
         derive_source_paths,
         inventory_digest,
         profile_sources,
+        sha256_code,
         sha256_file,
     )
 except ModuleNotFoundError:  # Imported as tests.candidate_certificate.verify.
@@ -37,6 +38,7 @@ except ModuleNotFoundError:  # Imported as tests.candidate_certificate.verify.
         derive_source_paths,
         inventory_digest,
         profile_sources,
+        sha256_code,
         sha256_file,
     )
 
@@ -827,9 +829,15 @@ def verify_repository(
             errors.append(f"source bytes: missing {item['path']}")
             offending.add(item["path"])
             continue
-        disk_records.append({"path": item["path"], "sha256": sha256_file(path)})
+        try:
+            digest = sha256_code(path)
+        except (UnicodeError, ValueError) as error:
+            errors.append(f"source code: {error}")
+            offending.add(item["path"])
+            continue
+        disk_records.append({"path": item["path"], "sha256": digest})
     new_errors, new_paths = _compare_records(
-        label="sources.json vs source bytes", expected=committed, observed=disk_records
+        label="sources.json vs source code", expected=committed, observed=disk_records
     )
     errors += new_errors
     offending |= new_paths

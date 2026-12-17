@@ -24,15 +24,7 @@ sys.path.insert(0, str(ROOT))
 from tests import test_simulation_candidate_program_certificate as campaign
 from tests.candidate_certificate import direct_flow
 
-_CHECKED_REGISTRIES = (
-    "_RANDOM_HELPER_MUTATIONS",
-    "_PROFILED_HELPER_MUTATIONS",
-    "_FINITE_POLICY_MUTATIONS",
-    "_COMBINED_INPUT_MUTATIONS",
-    "_EAGER_PLACEMENT_MUTATIONS",
-    "_FINITE_BUDGET_MUTATIONS",
-    "_SOLVE_READINESS_MUTATIONS",
-)
+_CHECKED_REGISTRIES = ("_PROFILED_HELPER_MUTATIONS",)
 
 
 def unchecked_registries() -> list[str]:
@@ -64,19 +56,8 @@ def direct_flow_builders() -> dict[str, SpecBuilder]:
 def collect_anchors() -> dict[str, tuple[str, str]]:
     """Return `{mutation name: (repo-relative path, literal snippet)}`."""
     anchors: dict[str, tuple[str, str]] = {}
-    for name, (old, _new) in campaign._RANDOM_HELPER_MUTATIONS.items():
-        anchors[name] = ("src/_lcm/simulation/random.py", old)
-    registries = (
-        campaign._PROFILED_HELPER_MUTATIONS,
-        campaign._FINITE_POLICY_MUTATIONS,
-        campaign._COMBINED_INPUT_MUTATIONS,
-        campaign._EAGER_PLACEMENT_MUTATIONS,
-        campaign._FINITE_BUDGET_MUTATIONS,
-        campaign._SOLVE_READINESS_MUTATIONS,
-    )
-    for registry in registries:
-        for name, (relative, old, _new) in registry.items():
-            anchors[name] = (relative, old)
+    for name, (relative, old, _new) in campaign._PROFILED_HELPER_MUTATIONS.items():
+        anchors[name] = (relative, old)
     return anchors
 
 
