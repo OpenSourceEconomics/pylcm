@@ -48,7 +48,10 @@
   `src/lcm`. The `engine-mapping-annotations` hook
   (`tests/ci/engine_mapping_annotations.py`) rejects abstract mapping annotations
   including casts and type aliases. Use the ABC for runtime checks and base
-  classes only. The check has no exemptions.
+  classes only. No `# noqa` suppresses the check. Its one exemption is the runtime
+  definition of `CheckedFrozenDict` in `src/_lcm/typing.py`, recognised by where it
+  stands (the `else:` branch of its `if TYPE_CHECKING:`, with its imports bound once),
+  not by its text: a copy anywhere else is counted.
 
 ### Immutability
 

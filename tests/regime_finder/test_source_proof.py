@@ -25,6 +25,7 @@ from types import (
 from typing import (
     Literal,
     TypeAliasType,
+    TypeVar,
     cast,
 )
 from unittest.mock import (
@@ -1985,7 +1986,6 @@ def test_native_first_array_reference_rejects_unbound_or_changed_return_aliases(
 ) -> None:
     import typing
     from operator import or_
-    from typing import TypeAliasType, TypeVar
     from _lcm_regime_finder.current_api_contract import (
         inspect_native_first_array_return,
     )

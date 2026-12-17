@@ -8,7 +8,7 @@ Run this module alone so its four-CPU-device topology precedes JAX initializatio
 import dataclasses
 from functools import cache
 from pathlib import Path
-from typing import Literal, Never, cast
+from typing import Literal, Never, Unpack, cast
 
 import jax
 import jax.numpy as jnp
@@ -394,8 +394,6 @@ def test_fixed_inner_agent_width_survives_outer_device_alignment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """W=3 stays three while an unlimited budget admits one whole-population cohort."""
-    from typing import Unpack
-
     import numpy as np
 
     import _lcm.simulation.simulate as simulation

@@ -17,7 +17,8 @@ only inside one function body. The rules:
 - `IMM004`: a module-level name bound to a mutable container display or
   constructor (`{}`, `[]`, `set()`, `defaultdict(...)`,
   `WeakValueDictionary()`, ...), except `__all__`;
-- `IMM005`: a `TypedDict` definition, a dict at runtime; its fields are not
+- `IMM005`: a `TypedDict` definition, a dict at runtime, also one that derives
+  from another `TypedDict` class of the same module; its fields are not
   reported;
 - `IMM006`: a `# noqa` naming an `IMM` code that its line does not report;
 - `IMM007`: a `typing.cast` whose target names `frozendict`, `tuple` or
@@ -110,9 +111,11 @@ same module registers as a JAX pytree callback (`register_pytree_node` or
 `register_pytree_with_keys`, the function itself or a `functools.partial` of
 it), whose children JAX hands over as any iterable; `Iterator`, `Generator`
 and their async forms are one-shot streams and are never refused. Their
-arguments are checked like any other. One alias may name `Mapping`: the exact
-runtime definition of `CheckedFrozenDict` in `_lcm.typing`, which beartype reads
-as a `frozendict` with checked entries and ty as `frozendict[K, V]`.
+arguments are checked like any other. One alias may name `Mapping`: the runtime
+definition of `CheckedFrozenDict` in `_lcm.typing`, which beartype reads as a
+`frozendict` with checked entries and ty as `frozendict[K, V]`, recognised by
+where it stands as `precise_annotations` describes; a copy elsewhere is checked.
+Names resolve through the module-level imports.
 
 An annotation is read the way `precise_annotations` reads it: a string is
 parsed as the type it spells, `Annotated` and jaxtyping dtypes contribute only
@@ -158,7 +161,6 @@ from pathlib import Path
 from typing import Literal
 
 from tests.ci.precise_annotations import (
-    CHECKED_FROZENDICT_ALIAS,
     SourceText,
     _cast_target,
     _comments,
@@ -241,7 +243,9 @@ def writable_array_names(
     never writable, whatever they are built on.
     """
     tree = ast.parse(source)
-    return _array_names(tree=tree, names=_imported_names(tree=tree), known=known)
+    return _array_names(
+        tree=tree, names=_imported_names(tree=tree, path=None), known=known
+    )
 
 
 def _array_names(
@@ -306,6 +310,7 @@ def find_boundary_violations(*, paths: Iterable[Path]) -> tuple[BoundaryViolatio
             )
             for finding in _findings_for_source(
                 source=source,
+                path=path,
                 public=is_public_module(path),
                 rebinding=checks_rebinding(path),
                 shared_cache=_is_sanctioned_cache_module(path),
@@ -374,11 +379,16 @@ def main(
 
 
 def _findings_for_source(
-    *, source: SourceText, public: bool, rebinding: bool, shared_cache: bool
+    *,
+    source: SourceText,
+    path: Path,
+    public: bool,
+    rebinding: bool,
+    shared_cache: bool,
 ) -> list[_Finding]:
     comments = _comments(source=source)
     tree = ast.parse(source)
-    names = _imported_names(tree=tree)
+    names = _imported_names(tree=tree, path=path)
     raw = (
         *_raw_findings(tree=tree, names=names, public=public),
         *(
@@ -436,6 +446,7 @@ def _raw_findings(
         names=names,
         kind="module",
         arrays=_array_names(tree=tree, names=names, known=WRITABLE_ARRAY_NAMES),
+        typed_dicts=_typed_dict_classes(tree=tree, names=names),
         receiver=None,
         callbacks=_pytree_callbacks(tree=tree, names=names),
         public=public,
@@ -540,6 +551,7 @@ def _scope(
     names: _Names,
     kind: _Scope,
     arrays: frozenset[str],
+    typed_dicts: frozenset[str],
     receiver: str | None,
     callbacks: frozenset[str] = frozenset(),
     public: bool = False,
@@ -559,6 +571,7 @@ def _scope(
                 node=statement,
                 names=names,
                 arrays=arrays,
+                typed_dicts=typed_dicts,
                 method=kind == "class",
                 pytree_callback=kind == "module" and statement.name in callbacks,
                 public=public and _is_public_name(statement.name),
@@ -568,6 +581,7 @@ def _scope(
                 node=statement,
                 names=names,
                 arrays=arrays,
+                typed_dicts=typed_dicts,
                 public=public and _is_public_name(statement.name),
             )
         elif isinstance(statement, ast.TypeAlias):
@@ -600,6 +614,7 @@ def _scope(
                     names=names,
                     kind=kind,
                     arrays=arrays,
+                    typed_dicts=typed_dicts,
                     receiver=receiver,
                     callbacks=callbacks,
                     public=public,
@@ -668,6 +683,7 @@ def _function(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
     names: _Names,
     arrays: frozenset[str],
+    typed_dicts: frozenset[str],
     method: bool,
     pytree_callback: bool = False,
     public: bool = False,
@@ -723,6 +739,7 @@ def _function(
         names=names,
         kind="function",
         arrays=arrays,
+        typed_dicts=typed_dicts,
         receiver=receiver,
     )
 
@@ -738,10 +755,18 @@ def _writable_arrays(*, node: ast.expr, names: _Names, arrays: frozenset[str]) -
 
 
 def _class(
-    *, node: ast.ClassDef, names: _Names, arrays: frozenset[str], public: bool
+    *,
+    node: ast.ClassDef,
+    names: _Names,
+    arrays: frozenset[str],
+    typed_dicts: frozenset[str],
+    public: bool,
 ) -> Iterator[_Finding]:
-    """Check a class; `public` says whether it is public in a public module."""
-    if any(_head_name(node=base, names=names) == "TypedDict" for base in node.bases):
+    """Check a class; `public` says whether it is public in a public module.
+
+    `typed_dicts` names the classes of the module that are a `TypedDict`.
+    """
+    if node.name in typed_dicts:
         yield _typed_dict(node=node)
         return
     yield from _type_params(params=node.type_params, names=names)
@@ -760,10 +785,34 @@ def _class(
         names=names,
         kind="class",
         arrays=arrays,
+        typed_dicts=typed_dicts,
         receiver=None,
         public=public,
         fields=public and dataclass,
     )
+
+
+def _typed_dict_classes(*, tree: ast.Module, names: _Names) -> frozenset[str]:
+    """Name the classes of `tree` that are a `TypedDict`, through local bases too."""
+    classes = tuple(
+        (node.name, tuple(node.bases))
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ClassDef)
+    )
+    found: frozenset[str] = frozenset()
+    # ponytail: one pass per inheritance depth, quadratic in the class count.
+    while grown := frozenset(
+        name
+        for name, bases in classes
+        if name not in found
+        and any(
+            _head_name(node=base, names=names) == "TypedDict"
+            or (isinstance(base, ast.Name) and base.id in found)
+            for base in bases
+        )
+    ):
+        found |= grown
+    return found
 
 
 def _typed_dict(*, node: ast.ClassDef | ast.Assign) -> _Finding:
@@ -890,7 +939,7 @@ def _alias(
     *, node: ast.stmt, value: ast.expr, names: _Names, abstract: bool = False
 ) -> Iterator[_Finding]:
     """Check an alias; `abstract` allows the abstract containers."""
-    if ast.unparse(node) == CHECKED_FROZENDICT_ALIAS:
+    if node is names.sanctioned:
         return
     heads = _refused_heads(
         node=value, names=names, outer_iterable=False, abstract=abstract

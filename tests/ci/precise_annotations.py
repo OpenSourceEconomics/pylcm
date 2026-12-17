@@ -14,10 +14,25 @@ name rebound in an enclosing function or class is an ordinary name there:
 - `PAN006`: a generic without its type arguments (`Callable`, `dict`, ...),
   which leaves them `Any`;
 - `PAN007`: a type alias not written as a `type X = ...` statement;
-- `PAN008`: a `# noqa` naming a `PAN` code that its line does not report.
+- `PAN008`: a `# noqa` naming a `PAN` code that its line does not report;
+- `PAN009`: an import from a typing module (`typing`, `collections.abc`,
+  `types`, `jaxtyping`, ...) inside a function or class body: the rules resolve
+  a name through the imports at module level only, so such an import belongs
+  there.
 
-The runtime definition of `CheckedFrozenDict` in `_lcm.typing`, spelled exactly
-as `CHECKED_FROZENDICT_ALIAS`, is no `type` statement and is not reported.
+The runtime definition of `CheckedFrozenDict` is no `type` statement and is not
+reported. It is recognised by where it stands, not by its text: in
+`src/_lcm/typing.py` (`CHECKED_FROZENDICT_MODULE`), spelled as
+`CHECKED_FROZENDICT_ALIAS`, as the last statement of the `else:` branch of a
+module-level `if TYPE_CHECKING:` whose body is the `type` statement ty reads,
+with every name it reads bound exactly once in the module, by the expected
+module-level import, and `frozendict` the builtin. A copy anywhere else, or one
+whose names are rebound, is an ordinary alias.
+
+A function, class or variable annotation written into `__annotations__` is
+checked like any other: an assignment of a dict display or `dict(...)` call
+(through `**` unpacking), an item assignment, `X.__annotations__.update(...)`,
+and `setattr` or `X.__setattr__` with the name `"__annotations__"`.
 
 Two placements are exempt by rule:
 
@@ -115,6 +130,20 @@ _TYPE_PARAMETER_FACTORIES = frozenset({"TypeVar", "ParamSpec", "TypeVarTuple"})
 # (beartype/beartype#783), and ty reads it as `frozendict[K, V]`.
 CHECKED_FROZENDICT_ALIAS = (
     "CheckedFrozenDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]"
+)
+# The one module that may hold it, and how it must stand there.
+CHECKED_FROZENDICT_MODULE = (
+    Path(__file__).resolve().parents[2] / "src" / "_lcm" / "typing.py"
+)
+_CHECKED_FROZENDICT_GUARDED = "type CheckedFrozenDict[K, V] = frozendict[K, V]"
+_CHECKED_FROZENDICT_IMPORTS = frozendict(
+    {
+        "Annotated": "typing",
+        "IsInstance": "beartype.vale",
+        "Mapping": "collections.abc",
+        "TYPE_CHECKING": "typing",
+        "TypeVar": "typing",
+    }
 )
 _MAPPING_HEADS = frozenset(
     {
@@ -268,6 +297,9 @@ class _Names:
     shadowed: frozenset[str] = frozenset()
     """Names rebound in an enclosing function or class, which stay ordinary."""
 
+    sanctioned: ast.stmt | None
+    """The runtime `CheckedFrozenDict` definition when this file holds it."""
+
     def resolve(self, name: str) -> str:
         return name if name in self.shadowed else self.imported.get(name, name)
 
@@ -300,7 +332,7 @@ def find_annotation_violations(
         )
         for path in paths
         for unit in _source_units(path=path)
-        for finding in _findings_for_source(source=unit.source)
+        for finding in _findings_for_source(source=unit.source, path=path)
     )
 
 
@@ -350,14 +382,14 @@ def _render(violation: AnnotationViolation) -> str:
     return f"{location}: {violation.code} {violation.construct}: {violation.detail}"
 
 
-def _findings_for_source(*, source: SourceText) -> list[_Finding]:
+def _findings_for_source(*, source: SourceText, path: Path) -> list[_Finding]:
     comments = _comments(source=source)
     tree = ast.parse(source)
     visitor = _AnnotationVisitor(
         standalone_comment_lines=frozenset(
             line for line, (text, standalone) in comments.items() if standalone
         ),
-        names=_imported_names(tree=tree),
+        names=_imported_names(tree=tree, path=path),
     )
     visitor.visit(tree)
     findings: list[_Finding] = []
@@ -442,6 +474,26 @@ class _AnnotationVisitor(ast.NodeVisitor):
             self.visit(statement)
         self._leave_scope(shadowed=shadowed)
 
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        if self._scopes and node.module in _TYPING_SOURCES:
+            self._report_nested_import(node=node, module=node.module)
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            if self._scopes and alias.asname and alias.name in _TYPING_SOURCES:
+                self._report_nested_import(node=node, module=alias.name)
+
+    def _report_nested_import(self, *, node: ast.stmt, module: str) -> None:
+        self.findings.append(
+            _Finding(
+                line=node.lineno,
+                code="PAN009",
+                construct="import",
+                detail=f"import from `{module}` inside a {self._scopes[-1]}; "
+                "import it at module level, where the checks resolve its names",
+            )
+        )
+
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._visit_function(node)
 
@@ -467,7 +519,7 @@ class _AnnotationVisitor(ast.NodeVisitor):
             commented_until = statement.end_lineno if has_reason else 0
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        for annotation in _generated_annotations(node):
+        for annotation in generated_annotations(node):
             self._check_type(node=annotation, construct="generated")
         if (
             _head_name(node=node.annotation, names=self._names) == "TypeAlias"
@@ -494,10 +546,10 @@ class _AnnotationVisitor(ast.NodeVisitor):
         self._check_alias_value(node=node.value)
 
     def visit_Assign(self, node: ast.Assign) -> None:
-        for annotation in _generated_annotations(node):
+        for annotation in generated_annotations(node):
             self._check_type(node=annotation, construct="generated")
         target = node.targets[0] if len(node.targets) == 1 else None
-        if ast.unparse(node) == CHECKED_FROZENDICT_ALIAS:
+        if node is self._names.sanctioned:
             return
         if (
             not self._scopes
@@ -512,6 +564,8 @@ class _AnnotationVisitor(ast.NodeVisitor):
 
     def visit_Call(self, node: ast.Call) -> None:
         callee = _head_name(node=node.func, names=self._names)
+        for annotation in generated_call_annotations(node):
+            self._check_type(node=annotation, construct="generated")
         keywords = node.keywords
         for keyword in keywords:
             if keyword.arg in {"annotation", "return_annotation"}:
@@ -815,16 +869,14 @@ def _head_name(*, node: ast.expr, names: _Names) -> str | None:
     return None
 
 
-def _generated_annotations(node: ast.Assign | ast.AnnAssign) -> Iterator[ast.expr]:
+def generated_annotations(node: ast.Assign | ast.AnnAssign) -> Iterator[ast.expr]:
     """Only values of generated signature dictionaries describe types."""
     if node.value is None:
         return
     targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
     for target in targets:
-        if _target_name(target) == "__annotations__" and isinstance(
-            node.value, ast.Dict
-        ):
-            yield from node.value.values
+        if _target_name(target) == "__annotations__":
+            yield from _mapping_values(node.value)
             return
         if (
             isinstance(target, ast.Subscript)
@@ -832,6 +884,59 @@ def _generated_annotations(node: ast.Assign | ast.AnnAssign) -> Iterator[ast.exp
         ):
             yield node.value
             return
+
+
+def generated_call_annotations(node: ast.Call) -> Iterator[ast.expr]:
+    """Yield the annotations a call writes into `__annotations__`.
+
+    That is `X.__annotations__.update(...)`, and `setattr`, `X.__setattr__`
+    (`object.__setattr__` included) with the name `"__annotations__"`.
+    """
+    func = node.func
+    if (
+        isinstance(func, ast.Attribute)
+        and func.attr == "update"
+        and _target_name(func.value) == "__annotations__"
+    ):
+        for argument in node.args:
+            yield from _mapping_values(argument)
+        yield from _keyword_values(node.keywords)
+        return
+    named = isinstance(func, ast.Name) and func.id == "setattr"
+    if named or (isinstance(func, ast.Attribute) and func.attr == "__setattr__"):
+        arguments = node.args[-2:]
+        if (
+            len(arguments) == 2
+            and isinstance(arguments[0], ast.Constant)
+            and arguments[0].value == "__annotations__"
+        ):
+            yield from _mapping_values(arguments[1])
+
+
+def _mapping_values(node: ast.expr) -> Iterator[ast.expr]:
+    """Yield the values of a dict display or `dict(...)` call, through `**`."""
+    if isinstance(node, ast.Dict):
+        for key, value in zip(node.keys, node.values, strict=True):
+            if key is None:
+                yield from _mapping_values(value)
+            else:
+                yield value
+    elif (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "dict"
+    ):
+        for argument in node.args:
+            yield from _mapping_values(argument)
+        yield from _keyword_values(node.keywords)
+
+
+def _keyword_values(keywords: list[ast.keyword]) -> Iterator[ast.expr]:
+    for keyword in keywords:
+        if keyword.arg is None:
+            yield from _mapping_values(keyword.value)
+        else:
+            yield keyword.value
 
 
 def _type_parameter_operands(node: ast.Call) -> Iterator[ast.expr]:
@@ -850,11 +955,16 @@ def _cast_target(node: ast.Call) -> ast.expr | None:
     )
 
 
-def _imported_names(*, tree: ast.Module) -> _Names:
-    """Collect the names that imports from known modules bind anywhere in `tree`."""
+def _imported_names(*, tree: ast.Module, path: Path | None) -> _Names:
+    """Collect the names that module-level imports from known modules bind.
+
+    An import inside a function or class binds only there (`PAN009` reports
+    one); a later module-level import of a name replaces an earlier one. `path`
+    is the file `tree` was read from, `None` for a source with no file.
+    """
     imported: dict[str, str] = {}
     modules: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for node in _module_scope_nodes(tree.body):
         if isinstance(node, ast.ImportFrom) and node.module in _TYPING_SOURCES:
             for alias in node.names:
                 imported[alias.asname or alias.name] = alias.name
@@ -862,7 +972,80 @@ def _imported_names(*, tree: ast.Module) -> _Names:
             for alias in node.names:
                 if alias.asname is not None and alias.name in _TYPING_SOURCES:
                     modules[alias.asname] = alias.name
-    return _Names(imported=frozendict(imported), modules=frozendict(modules))
+    return _Names(
+        imported=frozendict(imported),
+        modules=frozendict(modules),
+        sanctioned=_checked_frozendict_definition(tree=tree, path=path),
+    )
+
+
+def _module_scope_nodes(nodes: Iterable[ast.AST]) -> Iterator[ast.AST]:
+    """Yield `nodes` and what they hold in source order, short of a new scope."""
+    for node in nodes:
+        yield node
+        if not isinstance(
+            node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda
+        ):
+            yield from _module_scope_nodes(ast.iter_child_nodes(node))
+
+
+def _checked_frozendict_definition(
+    *, tree: ast.Module, path: Path | None
+) -> ast.stmt | None:
+    """Return the runtime `CheckedFrozenDict` definition, if `tree` holds it.
+
+    It is the last statement of the `else:` branch of a module-level
+    `if TYPE_CHECKING:` whose body is the `type` statement ty reads, in
+    `CHECKED_FROZENDICT_MODULE`, spelled as `CHECKED_FROZENDICT_ALIAS`, with each
+    name it reads bound once, by its module-level import, and `frozendict` never
+    bound.
+    """
+    if path is None or path.resolve() != CHECKED_FROZENDICT_MODULE:
+        return None
+    module_imports = {
+        alias.asname or alias.name: (node.module, alias.name)
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    bindings = Counter(_bound_names(tree))
+    if bindings["frozendict"] or any(
+        bindings[name] != 1 or module_imports.get(name) != (module, name)
+        for name, module in _CHECKED_FROZENDICT_IMPORTS.items()
+    ):
+        return None
+    found = [
+        statement.orelse[-1]
+        for statement in tree.body
+        if isinstance(statement, ast.If)
+        and isinstance(statement.test, ast.Name)
+        and statement.test.id == "TYPE_CHECKING"
+        and [ast.unparse(line) for line in statement.body]
+        == [_CHECKED_FROZENDICT_GUARDED]
+        and statement.orelse
+        and ast.unparse(statement.orelse[-1]) == CHECKED_FROZENDICT_ALIAS
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+def _bound_names(tree: ast.Module) -> Iterator[str]:
+    """Yield a name for every binding of it anywhere in `tree`."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            yield from (
+                alias.asname or alias.name.partition(".")[0] for alias in node.names
+            )
+        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            yield node.id
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            yield node.name
+        elif isinstance(node, ast.arg):
+            yield node.arg
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
+            if node.name is not None:
+                yield node.name
+        elif isinstance(node, ast.Global | ast.Nonlocal):
+            yield from node.names
 
 
 type _ScopeNode = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef

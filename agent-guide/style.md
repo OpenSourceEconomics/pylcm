@@ -110,6 +110,9 @@ included:
   which leaves them `Any`
 - `PAN007` ⇒ an alias not written as a `type X = ...` statement
 - `PAN008` ⇒ a `# noqa: PANxxx` on a line that reports no `PANxxx`
+- `PAN009` ⇒ an import from a typing module (`typing`, `collections.abc`, `types`,
+  `jaxtyping`, ...) inside a function or class; the checks resolve names through the
+  module-level imports only
 
 Two placements are exempt by rule:
 

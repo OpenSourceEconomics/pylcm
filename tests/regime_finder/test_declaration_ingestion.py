@@ -11,7 +11,7 @@ import hashlib
 import marshal
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Never
+from typing import Never, TypedDict
 
 import numpy as np
 from numpy.typing import NDArray
@@ -371,8 +371,6 @@ def test_old_empty_schedule_requires_real_metadata() -> None:
 
 
 def test_separately_supplied_semantics_contract_is_bound() -> None:
-    from typing import TypedDict
-
     class Contract(TypedDict):
         roles: dict[str, dict[str, str]]
         stages: dict[str, str]

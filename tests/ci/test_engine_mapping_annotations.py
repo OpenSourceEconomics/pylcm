@@ -2,16 +2,49 @@ from pathlib import Path
 
 import pytest
 
+from tests.ci import precise_annotations
 from tests.ci.engine_mapping_annotations import (
     ENGINE,
     check,
     count_source,
 )
-from tests.ci.precise_annotations import CHECKED_FROZENDICT_ALIAS, SourceText
+from tests.ci.precise_annotations import (
+    CHECKED_FROZENDICT_ALIAS,
+    CHECKED_FROZENDICT_MODULE,
+    SourceText,
+)
 
 IMPORT = "from collections.abc import Mapping\n"
 
 COUNTED = (
+    pytest.param(
+        IMPORT + "object.__setattr__(f, '__annotations__', "
+        "{**dict(a=int), 'x': Mapping[str, int]})\n",
+        (2,),
+        id="object-setattr-unpacked-dict-call",
+    ),
+    pytest.param(
+        IMPORT + "setattr(f, '__annotations__', dict(x=Mapping[str, int]))\n",
+        (2,),
+        id="setattr-dict-call",
+    ),
+    pytest.param(
+        IMPORT + "f.__annotations__.update(x=Mapping[str, int])\n",
+        (2,),
+        id="annotations-update",
+    ),
+    pytest.param(
+        IMPORT + "f.__annotations__ = {**{'y': int}, 'return': Mapping[str, int]}\n",
+        (2,),
+        id="annotations-unpacked-dict",
+    ),
+    pytest.param(
+        "from collections.abc import Mapping as Operand\n"
+        "def use(*, x: Operand[str, int]) -> int: ...\n"
+        "def helper() -> None:\n    from builtins import int as Operand\n",
+        (2,),
+        id="nested-import-keeps-the-module-binding",
+    ),
     pytest.param(
         "from typing import ParamSpec as Parameters, Mapping as Table\n"
         "P = Parameters('P', default=[Table[str, int]])",
@@ -269,22 +302,67 @@ def test_keyword_cast_rejects_exemptions() -> None:
     )
 
 
+_CHECKED_FROZENDICT_MODULE_TEXT = (
+    "from collections.abc import Mapping\n"
+    "from typing import TYPE_CHECKING, Annotated, TypeVar\n"
+    "\n"
+    "from beartype.vale import IsInstance\n"
+    "\n"
+    "if TYPE_CHECKING:\n"
+    "    type CheckedFrozenDict[K, V] = frozendict[K, V]\n"
+    "else:\n"
+    "    _K = TypeVar('_K')\n"
+    "    _V = TypeVar('_V')\n"
+    f"    {CHECKED_FROZENDICT_ALIAS}\n"
+)
+_CHECKED_FROZENDICT_LINE = 11
+
+
 @pytest.mark.parametrize(
-    ("definition", "lines"),
+    "definition",
     [
-        pytest.param(CHECKED_FROZENDICT_ALIAS, (), id="the-checked-frozendict-alias"),
+        pytest.param(CHECKED_FROZENDICT_ALIAS, id="the-checked-frozendict-alias"),
         pytest.param(
             "LooseDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]",
-            (4,),
             id="another-name",
         ),
     ],
 )
-def test_only_the_checked_frozendict_alias_may_name_mapping(
-    *, definition: str, lines: tuple[int, ...]
-) -> None:
+def test_an_alias_outside_the_engine_typing_module_is_counted(definition: str) -> None:
     source = (
         "from collections.abc import Mapping\nfrom typing import Annotated\n"
         f"from beartype.vale import IsInstance\n{definition}\n"
     )
-    assert count_source(source=source).lines == lines
+    assert count_source(source=source).lines == (4,)
+
+
+def test_the_sanctioned_definition_is_not_counted_only_where_it_belongs(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "typing.py"
+    monkeypatch.setattr(
+        precise_annotations, "CHECKED_FROZENDICT_MODULE", path.resolve()
+    )
+    renamed = _CHECKED_FROZENDICT_MODULE_TEXT.replace(
+        "import Mapping\n", "import MutableMapping as Mapping\n"
+    )
+
+    assert count_source(source=_CHECKED_FROZENDICT_MODULE_TEXT, path=path).lines == ()
+    assert count_source(source=_CHECKED_FROZENDICT_MODULE_TEXT).lines == (
+        _CHECKED_FROZENDICT_LINE,
+    )
+    assert count_source(source=renamed, path=path).lines == (_CHECKED_FROZENDICT_LINE,)
+
+
+def test_the_engine_typing_module_passes_only_through_the_sanction(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = CHECKED_FROZENDICT_MODULE.read_text()
+    line = source.splitlines().index(f"    {CHECKED_FROZENDICT_ALIAS}") + 1
+    assert count_source(source=source, path=CHECKED_FROZENDICT_MODULE).lines == ()
+
+    monkeypatch.setattr(
+        precise_annotations, "CHECKED_FROZENDICT_MODULE", tmp_path / "typing.py"
+    )
+
+    assert count_source(source=source, path=CHECKED_FROZENDICT_MODULE).lines == (line,)

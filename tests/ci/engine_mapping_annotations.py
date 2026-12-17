@@ -2,9 +2,12 @@
 
 The public API may accept Mapping. Engine code can use the ABC for runtime
 checks or as a base class, but cannot annotate a value with it or suppress
-this check. Include casts, aliases and generated signature annotations. The one
-exception is `CheckedFrozenDict`'s exact runtime definition in `_lcm.typing`,
-through which beartype checks a frozendict's entries.
+this check. Include casts, aliases and generated signature annotations (written
+into `__annotations__` by assignment, `.update`, `setattr` or `__setattr__`).
+Names resolve through the module-level imports, as in `precise_annotations`. The
+one exception is `CheckedFrozenDict`'s runtime definition in `_lcm.typing`,
+through which beartype checks a frozendict's entries, recognised by where it
+stands as `precise_annotations` describes; a copy elsewhere is counted.
 """
 
 import ast
@@ -15,17 +18,17 @@ from pathlib import Path
 
 from tests.ci.precise_annotations import (
     _TYPE_PARAMETER_FACTORIES,
-    CHECKED_FROZENDICT_ALIAS,
     SourceText,
     _cast_target,
     _comments,
-    _generated_annotations,
     _head_name,
     _imported_names,
     _Names,
     _noqa_reason,
     _type_children,
     _type_parameter_operands,
+    generated_annotations,
+    generated_call_annotations,
 )
 
 ENGINE = Path("src/_lcm")
@@ -46,11 +49,11 @@ class FileCount:
     """`<line>: <code> <detail>` for every malformed or stale suppression."""
 
 
-def count_source(*, source: SourceText) -> FileCount:
-    """Count the `Mapping` annotation uses in `source`."""
+def count_source(*, source: SourceText, path: Path | None = None) -> FileCount:
+    """Count the `Mapping` annotation uses in `source`, read from `path`."""
     comments = _comments(source=source)
     tree = ast.parse(source)
-    names = _imported_names(tree=tree)
+    names = _imported_names(tree=tree, path=path)
     uses = sorted(
         line
         for annotation in _annotations(tree=tree, names=names)
@@ -68,7 +71,7 @@ def check(*, root: Path) -> int:
     """Fail on any abstract mapping annotation or suppression in the engine."""
     messages = []
     for path in sorted((root / ENGINE).rglob("*.py")):
-        result = count_source(source=path.read_text(encoding="utf-8"))
+        result = count_source(source=path.read_text(encoding="utf-8"), path=path)
         relative = path.relative_to(root).as_posix()
         messages.extend(
             f"{relative}:{line}: EMA001 use the concrete mapping type"
@@ -105,7 +108,7 @@ def _annotations(*, tree: ast.Module, names: _Names) -> Iterator[ast.expr]:
 def _assignment_annotations(
     *, node: ast.Assign | ast.AnnAssign, names: _Names
 ) -> Iterator[ast.expr]:
-    if ast.unparse(node) == CHECKED_FROZENDICT_ALIAS:
+    if node is names.sanctioned:
         return
     if isinstance(node, ast.AnnAssign):
         yield node.annotation
@@ -114,14 +117,15 @@ def _assignment_annotations(
             and node.value is not None
         ):
             yield node.value
-        yield from _generated_annotations(node)
-    elif generated := tuple(_generated_annotations(node)):
+        yield from generated_annotations(node)
+    elif generated := tuple(generated_annotations(node)):
         yield from generated
     elif isinstance(node.value, ast.Name | ast.Attribute | ast.Subscript | ast.BinOp):
         yield node.value
 
 
 def _call_annotations(*, node: ast.Call, names: _Names) -> Iterator[ast.expr]:
+    yield from generated_call_annotations(node)
     func = node.func
     if isinstance(func, ast.Name) or (
         isinstance(func, ast.Attribute)

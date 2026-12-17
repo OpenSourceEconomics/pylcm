@@ -4,8 +4,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.ci import precise_annotations
 from tests.ci.precise_annotations import (
     CHECKED_FROZENDICT_ALIAS,
+    CHECKED_FROZENDICT_MODULE,
     AnnotationViolation,
     find_annotation_violations,
     main,
@@ -52,6 +54,36 @@ CONSTRUCTS = (
         "f.__annotations__ = {'return': {T}}\n", 1, "generated", id="annotation-dict"
     ),
     pytest.param("f.replace(return_annotation={T})\n", 1, "generated", id="signature"),
+    pytest.param(
+        "f.__annotations__ = {**{'x': {T}}}\n",
+        1,
+        "generated",
+        id="annotation-dict-unpacked",
+    ),
+    pytest.param(
+        "f.__annotations__ = dict(x={T})\n", 1, "generated", id="annotation-dict-call"
+    ),
+    pytest.param(
+        "f.__annotations__.update(x={T})\n", 1, "generated", id="annotation-update"
+    ),
+    pytest.param(
+        "f.__annotations__.update({'x': {T}})\n",
+        1,
+        "generated",
+        id="annotation-update-dict",
+    ),
+    pytest.param(
+        "setattr(f, '__annotations__', {'return': {T}})\n",
+        1,
+        "generated",
+        id="annotation-setattr",
+    ),
+    pytest.param(
+        "object.__setattr__(f, '__annotations__', dict(x={T}))\n",
+        1,
+        "generated",
+        id="annotation-object-setattr",
+    ),
     pytest.param(
         "def f(*, value: {T}) -> None: ...\n", 1, "param", id="keyword-parameter"
     ),
@@ -991,24 +1023,189 @@ def test_find_annotation_violations_reports_aliases_bound_to_any(
 
 
 @pytest.mark.parametrize(
-    ("definition", "expected"),
+    "definition",
     [
-        pytest.param(CHECKED_FROZENDICT_ALIAS, [], id="the-checked-frozendict-alias"),
+        pytest.param(CHECKED_FROZENDICT_ALIAS, id="the-checked-frozendict-alias"),
         pytest.param(
             "LooseDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]",
-            [(4, "PAN007", "type-alias")],
             id="another-name",
         ),
     ],
 )
-def test_only_the_checked_frozendict_alias_may_skip_the_type_statement(
-    *, tmp_path: Path, definition: str, expected: list[tuple[int, str, str]]
+def test_an_assigned_alias_outside_the_engine_typing_module_is_reported(
+    *, tmp_path: Path, definition: str
 ) -> None:
-    """The entry-checking alias passes; any other assigned alias is reported."""
+    """Outside `_lcm.typing`, even the exact `CheckedFrozenDict` text is reported."""
     text = (
         "from collections.abc import Mapping\nfrom typing import Annotated\n"
         f"from beartype.vale import IsInstance\n{definition}\n"
     )
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert _summarize(find_annotation_violations(paths=[source])) == [
+        (4, "PAN007", "type-alias")
+    ]
+
+
+def test_a_copy_with_a_renamed_import_is_reported(tmp_path: Path) -> None:
+    """The reviewer's witness: `MutableMapping as Mapping` in a copied alias."""
+    text = _CHECKED_FROZENDICT_MODULE_TEXT.replace(
+        "import Mapping\n", "import MutableMapping as Mapping\n"
+    )
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert _summarize(find_annotation_violations(paths=[source])) == [
+        (_CHECKED_FROZENDICT_LINE, "PAN007", "type-alias")
+    ]
+
+
+_CHECKED_FROZENDICT_MODULE_TEXT = (
+    "from collections.abc import Mapping\n"
+    "from typing import TYPE_CHECKING, Annotated, TypeVar\n"
+    "\n"
+    "from beartype.vale import IsInstance\n"
+    "\n"
+    "if TYPE_CHECKING:\n"
+    "    type CheckedFrozenDict[K, V] = frozendict[K, V]\n"
+    "else:\n"
+    "    _K = TypeVar('_K')\n"
+    "    _V = TypeVar('_V')\n"
+    f"    {CHECKED_FROZENDICT_ALIAS}\n"
+)
+_CHECKED_FROZENDICT_LINE = 11
+
+# Edits of the sanctioned module that each void the sanction.
+CHECKED_FROZENDICT_BREAKS = (
+    pytest.param(
+        ("import Mapping\n", "import MutableMapping as Mapping\n"),
+        id="mapping-imported-under-another-name",
+    ),
+    pytest.param(
+        (
+            "\nfrom beartype",
+            "\nfrom beartype.vale import Is as IsInstance\nfrom beartype",
+        ),
+        id="validator-imported-twice",
+    ),
+    pytest.param(
+        (
+            "if TYPE_CHECKING:",
+            "def helper() -> None:\n    Mapping = 0\n\n\nif TYPE_CHECKING:",
+        ),
+        id="mapping-rebound-in-a-function",
+    ),
+    pytest.param(
+        ("if TYPE_CHECKING:", "frozendict = dict\nif TYPE_CHECKING:"),
+        id="frozendict-rebound",
+    ),
+    pytest.param(("frozendict[K, V]\n", "dict[K, V]\n"), id="another-type-statement"),
+    pytest.param(
+        (f"{CHECKED_FROZENDICT_ALIAS}\n", f"{CHECKED_FROZENDICT_ALIAS}\n    _W = 0\n"),
+        id="not-the-last-statement-of-the-branch",
+    ),
+    pytest.param(
+        ("if TYPE_CHECKING:", "if TYPE_CHECKING or True:"), id="another-guard"
+    ),
+)
+
+
+@pytest.fixture
+def checked_frozendict_module(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Make `<tmp_path>/typing.py` the module that may hold the definition."""
+    path = tmp_path / "typing.py"
+    monkeypatch.setattr(
+        precise_annotations, "CHECKED_FROZENDICT_MODULE", path.resolve()
+    )
+    return path
+
+
+def test_the_sanctioned_definition_passes_where_it_belongs(
+    checked_frozendict_module: Path,
+) -> None:
+    """The guarded runtime definition, its imports bound once, is not reported."""
+    checked_frozendict_module.write_text(_CHECKED_FROZENDICT_MODULE_TEXT)
+
+    assert find_annotation_violations(paths=[checked_frozendict_module]) == ()
+
+
+@pytest.mark.parametrize("edit", CHECKED_FROZENDICT_BREAKS)
+def test_the_sanctioned_definition_is_reported_when_its_bindings_change(
+    *, checked_frozendict_module: Path, edit: tuple[str, str]
+) -> None:
+    """In its own module, any change to the guard or a binding it reads voids it."""
+    old, new = edit
+    text = _CHECKED_FROZENDICT_MODULE_TEXT.replace(old, new, 1)
+    checked_frozendict_module.write_text(text)
+    line = text.splitlines().index(f"    {CHECKED_FROZENDICT_ALIAS}") + 1
+
+    assert (line, "PAN007", "type-alias") in _summarize(
+        find_annotation_violations(paths=[checked_frozendict_module])
+    )
+
+
+def test_the_engine_typing_module_passes_only_through_the_sanction(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_lcm/typing.py` passes; sanction another module and its alias is reported."""
+    lines = CHECKED_FROZENDICT_MODULE.read_text().splitlines()
+    line = lines.index(f"    {CHECKED_FROZENDICT_ALIAS}") + 1
+    assert find_annotation_violations(paths=[CHECKED_FROZENDICT_MODULE]) == ()
+
+    monkeypatch.setattr(
+        precise_annotations, "CHECKED_FROZENDICT_MODULE", tmp_path / "typing.py"
+    )
+
+    assert _summarize(
+        find_annotation_violations(paths=[CHECKED_FROZENDICT_MODULE])
+    ) == [(line, "PAN007", "type-alias")]
+
+
+NESTED_TYPING_IMPORTS = (
+    pytest.param(
+        "def f() -> None:\n    from typing import Any\n",
+        [(2, "PAN009", "import")],
+        id="from-typing-in-a-function",
+    ),
+    pytest.param(
+        "class C:\n    from collections.abc import Mapping\n",
+        [(2, "PAN009", "import")],
+        id="from-collections-abc-in-a-class",
+    ),
+    pytest.param(
+        "def f() -> None:\n    import typing as t\n",
+        [(2, "PAN009", "import")],
+        id="renamed-typing-module-in-a-function",
+    ),
+    pytest.param(
+        "from typing import Any as Operand\n\n"
+        "def use(*, x: Operand) -> None: ...\n\n"
+        "def helper() -> None:\n    from builtins import int as Operand\n",
+        [(3, "PAN002", "param"), (6, "PAN009", "import")],
+        id="nested-import-keeps-the-module-binding",
+    ),
+    pytest.param("def f() -> None:\n    import typing\n", [], id="plain-module-import"),
+    pytest.param(
+        "def f() -> None:\n    from pathlib import Path\n", [], id="unknown-module"
+    ),
+    pytest.param(
+        "if True:\n    from typing import Any\n", [], id="conditional-module-level"
+    ),
+    pytest.param(
+        "from typing import Any\nfrom builtins import int as Any\n"
+        "def f(*, x: Any) -> None: ...\n",
+        [],
+        id="the-later-module-import-wins",
+    ),
+)
+
+
+@pytest.mark.parametrize(("text", "expected"), NESTED_TYPING_IMPORTS)
+def test_typing_imports_resolve_at_module_level_only(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str, str]]
+) -> None:
+    """A nested typing import is `PAN009` and leaves the module binding alone."""
     source = _write(tmp_path=tmp_path, text=text)
 
     assert _summarize(find_annotation_violations(paths=[source])) == expected

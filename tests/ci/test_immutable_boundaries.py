@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.ci import precise_annotations
 from tests.ci.immutable_boundaries import (
     WRITABLE_ARRAY_NAMES,
     BoundaryViolation,
@@ -11,7 +12,10 @@ from tests.ci.immutable_boundaries import (
     main,
     writable_array_names,
 )
-from tests.ci.precise_annotations import CHECKED_FROZENDICT_ALIAS
+from tests.ci.precise_annotations import (
+    CHECKED_FROZENDICT_ALIAS,
+    CHECKED_FROZENDICT_MODULE,
+)
 
 REFUSED = (
     pytest.param(
@@ -208,6 +212,19 @@ REFUSED = (
         "import typing\nRow = typing.TypedDict('Row', {'a': int})\n",
         [(2, "IMM005")],
         id="typed-dict-functional",
+    ),
+    pytest.param(
+        "from typing import TypedDict\nclass Base(TypedDict):\n    a: int\n"
+        "class Row(Base, total=False):\n    b: dict[str, int]\n"
+        "class Deeper(Row):\n    c: list[int]\n",
+        [(2, "IMM005"), (4, "IMM005"), (6, "IMM005")],
+        id="typed-dict-through-a-local-base",
+    ),
+    pytest.param(
+        "from typing import cast as c\n\nv = c(tuple[int], [1])\n\n"
+        "def helper() -> None:\n    from typing import Callable as c\n\n    del c\n",
+        [(3, "IMM007")],
+        id="nested-import-keeps-the-module-binding",
     ),
 )
 
@@ -689,8 +706,8 @@ _CHECKED_IMPORTS = (
     [
         pytest.param(
             CHECKED_FROZENDICT_ALIAS,
-            [],
-            id="the-checked-frozendict-alias",
+            [(4, "IMM002")],
+            id="the-checked-frozendict-alias-outside-its-module",
         ),
         pytest.param(
             "LooseDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]",
@@ -729,6 +746,61 @@ def test_the_checked_frozendict_alias_is_defined_in_the_engine_typing_module() -
     source = (Path(__file__).parents[2] / "src/_lcm/typing.py").read_text()
 
     assert f"\n    {CHECKED_FROZENDICT_ALIAS}\n" in source
+
+
+_CHECKED_FROZENDICT_MODULE_TEXT = (
+    "from collections.abc import Mapping\n"
+    "from typing import TYPE_CHECKING, Annotated, TypeVar\n"
+    "\n"
+    "from beartype.vale import IsInstance\n"
+    "\n"
+    "if TYPE_CHECKING:\n"
+    "    type CheckedFrozenDict[K, V] = frozendict[K, V]\n"
+    "else:\n"
+    "    _K = TypeVar('_K')\n"
+    "    _V = TypeVar('_V')\n"
+    f"    {CHECKED_FROZENDICT_ALIAS}\n"
+)
+_CHECKED_FROZENDICT_LINE = 11
+
+
+def test_the_sanctioned_definition_passes_only_where_it_belongs(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guarded definition passes in its module; renamed `Mapping` there fails."""
+    path = tmp_path / "typing.py"
+    monkeypatch.setattr(
+        precise_annotations, "CHECKED_FROZENDICT_MODULE", path.resolve()
+    )
+    path.write_text(_CHECKED_FROZENDICT_MODULE_TEXT)
+    assert find_boundary_violations(paths=[path]) == ()
+
+    path.write_text(
+        _CHECKED_FROZENDICT_MODULE_TEXT.replace(
+            "import Mapping\n", "import MutableMapping as Mapping\n"
+        )
+    )
+
+    assert _summarize(find_boundary_violations(paths=[path])) == [
+        (_CHECKED_FROZENDICT_LINE, "IMM002")
+    ]
+
+
+def test_the_engine_typing_module_passes_only_through_the_sanction(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_lcm/typing.py` passes; sanction another module and its alias is reported."""
+    lines = CHECKED_FROZENDICT_MODULE.read_text().splitlines()
+    line = lines.index(f"    {CHECKED_FROZENDICT_ALIAS}") + 1
+    assert find_boundary_violations(paths=[CHECKED_FROZENDICT_MODULE]) == ()
+
+    monkeypatch.setattr(
+        precise_annotations, "CHECKED_FROZENDICT_MODULE", tmp_path / "typing.py"
+    )
+
+    assert _summarize(find_boundary_violations(paths=[CHECKED_FROZENDICT_MODULE])) == [
+        (line, "IMM002")
+    ]
 
 
 def test_noqa_with_reason_silences_the_finding(tmp_path: Path) -> None:

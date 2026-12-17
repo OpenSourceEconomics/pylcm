@@ -121,7 +121,7 @@ class _SlotsBesideFunctions(TypedDict, total=False):  # noqa: IMM005 - types `**
 _DECOMPOSED_FUNCTIONS = "_decomposed_functions"
 
 
-class RegimeReplacement(_SlotsBesideFunctions, total=False):
+class RegimeReplacement(_SlotsBesideFunctions, total=False):  # noqa: IMM005 - types `**kwargs` of `Regime.replace` per keyword (PEP 692 `Unpack`); Python passes keyword arguments as a dict
     """The slots `Regime.replace` may replace, each with its declared type.
 
     These are the slots a regime is constructed from. The derived slots
@@ -129,7 +129,7 @@ class RegimeReplacement(_SlotsBesideFunctions, total=False):
     are not among them.
     """
 
-    functions: Mapping[FunctionName, FunctionEntry]  # noqa: IMM001 - a field of the `Unpack` keyword type of `Regime.replace`, the user's input
+    functions: Mapping[FunctionName, FunctionEntry]
 
 
 def _declaration_order[V](
