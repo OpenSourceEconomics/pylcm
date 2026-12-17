@@ -209,8 +209,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   It used to name the first one it met, which for joint transitions followed the order
   in which they were written. The reason is part of the interface option id, so ids
   change for models with such ties. Stored finder declarations
-  (`regime-declarations/v1`) must give each cell a `state_order`; one without it is
-  refused with `DeclarationError` instead of being sorted by name.
+  (`regime-declarations/v1`) must give each cell a `state_order`, and a graph passed to
+  the finder as JSON must give each regime a `state_order` and an `action_order` that
+  place every state and action, global ones included. Where one is missing or leaves an
+  axis out, the finder raises `DeclarationError` naming the regime and the axes; it used
+  to sort them by name. A graph captured from a `Model` carries both orders.
 - `BaseInnovations`, `PhysicalValues`, `TimeVarying`, `CapturedPeriodReplay`,
   `PeriodCaptureRecord` and a literal `JointTransition.support` store a NumPy array as
   a read-only copy, unless no array can write to its memory: a read-only view of a
@@ -300,10 +303,6 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 - `Model` keeps its regimes in the field order of `regime_id_class`. `model.user_regimes`
   lists them in that order, whatever order the `regimes` mapping was written in.
-- In the `edges` branch of `model.get_params_template()`, the targets of a per-target
-  law, the gated targets, the routes of a gate and the states of a route's projection
-  are listed by name. They used to follow the order in which those mappings were
-  written.
 - With `NBEGM(probe_schedule=...)`, a validation probe that reads a parameter which the
   probed regime does not supply now takes the value of the regime the probed law
   targets. If no target is known and other regimes set the parameter to different
@@ -324,13 +323,6 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - A saved solution lists its regimes in the order of their ids, and a model accepts a
   stored solution whose regimes it writes in another order. Two models that differed
   only in the written order of their regimes used to refuse each other's solutions.
-- Where the gated targets and fallbacks active in one period form a cycle, the regime
-  with the lowest id runs first. It used to be the regime written first in `regimes`.
-  An agent whose fallback leads into a regime that has already run in that period
-  raises `NoFeasibleActionError`, so in such a cycle a row that used to be simulated
-  can now raise, and a row that used to raise can now be simulated. The written order
-  of `regimes` no longer matters there; the order of the fields of `regime_id_class`
-  does.
 - The leading axes of an `AdditiveShockTransition`'s averaged value follow the order
   in which the shock's signatures declare its conditioners, not the order in which the
   `conditioners` keys are written.
@@ -723,7 +715,7 @@ fragments keep format version 3.
 
 - The parties of a regime whose values are tracked are its **members**; the word
   "stakeholder" is gone from the API. `Regime.members` is always a tuple: the
-  `utilities` keys of a `CollectiveUtility`, in the order written, and `("self",)` for a
+  members of a `CollectiveUtility`, in the order of its `tie_order`, and `("self",)` for a
   regime declared with a plain utility function. `Regime.stakeholders` is removed; read
   `Regime.members`.
 - Renamed: `StakeholderRoute` to
@@ -1174,8 +1166,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
 
 - Breaking API: the process keyword `simulate_draws=` is now `simulated_draws=`, on
   every IID and AR(1) process and on `TauchenAR1Process.on_nodes`. The values stay
-  `"continuous"` and `"nodes"`. Passing the old keyword raises `TypeError` naming the
-  new one.
+  `"continuous"` and `"nodes"`. Passing the old keyword raises `TypeError`.
 
 ### Folded-IID machinery removed
 
@@ -1230,8 +1221,8 @@ unchanged. The solvers keep the derivative rules they use themselves.
   state to carry the realization into the next period.
 - `repr(model)` lists, per regime, which shocks carry an axis and which are integrated
   out.
-- The `fold=` argument of IID processes is removed and raises `TypeError` naming the
-  replacement. Drop `fold=`.
+- The `fold=` argument of IID processes is removed and raises `TypeError`. Drop
+  `fold=`.
 
 ### Gates route on states only
 
@@ -1501,8 +1492,8 @@ unchanged. The solvers keep the derivative rules they use themselves.
   nonempty mapping is required. This replaces the singular `InitialNode` interface.
   The model returns a normalized immutable `InitialNodes` mapping exact coordinates
   to sorted, unique regime tuples. Code unpacking `model.initial_nodes` must use
-  `model.graph.initial_nodes` for expanded pairs. Legacy pair collections and bare
-  selector mappings remain accepted in age models; period models require `by_period`.
+  `model.graph.initial_nodes` for expanded pairs. A bare selector mapping is accepted
+  in age models as the short form of `by_age`; period models require `by_period`.
 - Edge mappings and nested transition-law mappings are copied and frozen at
   construction, including mappings in `ByAge`, `ByPeriod`, and `Phased`. Reusing caller dictionaries
   cannot change a model's published configuration; callable identity is preserved.
@@ -1673,8 +1664,8 @@ unchanged. The solvers keep the derivative rules they use themselves.
 
 ### Required starting problems and keyword-only age-indexed declarations
 
-- `Model(..., initial_nodes=...)` is required and has no default. It accepts exact
-  `(age, regime)` pairs or maps age selectors (exact age, tuple, `range`,
+- `Model(..., initial_nodes=...)` is required and has no default. It maps age
+  selectors (exact age, tuple, `range`,
   `AgeRange(start=..., exclusive_stop=...)`) to one regime name or a nonempty
   sequence of names; the resulting pairs are the admissible roots,
   published as `model.graph.initial_nodes`. `model.initial_nodes` is the normalized
@@ -1765,7 +1756,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
   ownership and lifetime of device buffers, admission and workspace planning, value
   transfers between regime meshes, and the resolved simulation plan. The development
   pages gain `certification.md`, which explains the candidate certificate, its source
-  corridors, the seal check and the re-pin tool, and `continuous_integration.md` now
+  corridors and the seal check, and `continuous_integration.md` now
   documents the sharded CPU workflow, the workload manifest and its generator. The user
   guide's debugging, tuning and agent-parallel pages cover the log tiers, the budget
   knobs and the sharding routes that landed in this cycle, and every engine module
@@ -1774,8 +1765,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
   corrected everywhere it appeared: an unbudgeted request applies no pool-derived cap,
   but public model construction still reads each visible device's pool statistics once.
 - `tests/ci/generate_ci_workloads.py` regenerates the CI workload manifest and checks
-  it accounts for every test file; `tests/candidate_certificate/test_repin_corridors.py`
-  pins the re-pin tool's contract.
+  it accounts for every test file.
 
 ### Every route charges a transfer operator's own storage on every device it touches
 
@@ -2190,10 +2180,8 @@ unchanged. The solvers keep the derivative rules they use themselves.
 - Five sources still define a function per call, and the nested-function probe names
   each of them as an exemption: `regime_building/max_Q_over_a.py`,
   `regime_building/collective.py`, `regime_building/processing.py`,
-  `solution/negm.py`, and `solution/nnbegm.py`. The candidate certificate pins the
-  reducer builders' bodies verbatim, nested definitions included, so their shape
-  changes with that certificate or not at all; the remaining three are converted
-  together with the execution work that rewrites the same call sites.
+  `solution/negm.py`, and `solution/nnbegm.py`. The last three are converted together
+  with the execution work that rewrites the same call sites.
 
 ### Complete solution persistence and executable external replay
 
@@ -2202,9 +2190,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
   lazy values and artifacts; each numerical leaf is checksummed together with its
   logical address, shape, and dtype. The versioned archive contains JSON metadata and
   numerical datasets only — no model, plugin class, callable, pickle, or executable
-  code. The old bare-mapping writer signature is removed;
-  `load_legacy_solution(path=...)` remains the explicit reader for old value-only HDF5
-  files.
+  code. The old bare-mapping writer signature is removed.
 - `SolutionMetadata` now carries a durable mathematical model fingerprint plus exact
   solver, replay-route, artifact, solution-schema, and archive-format identities. A
   restored result can replay in a separately constructed compatible model process; an
@@ -2402,10 +2388,8 @@ unchanged. The solvers keep the derivative rules they use themselves.
   reason. Expected-value (EV1) reductions stay dense by disposition: blockwise grouping
   changes the canonical floating-point reduction order. The transition ledger in
   `docs/development/architecture_transition_ledger.md` records each remaining bridge with its retirement condition.
-- The fp32/fp64 candidate certificate binds the native graph: seals, AST hashes, and 354
-  synchronized mutations cover duplicate authority, wrapped or rebound functions and
-  builders, erased requirements, roles, and reasons, forced dispositions, and
-  eager/AOT/replay bypasses.
+- The fp32/fp64 candidate certificate binds the native graph; what it checks is
+  listed in `docs/development/certification.md`.
 - The backward-induction diagnostics fold combines per-period scalars across value
   arrays with different device placements: a planned single-device layout is committed,
   and a mesh-sharded neighbour is moved onto the running flag's placement before it is

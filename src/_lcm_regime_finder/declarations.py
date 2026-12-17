@@ -800,6 +800,13 @@ def normalize_declarations(snapshot,production_contract=None):
         for k in ('koopmans_aggregator','certainty_equivalent','pareto_objective'):
             if r.get(k) is None and source.get(k) is not None:r[k]=source[k]
         r['output_only_functions']=list(unique_in_order([*source.get('output_only_functions',[]),*r.get('output_only_functions',[])]))
+    # The declared order is the layout. A graph that leaves an axis without a
+    # place is refused, never completed by name; a regime's order lists the
+    # global axes it carries too.
+    unplaced=[name+'.'+field+' lacks '+', '.join(missing)
+              for name,r in regimes.items() for kind,field in (('states','state_order'),('actions','action_order'))  # noqa: MOR002 - lists the regimes as the input file writes them, at the I/O boundary
+              for missing in [[axis for axis in r[kind] if axis not in r.get(field,())]] if missing]
+    if unplaced:raise DeclarationError('Axes without a place in the declared order: '+'; '.join(unplaced))
     time=plain((fields(source.get('ages',{})) or {}).get('exact_values'))
     n=source.get('n_periods')
     if time is None and isinstance(n,int):time=list(range(n))
@@ -871,11 +878,10 @@ def normalize_declarations(snapshot,production_contract=None):
         cell.update(axis_maps)
         for kind, field in (('states','state_order'),('actions','action_order')):
             entries = declaration.get(kind, {})
-            # Older input files omit the layout and global declarations can add axes.
             explicit = [axis for axis in declaration.get(field, ()) if axis in entries]
             if len(set(explicit)) != len(explicit):
                 raise DeclarationError('Duplicate axis in '+field)
-            ordered_axes: list[str] = [*explicit, *sorted(set(entries).difference(explicit))]
+            ordered_axes: list[str] = explicit
             cell[field] = ordered_axes
             for axis in ordered_axes:
                 value = entries[axis]

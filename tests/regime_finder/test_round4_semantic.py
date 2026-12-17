@@ -117,6 +117,8 @@ def captured_gate_graph(
             "fields": {
                 "states": {"history": grid([0, 1])},
                 "actions": {},
+                "state_order": ["history"],
+                "action_order": [],
                 "functions": {"utility": raw("utility", [], "0")},
                 "constraints": {},
                 "state_transitions": {

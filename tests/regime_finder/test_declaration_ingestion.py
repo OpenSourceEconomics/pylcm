@@ -210,6 +210,7 @@ def test_stateful_phase_imputation_is_a_real_relation() -> None:
     r["state_transitions"]["belief"] = function(
         "def next_belief(belief):\n    return belief\n", ["belief"]
     )
+    r["state_order"] = ["belief", "history", "x"]
     n = normalize_declarations(x)
     impute = next(r for r in n["relations"] if r["kind"] == "imputation")
     assert (impute["phase"]) == ("solve")
@@ -560,6 +561,7 @@ def test_opaque_native_callback_retains_domain_in_independent_family() -> None:
     original = snapshot()
     regime = original["user_regimes"]["original"]["fields"]
     regime["states"]["other_history"] = grid([0, 1])
+    regime["state_order"] = ["history", "other_history", "x"]
     regime["functions"]["utility"] = {
         "kind": "dataclass",
         "type": "native.UnknownPayoff",
@@ -606,6 +608,7 @@ def test_native_linear_expectation_does_not_read_unrelated_current_state() -> No
     original = snapshot()
     regime = original["user_regimes"]["original"]["fields"]
     regime["states"]["unread"] = grid([0, 1])
+    regime["state_order"] = ["history", "unread", "x"]
     regime["certainty_equivalent"] = {
         "kind": "dataclass",
         "type": "_lcm.certainty_equivalent.LinearExpectation",

@@ -371,6 +371,7 @@ def _joint_reason(
         joints = dict(reversed(joints.items()))
     early: dict[str, JSONValue] = {
         "states": {"x": grid},
+        "state_order": ["x"],
         "functions": {
             "utility": _callback("now", ["x"], "x")
             if direct == "reader"

@@ -52,6 +52,8 @@ def spec(
         "Regime",
         states={"x": grid([0, 1])},
         actions={},
+        state_order=["x"],
+        action_order=[],
         functions={"utility": function("def utility(x):\n    return x\n", ["x"])},
         constraints={},
         state_transitions={"x": function("def next_x(x):\n    return x\n", ["x"])},

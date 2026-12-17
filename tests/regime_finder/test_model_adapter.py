@@ -26,6 +26,26 @@ def function(
     }
 
 
+def with_sorted_axis_orders(graph: Record) -> Record:
+    """Give every regime of a hand-written graph a complete declared axis order.
+
+    The finder reads a regime's `state_order` and `action_order` as its layout and
+    refuses an axis without a place. These graphs list some axes or none and add
+    model-level ones; each order keeps the axes it lists and appends the others by
+    name, the layout earlier versions of the finder chose, so no identifier moves.
+    """
+    source = graph.get("graph_snapshot", graph)
+    regimes = source.get("user_regimes", source.get("regimes"))
+    for value in regimes.values():
+        fields = value["fields"] if "fields" in value else value
+        for kind, field in (("states", "state_order"), ("actions", "action_order")):
+            merged = {**source.get(kind, {}), **fields.get(kind, {})}
+            axes = {axis for axis, entry in merged.items() if entry is not None}
+            listed = [axis for axis in fields.get(field, []) if axis in axes]
+            fields[field] = [*listed, *sorted(axes.difference(listed))]
+    return graph
+
+
 def grid(values: Sequence[float], codes: list[int] | None = None) -> Record:
     return {
         "kind": "object",
@@ -51,6 +71,8 @@ def snapshot() -> Record:
         "fields": {
             "states": {"x": grid([0, 1]), "history": grid([0, 1])},
             "actions": {"choice": grid([0, 1])},
+            "state_order": ["history", "x"],
+            "action_order": ["choice"],
             "functions": {"utility": source},
             "constraints": {"allowed": constraint},
             "state_transitions": {

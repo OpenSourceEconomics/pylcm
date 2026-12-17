@@ -41,6 +41,8 @@ def policy_snapshot() -> dict[str, JSONValue]:
         "fields": {
             "states": {"partner_history": grid([0, 1])},
             "actions": {},
+            "state_order": ["partner_history"],
+            "action_order": [],
             "functions": {
                 "utility": function(
                     "def utility(partner_history):\n    return partner_history\n",

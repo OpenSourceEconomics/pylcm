@@ -62,6 +62,13 @@
             }
           }
         },
+        "state_order": [
+          "history",
+          "x"
+        ],
+        "action_order": [
+          "choice"
+        ],
         "functions": {
           "utility": {
             "kind": "callable",
@@ -180,6 +187,13 @@
             }
           }
         },
+        "state_order": [
+          "history",
+          "x"
+        ],
+        "action_order": [
+          "choice"
+        ],
         "functions": {
           "utility": {
             "kind": "callable",

@@ -2405,7 +2405,7 @@ def _check_capture(original: Record, normalized: Record, fail, unknown) -> None:
         for kind, field in (("states", "state_order"), ("actions", "action_order")):
             axes = set(declaration.get(kind, {}))
             explicit = [axis for axis in declaration.get(field, ()) if axis in axes]
-            expected = explicit + sorted(axes.difference(explicit))
+            expected = explicit
             if len(expected) != len(axes) or cell.get(field) != expected:
                 fail("original axis order changed", cell=cell["id"], axis_kind=kind)
             for axis, domain_id in cell.get(kind, {}).items():

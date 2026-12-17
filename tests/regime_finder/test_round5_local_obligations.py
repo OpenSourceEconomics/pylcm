@@ -37,6 +37,8 @@ def native_fixture(
             "fields": {
                 "states": {"x": grid(list(values)), "history": grid(list(values))},
                 "actions": {},
+                "state_order": ["history", "x"],
+                "action_order": [],
                 "functions": {"utility": source_function(function)},
                 "constraints": {},
                 "state_transitions": {},
