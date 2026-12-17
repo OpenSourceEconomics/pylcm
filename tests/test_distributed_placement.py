@@ -233,6 +233,8 @@ class _ProcessArguments(TypedDict, closed=True):
     spec: process_grids._ContinuousStochasticProcess
     parameters: Mapping[str, process_grids.ScalarFloat]
     required: jax.sharding.Sharding
+    live_footprint: Callable[[], DeviceBufferFootprint]
+    temporary: tuple[process_grids._TemporaryRoot, ...]
 
 
 class _WaveArguments(TypedDict, closed=True):
@@ -2189,7 +2191,12 @@ def _observe_selected_uniform_grid(
 ) -> Float1D:
 
     missing = resident_bytes_by_device(
-        live=sources, arguments=self.snapshot(), devices=tuple(sources.spans)
+        live=sources,
+        arguments=self._snapshot(
+            live_footprint=kwargs["live_footprint"],
+            temporary=kwargs["temporary"],
+        ),
+        devices=tuple(sources.spans),
     )
     assert not any(missing.values()), (
         "Original source buffers were omitted before grid allocation"

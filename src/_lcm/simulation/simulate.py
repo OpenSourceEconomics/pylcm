@@ -67,6 +67,7 @@ from _lcm.simulation.additional_targets import _compute_targets
 from _lcm.simulation.agent_groups import (
     AgentGroupPlan,
     AgentRows,
+    ComponentProgress,
     ComponentValueSource,
     plan_agent_groups,
 )
@@ -289,7 +290,7 @@ type _PeriodToRegimeToReplayReader = frozendict[
 ]
 
 
-def simulate(  # noqa: C901, PLR0912, PLR0915
+def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
     *,
     flat_params: FlatParams,
     initial_conditions: InitialConditions,
@@ -317,7 +318,7 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
     ] = frozendict({}),
     call_id: CallId | None = None,
     component_values: ComponentValueSource | None = None,
-) -> SimulationResult:
+) -> tuple[SimulationResult, ComponentProgress]:
     """Simulate the model forward in time given pre-computed value function arrays.
 
     Args:
@@ -381,7 +382,9 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
             original order, names them in `_agent_rows`, and holds no values.
 
     Returns:
-        SimulationResult object. Call .to_dataframe() to get a pandas DataFrame.
+        The SimulationResult (call .to_dataframe() to get a pandas DataFrame),
+        and what `component_values` added up over its codes: the progress a
+        source that retains its codes reads its retention from.
 
     Raises:
         ExecutionPlanningError: `component_values` is given without a grouping
@@ -700,14 +703,20 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
             chunk_results.extend(windows_results)
             # Reported in the order chunk by chunk would report them.
             dissolution_records = (*dissolution_records, *windows_records)
+    progress = ComponentProgress()
     for group_code, group_windows in _window_groups(
         windows=() if runs_periods_outside else windows,
         codes=None if component_values is None else component_values.codes,
     ):
-        values = (
-            period_to_regime_to_V_arr
+        acquired = (
+            None
             if component_values is None
-            else component_values.acquire(code=cast("int", group_code))
+            else component_values.acquire(
+                code=cast("int", group_code), progress=progress
+            )
+        )
+        values = (
+            period_to_regime_to_V_arr if acquired is None else acquired.stored_values
         )
         try:
             for agent_slice, code in group_windows:
@@ -801,11 +810,11 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
                 # before they are released.
                 jax.block_until_ready(chunk_results[-len(group_windows) :])
         except BaseException:
-            if component_values is not None:
-                component_values.abandon(code=cast("int", group_code))
+            if component_values is not None and acquired is not None:
+                component_values.abandon(acquired=acquired)
             raise
-        if component_values is not None:
-            component_values.release(code=cast("int", group_code))
+        if component_values is not None and acquired is not None:
+            progress = component_values.release(acquired=acquired)
 
     with solve_phase(name="simulation_completion", logger=logger, call_id=call_id):
         # Only a selection of codes no agent holds runs no chunk at all.
@@ -854,6 +863,8 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
             if regime.simulation.replay_route.consumer_route == "nnbegm_nested"
         )
 
+        if component_values is not None and agent_codes is not None:
+            component_values.flush_feasibility_warnings(progress=progress)
         result = SimulationResult(
             raw_results=simulation_results,
             regimes=regimes,
@@ -863,7 +874,7 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
                 if component_values is None
                 else frozendict({})
                 if agent_codes is not None
-                else component_values.values()
+                else component_values.values(progress=progress)
             ),
             ages=ages,
             simulation_output_dtypes=simulation_output_dtypes,
@@ -889,7 +900,71 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
             if agent_codes is not None and group_plan is not None
             else None,
         )
-    return result  # noqa: RET504 - the name the block-major change returns beside its progress
+    return result, progress
+
+
+def simulate(
+    *,
+    flat_params: FlatParams,
+    initial_conditions: InitialConditions,
+    regimes: frozendict[RegimeName, Regime],
+    regime_names_to_ids: RegimeNamesToIds,
+    logger: logging.Logger,
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
+    ages: TimeAxis,
+    simulation_output_dtypes: frozendict[str, pd.CategoricalDtype],
+    period_to_regime_to_sim_policy: PeriodToRegimeToSimulationPolicy | None = None,
+    period_to_regime_to_replay_reader: _PeriodToRegimeToReplayReader = (frozendict({})),
+    seed: int | PRNGKey | None = None,
+    taste_shock_seed: int | PRNGKey | None = None,
+    agent_batch_size: int = 0,
+    original_n_agents: int | None = None,
+    device_ids: tuple[int, ...] = (),
+    retained_footprint: DeviceBufferFootprint | None = None,
+    prepared_chunks: PreparedSimulationChunks | None = None,
+    process_grid_resolver: ProcessGridResolver | None = None,
+    shock_paths: frozendict[StateName, np.ndarray] = frozendict({}),
+    current_iid_overrides: CurrentIIDOverrides | None = None,
+    node_axis_inputs: NodeAxisInputs | None = None,
+    process_code_reads: frozendict[
+        RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
+    ] = frozendict({}),
+    call_id: CallId | None = None,
+    component_values: ComponentValueSource | None = None,
+) -> SimulationResult:
+    """Simulate the model forward in time; see `simulate_with_progress`.
+
+    Returns:
+        The simulation result alone, for a caller that retains no components.
+
+    """
+    result, _ = simulate_with_progress(
+        flat_params=flat_params,
+        initial_conditions=initial_conditions,
+        regimes=regimes,
+        regime_names_to_ids=regime_names_to_ids,
+        logger=logger,
+        period_to_regime_to_V_arr=period_to_regime_to_V_arr,
+        ages=ages,
+        simulation_output_dtypes=simulation_output_dtypes,
+        period_to_regime_to_sim_policy=period_to_regime_to_sim_policy,
+        period_to_regime_to_replay_reader=period_to_regime_to_replay_reader,
+        seed=seed,
+        taste_shock_seed=taste_shock_seed,
+        agent_batch_size=agent_batch_size,
+        original_n_agents=original_n_agents,
+        device_ids=device_ids,
+        retained_footprint=retained_footprint,
+        prepared_chunks=prepared_chunks,
+        process_grid_resolver=process_grid_resolver,
+        shock_paths=shock_paths,
+        current_iid_overrides=current_iid_overrides,
+        node_axis_inputs=node_axis_inputs,
+        process_code_reads=process_code_reads,
+        call_id=call_id,
+        component_values=component_values,
+    )
+    return result
 
 
 def _log_simulation_plan(

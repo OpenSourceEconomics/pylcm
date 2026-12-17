@@ -310,6 +310,56 @@ def test_solution_result_keeps_values_explicit_and_immutable() -> None:
         result.values[0]["alive"] = jnp.asarray([9.0])  # ty: ignore[invalid-assignment]
 
 
+def test_the_engines_constructor_sets_what_a_copy_must_not_carry() -> None:
+    """A result the engine builds is complete at construction; a copy drops its view.
+
+    The public constructor takes the published fields only.
+    """
+    values = frozendict({0: frozendict({"alive": jnp.asarray([1.0, 2.0])})})
+    metadata = SolutionMetadata(
+        retention=ResultRetention.VALUES,
+        n_steps=1,
+        regime_names=("alive",),
+        solver_types=frozendict({"alive": "example.Grid"}),
+        model_instance_id="model-1",
+        params_fingerprint="0" * 64,
+        value_schemas=frozendict(
+            {
+                (0, "alive"): ValueArraySchema(
+                    shape=(2,), dtype="float32", axis_names=("wealth",)
+                )
+            }
+        ),
+    )
+    plain = SolutionResult(values=values, metadata=metadata)
+    view = cast("private_artifacts.OwnedSolutionView", object())
+
+    built = SolutionResult._built_by_engine(
+        values=values,
+        metadata=metadata,
+        artifact_authority=frozendict({}),
+        engine_view=view,
+        node_axis_solution=plain,
+    )
+
+    assert built._engine_view is view
+    assert getattr(built, "_lcm_node_axis_solution", None) is plain
+    assert isinstance(built.values, ValueStore)
+    copied = replace(built)
+    assert copied._engine_view is None
+    assert not hasattr(copied, "_lcm_node_axis_solution")
+    assert not hasattr(plain, "_lcm_node_axis_solution")
+    assert tuple(inspect.signature(SolutionResult).parameters) == (
+        "values",
+        "metadata",
+        "retained_continuations",
+        "replay_artifacts",
+        "auxiliary_artifacts",
+        "omissions",
+        "diagnostics",
+    )
+
+
 @pytest.mark.parametrize("period", [0, 2])
 def test_value_store_missing_period_names_stored_periods(*, period: int) -> None:
     """An absent period reports the available value coordinates."""
@@ -1057,7 +1107,9 @@ def test_solution_result_from_another_model_instance_is_refused_at_log_off(
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before identity preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="model_instance_id"):
         target.simulate(
             params=params,
@@ -1077,7 +1129,9 @@ def test_solution_result_with_changed_canonical_params_is_refused_before_forward
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before params preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="params_fingerprint"):
         model.simulate(
             params=changed_params,
@@ -1141,7 +1195,9 @@ def test_solution_result_value_schema_is_checked_before_forward(
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before value-schema preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match=defect):
         model.simulate(
             params=params,
@@ -1211,7 +1267,9 @@ def test_solution_result_rejects_unexpected_artifact_coordinates_before_forward(
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before artifact preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="unexpected"):
         model.simulate(
             params=params,
@@ -1252,7 +1310,9 @@ def test_solution_result_rejects_present_and_omitted_artifacts_before_forward(
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before artifact preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="both present and omitted"):
         model.simulate(
             params=params,
@@ -1286,7 +1346,9 @@ def test_solution_result_rejects_one_ref_in_multiple_artifact_stores_before_forw
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before artifact preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="multiple stores"):
         model.simulate(
             params=params,
@@ -1309,7 +1371,9 @@ def test_values_only_finite_nnbegm_result_is_refused_before_forward_simulation(
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before replay preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"pylcm\.simulation\.policy.*not_requested",
@@ -1387,7 +1451,9 @@ def test_malformed_finite_nnbegm_payload_is_refused_before_forward(
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before replay-payload preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"mismatched_payload|artifact payloads cannot be detached",
@@ -1434,7 +1500,9 @@ def test_declared_egm_policy_read_requires_a_valid_egm_payload_before_forward(
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before EGM replay preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     reason = (
         r"mismatched_payload|artifact payloads cannot be detached"
         if payload is not None
@@ -1521,7 +1589,9 @@ def test_nested_egm_payload_is_validated_recursively_before_forward(
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before nested replay preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"mismatched_payload|artifact payloads cannot be detached",
@@ -1564,7 +1634,9 @@ def test_policy_at_an_undeclared_coordinate_is_refused_before_forward(
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before replay-route preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"undeclared=.*pylcm\.simulation\.policy",

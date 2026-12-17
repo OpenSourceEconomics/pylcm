@@ -388,12 +388,22 @@ class ValueStore(Mapping[int, _ValueStepView]):
         entries together, so a set that cannot coexist is refused before any
         entry loads.
         """
-        by_kind: dict[type[_LazyEntry], list[_LazyEntry]] = {}
-        for entry in self._entries.values():
-            if isinstance(entry, _LazyEntry):
-                by_kind.setdefault(type(entry), []).append(entry)
-        for kind, entries in by_kind.items():
-            kind._admit_joint_materialization(entries=tuple(entries))  # noqa: SLF001
+        # Entries by step and regime; a kind is asked where its first entry is.
+        lazy = tuple(
+            entry
+            for key in sorted(self._entries)
+            for entry in (self._entries[key],)
+            if isinstance(entry, _LazyEntry)
+        )
+        asked: frozenset[type[_LazyEntry]] = frozenset()
+        for entry in lazy:
+            kind = type(entry)
+            if kind in asked:
+                continue
+            asked |= {kind}
+            kind._admit_joint_materialization(  # noqa: SLF001
+                entries=tuple(other for other in lazy if type(other) is kind)
+            )
         return frozendict(
             {
                 step: frozendict(

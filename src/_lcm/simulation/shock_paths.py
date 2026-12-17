@@ -375,7 +375,8 @@ def _shock_declarations(
 ) -> tuple[tuple[RegimeName, Grid, tuple[tuple[int, int], ...], bool], ...]:
     """List each support, its (reader step, path column) pairs, and whether held."""
     declarations: list[tuple[RegimeName, Grid, tuple[tuple[int, int], ...], bool]] = []
-    for regime_name, regime in regimes.items():
+    for regime_name in sorted(regimes):
+        regime = regimes[regime_name]
         simulation_periods = tuple(
             sorted(regime.simulation.feasibility_pools_by_period)
         )

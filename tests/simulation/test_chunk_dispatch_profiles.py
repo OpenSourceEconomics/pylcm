@@ -161,7 +161,7 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
         "Forward metadata needs a unit boundary consuming the actual current carrier"
     )
     engine_view = cast("OwnedSolutionView", solution._engine_view)
-    profiles = unit(
+    profiles, _ = unit(
         runtime=runtime,
         regimes=regimes,
         regime=regimes["alive"],

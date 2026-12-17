@@ -8,10 +8,16 @@ structure comes from the regime's DAG and the facts derived from the bodies.
 The lowered IR is deliberately unrewritten: every term and mask has the full scope
 (all states and actions), and utility is one term. The rewrite rules then narrow the
 scopes and split the terms (see `rules/`).
+
+The IR is built as a value: each section of the lowering takes the IR built so far
+and returns it extended. What the lowering reads of the regime (its functions, their
+bodies, the lottery feeds) is the frozen `FrontEnd`, whose methods the rules and the
+solver call later through the IR's hooks.
 """
 
 import inspect
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
@@ -21,12 +27,12 @@ from numpy.typing import DTypeLike
 
 from _lcm.bellman_compiler.frontend.binding import (
     Bound,
+    Pick,
     is_discrete,
     regime_functions,
 )
 from _lcm.bellman_compiler.frontend.context import (
     CURRENT_DRAW,
-    Function,
     ModelContext,
     NotRepresentable,
 )
@@ -46,7 +52,6 @@ from _lcm.bellman_compiler.frontend.support import (
     aggregation,
     unsupported,
 )
-from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.algebra import MAX_PLUS, Semiring, log_sum_exp_param
 from _lcm.bellman_compiler.ir.facts import (
     Facts,
@@ -73,12 +78,12 @@ from _lcm.bellman_compiler.ir.graph import (
     carries_member_axis,
     read_only_grid,
 )
-from _lcm.bellman_compiler.ir.params import ParamAddress
+from _lcm.bellman_compiler.ir.params import ParamAddress, Parametrized, Params
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.grids import Grid
 from _lcm.regime_building.collective import build_pareto_weights, member_name
 from _lcm.solution.contract import one_member_utility_name
-from _lcm.typing import ArgumentTree, ReferenceName
+from _lcm.typing import ReferenceName
 from lcm.grids import (
     IrregSpacedGrid,
 )
@@ -98,168 +103,82 @@ def lower(
     opaque: tuple[FunctionName, ...] = (),
     semiring: Semiring = MAX_PLUS,
     split_reads: bool = True,
+    keep: tuple[VarName, ...] = (),
 ) -> BellmanIR:
     """Return one regime and period group lowered to the (unrewritten) Bellman IR.
 
     `split_reads` (the rule of that name): off-grid continuation reads become one
     deterministic draw per interpolated axis, read one axis at a time; otherwise all
     interpolated axes of a target are read jointly, in one call, as GridSearch does.
+    `keep`: the actions and draws the plan does not reduce (`BellmanIR.keep`).
     """
     reason = unsupported(ctx.user)
     if reason:
         msg = f"{ctx.regime}: {reason}"
         raise NotRepresentable(msg)
-    with params.runtime(ctx.flat):
-        return _Lowering(
-            ctx=ctx,
-            periods=periods,
-            targets=targets,
-            opaque=opaque,
-            semiring=semiring,
-            split_reads=split_reads,
-        ).run()
+    return _lower(
+        ctx=ctx,
+        periods=periods,
+        targets=targets,
+        opaque=opaque,
+        semiring=semiring,
+        split_reads=split_reads,
+        keep=keep,
+    )
 
 
-class _Lowering:
-    """The lowering of one regime and period group: functions, bodies, variables."""
+@dataclass(frozen=True, kw_only=True, eq=False)
+class FrontEnd:
+    """What the lowering read of one regime and period group.
 
-    def __init__(
-        self,
-        *,
-        ctx: ModelContext,
-        periods: tuple[int, ...],
-        targets: tuple[RegimeName, ...],
-        opaque: tuple[FunctionName, ...],
-        semiring: Semiring,
-        split_reads: bool,
-    ) -> None:
-        self.ctx = ctx
-        self.periods = periods
-        self.targets = targets
-        self.opaque = opaque
-        self.semiring = semiring
-        self.split_reads = split_reads
-        plan = ctx.current_plan
-        self.fed = frozenset(plan.physical_names) if plan is not None else frozenset()
-        # lotteries of each target's block: their realized node is read by name
-        # (`next_health`, a post-decision shock `next_xi`, a joint transition `match`)
-        self.lotteries: frozendict[RegimeName, tuple[str, ...]] = frozendict(
-            {
-                tg: tuple(
-                    law
-                    for law in ctx.lottery_order.get(tg, ())
-                    if f"weight_{tg}__{law}" in ctx.functions
-                )
-                for tg in targets
-            }
+    Frozen: the lowering extends `feeds` by building a new front end, and the IR's
+    hooks are its methods, pure functions of these fields (and, for `compose`, of the
+    variables its caller passes).
+    """
+
+    ctx: ModelContext
+    fed: frozenset[VarName]
+    """The current shocks' names: their realised value is read by name."""
+
+    fed_inner: frozenset[VarName]
+    """The lotteries' names: their node is read inside a target's block only."""
+
+    lotteries: frozendict[RegimeName, tuple[str, ...]]
+    """Each target's lotteries whose realized node is read by name (`next_health`, a
+    post-decision shock `next_xi`, a joint transition `match`)."""
+
+    funcs: frozendict[FunctionName, Bound | Pick]
+    """The regime's functions, parameters bound, keyed as in the DAG."""
+
+    variables: frozenset[VarName]
+    """The regime's states and actions."""
+
+    bodies: frozendict[FunctionName, Facts]
+    """The facts of every function's body."""
+
+    shock_scope: frozenset[VarName]
+    """What a current shock's value reads: its row and the states its law reads."""
+
+    feeds: frozendict[RegimeName, frozendict[VarName, Feed]]
+    """Each target's lottery draws, by the name of the value each feeds."""
+
+    realise: Realiser | None
+    """The current shocks' realiser; None without current shocks."""
+
+    full: tuple[VarName, ...]
+    """Every state and action (and the current draw): the unrewritten scope."""
+
+    def hooks(self, *, utility: FunctionName) -> LoweringHooks:
+        """Return the IR's hooks: this front end's methods."""
+        return LoweringHooks(
+            compose=self.compose,
+            scope=self.scope,
+            declared=self.declared,
+            funcs=self.funcs,
+            variables=self.variables,
+            inputs_scope=self.inputs_scope,
+            utility=utility,
         )
-        self.fed_inner = frozenset(x for xs in self.lotteries.values() for x in xs)
-        self.funcs = regime_functions(
-            ctx=ctx, targets=targets, fed=self.fed | self.fed_inner
-        )
-        self.variables = set(ctx.state_names) | set(ctx.action_names)
-        self.feeds: frozendict[RegimeName, frozendict[VarName, Feed]] = frozendict(
-            {tg: frozendict() for tg in targets}
-        )
-        self._vars: frozendict[VarName, Var] = frozendict()
-        self._ir: BellmanIR | None = None
-        self.bodies = self._trace_bodies()
-        self.shock_scope = (
-            {CURRENT_DRAW} | (set(plan.state_inputs) & self.variables)
-            if plan is not None
-            else set()
-        )
-        self.realise: Realiser | None = None
-        self.n_weights = 0
-        self.full: tuple[VarName, ...] = ()
-
-    @property
-    def vars(self) -> frozendict[VarName, Var]:
-        """Return the variables: the IR's once it exists, so its rules' edits show."""
-        return self._vars if self._ir is None else self._ir.vars
-
-    def _add_vars(self, added: frozendict[VarName, Var]) -> None:
-        if self._ir is None:
-            self._vars = self._vars | added
-        else:
-            self._ir.vars = self._ir.vars | added
-
-    def _dtype(self, name: ParameterName) -> DTypeLike:
-        if name == "period":
-            return jnp.int32
-        if name == "age":
-            # the age the functions read, as pylcm hands it (whole years are integers)
-            return jnp.asarray(self.ctx.ages[0]).dtype
-        g = self.ctx.grids.get(name)
-        if g is not None and is_discrete(g):
-            return jnp.int32
-        return jnp.result_type(float)
-
-    def _trace_bodies(self) -> frozendict[FunctionName, Facts]:
-        """Trace the functions in DAG order, so each input gets its producer's dtype."""
-        ctx, funcs = self.ctx, self.funcs
-        dag_inputs = (
-            self.variables
-            | set(funcs)
-            | {n.split(":")[-1] for n in funcs}
-            | set(self.fed)
-            | set(self.fed_inner)
-        )
-        bodies: dict[FunctionName, Facts] = {}
-        out_dtypes: dict[FunctionName, InputSpec] = {}
-        # a lottery with a support function (a joint transition) feeds its laws one
-        # node of the support: they wait for the support's trace, which gives its shape
-        supports: dict[FunctionName, VarName] = {}
-        lotteries = ((tg, law) for tg in self.targets for law in self.lotteries[tg])
-        for tg, law in lotteries:
-            g = ctx.targets[tg].grids.get(law.removeprefix("next_"))
-            if law.startswith("next_") and g is not None and is_discrete(g):
-                out_dtypes[law] = jnp.int32  # a discrete target state: its code
-            if f"support_{law}@{tg}" in funcs:
-                supports[f"support_{law}@{tg}"] = law
-        waits = {law: s for s, law in supports.items()}
-        pending = dict(funcs)
-        while pending:
-            # A wave reads only facts computed in earlier waves.
-            ready = {
-                n
-                for n, f in pending.items()
-                if all(
-                    (a not in pending or a == n) and waits.get(a) not in pending
-                    for a in inspect.signature(f).parameters
-                )
-            }
-            if not ready:
-                raise NotRepresentable(
-                    f"Cyclic function dependencies: {sorted(pending)}"
-                )
-            for name in ready:
-                f = pending.pop(name)
-                signature = inspect.signature(f).parameters
-                dtypes = frozendict(
-                    {a: out_dtypes.get(a, self._dtype(a)) for a in signature}
-                )
-                bodies[name] = analyze(
-                    name=name,
-                    fn=f,
-                    inputs=frozenset(dag_inputs & set(signature)),
-                    dtypes=dtypes,
-                    opaque=name in self.opaque,
-                )
-                outs = bodies[name].closed.out_avals
-                if outs:
-                    out_dtypes[name] = _output_spec(outs[0])
-                if name in supports:
-                    node = _support_node(name=name, fn=f, dtypes=dtypes)
-                    law = supports[name]
-                    if out_dtypes.get(law, node) != node:
-                        msg = (
-                            f"{ctx.regime}: lottery {law!r} has supports of different "
-                            "shapes toward different targets; not lowered yet"
-                        )
-                        raise NotRepresentable(msg)
-                    out_dtypes[law] = node
-        return frozendict(bodies)
 
     def scope(
         self, *, name: FunctionName, block: RegimeName | None = None
@@ -318,121 +237,174 @@ class _Lowering:
                 out |= set(self._scope(name=d, block=block, declared=declared))
             else:
                 out |= {d} & self.variables
-        return tuple(out)
+        # in declared order: the states, actions and current draw, then the block's
+        # draws in the order its lotteries are declared
+        laws = self.lotteries[block] if block is not None else ()
+        order = (*self.full, *(feeds[law].draw for law in laws if law in feeds))
+        scope = tuple(v for v in order if v in out)
+        if len(scope) != len(out):
+            msg = f"variables {sorted(out - set(scope))} have no declared position"
+            raise ValueError(msg)
+        return scope
 
     def compose(
         self,
         *,
+        vars: frozendict[VarName, Var],  # noqa: A002 - the IR's field of that name
         target: FunctionName,
-        extra: frozendict[FunctionName, Function] | None = None,
+        extra: frozendict[FunctionName, Parametrized] | None = None,
         block: RegimeName | None = None,
     ) -> Composed:
-        """Return a DAG function composed with what it depends on (see `Composed`)."""
+        """Return a DAG function composed with what it depends on (see `Composed`).
+
+        `vars` are the IR's variables when the function is made: the caller passes
+        them, so a rule that renamed the variables composes with the renamed ones.
+        """
         feeds = self.feeds.get(block, {}) if block is not None else {}
         inputs = ComposedInputs(
             ctx=self.ctx,
             fed=self.fed,
             realise=self.realise,
-            vars=self.vars,
+            vars=vars,
             feeds=frozendict(feeds),
         )
         return Composed(inputs=inputs, funcs=self.funcs, target=target, extra=extra)
 
-    def run(self) -> BellmanIR:  # noqa: C901 - one IR section per regime feature
-        """Return the regime and period group's IR."""
-        ctx = self.ctx
-        self._add_vars(
-            frozendict(
-                {
-                    s: Var(s, "state", ctx.grids[s], is_discrete(ctx.grids[s]))
-                    for s in ctx.state_names
-                }
+
+def _lower(
+    *,
+    ctx: ModelContext,
+    periods: tuple[int, ...],
+    targets: tuple[RegimeName, ...],
+    opaque: tuple[FunctionName, ...],
+    semiring: Semiring,
+    split_reads: bool,
+    keep: tuple[VarName, ...],
+) -> BellmanIR:
+    """Return the regime and period group's IR."""
+    plan = ctx.current_plan
+    fed = frozenset(plan.physical_names) if plan is not None else frozenset()
+    lotteries: frozendict[RegimeName, tuple[str, ...]] = frozendict(
+        {
+            tg: tuple(
+                law
+                for law in ctx.lottery_order.get(tg, ())
+                if f"weight_{tg}__{law}" in ctx.functions
             )
-        )
-        self._add_vars(
-            frozendict(
-                {
-                    a: Var(a, "action", ctx.grids[a], is_discrete(ctx.grids[a]))
-                    for a in ctx.action_names
-                }
-            )
-        )
-        full = ctx.state_names + ctx.action_names
-        plan = ctx.current_plan
-        if plan is not None:
-            self._add_vars(
-                frozendict(
-                    {
-                        CURRENT_DRAW: Var(
-                            CURRENT_DRAW,
-                            "draw",
-                            read_only_grid(np.arange(int(np.shape(plan.indices)[0]))),
-                            discrete=True,
-                            law="current-period shocks "
-                            + ", ".join(sorted(plan.physical_names)),
-                        )
-                    }
+            for tg in targets
+        }
+    )
+    fed_inner = frozenset(x for xs in lotteries.values() for x in xs)
+    funcs = regime_functions(ctx=ctx, targets=targets, fed=fed | fed_inner)
+    variables = frozenset(ctx.state_names) | frozenset(ctx.action_names)
+    bodies = _trace_bodies(
+        ctx=ctx,
+        funcs=funcs,
+        targets=targets,
+        lotteries=lotteries,
+        dag_inputs=variables | set(funcs) | {n.split(":")[-1] for n in funcs} | fed,
+        fed_inner=fed_inner,
+        opaque=opaque,
+    )
+    shock_scope = (
+        frozenset({CURRENT_DRAW} | (set(plan.state_inputs) & variables))
+        if plan is not None
+        else frozenset()
+    )
+    variables_of = frozendict(
+        {
+            s: Var(s, "state", ctx.grids[s], is_discrete(ctx.grids[s]))
+            for s in ctx.state_names
+        }
+    ) | frozendict(
+        {
+            a: Var(a, "action", ctx.grids[a], is_discrete(ctx.grids[a]))
+            for a in ctx.action_names
+        }
+    )
+    full = ctx.state_names + ctx.action_names
+    realise = None
+    if plan is not None:
+        variables_of = variables_of | frozendict(
+            {
+                CURRENT_DRAW: Var(
+                    CURRENT_DRAW,
+                    "draw",
+                    read_only_grid(np.arange(int(np.shape(plan.indices)[0]))),
+                    discrete=True,
+                    law="current-period shocks "
+                    + ", ".join(sorted(plan.physical_names)),
                 )
-            )
-            full = (*full, CURRENT_DRAW)
-            self.realise = Realiser(plan=plan, ctx=ctx, vars=self.vars)
-        self.full = full
-        ir = BellmanIR(
-            regime=ctx.regime,
-            periods=self.periods,
-            vars=self.vars,
-            axis_order=full,
-            target_order=(),
-            factors=(),
-            states=ctx.state_names,
-            actions=ctx.action_names,
-            blocks=frozendict(),
-            semiring=self.semiring,
-            bodies=self.bodies,
+            }
         )
-        self._ir = ir
-        # utility: one term over the full product (the additive split is a rule). A
-        # regime names its member's utility `utility` (member "self") or
-        # `utility_<member>`
-        util = one_member_utility_name(members=tuple(ctx.user.members))
-        ir.hooks = LoweringHooks(
-            compose=self.compose,
-            scope=self.scope,
-            declared=self.declared,
-            funcs=self.funcs,
-            variables=frozenset(self.variables),
-            inputs_scope=self.inputs_scope,
-            utility=util,
+        full = (*full, CURRENT_DRAW)
+        realise = Realiser(plan=plan, ctx=ctx, vars=variables_of)
+    front = FrontEnd(
+        ctx=ctx,
+        fed=fed,
+        fed_inner=fed_inner,
+        lotteries=lotteries,
+        funcs=funcs,
+        variables=variables,
+        bodies=bodies,
+        shock_scope=shock_scope,
+        feeds=frozendict({tg: frozendict() for tg in targets}),
+        realise=realise,
+        full=full,
+    )
+    ir = BellmanIR(
+        regime=ctx.regime,
+        periods=periods,
+        vars=variables_of,
+        axis_order=full,
+        target_order=(),
+        factors=(),
+        states=ctx.state_names,
+        actions=ctx.action_names,
+        blocks=frozendict(),
+        semiring=semiring,
+        bodies=bodies,
+        keep=keep,
+    )
+    # utility: one term over the full product (the additive split is a rule). A
+    # regime names its member's utility `utility` (member "self") or
+    # `utility_<member>`
+    util = one_member_utility_name(members=tuple(ctx.user.members))
+    if ctx.user.taste_shocks is not None:
+        # EV1 taste shocks on the discrete actions: max over the continuous
+        # actions, then pylcm's smoothed max with the runtime scale over the
+        # discrete ones
+        lse = log_sum_exp_param(regime=ctx.regime, key="taste_shocks__scale")
+        discrete = [a for a in ctx.action_names if is_discrete(ctx.grids[a])]
+        ir = replace(
+            ir,
+            action_semiring=frozendict.fromkeys(discrete, lse),
+            eliminate_first=tuple(a for a in ctx.action_names if a not in discrete),
         )
-        if ctx.user.taste_shocks is not None:
-            # EV1 taste shocks on the discrete actions: max over the continuous
-            # actions, then pylcm's smoothed max with the runtime scale over the
-            # discrete ones
-            lse = log_sum_exp_param(regime=ctx.regime, key="taste_shocks__scale")
-            discrete = [a for a in ctx.action_names if is_discrete(ctx.grids[a])]
-            ir.action_semiring = frozendict.fromkeys(discrete, lse)
-            ir.eliminate_first = tuple(a for a in ctx.action_names if a not in discrete)
-        self._utility(ir=ir, name=util)
-        constraints = [
-            f"constraint:{name}"
-            for name in self.ctx.user.constraint_order
-            if name in self.ctx.constraints
-        ]
-        for i, name in enumerate(constraints):
-            self._add(
-                ir=ir,
-                fid=f"c{i}",
-                kind="mask",
-                name=name,
-                source=name.split(":")[1],
-                fn=self.compose(
-                    target=name, extra=frozendict({name: self.funcs[name]})
-                ),
-            )
-        if plan is not None and self.realise is not None:
-            # the current shocks' weights: pylcm's factors, multiplied across groups
-            ws = ir.order(frozenset(plan.state_inputs) & self.variables)
-            ir.factors = (
+    ir = _utility(front=front, ir=ir, name=util)
+    constraints = [
+        f"constraint:{name}"
+        for name in ctx.user.constraint_order
+        if name in ctx.constraints
+    ]
+    for i, name in enumerate(constraints):
+        ir = _add(
+            front=front,
+            ir=ir,
+            fid=f"c{i}",
+            kind="mask",
+            name=name,
+            source=name.split(":")[1],
+            fn=front.compose(
+                vars=ir.vars, target=name, extra=frozendict({name: funcs[name]})
+            ),
+        )
+    if plan is not None and realise is not None:
+        # the current shocks' weights: pylcm's factors, multiplied across groups
+        ws = ir.order(frozenset(plan.state_inputs) & variables)
+        ir = replace(
+            ir,
+            factors=(
                 *ir.factors,
                 Factor(
                     id="o0",
@@ -440,215 +412,338 @@ class _Lowering:
                     source="current-period shocks",
                     scope=ws,
                     out_var=CURRENT_DRAW,
-                    fn=OuterWeight(realise=self.realise),
+                    fn=OuterWeight(realise=realise),
                 ),
-            )
-            ir.exact_scopes = ir.exact_scopes | {"o0": ws}
-            ir.declared_scopes = ir.declared_scopes | {"o0": ws}
-            ir.outer = (CURRENT_DRAW,)
-        agg, ce = (None, None) if ctx.terminal else aggregation(ctx)
-        self._check_aggregation(agg=agg)
-        if ctx.terminal or not self.targets:
-            if not ctx.terminal:
-                ir.notes = (
+            ),
+            exact_scopes=ir.exact_scopes | {"o0": ws},
+            declared_scopes=ir.declared_scopes | {"o0": ws},
+            outer=(CURRENT_DRAW,),
+        )
+    agg, ce = (None, None) if ctx.terminal else aggregation(ctx)
+    _check_aggregation(ctx=ctx, targets=targets, agg=agg)
+    if ctx.terminal or not targets:
+        if not ctx.terminal:
+            ir = replace(
+                ir,
+                notes=(
                     *ir.notes,
                     "no target regime in the next period: V = max over the flow",
-                )
-            return ir
-        if agg is not None:
-            self._aggregator(ir=ir, agg=agg, ce=ce)
-        else:
-            self._discount(ir)
-        for target in self.targets:
-            self._target_block(ir=ir, target=target)
-        for name, fa in self.bodies.items():
-            if fa.unsupported:
-                ir.notes = (
-                    *ir.notes,
-                    (
-                        f"{name}: no transfer rule for {sorted(fa.unsupported)}; "
-                        "dependence only"
-                    ),
-                )
-        return ir
-
-    def _utility(self, *, ir: BellmanIR, name: FunctionName) -> None:
-        """Add the utility term: the one member's, or every member's over their axis."""
-        members = tuple(self.ctx.user.members)
-        if not carries_member_axis(members):
-            self._add(ir=ir, fid="u0", kind="term", name=name)
-            return
-        self._members(ir=ir, members=members)
-        self._member_utilities(ir=ir)
-
-    def _members(self, *, ir: BellmanIR, members: tuple[str, ...]) -> None:
-        """Give a regime with several members its member axis and Pareto weights."""
-        ctx = self.ctx
-        regime = ctx.regime
-        if ctx.user.taste_shocks is not None:
-            msg = f"{regime}: taste shocks in a regime with several members"
-            raise NotRepresentable(msg)
-        weights = build_pareto_weights(
-            objective=ctx.user.pareto_objective,
-            members=members,
-            state_names=frozenset(ctx.state_names),
-        )
-        if weights.arg_names:
-            msg = (
-                f"{regime}: Pareto weights that read {list(weights.arg_names)} (only "
-                "constant weights are lowered)"
-            )
-            raise NotRepresentable(msg)
-        # pylcm refuses negative and all-zero weights when the regime is declared
-        computed = weights.compute()
-        ir.members = members
-        ir.pareto = tuple(float(computed[m]) for m in members)
-        ir.axis_order += (MEMBER,)
-        self._add_vars(
-            frozendict(
-                {
-                    MEMBER: Var(
-                        MEMBER,
-                        "member",
-                        read_only_grid(np.arange(len(members))),
-                        discrete=True,
-                        law="members " + ", ".join(members),
-                    )
-                }
-            )
-        )
-
-    def _member_utilities(self, *, ir: BellmanIR) -> None:
-        """Add the members' utilities as one term over the member axis."""
-        names = tuple(member_name(base="utility", member=m) for m in ir.members)
-        scope: set[VarName] = {MEMBER}
-        declared: set[VarName] = {MEMBER}
-        for name in names:
-            scope |= set(self.scope(name=name))
-            declared |= set(self.declared(name=name))
-        ir.factors = (
-            *ir.factors,
-            Factor(
-                id="u0",
-                kind="term",
-                source=" | ".join(names),
-                scope=(*self.full, MEMBER),
-                fn=MemberUtilities(
-                    utilities=tuple(self.compose(target=n) for n in names)
                 ),
-                facts=tuple(f for n in names for f in self.bodies[n].describe()),
-                bodies=names,
-            ),
+            )
+        return replace(ir, hooks=front.hooks(utility=util))
+    if agg is not None:
+        ir = _aggregator(front=front, ir=ir, agg=agg, ce=ce)
+    else:
+        ir = _discount(front=front, ir=ir)
+    for target in targets:
+        front, ir = _target_block(
+            front=front, ir=ir, target=target, split_reads=split_reads
         )
-        ir.exact_scopes = ir.exact_scopes | {"u0": ir.order(frozenset(scope))}
-        ir.declared_scopes = ir.declared_scopes | {"u0": ir.order(frozenset(declared))}
+    return replace(
+        ir,
+        notes=(*ir.notes, *_unsupported_notes(bodies)),
+        hooks=front.hooks(utility=util),
+    )
 
-    def _add(
-        self,
-        *,
-        ir: BellmanIR,
-        fid: str,
-        kind: FactorKind,
-        name: FunctionName,
-        source: FactorSource | None = None,
-        fn: FactorFunction | None = None,
-        block: RegimeName | None = None,
-        out_var: VarName | None = None,
-        extend: EdgeExtension | None = None,
-        facts: bool = True,
-    ) -> None:
-        """Add a factor over the full scope, built from one function's body."""
-        ir.factors = (
-            *ir.factors,
-            Factor(
-                id=fid,
-                kind=kind,
-                source=source if source is not None else name,
-                scope=self.full,
-                out_var=out_var,
-                fn=fn if fn is not None else self.compose(target=name),
-                block=block,
-                facts=tuple(self.bodies[name].describe()) if facts else (),
-                bodies=(name,),
-                extend=extend,
-            ),
-        )
-        ir.exact_scopes = ir.exact_scopes | {fid: self.scope(name=name, block=block)}
-        ir.declared_scopes = ir.declared_scopes | {
-            fid: self.declared(name=name, block=block)
+
+def _unsupported_notes(bodies: frozendict[FunctionName, Facts]) -> tuple[str, ...]:
+    """Return a note for each body with a primitive no transfer rule covers.
+
+    The notes are messages and a regime declares no order of its functions (the
+    bodies are traced in waves of a set), so they are sorted by function name.
+    """
+    return tuple(
+        f"{name}: no transfer rule for {sorted(bodies[name].unsupported)}; "
+        "dependence only"
+        for name in sorted(bodies)
+        if bodies[name].unsupported
+    )
+
+
+def _dtype(*, ctx: ModelContext, name: ParameterName) -> DTypeLike:
+    if name == "period":
+        return jnp.int32
+    if name == "age":
+        # the age the functions read, as pylcm hands it (whole years are integers)
+        return jnp.asarray(ctx.ages[0]).dtype
+    g = ctx.grids.get(name)
+    if g is not None and is_discrete(g):
+        return jnp.int32
+    return jnp.result_type(float)
+
+
+def _trace_bodies(
+    *,
+    ctx: ModelContext,
+    funcs: frozendict[FunctionName, Bound | Pick],
+    targets: tuple[RegimeName, ...],
+    lotteries: frozendict[RegimeName, tuple[str, ...]],
+    dag_inputs: frozenset[VarName],
+    fed_inner: frozenset[VarName],
+    opaque: tuple[FunctionName, ...],
+) -> frozendict[FunctionName, Facts]:
+    """Trace the functions in DAG order, so each input gets its producer's dtype.
+
+    A wave is a set: within it the order of the traces does not matter, as each reads
+    only facts of earlier waves, and nothing reads the order of the bodies returned.
+    """
+    dag_inputs = dag_inputs | fed_inner
+    params = Params(flat=ctx.flat)
+    bodies: dict[FunctionName, Facts] = {}
+    out_dtypes: dict[FunctionName, InputSpec] = {}
+    # a lottery with a support function (a joint transition) feeds its laws one
+    # node of the support: they wait for the support's trace, which gives its shape
+    supports: dict[FunctionName, VarName] = {}
+    for tg, law in ((t, x) for t in targets for x in lotteries[t]):
+        g = ctx.targets[tg].grids.get(law.removeprefix("next_"))
+        if law.startswith("next_") and g is not None and is_discrete(g):
+            out_dtypes[law] = jnp.int32  # a discrete target state: its code
+        if f"support_{law}@{tg}" in funcs:
+            supports[f"support_{law}@{tg}"] = law
+    waits = {law: s for s, law in supports.items()}
+    pending = dict(funcs)
+    while pending:
+        # A wave reads only facts computed in earlier waves.
+        ready = {
+            n
+            for n, f in pending.items()
+            if all(
+                (a not in pending or a == n) and waits.get(a) not in pending
+                for a in inspect.signature(f).parameters
+            )
         }
-
-    def _check_aggregation(self, *, agg: Callable[..., FloatND] | None) -> None:
-        if agg is None:
-            return
-        regime = self.ctx.regime
-        if carries_member_axis(self.ctx.user.members):
-            msg = (
-                f"{regime}: a nonlinear aggregator or certainty equivalent in a "
-                "regime with several members"
+        if not ready:
+            raise NotRepresentable(f"Cyclic function dependencies: {sorted(pending)}")
+        for name in ready:
+            f = pending.pop(name)
+            signature = inspect.signature(f).parameters
+            dtypes = frozendict(
+                {a: out_dtypes.get(a, _dtype(ctx=ctx, name=a)) for a in signature}
             )
-            raise NotRepresentable(msg)
-        if self.ctx.current_plan is not None or self.ctx.user.taste_shocks is not None:
-            msg = (
-                f"{regime}: a nonlinear aggregator or certainty equivalent with "
-                "current shocks or taste shocks is not lowered yet"
+            bodies[name] = analyze(
+                name=name,
+                fn=f,
+                inputs=frozenset(dag_inputs & set(signature)),
+                dtypes=dtypes,
+                params=params,
+                opaque=name in opaque,
             )
-            raise NotRepresentable(msg)
-        if not self.targets:
-            msg = f"{regime}: a nonlinear aggregator in a period without targets"
-            raise NotRepresentable(msg)
-        # a nonlinear certainty equivalent reads V' jointly: `split_reads.alternatives`
-        # offers no split lowering for it
+            outs = bodies[name].closed.out_avals
+            if outs:
+                out_dtypes[name] = _output_spec(outs[0])
+            if name in supports:
+                node = _support_node(name=name, fn=f, dtypes=dtypes, params=params)
+                law = supports[name]
+                if out_dtypes.get(law, node) != node:
+                    msg = (
+                        f"{ctx.regime}: lottery {law!r} has supports of different "
+                        "shapes toward different targets; not lowered yet"
+                    )
+                    raise NotRepresentable(msg)
+                out_dtypes[law] = node
+    return frozendict(bodies)
 
-    def _aggregator(
-        self,
-        *,
-        ir: BellmanIR,
-        agg: Callable[..., FloatND],
-        ce: CertaintyEquivalent | None,
-    ) -> None:
-        """Add W(utility, CE, args).
 
-        Every argument besides utility and CE is a regime function (a factor over
-        its scope) or a parameter, qualified under the aggregator's name as pylcm
-        processes it (`koopmans_aggregator__<arg>`).
-        """
-        regime = self.ctx.regime
-        args: dict[ParameterName, AggregatorArgument] = {}
-        names = tuple(
-            name
-            for name in inspect.signature(agg).parameters
-            if name not in {"utility", "CE"}
+def _n_weights(ir: BellmanIR) -> int:
+    """Return the number of weights so far: the next weight's id is `w<n>`."""
+    return sum(1 for f in ir.factors if f.kind == "weight")
+
+
+def _utility(*, front: FrontEnd, ir: BellmanIR, name: FunctionName) -> BellmanIR:
+    """Add the utility term: the one member's, or every member's over their axis."""
+    members = tuple(front.ctx.user.members)
+    if not carries_member_axis(members):
+        return _add(front=front, ir=ir, fid="u0", kind="term", name=name)
+    ir = _members(ctx=front.ctx, ir=ir, members=members)
+    return _member_utilities(front=front, ir=ir)
+
+
+def _members(
+    *, ctx: ModelContext, ir: BellmanIR, members: tuple[str, ...]
+) -> BellmanIR:
+    """Give a regime with several members its member axis and Pareto weights."""
+    regime = ctx.regime
+    if ctx.user.taste_shocks is not None:
+        msg = f"{regime}: taste shocks in a regime with several members"
+        raise NotRepresentable(msg)
+    weights = build_pareto_weights(
+        objective=ctx.user.pareto_objective,
+        members=members,
+        state_names=frozenset(ctx.state_names),
+    )
+    if weights.arg_names:
+        msg = (
+            f"{regime}: Pareto weights that read {list(weights.arg_names)} (only "
+            "constant weights are lowered)"
         )
-        for i, name in enumerate(names):
-            if name in self.funcs:
-                self._add(ir=ir, fid=f"k{i}", kind="agg_arg", name=name)
-                args[name] = ("factor", f"k{i}")
-                continue
-            key = next(
-                (
-                    k
-                    for k in (name, f"koopmans_aggregator__{name}")
-                    if k in self.ctx.runtime_keys
-                ),
-                None,
-            )
-            if key is None:
-                msg = (
-                    f"{regime}: aggregator argument {name!r} is neither a function "
-                    "nor a parameter"
+        raise NotRepresentable(msg)
+    # pylcm refuses negative and all-zero weights when the regime is declared
+    computed = weights.compute()
+    return replace(
+        ir,
+        members=members,
+        pareto=tuple(float(computed[m]) for m in members),
+        axis_order=(*ir.axis_order, MEMBER),
+        vars=ir.vars
+        | frozendict(
+            {
+                MEMBER: Var(
+                    MEMBER,
+                    "member",
+                    read_only_grid(np.arange(len(members))),
+                    discrete=True,
+                    law="members " + ", ".join(members),
                 )
-                raise NotRepresentable(msg)
-            args[name] = ("param", (regime, key))
-        ir.aggregator = Aggregator(fn=agg, args=frozendict(args))
-        if ce is not None:
-            ir.lottery = Lottery(
-                ce=ce,
-                params=frozendict(
-                    {a: (regime, k) for a, k in ce.flat_param_names.items()}
-                ),
+            }
+        ),
+    )
+
+
+def _member_utilities(*, front: FrontEnd, ir: BellmanIR) -> BellmanIR:
+    """Add the members' utilities as one term over the member axis."""
+    names = tuple(member_name(base="utility", member=m) for m in ir.members)
+    scope: set[VarName] = {MEMBER}
+    declared: set[VarName] = {MEMBER}
+    for name in names:
+        scope |= set(front.scope(name=name))
+        declared |= set(front.declared(name=name))
+    factor = Factor(
+        id="u0",
+        kind="term",
+        source=" | ".join(names),
+        scope=(*front.full, MEMBER),
+        fn=MemberUtilities(
+            utilities=tuple(front.compose(vars=ir.vars, target=n) for n in names)
+        ),
+        facts=tuple(f for n in names for f in front.bodies[n].describe()),
+        bodies=names,
+    )
+    return replace(
+        ir,
+        factors=(*ir.factors, factor),
+        exact_scopes=ir.exact_scopes | {"u0": ir.order(frozenset(scope))},
+        declared_scopes=ir.declared_scopes | {"u0": ir.order(frozenset(declared))},
+    )
+
+
+def _add(
+    *,
+    front: FrontEnd,
+    ir: BellmanIR,
+    fid: str,
+    kind: FactorKind,
+    name: FunctionName,
+    source: FactorSource | None = None,
+    fn: FactorFunction | None = None,
+    block: RegimeName | None = None,
+    out_var: VarName | None = None,
+    extend: EdgeExtension | None = None,
+    facts: bool = True,
+) -> BellmanIR:
+    """Return the IR with a factor over the full scope, built from one function."""
+    factor = Factor(
+        id=fid,
+        kind=kind,
+        source=source if source is not None else name,
+        scope=front.full,
+        out_var=out_var,
+        fn=fn if fn is not None else front.compose(vars=ir.vars, target=name),
+        block=block,
+        facts=tuple(front.bodies[name].describe()) if facts else (),
+        bodies=(name,),
+        extend=extend,
+    )
+    return replace(
+        ir,
+        factors=(*ir.factors, factor),
+        exact_scopes=ir.exact_scopes | {fid: front.scope(name=name, block=block)},
+        declared_scopes=ir.declared_scopes
+        | {fid: front.declared(name=name, block=block)},
+    )
+
+
+def _check_aggregation(
+    *,
+    ctx: ModelContext,
+    targets: tuple[RegimeName, ...],
+    agg: Callable[..., FloatND] | None,
+) -> None:
+    if agg is None:
+        return
+    regime = ctx.regime
+    if carries_member_axis(ctx.user.members):
+        msg = (
+            f"{regime}: a nonlinear aggregator or certainty equivalent in a "
+            "regime with several members"
+        )
+        raise NotRepresentable(msg)
+    if ctx.current_plan is not None or ctx.user.taste_shocks is not None:
+        msg = (
+            f"{regime}: a nonlinear aggregator or certainty equivalent with "
+            "current shocks or taste shocks is not lowered yet"
+        )
+        raise NotRepresentable(msg)
+    if not targets:
+        msg = f"{regime}: a nonlinear aggregator in a period without targets"
+        raise NotRepresentable(msg)
+    # a nonlinear certainty equivalent reads V' jointly: `split_reads.alternatives`
+    # offers no split lowering for it
+
+
+def _aggregator(
+    *,
+    front: FrontEnd,
+    ir: BellmanIR,
+    agg: Callable[..., FloatND],
+    ce: CertaintyEquivalent | None,
+) -> BellmanIR:
+    """Add W(utility, CE, args).
+
+    Every argument besides utility and CE is a regime function (a factor over
+    its scope) or a parameter, qualified under the aggregator's name as pylcm
+    processes it (`koopmans_aggregator__<arg>`).
+    """
+    ctx = front.ctx
+    regime = ctx.regime
+    args: dict[ParameterName, AggregatorArgument] = {}
+    names = tuple(
+        name
+        for name in inspect.signature(agg).parameters
+        if name not in {"utility", "CE"}
+    )
+    for i, name in enumerate(names):
+        if name in front.funcs:
+            ir = _add(front=front, ir=ir, fid=f"k{i}", kind="agg_arg", name=name)
+            args[name] = ("factor", f"k{i}")
+            continue
+        key = next(
+            (
+                k
+                for k in (name, f"koopmans_aggregator__{name}")
+                if k in ctx.runtime_keys
+            ),
+            None,
+        )
+        if key is None:
+            msg = (
+                f"{regime}: aggregator argument {name!r} is neither a function "
+                "nor a parameter"
             )
-        ir.notes = (
+            raise NotRepresentable(msg)
+        args[name] = ("param", (regime, key))
+    lottery = (
+        Lottery(
+            ce=ce,
+            params=frozendict({a: (regime, k) for a, k in ce.flat_param_names.items()}),
+        )
+        if ce is not None
+        else ir.lottery
+    )
+    return replace(
+        ir,
+        aggregator=Aggregator(fn=agg, args=frozendict(args)),
+        lottery=lottery,
+        notes=(
             *ir.notes,
             f"W = {type(agg).__name__}(utility, CE"
             + "".join(f", {a}" for a in args)
@@ -658,345 +753,377 @@ class _Lowering:
                 if ce is not None
                 else ", CE = sum_r P_r E_r[V']"
             ),
-        )
+        ),
+    )
 
-    def _discount(self, ir: BellmanIR) -> None:
-        """Add the discount factor: a function, else the aggregator's parameter."""
-        disc = "discount_factor"
-        if disc in self.funcs:
-            self._add(ir=ir, fid="b0", kind="discount", name=disc)
-            return
-        keys = [
-            k
-            for k in self.ctx.runtime_keys
-            if k.endswith("__discount_factor")
-            and k.split("__")[0] in ("koopmans_aggregator", "H")
-        ]
-        if len(keys) != 1:
-            msg = (
-                f"{self.ctx.regime}: only W = utility + discount_factor * E[V'] is "
-                "supported (no discount_factor function or aggregator parameter found)"
-            )
-            raise NotRepresentable(msg)
-        ir.factors = (
+
+def _discount(*, front: FrontEnd, ir: BellmanIR) -> BellmanIR:
+    """Add the discount factor: a function, else the aggregator's parameter."""
+    disc = "discount_factor"
+    if disc in front.funcs:
+        return _add(front=front, ir=ir, fid="b0", kind="discount", name=disc)
+    ctx = front.ctx
+    keys = [
+        k
+        for k in ctx.runtime_keys
+        if k.endswith("__discount_factor")
+        and k.split("__")[0] in ("koopmans_aggregator", "H")
+    ]
+    if len(keys) != 1:
+        msg = (
+            f"{ctx.regime}: only W = utility + discount_factor * E[V'] is "
+            "supported (no discount_factor function or aggregator parameter found)"
+        )
+        raise NotRepresentable(msg)
+    return replace(
+        ir,
+        factors=(
             *ir.factors,
             Factor(
                 id="b0",
                 kind="discount",
                 source=keys[0],
-                scope=self.full,
-                fn=RuntimeParameter((self.ctx.regime, keys[0])),
+                scope=front.full,
+                fn=RuntimeParameter((ctx.regime, keys[0])),
             ),
-        )
-        ir.exact_scopes = ir.exact_scopes | {"b0": ()}
-        ir.declared_scopes = ir.declared_scopes | {"b0": ()}
+        ),
+        exact_scopes=ir.exact_scopes | {"b0": ()},
+        declared_scopes=ir.declared_scopes | {"b0": ()},
+    )
 
-    def _lottery_draws(
-        self, *, ir: BellmanIR, target: RegimeName
-    ) -> tuple[VarName, ...]:
-        """Add every lottery's draw toward a target; return the non-state draws."""
-        tctx = self.ctx.targets[target]
-        for law in self.lotteries[target]:
-            ts = law.removeprefix("next_") if law.startswith("next_") else None
-            is_state = ts in tctx.state_names
-            wname = f"weight_{target}__{law}"
-            n_nodes = int(self.bodies[wname].closed.out_avals[0].shape[-1])
-            d = f"{ts if is_state else law}'@{target}"
-            support = f"support_{law}@{target}"
-            if support in self.funcs:
-                # every leaf of the support has the nodes on its leading axis (a joint
-                # transition's support is a pytree); the draw feeds one node
-                avals = self.bodies[support].closed.out_avals
-                if any(not a.shape or a.shape[0] != n_nodes for a in avals):
-                    msg = (
-                        f"{self.ctx.regime}: lottery {law!r} toward {target}: its "
-                        f"support's leaves do not all have {n_nodes} nodes"
-                    )
-                    raise NotRepresentable(msg)
-                value = SupportNode(
-                    support=self.compose(
-                        target=support, extra=frozendict({support: self.funcs[support]})
-                    ),
-                    draw=d,
-                )
-                sscope = tuple(self.scope(name=support, block=target))
-            elif is_state:
-                # the draw's grid is the target grid, so the program feeds it the node
-                # value itself (on a discrete grid the code, which is also the index)
-                value, sscope = StateNode(d), ()
-            else:
+
+def _lottery_draws(
+    *, front: FrontEnd, ir: BellmanIR, target: RegimeName
+) -> tuple[FrontEnd, BellmanIR, tuple[VarName, ...]]:
+    """Add every lottery's draw toward a target; return the non-state draws too."""
+    ctx = front.ctx
+    tctx = ctx.targets[target]
+    for law in front.lotteries[target]:
+        ts = law.removeprefix("next_") if law.startswith("next_") else None
+        is_state = ts in tctx.state_names
+        wname = f"weight_{target}__{law}"
+        n_nodes = int(front.bodies[wname].closed.out_avals[0].shape[-1])
+        d = f"{ts if is_state else law}'@{target}"
+        support = f"support_{law}@{target}"
+        if support in front.funcs:
+            # every leaf of the support has the nodes on its leading axis (a joint
+            # transition's support is a pytree); the draw feeds one node
+            avals = front.bodies[support].closed.out_avals
+            if any(not a.shape or a.shape[0] != n_nodes for a in avals):
                 msg = (
-                    f"{self.ctx.regime}: lottery {law!r} toward {target} has no "
-                    "support function"
+                    f"{ctx.regime}: lottery {law!r} toward {target}: its "
+                    f"support's leaves do not all have {n_nodes} nodes"
                 )
                 raise NotRepresentable(msg)
-            self.feeds = self.feeds | {
-                target: self.feeds[target]
+            value = SupportNode(
+                support=front.compose(
+                    vars=ir.vars,
+                    target=support,
+                    extra=frozendict({support: front.funcs[support]}),
+                ),
+                draw=d,
+            )
+            sscope = tuple(front.scope(name=support, block=target))
+        elif is_state:
+            # the draw's grid is the target grid, so the program feeds it the node
+            # value itself (on a discrete grid the code, which is also the index)
+            value, sscope = StateNode(d), ()
+        else:
+            msg = (
+                f"{ctx.regime}: lottery {law!r} toward {target} has no support function"
+            )
+            raise NotRepresentable(msg)
+        front = replace(
+            front,
+            feeds=front.feeds
+            | {
+                target: front.feeds[target]
                 | {law: Feed(draw=d, value=value, scope=sscope)}
-            }
-            grid = tctx.grids[ts] if ts is not None and is_state else None
-            self._add_vars(
-                frozendict(
+            },
+        )
+        grid = tctx.grids[ts] if ts is not None and is_state else None
+        ir = replace(
+            ir,
+            vars=ir.vars
+            | frozendict(
+                {
+                    d: Var(
+                        d,
+                        "draw",
+                        grid
+                        if grid is not None
+                        else read_only_grid(np.arange(n_nodes)),
+                        is_discrete(grid) if grid is not None else True,
+                        target=target,
+                        law=law,
+                    )
+                }
+            ),
+        )
+    draws: list[VarName] = []
+    for law in front.lotteries[target]:
+        d = front.feeds[target][law].draw
+        if d.split("'@")[0] in tctx.state_names:
+            continue  # a target state's draw: built with the target's states
+        wname = f"weight_{target}__{law}"
+        ir = _add(
+            front=front,
+            ir=ir,
+            fid=f"w{_n_weights(ir)}",
+            kind="weight",
+            name=wname,
+            source=f"{wname} -> {d}",
+            fn=front.compose(
+                vars=ir.vars,
+                target=wname,
+                extra=frozendict({wname: front.funcs[wname]}),
+                block=target,
+            ),
+            block=target,
+            out_var=d,
+        )
+        draws.append(d)
+        ir = replace(ir, axis_order=(*ir.axis_order, d))
+    return front, ir, tuple(draws)
+
+
+def _target_block(
+    *, front: FrontEnd, ir: BellmanIR, target: RegimeName, split_reads: bool
+) -> tuple[FrontEnd, BellmanIR]:
+    """Add a target's draws, its regime weight and its continuation read."""
+    ctx = front.ctx
+    tctx = ctx.targets[target]
+    front, ir, lottery = _lottery_draws(front=front, ir=ir, target=target)
+    draws = list(lottery)
+    read_axes: list[VarName] = []
+    subst_notes: list[str] = []
+    coords: list[JointCoordinate] = []
+    coords_declared: list[frozenset[VarName]] = []
+    for ts in tctx.state_names:
+        tgrid = tctx.grids[ts]
+        wname = f"weight_{target}__next_{ts}"
+        name = f"next_{ts}@{target}"
+        d = f"{ts}'@{target}"
+        if wname in front.funcs:
+            # a draw: pylcm's own weight function (processes and stochastic laws)
+            ir = replace(
+                ir,
+                vars=ir.vars
+                | frozendict(
                     {
                         d: Var(
                             d,
                             "draw",
-                            grid
-                            if grid is not None
-                            else read_only_grid(np.arange(n_nodes)),
-                            is_discrete(grid) if grid is not None else True,
+                            tgrid,
+                            is_discrete(tgrid),
                             target=target,
-                            law=law,
+                            law=wname.split("__", 1)[1],
                         )
                     }
-                )
+                ),
             )
-        draws = []
-        for law in self.lotteries[target]:
-            d = self.feeds[target][law].draw
-            if d.split("'@")[0] in tctx.state_names:
-                continue  # a target state's draw: built with the target's states
-            wname = f"weight_{target}__{law}"
-            self._add(
+            weight = front.funcs[wname]
+            rows = weight.edge_rows if isinstance(weight, Bound) else None
+            extend = None
+            if rows is not None and rows.in_solve:
+                # pylcm extends the continuation beyond the process's outer
+                # nodes with the neighbour row and the distance (`EdgeRows`)
+                nb, dist = f"edge_neighbour__{wname}", f"edge_distance__{wname}"
+                extend = (
+                    front.compose(
+                        vars=ir.vars,
+                        target=nb,
+                        extra=frozendict({nb: rows.neighbour}),
+                        block=target,
+                    ),
+                    front.compose(
+                        vars=ir.vars,
+                        target=dist,
+                        extra=frozendict({dist: rows.distance}),
+                        block=target,
+                    ),
+                )
+            ir = _add(
+                front=front,
                 ir=ir,
-                fid=f"w{self._next_weight()}",
+                fid=f"w{_n_weights(ir)}",
                 kind="weight",
                 name=wname,
                 source=f"{wname} -> {d}",
-                fn=self.compose(
+                fn=front.compose(
+                    vars=ir.vars,
                     target=wname,
-                    extra=frozendict({wname: self.funcs[wname]}),
+                    extra=frozendict({wname: weight}),
                     block=target,
                 ),
                 block=target,
                 out_var=d,
+                extend=extend,
             )
             draws.append(d)
-            ir.axis_order += (d,)
-        return tuple(draws)
-
-    def _next_weight(self) -> int:
-        self.n_weights += 1
-        return self.n_weights - 1
-
-    def _target_block(  # noqa: PLR0915 - a target's reads, laws and weights
-        self, *, ir: BellmanIR, target: RegimeName
-    ) -> None:
-        """Add a target's draws, its regime weight and its continuation read."""
-        ctx = self.ctx
-        tctx = ctx.targets[target]
-        draws = list(self._lottery_draws(ir=ir, target=target))
-        read_axes: list[VarName] = []
-        subst_notes: list[str] = []
-        coords: list[JointCoordinate] = []
-        coords_declared: list[frozenset[VarName]] = []
-        for ts in tctx.state_names:
-            tgrid = tctx.grids[ts]
-            wname = f"weight_{target}__next_{ts}"
-            name = f"next_{ts}@{target}"
-            d = f"{ts}'@{target}"
-            if wname in self.funcs:
-                # a draw: pylcm's own weight function (processes and stochastic laws)
-                self._add_vars(
-                    frozendict(
-                        {
-                            d: Var(
-                                d,
-                                "draw",
-                                tgrid,
-                                is_discrete(tgrid),
-                                target=target,
-                                law=wname.split("__", 1)[1],
-                            )
-                        }
-                    )
-                )
-                weight = self.funcs[wname]
-                rows = weight.edge_rows if isinstance(weight, Bound) else None
-                extend = None
-                if rows is not None and rows.in_solve:
-                    # pylcm extends the continuation beyond the process's outer
-                    # nodes with the neighbour row and the distance (`EdgeRows`)
-                    nb, dist = f"edge_neighbour__{wname}", f"edge_distance__{wname}"
-                    extend = (
-                        self.compose(
-                            target=nb,
-                            extra=frozendict({nb: rows.neighbour}),
-                            block=target,
-                        ),
-                        self.compose(
-                            target=dist,
-                            extra=frozendict({dist: rows.distance}),
-                            block=target,
-                        ),
-                    )
-                self._add(
-                    ir=ir,
-                    fid=f"w{self._next_weight()}",
-                    kind="weight",
-                    name=wname,
-                    source=f"{wname} -> {d}",
-                    fn=self.compose(
-                        target=wname, extra=frozendict({wname: weight}), block=target
-                    ),
-                    block=target,
-                    out_var=d,
-                    extend=extend,
-                )
-                draws.append(d)
-                ir.axis_order += (d,)
-                read_axes.append(d)
-                continue
-            # pylcm refuses a target state without a law (or entry law) at build
-            origin = self.bodies[name].origin
-            if (
-                origin is not None
-                and origin in self.vars
-                and np.array_equal(np.asarray(ctx.grids[origin]), np.asarray(tgrid))
-            ):
-                # identity law onto the same grid: a substitution, no read weights
-                read_axes.append(origin)
-                if origin != ts:
-                    subst_notes.append(f"{ts}'={origin}")
-                continue
-            # off-grid law: read V' at the law's value with pylcm's own interpolation
-            # (`map_coordinates`, linear with extrapolation on continuous grids, the
-            # node itself on discrete ones)
-            grid_obj = tctx.grid_objects[ts]
-            kind = "node" if is_discrete(tgrid) else "linear interpolation"
-            coord = TargetCoordinate(
-                self.compose(
-                    target=name,
-                    extra=frozendict({name: self.funcs[name]}),
-                    block=target,
+            ir = replace(ir, axis_order=(*ir.axis_order, d))
+            read_axes.append(d)
+            continue
+        # pylcm refuses a target state without a law (or entry law) at build
+        origin = front.bodies[name].origin
+        if (
+            origin is not None
+            and origin in ir.vars
+            and np.array_equal(np.asarray(ctx.grids[origin]), np.asarray(tgrid))
+        ):
+            # identity law onto the same grid: a substitution, no read weights
+            read_axes.append(origin)
+            if origin != ts:
+                subst_notes.append(f"{ts}'={origin}")
+            continue
+        # off-grid law: read V' at the law's value with pylcm's own interpolation
+        # (`map_coordinates`, linear with extrapolation on continuous grids, the
+        # node itself on discrete ones)
+        grid_obj = tctx.grid_objects[ts]
+        kind = "node" if is_discrete(tgrid) else "linear interpolation"
+        coord = TargetCoordinate(
+            front.compose(
+                vars=ir.vars,
+                target=name,
+                extra=frozendict({name: front.funcs[name]}),
+                block=target,
+            ),
+            grid_obj,
+            np.asarray(tgrid),
+            _runtime_points(ctx=ctx, target=target, state=ts, grid=grid_obj),
+        )
+        if split_reads:
+            ir = replace(
+                ir,
+                vars=ir.vars
+                | frozendict(
+                    {
+                        d: Var(
+                            d,
+                            "draw",
+                            tgrid,
+                            is_discrete(tgrid),
+                            target=target,
+                            law=f"next_{ts} ({kind})",
+                        )
+                    }
                 ),
-                grid_obj,
-                np.asarray(tgrid),
-                _runtime_points(ctx=ctx, target=target, state=ts, grid=grid_obj),
             )
-            if self.split_reads:
-                self._add_vars(
-                    frozendict(
-                        {
-                            d: Var(
-                                d,
-                                "draw",
-                                tgrid,
-                                is_discrete(tgrid),
-                                target=target,
-                                law=f"next_{ts} ({kind})",
-                            )
-                        }
-                    )
-                )
-                fid = f"w{self._next_weight()}"
-                ir.factors = (
+            fid = f"w{_n_weights(ir)}"
+            ir = replace(
+                ir,
+                factors=(
                     *ir.factors,
                     Factor(
                         id=fid,
                         kind="weight",
                         source=f"next_{ts} -> {d} ({kind})",
-                        scope=self.full,
+                        scope=front.full,
                         out_var=d,
                         fn=coord,
                         block=target,
                         interp=True,
                         bodies=(name,),
                         pinned=is_discrete(tgrid),
-                        facts=tuple(self.bodies[name].describe()),
+                        facts=tuple(front.bodies[name].describe()),
                     ),
-                )
-                ir.exact_scopes = ir.exact_scopes | {
-                    fid: self.scope(name=name, block=target)
-                }
-                ir.declared_scopes = ir.declared_scopes | {
-                    fid: self.declared(name=name, block=target)
-                }
-                draws.append(d)
-                ir.axis_order += (d,)
-                read_axes.append(d)
-            else:
-                coords.append(
-                    (
-                        len(read_axes),
-                        coord,
-                        ir.order(self.scope(name=name, block=target)),
-                        is_discrete(tgrid),
-                        f"next_{ts}",
-                    )
-                )
-                coords_declared.append(
-                    frozenset(self.declared(name=name, block=target))
-                )
-                read_axes.append(f"{ts}'=@next_{ts}")
-        ir.target_order += (target,)
-        ir.blocks = ir.blocks | {target: tuple(draws)}
-        index = len(ir.blocks) - 1
-        p = f"P[{target}]"
-        self._add(
-            ir=ir,
-            fid=f"p{index}",
-            kind="regime_weight",
-            name=p,
-            fn=self.compose(target=p, extra=frozendict({p: self.funcs[p]})),
-            block=target,
-            facts=False,
-        )
-        # the regime weight's scope is the block's, not the draws'
-        ir.exact_scopes = ir.exact_scopes | {f"p{index}": self.scope(name=p)}
-        ir.declared_scopes = ir.declared_scopes | {f"p{index}": self.declared(name=p)}
-        self._read(
-            ir=ir,
-            target=target,
-            vid=f"v{index}",
-            read_axes=tuple(read_axes),
-            coords=tuple(coords),
-            coords_declared=tuple(coords_declared),
-            subst_notes=tuple(subst_notes),
-        )
-
-    def _read(
-        self,
-        *,
-        ir: BellmanIR,
-        target: RegimeName,
-        vid: str,
-        read_axes: tuple[VarName, ...],
-        coords: tuple[JointCoordinate, ...],
-        coords_declared: tuple[frozenset[VarName], ...],
-        subst_notes: tuple[str, ...],
-    ) -> None:
-        """Add a target's continuation read."""
-        tctx = self.ctx.targets[target]
-        if ir.collective:
-            # each member reads its own slot of the target's value: pylcm refuses a
-            # target of a regime with several members that has other members
-            read_axes = (*read_axes, MEMBER)
-        plain = tuple(
-            a
-            for a in read_axes
-            if not a.startswith(tuple(f"{s}'=@" for s in tctx.state_names))
-        )
-        notes = [
-            *subst_notes,
-            *(
-                f"{a.split('=@')[0]} at {a.split('=@')[1]}"
-                for a in read_axes
-                if "=@" in a
-            ),
-        ]
-        if coords:
-            law_scope = set[VarName]().union(*(set(c[2]) for c in coords))
-            rscope = ir.order(frozenset(plain) | set(self.full))
-            ir.exact_scopes = ir.exact_scopes | {
-                vid: ir.order(frozenset(plain) | law_scope)
-            }
-            ir.declared_scopes = ir.declared_scopes | {
-                vid: ir.order(frozenset(plain).union(*coords_declared))
-            }
+                ),
+                exact_scopes=ir.exact_scopes
+                | {fid: front.scope(name=name, block=target)},
+                declared_scopes=ir.declared_scopes
+                | {fid: front.declared(name=name, block=target)},
+                axis_order=(*ir.axis_order, d),
+            )
+            draws.append(d)
+            read_axes.append(d)
         else:
-            rscope = read_axes
-        ir.factors = (
+            coords.append(
+                (
+                    len(read_axes),
+                    coord,
+                    ir.order(front.scope(name=name, block=target)),
+                    is_discrete(tgrid),
+                    f"next_{ts}",
+                )
+            )
+            coords_declared.append(frozenset(front.declared(name=name, block=target)))
+            read_axes.append(f"{ts}'=@next_{ts}")
+    ir = replace(
+        ir,
+        target_order=(*ir.target_order, target),
+        blocks=ir.blocks | {target: tuple(draws)},
+    )
+    index = len(ir.blocks) - 1
+    p = f"P[{target}]"
+    ir = _add(
+        front=front,
+        ir=ir,
+        fid=f"p{index}",
+        kind="regime_weight",
+        name=p,
+        fn=front.compose(vars=ir.vars, target=p, extra=frozendict({p: front.funcs[p]})),
+        block=target,
+        facts=False,
+    )
+    # the regime weight's scope is the block's, not the draws'
+    ir = replace(
+        ir,
+        exact_scopes=ir.exact_scopes | {f"p{index}": front.scope(name=p)},
+        declared_scopes=ir.declared_scopes | {f"p{index}": front.declared(name=p)},
+    )
+    return front, _read(
+        front=front,
+        ir=ir,
+        target=target,
+        vid=f"v{index}",
+        read_axes=tuple(read_axes),
+        coords=tuple(coords),
+        coords_declared=tuple(coords_declared),
+        subst_notes=tuple(subst_notes),
+    )
+
+
+def _read(
+    *,
+    front: FrontEnd,
+    ir: BellmanIR,
+    target: RegimeName,
+    vid: str,
+    read_axes: tuple[VarName, ...],
+    coords: tuple[JointCoordinate, ...],
+    coords_declared: tuple[frozenset[VarName], ...],
+    subst_notes: tuple[str, ...],
+) -> BellmanIR:
+    """Add a target's continuation read."""
+    tctx = front.ctx.targets[target]
+    if ir.collective:
+        # each member reads its own slot of the target's value: pylcm refuses a
+        # target of a regime with several members that has other members
+        read_axes = (*read_axes, MEMBER)
+    plain = tuple(
+        a
+        for a in read_axes
+        if not a.startswith(tuple(f"{s}'=@" for s in tctx.state_names))
+    )
+    notes = [
+        *subst_notes,
+        *(f"{a.split('=@')[0]} at {a.split('=@')[1]}" for a in read_axes if "=@" in a),
+    ]
+    if coords:
+        law_scope = set[VarName]().union(*(set(c[2]) for c in coords))
+        rscope = ir.order(frozenset(plain) | set(front.full))
+        ir = replace(
+            ir,
+            exact_scopes=ir.exact_scopes
+            | {vid: ir.order(frozenset(plain) | law_scope)},
+            declared_scopes=ir.declared_scopes
+            | {vid: ir.order(frozenset(plain).union(*coords_declared))},
+        )
+    else:
+        rscope = read_axes
+    return replace(
+        ir,
+        factors=(
             *ir.factors,
             Factor(
                 id=vid,
@@ -1009,14 +1136,16 @@ class _Lowering:
                 facts=("ordinary reader",)
                 + (("joint interpolated read",) if coords else ()),
             ),
-        )
+        ),
+    )
 
 
 def _support_node(
     *,
     name: FunctionName,
-    fn: Callable[..., ArgumentTree],
+    fn: Parametrized,
     dtypes: frozendict[ReferenceName, InputSpec],
+    params: Params,
 ) -> InputSpec:
     """Return the shape of one node of a lottery's support.
 
@@ -1025,7 +1154,7 @@ def _support_node(
     as for any other draw.
     """
     shape = jax.eval_shape(
-        lambda: fn(**{a: example_input(d) for a, d in dtypes.items()})
+        lambda: fn(params, **{a: example_input(d) for a, d in dtypes.items()})
     )
     leaves, treedef = jax.tree.flatten(shape)
     if not leaves or any(not leaf.shape for leaf in leaves):

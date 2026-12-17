@@ -228,7 +228,7 @@ def _refused_walk(*, extent: int) -> tuple[list[int], WidthDecision | None]:
     walk: list[int] = []
     while (widths := selector.propose()) is not None:
         walk.append(widths["branch"])
-        selector.record(
+        selector = selector.record(
             widths=widths,
             reservation_bytes=2,
             resident_bytes=0,

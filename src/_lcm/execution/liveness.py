@@ -11,6 +11,7 @@ import dataclasses
 from collections.abc import Hashable, Mapping
 from typing import Self
 
+from _lcm.utils.containers import in_message_order
 from lcm.exceptions import ExecutionPlanningError
 
 
@@ -294,7 +295,7 @@ def _alias_groups[ArtifactKey: Hashable](
     declaration.
     """
     root_of: dict[ArtifactKey, ArtifactKey] = {}
-    for artifact in (*alias_of, *alias_of.values()):
+    for artifact in in_message_order(frozenset((*alias_of, *alias_of.values()))):
         root = artifact
         seen: list[ArtifactKey] = [root]
         while root in alias_of:

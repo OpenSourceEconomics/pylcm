@@ -99,19 +99,24 @@ def _named_amount(*, name: str) -> UserFunction:
     return amount
 
 
-def test_collect_keeps_piece_sets_in_the_order_the_pool_declares_them() -> None:
-    """Piece sets are a tuple ordered by the first piece of each output in the pool."""
-    registry = collect_nbegm_metadata(functions=frozendict(_many_split_pool()))
-
-    assert tuple(piece_set.output for piece_set in registry.piece_sets) == (
-        _SPLIT_OUTPUTS
+def test_collect_orders_piece_sets_by_output_name() -> None:
+    """Piece sets are a tuple ordered by output name, not by the pool's order."""
+    pool = _many_split_pool()
+    registry = collect_nbegm_metadata(functions=frozendict(pool))
+    reordered = collect_nbegm_metadata(
+        functions=frozendict({name: pool[name] for name in reversed(tuple(pool))})
     )
+
+    assert tuple(piece_set.output for piece_set in registry.piece_sets) == tuple(
+        sorted(_SPLIT_OUTPUTS)
+    )
+    assert reordered.piece_sets == registry.piece_sets
     assert type(registry.piece_sets) is tuple
 
 
 @pytest.mark.parametrize("hash_seed", [0, 1, 2, 3])
 def test_piece_set_order_does_not_depend_on_the_hash_seed(hash_seed: int) -> None:
-    """Another process, whatever its string hashing, sees the declared order."""
+    """Another process, whatever its string hashing, sees the same order."""
     root = Path(__file__).resolve().parents[1]
     script = (
         "import json\n"
@@ -138,7 +143,7 @@ def test_piece_set_order_does_not_depend_on_the_hash_seed(hash_seed: int) -> Non
     (line,) = (
         line for line in completed.stdout.splitlines() if line.startswith("PIECE_SETS=")
     )
-    assert json.loads(line.removeprefix("PIECE_SETS=")) == list(_SPLIT_OUTPUTS)
+    assert json.loads(line.removeprefix("PIECE_SETS=")) == sorted(_SPLIT_OUTPUTS)
 
 
 def test_collect_rejects_a_split_missing_its_otherwise_side() -> None:

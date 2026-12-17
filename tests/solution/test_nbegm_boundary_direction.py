@@ -53,7 +53,7 @@ def _solve_one_step() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     savings_grid = jnp.linspace(0.0, 3.8, 39)
     next_value = jnp.asarray(_upward_jump_value(np.asarray(liquid_grid)))
     next_marginal = jnp.asarray(_upward_jump_marginal(np.asarray(liquid_grid)))
-    value, _marginal, consumption = nbegm_one_asset_step(
+    (value, _marginal, consumption), _ = nbegm_one_asset_step(
         next_value=next_value,
         next_marginal=next_marginal,
         liquid_grid=liquid_grid,
@@ -106,7 +106,7 @@ def _solve_one_piecewise_affine_step() -> tuple[np.ndarray, np.ndarray, np.ndarr
     savings_grid = jnp.linspace(0.0, 3.8, 39)
     next_value = jnp.asarray(_upward_jump_value(np.asarray(liquid_grid)))
     next_marginal = jnp.asarray(_upward_jump_marginal(np.asarray(liquid_grid)))
-    value, _marginal, consumption = nbegm_unified_step(
+    (value, _marginal, consumption), _ = nbegm_unified_step(
         next_value=next_value,
         next_marginal=next_marginal,
         liquid_grid=liquid_grid,

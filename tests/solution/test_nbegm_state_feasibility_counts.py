@@ -11,6 +11,7 @@ from typing_extensions import TypedDict
 
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.continuation import ContinuationPlan
+from _lcm.egm.nbegm_step import NBEGMChildReads
 from _lcm.solution.feasibility import BoundedResult, BoundInputStatus
 from _lcm.solution.nbegm import (
     _build_nbegm_discrete_core,
@@ -189,13 +190,13 @@ class _AnalyticEconomicMinusInfinityRawCore:
     It is not a native NB envelope producer or a claim of NB infinity admission.
     """
 
-    def __call__(
+    def solve_reading(
         self,
         *,
         liquid: Float1D,
         source_bound_status: BoundInputStatus,
         **inputs: FloatND,
-    ) -> BoundedResult[tuple[FloatND, EGMCarry]]:
+    ) -> tuple[BoundedResult[tuple[FloatND, EGMCarry]], NBEGMChildReads]:
         del inputs
         value = jnp.full_like(liquid, -jnp.inf)
         carry = EGMCarry(
@@ -204,7 +205,9 @@ class _AnalyticEconomicMinusInfinityRawCore:
             marginal_utility=jnp.zeros_like(liquid),
             taste_shock_scale=jnp.asarray(0.0, dtype=liquid.dtype),
         )
-        return BoundedResult(output=(value, carry), bound_status=(source_bound_status,))
+        return BoundedResult(
+            output=(value, carry), bound_status=(source_bound_status,)
+        ), ()
 
 
 def test_economic_infinity_counts_states_once_at_the_wrapper_unit() -> None:
@@ -241,13 +244,13 @@ class _AnalyticMixedConditionalRawCore:
     It supplies no installed child-query authority or native NB admission witness.
     """
 
-    def __call__(
+    def solve_reading(
         self,
         *,
         liquid: Float1D,
         source_bound_status: BoundInputStatus,
         **inputs: FloatND,
-    ) -> BoundedResult[tuple[FloatND, EGMCarry]]:
+    ) -> tuple[BoundedResult[tuple[FloatND, EGMCarry]], NBEGMChildReads]:
         del inputs
         finite = jnp.log(liquid)
         rows = jnp.stack((finite, jnp.full_like(liquid, -jnp.inf)))
@@ -259,7 +262,7 @@ class _AnalyticMixedConditionalRawCore:
         )
         return BoundedResult(
             output=(finite, carry), bound_status=(source_bound_status,)
-        )
+        ), ()
 
 
 def test_finite_winner_excludes_infinite_feasible_loser_at_wrapper_unit() -> None:
@@ -277,7 +280,7 @@ def test_finite_winner_excludes_infinite_feasible_loser_at_wrapper_unit() -> Non
         {"job": 1},
     )
     inner = _AnalyticMixedConditionalRawCore()
-    raw = inner(**inputs)
+    raw, _ = inner.solve_reading(**inputs)
     raw_value, raw_carry = raw.output
     expected = [math.log(0.75), math.log(1.5), math.log(3.0)]
     np.testing.assert_array_almost_equal(raw_value, expected, decimal=DECIMAL_PRECISION)

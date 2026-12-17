@@ -261,7 +261,7 @@ def _fail_if_a_law_sets_a_state_no_target_carries(
     regime is left to the regime validation, which refuses it by name.
     """
     errors: list[str] = []
-    for regime_name, regime in regimes.items():
+    for regime_name, regime in sorted(regimes.items()):
         targets = sorted(
             set(edges.solve.get(regime_name, {}))
             | set(edges.simulate.get(regime_name, {}))
@@ -473,7 +473,7 @@ def _validate_composition_action_availability(
     ages: TimeAxis,
 ) -> None:
     """Check query contexts against available problems before demand prunes them."""
-    for source, regime in regimes.items():
+    for source, regime in sorted(regimes.items()):
         for phase, periods in (
             ("solution", demanded.coverage_by_regime[source]),
             ("simulation", demanded.visited_periods_by_regime[source]),
@@ -704,14 +704,18 @@ def collect_declared_transitions(
 
     """
     phases = (edges.solve, edges.simulate) if isinstance(edges, Phased) else (edges,)
-    found: dict[RegimeName, list[Transition]] = {}
-    for phase in phases:
-        if not isinstance(phase, Mapping):
-            continue
-        for source, declaration in phase.items():
-            if isinstance(declaration, Transition):
-                found.setdefault(source, []).append(declaration)
-    return frozendict({source: tuple(decls) for source, decls in found.items()})
+    mappings = tuple(phase for phase in phases if isinstance(phase, Mapping))
+    found = {
+        source: tuple(
+            declaration
+            for phase in mappings
+            if isinstance(declaration := phase.get(source), Transition)
+        )
+        for phase in mappings
+        for source, entry in phase.items()
+        if isinstance(entry, Transition)
+    }
+    return frozendict(found)
 
 
 def role_gate_is_open() -> BoolND:
@@ -1267,7 +1271,7 @@ def bind_graph_support(
     # the model validation later; until then it keeps its place at the end.
     regime_names = (
         *(name for name in regime_order if name in laws),
-        *(name for name in laws if name not in regime_order),
+        *sorted(name for name in laws if name not in regime_order),
     )
     result: dict[RegimeName, RegimeLaw] = {}
     dropped: dict[tuple[RegimeName, int], DroppedCells] = {}
@@ -1282,7 +1286,7 @@ def bind_graph_support(
             else frozendict.fromkeys(range(step_count(ages)), transition)
         )
         _fail_if_kernel_extends_graph(kernels=kernels, source=source, edges=edges)
-        cases: list[tuple[AgeSelector, CaseLaw]] = []
+        cases: dict[AgeSelector, CaseLaw] = {}
         cache: dict[tuple[int, tuple[str, ...], str], PhaseLaw] = {}
         for step, age in enumerate(ages.exact_values[:-1]):
             targets = {
@@ -1361,18 +1365,15 @@ def bind_graph_support(
                                 and (previous is None or previous.law_over_all_targets)
                             ),
                         )
-            cases.append(
-                (
-                    age,
-                    sides["solve"]
-                    if sides["solve"] is sides["simulate"]
-                    else Phased(solve=sides["solve"], simulate=sides["simulate"]),
-                )
+            cases[age] = (
+                sides["solve"]
+                if sides["solve"] is sides["simulate"]
+                else Phased(solve=sides["solve"], simulate=sides["simulate"])
             )
         # An undemanded source remains inspectable but supplies no local problem.
         schedule_type = ByPeriod if coordinate_kind(ages) == "period" else ByAge
         bound = (
-            schedule_type(cases=cast("dict[AgeSelector, AgeCaseLaw]", dict(cases)))
+            schedule_type(cases=cast("dict[AgeSelector, AgeCaseLaw]", cases))
             if cases
             else _SupportedStochasticTransition(
                 func=_ProbabilityConstant(value=(0.0,) * len(regime_names)),

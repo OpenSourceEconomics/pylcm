@@ -230,7 +230,7 @@ from _lcm.simulation.simulate import (
     _reads_egm_policy_first,
     _referenced_value_kwargs,
     _require_next_period_values,
-    simulate,
+    simulate_with_progress,
 )
 from _lcm.simulation.time_inputs import lower_initial_time
 from _lcm.simulation.transitions import create_regime_state_action_space
@@ -253,7 +253,6 @@ from _lcm.solution.block_major import (
     RetainedComponentValues,
     SolvingComponentValues,
     UploadedComponentValues,
-    active_component_selection,
 )
 from _lcm.solution.contract import BackwardInductionResult
 from _lcm.solution.feasibility import consume_runtime_bound_outputs
@@ -311,7 +310,10 @@ from _lcm.solution.result_snapshot import (
     snapshot_value_store,
 )
 from _lcm.solution.solve_phase_records import CallId, new_call_id, solve_phase
-from _lcm.solution.structural_blueprints import StructuralBlueprintCache
+from _lcm.solution.structural_blueprints import (
+    StructuralBlueprintCache,
+    empty_structural_blueprints,
+)
 from _lcm.time import (
     ModelTime,
     Stages,
@@ -353,6 +355,7 @@ from _lcm.user_regime_validation import (
 from _lcm.utils.containers import (
     by_position,
     ensure_containers_are_immutable,
+    in_message_order,
     key_by_names,
     unique_in_order,
 )
@@ -617,17 +620,22 @@ def _solve_programs(
     *, regimes: frozendict[RegimeName, Regime]
 ) -> Iterator[CoreProgram]:
     """Yield every core program the solve phase of every regime declares."""
-    for regime in regimes.values():
-        for kernel in regime.solution.period_kernels.values():
-            yield from core_program_graph(kernel=kernel).values()
+    for regime_name in by_position(
+        items=regimes, position=lambda name: regimes[name].regime_id
+    ):
+        period_kernels = regimes[regime_name].solution.period_kernels
+        for period in sorted(period_kernels):
+            yield from core_program_graph(kernel=period_kernels[period]).values()
 
 
 def _simulation_programs(
     *, regimes: frozendict[RegimeName, Regime]
 ) -> Iterator[CoreProgram]:
     """Yield every core program the simulation phase of every regime declares."""
-    for regime in regimes.values():
-        programs = regime.simulation.programs
+    for regime_name in by_position(
+        items=regimes, position=lambda name: regimes[name].regime_id
+    ):
+        programs = regimes[regime_name].simulation.programs
         for family in (
             programs.decision,
             programs.transition,
@@ -967,6 +975,30 @@ class _ModelConstructorInputs:
         )
 
 
+def _regimes_in_declared_order(
+    *,
+    regimes: frozendict[RegimeName, UserRegime],
+    regime_id_class: type[DataclassInstance],
+) -> frozendict[RegimeName, UserRegime]:
+    """Return `regimes` in the field order of `regime_id_class`.
+
+    The order a mapping is written in declares nothing; the regime ids do. A
+    declaration the model refuses, an invalid id class or one whose fields are
+    not the regime names, comes back as written for the validation to report.
+    """
+    if validate_category_class(regime_id_class):
+        return regimes
+    ids = get_category_codes(regime_id_class)
+    if frozenset(ids) != frozenset(regimes):
+        return regimes
+    return frozendict(
+        {
+            name: regimes[name]
+            for name in by_position(items=ids, position=ids.__getitem__)
+        }
+    )
+
+
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class _ModelDeclarationPreparation:
     """One normalized declaration's genuine program-build inputs."""
@@ -1114,7 +1146,9 @@ class Model:
         Plain `lcm.regime.Regime` instances, complete (Koopmans aggregator
         injected, completeness validated), with model-level slots merged in and
         broadcast variables pruned. A regime reading a shock group lists the group
-        in `shocks`, as declared, and has no state for its shocks.
+        in `shocks`, as declared, and has no state for its shocks. The regimes are
+        in the field order of `regime_id_class`, whatever order `regimes` was
+        written in.
         """
         if self._node_axis_adapter is None:
             return self._user_regimes
@@ -1290,7 +1324,9 @@ class Model:
             regimes: Mapping of regime names to user-provided `Regime`
                 instances. Exposed as `self.user_regimes` after merging in
                 any model-level `derived_categoricals`; the canonical processed
-                form is exposed as `self._regimes`.
+                form is exposed as `self._regimes`. The order in which the
+                mapping is written carries no meaning: the model keeps the
+                regimes in the field order of `regime_id_class`.
             ages: Age grid for the model. Supply exactly one of `ages` and
                 `n_periods`.
             n_periods: Positive number of periods, indexed from zero. This mode
@@ -1376,7 +1412,10 @@ class Model:
 
         """
         regimes, shocks, self._node_axis_adapter = adapt_declaration(
-            regimes=frozendict(regimes), shocks=frozendict(shocks)
+            regimes=_regimes_in_declared_order(
+                regimes=frozendict(regimes), regime_id_class=regime_id_class
+            ),
+            shocks=frozendict(shocks),
         )
         self._constructor_inputs = _ModelConstructorInputs(
             description=description,
@@ -1577,13 +1616,13 @@ class Model:
         self._validated_selection_params: frozenset[str] = frozenset()
         # Fusion verdicts read off compiled solve programs; warm solves reuse the
         # executables, so they reuse the verdicts instead of re-reading the HLO.
-        self._gather_checks = GatherChecks()
+        self._gather_checks: GatherChecks = SharedCache()
         # Lowering keys contain specialization and layouts, never call operands.
         self._solve_executable_cache = ExecutableCache()
         # Immutable structural blueprints of earlier solves, keyed by abstract
         # schema; a warm solve binds one instead of resolving every program.
         self._structural_blueprints: StructuralBlueprintCache = (
-            StructuralBlueprintCache()
+            empty_structural_blueprints()
         )
 
         # The declared starts and Model.edges provide roots, support and laws.
@@ -2041,7 +2080,10 @@ class Model:
             grids=frozendict(
                 (
                     name,
-                    (*regime.solution.grids.items(), *regime.simulation.grids.items()),
+                    (
+                        *sorted(regime.solution.grids.items()),
+                        *sorted(regime.simulation.grids.items()),
+                    ),
                 )
                 for name, regime in self._regimes.items()
             ),
@@ -2205,6 +2247,12 @@ class Model:
             array_writer=array_writer,
             runtime_checks=runtime_checks,
         )
+        if array_writer is not None:
+            # Admitted here, in the order the support fingerprint reads them, so
+            # every later consumer reads sealed supports.
+            array_writer.admit_process_supports(
+                regimes=self._regimes, flat_params=flat_params
+            )
         generation = self._acquire_generation(
             flat_params=flat_params,
             process_grid_resolver=(
@@ -2523,9 +2571,9 @@ class Model:
         )
         self._active_generation = None
         self._initial_generation_key = state.get("_initial_generation_key")
-        self._gather_checks = GatherChecks()
+        self._gather_checks = SharedCache()
         self._solve_executable_cache = ExecutableCache()
-        self._structural_blueprints = StructuralBlueprintCache()
+        self._structural_blueprints = empty_structural_blueprints()
         self._validated_selection_params = frozenset()
         self._solution_param_projection = solution_param_projection(self._regimes)
         stored_structure = state.get("_model_structure_fingerprint")
@@ -3075,6 +3123,7 @@ class Model:
         if self._solves_block_major:
             retained = self._component_schedule(
                 preparation=preparation,
+                codes=None,
                 flat_params=flat_params,
                 solve_parameter_views=solve_parameter_views,
                 log=log,
@@ -3237,6 +3286,7 @@ class Model:
         self,
         *,
         preparation: _SolutionPreparation,
+        codes: tuple[int, ...] | None,
         flat_params: FlatParams,
         solve_parameter_views: frozendict[RegimeName, FlatParams] = frozendict({}),
         log: logging.Logger,
@@ -3254,9 +3304,9 @@ class Model:
         Each component runs the solve engine with the arguments the
         period-major solve passes, on the component view of the regimes. No
         caller inputs are retained beside it: those belong to a budgeted
-        simulation, which the block-major schedule refuses. Inside a
-        `selected_components` scope the schedule solves the selected codes
-        alone, and the scope records its retention.
+        simulation, which the block-major schedule refuses. With `codes` the
+        schedule solves those codes alone and publishes no result; `None`
+        solves every code.
         """
         with solve_phase(name="solver_param_checks", logger=log, call_id=call_id):
             check_solver_params(
@@ -3271,8 +3321,7 @@ class Model:
                 process_grid_resolver=process_grid_resolver,
             )
         (state_name,) = self._execution.invariant_block_widths
-        selection = active_component_selection()
-        schedule = ComponentSchedule(
+        return ComponentSchedule(
             regimes=self._regimes,
             regime_names=self._regime_names_by_id,
             n_steps=self.n_steps,
@@ -3305,12 +3354,9 @@ class Model:
                 gather_checks=self._gather_checks,
             ),
             logger=log,
-            codes=None if selection is None else selection.codes,
+            codes=codes,
             archive=value_archive,
         )
-        if selection is not None:
-            selection.record(retained=schedule.retained)
-        return schedule
 
     def _solve_compiled(
         self,
@@ -4258,7 +4304,8 @@ class Model:
     ) -> None:
         """Require every omission to agree with model authority and retention."""
         defects: list[str] = []
-        for ref, reason in solution.omissions.items():
+        for ref in in_message_order(frozenset(solution.omissions)):
+            reason = solution.omissions[ref]
             artifact_authority = authority.artifacts.get(ref)
             if artifact_authority is None:
                 defects.append(f"{ref!r} has no model authority")
@@ -4412,7 +4459,8 @@ class Model:
         private copy.
         """
         readers: dict[int, dict[RegimeName, PreparedReplayReader]] = {}
-        for regime_name, regime in self._regimes.items():
+        for regime_name in self._regime_names_by_id:
+            regime = self._regimes[regime_name]
             route = regime.simulation.external_replay_route
             if route is None:
                 continue
@@ -4484,7 +4532,8 @@ class Model:
                 snapshot_artifacts: dict[ArtifactKey, ArtifactPayload] = {}
                 snapshot_authorities: dict[ArtifactKey, ArtifactAuthority] = {}
                 defects: list[str] = []
-                for key, declared_authority in declared.items():
+                for key in in_message_order(frozenset(declared)):
+                    declared_authority = declared[key]
                     ref = ArtifactRef(step=period, regime=regime_name, key=key)
                     model_authority = declared_authority
                     described = metadata.artifact_descriptors.get(ref)
@@ -4576,8 +4625,8 @@ class Model:
             raise InvalidSimulationInputError(msg)
 
         missing_or_mismatched_policies: list[tuple[int, RegimeName, str]] = []
-        for period, regime_to_value in values.items():
-            for regime_name in regime_to_value:
+        for period in sorted(values):
+            for regime_name in sorted(values[period]):
                 ref = ArtifactRef(
                     step=period,
                     regime=regime_name,
@@ -4649,8 +4698,8 @@ class Model:
                 "Current-period composition action simulation requires bound native "
                 "composition action query programs."
             )
-        for regime_name, regime in self._regimes.items():
-            route = regime.simulation.replay_route
+        for regime_name in self._regime_names_by_id:
+            route = self._regimes[regime_name].simulation.replay_route
             if route.replay_mode is not ReplayMode.UNSUPPORTED:
                 continue
             if isinstance(route, UnsupportedReplayRoute):
@@ -4675,7 +4724,7 @@ class Model:
         raise UnsupportedOperationError(msg)
 
     @beartype(conf=PARAMS_CONF)
-    def simulate(  # noqa: C901, PLR0912, PLR0915
+    def simulate(
         self,
         *,
         params: UserParams,
@@ -4809,6 +4858,47 @@ class Model:
             optionally with additional_targets.
 
         """
+        result, _ = self._simulate_codes(
+            params=params,
+            initial_conditions=initial_conditions,
+            solution=solution,
+            log_level=log_level,
+            runtime_checks=runtime_checks,
+            seed=seed,
+            taste_shock_seed=taste_shock_seed,
+            shock_paths=shock_paths,
+            log_path=log_path,
+            log_keep_n_latest=log_keep_n_latest,
+            max_compilation_workers=max_compilation_workers,
+            use_categorical_codes=use_categorical_codes,
+            component_codes=None,
+        )
+        return result
+
+    @beartype(conf=PARAMS_CONF)
+    def _simulate_codes(  # noqa: C901, PLR0912, PLR0915
+        self,
+        *,
+        params: UserParams,
+        initial_conditions: SimulationInitialConditionsInput | pd.DataFrame,
+        solution: SolutionResultBoundary | None = None,
+        log_level: LogLevel,
+        runtime_checks: bool = True,
+        seed: UserSeed | None = None,
+        taste_shock_seed: UserSeed | None = None,
+        shock_paths: ShockPathsInput | None = None,
+        log_path: str | Path | None = None,
+        log_keep_n_latest: int = 3,
+        max_compilation_workers: int | None = None,
+        use_categorical_codes: bool = False,
+        component_codes: tuple[int, ...] | None,
+    ) -> tuple[SimulationResult, RetainedComponentValues | None]:
+        """Simulate as `simulate` does; with `component_codes`, those codes only.
+
+        A selected simulation solves the codes alone, publishes no solution,
+        and also returns the retention of the codes it solved; without
+        codes the retention is `None`.
+        """
         fail_if_mistyped(
             label="initial_conditions",
             value=initial_conditions,
@@ -4941,15 +5031,6 @@ class Model:
                     if entry_allocations is None
                     else entry_allocations.process_grid_resolver
                 )
-                if process_grid_resolver is not None:
-                    for regime_name, regime in self._regimes.items():
-                        regime.solution.resolve_process_grids(
-                            regime_params=regime_kernel_params(
-                                flat_params, regime_name=regime_name
-                            ),
-                            process_grid_resolver=process_grid_resolver,
-                        )
-                    process_grid_resolver.seal()
                 if entry_allocations is not None:
                     selection_memory = SimulationMemory.open(
                         budget_bytes=entry_allocations.budget_bytes,
@@ -5164,6 +5245,7 @@ class Model:
                 component_values = SolvingComponentValues(
                     schedule=self._component_schedule(
                         preparation=preparation,
+                        codes=component_codes,
                         flat_params=flat_params,
                         log=log,
                         max_compilation_workers=max_compilation_workers,
@@ -5333,7 +5415,7 @@ class Model:
                         ),
                         flat_params=flat_params,
                     )
-            result = simulate(
+            result, progress = simulate_with_progress(
                 flat_params=flat_params,
                 initial_conditions=initial_conditions,
                 regimes=simulate_regimes,
@@ -5363,8 +5445,6 @@ class Model:
                 call_id=call_id,
                 component_values=component_values,
             )
-            if isinstance(component_values, SolvingComponentValues):
-                component_values.flush_feasibility_warnings()
             if (
                 isinstance(component_values, SolvingComponentValues)
                 and component_values.agent_codes is None
@@ -5375,7 +5455,7 @@ class Model:
                     flat_params=flat_params,
                     log=log,
                     call_id=call_id,
-                    component_values=component_values.retained,
+                    component_values=component_values.retention(progress=progress),
                     process_grid_resolver=process_grid_resolver,
                     validation_materializer=entry_allocations,
                 )
@@ -5410,11 +5490,21 @@ class Model:
                         log_path=Path(log_path),
                         log_keep_n_latest=log_keep_n_latest,
                     )
+            if component_codes is None:
+                retained = None
+            elif isinstance(component_values, SolvingComponentValues):
+                retained = component_values.retention(progress=progress)
+            else:
+                msg = (
+                    "A selected simulation solves its codes itself; it takes no "
+                    "solution and needs a block-major model."
+                )
+                raise ExecutionPlanningError(msg)
             if self._node_axis_adapter is not None:
                 return self._node_axis_adapter.present_simulation(
                     result=result, solution=published_solution
-                )
-            return result
+                ), retained
+            return result, retained
 
     def _node_axis_solution[T](self, *, solution: T) -> T:
         """Return the node-axis result a published result replays, or `solution`."""
@@ -5786,14 +5876,11 @@ class Model:
                 use_categorical_codes=use_categorical_codes,
             )
         )
+        if allocations is not None:
+            allocations.admit_process_supports(
+                regimes=self._regimes, flat_params=flat_params
+            )
         resolver = None if allocations is None else allocations.process_grid_resolver
-        if resolver is not None:
-            for name, each in self._regimes.items():
-                each.solution.resolve_process_grids(
-                    regime_params=regime_kernel_params(flat_params, regime_name=name),
-                    process_grid_resolver=resolver,
-                )
-            resolver.seal()
         resolved = self._resolve_solution_result(
             solution=solution,
             flat_params=flat_params,

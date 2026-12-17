@@ -31,7 +31,7 @@ def _produce(
     observed = []
     original = nb._with_scalar_nbegm_sampled_run
 
-    def capture(*, carry: EGMCarry, core: nb._RawNBEGMCore) -> EGMCarry:
+    def capture(*, carry: EGMCarry, core: nb._NBEGMReadingCore) -> EGMCarry:
         def save(actual: EGMCarry) -> None:
             observed.append((actual, core))
 
@@ -74,7 +74,9 @@ def jump_source() -> tuple[EGMCarry, nb._NBEGMContinuousCore]:
     return _produce(kind="jump")
 
 
-def _normalize(*, carry: EGMCarry, core: nb._RawNBEGMCore, compiled: bool) -> EGMCarry:
+def _normalize(
+    *, carry: EGMCarry, core: nb._NBEGMReadingCore, compiled: bool
+) -> EGMCarry:
     read = functools.partial(nb._with_scalar_nbegm_sampled_run, core=core)
     return (jax.jit(read) if compiled else read)(carry=carry)
 

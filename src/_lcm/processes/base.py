@@ -165,8 +165,8 @@ class _ContinuousStochasticProcess(ContinuousGrid):
             msg = "simulated_draws must be 'continuous' or 'nodes'."
             raise GridInitializationError(msg)
         _validate_off_grid(self.off_grid)
-        self._store_law_values_as_floats()
-        self._resolve_conditioned_params()
+        self._init_law_values_as_floats()
+        self._init_conditioned_params()
 
     def has_same_law_as(self, other: _ContinuousStochasticProcess) -> bool:
         """Return whether `other` declares this law, whatever its draw mode.
@@ -178,7 +178,7 @@ class _ContinuousStochasticProcess(ContinuousGrid):
             other, simulated_draws="continuous"
         )
 
-    def _store_law_values_as_floats(self) -> None:
+    def _init_law_values_as_floats(self) -> None:
         """Store every fixed law value as a Python `float`, however it was written.
 
         A law written with `1` describes the law written with `1.0`, so both store
@@ -201,7 +201,7 @@ class _ContinuousStochasticProcess(ContinuousGrid):
                 raise GridInitializationError(msg)
             object.__setattr__(self, name, float(value))
 
-    def _resolve_conditioned_params(self) -> None:
+    def _init_conditioned_params(self) -> None:
         """List every conditioned parameter's declaration in `conditioned_params`.
 
         Every category's law is then built on its own, which applies the checks a

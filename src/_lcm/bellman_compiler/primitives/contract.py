@@ -34,11 +34,14 @@ def _table_bytes(*, ir: BellmanIR, step: Step) -> int:
     return ir.size(step.axes) * 11
 
 
-def _temp_bytes(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+def _temp_bytes(
+    *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...], workspace: int | None
+) -> int:
     """A split read: the finalized input and per point and corner a linear index (XLA
     fuses the corner values into the weighted sum). A contraction: the input's three
     support flags as float64 and each weight's support, and the four float64 einsum
     results before the flags (XLA fuses the flag casts into the einsums)."""
+    del workspace
     out = ir.size(step.axes)
     if "split read" in step.note:
         x = max(

@@ -12,6 +12,7 @@ CPU devices have a pinned host memory kind too, so the copy path runs here as on
 an accelerator.
 """
 
+import copy
 import dataclasses
 import errno
 import filecmp
@@ -48,6 +49,7 @@ from _lcm.persistence.solution import (
 )
 from _lcm.simulation import chunk_admission
 from _lcm.simulation import simulate as simulate_module
+from _lcm.simulation.agent_groups import ComponentProgress
 from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.residency import measure_buffer_footprint
 from _lcm.solution import backward_induction, block_major, diagnostics, host_values
@@ -726,8 +728,10 @@ def _stored_reads_while_simulating(
         patch.setattr(DiskPolicyEntry, "materialize", _counting_materialize)
         patch.setattr(
             model_module,
-            "simulate",
-            _while_flagged(function=model_module.simulate, flag=simulating),
+            "simulate_with_progress",
+            _while_flagged(
+                function=model_module.simulate_with_progress, flag=simulating
+            ),
         )
         model.simulate(
             params=_PARAMS,
@@ -1565,8 +1569,8 @@ def _host_value_periods_at_each_kernel(
         copies = copy_values_to_host(period=period, values=values)
         if values and all(value.ndim >= 2 for value in values.values()):
             period = current[-1]
-            for copy in copies.values():
-                period_of[copy.unsafe_buffer_pointer()] = period
+            for moved in copies.values():
+                period_of[moved.unsafe_buffer_pointer()] = period
         return copies
 
     current: list[int] = []
@@ -1987,8 +1991,10 @@ def _value_copies_while_simulating(
         patch.setattr(host_values._RecentDeviceCopies, "prefetch", _counting_prefetch)
         patch.setattr(
             model_module,
-            "simulate",
-            _while_flagged(function=model_module.simulate, flag=simulating),
+            "simulate_with_progress",
+            _while_flagged(
+                function=model_module.simulate_with_progress, flag=simulating
+            ),
         )
         panel = model.simulate(
             params=_PARAMS,
@@ -2615,7 +2621,7 @@ def test_component_upload_follows_publication_coordinates() -> None:
         n_steps=1,
         budget_bytes=None,
     )
-    owner.retain_host(
+    owner = owner.retain_host(
         code=0,
         blocks=frozendict(
             {
@@ -2625,9 +2631,91 @@ def test_component_upload_follows_publication_coordinates() -> None:
         ),
         coordinates=((0, "z"), (0, "a")),
     )
-    uploaded = owner.upload(code=0)
+    uploaded, uploaded_bytes = owner.upload(code=0)
     assert tuple(uploaded[0]) == ("z", "a")
     np.testing.assert_array_equal(uploaded[0]["z"], [2.0])
+    assert uploaded_bytes == 8
+
+
+def _one_code_retention() -> block_major.RetainedComponentValues:
+    layout = block_major.ValueLayout(shape=(2,), axis=0, sharding=jnp.ones(2).sharding)
+    owner = block_major.RetainedComponentValues(
+        state_name="kind",
+        codes=(0, 1),
+        layouts=frozendict({(0, "a"): layout}),
+        regime_names=("a",),
+        n_steps=1,
+        budget_bytes=None,
+    )
+    for code in (0, 1):
+        owner = owner.retain_host(
+            code=code,
+            blocks=frozendict({(0, "a"): np.array([float(code)], dtype=np.float32)}),
+            coordinates=((0, "a"),),
+        )
+    return owner
+
+
+def test_a_retained_code_is_written_once() -> None:
+    """A second retention of a code is refused and leaves the first in place."""
+    owner = _one_code_retention()
+    with pytest.raises(ExecutionPlanningError, match="covered twice"):
+        owner.retain_host(
+            code=0,
+            blocks=frozendict({(0, "a"): np.array([5.0], dtype=np.float32)}),
+            coordinates=((0, "a"),),
+        )
+    assert owner.coverage.covered == (0, 1)
+    np.testing.assert_array_equal(
+        owner.assemble_host_value(period=0, regime="a"), [0.0, 1.0]
+    )
+
+
+def test_a_copied_retention_keeps_its_blocks() -> None:
+    """Retained blocks are data, not a cache: a copy holds every one of them.
+
+    The records are deep-copied on their own because a layout's sharding names
+    a device, which refuses a deep copy.
+    """
+    owner = _one_code_retention()
+    for duplicate in (
+        copy.copy(owner),
+        owner.with_retained(retained=copy.deepcopy(owner.retained_codes)),
+    ):
+        assert duplicate.coverage.covered == (0, 1)
+        np.testing.assert_array_equal(
+            duplicate.assemble_host_value(period=0, regime="a"), [0.0, 1.0]
+        )
+
+
+def test_retaining_a_code_leaves_the_retention_it_was_added_to() -> None:
+    """A retention is a value: the loop carries the one that holds the new code."""
+    complete = _one_code_retention()
+    empty = complete.with_retained(retained=frozendict())
+    first = empty.retain_host(
+        code=0,
+        blocks=frozendict({(0, "a"): np.array([0.0], dtype=np.float32)}),
+        coordinates=((0, "a"),),
+    )
+    assert empty.coverage.covered == ()
+    assert first.coverage.covered == (0,)
+    assert complete.coverage.covered == (0, 1)
+
+
+def test_uploaded_components_return_the_progress_their_loop_carries() -> None:
+    """Each acquisition adds its upload bytes; release hands the progress back."""
+    owner = _one_code_retention()
+    source = block_major.UploadedComponentValues(
+        retained=owner, store=owner.value_store()
+    )
+    progress = ComponentProgress()
+    for code in source.codes:
+        acquired = source.acquire(code=code, progress=progress)
+        block = acquired.stored_values[0]["a"]
+        progress = source.release(acquired=acquired)
+        assert block.is_deleted()
+    assert progress.host_to_device_bytes == 8
+    assert progress.codes == ()
 
 
 def _life_cycle_values(solution: SolutionResult) -> dict[tuple[int, str], np.ndarray]:
@@ -2822,8 +2910,8 @@ def test_block_major_disk_storage_keeps_no_block_in_memory(tmp_path: Path) -> No
 
     assert {
         type(block).__name__
-        for blocks in retained._blocks.values()
-        for block in blocks.values()
+        for code in retained.coverage.codes
+        for block in retained._retained_code(code=code).blocks.values()
     } == {"_ArchivedBlock"}
 
 
@@ -2900,7 +2988,7 @@ def test_a_block_major_read_refuses_to_narrow_a_value_solved_in_x64(
         with pytest.raises(IncompatibleSolutionError, match="float64"):
             entry.materialize()
         with pytest.raises(IncompatibleSolutionError, match="float64"):
-            owner.upload(code=owner._coverage.codes[0])
+            owner.upload(code=owner.coverage.codes[0])
     finally:
         jax.config.update("jax_enable_x64", True)  # noqa: FBT003
 
@@ -2942,13 +3030,16 @@ def test_a_failed_block_major_disk_solve_records_its_completed_codes(
 
     # keyword-only-exempt: primary-argument=self
     def _fail_on_the_second_code(
-        self: block_major.ComponentSchedule, *, code: int
-    ) -> Mapping[int, Mapping[RegimeName, jax.Array]]:
+        self: block_major.ComponentSchedule,
+        *,
+        code: int,
+        progress: ComponentProgress,
+    ) -> tuple[Mapping[int, Mapping[RegimeName, jax.Array]], ComponentProgress]:
         if solved:
             msg = "injected failure"
             raise RuntimeError(msg)
         solved.append(code)
-        return solve_component(self, code=code)
+        return solve_component(self, code=code, progress=progress)
 
     monkeypatch.setattr(
         block_major.ComponentSchedule, "solve_component", _fail_on_the_second_code

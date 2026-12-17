@@ -108,7 +108,7 @@ def _fail_if_removed_outer_action_is_reachable(
         (f"function {name!r}", opaque_functions[name], sibling_laws)
         for name in sorted(opaque_functions)
     ]
-    for state_name, law in user_regime.state_transitions.items():
+    for state_name, law in sorted(user_regime.state_transitions.items()):
         siblings = frozendict(
             {
                 name: value

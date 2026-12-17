@@ -173,22 +173,22 @@ def collect_value_grids(
             precision in force, for instance collide once rounded to float32.
 
     """
-    declarations: dict[StateOrActionName, list[tuple[RegimeName, DiscreteGrid]]] = {}
-    for regime_name, regime in regimes.items():
-        for name, entry in {
-            **dict(regime.states),
-            **dict(regime.actions),
-            **dict(regime.derived_categoricals),
-        }.items():
-            # A carried state declares its grid on one side of `Phased`.
-            sides = (
-                (entry.solve, entry.simulate) if isinstance(entry, Phased) else (entry,)
-            )
-            for side in sides:
-                if isinstance(side, DiscreteGrid):
-                    declarations.setdefault(name, []).append((regime_name, side))
-    for name, grid in derived_categoricals.items():
-        declarations.setdefault(name, []).append(("model", grid))
+    declared = (
+        *_declared_discrete_grids(regimes=regimes),
+        *(
+            (name, "model", derived_categoricals[name])
+            for name in sorted(derived_categoricals)
+        ),
+    )
+    # A name's declarations by regime name, the model's own last.
+    declarations = {
+        name: tuple(
+            (regime_name, grid)
+            for declared_name, regime_name, grid in declared
+            if declared_name == name
+        )
+        for name, _, _ in declared
+    }
     value_grids = {
         name: value_grid
         for name, grids in declarations.items()
@@ -242,13 +242,11 @@ def collect_adapter_grids(
         regimes=regimes,
         derived_categoricals=derived_categoricals,
     )
+    # Any declaration of a category grid serves as the marker of its name.
     grids: dict[StateOrActionName, AdapterGrid] = {
         **_declared_process_grids(regimes=regimes),
-        **dict(
-            _declared_discrete_grids(
-                regimes=regimes, derived_categoricals=derived_categoricals
-            )
-        ),
+        **derived_categoricals,
+        **{name: grid for name, _, grid in _declared_discrete_grids(regimes=regimes)},
     }
     _fail_if_a_name_spells_a_code(regimes=regimes, discrete_names=frozenset(grids))
     _fail_if_a_condition_reads_a_code(regimes=regimes, discrete_names=frozenset(grids))
@@ -412,16 +410,10 @@ def declared_discrete_names(
 
     Those are the declared discrete variables and the stochastic process states.
     """
-    return frozenset(
-        {
-            *(
-                name
-                for name, _ in _declared_discrete_grids(
-                    regimes=regimes, derived_categoricals=derived_categoricals
-                )
-            ),
-            *_declared_process_grids(regimes=regimes),
-        }
+    return (
+        frozenset(derived_categoricals)
+        | frozenset(name for name, _, _ in _declared_discrete_grids(regimes=regimes))
+        | frozenset(_declared_process_grids(regimes=regimes))
     )
 
 
@@ -432,11 +424,14 @@ def _declared_process_grids(
 
     A `<name>_code` read takes the node position from the value the process
     holds, which is exact only where that value is a node, so a declaration
-    that simulates off its nodes or lacks fixed nodes is the one returned.
+    that simulates off its nodes or lacks fixed nodes is the one returned: the
+    last such one by regime name, else the first declaration by regime name.
     """
     found: dict[StateOrActionName, _ContinuousStochasticProcess] = {}
-    for regime in regimes.values():
-        for name, entry in regime.states.items():
+    for regime_name in sorted(regimes):
+        regime = regimes[regime_name]
+        for name in sorted(regime.states):
+            entry = regime.states[name]
             sides = (
                 (entry.solve, entry.simulate) if isinstance(entry, Phased) else (entry,)
             )
@@ -454,25 +449,29 @@ def _stands_on_nodes(process: _ContinuousStochasticProcess) -> bool:
 
 
 def _declared_discrete_grids(
-    *,
-    regimes: frozendict[RegimeName, UserRegime],
-    derived_categoricals: DeclaredDerivedCategoricals,
-) -> tuple[tuple[StateOrActionName, DiscreteGrid], ...]:
-    """Return every declared discrete grid with its name, both sides of `Phased`."""
-    found = list(derived_categoricals.items())  # noqa: MOR002 - pairs carry their names and are checked one by one
-    for regime in regimes.values():
-        for name, entry in {
-            **dict(regime.states),
-            **dict(regime.actions),
-            **dict(regime.derived_categoricals),
-        }.items():
-            sides = (
-                (entry.solve, entry.simulate) if isinstance(entry, Phased) else (entry,)
-            )
-            found.extend(
-                (name, side) for side in sides if isinstance(side, DiscreteGrid)
-            )
-    return tuple(found)
+    *, regimes: frozendict[RegimeName, UserRegime]
+) -> tuple[tuple[StateOrActionName, RegimeName, DiscreteGrid], ...]:
+    """Return every discrete grid a regime declares, with its name and regime.
+
+    Ordered by regime name, then by variable name; a carried state declares its
+    grid on one side of `Phased`, and both sides are listed, solve first.
+    """
+    return tuple(
+        (name, regime_name, side)
+        for regime_name in sorted(regimes)
+        for regime in (regimes[regime_name],)
+        for name, entry in sorted(
+            {
+                **dict(regime.states),
+                **dict(regime.actions),
+                **dict(regime.derived_categoricals),
+            }.items()
+        )
+        for side in (
+            (entry.solve, entry.simulate) if isinstance(entry, Phased) else (entry,)
+        )
+        if isinstance(side, DiscreteGrid)
+    )
 
 
 def _fail_if_a_name_spells_a_code(

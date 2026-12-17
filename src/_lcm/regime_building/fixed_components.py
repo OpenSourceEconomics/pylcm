@@ -490,7 +490,7 @@ def _fail_if_value_grid_is_factored(
     """
     declarations = (
         ("the model", states),
-        *((f"regime {name!r}", regime.states) for name, regime in regimes.items()),
+        *((f"regime {name!r}", regimes[name].states) for name in sorted(regimes)),
     )
     for name, grouping in groups.items():
         for owner, owned in declarations:
@@ -521,7 +521,7 @@ def _collect_groups(
     groups: dict[str, tuple[int, ...]] = {}
     for laws in (
         state_transitions,
-        *(regime.state_transitions for regime in regimes.values()),
+        *(regimes[name].state_transitions for name in sorted(regimes)),
     ):
         for name, law in laws.items():
             for leaf in _law_leaves(law):

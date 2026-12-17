@@ -337,7 +337,7 @@ _JAX_PUBLIC_NUMERIC_VALUES = (
     *(
         value
         for module in _JAX_PUBLIC_NUMERIC_MODULES
-        for name, value in vars(module).items()
+        for name, value in sorted(vars(module).items())
         if not name.startswith("_")
     ),
     jax.tree.map,
@@ -1323,7 +1323,7 @@ class _SemanticHasher:
     def _push(self, event: _DigestEvent | _Entries | _BackReference) -> None:
         """Link one event onto the log while a function visit is in progress."""
         if self._open_visits:
-            self._log = _LogNode(event=event, previous=self._log)
+            self._log = _LogNode(event=event, previous=self._log)  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
 
     def _record_binding(
         self,
@@ -1354,8 +1354,8 @@ class _SemanticHasher:
         container = binding.cell if binding.cell is not None else binding.namespace
         key = (id(container), binding.name)
         if key not in self._binding_keys:
-            self._binding_keys |= {key}
-            self._bindings = (*self._bindings, binding)
+            self._binding_keys |= {key}  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
+            self._bindings = (*self._bindings, binding)  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
 
     def frame(self, *, label: str, payload: bytes = b"") -> None:
         self._push((label, payload))
@@ -1369,13 +1369,13 @@ class _SemanticHasher:
         self.frame(label=label, payload=payload)
 
     def _enter(self, identity: tuple[int, bool]) -> None:
-        self._active = self._active | {identity: len(self._active)}
+        self._active = self._active | {identity: len(self._active)}  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
         self._push(
             _Entries(identities=frozenset({identity}), bound_methods=frozenset())
         )
 
     def _enter_bound_method(self, identity: tuple[int, int]) -> None:
-        self._active_bound_methods = self._active_bound_methods | {
+        self._active_bound_methods = self._active_bound_methods | {  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
             identity: len(self._active_bound_methods)
         }
         self._push(
@@ -1416,18 +1416,18 @@ class _SemanticHasher:
             self._replay(done)
             return
         start = self._log
-        self._open_visits = (*self._open_visits, start)
+        self._open_visits = (*self._open_visits, start)  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
         try:
             self._visit_value(
                 value=value, _ignore_beartype_guards=_ignore_beartype_guards
             )
         finally:
-            self._open_visits = self._open_visits[:-1]
+            self._open_visits = self._open_visits[:-1]  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
         completed = self._completed_visit(function=value, start=start)
         if completed is not None:
-            self._function_visits = self._function_visits | {key: completed}
+            self._function_visits = self._function_visits | {key: completed}  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
         if not self._open_visits:
-            self._log = None
+            self._log = None  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
 
     def _completed_visit(
         self, *, function: types.FunctionType, start: _VisitLog
@@ -1816,7 +1816,7 @@ class _SemanticHasher:
             )
             raise TypeError(msg)
         finally:
-            self._active = without_key(mapping=self._active, key=identity)
+            self._active = without_key(mapping=self._active, key=identity)  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
 
     def _visit_code(self, code: types.CodeType) -> None:
         """Hash executable code without source paths or line-table noise."""
@@ -2003,7 +2003,7 @@ class _SemanticHasher:
                 raise TypeError("A JAX custom_jvp has invalid symbolic_zeros state.")
             self.visit(value=(function, jvp, nondiff_argnums, symbolic_zeros))
         finally:
-            self._active = without_key(mapping=self._active, key=identity)
+            self._active = without_key(mapping=self._active, key=identity)  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
 
     def _visit_native_python_function_seal(self, function: types.FunctionType) -> None:
         """Hash one captured library function without following private globals."""
@@ -2472,7 +2472,7 @@ class _SemanticHasher:
                 )
             self.frame(label="referenced-bound-method-end")
         finally:
-            self._active_bound_methods = without_key(
+            self._active_bound_methods = without_key(  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
                 mapping=self._active_bound_methods, key=identity
             )
 

@@ -27,7 +27,7 @@ from _lcm.bellman_compiler.primitives.registry import (
     Primitive,
     masked_table_bytes,
 )
-from lcm.typing import LoopIndex, ValueND
+from lcm.typing import FloatND, LoopIndex, ValueND
 
 
 def _added(*, ctx: EvalContext, step: Step, env: Env) -> tb.Table:
@@ -40,6 +40,7 @@ def _with_unread(
     added: tb.Table,
     sizes: frozendict[VarName, int],
     semiring: Semiring,
+    scale: float | FloatND,
 ) -> tb.Table:
     """Return `out` lifted by `scale * log(n)` for the `n` options no input reads.
 
@@ -50,18 +51,20 @@ def _with_unread(
     n = math.prod(size for a, size in sizes.items() if a not in added.axes)
     if semiring.name == "max" or n == 1:
         return out
-    lift = semiring.scale_value() * jnp.log(jnp.asarray(n, value_of(out).dtype))
+    lift = scale * jnp.log(jnp.asarray(n, value_of(out).dtype))
     return tb.Table(value_of(out) + lift, out.axes, out.feas)
 
 
 def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     semiring = ctx.ir.semiring_of(step.reduces[0])
+    scale = semiring.scale_value(params=ctx.params)
     added = _added(ctx=ctx, step=step, env=env)
     return _with_unread(
-        out=tb.reduce(t=added, axes_out=step.axes, semiring=semiring),
+        out=tb.reduce(t=added, axes_out=step.axes, semiring=semiring, scale=scale),
         added=added,
         sizes=frozendict({a: ctx.ir.vars[a].size for a in step.reduces}),
         semiring=semiring,
+        scale=scale,
     )
 
 
@@ -73,8 +76,12 @@ def _members(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     if MEMBER not in added.axes:
         # no member's value reads the reduced axes (an action only a constraint
         # reads): the common choice over them is the plain max of the feasibility
+        semiring = ctx.ir.semiring_of(step.reduces[0])
         return tb.reduce(
-            t=added, axes_out=step.axes, semiring=ctx.ir.semiring_of(step.reduces[0])
+            t=added,
+            axes_out=step.axes,
+            semiring=semiring,
+            scale=semiring.scale_value(params=ctx.params),
         )
     table, _ = tb.collective_max(
         t=added,
@@ -95,6 +102,7 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     n = ctx.ir.vars[a].size
     width = min(ctx.schedule.stream[1], n)
     semiring = ctx.ir.semiring_of(a)
+    scale = semiring.scale_value(params=ctx.params)
 
     def part(*, start: LoopIndex, block: int) -> tb.Table:
         """The max over the `block` points of `a` from `start`."""
@@ -107,10 +115,11 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
         blk = tuple(as_table(slice_table(obj=t, blocks=here)) for t in tables)
         added = tb.add(tables=blk, order=ctx.order)
         r = _with_unread(
-            out=tb.reduce(t=added, axes_out=step.axes, semiring=semiring),
+            out=tb.reduce(t=added, axes_out=step.axes, semiring=semiring, scale=scale),
             added=added,
             sizes=sizes,
             semiring=semiring,
+            scale=scale,
         )
         f = r.feas if r.feas is not None else jnp.ones(value_of(r).shape, bool)
         return tb.Table(r.value, r.axes, f)
@@ -125,6 +134,7 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
             a=tb.Table(carry[0], init.axes, carry[1]),
             b=part(start=b * width, block=width),
             semiring=semiring,
+            scale=scale,
         )
         return value_of(acc), acc.feas
 
@@ -134,7 +144,10 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     if n % width:
         # a width that does not divide the action leaves a shorter last block
         acc = tb.combine(
-            a=acc, b=part(start=full * width, block=n % width), semiring=semiring
+            a=acc,
+            b=part(start=full * width, block=n % width),
+            semiring=semiring,
+            scale=scale,
         )
     return acc
 

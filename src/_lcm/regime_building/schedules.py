@@ -1529,10 +1529,17 @@ def _mapping_union(
     mask: frozendict[int, tuple[int, ...]] | None,
 ) -> frozendict[RegimeName, ProbabilityCell]:
     """Per-target mappings and exits merged; each target keeps one cell."""
-    cells_by_target: dict[RegimeName, list[tuple[PhaseLaw, ProbabilityCell]]] = {}
-    for law in laws:
-        for target, cell in _law_cells(law=law, code_by_name=code_by_name).items():
-            cells_by_target.setdefault(target, []).append((law, cell))
+    # A law holds a target once, so a target's entries follow the `laws` tuple.
+    cells_by_law = tuple(
+        (law, _law_cells(law=law, code_by_name=code_by_name)) for law in laws
+    )
+    cells_by_target: dict[RegimeName, tuple[tuple[PhaseLaw, ProbabilityCell], ...]] = {
+        target: tuple(
+            (law, cells[target]) for law, cells in cells_by_law if target in cells
+        )
+        for _, law_cells in cells_by_law
+        for target in law_cells
+    }
     merged: dict[RegimeName, ProbabilityCell] = {}
     all_covered = (
         None

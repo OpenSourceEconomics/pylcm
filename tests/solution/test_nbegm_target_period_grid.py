@@ -97,7 +97,7 @@ def test_next_period_arrays_are_read_on_the_next_period_grid(
 ) -> None:
     """Consumption matches the hand calculation for any next-period grid."""
     next_grid = jnp.asarray(next_nodes)
-    _value, _marginal, consumption = nbegm_one_asset_step(
+    (_value, _marginal, consumption), _ = nbegm_one_asset_step(
         next_value=jnp.log(next_grid),
         next_marginal=1.0 / next_grid,
         liquid_grid=jnp.asarray(_CURRENT_GRID),

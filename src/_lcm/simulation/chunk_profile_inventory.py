@@ -6,9 +6,10 @@ interval union. Argument-placement reservations deliberately overlap compiler
 input bytes and retained originals. This is a conservative admission bound.
 """
 
+import dataclasses
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import partial
 
 import jax
@@ -84,21 +85,20 @@ def maximum_bytes(
     }
 
 
-@dataclass(kw_only=True)
+@dataclass(frozen=True, kw_only=True)
 class ChunkProfileInventory:
-    """Compile actual pure operations while accumulating only future metadata."""
+    """Compile actual pure operations while accumulating only future metadata.
+
+    A value: `operation`, `compiled`, `close_unit` and `with_published` return the
+    next inventory and leave this one as it was. The profiling walk is its one
+    owner and rebinds a local.
+    """
 
     runtime: SimulationRuntime
     unit: frozendict[jax.Device, int] = frozendict()
     maximum_unit: frozendict[jax.Device, int] = frozendict()
-    _stages: tuple[SimulationStageProfile, ...] = field(
-        default=(), init=False, repr=False
-    )
-
-    @property
-    def stages(self) -> tuple[SimulationStageProfile, ...]:
-        """Return the stages profiled so far."""
-        return self._stages
+    stages: tuple[SimulationStageProfile, ...] = ()
+    """The stages profiled so far, in call order."""
 
     def operation(
         self,
@@ -109,7 +109,7 @@ class ChunkProfileInventory:
         static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
         devices: tuple[jax.Device, ...] | None = None,
-    ) -> ShapeDtypePytree:
+    ) -> tuple[ShapeDtypePytree, ChunkProfileInventory]:
         """Use the same argument placement, compiler and numerical body as dispatch."""
         devices = self.runtime.agent_devices if devices is None else devices
         agent = agent_operand_sharding(devices=devices)
@@ -146,25 +146,36 @@ class ChunkProfileInventory:
         memory: CompilerMemoryReservation,
         arguments: frozendict[ReferenceName, ShapeDtypePytree],
         devices: tuple[jax.Device, ...] | None = None,
-    ) -> ShapeDtypePytree:
+    ) -> tuple[ShapeDtypePytree, ChunkProfileInventory]:
         """Adopt the caller's already-read compiler report; never reread it here."""
-        self._stages = (
-            *self._stages,
-            SimulationStageProfile(
-                name=name,
-                executable=executable,
-                memory=memory,
-                devices=self.runtime.agent_devices if devices is None else devices,
-            ),
+        stage = SimulationStageProfile(
+            name=name,
+            executable=executable,
+            memory=memory,
+            devices=self.runtime.agent_devices if devices is None else devices,
         )
         # An operation may copy every argument and keep every returned leaf alive
         # through the unit. DCE and abstract pointer equality cannot erase owners.
-        self.unit = add_bytes(target=self.unit, source=payload_bytes(tree=arguments))
+        unit = add_bytes(target=self.unit, source=payload_bytes(tree=arguments))
         outputs = payload_bytes(tree=executable.out_info)
-        self.unit = add_bytes(target=self.unit, source=outputs)
-        return executable.out_info
+        return executable.out_info, dataclasses.replace(
+            self,
+            stages=(*self.stages, stage),
+            unit=add_bytes(target=unit, source=outputs),
+        )
 
-    def close_unit(self) -> None:
+    def close_unit(self) -> ChunkProfileInventory:
         """Bound sequential units by their largest temporary inventory."""
-        self.maximum_unit = maximum_bytes(target=self.maximum_unit, source=self.unit)
-        self.unit = frozendict()
+        return dataclasses.replace(
+            self,
+            maximum_unit=maximum_bytes(target=self.maximum_unit, source=self.unit),
+            unit=frozendict(),
+        )
+
+    def with_published(
+        self, *, published: frozendict[jax.Device, int]
+    ) -> ChunkProfileInventory:
+        """Charge published records that outlive every sequential unit."""
+        return dataclasses.replace(
+            self, maximum_unit=add_bytes(target=self.maximum_unit, source=published)
+        )

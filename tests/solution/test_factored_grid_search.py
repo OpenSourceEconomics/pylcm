@@ -32,9 +32,8 @@ from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
 from _lcm.bellman_compiler.frontend.binding import bind, regime_probabilities
 from _lcm.bellman_compiler.frontend.context import ModelContext, NotRepresentable
 from _lcm.bellman_compiler.ir import facts
-from _lcm.bellman_compiler.ir import params as ir_params
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
-from _lcm.bellman_compiler.ir.params import FlatParamsView
+from _lcm.bellman_compiler.ir.params import FlatParamsView, Params
 from _lcm.bellman_compiler.primitives import tables
 from _lcm.bellman_compiler.rules.graph import split_reads
 from _lcm.bellman_compiler.rules.plan import elimination_order
@@ -137,17 +136,16 @@ def test_foreign_parameter_requires_a_unique_owner(
     )
 
     def resolve(context: ModelContext) -> tuple[str, str]:
-        with ir_params.runtime(context.flat):
-            selected = (
-                regime_probabilities(context)["destination"].probabilities
-                if transition
-                else bind(
-                    fn=probability,
-                    name="probability",
-                    ctx=context,
-                    dag_names=frozenset(),
-                )
+        selected = (
+            regime_probabilities(context)["destination"].probabilities
+            if transition
+            else bind(
+                fn=probability,
+                name="probability",
+                ctx=context,
+                dag_names=frozenset(),
             )
+        )
         return selected.runtime["weight"]
 
     with pytest.raises(NotRepresentable, match="weight"):
@@ -801,6 +799,63 @@ def test_on_cpu_an_unbudgeted_model_takes_the_first_plan(
     )
 
 
+def _two_period_kernels_of_one_group() -> tuple[
+    Model, UserParams, adapter._Kernel, adapter._Kernel, RegimeName
+]:
+    """Return a factored model and two period kernels sharing one group's program."""
+    with _factored_regimes():
+        model, params = CASES["mortality"]()
+    for name, regime in model._regimes.items():
+        by_key: dict[Hashable, list[adapter._Kernel]] = {}
+        for kernel in regime.solution.period_kernels.values():
+            if isinstance(kernel, adapter._Kernel):
+                by_key.setdefault(kernel.period_group_key, []).append(kernel)
+        for kernels in by_key.values():
+            if len(kernels) > 1:
+                return model, params, kernels[0], kernels[1], name
+    raise AssertionError("no group with two periods")
+
+
+def test_binding_fixed_params_returns_the_groups_one_bound_program() -> None:
+    """A bound kernel carries a bound program; the kernel it came from is unchanged.
+
+    pylcm requires the periods of one group to reach one callable object, so two
+    periods bound with one parameters object share the bound program.
+    """
+    _, _, a, b, name = _two_period_kernels_of_one_group()
+    assert a.lazy is b.lazy
+    fixed_before = a.lazy.fixed_flat_params
+    fixed = frozendict({name: frozendict({})})
+
+    bound_a = a.with_fixed_params(fixed_flat_params=fixed)
+    bound_b = b.with_fixed_params(fixed_flat_params=fixed)
+
+    assert bound_a is not a
+    assert bound_a.lazy is bound_b.lazy
+    assert bound_a.lazy is not a.lazy
+    assert bound_a.lazy.fixed_flat_params is fixed
+    assert a.lazy.fixed_flat_params is fixed_before
+    assert bound_a.programs[program.CORE].function is bound_a.lazy
+    assert bound_a.period_group_key == a.period_group_key
+    other = a.with_fixed_params(fixed_flat_params=frozendict({name: frozendict({})}))
+    assert other.lazy is not bound_a.lazy
+
+
+def test_a_solve_leaves_a_groups_program_object_as_it_was_built() -> None:
+    """Compiling a group binds no attribute of its program object."""
+    model, params, kernel, _, _ = _two_period_kernels_of_one_group()
+    lazy = kernel.lazy
+    before = dict(vars(lazy))
+    assert lazy.compiled is None
+
+    model.solve(params=params, log_level="off")
+
+    assert lazy.compiled is not None
+    after = vars(lazy)
+    assert after.keys() == before.keys()
+    assert all(after[key] is before[key] for key in before)
+
+
 def test_a_group_lowered_under_a_jit_inside_a_jit_solves_as_grid_search(
     *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -823,7 +878,7 @@ def test_a_group_lowered_under_a_jit_inside_a_jit_solves_as_grid_search(
         flat_params: FlatParamsView,
         **grids: ValueND,
     ) -> FloatND:
-        lowered_nested.append(self.group is None and self.composition is None)
+        lowered_nested.append(self.compiled is None)
         return jax.jit(
             jax.jit(
                 lambda: called(
@@ -1626,6 +1681,7 @@ def test_split_terms_sum_to_the_utility(body: str) -> None:
                 "x": jnp.result_type(float),
             }
         ),
+        params=Params(flat=frozendict()),
     )
     assert f.terms is not None
     pieces = [
@@ -1641,7 +1697,10 @@ def test_split_terms_sum_to_the_utility(body: str) -> None:
             "w": jnp.asarray(rng.integers(0, 2), dtype=jnp.int32),
             "x": jnp.asarray(rng.uniform(0.0, 10.0)),
         }
-        values = [sign * jnp.asarray(p(**point)) for sign, p in pieces]
+        values = [
+            sign * jnp.asarray(p(Params(flat=frozendict()), **point))
+            for sign, p in pieces
+        ]
         assert_agrees_to_ulp(
             got=np.asarray(sum(values)),
             expected=np.asarray(fn(**point)),
@@ -1673,28 +1732,32 @@ def test_split_terms_sum_to_the_utility_of_each_model(
     for key, (flat, ir_whole) in whole.items():
         _, ir_split = split[key]
         variables = {**ir_whole.vars, **ir_split.vars}
-        with ir_params.runtime(_random_params(flat=flat, seed=len(key[1]))):
-            for _ in range(5):
-                values = frozendict(
-                    {
-                        name: jnp.asarray(var.values)[rng.integers(var.size)]
-                        for name, var in variables.items()
-                    }
-                )
-                period = jnp.asarray(key[1][0], jnp.int32)
-                split_terms = _terms(ir=ir_split, values=values, period=period)
-                whole_terms = _terms(ir=ir_whole, values=values, period=period)
-                # the split sums its terms in another order, so the two sums agree
-                # to the rounding of the largest term
-                assert_agrees_to_ulp(
-                    got=np.asarray(sum(split_terms, start=jnp.asarray(0.0))),
-                    expected=np.asarray(sum(whole_terms, start=jnp.asarray(0.0))),
-                    n_ulp=_N_ULP,
-                    operand_magnitude=float(
-                        np.nanmax(np.abs(np.asarray([*split_terms, *whole_terms])))
-                    ),
-                    err_msg=f"{key}",
-                )
+        params = Params(flat=_random_params(flat=flat, seed=len(key[1])))
+        for _ in range(5):
+            values = frozendict(
+                {
+                    name: jnp.asarray(var.values)[rng.integers(var.size)]
+                    for name, var in variables.items()
+                }
+            )
+            period = jnp.asarray(key[1][0], jnp.int32)
+            split_terms = _terms(
+                ir=ir_split, values=values, period=period, params=params
+            )
+            whole_terms = _terms(
+                ir=ir_whole, values=values, period=period, params=params
+            )
+            # the split sums its terms in another order, so the two sums agree
+            # to the rounding of the largest term
+            assert_agrees_to_ulp(
+                got=np.asarray(sum(split_terms, start=jnp.asarray(0.0))),
+                expected=np.asarray(sum(whole_terms, start=jnp.asarray(0.0))),
+                n_ulp=_N_ULP,
+                operand_magnitude=float(
+                    np.nanmax(np.abs(np.asarray([*split_terms, *whole_terms])))
+                ),
+                err_msg=f"{key}",
+            )
 
 
 def _term_irs(
@@ -1739,11 +1802,15 @@ def _n_terms(ir: BellmanIR) -> int:
 
 
 def _terms(
-    *, ir: BellmanIR, values: frozendict[VarName, ValueND], period: Period
+    *,
+    ir: BellmanIR,
+    values: frozendict[VarName, ValueND],
+    period: Period,
+    params: Params,
 ) -> list[ValueND]:
-    """Return the IR's term factors at `values`."""
+    """Return the IR's term factors at `values` under `params`."""
     return [
-        jnp.asarray(f.fn(values=values, period=period))
+        jnp.asarray(f.fn(values=values, period=period, params=params))
         for f in ir.factors
         if f.kind == "term" and f.fn is not None
     ]
@@ -1781,10 +1848,11 @@ def test_the_brute_force_plan_keeps_the_actions_a_composition_rule_reads(
         *,
         plan: BellmanPlan,
         schedules: tuple[Schedule, ...],
-    ) -> BellmanPlan | None:
+        tally: admission._Tally,
+    ) -> tuple[BellmanPlan | None, admission._Tally]:
         if set(self.opts.disable_rules) != set(rules.ALL_RULES):
-            return None
-        return admit(self, plan=plan, schedules=schedules)
+            return None, tally
+        return admit(self, plan=plan, schedules=schedules, tally=tally)
 
     monkeypatch.setattr(admission._Admission, "admit", refuse_factored)
     model, params = fm.divorce_variant_model("free_divorce")
@@ -1806,10 +1874,10 @@ def test_a_composition_group_is_lowered_once_without_jit(
     # keyword-only-exempt: primary-argument=self
     def counted(
         self: program.LazyGroupProgram, *, flat_params: program.FlatParamsShapes
-    ) -> None:
+    ) -> program._CompiledGroup:
         if self.composes:
             lowered.append(self.periods)
-        compile_group_program(self, flat_params=flat_params)
+        return compile_group_program(self, flat_params=flat_params)
 
     monkeypatch.setattr(program.LazyGroupProgram, "compile", counted)
     with _factored_regimes(enable_jit=False):
@@ -1854,8 +1922,8 @@ def test_each_model_is_planned_with_the_workspace_of_its_own_functions(
         workspaces[name] = max(
             workspace
             for group in admitted[start:]
-            if group.regime == "alive" and group.plan.ir.hooks is not None
-            for workspace in group.plan.ir.hooks.chunk_workspace.values()
+            if group.regime == "alive"
+            for workspace in group.plan.chunk_workspace.values()
         )
     assert workspaces["sorting"] > workspaces["log"]
 
@@ -2317,3 +2385,91 @@ def test_a_read_of_a_value_on_another_device_matches_one_device(
     assert placed.keys() == reference.keys()
     for key, expected in reference.items():
         np.testing.assert_array_equal(placed[key], expected, err_msg=key)
+
+
+def _harmonic_mean(*, values: FloatND, weights: FloatND) -> FloatND:
+    """Return the weighted harmonic mean, the power mean at risk aversion 2."""
+    return jnp.sum(weights, axis=-1) / jnp.sum(weights / values, axis=-1)
+
+
+def test_the_lottery_refuses_an_interpolation_weight() -> None:
+    """Interpolation weights are no probabilities: the certainty equivalent refuses.
+
+    Two nodes hold `V = (1, 4)` and are entered halfway. The value there is the
+    interpolated `0.5 * 1 + 0.5 * 4 = 2.5`. Taken over the two weights as a lottery,
+    the harmonic mean would be `1 / (0.5/1 + 0.5/4) = 1.6`.
+    """
+    values = tables.etable(v=jnp.array([1.0, 4.0]), axes=("n",))
+    read = tables.Weight(w=None, axes=("n",), interp=True, coord=jnp.array(0.5), n=2)
+    sure = tables.Weight(w=jnp.ones(()), axes=())
+    with pytest.raises(tables.InterpolationInLotteryError, match="interpolation"):
+        tables.lottery(
+            blocks=(((values,), (read, sure), sure),),
+            out_axes=(),
+            order=("n",),
+            aggregate=_harmonic_mean,
+        )
+
+
+# Lowers three regimes in a fresh process and prints what the lowering produces: the
+# IR's scopes and notes, and every candidate plan's steps.
+_LOWERING_RENDER = """
+from _lcm.bellman_compiler.solver import admission
+from lcm.solver_api import ResultRetention
+from tests.solution import test_factored_grid_search as t
+
+LINES = []
+ORIGINAL = admission._candidates
+
+
+def candidates(**kwargs):
+    plans, ir = ORIGINAL(**kwargs)
+    for plan in plans:
+        LINES.append(repr((plan.ir.notes, plan.ir.exact_scopes)))
+        LINES.append(repr(plan.ir.declared_scopes))
+        LINES.append(repr(tuple((f.id, f.scope) for f in plan.ir.factors)))
+        steps = tuple((s.id, s.kind, s.inputs, s.axes) for s in plan.steps)
+        LINES.append(repr((plan.order, steps)))
+    return plans, ir
+
+
+admission._candidates = candidates
+for case in ("divorce_actions_stay", "switching_cost", "two_targets"):
+    with t._factored_regimes():
+        model, params = t.CASES[case]()
+    model.solve(params=params, log_level="off", retention=ResultRetention.VALUES)
+print("\\n".join(LINES))
+"""
+
+
+def test_lowering_does_not_depend_on_the_hash_seed() -> None:
+    """Processes with different string hashing lower to the same IR and plans.
+
+    Python randomises str hashing per process, so an order taken from a set would
+    differ between them.
+    """
+    root = Path(__file__).resolve().parents[2]
+    env = {
+        **os.environ,
+        "JAX_PLATFORMS": "cpu",
+        "JAX_ENABLE_X64": str(X64_ENABLED).lower(),
+        "PYTHONPATH": os.pathsep.join((str(root / "src"), str(root))),
+    }
+    children = [
+        subprocess.Popen(  # noqa: S603 - this interpreter, a fixed script
+            [sys.executable, "-c", _LOWERING_RENDER],
+            cwd=root,
+            env={**env, "PYTHONHASHSEED": seed},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for seed in ("0", "1", "2")
+    ]
+    outputs = [child.communicate(timeout=600) for child in children]
+    for child, (out, err) in zip(children, outputs, strict=True):
+        assert child.returncode == 0, err
+        assert out
+    renders = [out for out, _ in outputs]
+    assert renders[1] == renders[0]
+    assert renders[2] == renders[0]

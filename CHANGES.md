@@ -124,6 +124,21 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ### The regime order of the output follows the regime ids
 
+- `Model` keeps its regimes in the field order of `regime_id_class`. `model.user_regimes`
+  lists them in that order, whatever order the `regimes` mapping was written in.
+- In the `edges` branch of `model.get_params_template()`, the targets of a per-target
+  law, the gated targets, the routes of a gate and the states of a route's projection
+  are listed by name. They used to follow the order in which those mappings were
+  written.
+- With `NBEGM(probe_schedule=...)`, a validation probe that reads a parameter which the
+  probed regime does not supply now takes the value of the regime the probed law
+  targets. If no target is known and other regimes set the parameter to different
+  values, the probe raises `InvalidParamsError`. It used to take the value of the
+  regime that came last. Supply the parameter in the probed regime, or give it one
+  value.
+- Where several declarations are invalid at once, the error that is raised first, and
+  the order of the lines of a combined message, no longer depend on the order in which
+  a mapping was written.
 - The categories of the `regime_name` column, and the order of the regimes in the
   simulation output, follow the ids of `regime_id_class`. They used to follow the order
   in which the `regimes` mapping was written.

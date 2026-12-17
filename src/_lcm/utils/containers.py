@@ -4,7 +4,8 @@
 their frozen forms. `values_in_order` and `key_by_names` move between a
 mapping and positions, taking the order from an explicit tuple of names: a
 mapping carries names and no order, and JAX returns one sorted by key. The
-remaining helpers — `find_duplicates`, `invert_regime_ids`, `first_non_none` —
+remaining helpers — `find_duplicates`, `invert_regime_ids`, `first_non_none`,
+`in_message_order` —
 are the small lookups several build stages share.
 """
 
@@ -136,6 +137,23 @@ def values_by_position[Key, Item](
             items=frozenset(mapping), position=lambda key: position(mapping[key])
         )
     )
+
+
+def in_message_order[Item, Value](
+    items: ItemsAnyOrder[Item, Value],
+) -> tuple[Item, ...]:
+    """Return items in the order a message lists them.
+
+    A mapping carries no order, so a message that walks one takes its order from
+    here. Strings sort as themselves. Any other item sorts by its type name and
+    its `repr`, which keeps the order total for the mixed key types a validator
+    has yet to report, where a bare `sorted` would raise `TypeError`.
+    """
+    return tuple(sorted(items, key=_message_order_key))
+
+
+def _message_order_key[Item](item: Item) -> tuple[str, str]:
+    return type(item).__qualname__, item if isinstance(item, str) else repr(item)
 
 
 def unique_in_order[Item: Hashable, Value](

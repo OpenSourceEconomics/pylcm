@@ -736,20 +736,25 @@ _STRUCTURAL_BLUEPRINT_SOURCE = "src/_lcm/solution/structural_blueprints.py"
 def test_structural_blueprint_store_is_a_certified_corridor_source() -> None:
     """Warm solves bind stored blueprints only through a sealed store and key."""
     assert isinstance(_parse("src/_lcm/solution/structural_blueprints.py"), ast.Module)
+    assert isinstance(_parse("src/_lcm/utils/shared_cache.py"), ast.Module)
     result = verify_direct_candidate_flow(repo_root=_SRC_ROOT.parent)
 
     assert _STRUCTURAL_BLUEPRINT_SOURCE in result["certified_corridor_sources"]
 
 
 @pytest.mark.parametrize(
-    "mutation",
+    ("mutation", "offending"),
     [
-        "structural_blueprint:cache_hit_ignores_key",
-        "structural_blueprint:schema_drops_dtype",
+        # The store is a `SharedCache`, so a hit that ignores its key is seeded there.
+        (
+            "structural_blueprint:cache_hit_ignores_key",
+            "src/_lcm/utils/shared_cache.py",
+        ),
+        ("structural_blueprint:schema_drops_dtype", _STRUCTURAL_BLUEPRINT_SOURCE),
     ],
 )
 def test_structural_blueprint_mutation_is_rejected(
-    *, tmp_path: Path, mutation: str
+    *, tmp_path: Path, mutation: str, offending: str
 ) -> None:
     """A mutated blueprint store or key derivation fails the direct-flow proof."""
     root = _SRC_ROOT.parent
@@ -768,7 +773,7 @@ def test_structural_blueprint_mutation_is_rejected(
 
     result = verify_direct_candidate_flow(repo_root=tmp_path)
 
-    assert result["offending_paths"] == [_STRUCTURAL_BLUEPRINT_SOURCE]
+    assert result["offending_paths"] == [offending]
 
 
 _BACKWARD_SOURCE = "src/_lcm/solution/backward_induction.py"

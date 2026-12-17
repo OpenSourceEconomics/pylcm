@@ -108,6 +108,9 @@ _ENGINE_REDESIGN_CORRIDOR_SOURCES = (
 )
 # Moving the public grid and process classes to `lcm` adds their shells and the
 # supplied-node AR1 machinery split out of `ar1.py`.
+# The structural-blueprint store became a `SharedCache`; its module joined the
+# corridor with it.
+_SHARED_STORE_CORRIDOR_SOURCES = ("src/_lcm/utils/shared_cache.py",)
 _PUBLIC_SHELL_CORRIDOR_SOURCES = (
     "src/_lcm/processes/ar1_on_nodes.py",
     "src/lcm/grids.py",
@@ -162,7 +165,15 @@ def test_normal_controls_preserve_all_historical_populations() -> None:
     # routes.
     # Removing the single hard max's dead fold deleted its three
     # streaming_hard_max filter, merge and signed-zero controls.
-    assert len(historical) == 549
+    # Threading the action-grid owner as a value deleted the action_grid controls
+    # exit_cleanup_omitted,
+    # binding_release_omitted and publication_release_omitted: no statement is left
+    # that could omit the release.
+    # Making the process supports a value deleted uniform_grid:binding_cleanup_omitted
+    # (one value holds supports and bindings, so one cleanup control covers both)
+    # and uniform_grid:failure_lifetime_cycle (the value holds no reference to its
+    # owner).
+    assert len(historical) == 544
     historical = historical - exact_count_controls
     added_feasibility_controls = {
         "feasibility_summary:published_value_changed",
@@ -194,13 +205,13 @@ def test_normal_controls_preserve_all_historical_populations() -> None:
     # inverted and native_graph:collective_output_role_dropped with their targets;
     # the fold-machinery removal deleted ten streaming fold controls and two
     # supplemental s02_status:fold_weight_* controls with theirs.
-    assert len(historical) == 547
+    assert len(historical) == 542
     historical_before_s1 = historical - added_rng_controls - added_engine_controls
-    assert len(historical_before_s1) == 545
-    assert len(historical_before_s1 - added_initial_controls) == 533
+    assert len(historical_before_s1) == 540
+    assert len(historical_before_s1 - added_initial_controls) == 528
     assert (
         len(historical_before_s1 - added_initial_controls - added_feasibility_controls)
-        == 531
+        == 526
     )
     assert "src/_lcm/solution/feasibility.py" in direct_flow._CERTIFIED_CORRIDOR_SOURCES
     assert len(direct_flow._CERTIFIED_CORRIDOR_SOURCES) == 181
@@ -210,8 +221,9 @@ def test_normal_controls_preserve_all_historical_populations() -> None:
         | set(_OVERRIDE_CORRIDOR_SOURCES)
         | set(_ENGINE_REDESIGN_CORRIDOR_SOURCES)
         | set(_PUBLIC_SHELL_CORRIDOR_SOURCES)
+        | set(_SHARED_STORE_CORRIDOR_SOURCES)
     )
-    assert len(added_corridor_sources) == 12
+    assert len(added_corridor_sources) == 13
     assert added_corridor_sources <= set(direct_flow._CERTIFIED_CORRIDOR_SOURCES)
     assert added_corridor_sources.isdisjoint(_NESTED_CORRIDOR_SOURCES)
     assert len(set(_NESTED_CORRIDOR_SOURCES)) == 53
@@ -223,15 +235,17 @@ def test_normal_controls_preserve_all_historical_populations() -> None:
         and relative not in _NESTED_CORRIDOR_SOURCES
         and relative not in added_corridor_sources
     )
-    assert len(original_corridor_sources) == 115
+    assert len(original_corridor_sources) == 114
     # Exact ordered source roster from 0a39539fd628bb60dcae2d3cca601816fe4832f4,
     # less src/_lcm/simulation/policy_diagnostics.py, deleted with its control, and
-    # src/_lcm/solution/logsumexp_action_reduction.py, deleted with its reducer.
+    # src/_lcm/solution/logsumexp_action_reduction.py, deleted with its reducer, and
+    # src/_lcm/simulation/unit_executor.py, deleted when the unit executor became
+    # the function `execute_unit_program` in the certified memory module.
     assert (
         hashlib.sha256(
             ("\n".join(original_corridor_sources) + "\n").encode()
         ).hexdigest()
-        == "9e05b2f949630ac924546ea1ad9ed4cd8e5d63debf9f36d48b9b4eb1831a9e4c"
+        == "1ab5c0f35d695d5cb9dbde87eaf34239abee47cabff5a2d2f99b456e0b812b5f"
     )
 
 

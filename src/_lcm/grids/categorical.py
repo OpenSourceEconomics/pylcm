@@ -89,16 +89,16 @@ class _CategoricalDecorator:
         # Keep codes on the class. The dataclass field sequence below supplies
         # their positions, including any inherited fields.
         for name in annotations:
-            setattr(cls, name, field(init=False))
+            setattr(cls, name, field(init=False))  # noqa: IMM013 - class decorator completing the class it returns
         new_cls = dataclass(frozen=True)(cls)
         names = tuple(item.name for item in fields(new_cls))
 
-        cls._ordered = self.ordered  # ty: ignore[missing-attribute]
+        cls._ordered = self.ordered  # ty: ignore[missing-attribute]  # noqa: IMM013 - class decorator completing the class it returns
 
         # The category names and their order are fixed by the declaration, so
         # the published dtype carries them instead of re-deriving them from
         # the decorated class at call time.
-        cls.to_categorical_dtype = functools.partial(  # ty: ignore[missing-attribute]
+        cls.to_categorical_dtype = functools.partial(  # ty: ignore[missing-attribute]  # noqa: IMM013 - class decorator completing the class it returns
             _categorical_dtype,
             category_names=names,
             ordered=self.ordered,
@@ -108,7 +108,7 @@ class _CategoricalDecorator:
         # (`X().foo`, with `init=False` leaving instance __dict__ empty)
         # both resolve to these `ScalarInt` scalars.
         for i, name in enumerate(names):
-            type.__setattr__(new_cls, name, jnp.int32(i))
+            type.__setattr__(new_cls, name, jnp.int32(i))  # noqa: IMM013 - class decorator completing the class it returns
 
         return new_cls
 

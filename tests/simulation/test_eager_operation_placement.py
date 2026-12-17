@@ -1,13 +1,16 @@
 """Unbudgeted simulation operations accept grid points beside sharded agent rows."""
 
 import gc
+import threading
 import weakref
+from collections.abc import Callable
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.simulation import memory as memory_module
 from _lcm.simulation.memory import (
     _replicate_onto_agent_mesh,
     run_simulation_operation,
@@ -145,3 +148,28 @@ def test_replication_preserves_frozen_operand_structure(*, sharded: bool) -> Non
     assert jax.tree.structure(replicated) == jax.tree.structure(arguments)
     if not sharded:
         assert replicated is arguments
+
+
+@pytest.mark.parametrize("run", [run_simulation_operation, run_simulation_producer])
+def test_replicas_are_made_on_the_calling_thread(
+    *, run: Callable[..., jax.Array], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The replica map has no lock: both of its calling paths stay on one thread."""
+    threads: list[int] = []
+    replica_on_mesh = memory_module._replica_on_mesh
+
+    def recording(*, leaf: jax.Array, sharding: jax.NamedSharding) -> jax.Array:
+        threads.append(threading.get_ident())
+        return replica_on_mesh(leaf=leaf, sharding=sharding)
+
+    monkeypatch.setattr(memory_module, "_replica_on_mesh", recording)
+    values = jax.device_put(jnp.arange(6.0), _agent_sharding())
+    points = jax.device_put(jnp.array([0.0, 1.5, 3.0]), jax.devices()[0])
+
+    run(
+        memory=None,
+        function=_return_points,
+        arguments=frozendict({"values": values, "points": points}),
+    )
+
+    assert threads == [threading.get_ident()]

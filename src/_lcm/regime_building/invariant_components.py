@@ -225,7 +225,7 @@ def fail_if_invariant_blocking_is_unsafe(
         problems.append(
             f"only one invariant state can be blocked, got {sorted(block_widths)}"
         )
-    for state_name, width in block_widths.items():
+    for state_name, width in sorted(block_widths.items()):
         component = components.get(state_name)
         if component is None:
             problems.append(
@@ -253,7 +253,8 @@ def fail_if_invariant_blocking_is_unsafe(
     if problems:
         details = "\n".join(f"- {problem}" for problem in problems)
         msg = (
-            f"Invariant blocking {dict(block_widths)} is unsafe:\n{details}\n"
+            f"Invariant blocking {dict(sorted(block_widths.items()))} is unsafe:\n"
+            f"{details}\n"
             "Remove the state from the blocking request to run the unblocked "
             "route, or declare the state with `fixed_transition` on every "
             "reachable edge between regimes that carry it and remove value reads "

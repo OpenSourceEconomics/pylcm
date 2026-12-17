@@ -233,7 +233,7 @@ def _multi_interval_step(
         coh_intercepts=jnp.reshape(intercept, (1,)),
         breakpoints=jnp.zeros((0,)),
         arithmetic=arithmetic,
-    )
+    )[0]
 
 
 def _unified_step(
@@ -255,7 +255,7 @@ def _unified_step(
         breakpoints=jnp.asarray([_CLIFF]),
         jump_mask=(True,),
         arithmetic=arithmetic,
-    )
+    )[0]
 
 
 def _recurring_jump_step(
@@ -275,7 +275,7 @@ def _recurring_jump_step(
         subsidy_levels=jnp.full((2,), intercept),
         jump_breakpoints=jnp.asarray([_CLIFF]),
         arithmetic=arithmetic,
-    )
+    )[0]
 
 
 def _one_asset_step(
@@ -297,14 +297,14 @@ def _one_asset_step(
         asset_limit=jnp.asarray(_CLIFF),
         equality_owner="otherwise",
         arithmetic=arithmetic,
-    )
+    )[0]
 
 
 def _discrete_envelope_step(
     *, intercept: FloatND, arithmetic: ComparisonArithmetic, specimen: str
 ) -> _Channels:
     grids = _grids(specimen=specimen)
-    value, marginal, policy, _ = nbegm_discrete_envelope_step(
+    (value, marginal, policy, _), _ = nbegm_discrete_envelope_step(
         next_value=grids.next_value,
         next_marginal=grids.next_marginal,
         liquid_grid=grids.liquid,

@@ -985,7 +985,7 @@ def _savings_stage_candidates(
                     regime_transition,
                 )
             )
-    for state_name, value in user_regime.state_transitions.items():
+    for state_name, value in sorted(user_regime.state_transitions.items()):
         if (
             state_name == solver.continuous_state
             or state_name in exclude_states
@@ -1738,7 +1738,7 @@ def _declared_transition_variants(
         return (("", value.func),)
     if isinstance(value, Mapping):
         variants: list[tuple[str, UserFunction]] = []
-        for target_name, target_value in value.items():
+        for target_name, target_value in sorted(value.items()):
             func = (
                 target_value.func
                 if isinstance(target_value, StochasticTransition)

@@ -15,6 +15,7 @@ from _lcm.bellman_compiler.frontend.context import (
 )
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.solution.grid_search import GridSearch
+from _lcm.utils.containers import in_message_order
 from lcm import LinearExpectation, Phased, Regime
 from lcm.grids import (
     DiscreteGrid,
@@ -121,8 +122,8 @@ def _leaves(declaration: Declaration) -> Iterator[Declaration]:
     """Yield a declaration and what it wraps: per-target dicts and phase variants."""
     yield declaration
     if isinstance(declaration, Mapping):
-        for v in declaration.values():
-            yield from _leaves(v)
+        for key in in_message_order(frozenset(declaration)):
+            yield from _leaves(declaration[key])
     if isinstance(declaration, Phased):
         yield from _leaves(declaration.solve)
         yield from _leaves(declaration.simulate)
@@ -197,8 +198,8 @@ def unsupported(user: Regime) -> str | None:  # noqa: C901, PLR0911, PLR0912 - o
         ("law of motion of", user.state_transitions),
         ("function", user.functions),
     ):
-        for name, declaration in declarations.items():
-            for leaf in _leaves(declaration):
+        for name in sorted(declarations):
+            for leaf in _leaves(declarations[name]):
                 if isinstance(leaf, JointTransition):
                     return f"{kind} {name!r} is a {type(leaf).__name__}"
     return None

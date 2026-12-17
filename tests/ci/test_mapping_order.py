@@ -710,7 +710,80 @@ MAPPING_LOOP_FINDINGS = (
             ("append-items", "k, v", "m.items()", "        out.append((k, v))\n"),
             ("extend-values", "v", "m.values()", "        out.extend(v)\n"),
             ("yield", "k", "m", "        yield k\n"),
+            (
+                "append-and-raise",
+                "k, v",
+                "m.items()",
+                "        out.append(k)\n        raise ValueError(k)\n",
+            ),
         )
+    ),
+    *(
+        pytest.param(
+            f"def f(m: dict[str, int]):\n    for k, v in m.items():\n{body}",
+            [(2, "MOR002", "pick")],
+            id=f"mapping-loop-{kind}",
+        )
+        for kind, body in (
+            ("first-error", "        if v < 0:\n            raise ValueError(k)\n"),
+            ("first-hit", "        if v < 0:\n            return k\n"),
+        )
+    ),
+    pytest.param(
+        "def f(entries: ItemsView[str, int]):\n    out = []\n"
+        "    for k, v in entries:\n        out.append(k)\n",
+        [(3, "MOR002", "loop")],
+        id="mapping-loop-view-parameter",
+    ),
+    *(
+        pytest.param(
+            "def f(m: dict[str, int], known: tuple[str, ...]):\n"
+            f"    return {display}\n",
+            [(2, "MOR002", "display")],
+            id=f"display-{kind}",
+        )
+        for kind, display in (
+            ("mapping", "(*known, *m)"),
+            ("view", "[*m.values(), 0]"),
+            ("generator", "(*known, *(k for k in m if k not in known))"),
+            ("list-comprehension", "(*known, *[k for k in m if k not in known])"),
+        )
+    ),
+    pytest.param(
+        "def f(m: dict[str, int], n: dict[str, int]):\n"
+        "    for v in (*m.values(), *n.values()):\n"
+        "        if v < 0:\n            raise ValueError(v)\n",
+        [(2, "MOR002", "display"), (2, "MOR002", "display")],
+        id="display-walked-to-the-first-error",
+    ),
+)
+
+MAPPING_LOOP_ORDER_FREE = (
+    pytest.param(
+        "def f(m: dict[str, int], n: dict[str, int]):\n"
+        "    return frozenset((*m, *n.values()))\n",
+        id="display-into-a-set",
+    ),
+    pytest.param(
+        "def f(m: dict[str, int], n: dict[str, int]):\n"
+        "    return any(v < 0 for v in (*m.values(), *n.values()))\n",
+        id="display-reduced-by-any",
+    ),
+    pytest.param(
+        "def f(m: dict[str, int], n: dict[str, int]):\n    total = 0\n"
+        "    for v in (*m.values(), *n.values()):\n        total = max(total, v)\n"
+        "    return total\n",
+        id="display-walked-without-output",
+    ),
+    pytest.param(
+        "def f(m: dict[str, int]):\n    for k, v in sorted(m.items()):\n"
+        "        if v < 0:\n            raise ValueError(k)\n",
+        id="sorted-loop-raise",
+    ),
+    pytest.param(
+        "def f(m: dict[str, int]):\n    for k in m:\n"
+        "        if k == 'x':\n            return True\n    return False\n",
+        id="loop-returning-a-constant",
     ),
 )
 
@@ -739,10 +812,68 @@ def test_find_mapping_order_violations_ignores_order_free_uses_of_a_set(
 def test_find_mapping_order_violations_reports_a_loop_that_fills_a_sequence(
     *, tmp_path: Path, text: str, expected: list[tuple[int, str, str]]
 ) -> None:
-    """A `for` loop over a mapping that appends or yields takes positions from it."""
+    """A walk of a mapping whose order shows in its result is reported.
+
+    A `for` loop that appends, yields, raises or returns an element, and a
+    mapping unpacked into a tuple or list display.
+    """
     source = _write(tmp_path=tmp_path, text=text)
 
     assert _summarize(find_mapping_order_violations(paths=[source])) == expected
+
+
+@pytest.mark.parametrize("text", MAPPING_LOOP_ORDER_FREE)
+def test_find_mapping_order_violations_ignores_order_free_walks_of_a_mapping(
+    *, tmp_path: Path, text: str
+) -> None:
+    """A walk that is sorted, reduced order-free or without output is not reported."""
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert find_mapping_order_violations(paths=[source]) == ()
+
+
+def test_find_mapping_order_violations_checks_displays_only_where_loops_are(
+    tmp_path: Path,
+) -> None:
+    """A mapping unpacked into a display is reported where `loop_files` matches."""
+    source = _write(
+        tmp_path=tmp_path, text="def f(m: dict[str, int]):\n    return (*m, 'x')\n"
+    )
+
+    opted_out = find_mapping_order_violations(
+        paths=[source], loop_files=re.compile("elsewhere")
+    )
+    opted_in = find_mapping_order_violations(
+        paths=[source], loop_files=re.compile("module")
+    )
+
+    assert (_summarize(opted_out), _summarize(opted_in)) == (
+        [],
+        [(2, "MOR002", "display")],
+    )
+
+
+def test_find_mapping_order_violations_checks_picks_only_where_opted_in(
+    tmp_path: Path,
+) -> None:
+    """A loop that raises or returns an element is reported where `pick_files` is."""
+    source = _write(
+        tmp_path=tmp_path,
+        text="def f(m: dict[str, int]):\n    for k, v in m.items():\n"
+        "        if v < 0:\n            raise ValueError(k)\n",
+    )
+
+    opted_out = find_mapping_order_violations(
+        paths=[source], pick_files=re.compile("elsewhere")
+    )
+    opted_in = find_mapping_order_violations(
+        paths=[source], pick_files=re.compile("module")
+    )
+
+    assert (_summarize(opted_out), _summarize(opted_in)) == (
+        [],
+        [(2, "MOR002", "pick")],
+    )
 
 
 def test_find_mapping_order_violations_checks_loops_only_where_opted_in(

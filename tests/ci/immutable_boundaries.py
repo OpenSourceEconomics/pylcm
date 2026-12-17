@@ -36,6 +36,54 @@ only inside one function body. The rules:
 - `IMM012`: a function decorated with `functools.cache`, `lru_cache` or
   `cached_property` whose return annotation names a writable NumPy array type.
 
+In `src/_lcm`, the engine, no object changes after construction, so that its
+correctness can be read from signatures; a value changes by being returned
+anew. Three more rules apply there only:
+
+- `IMM013`: an attribute set or deleted after construction: an assignment,
+  augmented or annotated assignment, `del`, `for` or `with` target that is an
+  attribute of any object (`self.x = ...`, `obj.x += 1`), and a call of
+  `setattr`, `delattr`, `X.__setattr__` or `X.__delattr__` (including
+  `object.__setattr__` and `super().__setattr__`);
+- `IMM014`: a `global` or `nonlocal` statement, which rebinds a name of an
+  enclosing scope (a counter in a closure included);
+- `IMM015`: `X.set(...)` on a module-level `ContextVar` of the same module,
+  state carried past the signatures of the functions that read it.
+
+`IMM009` and `IMM010` stay: they look at what a value is, these at when it
+changes; in-place mutation of a container held by an object is not repeated
+here, since `IMM001`, `IMM003` and `IMM009` already refuse the container.
+
+`IMM013` does not report, by rule, writes that are construction or are not
+engine state:
+
+- in `__init__`, `__post_init__`, `__new__` and `__setstate__` of a class, and
+  in a method named `_init_...` that the class body calls only from those
+  (a constructor split into helpers; a module-level `_init_...` function is
+  not exempt, since its callers are out of sight), writes to the first
+  parameter, the object being built;
+- in any function, writes to a local bound to a `__new__` call (a classmethod
+  or pytree constructor building a fresh instance), to a `copy` call (a copy
+  nobody else holds yet), or to a function or class the body itself defines
+  (markers on a callable a factory returns);
+- writes to a dunder attribute (`__signature__`, `__name__`, `__cause__`,
+  ...): Python's own metadata protocol on a callable, class or exception;
+- `x.flags.writeable = False`, which only freezes a NumPy array;
+- the bodies of module-level functions the module registers as JAX pytree
+  callbacks: JAX fixes their signatures and they rebuild an instance;
+- the class `SharedCache` in `src/_lcm/utils/shared_cache.py`, the one
+  sanctioned holder of a process-wide cache, which replaces a frozen snapshot
+  under a lock; a class of that name anywhere else is checked.
+
+Tests are not in `src/_lcm` and are not checked. A function nested in a
+constructor is not a constructor. `IMM015` sees only context variables of the
+module that sets them; every engine one is set where it is defined.
+
+`--rebinding-pending-files=<regex>` names files whose conversion is under way:
+in a file whose path the regex matches, `IMM013` to `IMM015` do not report and
+every other code does. It is a dated skip that the hook configuration states
+with the change that removes it; it is no accepted exception.
+
 A writable NumPy array type is `ndarray`, `NDArray`, `HostArray`, one of the
 `_lcm.typing` aliases that admit a host array (`WRITABLE_ARRAY_NAMES`, a fixed
 list that a test compares with that module), or a `type` alias of the checked
@@ -98,6 +146,7 @@ line. A code without a reason suppresses nothing.
 """
 
 import ast
+import re
 import sys
 from collections import Counter
 from collections.abc import Iterable, Iterator
@@ -154,6 +203,19 @@ _NO_ARGUMENTS_READ = frozenset({"type", "Type"})
 _IMMUTABLE = frozenset({"FrozenSet", "Tuple", "frozendict", "frozenset", "tuple"})
 _TYPING_MODULES = frozenset({"typing", "typing_extensions"})
 _SUMMARY_OPTION = "--summary"
+_REBINDING_PENDING_FILES_OPTION = "--rebinding-pending-files="
+_REBINDING_CODES = frozenset({"IMM013", "IMM014", "IMM015"})
+_NO_FILE = re.compile(r"(?!)")
+# Methods that construct their receiver, which may set its attributes.
+_CONSTRUCTORS = frozenset({"__init__", "__new__", "__post_init__", "__setstate__"})
+_ATTRIBUTE_WRITERS = frozenset({"__delattr__", "__setattr__", "delattr", "setattr"})
+_SANCTIONED_CACHE = "SharedCache"
+# A helper that `__init__` or `__post_init__` delegates construction to.
+_CONSTRUCTOR_HELPER = "_init_"
+# Calls that return an object nobody else holds yet.
+_FRESH_CALLS = frozenset({"__new__", "copy"})
+# How `super().__setattr__` names the receiver among the fresh objects.
+_SUPER = "super()"
 
 type _Scope = Literal["module", "class", "function"]
 
@@ -223,11 +285,15 @@ class _Finding:
     message: str
 
 
-def find_boundary_violations(*, paths: Iterable[Path]) -> tuple[BoundaryViolation, ...]:
+def find_boundary_violations(
+    *, paths: Iterable[Path], rebinding_pending_files: re.Pattern[str] = _NO_FILE
+) -> tuple[BoundaryViolation, ...]:
     """Return the violations in the `.py` files among `paths`.
 
     Findings keep the order of `paths`, and within a file are sorted by line,
-    column and code.
+    column and code. A file whose POSIX path `rebinding_pending_files` matches
+    reports no rebinding finding (`IMM013` to `IMM015`) and every other one: the
+    temporary skip for a file whose conversion is under way.
     """
     return tuple(
         BoundaryViolation(
@@ -240,7 +306,14 @@ def find_boundary_violations(*, paths: Iterable[Path]) -> tuple[BoundaryViolatio
         for path in paths
         if path.suffix == ".py"
         for finding in _findings_for_source(
-            source=path.read_text(encoding="utf-8"), public=is_public_module(path)
+            source=path.read_text(encoding="utf-8"),
+            public=is_public_module(path),
+            engine=is_engine_module(path),
+            shared_cache=_is_sanctioned_cache_module(path),
+        )
+        if not (
+            finding.code in _REBINDING_CODES
+            and rebinding_pending_files.search(path.as_posix())
         )
     )
 
@@ -269,16 +342,24 @@ def _is_public_name(name: str) -> bool:
     return not name.startswith("_") or (name.startswith("__") and name.endswith("__"))
 
 
-def main(*, paths: Iterable[Path], summary: bool) -> int:
+def main(
+    *,
+    paths: Iterable[Path],
+    summary: bool,
+    rebinding_pending_files: re.Pattern[str] = _NO_FILE,
+) -> int:
     """Print every violation, or with `summary` the counts; return the exit status.
 
     A directory is walked for `.py` files; an argument naming none exits 2.
+    `rebinding_pending_files` is passed on to `find_boundary_violations`.
     """
     try:
         sources = expand_source_paths(paths=paths, suffixes=frozenset({".py"}))
     except SourcePathError as error:
         return usage_error(error)
-    violations = find_boundary_violations(paths=sources)
+    violations = find_boundary_violations(
+        paths=sources, rebinding_pending_files=rebinding_pending_files
+    )
     if not violations:
         return 0
     if summary:
@@ -300,11 +381,25 @@ def main(*, paths: Iterable[Path], summary: bool) -> int:
     return 1
 
 
-def _findings_for_source(*, source: SourceText, public: bool) -> list[_Finding]:
+def _findings_for_source(
+    *, source: SourceText, public: bool, engine: bool, shared_cache: bool
+) -> list[_Finding]:
     comments = _comments(source=source)
     tree = ast.parse(source)
-    raw = tuple(
-        _raw_findings(tree=tree, names=_imported_names(tree=tree), public=public)
+    names = _imported_names(tree=tree)
+    raw = (
+        *_raw_findings(tree=tree, names=names, public=public),
+        *(
+            _rebinding(
+                statements=tree.body,
+                names=names,
+                callbacks=_pytree_callbacks(tree=tree, names=names),
+                context_variables=_module_context_variables(tree=tree, names=names),
+                shared_cache=shared_cache,
+            )
+            if engine
+            else ()
+        ),
     )
     reported = {(finding.line, finding.code) for finding in raw}
     findings = [
@@ -944,6 +1039,352 @@ def _call_head(*, node: ast.expr | None, names: _Names) -> str | None:
     return None
 
 
+def is_engine_module(path: Path) -> bool:
+    """Return whether `path` is below `src/_lcm`, where rebinding is checked."""
+    parts = path.parts
+    return any(
+        parts[index : index + 2] == ("src", "_lcm") for index in range(len(parts) - 2)
+    )
+
+
+def _is_sanctioned_cache_module(path: Path) -> bool:
+    return path.parts[-4:] == ("src", "_lcm", "utils", "shared_cache.py")
+
+
+def _rebinding(
+    *,
+    statements: list[ast.stmt],
+    names: _Names,
+    callbacks: frozenset[str],
+    context_variables: frozenset[str],
+    shared_cache: bool,
+) -> Iterator[_Finding]:
+    """Report state rebound after construction in one engine module."""
+    for statement in statements:
+        yield from _rebinding_in(
+            node=statement,
+            names=names,
+            fresh=frozenset(),
+            context_variables=context_variables,
+            callbacks=callbacks,
+            shared_cache=shared_cache,
+            owner=None,
+        )
+
+
+def _rebinding_in(
+    *,
+    node: ast.AST,
+    names: _Names,
+    fresh: frozenset[str],
+    context_variables: frozenset[str],
+    callbacks: frozenset[str],
+    shared_cache: bool,
+    owner: ast.ClassDef | None,
+) -> Iterator[_Finding]:
+    """Walk `node`; `fresh` names the objects the enclosing function is building.
+
+    `owner` is the class whose body directly holds `node`, so that a method
+    knows it is one; `callbacks` empties once the walk leaves module level.
+    """
+    if isinstance(node, ast.ClassDef):
+        if shared_cache and node.name == _SANCTIONED_CACHE:
+            return
+        for child in node.body:
+            yield from _rebinding_in(
+                node=child,
+                names=names,
+                fresh=frozenset(),
+                context_variables=context_variables,
+                callbacks=frozenset(),
+                shared_cache=False,
+                owner=node,
+            )
+        for child in (*node.decorator_list, *node.bases, *node.keywords):
+            yield from _rebinding_in(
+                node=child,
+                names=names,
+                fresh=fresh,
+                context_variables=context_variables,
+                callbacks=frozenset(),
+                shared_cache=False,
+                owner=None,
+            )
+        return
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+        if owner is None and node.name in callbacks:
+            return
+        inner = _fresh_objects(
+            node=node,
+            constructs=owner is not None
+            and (
+                node.name in _CONSTRUCTORS or node.name in _constructor_helpers(owner)
+            ),
+        )
+        for child in (*node.body, *node.decorator_list):
+            yield from _rebinding_in(
+                node=child,
+                names=names,
+                fresh=inner,
+                context_variables=context_variables,
+                callbacks=frozenset(),
+                shared_cache=False,
+                owner=None,
+            )
+        return
+    yield from _rebinding_here(
+        node=node, names=names, fresh=fresh, context_variables=context_variables
+    )
+    for child in ast.iter_child_nodes(node):
+        yield from _rebinding_in(
+            node=child,
+            names=names,
+            fresh=frozenset() if isinstance(node, ast.Lambda) else fresh,
+            context_variables=context_variables,
+            callbacks=callbacks,
+            shared_cache=False,
+            owner=None,
+        )
+
+
+def _fresh_objects(
+    *, node: ast.FunctionDef | ast.AsyncFunctionDef, constructs: bool
+) -> frozenset[str]:
+    """Name the objects a function body is constructing.
+
+    The first parameter of a method that `constructs` its receiver, a
+    local bound to a `__new__` or `copy` call, and a function or class the body
+    itself defines.
+    """
+    parameters = (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+    receiver = (
+        frozenset({parameters[0].arg}) if constructs and parameters else frozenset()
+    )
+    receiver = receiver | {_SUPER} if receiver else receiver
+    return receiver | frozenset(
+        name
+        for statement in _own_statements(node.body)
+        for name in _constructed_names(statement)
+    )
+
+
+def _constructor_helpers(owner: ast.ClassDef) -> frozenset[str]:
+    """Name the `_init_...` methods of `owner` that only its constructors call.
+
+    A helper is called at least once in the class body, and every call
+    `<x>._init_...(...)` there is inside a constructor method.
+    """
+    calls = tuple(
+        (method.name, call.func.attr)
+        for method in owner.body
+        if isinstance(method, ast.FunctionDef | ast.AsyncFunctionDef)
+        for call in ast.walk(method)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr.startswith(_CONSTRUCTOR_HELPER)
+    )
+    called = frozenset(callee for _, callee in calls)
+    return frozenset(
+        name
+        for name in called
+        if all(caller in _CONSTRUCTORS for caller, callee in calls if callee == name)
+    )
+
+
+def _own_statements(statements: list[ast.stmt]) -> Iterator[ast.stmt]:
+    """Yield the statements of one function body, nested blocks included."""
+    for statement in statements:
+        yield statement
+        if not isinstance(
+            statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+        ):
+            for block in _blocks(statement):
+                yield from _own_statements(block)
+
+
+def _constructed_names(statement: ast.stmt) -> Iterator[str]:
+    if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        yield statement.name
+    elif (
+        isinstance(statement, ast.Assign)
+        and isinstance(statement.value, ast.Call)
+        and _called_name(statement.value) in _FRESH_CALLS
+    ):
+        yield from (
+            target.id for target in statement.targets if isinstance(target, ast.Name)
+        )
+
+
+def _called_name(call: ast.Call) -> str | None:
+    function = call.func
+    if isinstance(function, ast.Name):
+        return function.id
+    return function.attr if isinstance(function, ast.Attribute) else None
+
+
+def _is_dunder(name: str) -> bool:
+    return len(name) > 4 and name.startswith("__") and name.endswith("__")
+
+
+def _rebinding_here(
+    *,
+    node: ast.AST,
+    names: _Names,
+    fresh: frozenset[str],
+    context_variables: frozenset[str],
+) -> Iterator[_Finding]:
+    """Report what `node` itself rebinds, without its children."""
+    if isinstance(node, ast.Global | ast.Nonlocal):
+        keyword = "global" if isinstance(node, ast.Global) else "nonlocal"
+        yield _Finding(
+            line=node.lineno,
+            column=node.col_offset + 1,
+            code="IMM014",
+            message=f"`{keyword} {', '.join(node.names)}` rebinds state outside its "
+            "scope; return the value instead",
+        )
+        return
+    for target in _assigned(node):
+        for attribute in _attribute_targets(target):
+            if not _is_exempt_write(attribute=attribute, node=node, fresh=fresh):
+                yield _attribute_finding(
+                    node=attribute, attribute=attribute.attr, owner=attribute.value
+                )
+    if isinstance(node, ast.Call):
+        yield from _call_rebinding(
+            node=node, names=names, fresh=fresh, context_variables=context_variables
+        )
+
+
+def _assigned(node: ast.AST) -> tuple[ast.expr, ...]:
+    if isinstance(node, ast.Assign | ast.Delete):
+        return tuple(node.targets)
+    if isinstance(node, ast.AugAssign):
+        return (node.target,)
+    if isinstance(node, ast.AnnAssign):
+        return (node.target,) if node.value is not None else ()
+    if isinstance(node, ast.For | ast.AsyncFor):
+        return (node.target,)
+    if isinstance(node, ast.With | ast.AsyncWith):
+        return tuple(
+            item.optional_vars for item in node.items if item.optional_vars is not None
+        )
+    return ()
+
+
+def _attribute_targets(target: ast.expr) -> Iterator[ast.Attribute]:
+    if isinstance(target, ast.Attribute):
+        yield target
+    elif isinstance(target, ast.Tuple | ast.List):
+        for element in target.elts:
+            yield from _attribute_targets(element)
+    elif isinstance(target, ast.Starred):
+        yield from _attribute_targets(target.value)
+
+
+def _is_exempt_write(
+    *, attribute: ast.Attribute, node: ast.AST, fresh: frozenset[str]
+) -> bool:
+    """A write to a fresh object, a dunder, or one that makes an array read-only."""
+    if _is_dunder(attribute.attr) or (
+        isinstance(attribute.value, ast.Name) and attribute.value.id in fresh
+    ):
+        return True
+    return (
+        attribute.attr == "writeable"
+        and isinstance(attribute.value, ast.Attribute)
+        and attribute.value.attr == "flags"
+        and isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Constant)
+        and node.value.value is False
+    )
+
+
+def _call_rebinding(
+    *,
+    node: ast.Call,
+    names: _Names,
+    fresh: frozenset[str],
+    context_variables: frozenset[str],
+) -> Iterator[_Finding]:
+    """Report `setattr`, `__setattr__`, `__delattr__` and a context variable's `set`."""
+    function = node.func
+    if (
+        isinstance(function, ast.Attribute)
+        and function.attr == "set"
+        and isinstance(function.value, ast.Name)
+        and function.value.id in context_variables
+    ):
+        yield _Finding(
+            line=node.lineno,
+            column=node.col_offset + 1,
+            code="IMM015",
+            message=f"context variable `{function.value.id}` carries run state; pass "
+            "the value as an argument",
+        )
+        return
+    head = _head_name(node=function, names=names)
+    if head not in _ATTRIBUTE_WRITERS:
+        return
+    if (
+        isinstance(function, ast.Attribute)
+        and isinstance(function.value, ast.Call)
+        and _head_name(node=function.value.func, names=names) == "super"
+    ):
+        owner: ast.expr | None = function.value
+        attribute = node.args[0] if node.args else None
+    else:
+        owner = node.args[0] if node.args else None
+        attribute = node.args[1] if len(node.args) > 1 else None
+    name = (
+        attribute.value
+        if isinstance(attribute, ast.Constant) and isinstance(attribute.value, str)
+        else "?"
+    )
+    if _is_dunder(name) or (owner is not None and ast.unparse(owner) in fresh):
+        return
+    yield _attribute_finding(node=node, attribute=name, owner=owner)
+
+
+def _attribute_finding(
+    *, node: ast.expr, attribute: str, owner: ast.expr | None
+) -> _Finding:
+    spelled = "?" if owner is None else ast.unparse(owner)
+    return _Finding(
+        line=node.lineno,
+        column=node.col_offset + 1,
+        code="IMM013",
+        message=f"attribute `{attribute}` of `{spelled}` changed after construction; "
+        "return a new value instead",
+    )
+
+
+def _module_context_variables(*, tree: ast.Module, names: _Names) -> frozenset[str]:
+    """Name the module-level variables bound to a `ContextVar`."""
+    return frozenset(
+        target.id
+        for statement in _own_statements(tree.body)
+        if isinstance(statement, ast.Assign | ast.AnnAssign)
+        and statement.value is not None
+        and _head_name(
+            node=statement.value.func.value
+            if isinstance(statement.value, ast.Call)
+            and isinstance(statement.value.func, ast.Subscript)
+            else statement.value.func
+            if isinstance(statement.value, ast.Call)
+            else statement.value,
+            names=names,
+        )
+        == "ContextVar"
+        for target in (
+            statement.targets
+            if isinstance(statement, ast.Assign)
+            else (statement.target,)
+        )
+        if isinstance(target, ast.Name)
+    )
+
+
 def _target_name(target: ast.expr) -> str | None:
     if isinstance(target, ast.Name):
         return target.id
@@ -954,12 +1395,29 @@ def _target_name(target: ast.expr) -> str | None:
 
 if __name__ == "__main__":
     _arguments = sys.argv[1:]
-    _summary = _SUMMARY_OPTION in _arguments
+    _pending = [
+        argument.removeprefix(_REBINDING_PENDING_FILES_OPTION)
+        for argument in _arguments
+        if argument.startswith(_REBINDING_PENDING_FILES_OPTION)
+    ]
+    _unknown = [
+        argument
+        for argument in _arguments
+        if argument.startswith("--")
+        and argument != _SUMMARY_OPTION
+        and not argument.startswith(_REBINDING_PENDING_FILES_OPTION)
+    ]
+    if _unknown or len(_pending) > 1:
+        sys.stderr.write(f"{(_unknown or _pending)[-1]}: unknown or repeated option\n")
+        raise SystemExit(2)
     raise SystemExit(
         main(
             paths=[
-                Path(argument) for argument in _arguments if argument != _SUMMARY_OPTION
+                Path(argument)
+                for argument in _arguments
+                if not argument.startswith("--")
             ],
-            summary=_summary,
+            summary=_SUMMARY_OPTION in _arguments,
+            rebinding_pending_files=re.compile(_pending[0]) if _pending else _NO_FILE,
         )
     )

@@ -14,7 +14,11 @@ import numpy as np
 import pytest
 
 from _lcm.simulation import host_operations, process_grids
-from _lcm.simulation.residency import measure_buffer_footprint, resident_bytes_by_device
+from _lcm.simulation.residency import (
+    DeviceBufferFootprint,
+    measure_buffer_footprint,
+    resident_bytes_by_device,
+)
 from _lcm.typing import FootprintTree
 from _lcm.utils.logging import LogLevel
 from lcm import (
@@ -29,6 +33,7 @@ from lcm.exceptions import ExecutionPlanningError
 from lcm.persistence import load_solution
 from lcm.typing import UserInitialConditions, UserParams, ValueND
 from tests.execution.test_compiler_allocation_reservation import synthetic_memory
+from tests.simulation._process_grid_owner import ProcessGridOwner
 from tests.simulation.test_budget_lifecycle import _LifecycleRegimeId
 from tests.simulation.test_process_grid_entry_admission import (
     _forbid_profiled_dispatch,
@@ -58,6 +63,8 @@ class _ProcessStage(TypedDict):
     dtype: NotRequired[str]
     weak_type: NotRequired[bool]
     process_stage: NotRequired[bool]
+    live_footprint: Callable[[], DeviceBufferFootprint]
+    temporary: tuple[process_grids._TemporaryRoot, ...]
 
 
 # keyword-only-exempt: library-callback=functools.partialmethod
@@ -226,9 +233,9 @@ def test_normal_support_preserves_saved_identity_value_and_policy(
     )
 
 
-def _owner(*, parameters: FootprintTree) -> process_grids.SimulationProcessGrids:
-    return process_grids.SimulationProcessGrids(
-        live_footprint=lambda: measure_buffer_footprint(tree=parameters),
+def _owner(*, parameters: FootprintTree) -> ProcessGridOwner:
+    return ProcessGridOwner(
+        live=parameters,
         devices=(jax.devices()[0],),
         budget_bytes=2**28,
         operations=host_operations.ProfiledSimulationOperations(),
@@ -265,7 +272,7 @@ def test_normal_support_matches_eager_bytes_across_generated_parameters(
         assert np.isfinite(eager).all()
         assert actual.dtype == eager.dtype
         assert actual.tobytes() == eager.tobytes()
-    assert len(owner.grids) == 6
+    assert len(owner.supports.grids) == 6
 
 
 @pytest.mark.parametrize("fixed", [3, 3.0])
@@ -302,8 +309,8 @@ def test_normal_equal_fixed_scalars_keep_distinct_binding_provenance() -> None:
         actual = np.asarray(owner(spec=spec, parameters=parameters, required=required))
         eager = np.asarray(spec.compute_gridpoints(**spec.params, **parameters))
         assert actual.tobytes() == eager.tobytes()
-    assert len(owner.bindings) == 2
-    assert len(owner.grids) == 2
+    assert len(owner.supports.bindings) == 2
+    assert len(owner.supports.grids) == 2
     mixed = {
         "mu": jnp.asarray(0.0, dtype=jnp.float32),
         "sigma": jnp.asarray(0.1, dtype=jnp.float32),
@@ -329,7 +336,7 @@ def test_normal_equal_fixed_scalars_keep_distinct_binding_provenance() -> None:
         np.dtype("float32"),
         np.dtype("float64" if jax.config.x64_enabled else "float32"),
     ]
-    assert len(owner.grids) == 2
+    assert len(owner.supports.grids) == 2
 
 
 # keyword-only-exempt: library-callback=functools.partialmethod
@@ -343,7 +350,10 @@ def _observe_stages(
     for result in produced:
         missing = resident_bytes_by_device(
             live=measure_buffer_footprint(tree=result),
-            arguments=self.snapshot(),
+            arguments=self._snapshot(
+                live_footprint=kwargs["live_footprint"],
+                temporary=kwargs["temporary"],
+            ),
             devices=self.devices,
         )
         assert not any(missing.values())
@@ -385,7 +395,6 @@ def test_normal_stages_retain_operands_and_prior_outputs(
         [np.asarray(value).item() for value in produced[:4]], [2.0, 0.0, 2.0, 4.0]
     )
     np.testing.assert_array_equal(result, [0.0, 1.0, 2.0, 3.0, 4.0])
-    assert not owner.temporary_roots
 
 
 def test_normal_refused_stage_releases_temporary_owners(
@@ -420,9 +429,8 @@ def test_normal_refused_stage_releases_temporary_owners(
             required=jax.sharding.make_single_device_sharding(jax.devices()[0]),
         )
     assert stages == ["multiply", "subtract", "multiply", "add"]
-    assert not owner.temporary_roots
-    assert not owner.grids
-    assert not owner.bindings
+    assert not owner.supports.grids
+    assert not owner.supports.bindings
 
 
 def test_normal_support_reuses_sealed_bindings_and_rejects_changed_operands() -> None:

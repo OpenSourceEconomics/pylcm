@@ -269,23 +269,23 @@ def _fail_if_groups_are_unusable(
         )
         if name not in post_decision_groups[regime_name]
     }
-    errors: list[str] = []
+    errors: set[str] = set()
     for regime_name in regimes:
         for group_name in post_decision_groups[regime_name]:
             group = groups[group_name]
             if group_name in current:
-                errors.append(
+                errors.add(
                     f"Shock group '{group_name}' is read only as its draw in regime "
                     f"'{regime_name}' and as its value in another regime. Declare a "
                     "separate group for each timing."
                 )
             elif problem := _unlowerable(group):
-                errors.append(
+                errors.add(
                     f"Shock group '{group_name}', read only as its draw in regime "
                     f"'{regime_name}', {problem}"
                 )
     if errors:
-        raise ModelInitializationError(format_messages(tuple(sorted(set(errors)))))
+        raise ModelInitializationError(format_messages(tuple(sorted(errors))))
 
 
 def _unlowerable(group: ShockGroup) -> str | None:

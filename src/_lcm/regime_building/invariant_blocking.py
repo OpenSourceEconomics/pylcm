@@ -113,7 +113,7 @@ def fail_if_invariant_blocking_route_is_unsupported(
         ),
         *(
             failure
-            for regime_name, regime in user_regimes.items()
+            for regime_name, regime in sorted(user_regimes.items())
             # A terminal regime reads no continuation and is solved unblocked.
             if not laws[regime_name].terminal
             for failure in _regime_failures(
@@ -154,7 +154,7 @@ def _request_failures(
         failures.append(
             f"{len(block_widths)} states are blocked; only one state can be blocked"
         )
-    for name, width in block_widths.items():
+    for name, width in sorted(block_widths.items()):
         if width != 1 or type(width) is not int:
             failures.append(
                 f"state {name!r} has block width {width!r}; only width 1 is supported"

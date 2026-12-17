@@ -16,6 +16,15 @@
   `list`, an array constructor or `enumerate` under `src/`; a deliberate one
   carries `# noqa: MORxxx - <reason>`. The same check covers direct iteration
   and comprehensions over mappings and their views throughout the source tree.
+  In `src/_lcm` and `src/lcm` it also reports a `for` loop over a mapping that
+  appends or yields, and a mapping unpacked into a tuple or list display
+  (`(*names, *m)`): walk a declared tuple of names (`regime_names_by_id`, a
+  `state_names` field, ascending periods) and index the mapping, or, where only
+  a message or the first error depends on the order, walk `sorted(m)` or
+  `in_message_order(m)`. A loop over a mapping that raises or returns an element
+  is reported in the files the hook's `--pick-files` lists; add a file there
+  once it is clean. `Model` keeps its regimes in the order of the regime ids,
+  but engine code still takes positions from the ids, not from that mapping.
 - A set has no order at all, and the iteration order of a set of names changes
   with the interpreter's hash seed, so it differs between two processes. Never
   turn a set into a `tuple` or `list`, a joined or formatted string, or the

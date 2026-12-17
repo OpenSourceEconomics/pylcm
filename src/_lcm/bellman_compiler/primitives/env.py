@@ -11,6 +11,7 @@ import jax
 import jax.numpy as jnp
 
 from _lcm.bellman_compiler.ir.graph import FactorFunction, Period, VarName
+from _lcm.bellman_compiler.ir.params import Params
 from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, StepId
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.typing import ArgumentTree
@@ -35,7 +36,12 @@ type ProgramArguments = frozendict[ReferenceName, ArgumentTree]
 
 
 def evaluate(
-    *, fn: FactorFunction, scope: tuple[VarName, ...], grids: Grids, period: Period
+    *,
+    fn: FactorFunction,
+    scope: tuple[VarName, ...],
+    grids: Grids,
+    period: Period,
+    params: Params,
 ) -> ValueND:
     """Return `fn` at every point of the product of `scope`'s grids.
 
@@ -45,10 +51,14 @@ def evaluate(
     `fn`'s body is materialized, only the output (which the planner charges).
     """
     if not scope:
-        return jnp.asarray(fn(values=frozendict(), period=period))
+        return jnp.asarray(fn(values=frozendict(), period=period, params=params))
     f = jax.vmap(
         lambda *xs: jnp.asarray(
-            fn(values=frozendict(zip(scope, xs, strict=True)), period=period)
+            fn(
+                values=frozendict(zip(scope, xs, strict=True)),
+                period=period,
+                params=params,
+            )
         )
     )
     sizes = tuple(int(grids[v].shape[0]) for v in scope)

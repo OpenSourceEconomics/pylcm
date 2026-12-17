@@ -744,14 +744,14 @@ def _record_component_blocks(
         *,
         code: int,
         blocks: frozendict[int, frozendict[str, jax.Array]],
-    ) -> None:
+    ) -> block_major.RetainedComponentValues:
         recorded.extend(
             (code, block) for regimes in blocks.values() for block in regimes.values()
         )
         if code == fail_on_code:
             msg = "injected component failure"
             raise RuntimeError(msg)
-        retain(self, code=code, blocks=blocks)
+        return retain(self, code=code, blocks=blocks)
 
     monkeypatch.setattr(block_major.RetainedComponentValues, "retain", recording)
     return recorded
@@ -811,7 +811,7 @@ def test_the_retention_record_accounts_every_block() -> None:
         for regime in solution.values[period]
     )
 
-    record = _retained(solution).retention_record()
+    record = _retained(solution).retention_record(host_to_device_bytes=0)
 
     assert record.state_name == "pref_type"
     assert record.codes == (0, 1, 2)

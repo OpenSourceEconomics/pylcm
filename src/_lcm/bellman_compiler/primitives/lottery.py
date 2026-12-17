@@ -6,7 +6,6 @@ end to end, and the certainty equivalent reduces the whole joint lottery, as Gri
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import BellmanIR
 from _lcm.bellman_compiler.ir.steps import LotteryNodes, Step
 from _lcm.bellman_compiler.primitives import tables as tb
@@ -42,7 +41,7 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     def aggregate(*, values: FloatND, weights: FloatND) -> FloatND:
         ce_params = frozendict(
             {
-                a: jnp.asarray(params.get(regime=k[0], key=k[1]))
+                a: jnp.asarray(ctx.params.get(regime=k[0], key=k[1]))
                 for a, k in lottery.params.items()
             }
         )
@@ -56,10 +55,12 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     )
 
 
-def _temp_bytes(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+def _temp_bytes(
+    *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...], workspace: int | None
+) -> int:
     """The concatenated lottery: values, weights, the neutralized values and the
     transformed values over every node (the step's work: the nodes over the output)."""
-    del ir, inputs
+    del ir, inputs, workspace
     return step.work * 8 * 4
 
 

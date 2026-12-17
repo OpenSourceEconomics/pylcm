@@ -47,7 +47,13 @@ def test_grouped_mapper_population_is_independent() -> None:
     # admitting household EV1 deleted streaming_classifier:collective_ev1_admitted;
     # removing the single hard max's dead fold deleted its three
     # streaming_hard_max filter, merge and signed-zero controls.
-    assert tuple(map(len, populations)) == (362, 94, 37, 10)
+    # Threading the action-grid owner as a value deleted the action_grid controls
+    # exit_cleanup_omitted,
+    # binding_release_omitted and publication_release_omitted: no statement is left
+    # that could omit the release.
+    # Making the process supports a value deleted
+    # uniform_grid:binding_cleanup_omitted and uniform_grid:failure_lifetime_cycle.
+    assert tuple(map(len, populations)) == (362, 94, 35, 7)
     grouped = direct_flow.grouped_mapper_mutation_specs(repo_root=root)
     assert len(grouped) == 18
     digest = hashlib.sha256(("\n".join(sorted(grouped)) + "\n").encode()).hexdigest()

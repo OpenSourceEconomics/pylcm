@@ -673,19 +673,6 @@ class SolutionPhase:
         """Return the device objects this regime's nodes run on."""
         return placed_devices_for_ids(submesh_device_ids=self.submesh_device_ids)
 
-    def resolve_process_grids(
-        self,
-        *,
-        regime_params: FlatRegimeParams,
-        process_grid_resolver: ProcessGridResolver,
-    ) -> frozendict[StateName, FloatND]:
-        """Use the shared genuine phase-support resolver."""
-        return resolve_phase_process_grids(
-            phase=self,
-            regime_params=regime_params,
-            process_grid_resolver=process_grid_resolver,
-        )
-
     def state_action_space(
         self,
         *,
@@ -734,20 +721,30 @@ class PhaseSupport(Protocol):
         ...
 
 
-def resolve_phase_process_grids(
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ProcessGridRequest:
+    """One runtime process support a phase reads: declaration, layout, operands."""
+
+    name: StateName
+    spec: _ContinuousStochasticProcess
+    required: jax.sharding.Sharding
+    parameters: frozendict[str, ScalarFloat]
+
+
+def phase_process_grid_requests(
     *,
     phase: PhaseSupport,
     regime_params: FlatRegimeParams,
     process_grid_resolver: ProcessGridResolver,
-) -> frozendict[StateName, FloatND]:
-    """Resolve only process producers covered by the explicit admission owner."""
+) -> tuple[ProcessGridRequest, ...]:
+    """List the process supports the explicit admission owner covers, in state order."""
     required: jax.sharding.Sharding | None = None
     all_params = {**phase.resolved_fixed_params, **regime_params}
-    resolved: dict[StateName, FloatND] = {}
-    for name, spec in phase.grids.items():
+    requests: list[ProcessGridRequest] = []
+    for name in phase._base_state_action_space.state_names:  # noqa: SLF001 - shared phase-support data contract
+        spec = phase.grids.get(name)
         if (
-            name not in phase._base_state_action_space.states  # noqa: SLF001 - shared phase-support data contract
-            or not isinstance(spec, _ContinuousStochasticProcess)
+            not isinstance(spec, _ContinuousStochasticProcess)
             or not spec.params_to_pass_at_runtime
             or not process_grid_resolver.supports(spec)
             or any(
@@ -770,17 +767,43 @@ def resolve_phase_process_grids(
                 if plan is None
                 else jax.sharding.NamedSharding(plan.mesh, jax.sharding.PartitionSpec())
             )
-        resolved[name] = process_grid_resolver(
-            spec=spec,
-            required=required,
-            parameters=frozendict(
-                {
-                    param: cast("ScalarFloat", all_params[f"{name}__{param}"])
-                    for param in spec.params_to_pass_at_runtime
-                }
-            ),
+        requests.append(
+            ProcessGridRequest(
+                name=name,
+                spec=spec,
+                required=required,
+                parameters=frozendict(
+                    {
+                        param: cast("ScalarFloat", all_params[f"{name}__{param}"])
+                        for param in spec.params_to_pass_at_runtime
+                    }
+                ),
+            )
         )
-    return frozendict(resolved)
+    return tuple(requests)
+
+
+def resolve_phase_process_grids(
+    *,
+    phase: PhaseSupport,
+    regime_params: FlatRegimeParams,
+    process_grid_resolver: ProcessGridResolver,
+) -> frozendict[StateName, FloatND]:
+    """Resolve only process producers covered by the explicit admission owner."""
+    return frozendict(
+        {
+            request.name: process_grid_resolver(
+                spec=request.spec,
+                required=request.required,
+                parameters=request.parameters,
+            )
+            for request in phase_process_grid_requests(
+                phase=phase,
+                regime_params=regime_params,
+                process_grid_resolver=process_grid_resolver,
+            )
+        }
+    )
 
 
 def phase_state_action_space(

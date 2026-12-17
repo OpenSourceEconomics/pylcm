@@ -274,7 +274,7 @@ def test_every_out_of_domain_code_is_rejected(
             frozendict(solution.replay_artifacts) | frozendict({ref: malformed_policy})
         ),
     )
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(InvalidSimulationInputError):
         model.simulate(
             params=_PARAMS,
@@ -328,7 +328,7 @@ def test_axis_and_action_identity_mutations_are_rejected(
             frozendict(solution.replay_artifacts) | frozendict({ref: malformed_policy})
         ),
     )
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(InvalidSimulationInputError):
         model.simulate(
             params=_PARAMS,
@@ -364,7 +364,7 @@ def test_ordinary_egm_model_authority_rejects_self_consistent_row_mutations(
     else:
         malformed_policy = _astype_egm_policy(policy=policy, dtype=jnp.float16)
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"mismatched_payload|artifact payloads cannot be detached",
@@ -455,7 +455,7 @@ def test_nested_egm_authority_rejects_coherent_recursive_and_role_mutations(
             ),
         )
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"mismatched_payload|artifact payloads cannot be detached",
@@ -493,7 +493,7 @@ def test_nested_egm_authority_rejects_changed_adaptive_outer_coordinate(
         adjuster=replace(policy.adjuster, outer_nodes=malformed_nodes),
     )
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"mismatched_payload|artifact payloads cannot be detached",
@@ -518,7 +518,7 @@ def test_nested_egm_authority_requires_exact_recursive_container_types(
     model, solution, ref, policy = adaptive_authority_fixture
     malformed_policy = replace(policy, keeper=_as_egm_subclass(policy.keeper))
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"mismatched_payload|artifact payloads cannot be detached",
@@ -548,7 +548,7 @@ def test_finite_nnbegm_rejects_payload_owned_inverse_coefficient(
         coefficient=coefficient,
     )
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"mismatched_payload|artifact payloads cannot be detached",
@@ -578,7 +578,7 @@ def test_nested_nnbegm_rejects_payload_owned_inverse_coefficient(
         coefficient=coefficient,
     )
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"mismatched_payload|artifact payloads cannot be detached",
@@ -647,7 +647,7 @@ def test_finite_nnbegm_rejects_legal_but_model_wrong_candidate_metadata(
         )
         malformed_policy = replace(policy, n_keeper_candidates=alternate)
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"mismatched_payload|artifact payloads cannot be detached",
@@ -699,7 +699,7 @@ def test_simulation_policy_identity_and_channel_are_model_owned(
         )
         match = "wrong channels"
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(InvalidSimulationInputError, match=match):
         model.simulate(
             params=_PARAMS,
@@ -749,7 +749,7 @@ def test_co_mutated_value_shape_and_axis_schema_is_rejected_before_forward(
         metadata=replace(solution.metadata, value_schemas=frozendict(schemas)),
     )
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(InvalidSimulationInputError, match=r"shape|axis_names"):
         model.simulate(
             params=_PARAMS,
@@ -781,7 +781,7 @@ def test_solution_metadata_versions_require_exact_int(
     malformed = replace(solution)
     object.__setattr__(malformed, "metadata", malformed_metadata)
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(InvalidSimulationInputError):
         model.simulate(
             params=_PARAMS,
@@ -809,7 +809,7 @@ def test_solution_identity_strings_require_exact_str(
     malformed = replace(solution)
     object.__setattr__(malformed, "metadata", malformed_metadata)
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(InvalidSimulationInputError):
         model.simulate(
             params=_PARAMS,
@@ -848,7 +848,7 @@ def test_builtin_artifact_key_schema_version_requires_exact_int(
     malformed = replace(solution)
     object.__setattr__(malformed, "replay_artifacts", bad_store)
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(InvalidSimulationInputError):
         model.simulate(
             params=_PARAMS,
@@ -872,7 +872,7 @@ def test_solution_result_requires_exact_artifact_store_types(
     malformed = replace(solution)
     object.__setattr__(malformed, field, bad_store)
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(InvalidSimulationInputError):
         model.simulate(
             params=_PARAMS,
@@ -896,7 +896,7 @@ def test_alternating_project_store_is_rejected_before_projection(
     malformed = replace(solution)
     object.__setattr__(malformed, "replay_artifacts", bad_store)
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(InvalidSimulationInputError):
         model.simulate(
             params=_PARAMS,
@@ -919,7 +919,7 @@ def test_nnbegm_replay_metadata_and_capability_require_exact_runtime_types(
     assert bad_value == policy.state_names
     object.__setattr__(malformed_policy, "state_names", bad_value)
 
-    monkeypatch.setattr(model_module, "simulate", _must_not_run)
+    monkeypatch.setattr(model_module, "simulate_with_progress", _must_not_run)
     with pytest.raises(InvalidSimulationInputError):
         model.simulate(
             params=_PARAMS,

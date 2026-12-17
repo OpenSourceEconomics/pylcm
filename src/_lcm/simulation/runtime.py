@@ -462,13 +462,16 @@ class SimulationRuntime:
         wave: CompilationWave,
         label: str,
         wait: bool = False,
-    ) -> ShapeDtypePytree:
+    ) -> tuple[CompilationWave, ShapeDtypePytree]:
         """Lower an abstract candidate into `wave` and return its output descriptors.
 
         The wave compiles it off the calling thread and publishes the executable
         to the shared compiler cache when it closes. A candidate already in the
         cache is not lowered again. With `wait`, the descriptors are the compiled
         executable's, carrying the shardings the compiler chose.
+
+        Returns:
+            The wave with the candidate added, and its output descriptors.
         """
         materialized = _materialize_abstract(
             runtime=self,
@@ -482,7 +485,7 @@ class SimulationRuntime:
         )
         cached = self._cache.get(key)
         if cached is not None:
-            return cast("jax.stages.Compiled", cached.executable).out_info
+            return wave, cast("jax.stages.Compiled", cached.executable).out_info
         compiler = _SimulationCandidateCompiler(
             program=materialized,
             enable_jit=self.enable_jit,

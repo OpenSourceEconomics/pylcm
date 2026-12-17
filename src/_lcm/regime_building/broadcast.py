@@ -154,7 +154,9 @@ def merge_model_slots(
             regime masks a name no model-level slot provides.
 
     """
-    errors: list[str] = []
+    # Filed by regime: the message lists them by regime name, whatever the
+    # order the regimes were written in.
+    errors_by_regime: dict[RegimeName, tuple[str, ...]] = {}
     merged_regimes: dict[RegimeName, UserRegime] = {}
     broadcast_variables: dict[RegimeName, frozenset[StateOrActionName]] = {}
     resolved_outputs: set[FunctionName] = set()
@@ -234,22 +236,20 @@ def merge_model_slots(
             actions=actions,
             constraints=constraints,
             readers=(
-                *functions.values(),
-                *constraints.values(),
-                *state_transitions.values(),
+                *(functions[name] for name in sorted(functions)),
+                *(constraints[name] for name in sorted(constraints)),
+                *(state_transitions[name] for name in sorted(state_transitions)),
             ),
         )
-        errors.extend(
-            (
-                *function_errors,
-                *constraint_errors,
-                *state_errors,
-                *state_transition_errors,
-                *action_errors,
-                *pin_errors,
-            )
+        errors_by_regime[regime_name] = (
+            *function_errors,
+            *constraint_errors,
+            *state_errors,
+            *state_transition_errors,
+            *action_errors,
+            *pin_errors,
         )
-        if not errors:
+        if not any(errors_by_regime.values()):
             defined = set(functions) | set(constraints)
             duplicate = set(output_only_functions) & set(
                 user_regime.output_only_functions
@@ -292,8 +292,13 @@ def merge_model_slots(
                 & (set(merged.states) | set(merged.actions))
             )
 
+    errors = tuple(
+        message
+        for regime_name in sorted(errors_by_regime)
+        for message in errors_by_regime[regime_name]
+    )
     if errors:
-        raise ModelInitializationError(format_messages(tuple(errors)))
+        raise ModelInitializationError(format_messages(errors))
     missing_outputs = set(output_only_functions) - resolved_outputs
     if missing_outputs:
         raise ModelInitializationError(
@@ -1521,7 +1526,7 @@ def _merge_one_slot(
 
     """
     errors: list[str] = []
-    for name, value in regime_slot.items():
+    for name, value in sorted(regime_slot.items()):
         if value is None:
             if name not in model_slot:
                 errors.append(

@@ -35,7 +35,7 @@ def test_flat_continuation_publishes_the_corner_envelope_not_an_all_nan_row() ->
     it the budget slopes. A constant continuation makes consuming everything
     optimal in both, so the value is the no-save corner's throughout.
     """
-    value, _marginal, policy = nbegm_multi_interval_step(
+    (value, _marginal, policy), _ = nbegm_multi_interval_step(
         next_value=NEXT_VALUE,
         next_marginal=NEXT_MARGINAL,
         liquid_grid=LIQUID_GRID,

@@ -69,7 +69,7 @@ def _walk(
         proposals.append(dict(widths))
         verdict = admitted(widths)
         reservation = _ADMITTED_BYTES if verdict else _REFUSED_BYTES
-        selector.record(
+        selector = selector.record(
             widths=widths,
             reservation_bytes=reservation,
             resident_bytes=0,

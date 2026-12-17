@@ -28,6 +28,7 @@ from _lcm.execution.value_transfer import (
     classify_value_transfer,
     resolve_value_transfer,
 )
+from _lcm.solution.diagnostic_rows import _DiagnosticRow
 from _lcm.typing import PeriodToRegimeToVArr, ReadOnlyHostArray, RegimeName, StateName
 from lcm.typing import ValueND
 
@@ -47,6 +48,45 @@ class AgentGroupingRoute:
 
     value_axis_names: frozendict[RegimeName, tuple[StateName, ...]]
     """Per regime, the axes of its stored value in stored order."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class ComponentProgress[R]:
+    """What the codes acquired so far add up to, carried by the simulation loop.
+
+    The loop hands it to each `acquire` and takes the next one back from each
+    `release`; the source that solves its codes reports it once, at the end or
+    when a code fails.
+    """
+
+    codes: tuple[int, ...] = ()
+    """Codes solved so far, in the order they were solved."""
+
+    feasibility: frozendict[_DiagnosticRow, tuple[int, int]] = frozendict()
+    """Empty-set and other-Inf counts of those codes, summed per row."""
+
+    host_to_device_bytes: int = 0
+    """Bytes of retained blocks placed back on the devices so far."""
+
+    retained: frozendict[int, R] = frozendict()
+    """What the source that retains its codes holds of each code released so far."""
+
+
+@dataclass(frozen=True, kw_only=True, eq=False)
+class AcquiredComponent:
+    """One code's values on the device, held by the loop until released."""
+
+    code: int
+    """The code."""
+
+    stored_values: PeriodToRegimeToVArr
+    """The code's values on the device, by period and regime."""
+
+    read_back: bool
+    """Whether the values are copies uploaded from blocks already retained."""
+
+    progress: ComponentProgress
+    """The progress with this code's acquisition added."""
 
 
 @runtime_checkable
@@ -72,19 +112,23 @@ class ComponentValueSource(Protocol):
         """
         ...
 
-    def acquire(self, *, code: int) -> PeriodToRegimeToVArr:
+    def acquire(self, *, code: int, progress: ComponentProgress) -> AcquiredComponent:
         """Return the code's values on the device, by period and regime."""
         ...
 
-    def release(self, *, code: int) -> None:
+    def release(self, *, acquired: AcquiredComponent) -> ComponentProgress:
         """Finish with the code's values once its agents are simulated."""
         ...
 
-    def abandon(self, *, code: int) -> None:
+    def abandon(self, *, acquired: AcquiredComponent) -> None:
         """Delete the code's device values after its simulation failed."""
         ...
 
-    def values(self) -> PeriodToRegimeToVArr:
+    def flush_feasibility_warnings(self, *, progress: ComponentProgress) -> None:
+        """Log the counts of the codes solved, once, when no value store is read."""
+        ...
+
+    def values(self, *, progress: ComponentProgress) -> PeriodToRegimeToVArr:
         """Return the complete logical value store, once every code is released."""
         ...
 

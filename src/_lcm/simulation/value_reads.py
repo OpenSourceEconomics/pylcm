@@ -354,8 +354,8 @@ class PeriodSimulationReads:
         overlap to the residency accountant.
         """
         values = (
-            *self.source_values.values(),
-            *self.copied_values.values(),
+            *self.source_values.values(),  # noqa: MOR002 - identity-deduplicated live arrays for accounting
+            *self.copied_values.values(),  # noqa: MOR002 - identity-deduplicated live arrays for accounting
             *self.pending_outputs,
         )
         return tuple(

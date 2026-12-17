@@ -315,7 +315,10 @@ hand. The output law still names a physical value. Because the target's value fu
 is stored on the process's nodes, that value reaches the continuation as its
 coefficients in the node basis — the hat weights of linear interpolation. Naming a node
 reads that node alone; naming a point between nodes reads the linear interpolation of
-the target's value function, which is the only reading its nodes support.
+the target's value function, which is the only reading its nodes support. Those weights
+are not probabilities, so they never enter the lottery a certainty equivalent is taken
+over: see
+[Preference aggregation](../methods/preferences.md#interpolation-is-not-a-lottery).
 
 The output law displaces the process's own law on that edge, so the correlation the
 kernel imposes is what the target is entered at. The support is the contract: a value

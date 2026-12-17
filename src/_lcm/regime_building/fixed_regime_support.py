@@ -318,15 +318,15 @@ def _trim_joint_transitions(
     )
     omitted = _RemovedDeclarations()
     # Sorted, so that the first refusal among the omitted kernels is the same in
-    # every process.
+    # every process and for every written order.
     for target in sorted(removed & regime.joint_transitions.keys()):
-        for kernel_name, raw in regime.joint_transitions[target].items():
+        for kernel_name, raw in sorted(regime.joint_transitions[target].items()):
             for side, kernel in _joint_kernels(raw):
                 roles = [
                     ((target, kernel_name, "probabilities"), kernel.probabilities),
                     *(
                         ((target, f"next_{output}"), func)
-                        for output, func in kernel.outputs.items()
+                        for output, func in sorted(kernel.outputs.items())
                     ),
                 ]
                 if is_user_function(kernel.support):

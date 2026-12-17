@@ -964,7 +964,7 @@ def _frozen_dataclass_layout(  # noqa: C901, PLR0911, PLR0912
     ):
         return None
     field_names: list[str] = []
-    for key, field_info in dataclass_fields.items():
+    for key, field_info in dataclass_fields.items():  # noqa: MOR002 - dataclass field declaration order, read without attribute hooks
         if (
             type(key) is not str
             or type(field_info) is not dataclasses.Field

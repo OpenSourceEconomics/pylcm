@@ -75,10 +75,12 @@ class _MockRegime(Regime):
     def __init__(
         self,
         *,
+        regime_id: int,
         solution: _MockSolutionPhase,
         gated_edges: frozendict[RegimeName, _MockEdge],
         members: tuple[str, ...] = ("self",),
     ) -> None:
+        object.__setattr__(self, "regime_id", regime_id)
         object.__setattr__(self, "solution", solution)
         object.__setattr__(self, "gated_edges", gated_edges)
         object.__setattr__(self, "members", members)
@@ -107,14 +109,17 @@ def _two_sources_one_target() -> frozendict[str, Regime]:
     return frozendict(
         {
             "source_a": _MockRegime(
+                regime_id=0,
                 solution=_MockSolutionPhase(states=stateless),
                 gated_edges=frozendict({"shared_target": _edge()}),
             ),
             "source_b": _MockRegime(
+                regime_id=1,
                 solution=_MockSolutionPhase(states=stateless),
                 gated_edges=frozendict({"shared_target": _edge()}),
             ),
             "shared_target": _MockRegime(
+                regime_id=2,
                 solution=_MockSolutionPhase(
                     states=target_states, state_names=("wealth",)
                 ),
@@ -213,6 +218,7 @@ def test_the_trailing_axis_is_the_edges_own_channel_count() -> None:
     """
     regimes = dict(_two_sources_one_target())
     regimes["source_a"] = _MockRegime(
+        regime_id=0,
         solution=_MockSolutionPhase(states=frozendict({})),
         gated_edges=frozendict({"shared_target": _edge(n_components=2)}),
         members=("f", "m"),

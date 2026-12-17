@@ -10,6 +10,7 @@ import contextvars
 import functools
 import threading
 from collections.abc import Callable, Hashable
+from dataclasses import dataclass
 from typing import Self, cast
 
 import jax
@@ -23,9 +24,8 @@ from _lcm.bellman_compiler.frontend.context import (
     NotRepresentable,
 )
 from _lcm.bellman_compiler.frontend.functions import current_group_params
-from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import Period, VarName, carries_member_axis
-from _lcm.bellman_compiler.ir.params import FlatParamsLevel, FlatParamsView
+from _lcm.bellman_compiler.ir.params import FlatParamsLevel, FlatParamsView, Params
 from _lcm.bellman_compiler.solver.admission import (
     CompiledGroup,
     PlanOptions,
@@ -34,9 +34,9 @@ from _lcm.bellman_compiler.solver.admission import (
 )
 from _lcm.bellman_compiler.solver.composition import (
     Built,
+    SolveGrids,
     reached_regimes,
     root_weights,
-    solving_on,
 )
 from _lcm.bellman_compiler.solver.composition import build as build_composition
 from _lcm.bellman_compiler.solver.composition import (
@@ -59,6 +59,7 @@ from _lcm.typing import (
     QualifiedName,
     ShapeDtypePytree,
 )
+from _lcm.utils.shared_cache import SharedCache
 from lcm.exceptions import UnsupportedModelError
 from lcm.typing import (
     FloatND,
@@ -102,11 +103,34 @@ def _shapes(flat_params: FlatParamsView) -> FlatParamsShapes:
     )
 
 
+@dataclass(frozen=True, kw_only=True, eq=False)
+class _CompiledGroup:
+    """What compiling a group yields: its front-end view and its admitted program."""
+
+    ctx: ModelContext
+    """The front end's view of the group."""
+
+    program: codegen.Program
+    """The admitted program; the root's program for a composition action."""
+
+    group: CompiledGroup | None
+    """The admitted plan, for a group without a composition action."""
+
+    composition: Built | None
+    """The composition action's problems, for a regime that declares one."""
+
+    v_rank: frozendict[RegimeName, int]
+    """Per target, the rank of V' as the programs read it."""
+
+
 class LazyGroupProgram:
     """One period group's program: lowered, planned and admitted at its first trace.
 
     pylcm requires the periods it groups under one key to reach one callable object,
-    so every period of the group shares this instance.
+    so every period of the group shares this instance. Binding fixed parameters or
+    every regime's context returns another instance, built once per binding and
+    shared by every period that asks for it. The compiled program is built once per
+    instance, at its first trace, and held in a cache.
     """
 
     def __init__(
@@ -116,6 +140,8 @@ class LazyGroupProgram:
         periods: tuple[int, ...],
         targets: tuple[RegimeName, ...],
         verbose: bool,
+        fixed_flat_params: FlatParams = frozendict({}),
+        contexts: frozendict[RegimeName, SolverBuildContext] | None = None,
     ) -> None:
         self.build = build
         self.periods = periods
@@ -127,20 +153,26 @@ class LazyGroupProgram:
             build.user_regimes[build.regime_name].members
         )
         """Whether the regime has several members: its value keeps their axis."""
-        self.fixed_flat_params: FlatParams = frozendict({})
+        self.fixed_flat_params = fixed_flat_params
         """The model's fixed flat parameters, by regime and under `edges` by regime."""
         # the targets' grids as this group reads them, at build (outside any trace)
         self.target_grids = target_grid_values(build=build, period=periods[0])
-        self.group: CompiledGroup | None = None
-        self.ctx: ModelContext | None = None
-        """The front end's view of the group, once compiled."""
-        self.program: codegen.Program | None = None
-        self.v_rank: frozendict[RegimeName, int] = frozendict()
-        self.contexts: frozendict[RegimeName, SolverBuildContext] | None = None
+        self.contexts = contexts
         """Every regime's build context, for a regime with a composition action."""
-        self.composition: Built | None = None
-        self.by_period: frozendict[int, LazyGroupProgram] | None = None
-        """Per period, the program of the periods whose composition problems agree."""
+        self._compiled: SharedCache[tuple[()], _CompiledGroup] = SharedCache()
+        """The compiled group, built at the first trace; a copy or pickle drops it."""
+        self._with_fixed: SharedCache[int, tuple[FlatParams, LazyGroupProgram]] = (
+            SharedCache()
+        )
+        """Per bound parameters object, the instance binding it."""
+        self._by_period: SharedCache[
+            int,
+            tuple[
+                frozendict[RegimeName, SolverBuildContext],
+                frozendict[int, LazyGroupProgram],
+            ],
+        ] = SharedCache()
+        """Per contexts object, the program of each period's agreeing periods."""
         self.__name__ = f"factored_{build.regime_name}_{periods[0]}_{periods[-1]}"
 
     @property
@@ -163,17 +195,42 @@ class LazyGroupProgram:
         )
         return frozendict({**own, **edges.get(regime, frozendict())})
 
-    def __getstate__(self) -> dict[str, object]:  # noqa: PAN001, IMM001 - the instance's own attributes, of every type; pickle's protocol takes a dict
-        """Pickle the group's declaration; its lowered program is rebuilt on demand.
-
-        A solve snapshot pickles the model. The lowered program holds traced jaxprs,
-        which do not pickle, and is a cache the first call rebuilds from shapes.
-        """
-        state = dict(self.__dict__)
-        state.update(
-            group=None, ctx=None, program=None, composition=None, v_rank=frozendict()
+    def _derived(
+        self,
+        *,
+        periods: tuple[int, ...],
+        fixed_flat_params: FlatParams,
+        contexts: frozendict[RegimeName, SolverBuildContext] | None,
+    ) -> LazyGroupProgram:
+        """Return a fresh instance of this group's declaration with other bindings."""
+        return type(self)(
+            build=self.build,
+            periods=periods,
+            targets=self.targets,
+            verbose=self.verbose,
+            fixed_flat_params=fixed_flat_params,
+            contexts=contexts,
         )
-        return state
+
+    def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> LazyGroupProgram:
+        """Return the instance that binds `fixed_flat_params`, one per bound object.
+
+        Every period of the group asks with the same parameters object, so every
+        period reaches the same instance.
+        """
+        _, bound = self._with_fixed.get_or_build(
+            key=id(fixed_flat_params),
+            build=lambda: (
+                fixed_flat_params,
+                self._derived(
+                    periods=self.periods,
+                    fixed_flat_params=fixed_flat_params,
+                    contexts=self.contexts,
+                ),
+            ),
+            accept=lambda entry: entry[0] is fixed_flat_params,
+        )
+        return bound
 
     def with_fixed(self, flat_params: FlatParamsView) -> FlatParamsView:
         """Return the parameters the program reads: the model's fixed ones included.
@@ -226,26 +283,30 @@ class LazyGroupProgram:
         same targets, age-specialized functions, state nodes, target grids and current
         shocks. Periods that differ in any of these get a program of their own.
         """
-        if self.by_period is None:
-            groups: dict[Hashable, list[int]] = {}
-            for p in self.periods:
-                key = self._composition_signature(contexts=contexts, period=p)
-                groups.setdefault(key, []).append(p)
-            if len(groups) == 1:
-                self.by_period = frozendict.fromkeys(self.periods, self)
-            else:
-                by_period: dict[int, LazyGroupProgram] = {}
-                for periods in groups.values():
-                    split = type(self)(
-                        build=self.build,
-                        periods=tuple(periods),
-                        targets=self.targets,
-                        verbose=self.verbose,
-                    )
-                    split.fixed_flat_params = self.fixed_flat_params
-                    by_period.update(dict.fromkeys(periods, split))
-                self.by_period = frozendict(by_period)
-        return cast("Self", self.by_period[period])
+        _, by_period = self._by_period.get_or_build(
+            key=id(contexts),
+            build=lambda: (contexts, self._split(contexts=contexts)),
+            accept=lambda entry: entry[0] is contexts,
+        )
+        return cast("Self", by_period[period])
+
+    def _split(
+        self, *, contexts: frozendict[RegimeName, SolverBuildContext]
+    ) -> frozendict[int, LazyGroupProgram]:
+        """Return, per period, one instance for the periods whose problems agree."""
+        groups: dict[Hashable, list[int]] = {}
+        for p in self.periods:
+            key = self._composition_signature(contexts=contexts, period=p)
+            groups.setdefault(key, []).append(p)
+        by_period: dict[int, LazyGroupProgram] = {}
+        for periods in groups.values():
+            split = self._derived(
+                periods=tuple(periods),
+                fixed_flat_params=self.fixed_flat_params,
+                contexts=contexts,
+            )
+            by_period.update(dict.fromkeys(periods, split))
+        return frozendict(by_period)
 
     def _composition_signature(
         self, *, contexts: frozendict[RegimeName, SolverBuildContext], period: int
@@ -265,12 +326,11 @@ class LazyGroupProgram:
     def read_targets(
         self, contexts: frozendict[RegimeName, SolverBuildContext]
     ) -> tuple[RegimeName, ...]:
-        """Attach every regime's context; return the targets the group reads.
+        """Return the targets the group reads, under every regime's context.
 
         A composition action's rule solves its destinations' problems, which read
         their own targets' next-period values.
         """
-        self.contexts = contexts
         reads = set(self.targets)
         for regime in reached_regimes(
             regime=self.build.regime_name, user_regimes=self.build.user_regimes
@@ -299,9 +359,9 @@ class LazyGroupProgram:
             period=self.periods[0],
         )
 
-    def _read_ranks(self, ctx: ModelContext) -> None:
-        """Record V' as the programs read it: the target's states, one axis each."""
-        self.v_rank = frozendict(
+    def _read_ranks(self, ctx: ModelContext) -> frozendict[RegimeName, int]:
+        """Return V' as the programs read it: the target's states, one axis each."""
+        return frozendict(
             {
                 t: len(spec.shape)
                 for t, spec in codegen.v_specs(ctx=ctx, targets=self.targets).items()
@@ -311,6 +371,7 @@ class LazyGroupProgram:
     def _law_invalid(
         self,
         *,
+        ctx: ModelContext,
         period: Period,
         age: ValueND,
         flat_params: FlatParamsView,
@@ -323,13 +384,13 @@ class LazyGroupProgram:
         solve then, and so does this kernel. Traced inside the group's program, so the
         flag leaves the device with the value.
         """
-        ctx = self.ctx
-        plan = ctx.current_plan if ctx is not None else None
-        if ctx is None or plan is None:
+        plan = ctx.current_plan
+        if plan is None:
             return jnp.zeros((), dtype=bool)
         names = tuple(sorted(n for n in plan.state_inputs if n in states))
-        with params.runtime(flat_params):
-            group_params = current_group_params(ctx=ctx, plan=plan)
+        group_params = current_group_params(
+            ctx=ctx, plan=plan, params=Params(flat=flat_params)
+        )
 
         def valid_at(point: frozendict[VarName, ValueND]) -> ValueND:
             _, _, valid = plan.realise_nodes(
@@ -348,10 +409,9 @@ class LazyGroupProgram:
         )
         return ~jnp.all(jax.vmap(valid_at)(points))
 
-    def compile(self, flat_params: FlatParamsShapes) -> None:
+    def compile(self, flat_params: FlatParamsShapes) -> _CompiledGroup:
         """Lower, plan and admit the group from the parameters' shapes."""
         ctx = self._context(flat_params)
-        self.ctx = ctx
         log = log_progress if self.verbose else None
         regime = self.build.regime_name
         if log:
@@ -367,7 +427,7 @@ class LazyGroupProgram:
                 )
                 raise RuntimeError(msg)
             try:
-                self.composition = build_composition(
+                composition = build_composition(
                     root_ctx=ctx,
                     contexts=self.contexts,
                     fixed=frozendict(
@@ -383,9 +443,13 @@ class LazyGroupProgram:
                 raise _over_budget(regime=regime, error=e) from e
             # the stay problem's plan: pylcm simulates the composition action with
             # its own queries, which read only the values
-            self.program = self.composition.root.program
-            self._read_ranks(ctx)
-            return
+            return _CompiledGroup(
+                ctx=ctx,
+                program=composition.root.program,
+                group=None,
+                composition=composition,
+                v_rank=self._read_ranks(ctx),
+            )
         try:
             group = compile_group(
                 ctx=ctx,
@@ -399,13 +463,18 @@ class LazyGroupProgram:
             raise UnsupportedModelError(regime=regime, reason=str(e)) from e
         except MemoryError as e:
             raise _over_budget(regime=regime, error=e) from e
-        self.group = group
-        self.program = codegen.emit(group.plan)
-        self._read_ranks(ctx)
+        compiled = _CompiledGroup(
+            ctx=ctx,
+            program=codegen.emit(group.plan),
+            group=group,
+            composition=None,
+            v_rank=self._read_ranks(ctx),
+        )
         if log:
             log(f"  admitted {group.plan.schedule.describe()}, {group.plan.admission}")
+        return compiled
 
-    def ensure_compiled(self, flat_params: FlatParamsView) -> None:
+    def ensure_compiled(self, flat_params: FlatParamsView) -> _CompiledGroup:
         """Compile the group once, outside any trace, from the parameters' shapes.
 
         pylcm calls the program while tracing its own, where every JAX operation (even
@@ -413,31 +482,23 @@ class LazyGroupProgram:
         programs of their own, so they run on a thread of their own: JAX's trace state
         is per thread. Only shapes cross over.
         """
-        if self.program is None:
-            # a construct the lowering does not represent raises `NotRepresentable`
-            # where it is recognised, which `compile` reports as a refusal; any other
-            # error is a bug and propagates as it is
-            _run_outside_trace(
+        # a construct the lowering does not represent raises `NotRepresentable`
+        # where it is recognised, which `compile` reports as a refusal; any other
+        # error is a bug and propagates as it is
+        return self._compiled.get_or_build(
+            key=(),
+            build=functools.partial(
+                _run_outside_trace,
                 functools.partial(
                     self.compile, flat_params=_shapes(self.with_fixed(flat_params))
-                )
-            )
+                ),
+            ),
+        )
 
-    def _composed(
-        self,
-        *,
-        period: Period,
-        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
-        flat_params: FlatParamsView,
-        grids: frozendict[VarName, ValueND],
-    ) -> FloatND:
-        with solving_on(regime=self.build.regime_name, grids=grids):
-            return _composed_value(
-                built=cast("Built", self.composition),
-                period=period,
-                next_regime_to_V_arr=next_regime_to_V_arr,
-                flat_params=flat_params,
-            )
+    @property
+    def compiled(self) -> _CompiledGroup | None:
+        """The compiled group, or `None` before the group's first trace."""
+        return self._compiled.get(())
 
     def __call__(
         self,
@@ -449,29 +510,33 @@ class LazyGroupProgram:
         **grids: ValueND,
     ) -> tuple[FloatND, ScalarBool]:
         """Return the group's value and whether the current shocks' law is invalid."""
-        self.ensure_compiled(flat_params)
+        compiled = self.ensure_compiled(flat_params)
         flat_params = self.with_fixed(flat_params)
-        if self.program is None:
-            msg = f"{self.__name__}: no admitted program"
-            raise RuntimeError(msg)
         invalid = self._law_invalid(
-            period=period, age=age, flat_params=flat_params, states=frozendict(grids)
+            ctx=compiled.ctx,
+            period=period,
+            age=age,
+            flat_params=flat_params,
+            states=frozendict(grids),
         )
-        if self.composition is not None:
-            value = self._composed(
+        if compiled.composition is not None:
+            value = _composed_value(
+                built=compiled.composition,
                 period=period,
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 flat_params=flat_params,
-                grids=frozendict(grids),
+                solve_grids=SolveGrids(
+                    regime=self.build.regime_name, grids=frozendict(grids)
+                ),
             )
             return (value if self.collective else value[..., None]), invalid
         v_next = frozendict(
             {
-                t: codegen.without_members_axis(v=v, rank=self.v_rank[t], target=t)
+                t: codegen.without_members_axis(v=v, rank=compiled.v_rank[t], target=t)
                 for t, v in next_regime_to_V_arr.items()
             }
         )
-        value = self.program(
+        value = compiled.program(
             period=period,
             age=age,
             next_regime_to_V_arr=v_next,
@@ -489,15 +554,23 @@ def _composed_value(
     period: Period,
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     flat_params: FlatParamsView,
+    solve_grids: SolveGrids,
 ) -> FloatND:
     """Return the root's value under its composition action's rule."""
     values, defined = built.answer(
-        period=period, v_next=next_regime_to_V_arr, flat_params=flat_params
+        period=period,
+        v_next=next_regime_to_V_arr,
+        flat_params=flat_params,
+        solve_grids=solve_grids,
     )
     ir = built.root.ir
     if CURRENT_DRAW in ir.keep:
-        with params.runtime(flat_params):
-            weights = root_weights(root=built.root, period=period)
+        weights = root_weights(
+            root=built.root,
+            period=period,
+            solve_grids=solve_grids,
+            params=Params(flat=flat_params),
+        )
         value = composition_expectation(
             values=values,
             defined=defined,
@@ -509,19 +582,21 @@ def _composed_value(
     return value if ir.collective else value[..., 0]
 
 
-def _run_outside_trace(fn: Callable[[], None]) -> None:
-    """Run `fn()` on a fresh thread (no JAX trace active there), re-raising."""
-    errors: list[BaseException] = []
+def _run_outside_trace[T](fn: Callable[[], T]) -> T:
+    """Run `fn()` on a fresh thread (no JAX trace active there); return or re-raise."""
+    outcome: list[tuple[T] | BaseException] = []
     ctx = contextvars.copy_context()
 
     def target() -> None:
         try:
-            ctx.run(fn)
+            outcome.append((ctx.run(fn),))
         except BaseException as e:  # noqa: BLE001 - re-raised on the calling thread
-            errors.append(e)
+            outcome.append(e)
 
     thread = threading.Thread(target=target, name="factored-grid-search-lowering")
     thread.start()
     thread.join()
-    if errors:
-        raise errors[0]
+    (result,) = outcome
+    if isinstance(result, BaseException):
+        raise result
+    return result[0]

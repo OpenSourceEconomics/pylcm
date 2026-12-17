@@ -33,8 +33,13 @@ from jax.extend.core import ClosedJaxpr, Jaxpr, JaxprEqn, Var, jaxpr_as_fun
 from jax.extend.core import Literal as JaxprLiteral
 from numpy.typing import DTypeLike
 
-from _lcm.bellman_compiler.ir import params
-from _lcm.bellman_compiler.ir.params import ParamValue
+from _lcm.bellman_compiler.ir.params import (
+    ParamAddress,
+    Params,
+    ParamValue,
+    addresses_of,
+    call,
+)
 from _lcm.typing import ArgumentTree, ReferenceName
 from lcm.typing import ValueND
 
@@ -295,6 +300,7 @@ def analyze(
     fn: Callable[..., ArgumentTree],
     inputs: frozenset[ReferenceName],
     dtypes: frozendict[ReferenceName, InputSpec],
+    params: Params,
     opaque: bool = False,
 ) -> Facts:
     """Trace `fn` with scalar inputs and derive its facts.
@@ -306,13 +312,15 @@ def analyze(
             other argument (parameters, `period`) is treated as a parameter.
         dtypes: The dtype of each argument, or its node shape when the argument is
             a structured node; float where missing.
+        params: The parameters the trace reads; the array-valued ones `fn`
+            declares become inputs of the trace.
         opaque: Whether to keep only the body's dependence.
 
     Returns:
         The facts of the body.
     """
     signature = tuple(inspect.signature(fn).parameters)
-    closed, param_keys = trace(fn=fn, signature=signature, dtypes=dtypes)
+    closed, param_keys = trace(fn=fn, signature=signature, dtypes=dtypes, params=params)
     in_abstract: list[Abstract] = []
     invars: dict[ReferenceName, Var] = {}
     position = 0
@@ -401,29 +409,23 @@ def trace(
     fn: Callable[..., ArgumentTree],
     signature: tuple[ReferenceName, ...],
     dtypes: frozendict[ReferenceName, InputSpec],
+    params: Params,
 ) -> tuple[ClosedJaxpr, tuple[ParamKey, ...]]:
     """Trace `fn` with scalar inputs; runtime parameters become trailing jaxpr inputs.
 
-    A parameter read through `params.get` would otherwise enter the jaxpr as a constant
+    A parameter read from `params` as it stands would enter the jaxpr as a constant
     with its value at lowering, and anything evaluated from the jaxpr (additive pieces,
-    stay/switch values) would keep that value forever. So the body is traced once to
-    record which parameters it reads, and again with those as inputs. A structured
-    node (`NodeShape`) is fed as its pytree, one jaxpr input per leaf.
+    stay/switch values) would keep that value forever. So the parameters `fn` declares
+    (its `addresses`) are the trace's inputs, read in their place. A structured node
+    (`NodeShape`) is fed as its pytree, one jaxpr input per leaf.
 
     Returns:
         The closed jaxpr and the (regime, key) of each trailing input.
     """
     avals = [example_input(dtypes.get(a)) for a in signature]
-
-    def call(*values: ArgumentTree) -> ArgumentTree:
-        return fn(**dict(zip(signature, values, strict=True)))
-
-    if params.current() is None:
-        return jax.make_jaxpr(call)(*avals), ()
-    with params.recording() as seen:
-        jax.make_jaxpr(call)(*avals)
-    keys, specs = [], []
-    for k in seen.addresses:
+    keys: list[ParamAddress] = []
+    specs = []
+    for k in addresses_of(fn):
         value = params.get(regime=k[0], key=k[1])
         leaves = jax.tree.leaves(value)
         if leaves and all(_array_like(leaf) for leaf in leaves):
@@ -442,8 +444,11 @@ def trace(
     def call_with_params(
         values: tuple[ArgumentTree, ...], param_values: tuple[ParamValue, ...]
     ) -> ArgumentTree:
-        with params.overriding(frozendict(zip(keys, param_values, strict=True))):
-            return call(*values)
+        return call(
+            fn=fn,
+            params=params.replacing(frozendict(zip(keys, param_values, strict=True))),
+            arguments=frozendict(zip(signature, values, strict=True)),
+        )
 
     # the jaxpr's inputs: the arguments' leaves in order, then the parameters
     return jax.make_jaxpr(call_with_params)(tuple(avals), tuple(specs)), tuple(keys)
@@ -456,8 +461,8 @@ def _array_like(leaf: object) -> bool:  # noqa: PAN001 - a parameter's leaf may 
     )
 
 
-def param_leaves(*, keys: tuple[ParamKey, ...]) -> tuple[ValueND, ...]:
-    """Return the current value of each traced parameter, one entry per jaxpr input."""
+def param_leaves(*, keys: tuple[ParamKey, ...], params: Params) -> tuple[ValueND, ...]:
+    """Return the value of each traced parameter, one entry per jaxpr input."""
     return tuple(
         leaf
         for k in keys
@@ -474,45 +479,64 @@ def example_input(spec: InputSpec | None) -> ArgumentTree:
     )
 
 
-def piece_function(
-    *, facts: Facts, out_ref: Atom, sign: int = 1, coefs: tuple[Coefficient, ...] = ()
-) -> Callable[..., BodyValue]:
-    """Return a function with the body's signature that returns one value of the body.
+class Piece:
+    """One value of a traced body, as a function with the body's signature.
 
     Evaluates the traced jaxpr with its outputs replaced by `out_ref` (and the
     coefficient variables), so a split function runs exactly the operations of its
-    body that produce that piece.
+    body that produce that piece. The body's parameters are read from the `Params`
+    of the call, not those of the lowering (see `trace`).
     """
-    closed = facts.closed
-    # the body's value, of which the piece is a summand: a shape-only op after the sum
-    # (a `squeeze` after a slice) leaves the piece's own value with another shape
-    shape = tuple(getattr(closed.jaxpr.outvars[0].aval, "shape", ()))
-    refs = [out_ref] + [c[1] if isinstance(c, tuple) else c for c in coefs]
-    fun = jaxpr_as_fun(ClosedJaxpr(closed.jaxpr.replace(outvars=refs), closed.consts))
-    signature = facts.signature
-    divides = [isinstance(c, tuple) for c in coefs]
-    param_keys = facts.param_keys
 
-    def piece(**kwargs: ArgumentTree) -> BodyValue:
-        # the parameters current now, not at lowering (see `trace`)
-        outs = fun(
+    def __init__(
+        self,
+        *,
+        facts: Facts,
+        out_ref: Atom,
+        sign: int = 1,
+        coefs: tuple[Coefficient, ...] = (),
+    ) -> None:
+        closed = facts.closed
+        # the body's value, of which the piece is a summand: a shape-only op after
+        # the sum (a `squeeze` after a slice) leaves the piece's own value with
+        # another shape
+        self.shape = tuple(getattr(closed.jaxpr.outvars[0].aval, "shape", ()))
+        refs = [out_ref] + [c[1] if isinstance(c, tuple) else c for c in coefs]
+        self.fun = jaxpr_as_fun(
+            ClosedJaxpr(closed.jaxpr.replace(outvars=refs), closed.consts)
+        )
+        self.arguments = facts.signature
+        self.divides = tuple(isinstance(c, tuple) for c in coefs)
+        self.addresses: tuple[ParamAddress, ...] = facts.param_keys
+        self.sign = sign
+        self.__signature__ = inspect.Signature(
+            [
+                inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY)
+                for a in facts.signature
+            ]
+        )
+        self.__name__ = f"{facts.name}_piece"
+
+    def __call__(self, params: Params, /, **kwargs: ArgumentTree) -> BodyValue:
+        outs = self.fun(
             # a structured node enters the jaxpr as its leaves
-            *[leaf for a in signature for leaf in jax.tree.leaves(kwargs[a])],
-            *param_leaves(keys=param_keys),
+            *[leaf for a in self.arguments for leaf in jax.tree.leaves(kwargs[a])],
+            *param_leaves(keys=self.addresses, params=params),
         )
         # an output that is a literal (a constant summand) comes back as a host value
         outs = [jnp.asarray(o) for o in outs]
         value = outs[0]
-        for divide, c in zip(divides, outs[1:], strict=True):
+        for divide, c in zip(self.divides, outs[1:], strict=True):
             value = value / c if divide else value * c
-        value = _shaped(value=value, shape=shape)
-        return sign * value if sign != 1 else value
+        value = _shaped(value=value, shape=self.shape)
+        return self.sign * value if self.sign != 1 else value
 
-    piece.__signature__ = inspect.Signature(  # ty: ignore[missing-attribute]
-        [inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY) for a in signature]
-    )
-    piece.__name__ = f"{facts.name}_piece"
-    return piece
+
+def piece_function(
+    *, facts: Facts, out_ref: Atom, sign: int = 1, coefs: tuple[Coefficient, ...] = ()
+) -> Piece:
+    """Return one value of the body as a function with the body's signature."""
+    return Piece(facts=facts, out_ref=out_ref, sign=sign, coefs=coefs)
 
 
 def _shaped(*, value: BodyValue, shape: tuple[int, ...]) -> BodyValue:

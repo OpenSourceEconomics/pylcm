@@ -153,7 +153,8 @@ from _lcm.typing import (
     RegimeName,
     SimulationPolicy,
 )
-from _lcm.utils.containers import values_in_order
+from _lcm.utils.containers import unique_in_order, values_in_order
+from _lcm.utils.shared_cache import SharedCache
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.exceptions import (
     ModelInitializationError,
@@ -547,7 +548,7 @@ class NNBEGM(TwoMarginSolver):
         ] = frozendict()
         reader_periods: frozenset[int] = frozenset()
         keeper_continuation_spec = None
-        for group_key, periods in grouped_periods.items():
+        for group_key, periods in grouped_periods:
             # The complete key above has already established that every period in
             # this group may share one concrete inner build. Resolve that pool once,
             # then narrow only the source regime's active-period tuple before handing
@@ -2369,9 +2370,14 @@ def _nnbegm_query_period_groups(
     query_model: NBEGMQueryModel | None,
     outer_search: OuterSearch,
 ) -> tuple[
-    frozendict[str, NBEGMQueryModel] | None, frozendict[Hashable, tuple[int, ...]]
+    frozendict[str, NBEGMQueryModel] | None,
+    tuple[tuple[Hashable, tuple[int, ...]], ...],
 ]:
-    """Validate canonical inner authorities and group periods by their real targets."""
+    """Validate canonical inner authorities and group periods by their real targets.
+
+    The groups come in the order of their first active period, each with its
+    periods in the order of the regime's active periods.
+    """
     inner_models = None
     if query_model is not None:
         if (
@@ -2394,8 +2400,9 @@ def _nnbegm_query_period_groups(
     # `next_<durable>` $= (1 - \delta)\, s_t^\textit{post-dec}$ is therefore
     # the stock the continuation is read at, not the raw node the outer
     # search picked.
-    grouped_periods: dict[Hashable, list[int]] = {}
-    for step in context.regimes_to_active_periods[context.regime_name]:
+    steps = context.regimes_to_active_periods[context.regime_name]
+    keys: list[Hashable] = []
+    for step in steps:
         targets = (
             ()
             if step == context.solution_reachability.n_steps - 1
@@ -2411,10 +2418,16 @@ def _nnbegm_query_period_groups(
         )
         if query_model is not None:
             key = (key, query_model.authority)
-        grouped_periods.setdefault(key, []).append(step)
+        keys.append(key)
 
-    return inner_models, frozendict(
-        (key, tuple(periods)) for key, periods in grouped_periods.items()
+    return inner_models, tuple(
+        (
+            group_key,
+            tuple(
+                step for step, key in zip(steps, keys, strict=True) if key == group_key
+            ),
+        )
+        for group_key in unique_in_order(tuple(keys))
     )
 
 
@@ -2593,14 +2606,14 @@ class _AdaptiveNodeSolver:
     logger: logging.Logger
     """Logger the adjuster kernel reports through."""
 
-    _cache: frozendict[float, OuterCandidateResult] = field(
-        default=frozendict(), init=False
+    _cache: SharedCache[float, OuterCandidateResult] = field(
+        default_factory=SharedCache, init=False, repr=False, compare=False
     )
-    """Node value to its solved candidate; replaced as each chunk is solved."""
+    """Node value to its solved candidate, published as each chunk is solved."""
 
     def solved(self) -> frozendict[float, OuterCandidateResult]:
         """Return the candidates solved so far, by node value."""
-        return self._cache
+        return self._cache.entries
 
     def __call__(self, nodes_arr: Float1D) -> FloatND:
         """Return the candidate values on `nodes_arr`, stacked in request order.
@@ -2609,7 +2622,7 @@ class _AdaptiveNodeSolver:
         sole positional argument.
         """
         requested = [float(node) for node in np.asarray(nodes_arr)]
-        pending = [node for node in requested if node not in self._cache]
+        pending = [node for node in requested if node not in self._cache.entries]
         for chunk_start, chunk_stop in _dispatch_bounds(
             n_items=len(pending), width=self.dispatch_width
         ):
@@ -2631,13 +2644,16 @@ class _AdaptiveNodeSolver:
             jax.block_until_ready(
                 [(result.V_arr, result.carry) for result in chunk_results]
             )
-            # One solver serves one period on one thread, so no lock is needed.
-            object.__setattr__(
-                self,
-                "_cache",
-                self._cache | frozendict(zip(chunk, chunk_results, strict=True)),
-            )
-        return jnp.stack([self._cache[node].V_arr for node in requested])
+            for node, result in zip(chunk, chunk_results, strict=True):
+                self._cache.get_or_build(
+                    key=node, build=functools.partial(_solved_node, result=result)
+                )
+        solved = self._cache.entries
+        return jnp.stack([solved[node].V_arr for node in requested])
+
+
+def _solved_node(*, result: OuterCandidateResult) -> OuterCandidateResult:
+    return result
 
 
 def derive_nnbegm_replay_capability(

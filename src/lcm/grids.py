@@ -35,15 +35,15 @@ from _lcm.grids.conditional_action import (
 from _lcm.grids.continuous import (
     ContinuousGrid,
     UniformContinuousGrid,
-    _init_uniform_grid,
     _validate_irreg_spaced_grid,
     _validate_off_grid,
+    uniform_grid_fields,
 )
 from _lcm.grids.discrete import _DiscreteGrid
 from _lcm.grids.piecewise import (
     PiecewisePointCounts,
-    _init_piecewise_grid,
     piecewise_coordinate,
+    piecewise_grid_fields,
     piecewise_nodes,
 )
 from lcm.characteristics import category_with, characteristics
@@ -97,14 +97,15 @@ class LinSpacedGrid(UniformContinuousGrid):
         n_points: int,
         off_grid: OffGrid = "extrapolate",
     ) -> None:
-        _init_uniform_grid(
-            grid=self,
+        fields = uniform_grid_fields(
             start=float(start),
             stop=float(stop),
             n_points=n_points,
             requires_positive_start=False,
             off_grid=off_grid,
         )
+        for field in dataclasses.fields(fields):
+            object.__setattr__(self, field.name, getattr(fields, field.name))
 
     def to_jax(self) -> Float1D:
         """Convert the grid to a Jax array."""
@@ -142,14 +143,15 @@ class LogSpacedGrid(UniformContinuousGrid):
         n_points: int,
         off_grid: OffGrid = "extrapolate",
     ) -> None:
-        _init_uniform_grid(
-            grid=self,
+        fields = uniform_grid_fields(
             start=float(start),
             stop=float(stop),
             n_points=n_points,
             requires_positive_start=True,
             off_grid=off_grid,
         )
+        for field in dataclasses.fields(fields):
+            object.__setattr__(self, field.name, getattr(fields, field.name))
 
     def to_jax(self) -> Float1D:
         """Convert the grid to a Jax array."""
@@ -333,8 +335,7 @@ class _PiecewiseGrid(ContinuousGrid):
         points_per_segment: PiecewisePointCounts,
         off_grid: OffGrid = "extrapolate",
     ) -> None:
-        _init_piecewise_grid(
-            grid=self,
+        fields = piecewise_grid_fields(
             start=float(start),
             stop=float(stop),
             breakpoint_values=tuple(float(point.value) for point in breakpoints),
@@ -342,6 +343,8 @@ class _PiecewiseGrid(ContinuousGrid):
             points_per_segment=points_per_segment,
             requires_positive_bounds=isinstance(self, PiecewiseLogSpacedGrid),
         )
+        for field in dataclasses.fields(fields):
+            object.__setattr__(self, field.name, getattr(fields, field.name))
         _validate_off_grid(off_grid)
         object.__setattr__(self, "breakpoints", breakpoints)
         object.__setattr__(self, "off_grid", off_grid)
@@ -456,22 +459,9 @@ class DiscreteGrid(_DiscreteGrid):
                 msg = "DiscreteGrid got multiple values for 'category_class'."
                 raise TypeError(msg)
             category_class = legacy_category_class[0]
-
-        if values is not None:
-            if category_class is not None:
-                raise GridInitializationError(
-                    "DiscreteGrid takes either `category_class` or `values`, not both."
-                )
-            self._init_from_values(values=values, tolerance=float(tolerance))
-            return
-        if category_class is None:
-            msg = "DiscreteGrid requires either `category_class` or `values`."
-            raise TypeError(msg)
-        if tolerance != 0.0:
-            raise GridInitializationError(
-                "`tolerance` applies only to a grid declared with float `values`."
-            )
-        self._init_from_category_class(category_class)
+        super().__init__(
+            category_class=category_class, values=values, tolerance=float(tolerance)
+        )
 
 
 @dataclass(frozen=True, kw_only=True, init=False)

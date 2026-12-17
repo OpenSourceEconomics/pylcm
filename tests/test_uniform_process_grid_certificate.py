@@ -72,9 +72,12 @@ def test_uniform_controls_preserve_both_historical_mutation_populations() -> Non
     assert _name_digest(supplemental) == (
         "7608b456ddbde38de63537034bbecdfdaa3f443b84ced77ed1e6ea1a558679ba"
     )
-    assert len(uniform) == 37
+    # Making the process supports a value deleted binding_cleanup_omitted (one
+    # value holds supports and bindings, so one cleanup control covers both) and
+    # failure_lifetime_cycle (the value holds no reference to its owner).
+    assert len(uniform) == 35
     assert _name_digest(uniform) == (
-        "63206e56f35b0b5d4581354c33f127416231b365384a78f2adee314ca93566b5"
+        "34eaa483392270c425f4a03dd58f813b375a52c07b9e452896ef36f419b36857"
     )
     assert not set(uniform) & (set(registered) | set(supplemental))
     assert set(direct_flow._UNIFORM_PROCESS_SOURCES) <= {

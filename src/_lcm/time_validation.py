@@ -12,7 +12,6 @@ from _lcm.regime_building.schedules import RegimeTransitionLaw
 from _lcm.regime_law import RegimeLaws
 from _lcm.shock_registry import _iter_declared_callables
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, format_age
-from _lcm.utils.containers import unique_in_order
 from _lcm.utils.functools import is_user_function
 from lcm.composition_actions import CompositionAction, Consent
 from lcm.consumption_savings_regime import _EGMFamilyRegime
@@ -54,8 +53,8 @@ type _Declaration = (
 
 def _declarations(value: _Declaration) -> Iterator[_Declaration]:
     if isinstance(value, Mapping):
-        for item in value.values():
-            yield from _declarations(item)
+        for key in sorted(value):
+            yield from _declarations(value[key])
     elif isinstance(value, Phased):
         yield from _declarations(value.solve)
         yield from _declarations(value.simulate)
@@ -71,7 +70,8 @@ def validate_time_declarations(
     *, regimes: frozendict[str, Regime], laws: RegimeLaws, ages: TimeAxis
 ) -> None:
     """Keep period and age markers distinct, and temporal slots as parameters."""
-    for name, regime in regimes.items():
+    for name in sorted(regimes):
+        regime = regimes[name]
         functions = {**regime.decomposed_functions, **regime.decomposed_constraints}
         wired = (
             set(functions)
@@ -83,10 +83,13 @@ def validate_time_declarations(
         # Broadcast states without a law can still be pruned; inspect declarations
         # without collecting a complete transition DAG at this early boundary.
         for entry in (
-            *functions.values(),
-            *regime.states.values(),
-            *regime.actions.values(),
-            *regime.state_transitions.values(),
+            *(functions[key] for key in sorted(functions)),
+            *(regime.states[key] for key in sorted(regime.states)),
+            *(regime.actions[key] for key in sorted(regime.actions)),
+            *(
+                regime.state_transitions[key]
+                for key in sorted(regime.state_transitions)
+            ),
             laws[name].transition,
         ):
             for declaration in _declarations(entry):
@@ -158,7 +161,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
         return frozendict({}), frozenset()
     stage_of = time.stage_of
     names = tuple(name for name, _ in time.stages)
-    problems: list[str] = []
+    problems: set[str] = set()
     linked: dict[RegimeName, frozenset[int]] = {}
     # By age: each source's targets within the period, and the sources whose edges
     # cross into the next period.
@@ -198,7 +201,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                 crossing_at.setdefault(age, set()).add(name)
             if within and len(within) < len(at_age):
                 crossing = sorted(at_age - set(within))
-                problems.append(
+                problems.add(
                     f"at {coordinate_kind(time)} {format_age(float(age))}, the edges "
                     f"of '{name}' in stage '{names[stage]}' land in its period, "
                     f"into {within}, and in the next period, into {crossing}; "
@@ -223,11 +226,15 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                 target,
                 *(
                     route.regime
-                    for leg in laws[name].gated_edges[target].legs.values()
-                    for route in (leg.solve_fallback, leg.simulate_fallback)
+                    for legs in (laws[name].gated_edges[target].legs,)
+                    for leg_name in sorted(legs)
+                    for route in (
+                        legs[leg_name].solve_fallback,
+                        legs[leg_name].simulate_fallback,
+                    )
                 ),
             )
-            problems.extend(
+            problems.update(
                 f"the gated edge '{name}' -> '{target}' lands in '{landing}' of "
                 f"stage '{names[stage_of[landing]]}'; a gated edge and its "
                 "fallbacks land in the next stage"
@@ -247,7 +254,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                 if isinstance(grid, _ContinuousStochasticProcess)
             )
             if sat_out and processes:
-                problems.append(
+                problems.add(
                     f"'{target}' sits out stage '{sat_out[0]}' on the edge from "
                     f"'{name}', so its continuous stochastic processes "
                     f"{processes} are not drawn there"
@@ -260,8 +267,8 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
             if composition_action_ is None
             else (
                 *(
-                    target.regime
-                    for target in composition_action_.destinations.values()
+                    composition_action_.destinations[key].regime
+                    for key in sorted(composition_action_.destinations)
                 ),
                 *(
                     (composition_action_.rule.counterparty.regime,)
@@ -276,7 +283,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                     entered_by.setdefault(target.regime, set()).add(name)
         for destination in destinations:
             if stage_of[destination] < stage:
-                problems.append(
+                problems.add(
                     f"the composition action of '{name}' in stage '{names[stage]}' "
                     "reads "
                     f"'{destination}' of the earlier stage "
@@ -288,7 +295,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
             )
             if stage_of[destination] > stage and drawn:
                 drawn_later.update(drawn)
-                problems.append(
+                problems.add(
                     f"the composition action of '{name}' in stage '{names[stage]}' "
                     "observes "
                     f"{drawn} of '{destination}', drawn in its later stage "
@@ -311,7 +318,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                 }
             )
             if unseen:
-                problems.append(
+                problems.add(
                     f"the composition action of '{name}' in stage '{names[stage]}' "
                     f"observes {unseen}, which '{name}' does not draw and no "
                     f"destination in stage '{names[stage]}' draws and reads; draw "
@@ -331,7 +338,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
             if not isinstance(func, LinearAggregator)
         ]
         if set(by_age) - within_ages and not has_utility[name] and nonlinear[name]:
-            problems.append(
+            problems.add(
                 f"'{name}' in stage '{names[stage]}' has no utility and its edges "
                 "cross into the next period under the Koopmans aggregator "
                 f"`{_aggregator_name(nonlinear[name][0])}`, which would aggregate a "
@@ -347,13 +354,13 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
             if label in crossing
         )
         if regime.koopmans_aggregator is not None:
-            problems.append(
+            problems.add(
                 f"'{name}' declares a Koopmans aggregator in stage "
                 f"'{names[stage]}'; its edges land in its period, which they "
                 "reach without discounting"
             )
         if isinstance(regime, _EGMFamilyRegime):
-            problems.append(
+            problems.add(
                 f"'{name}' uses an endogenous-grid solver in stage "
                 f"'{names[stage]}'; only a regime whose edges cross into the next "
                 "period may"
@@ -373,7 +380,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                     for source in frontier
                     for target in within_period.get(source, ())
                 } - reached
-            problems.extend(
+            problems.update(
                 f"'{name}' in stage '{names[stage_of[name]]}' declares a utility "
                 f"and its edges land in its period, where '{crossing}' crosses "
                 "into the next period under the Koopmans aggregator "
@@ -387,9 +394,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
             )
     if problems:
         raise ModelInitializationError(
-            "The model's stages are inconsistent: "
-            + "; ".join(unique_in_order(tuple(problems)))
-            + "."
+            "The model's stages are inconsistent: " + "; ".join(sorted(problems)) + "."
         )
 
     @functools.cache

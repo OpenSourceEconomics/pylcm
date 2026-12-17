@@ -17,7 +17,6 @@ import inspect
 import logging
 import math
 import os
-import threading
 import time
 import uuid
 from collections.abc import (
@@ -317,6 +316,7 @@ from _lcm.utils.logging import (
     validation_enabled,
     validation_raises,
 )
+from _lcm.utils.shared_cache import SharedCache
 from lcm.exceptions import (
     ExecutionPlanningError,
     InvalidParamsError,
@@ -356,41 +356,12 @@ class _GatherCheck:
     """Whether the classifier could not read the program completely."""
 
 
-class GatherChecks:
-    """Fusion verdicts by runtime-executable identity, filled as executables compile.
-
-    Each verdict is held with its executable, the backend's loaded executable or
-    the compiled stage where JAX exposes none, so its id is not reused while
-    cached. Writers replace the snapshot under the lock; readers take it without.
-    """
-
-    __slots__ = ("_checks", "_lock")
-
-    def __init__(self) -> None:
-        self._checks: frozendict[
-            int, tuple[xla_client.LoadedExecutable | jax.stages.Compiled, _GatherCheck]
-        ] = frozendict()
-        self._lock = threading.Lock()
-
-    def __len__(self) -> int:
-        return len(self._checks)
-
-    def get(
-        self, executable: xla_client.LoadedExecutable | jax.stages.Compiled
-    ) -> _GatherCheck | None:
-        """The verdict cached for `executable`, if any."""
-        entry = self._checks.get(id(executable))
-        return None if entry is None else entry[1]
-
-    def add(
-        self,
-        *,
-        executable: xla_client.LoadedExecutable | jax.stages.Compiled,
-        check: _GatherCheck,
-    ) -> None:
-        """Cache the verdict for `executable`."""
-        with self._lock:
-            self._checks = self._checks | {id(executable): (executable, check)}
+# Fusion verdicts by runtime-executable identity, filled as executables compile.
+# Each verdict is held with its executable, the backend's loaded executable or the
+# compiled stage where JAX exposes none, so its id is not reused while cached.
+type GatherChecks = SharedCache[
+    int, tuple[xla_client.LoadedExecutable | jax.stages.Compiled, _GatherCheck]
+]
 
 
 # The age of a gated edge's fold period: a Python time coordinate, a concrete or
@@ -444,7 +415,7 @@ type _KeyMetadata = (
 )
 
 
-@dataclasses.dataclass(frozen=True, kw_only=True)
+@dataclasses.dataclass(frozen=True, kw_only=True, eq=False)
 class ExecutableCache:
     """Compiled programs that several solves of one model share, by lowering key.
 
@@ -456,33 +427,30 @@ class ExecutableCache:
     hold, which every program reads as an operand.
     """
 
-    _compiled: frozendict[Hashable, jax.stages.Compiled] = dataclasses.field(
-        default=frozendict(), init=False
+    _compiled: SharedCache[Hashable, jax.stages.Compiled] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False, compare=False
     )
-    _labels: frozendict[Hashable, str] = dataclasses.field(
-        default=frozendict(), init=False
+    _labels: SharedCache[Hashable, str] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False, compare=False
     )
-    _memory: frozendict[Hashable, CompilerMemoryReservation] = dataclasses.field(
-        default=frozendict(), init=False
-    )
-    _lock: threading.Lock = dataclasses.field(
-        default_factory=threading.Lock, init=False, repr=False, compare=False
+    _memory: SharedCache[Hashable, CompilerMemoryReservation] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False, compare=False
     )
 
     @property
     def compiled(self) -> frozendict[Hashable, jax.stages.Compiled]:
         """Executable of every lowering key compiled so far."""
-        return self._compiled
+        return self._compiled.entries
 
     @property
     def labels(self) -> frozendict[Hashable, str]:
         """Readable name of every compiled lowering key."""
-        return self._labels
+        return self._labels.entries
 
     @property
     def memory(self) -> frozendict[Hashable, CompilerMemoryReservation]:
         """Compiler memory reservation of every lowering key admitted under a budget."""
-        return self._memory
+        return self._memory.entries
 
     def add(
         self,
@@ -491,11 +459,26 @@ class ExecutableCache:
         labels: frozendict[Hashable, str] = frozendict(),
         memory: frozendict[Hashable, CompilerMemoryReservation] = frozendict(),
     ) -> None:
-        """Publish entries; readers take the snapshots without the lock."""
-        with self._lock:
-            object.__setattr__(self, "_compiled", self._compiled | compiled)
-            object.__setattr__(self, "_labels", self._labels | labels)
-            object.__setattr__(self, "_memory", self._memory | memory)
+        """Publish entries; an entry another solve published first is kept.
+
+        Each table is a `SharedCache`: readers take its snapshot without a lock.
+        """
+        for key, executable in compiled.items():
+            self._compiled.get_or_build(
+                key=key, build=functools.partial(_published, value=executable)
+            )
+        for key, label in labels.items():
+            self._labels.get_or_build(
+                key=key, build=functools.partial(_published, value=label)
+            )
+        for key, reservation in memory.items():
+            self._memory.get_or_build(
+                key=key, build=functools.partial(_published, value=reservation)
+            )
+
+
+def _published[V](*, value: V) -> V:
+    return value
 
 
 def solve(  # noqa: C901, PLR0912, PLR0915
@@ -521,6 +504,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
     period_capture: CaptureContext | None = None,
     structural_blueprints: StructuralBlueprintCache | None = None,
     value_archive: StreamedSolutionArchive | None = None,
+    defer_feasibility_warnings: bool = False,
 ) -> BackwardInductionResult:
     """Solve a model by backward induction, whatever solver each regime declares.
 
@@ -578,6 +562,9 @@ def solve(  # noqa: C901, PLR0912, PLR0915
         value_archive: The archive disk value storage writes this solve's values
             to; required with, and only with, a directory as value storage. The
             returned values then read from it.
+        defer_feasibility_warnings: Return the empty-set and other-Inf counts
+            in the result instead of logging them, for a block-major schedule
+            that logs them once over its components.
 
     Returns:
         The named backward-induction outputs: the immutable mapping of periods
@@ -662,9 +649,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 ),
                 process_grid_resolver=process_grid_resolver,
                 call_id=call_id,
-                gather_checks=GatherChecks()
-                if gather_checks is None
-                else gather_checks,
+                gather_checks=SharedCache() if gather_checks is None else gather_checks,
                 executable_cache=executable_cache,
                 structural_blueprints=structural_blueprints,
                 base_state_action_spaces=base_state_action_spaces,
@@ -901,9 +886,9 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     registry=buffer_registry,
                 )
                 period_pending_outputs: list[ValueND] = []
-                period_release_candidates: dict[
-                    ValueArtifactAddress, _InputDispatch
-                ] = {}
+                period_release_candidates: tuple[
+                    tuple[ValueArtifactAddress, _InputDispatch], ...
+                ] = ()
 
                 active_regimes = {
                     regime_name: regime
@@ -1340,10 +1325,11 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         input_liveness, newly_closed = input_liveness.with_committed(
                             dispatch=(step, unit.regime)
                         )
-                        for closed in newly_closed:
-                            period_release_candidates.setdefault(
-                                closed, (step, unit.regime)
-                            )
+                        period_release_candidates = _with_newly_closed(
+                            candidates=period_release_candidates,
+                            newly_closed=newly_closed,
+                            dispatch=(step, unit.regime),
+                        )
                     (
                         next_regime_to_V_arr,
                         next_regime_to_continuation,
@@ -1352,7 +1338,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     ) = _release_closed_period_inputs(
                         ledger=input_liveness,
                         registry=buffer_registry,
-                        candidates=frozendict(period_release_candidates),
+                        candidates=period_release_candidates,
                         inputs=SolveInputMappings(
                             next_regime_to_V_arr=next_regime_to_V_arr,
                             next_regime_to_continuation=next_regime_to_continuation,
@@ -1366,7 +1352,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         if pending_work is None
                         else pending_work.before_delete,
                     )
-                    period_release_candidates.clear()
+                    period_release_candidates = ()
 
                 # Force the device-side reduction kernels to finish before the
                 # next period dispatches, so each period's `isnan` / `isinf`
@@ -1449,10 +1435,11 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     input_liveness, newly_closed = input_liveness.with_committed(
                         dispatch=(step, *folded_edge)
                     )
-                    for closed in newly_closed:
-                        period_release_candidates.setdefault(
-                            closed, (step, *folded_edge)
-                        )
+                    period_release_candidates = _with_newly_closed(
+                        candidates=period_release_candidates,
+                        newly_closed=newly_closed,
+                        dispatch=(step, *folded_edge),
+                    )
                 (
                     next_regime_to_V_arr,
                     next_regime_to_continuation,
@@ -1461,7 +1448,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 ) = _release_closed_period_inputs(
                     ledger=input_liveness,
                     registry=buffer_registry,
-                    candidates=frozendict(period_release_candidates),
+                    candidates=period_release_candidates,
                     inputs=SolveInputMappings(
                         next_regime_to_V_arr=next_regime_to_V_arr,
                         next_regime_to_continuation=next_regime_to_continuation,
@@ -1475,7 +1462,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     if pending_work is None
                     else pending_work.before_delete,
                 )
-                period_release_candidates.clear()
+                period_release_candidates = ()
                 next_regime_to_V_arr, next_regime_to_continuation = (
                     _roll_continuation_inputs(
                         regimes=regimes,
@@ -1621,9 +1608,12 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 solution.update(written_values)
                 simulation_policies.update(written_policies)
 
+            feasibility_warnings: frozendict[_DiagnosticRow, tuple[int, int]] = (
+                frozendict()
+            )
             if diagnostics_enabled or stats_enabled:
                 try:
-                    _emit_post_loop_diagnostics(
+                    feasibility_warnings = _emit_post_loop_diagnostics(
                         logger=logger,
                         diagnostic_rows=tuple(diagnostic_rows),
                         nan_error=nan_error,
@@ -1631,6 +1621,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         diagnostic_stats=(
                             tuple(diagnostic_stats) if stats_enabled else None
                         ),
+                        defer_feasibility_warnings=defer_feasibility_warnings,
                     )
                 except InvalidValueFunctionError as error:
                     raise_or_warn(logger=logger, error=error)
@@ -1657,6 +1648,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
         retained_continuations=ArtifactStore(frozendict(retained_continuations)),
         replay_artifacts=ArtifactStore(frozendict(replay_artifacts)),
         auxiliary_artifacts=ArtifactStore(frozendict(auxiliary_artifacts)),
+        feasibility_warnings=feasibility_warnings,
     )
 
 
@@ -2878,10 +2870,14 @@ def _iter_edge_topologies(
     """
     target_shapes: dict[RegimeName, tuple[int, ...]] = {}
     target_shardings: dict[RegimeName, jax.sharding.Sharding] = {}
-    for source_name, source in regimes.items():
-        if not source.gated_edges:
-            continue
-        for target_name in source.gated_edges:
+    regime_names = by_position(
+        items=regimes, position=lambda name: regimes[name].regime_id
+    )
+    for source_name in regime_names:
+        source = regimes[source_name]
+        for target_name in regime_names:
+            if target_name not in source.gated_edges:
+                continue
             if target_name not in target_shapes:
                 target = regimes[target_name]
                 target_states = target.solution.state_action_space(
@@ -3248,11 +3244,28 @@ def _build_planned_input_liveness(
     )
 
 
+def _with_newly_closed(
+    *,
+    candidates: tuple[tuple[ValueArtifactAddress, _InputDispatch], ...],
+    newly_closed: tuple[ValueArtifactAddress, ...],
+    dispatch: _InputDispatch,
+) -> tuple[tuple[ValueArtifactAddress, _InputDispatch], ...]:
+    """Append the keys one commit closed, in its order, each with its closer.
+
+    A key an earlier commit already listed keeps that commit as its closer.
+    """
+    listed = frozenset(artifact for artifact, _ in candidates)
+    return (
+        *candidates,
+        *((artifact, dispatch) for artifact in newly_closed if artifact not in listed),
+    )
+
+
 def _release_closed_period_inputs(
     *,
     ledger: PlannedInputLiveness[_InputDispatch, ValueArtifactAddress],
     registry: BufferRegistry,
-    candidates: frozendict[ValueArtifactAddress, _InputDispatch],
+    candidates: tuple[tuple[ValueArtifactAddress, _InputDispatch], ...],
     inputs: SolveInputMappings[FloatND],
     templates: SolveInputMappings[ValueTemplate],
     pending_outputs: tuple[ValueND, ...],
@@ -3271,7 +3284,9 @@ def _release_closed_period_inputs(
 
     Candidates are the keys the period's commits closed since the last call, each
     with the dispatch that closed it; the caller passes each once, so a key is
-    released once. A key the
+    released once. They come commit after commit, each commit's keys in the
+    order `PlannedInputLiveness.with_committed` lists them (the dispatch's
+    declared accesses), and are released in that order. A key the
     mappings do not address (its buffer left them at an earlier roll), and one
     whose array is the solve-lifetime template leaf, need no physical action and
     are dropped.
@@ -3293,7 +3308,7 @@ def _release_closed_period_inputs(
         )
     located: dict[Hashable, jax.Array] = {}
     by_dispatch: dict[_InputDispatch, list[ValueArtifactAddress]] = {}
-    for artifact, dispatch in candidates.items():
+    for artifact, dispatch in candidates:
         array = locate_artifact(inputs=inputs, artifact=artifact)
         if not isinstance(array, jax.Array):
             # Abstract schema descriptors never identify a retireable buffer.
@@ -4222,7 +4237,8 @@ def _internal_schedule_accesses(
                 "Closed internal schedule has missing or extra reader bindings."
             )
         reads = []
-        for operand, producer in step.inputs.items():
+        for operand in sorted(step.inputs):
+            producer = step.inputs[operand]
             ref = refs[operand]
             if producer[0] != ref.producer or producer not in seen:
                 raise ExecutionPlanningError(
@@ -4618,15 +4634,20 @@ def _fail_if_narrowing_cannot_fit(
     if chunk >= previous_chunk or not readings.keys() <= previous_readings.keys():
         return
     room = error.budget_bytes - error.floor_bytes
-    fixed_parts = []
-    for width, reservation in readings.items():
-        per_cell = max(0, previous_readings[width] - reservation) / (
-            previous_chunk - chunk
+    fixed_parts = frozenset(
+        max(
+            0,
+            round(
+                reservation
+                - max(0, previous_readings[width] - reservation)
+                / (previous_chunk - chunk)
+                * chunk
+            ),
         )
-        fixed = max(0, round(reservation - per_cell * chunk))
-        if fixed <= room:
-            return
-        fixed_parts.append(fixed)
+        for width, reservation in readings.items()
+    )
+    if any(fixed <= room for fixed in fixed_parts):
+        return
     previous_reservation = min(previous_readings[width] for width in readings)
     msg = (
         f"{error} Narrowing the workspace from {previous_chunk} to {chunk} cells "
@@ -5821,7 +5842,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         selected_cores: dict[_CoreTriple, PlannedCore] = {}
         selected_fallbacks: dict[_CoreTriple, PlannedCore] = {}
         if gather_checks is None:
-            gather_checks = GatherChecks()
+            gather_checks = SharedCache()
         # Budget refusals are collected across every core so the caller narrows
         # them all before one re-plan; any other planning error stays fatal.
         budget_refusals: list[_CellBudgetError] = []
@@ -6196,28 +6217,38 @@ def _checked_gather_fusion(
     it is first read, and is reported unknown, never fused.
     """
     executable = compiled.runtime_executable() or compiled
-    check = gather_checks.get(executable)
-    if check is None:
-        try:
-            check = _GatherCheck(
-                materialised=_materialised_gather_fusion(
-                    compiled=compiled, widths=widths
-                ),
-                unknown=False,
-            )
-        except UnrecognisedHloError as error:
-            logger.warning(
-                "  %r at %r period %d: the fusion check could not read the compiled "
-                "program at width %r (%s); not assumed fused",
-                triple[2],
-                triple[0],
-                triple[1],
-                dict(widths),
-                error,
-            )
-            check = _GatherCheck(materialised=None, unknown=True)
-        gather_checks.add(executable=executable, check=check)
-    return check
+    cached = gather_checks.get(id(executable))
+    if cached is not None:
+        return cached[1]
+    try:
+        check = _GatherCheck(
+            materialised=_materialised_gather_fusion(compiled=compiled, widths=widths),
+            unknown=False,
+        )
+    except UnrecognisedHloError as error:
+        logger.warning(
+            "  %r at %r period %d: the fusion check could not read the compiled "
+            "program at width %r (%s); not assumed fused",
+            triple[2],
+            triple[0],
+            triple[1],
+            dict(widths),
+            error,
+        )
+        check = _GatherCheck(materialised=None, unknown=True)
+    # A verdict another thread published first wins; both read the same program.
+    return gather_checks.get_or_build(
+        key=id(executable),
+        build=functools.partial(_gather_entry, executable=executable, check=check),
+    )[1]
+
+
+def _gather_entry(
+    *,
+    executable: xla_client.LoadedExecutable | jax.stages.Compiled,
+    check: _GatherCheck,
+) -> tuple[xla_client.LoadedExecutable | jax.stages.Compiled, _GatherCheck]:
+    return executable, check
 
 
 def _halvable_axis(
@@ -6616,7 +6647,7 @@ class _BoundedCandidateSource:
                 self,
                 single_admitted=self.single_admitted | {triple: self.proposals[triple]},
             )
-        selector.record(
+        selector = selector.record(
             widths=self.proposals[triple],
             reservation_bytes=reservation_bytes,
             resident_bytes=resident_bytes,
@@ -6624,9 +6655,12 @@ class _BoundedCandidateSource:
             admitted=admitted,
         )
         proposal = selector.propose()
+        source = dataclasses.replace(
+            self, selectors=self.selectors | {triple: selector}
+        )
         if proposal is None:
-            return self
-        return dataclasses.replace(self, queued=self.queued | {triple: proposal})
+            return source
+        return dataclasses.replace(source, queued=source.queued | {triple: proposal})
 
     def note_variants(
         self,
@@ -6833,13 +6867,14 @@ def _lower_and_compile_wave(
     refused: dict[Hashable, BaseException] = {}
     batches = [new_lowerings]
     for batch in batches:
-        with CompilationWave(
+        with CompilationWave.open(
             n_workers=n_workers,
             logger=logger,
             log_kernel_memory=log_kernel_memory,
             cache=cache,
             refusable=refusable,
-        ) as wave:
+        ) as opened:
+            wave = opened
             for i, (lowering_key, candidate) in enumerate(batch, 1):
                 triple, _ = candidate
                 regime_name, period, core_key = triple
@@ -6856,7 +6891,7 @@ def _lower_and_compile_wave(
                     logger=logger,
                 )
                 logger.info("%d/%d  %s", i, len(batch), label)
-                wave.lower(
+                wave, _ = wave.lower(
                     lowering_key=lowering_key,
                     label=label,
                     lower=functools.partial(
@@ -6868,12 +6903,13 @@ def _lower_and_compile_wave(
                         label=label,
                     ),
                 )
+            out_of_memory = wave.close()
         for lowering_key, _ in batch:
             refused.pop(lowering_key, None)
-        refused.update(wave.out_of_memory)
+        refused.update(out_of_memory)
         if len(batch) > 1:
             for lowering_key, candidate in batch:
-                if lowering_key not in wave.out_of_memory:
+                if lowering_key not in out_of_memory:
                     continue
                 logger.info(
                     "  compiling %s ran out of device memory; compiling it alone",
@@ -6910,6 +6946,27 @@ def _lower_resolved_candidate(
     return low
 
 
+@dataclasses.dataclass(frozen=True, kw_only=True, eq=False)
+class _SubmittedCompile:
+    """One program a wave lowered, with the compile it handed to the pool."""
+
+    future: Future[tuple[Hashable, jax.stages.Compiled]]
+    """The pool's compile of the lowered program."""
+
+    label: str
+    """Names the program in logs and error notes."""
+
+    out_info: ShapeDtypePytree
+    """The lowered program's output descriptors."""
+
+    publish: Callable[..., None] | None
+    """Receives the executable when the wave closes, if given."""
+
+    refusable: bool
+    """Whether running out of device memory leaves the key without an error."""
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True, eq=False)
 class CompilationWave:
     """Lower programs on the calling thread and compile each on a thread pool.
 
@@ -6917,9 +6974,14 @@ class CompilationWave:
     so every program is lowered on the thread that opened the wave. XLA releases
     the GIL, so each lowered program goes to the pool at once and compiles while
     the next one is being lowered. Pool tasks run in a copy of the caller's
-    contextvars. Executables land in the cache's `compiled`, keyed by lowering
-    key; closing the wave waits for every compile and hands each executable to
-    the publisher its `lower` call named.
+    contextvars.
+
+    A wave is a value: `lower` returns the wave with the program added, and the
+    caller carries it to the next `lower`. The owner closes the last wave with
+    `close`, which waits for every compile, puts each executable into the cache's
+    `compiled` under its lowering key, and hands it to the publisher its `lower`
+    call named. Entering the first wave as a context manager shuts the pool down
+    when the owner leaves, and on an error cancels compiles not yet started.
 
     A lowered program's output descriptors carry the shardings its lowering
     declares; outputs whose placement the compiler chooses carry none. A caller
@@ -6929,19 +6991,44 @@ class CompilationWave:
     note naming the program:
     - a lowering error at once, noted `while lowering <label>`;
     - a compile error before the next lowering starts, on `lower(wait=True)`, or
-      when the wave closes, noted `while compiling <label>`.
+      on `close`, noted `while compiling <label>`.
 
     Either way no further program is lowered, compiles not yet started are
     cancelled, running ones finish in the background with their results
     discarded, and nothing from the wave is published.
 
     A compile of a key in `refusable` that runs out of device memory is no
-    error: the wave records XLA's error in `out_of_memory`, carries on, and
-    leaves that key without an executable.
+    error: `close` returns XLA's error for that key, and the key gets no
+    executable.
     """
 
-    def __init__(
-        self,
+    pool: ThreadPoolExecutor
+    """The compile threads; a resource the owner shuts down by leaving the wave."""
+
+    logger: logging.Logger
+    """Receives the lowering and compile timings."""
+
+    log_kernel_memory: bool
+    """Whether to log each executable's memory analysis."""
+
+    cache: ExecutableCache
+    """Receives each executable in `compiled` under its lowering key."""
+
+    compile_phase: str | None = None
+    """Phase record bracketing each compile, if any."""
+
+    refusable: frozenset[Hashable] = frozenset()
+    """Lowering keys whose compile may run out of device memory."""
+
+    submitted: frozendict[Hashable, _SubmittedCompile] = frozendict()
+    """The programs lowered so far, by lowering key."""
+
+    order: tuple[Hashable, ...] = ()
+    """The lowering keys in the order their programs were lowered."""
+
+    @classmethod
+    def open(
+        cls,
         *,
         n_workers: int,
         logger: logging.Logger,
@@ -6949,8 +7036,8 @@ class CompilationWave:
         cache: ExecutableCache,
         compile_phase: str | None = None,
         refusable: frozenset[Hashable] = frozenset(),
-    ) -> None:
-        """Open a pool of `n_workers` compile threads.
+    ) -> CompilationWave:
+        """Open an empty wave on a pool of `n_workers` compile threads.
 
         Args:
             n_workers: Number of compile threads.
@@ -6962,28 +7049,13 @@ class CompilationWave:
                 without failing the wave.
 
         """
-        self._pool = ThreadPoolExecutor(max_workers=n_workers)
-        self._logger = logger
-        self._log_kernel_memory = log_kernel_memory
-        self._cache = cache
-        self._compile_phase = compile_phase
-        self._refusable = refusable
-        # The wave's ledgers, each replaced as a lowering is submitted or a
-        # compile is refused.
-        self.out_of_memory: frozendict[Hashable, BaseException] = frozendict()
-        """The compiles that ran out of memory in this wave."""
-        self._refusable_futures: frozendict[
-            Future[tuple[Hashable, jax.stages.Compiled]], Hashable
-        ] = frozendict()
-        self._futures: frozendict[Future[tuple[Hashable, jax.stages.Compiled]], str] = (
-            frozendict()
-        )
-        self._futures_by_key: frozendict[
-            Hashable, tuple[Future[tuple[Hashable, jax.stages.Compiled]], str]
-        ] = frozendict()
-        self._out_info: frozendict[Hashable, ShapeDtypePytree] = frozendict()
-        self._publishers: frozendict[Hashable, Callable[..., None] | None] = (
-            frozendict()
+        return cls(
+            pool=ThreadPoolExecutor(max_workers=n_workers),
+            logger=logger,
+            log_kernel_memory=log_kernel_memory,
+            cache=cache,
+            compile_phase=compile_phase,
+            refusable=refusable,
         )
 
     def __enter__(self) -> Self:
@@ -6997,7 +7069,7 @@ class CompilationWave:
         lower: Callable[[], jax.stages.Lowered],
         publish: Callable[..., None] | None = None,
         wait: bool = False,
-    ) -> ShapeDtypePytree:
+    ) -> tuple[CompilationWave, ShapeDtypePytree]:
         """Lower one program here, submit its compile, and return its outputs.
 
         A key this wave already lowered is not lowered again.
@@ -7012,22 +7084,26 @@ class CompilationWave:
                 output descriptors, whose shardings are the compiler's.
 
         Returns:
-            The program's output tree of shape descriptors.
+            The wave with the program added, and the program's output tree of
+            shape descriptors.
 
         """
-        if lowering_key not in self._out_info:
-            self._submit(
+        wave = (
+            self
+            if lowering_key in self.submitted
+            else self._submit(
                 lowering_key=lowering_key, label=label, lower=lower, publish=publish
             )
+        )
+        submitted = wave.submitted[lowering_key]
         if not wait:
-            return self._out_info[lowering_key]
-        future, label = self._futures_by_key[lowering_key]
+            return wave, submitted.out_info
         try:
-            _, executable = future.result()
+            _, executable = submitted.future.result()
         except BaseException as error:
-            error.add_note(f"while compiling {label}")
+            error.add_note(f"while compiling {submitted.label}")
             raise
-        return executable.out_info
+        return wave, executable.out_info
 
     def _submit(
         self,
@@ -7036,17 +7112,17 @@ class CompilationWave:
         label: str,
         lower: Callable[[], jax.stages.Lowered],
         publish: Callable[..., None] | None,
-    ) -> None:
+    ) -> CompilationWave:
         """Lower one program on the calling thread and hand its compile to the pool."""
         self._raise_first_compile_error()
-        self._logger.info("  lowering %s ...", label)
+        self.logger.info("  lowering %s ...", label)
         start = time.monotonic()
         try:
             low = lower()
         except BaseException as exc:
             exc.add_note(f"while lowering {label}")
             raise
-        self._logger.info(
+        self.logger.info(
             "  lowered in %s", format_duration(seconds=time.monotonic() - start)
         )
         compile_one = functools.partial(
@@ -7054,18 +7130,26 @@ class CompilationWave:
             lowering_key=lowering_key,
             low=low,
             label=label,
-            log_kernel_memory=self._log_kernel_memory,
-            logger=self._logger,
-            phase=self._compile_phase,
+            log_kernel_memory=self.log_kernel_memory,
+            logger=self.logger,
+            phase=self.compile_phase,
         )
         context = contextvars.copy_context()
-        future = self._pool.submit(lambda: context.run(compile_one))
-        self._futures = self._futures | {future: label}
-        if lowering_key in self._refusable:
-            self._refusable_futures = self._refusable_futures | {future: lowering_key}
-        self._futures_by_key = self._futures_by_key | {lowering_key: (future, label)}
-        self._out_info = self._out_info | {lowering_key: low.out_info}
-        self._publishers = self._publishers | {lowering_key: publish}
+        future = self.pool.submit(lambda: context.run(compile_one))
+        return dataclasses.replace(
+            self,
+            submitted=self.submitted
+            | {
+                lowering_key: _SubmittedCompile(
+                    future=future,
+                    label=label,
+                    out_info=low.out_info,
+                    publish=publish,
+                    refusable=lowering_key in self.refusable,
+                )
+            },
+            order=(*self.order, lowering_key),
+        )
 
     # keyword-only-exempt: library-callback=contextlib.AbstractContextManager
     def __exit__(
@@ -7075,46 +7159,72 @@ class CompilationWave:
         traceback: TracebackType | None,
     ) -> None:
         if exc is not None:
-            self._pool.shutdown(wait=False, cancel_futures=True)
+            self.pool.shutdown(wait=False, cancel_futures=True)
             return
+        self.pool.shutdown()
+
+    def close(self) -> frozendict[Hashable, BaseException]:
+        """Wait for every compile, then cache and publish each executable.
+
+        Returns:
+            XLA's error for each refusable key whose compile ran out of device
+            memory, by key; those keys get no executable.
+
+        """
+        labels = {
+            self.submitted[key].future: (key, self.submitted[key].label)
+            for key in self.order
+        }
         executables: dict[Hashable, jax.stages.Compiled] = {}
-        for future in as_completed(self._futures):
+        out_of_memory: dict[Hashable, BaseException] = {}
+        for future in as_completed(labels):
+            key, label = labels[future]
             try:
                 lowering_key, executable = future.result()
             except BaseException as error:
-                if self._refuse(future=future, error=error):
+                if self._refused(key=key, error=error):
+                    out_of_memory[key] = error
                     continue
-                error.add_note(f"while compiling {self._futures[future]}")
-                self._pool.shutdown(wait=False, cancel_futures=True)
+                error.add_note(f"while compiling {label}")
+                self.pool.shutdown(wait=False, cancel_futures=True)
                 raise
             executables[lowering_key] = executable
-        self._pool.shutdown()
-        self._cache.add(compiled=frozendict(executables))
-        for lowering_key, publish in self._publishers.items():
-            if publish is not None and lowering_key not in self.out_of_memory:
-                publish(executable=self._cache.compiled[lowering_key])
+        self.pool.shutdown()
+        self.cache.add(compiled=frozendict(executables))
+        for lowering_key in self.order:
+            publish = self.submitted[lowering_key].publish
+            if publish is not None and lowering_key not in out_of_memory:
+                publish(executable=self.cache.compiled[lowering_key])
+        return frozendict(out_of_memory)
 
     def _raise_first_compile_error(self) -> None:
         """Raise the error of a compile that has already failed, if any."""
-        for future, label in self._futures.items():
+        for key in self.order:
+            submitted = self.submitted[key]
+            future = submitted.future
             if future.done() and not future.cancelled():
                 error = future.exception()
-                if error is not None and not self._refuse(future=future, error=error):
-                    error.add_note(f"while compiling {label}")
+                if error is not None and not self._refused(key=key, error=error):
+                    error.add_note(f"while compiling {submitted.label}")
                     raise error
 
-    def _refuse(
-        self,
-        *,
-        future: Future[tuple[Hashable, jax.stages.Compiled]],
-        error: BaseException,
-    ) -> bool:
-        """Record a refusable compile that ran out of device memory, if it is one."""
-        lowering_key = self._refusable_futures.get(future)
-        if lowering_key is None or not is_device_out_of_memory(error=error):
-            return False
-        self.out_of_memory = self.out_of_memory | {lowering_key: error}
-        return True
+    def _refused(self, *, key: Hashable, error: BaseException) -> bool:
+        """Return whether a compile's error is a refusable key running out of memory."""
+        return self.submitted[key].refusable and is_device_out_of_memory(error=error)
+
+
+def close_lowered_wave(
+    *, wave: CompilationWave | None
+) -> frozendict[Hashable, BaseException]:
+    """Close the wave a dual-mode lowering returned; it returns `None` only unlowered.
+
+    Raises:
+        ExecutionPlanningError: The lowering returned no wave.
+
+    """
+    if wave is None:
+        raise ExecutionPlanningError("Lowering into a wave lost the wave.")
+    return wave.close()
 
 
 def _compile_and_log(
@@ -7282,8 +7392,11 @@ def _resolve_candidate_donations(
     # representatives carry it: every core of the unit appears once, and the
     # declared reads a census counts do not vary with the width.
     unit_programs: dict[tuple[int, RegimeName], list[ResolvedCoreProgram]] = {}
-    for (regime_name, step, _core_key), resolved in representatives.items():
-        unit_programs.setdefault((step, regime_name), []).append(resolved)
+    for triple in sorted(representatives):
+        regime_name, step, _core_key = triple
+        unit_programs.setdefault((step, regime_name), []).append(
+            representatives[triple]
+        )
     readers_by_dispatch = frozendict(
         {
             dispatch: unit_input_readers(programs=tuple(programs))
@@ -7754,40 +7867,34 @@ def _resolve_output_layouts_and_lowering_keys(
             enable_jit=enable_jit,
         )
     )
-    blueprint = (
-        None
-        if key is None or structural_blueprints is None
-        else structural_blueprints.get(
-            key=key,
-            accept=lambda stored: _holds_programs(
-                blueprint=stored, all_programs=all_programs
-            ),
-        )
+    build = functools.partial(
+        _build_structural_blueprint,
+        all_programs=all_programs,
+        regimes=regimes,
+        flat_params=flat_params,
+        solve_parameter_views=solve_parameter_views,
+        ages=ages,
+        next_regime_to_V_arr=next_regime_to_V_arr,
+        next_regime_to_continuation=next_regime_to_continuation,
+        next_edge_to_V_arr=next_edge_to_V_arr,
+        budget_bytes=budget_bytes,
+        execution_widths=execution_widths,
+        continuous_sharded_state=continuous_sharded_state,
+        process_grid_resolver=process_grid_resolver,
     )
-    outcome = "uncached" if key is None else "miss" if blueprint is None else "hit"
-    if blueprint is None:
-        blueprint = _build_structural_blueprint(
-            all_programs=all_programs,
-            regimes=regimes,
-            flat_params=flat_params,
-            solve_parameter_views=solve_parameter_views,
-            ages=ages,
-            next_regime_to_V_arr=next_regime_to_V_arr,
-            next_regime_to_continuation=next_regime_to_continuation,
-            next_edge_to_V_arr=next_edge_to_V_arr,
-            budget_bytes=budget_bytes,
-            execution_widths=execution_widths,
-            continuous_sharded_state=continuous_sharded_state,
-            process_grid_resolver=process_grid_resolver,
+    if key is None or structural_blueprints is None:
+        outcome, blueprint = "uncached", build()
+    else:
+        accept = functools.partial(_holds_programs, all_programs=all_programs)
+        stored = structural_blueprints.get(key)
+        outcome = "hit" if stored is not None and accept(blueprint=stored) else "miss"
+        blueprint = structural_blueprints.get_or_build(
+            key=key, build=build, accept=lambda stored: accept(blueprint=stored)
         )
-        if key is not None and structural_blueprints is not None:
-            structural_blueprints.put(key=key, blueprint=blueprint)
     if logger is not None and structural_blueprints is not None:
         logger.debug(
-            "structural blueprint: %s (hits=%d, misses=%d, entries=%d)",
+            "structural blueprint: %s (entries=%d)",
             outcome,
-            structural_blueprints.hits,
-            structural_blueprints.misses,
             len(structural_blueprints),
         )
     return _bind_structural_blueprint(
@@ -8401,27 +8508,37 @@ def _apply_transfer_marks(
     transfers already carry the marks the count implies is returned unchanged, so
     the single-source case rebuilds nothing.
     """
-    marked: dict[_CoreCandidate, ResolvedCoreProgram] = {}
-    for candidate, resolved in programs.items():
-        triple = candidate[0]
-        plan: list[ResolvedValueTransfer] = []
-        rebuilt = False
-        for transfer in resolved.input_transfer_plan:
-            key = _consumer_key(triple=triple, transfer=transfer)
-            reused = len(consumers[key]) > 1
-            if reused == transfer.reused_by_several_consumers:
-                plan.append(transfer)
-                continue
-            plan.append(
-                dataclasses.replace(transfer, reused_by_several_consumers=reused)
+    return frozendict(
+        {
+            candidate: _with_transfer_marks(
+                triple=candidate[0], resolved=resolved, consumers=consumers
             )
-            rebuilt = True
-        marked[candidate] = (
-            dataclasses.replace(resolved, input_transfer_plan=tuple(plan))
-            if rebuilt
-            else resolved
+            for candidate, resolved in programs.items()
+        }
+    )
+
+
+def _with_transfer_marks(
+    *,
+    triple: _CoreTriple,
+    resolved: ResolvedCoreProgram,
+    consumers: frozendict[_ConsumerKey, frozenset[_CoreTriple]],
+) -> ResolvedCoreProgram:
+    """Return one program with its transfers marked, itself if none changes."""
+    plan = tuple(
+        transfer
+        if reused == transfer.reused_by_several_consumers
+        else dataclasses.replace(transfer, reused_by_several_consumers=reused)
+        for transfer in resolved.input_transfer_plan
+        for reused in (
+            len(consumers[_consumer_key(triple=triple, transfer=transfer)]) > 1,
         )
-    return frozendict(marked)
+    )
+    if all(
+        new is old for new, old in zip(plan, resolved.input_transfer_plan, strict=True)
+    ):
+        return resolved
+    return dataclasses.replace(resolved, input_transfer_plan=plan)
 
 
 def _consumer_key(

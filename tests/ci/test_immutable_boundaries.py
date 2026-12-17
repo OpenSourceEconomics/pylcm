@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -925,6 +926,321 @@ def test_public_module_is_a_module_of_src_lcm_without_private_parts(
 ) -> None:
     """Only a path below `src/lcm` with no underscore part is a public module."""
     assert is_public_module(Path(*parts)) is public
+
+
+ENGINE = ("src", "_lcm", "module.py")
+METHOD_F = "class C:\n    def f(self) -> None:\n"
+CONTEXT_VAR = (
+    "from contextvars import ContextVar\n_V: ContextVar[int] = ContextVar('v')\n"
+)
+
+REBINDINGS = (
+    pytest.param(METHOD_F + "        self.x = 1\n", [(3, "IMM013")], id="method"),
+    pytest.param(METHOD_F + "        self.n += 1\n", [(3, "IMM013")], id="augmented"),
+    pytest.param(
+        METHOD_F + "        self.x: int = 1\n", [(3, "IMM013")], id="annotated"
+    ),
+    pytest.param(
+        METHOD_F + "        self.a, b = 1, 2\n", [(3, "IMM013")], id="unpacked"
+    ),
+    pytest.param(METHOD_F + "        del self.x\n", [(3, "IMM013")], id="delete"),
+    pytest.param(
+        METHOD_F + "        for self.i in range(3):\n            pass\n",
+        [(3, "IMM013")],
+        id="loop-target",
+    ),
+    pytest.param("def f(*, o: C) -> None:\n    o.x = 1\n", [(2, "IMM013")], id="other"),
+    pytest.param("f.marker = True\n", [(1, "IMM013")], id="module-level"),
+    pytest.param(
+        METHOD_F + "        object.__setattr__(self, 'x', 1)\n",
+        [(3, "IMM013")],
+        id="object-setattr",
+    ),
+    pytest.param(
+        "def f(*, o: C) -> None:\n    setattr(o, 'x', 1)\n    delattr(o, 'y')\n",
+        [(2, "IMM013"), (3, "IMM013")],
+        id="setattr-delattr",
+    ),
+    pytest.param(
+        METHOD_F + "        super().__setattr__('x', 1)\n",
+        [(3, "IMM013")],
+        id="super-setattr",
+    ),
+    pytest.param(
+        METHOD + "        self.a.b = 1\n", [(3, "IMM013")], id="init-member-object"
+    ),
+    pytest.param(
+        "class C:\n    def __init__(self, other: C) -> None:\n        other.x = 1\n",
+        [(3, "IMM013")],
+        id="init-other-object",
+    ),
+    pytest.param(
+        METHOD + "        def g() -> None:\n            self.x = 1\n",
+        [(4, "IMM013")],
+        id="closure-in-init",
+    ),
+    pytest.param(
+        "class C:\n    @classmethod\n    def make(cls) -> C:\n"
+        "        made = cls()\n        made.x = 1\n        return made\n",
+        [(5, "IMM013")],
+        id="after-construction-in-classmethod",
+    ),
+    pytest.param(
+        "class C:\n    @classmethod\n    def reset(cls) -> None:\n        cls.x = 1\n",
+        [(4, "IMM013")],
+        id="class-attribute",
+    ),
+    pytest.param(
+        "def f(*, a: A) -> None:\n    a.flags.writeable = True\n",
+        [(2, "IMM013")],
+        id="array-made-writable",
+    ),
+    pytest.param(
+        "class SharedCache:\n    def put(self) -> None:\n        self._entries = 1\n",
+        [(3, "IMM013")],
+        id="shared-cache-outside-its-module",
+    ),
+    pytest.param(
+        "class C:\n    def _initial(self) -> None:\n        self.x = 1\n",
+        [(3, "IMM013")],
+        id="name-that-is-not-a-constructor-helper",
+    ),
+    pytest.param(
+        "class C:\n    def __init__(self) -> None:\n        self._init_x()\n"
+        "    def f(self) -> None:\n        self._init_x()\n"
+        "    def _init_x(self) -> None:\n        self.x = 1\n"
+        "    def _init_unused(self) -> None:\n        self.y = 1\n",
+        [(7, "IMM013"), (9, "IMM013")],
+        id="init-helper-called-outside-a-constructor-or-never",
+    ),
+    pytest.param(
+        "def _init_grid(*, grid: C, n: int) -> None:\n"
+        "    object.__setattr__(grid, 'n', n)\n",
+        [(2, "IMM013")],
+        id="module-level-init-helper",
+    ),
+    pytest.param(
+        "import copy\ndef f(*, o: C) -> C:\n    copy.copy(o).x = 1\n    other = o\n"
+        "    other.y = 1\n    return o\n",
+        [(3, "IMM013"), (5, "IMM013")],
+        id="copy-not-bound-or-alias",
+    ),
+    pytest.param(
+        "_N = 0\ndef f() -> None:\n    global _N\n    _N = 1\n",
+        [(3, "IMM014")],
+        id="global",
+    ),
+    pytest.param(
+        "def f() -> int:\n    n = 0\n    def g() -> None:\n"
+        "        nonlocal n\n        n += 1\n    g()\n    return n\n",
+        [(4, "IMM014")],
+        id="nonlocal-counter",
+    ),
+    pytest.param(
+        CONTEXT_VAR + "def f() -> None:\n    _V.set(1)\n",
+        [(4, "IMM015")],
+        id="context-variable-set",
+    ),
+    pytest.param(
+        "import contextvars\n"
+        "_V: contextvars.ContextVar[int] = contextvars.ContextVar('v')\n"
+        "def f() -> None:\n    token = _V.set(1)\n    _V.reset(token)\n",
+        [(4, "IMM015")],
+        id="context-variable-set-through-module",
+    ),
+)
+
+REBINDINGS_ALLOWED = (
+    pytest.param(METHOD + "        self.x = 1\n        self.n += 1\n", id="init"),
+    pytest.param(
+        "class C:\n    def __post_init__(self) -> None:\n"
+        "        object.__setattr__(self, 'x', 1)\n",
+        id="post-init",
+    ),
+    pytest.param(
+        "class C:\n    def __setstate__(self, state: tuple[int]) -> None:\n"
+        "        (self.x,) = state\n",
+        id="setstate",
+    ),
+    pytest.param(
+        "class C:\n    def __new__(cls) -> C:\n        made = super().__new__(cls)\n"
+        "        made.x = 1\n        return made\n",
+        id="new",
+    ),
+    pytest.param(
+        "class C:\n    @classmethod\n    def make(cls) -> C:\n"
+        "        made = object.__new__(cls)\n"
+        "        object.__setattr__(made, 'x', 1)\n        return made\n",
+        id="classmethod-constructor",
+    ),
+    pytest.param(
+        "def make() -> Callable[[], int]:\n    def g() -> int:\n        return 1\n"
+        "    g.marker = True\n    setattr(g, 'other', 1)\n    return g\n",
+        id="fresh-function-marked",
+    ),
+    pytest.param(
+        "import jax\ndef unflatten(aux: None, children: tuple[int]) -> C:\n"
+        "    made = C.__new__(C)\n    made.x = children[0]\n    return made\n"
+        "def other(aux: None, children: tuple[int]) -> C:\n"
+        "    made = C()\n    made.x = children[0]\n    return made\n"
+        "jax.tree_util.register_pytree_node(C, flatten, other)\n",
+        id="pytree-callbacks",
+    ),
+    pytest.param(
+        "class C:\n    def __init__(self, *, v: int) -> None:\n"
+        "        self._init_from_values(v=v)\n"
+        "    def __post_init__(self) -> None:\n        self._init_rest()\n"
+        "    def _init_from_values(self, *, v: int) -> None:\n"
+        "        self.v = v\n"
+        "    def _init_rest(self) -> None:\n        object.__setattr__(self, 'w', 1)\n",
+        id="constructor-helpers-called-only-by-constructors",
+    ),
+    pytest.param(
+        "import copy\n"
+        "def f(*, o: C) -> tuple[C, C]:\n"
+        "    a = copy.copy(o)\n    object.__setattr__(a, 'x', 1)\n"
+        "    b = o.copy()\n    b.x = 1\n    return a, b\n",
+        id="fresh-copy",
+    ),
+    pytest.param(
+        "def f(*, target: Callable[..., int], error: Exception) -> None:\n"
+        "    target.__signature__ = None\n    target.__name__ = 'g'\n"
+        "    error.__cause__ = None\n",
+        id="python-metadata-dunders",
+    ),
+    pytest.param(
+        "def f(*, a: A) -> None:\n    a.flags.writeable = False\n",
+        id="array-frozen",
+    ),
+    pytest.param(
+        "def f(*, o: C) -> None:\n    o.items[0] = 1\n    x = o.x\n", id="read-or-item"
+    ),
+    pytest.param(
+        CONTEXT_VAR + "def f() -> int:\n    return _V.get()\n", id="context-get"
+    ),
+    pytest.param(
+        "def f(*, s: S) -> None:\n    s.set(1)\n", id="set-method-of-other-object"
+    ),
+)
+
+
+@pytest.mark.parametrize(("text", "expected"), REBINDINGS)
+def test_state_rebound_after_construction_in_the_engine_is_reported(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str]]
+) -> None:
+    """An attribute, global or context variable rebound after construction."""
+    source = _write_module(tmp_path=tmp_path, parts=ENGINE)
+    source.write_text(text)
+
+    assert _summarize(find_boundary_violations(paths=[source])) == expected
+
+
+@pytest.mark.parametrize("text", REBINDINGS_ALLOWED)
+def test_construction_and_exempt_rebinding_pass(*, tmp_path: Path, text: str) -> None:
+    """Constructors, fresh objects, pytree callbacks, frozen flags and reads pass."""
+    source = _write_module(tmp_path=tmp_path, parts=ENGINE)
+    source.write_text(text)
+
+    assert find_boundary_violations(paths=[source]) == ()
+
+
+@pytest.mark.parametrize("text", [param.values[0] for param in REBINDINGS])
+def test_rebinding_rules_apply_only_to_the_engine(*, tmp_path: Path, text: str) -> None:
+    """`src/lcm` and modules outside `src/_lcm` are not checked for rebinding."""
+    sources = tuple(
+        _write_module(tmp_path=tmp_path, parts=parts)
+        for parts in (("src", "lcm", "_private.py"), ("module.py",))
+    )
+    for source in sources:
+        source.write_text(text)
+
+    assert find_boundary_violations(paths=sources) == ()
+
+
+def test_the_shared_cache_class_in_its_module_may_replace_its_snapshot(
+    tmp_path: Path,
+) -> None:
+    """Only `SharedCache` in `_lcm/utils/shared_cache.py` replaces state in methods."""
+    text = "class SharedCache:\n    def put(self) -> None:\n        self._entries = 1\n"
+    sanctioned = _write_module(
+        tmp_path=tmp_path, parts=("src", "_lcm", "utils", "shared_cache.py")
+    )
+    sanctioned.write_text(text)
+    other = _write_module(tmp_path=tmp_path, parts=("src", "_lcm", "utils", "other.py"))
+    other.write_text(text)
+
+    assert _summarize(find_boundary_violations(paths=[sanctioned, other])) == [
+        (3, "IMM013")
+    ]
+
+
+def test_the_real_shared_cache_passes() -> None:
+    """The sanctioned holder itself reports nothing."""
+    source = Path(__file__).parents[2] / "src" / "_lcm" / "utils" / "shared_cache.py"
+
+    assert find_boundary_violations(paths=[source]) == ()
+
+
+def test_rebinding_noqa_with_reason_silences(tmp_path: Path) -> None:
+    """The rebinding codes take the same `# noqa: IMMxxx - reason` as the others."""
+    source = _write_module(tmp_path=tmp_path, parts=ENGINE)
+    source.write_text(
+        METHOD_F + "        self.x = 1  # noqa: IMM013 - a writer's file handle\n"
+    )
+
+    assert find_boundary_violations(paths=[source]) == ()
+
+
+PENDING = re.compile(r"(^|/)src/_lcm/pending\.py$")
+REBINDING_AND_BOUNDARY = (
+    "X: list[int] = []\n"
+    + CONTEXT_VAR
+    + "_N = 0\n"
+    + METHOD_F
+    + "        global _N\n        self.x = 1\n        _V.set(1)\n"
+)
+
+
+def test_rebinding_pending_files_silence_only_the_rebinding_codes_there(
+    tmp_path: Path,
+) -> None:
+    """A pending file keeps every other code; another file keeps the rebinding ones."""
+    pending = _write_module(tmp_path=tmp_path, parts=("src", "_lcm", "pending.py"))
+    other = _write_module(tmp_path=tmp_path, parts=ENGINE)
+    for source in (pending, other):
+        source.write_text(REBINDING_AND_BOUNDARY)
+
+    without = find_boundary_violations(paths=[pending, other])
+    silenced = find_boundary_violations(
+        paths=[pending, other], rebinding_pending_files=PENDING
+    )
+
+    kept = [(1, "IMM004"), (1, "IMM001")]
+    reported = [*kept, (7, "IMM014"), (8, "IMM013"), (9, "IMM015")]
+    assert [
+        (violation.path, violation.line, violation.code) for violation in without
+    ] == [(source, *finding) for source in (pending, other) for finding in reported]
+    assert [
+        (violation.path, violation.line, violation.code) for violation in silenced
+    ] == [
+        *((pending, *finding) for finding in kept),
+        *((other, *finding) for finding in reported),
+    ]
+
+
+def test_main_passes_the_rebinding_pending_files_on(
+    *, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With the argument a pending file's rebinding passes; without it the run fails."""
+    pending = _write_module(tmp_path=tmp_path, parts=("src", "_lcm", "pending.py"))
+    pending.write_text(METHOD_F + "        self.x = 1\n")
+
+    assert main(paths=[pending], summary=False) == 1
+    assert "IMM013" in capsys.readouterr().out
+    assert (
+        main(paths=[pending], summary=False, rebinding_pending_files=PENDING),
+        capsys.readouterr().out,
+    ) == (0, "")
 
 
 def test_main_prints_path_line_column_code_and_message(

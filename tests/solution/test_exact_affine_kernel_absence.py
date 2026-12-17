@@ -16,6 +16,7 @@ import jax.numpy as jnp
 import pytest
 
 from _lcm.egm.upper_envelope._exact_affine import ffi
+from _lcm.utils.shared_cache import SharedCache
 from lcm.exceptions import ExactAffineKernelUnavailableError, ModelInitializationError
 from lcm.solvers import ExactEnvelope
 from lcm.typing import FloatND, IntND
@@ -105,7 +106,7 @@ def test_a_missing_kernel_is_reported_when_a_verdict_is_requested(
 ) -> None:
     """Asking for a verdict without a kernel raises, naming the build task."""
     monkeypatch.setattr(ffi, "_CPU_LIBRARY", Path("/nowhere/libcertified.so"))
-    monkeypatch.setattr(ffi, "_REGISTERED", False)
+    monkeypatch.setattr(ffi, "_REGISTRATION", SharedCache())
 
     with pytest.raises(ExactAffineKernelUnavailableError, match="reinstall pylcm"):
         ffi._ensure_registered()
@@ -116,7 +117,7 @@ def test_a_missing_kernel_names_the_path_it_looked_for(
 ) -> None:
     """The absence message states which file was missing."""
     monkeypatch.setattr(ffi, "_CPU_LIBRARY", Path("/nowhere/libcertified.so"))
-    monkeypatch.setattr(ffi, "_REGISTERED", False)
+    monkeypatch.setattr(ffi, "_REGISTRATION", SharedCache())
 
     with pytest.raises(
         ExactAffineKernelUnavailableError, match=re.escape("/nowhere/libcertified.so")
@@ -129,7 +130,7 @@ def test_availability_is_false_where_the_kernel_file_is_absent(
 ) -> None:
     """``kernel_available`` answers rather than raising on supported absence."""
     monkeypatch.setattr(ffi, "_CPU_LIBRARY", Path("/nowhere/libcertified.so"))
-    monkeypatch.setattr(ffi, "_REGISTERED", False)
+    monkeypatch.setattr(ffi, "_REGISTRATION", SharedCache())
 
     assert ffi.kernel_available() is False
 
@@ -146,7 +147,7 @@ def test_a_present_kernel_missing_a_target_fails_as_a_broken_build(
         raise AttributeError(msg)
 
     monkeypatch.setattr(ffi, "_CPU_LIBRARY", library)
-    monkeypatch.setattr(ffi, "_REGISTERED", False)
+    monkeypatch.setattr(ffi, "_REGISTRATION", SharedCache())
     monkeypatch.setattr(ffi, "cuda_kernel_built", lambda: False)
     monkeypatch.setattr(ffi, "_register_platform", raise_missing_symbol)
     monkeypatch.setattr(ffi.jax, "default_backend", lambda: "cpu")
@@ -168,7 +169,7 @@ def test_a_present_unloadable_kernel_is_unavailable_but_not_absent(
         raise OSError(msg)
 
     monkeypatch.setattr(ffi, "_CPU_LIBRARY", library)
-    monkeypatch.setattr(ffi, "_REGISTERED", False)
+    monkeypatch.setattr(ffi, "_REGISTRATION", SharedCache())
     monkeypatch.setattr(ffi, "cuda_kernel_built", lambda: False)
     monkeypatch.setattr(ffi, "_register_platform", raise_load_error)
     monkeypatch.setattr(ffi.jax, "default_backend", lambda: "cpu")
@@ -246,7 +247,7 @@ def test_every_entry_point_reports_a_missing_kernel(
 ) -> None:
     """No exact entry point reaches XLA without a kernel behind it."""
     monkeypatch.setattr(ffi, "_CPU_LIBRARY", Path("/nowhere/libcertified.so"))
-    monkeypatch.setattr(ffi, "_REGISTERED", False)
+    monkeypatch.setattr(ffi, "_REGISTRATION", SharedCache())
 
     with pytest.raises(ExactAffineKernelUnavailableError, match="reinstall pylcm"):
         request_a_verdict()
@@ -261,7 +262,7 @@ def test_registration_is_reported_as_done_only_once(
     calls = []
     monkeypatch.setattr(ffi, "_CPU_LIBRARY", library)
     monkeypatch.setattr(ffi, "cuda_kernel_built", lambda: False)
-    monkeypatch.setattr(ffi, "_REGISTERED", False)
+    monkeypatch.setattr(ffi, "_REGISTRATION", SharedCache())
     monkeypatch.setattr(
         ffi, "_register_platform", lambda **kwargs: calls.append(kwargs["platform"])
     )
@@ -292,7 +293,7 @@ def test_a_cuda_backend_without_a_cuda_kernel_is_reported_at_registration(
     that compile can be hours into a job. The refusal states what to build while
     the process is still cheap to restart.
     """
-    monkeypatch.setattr(ffi, "_REGISTERED", False)
+    monkeypatch.setattr(ffi, "_REGISTRATION", SharedCache())
     monkeypatch.setattr(ffi, "cuda_kernel_built", lambda: False)
     monkeypatch.setattr(ffi, "_default_backend", lambda: "gpu")
 
@@ -309,10 +310,10 @@ def test_a_cpu_backend_without_a_cuda_kernel_registers(
     Registration is asserted to succeed, so the CPU library has to be loadable —
     the one test here that needs a build rather than characterising its absence.
     """
-    monkeypatch.setattr(ffi, "_REGISTERED", False)
+    monkeypatch.setattr(ffi, "_REGISTRATION", SharedCache())
     monkeypatch.setattr(ffi, "cuda_kernel_built", lambda: False)
     monkeypatch.setattr(ffi, "_default_backend", lambda: "cpu")
 
     ffi._ensure_registered()
 
-    assert ffi._REGISTERED is True
+    assert ffi._REGISTRATION.entries == frozendict({True: True})

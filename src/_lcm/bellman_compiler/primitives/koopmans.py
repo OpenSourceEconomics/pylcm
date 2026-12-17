@@ -6,7 +6,6 @@ or from tables the plan built.
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.steps import Koopmans, Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import Env, EnvTable, as_table, value_of
@@ -26,7 +25,7 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     kw: dict[ParameterName, ValueND] = {}
     for name, (kind, ref) in aggregator.args.items():
         if kind == "param":
-            kw[name] = jnp.asarray(params.get(regime=ref[0], key=ref[1]))
+            kw[name] = jnp.asarray(ctx.params.get(regime=ref[0], key=ref[1]))
         else:
             ref_id = detail.args[name]
             if ref_id is None:

@@ -29,9 +29,21 @@ same spelling, annotates it with a mapping type (`Mapping`, `dict`,
 a mapping constructor or a view. An `isinstance` test limits evidence from
 view calls on polymorphic values, while declared mappings retain their type. A mapping
 hidden behind a type alias or passed in without such evidence is missed;
-`tuple(m)` that a `for` loop only iterates is not reported. A `for` loop over a
-mapping or a view whose body appends to a sequence or yields is `MOR002`, in
-the files that `--loop-files=<regex>` matches.
+`tuple(m)` that a `for` loop only iterates is not reported.
+
+Two walks of a mapping are `MOR002` in the files that `--loop-files=<regex>`
+matches. One is a `for` loop over a mapping or a view whose body appends to a
+sequence or yields. The other is a mapping, a view or a comprehension over one
+unpacked into a tuple or list display (`(*names, *m)`), unless the display's
+only reader discards the order: an order-free call, a comprehension, or a `for`
+loop whose body neither fills a sequence nor yields, raises or returns an
+element. A third walk is `MOR002` in the files that `--pick-files=<regex>`
+matches: a `for` loop over a mapping or a view whose body raises (the order
+decides which error comes first) or returns anything but a constant (which
+element is picked). A loop that only fills a mapping or accumulates in place is
+not reported. A parameter annotated as a view (`ItemsView`, `KeysView`,
+`ValuesView`) is a mapping in all of these. `for key in sorted(m)` and a walk of
+a declared tuple of names that indexes the mapping are the remedies.
 
 Mappings iterated directly and views iterated by a comprehension or a loop are
 checked only in the files that `--iteration-files=<regex>` matches; every other
@@ -117,9 +129,12 @@ _MAPPING_TYPES = frozenset(
     {
         "ChainMap",
         "Counter",
+        "ItemsView",
+        "KeysView",
         "Mapping",
         "MutableMapping",
         "OrderedDict",
+        "ValuesView",
         "defaultdict",
         "dict",
         "frozendict",
@@ -156,6 +171,12 @@ _MAPPING_FILLERS = frozenset({"dict", "frozendict"})
 _MAPPING_FILLING_OUTPUTS = frozenset(
     {"assigns by subscript", "calls `.setdefault(...)`"}
 )
+# What a `for` loop over a mapping may do: fill a mapping or accumulate in place.
+_MAPPING_LOOP_FREE_OUTPUTS = _MAPPING_FILLING_OUTPUTS | {"adds in place"}
+# The constructs that `--loop-files` turns on.
+_WALK_CONSTRUCTS = frozenset({"loop", "display"})
+# What `--pick-files` turns on: the order picks an error or an element.
+_PICK_OUTPUTS = frozenset({"raises", "returns a value"})
 _SEQUENCE_FILLERS = frozenset({"append", "appendleft", "extend", "insert"})
 _PROPERTIES = frozenset({"cached_property", "property"})
 _SCOPES = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
@@ -167,6 +188,7 @@ _SET_REMEDY = (
 _EVERY_FILE = re.compile("")
 _ITERATION_FILES_OPTION = "--iteration-files="
 _LOOP_FILES_OPTION = "--loop-files="
+_PICK_FILES_OPTION = "--pick-files="
 _SET_FILES_OPTION = "--set-files="
 _SET_DECLARATIONS_OPTION = "--set-declarations="
 
@@ -217,6 +239,7 @@ def find_mapping_order_violations(
     paths: Iterable[Path],
     iteration_files: re.Pattern[str] = _EVERY_FILE,
     loop_files: re.Pattern[str] = _EVERY_FILE,
+    pick_files: re.Pattern[str] = _EVERY_FILE,
     set_files: re.Pattern[str] = _EVERY_FILE,
     set_declarations: Iterable[Path] = (),
 ) -> tuple[MappingOrderViolation, ...]:
@@ -224,8 +247,10 @@ def find_mapping_order_violations(
 
     Mappings iterated directly and views iterated by a comprehension are checked
     in the files whose POSIX path `iteration_files` matches (`re.search`), loops
-    over them that fill a sequence where `loop_files` matches as well, and sets
-    in the files `set_files` matches. Attributes and functions declared as sets
+    over them that fill a sequence and displays that unpack them where
+    `loop_files` matches as well, loops over them that raise or return an
+    element where `pick_files` matches as well, and sets in the files
+    `set_files` matches. Attributes and functions declared as sets
     are read from `paths` and from the `.py` files `set_declarations` names.
     Findings keep the order of `paths`, and within a file are sorted by line
     and code.
@@ -247,6 +272,7 @@ def find_mapping_order_violations(
             source=path.read_text(),
             iteration=iteration_files.search(path.as_posix()) is not None,
             loops=loop_files.search(path.as_posix()) is not None,
+            picks=pick_files.search(path.as_posix()) is not None,
             declarations=(
                 declarations if set_files.search(path.as_posix()) is not None else None
             ),
@@ -259,6 +285,7 @@ def main(
     paths: Iterable[Path],
     iteration_files: re.Pattern[str] = _EVERY_FILE,
     loop_files: re.Pattern[str] = _EVERY_FILE,
+    pick_files: re.Pattern[str] = _EVERY_FILE,
     set_files: re.Pattern[str] = _EVERY_FILE,
     set_declarations: Iterable[Path] = (),
 ) -> int:
@@ -276,6 +303,7 @@ def main(
         paths=sources,
         iteration_files=iteration_files,
         loop_files=loop_files,
+        pick_files=pick_files,
         set_files=set_files,
         set_declarations=declaring,
     )
@@ -298,6 +326,7 @@ def _findings_for_source(
     source: SourceText,
     iteration: bool,
     loops: bool,
+    picks: bool,
     declarations: _SetDeclarations | None,
 ) -> list[_Finding]:
     """Return the findings of one file; `declarations` is None where sets are
@@ -308,7 +337,8 @@ def _findings_for_source(
     raw = [
         finding
         for finding in _view_findings(tree=tree, iteration=iteration)
-        if loops or finding.construct != "loop"
+        if (loops or finding.construct not in _WALK_CONSTRUCTS)
+        and (picks or finding.construct != "pick")
     ]
     if declarations is not None:
         raw += _set_findings(tree=tree, declarations=declarations)
@@ -368,8 +398,10 @@ def _view_findings(*, tree: ast.Module, iteration: bool) -> list[_Finding]:
         spelled = f"`{ast.unparse(view)}`"
         if code == "MOR001":
             detail = f"{spelled} splatted into a call"
-        elif construct == "loop":
+        elif construct in {"loop", "pick"}:
             detail = f"{spelled} iterated by a `for` loop that {callee}"
+        elif construct == "display":
+            detail = f"{spelled} unpacked into {callee}"
         else:
             detail = f"{spelled} passed to `{callee}`"
         findings.append(
@@ -416,7 +448,9 @@ def _consumer(
         and parent.iter is view
     ):
         return _iteration_consumer(view=view, iterating=parent, parents=parents)
-    return _array_consumer(view=view, parents=parents, through_calls=is_view)
+    return _array_consumer(view=view, parents=parents, through_calls=is_view) or (
+        _display_consumer(node=view, parents=parents) if iteration else None
+    )
 
 
 def _iteration_consumer(
@@ -430,8 +464,48 @@ def _iteration_consumer(
         return _comprehension_consumer(
             view=view, comprehension=parents[iterating], parents=parents
         )
-    outputs = _loop_outputs(loop=iterating, sequences_only=True)
-    return ("MOR002", "loop", min(outputs)) if outputs else None
+    outputs = _mapping_loop_outputs(iterating)
+    filled = tuple(output for output in outputs if output not in _PICK_OUTPUTS)
+    if filled:
+        return ("MOR002", "loop", min(filled))
+    return ("MOR002", "pick", min(outputs)) if outputs else None
+
+
+def _mapping_loop_outputs(loop: ast.For | ast.AsyncFor) -> tuple[str, ...]:
+    """Say how the body of `loop` shows the order of the mapping it walks."""
+    return tuple(
+        output
+        for output in _loop_outputs(loop=loop, sequences_only=False)
+        if output not in _MAPPING_LOOP_FREE_OUTPUTS
+    )
+
+
+def _display_consumer(
+    *, node: ast.expr, parents: dict[ast.AST, ast.AST]
+) -> tuple[str, str, str] | None:
+    """Return the display finding of `node` unpacked into a tuple or list display.
+
+    The display holds the elements in the order of the mapping. It is not
+    reported where its only reader discards that order: an order-free call
+    (`frozenset`, `any`, `sorted`, ...), a comprehension, or a `for` loop whose
+    body neither fills a sequence nor yields, raises or returns an element.
+    """
+    starred = parents.get(node)
+    display = parents.get(starred) if isinstance(starred, ast.Starred) else None
+    if not isinstance(display, ast.Tuple | ast.List):
+        return None
+    reader = parents.get(display)
+    if isinstance(reader, ast.Call) and _callee_name(reader) in _ORDER_FREE:
+        return None
+    if isinstance(reader, ast.comprehension) and reader.iter is display:
+        return None
+    if (
+        isinstance(reader, ast.For | ast.AsyncFor)
+        and reader.iter is display
+        and not _mapping_loop_outputs(reader)
+    ):
+        return None
+    return ("MOR002", "display", "a tuple or list display")
 
 
 def _unpacks(*, parent: ast.AST | None, value: ast.expr) -> bool:
@@ -495,6 +569,10 @@ def _comprehension_consumer(
     ):
         return ("MOR002", name, name)
     array = _array_consumer(view=view, parents=parents)
+    if array is None and isinstance(comprehension, ast.GeneratorExp | ast.ListComp):
+        display = _display_consumer(node=comprehension, parents=parents)
+        if display is not None:
+            return display
     if (
         array is not None
         or not isinstance(comprehension, ast.ListComp)
@@ -1124,6 +1202,7 @@ if __name__ == "__main__":
     _arguments = sys.argv[1:]
     _iteration_files = _EVERY_FILE
     _loop_files = _EVERY_FILE
+    _pick_files = _EVERY_FILE
     _set_files = _EVERY_FILE
     _declaring: list[Path] = []
     while _arguments and _arguments[0].startswith("--"):
@@ -1132,6 +1211,8 @@ if __name__ == "__main__":
             _iteration_files = re.compile(_option.removeprefix(_ITERATION_FILES_OPTION))
         elif _option.startswith(_LOOP_FILES_OPTION):
             _loop_files = re.compile(_option.removeprefix(_LOOP_FILES_OPTION))
+        elif _option.startswith(_PICK_FILES_OPTION):
+            _pick_files = re.compile(_option.removeprefix(_PICK_FILES_OPTION))
         elif _option.startswith(_SET_FILES_OPTION):
             _set_files = re.compile(_option.removeprefix(_SET_FILES_OPTION))
         elif _option.startswith(_SET_DECLARATIONS_OPTION):
@@ -1144,6 +1225,7 @@ if __name__ == "__main__":
             paths=[Path(argument) for argument in _arguments],
             iteration_files=_iteration_files,
             loop_files=_loop_files,
+            pick_files=_pick_files,
             set_files=_set_files,
             set_declarations=_declaring,
         )

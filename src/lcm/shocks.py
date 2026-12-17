@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from enum import Enum
 from fractions import Fraction
-from typing import NamedTuple, cast
+from typing import NamedTuple, Self, cast
 
 import jax
 import jax.core
@@ -490,7 +490,11 @@ class ShockGroup:
     _correlation_support: tuple[bool, ...] | None = field(
         init=False, default=None, repr=False, compare=False
     )
-    """Prepared exact pivot pattern; runtime correlation values remain parameters."""
+    """Prepared exact pivot pattern; runtime correlation values remain parameters.
+
+    `bind_correlation` builds the group that carries it; it is no constructor
+    argument, so a copy made with `dataclasses.replace` does not carry it.
+    """
 
     def __post_init__(self) -> None:  # noqa: C901, PLR0912 - validate each independent declaration surface
         if not self.shocks or any(
@@ -560,6 +564,54 @@ class ShockGroup:
                     "correlation",
                     tuple(tuple(float(x) for x in row) for row in self.correlation),
                 )
+
+    @classmethod
+    def _built_by_engine(
+        cls,
+        *,
+        shocks: frozendict[ShockName, Law],
+        order: tuple[ShockName, ...],
+        nodes: NodeRule | None,
+        correlation: (
+            tuple[tuple[float, ...], ...] | Float2D | HostArray | _Independence | None
+        ),
+        correlation_support: tuple[bool, ...] | None,
+    ) -> Self:
+        """Build a group that carries a prepared correlation support.
+
+        The public constructor takes the declaration only. The prepared support is
+        set here, on a group no caller has seen yet, so the group is complete when
+        it is returned.
+
+        Raises:
+            ShockDeclarationError: If the declaration is invalid, or a support is
+                given to a group without a runtime correlation or with another
+                number of shocks.
+        """
+        group = cls.__new__(cls)
+        cls.__init__(
+            group, shocks=shocks, order=order, nodes=nodes, correlation=correlation
+        )
+        if correlation_support is not None and (
+            group.correlation is not None
+            or len(correlation_support) != len(group.shocks)
+        ):
+            raise ShockDeclarationError(
+                "A prepared correlation support needs a runtime-correlation group "
+                "and one flag per shock; build it with bind_correlation."
+            )
+        object.__setattr__(group, "_correlation_support", correlation_support)
+        return group
+
+    def _with_laws(self, *, shocks: frozendict[ShockName, Law]) -> Self:
+        """Return the group with other laws and its prepared correlation support."""
+        return self._built_by_engine(
+            shocks=shocks,
+            order=self.order,
+            nodes=self.nodes,
+            correlation=self.correlation,
+            correlation_support=self._correlation_support,
+        )
 
     @property
     def fingerprint(self) -> str:
@@ -659,9 +711,13 @@ class ShockGroup:
                 "Only a runtime-correlation group needs binding."
             )
         support = self.validate_runtime_correlation(correlation=correlation)
-        prepared = replace(self)
-        object.__setattr__(prepared, "_correlation_support", support)
-        return prepared
+        return self._built_by_engine(
+            shocks=frozendict(self.shocks),
+            order=self.order,
+            nodes=self.nodes,
+            correlation=self.correlation,
+            correlation_support=support,
+        )
 
     def validate_runtime_correlation(
         self, *, correlation: tuple[tuple[float, ...], ...] | Float2D | HostArray
@@ -899,9 +955,7 @@ class ShockGroup:
                     values=tuple(value.by[category] for _, category in ordered),
                 )
             bound[name] = replace(law, **changes)
-        prepared = replace(self, shocks=bound)
-        object.__setattr__(prepared, "_correlation_support", self._correlation_support)
-        return prepared
+        return self._with_laws(shocks=frozendict(bound))
 
 
 def _dependency_order(  # noqa: C901 - traverse named callable and lookup dependencies

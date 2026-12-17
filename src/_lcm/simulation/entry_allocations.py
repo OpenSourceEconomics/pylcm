@@ -12,7 +12,6 @@ Artifact and arbitrary lazy materializers require separate allocation profiles.
 """
 
 import dataclasses
-import weakref
 from collections.abc import Callable
 from functools import partial
 from typing import Literal, cast
@@ -22,11 +21,11 @@ import jax.numpy as jnp
 import numpy as np
 
 from _lcm.dtypes import canonical_float_dtype
-from _lcm.engine import Regime
+from _lcm.engine import Regime, phase_process_grid_requests
 from _lcm.execution.core_program import core_program_graph
 from _lcm.grids import Grid
 from _lcm.grids.materialization import admitted_grid_extent, materialize_original_grid
-from _lcm.params.edges import EDGES, flat_namespaces
+from _lcm.params.edges import EDGES, flat_namespaces, regime_kernel_params
 
 # Load the query module before a simulation owns a model and its buffers.
 from _lcm.policy_queries import query_parameter_namespaces
@@ -155,12 +154,37 @@ class SimulationEntryAllocations:
     """Call-owned root-consumer params shared by query lowering and dispatch."""
 
     def __post_init__(self) -> None:
-        """Bind grid admission to the complete entry ownership inventory."""
+        """Open the call's process supports under the same devices and budget."""
         self.process_grid_resolver = SimulationProcessGrids(
-            live_footprint=_EntryFootprint(owner=weakref.ref(self)),
-            devices=self.devices,
-            budget_bytes=self.budget_bytes,
+            devices=self.devices, budget_bytes=self.budget_bytes
         )
+
+    def admit_process_supports(
+        self, *, regimes: frozendict[RegimeName, Regime], flat_params: FlatParams
+    ) -> None:
+        """Admit every runtime process support the solve phases read, then seal.
+
+        Regimes and each regime's grids are visited in declaration order, each
+        support against every buffer the call owns by then: the supports admitted
+        before it are charged by the value that admits the next one. Later
+        consumers read the sealed supports and admit nothing.
+        """
+        supports = self.process_grid_resolver
+        for regime_name, regime in regimes.items():
+            for request in phase_process_grid_requests(
+                phase=regime.solution,
+                regime_params=regime_kernel_params(
+                    flat_params, regime_name=regime_name
+                ),
+                process_grid_resolver=supports,
+            ):
+                supports = supports.with_support(
+                    spec=request.spec,
+                    parameters=request.parameters,
+                    required=request.required,
+                    live_footprint=self.snapshot,
+                )
+        self.process_grid_resolver = supports.with_seal()
 
     def snapshot(self) -> DeviceBufferFootprint:
         """Observe original, completed and intermediate owners without allocating."""
@@ -451,10 +475,15 @@ class SimulationEntryAllocations:
                     arguments=frozendict({}),
                 )
             else:
-                result = self.process_grid_resolver(
+                required = jax.sharding.make_single_device_sharding(self.devices[0])
+                self.process_grid_resolver = self.process_grid_resolver.with_support(
                     spec=spec,
                     parameters=frozendict({}),
-                    required=jax.sharding.make_single_device_sharding(self.devices[0]),
+                    required=required,
+                    live_footprint=self.snapshot,
+                )
+                result = self.process_grid_resolver(
+                    spec=spec, parameters=frozendict({}), required=required
                 )
         else:
             result = materialize_original_grid(
@@ -688,7 +717,9 @@ class SimulationEntryAllocations:
         self._validation_capture_roots = ()
         self._validation_stage_roots = ()
         self.original_inputs = None
-        self.process_grid_resolver.close()
+        self.process_grid_resolver = SimulationProcessGrids(
+            devices=self.devices, budget_bytes=self.budget_bytes
+        )
 
 
 def _pad_initial_leaf(*, array: jax.Array, pad: int) -> jax.Array:
@@ -701,16 +732,3 @@ def _parameter_devices(*, regime: Regime) -> tuple[jax.Device, ...]:
     """Return the devices a regime's parameter roots are committed to."""
     devices = regime.solution.placed_devices()
     return devices if regime.solution.sharded_state_names else devices[:1]
-
-
-@dataclasses.dataclass(frozen=True, kw_only=True)
-class _EntryFootprint:
-    """Read current residency without retaining the entry scope through a cycle."""
-
-    owner: weakref.ReferenceType[SimulationEntryAllocations]
-
-    def __call__(self) -> DeviceBufferFootprint:
-        owner = self.owner()
-        if owner is None:
-            raise RuntimeError("Simulation entry allocation owner is closed.")
-        return owner.snapshot()

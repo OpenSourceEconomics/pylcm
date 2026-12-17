@@ -53,6 +53,7 @@ from _lcm.typing import (
     QueryKey,
     ReadOnlyHostArray,
 )
+from _lcm.utils.containers import in_message_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import vary_carry_like_body
 from _lcm.utils.functools import call_with_declared_arguments
@@ -868,7 +869,11 @@ def read_columns(
     every = _frame_shocks(key=ancestor, definitions=definitions)
     subtree = (
         name,
-        *(key for key, node in definitions.items() if name in node.ancestors),
+        *in_message_order(
+            frozenset(
+                key for key, node in definitions.items() if name in node.ancestors
+            )
+        ),
     )
     pending: list[_FrameCell] = []
     for key in subtree:
@@ -993,7 +998,9 @@ def continuation_columns(
         pending=(
             *(
                 (name, shock)
-                for shock in _frame_shocks(key=name, definitions=definitions) & reads
+                for shock in in_message_order(
+                    _frame_shocks(key=name, definitions=definitions) & reads
+                )
             ),
             *(cell for part in known for cell in part),
         ),

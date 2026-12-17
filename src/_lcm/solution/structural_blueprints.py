@@ -13,8 +13,7 @@ cursor or admission. Those are built for every solve from the current inputs.
 """
 
 import dataclasses
-import threading
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Hashable, Mapping
 from enum import Enum
 
 import jax
@@ -27,6 +26,7 @@ from _lcm.typing import (
     ShapeDtypePytree,
     ValueTemplate,
 )
+from _lcm.utils.shared_cache import SharedCache
 
 _DEFAULT_MAX_ENTRIES = 4
 
@@ -59,59 +59,15 @@ class UncacheableSchemaError(TypeError):
     """An input carries a leaf whose structure cannot be described abstractly."""
 
 
-class StructuralBlueprintCache[Blueprint]:
-    """A bounded, least-recently-used store of structural blueprints.
+# The model's store: a bounded, least-recently-used `SharedCache`. It lives and
+# dies with its model: nothing is shared across models, and a pickled model
+# drops it.
+type StructuralBlueprintCache[Blueprint] = SharedCache[Hashable, Blueprint]
 
-    It lives and dies with its model: nothing is shared across models, and a
-    pickled model drops it. Hit and miss counts are kept for diagnostics.
-    """
 
-    def __init__(self, *, max_entries: int = _DEFAULT_MAX_ENTRIES) -> None:
-        """Create an empty store that keeps at most `max_entries` blueprints."""
-        if type(max_entries) is not int or max_entries <= 0:
-            raise ValueError("max_entries must be a positive integer.")
-        self.max_entries = max_entries
-        self.hits = 0
-        self.misses = 0
-        # Writers replace the snapshots under `_lock`; recency is the explicit
-        # `_order`, least recently used first.
-        self._entries: frozendict[Hashable, Blueprint] = frozendict()
-        self._order: tuple[Hashable, ...] = ()
-        self._lock = threading.Lock()
-
-    def get(
-        self, *, key: Hashable, accept: Callable[[Blueprint], bool] = lambda _: True
-    ) -> Blueprint | None:
-        """Return the blueprint stored under `key`, or `None` on a miss.
-
-        A stored blueprint `accept` rejects counts as a miss.
-        """
-        with self._lock:
-            blueprint = self._entries.get(key)
-            if blueprint is None or not accept(blueprint):
-                self.misses += 1
-                return None
-            self._order = (*(other for other in self._order if other != key), key)
-            self.hits += 1
-            return blueprint
-
-    def put(self, *, key: Hashable, blueprint: Blueprint) -> None:
-        """Store `blueprint` under `key`, evicting the least recently used."""
-        with self._lock:
-            order = (*(other for other in self._order if other != key), key)
-            order = order[max(len(order) - self.max_entries, 0) :]
-            entries = self._entries | {key: blueprint}
-            self._order = order
-            self._entries = frozendict({name: entries[name] for name in order})
-
-    def values(self) -> tuple[Blueprint, ...]:
-        """Return the stored blueprints, least recently used first."""
-        with self._lock:
-            return tuple(self._entries[key] for key in self._order)
-
-    def __len__(self) -> int:
-        """Return the number of stored blueprints."""
-        return len(self._entries)
+def empty_structural_blueprints[Blueprint]() -> StructuralBlueprintCache[Blueprint]:
+    """Return an empty store that keeps the most recently used blueprints."""
+    return SharedCache(max_entries=_DEFAULT_MAX_ENTRIES)
 
 
 def abstract_schema(tree: _SchemaTree) -> Hashable:

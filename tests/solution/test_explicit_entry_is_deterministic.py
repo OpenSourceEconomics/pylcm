@@ -22,6 +22,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.bellman_compiler.solver import adapter
 from lcm import (
     AgeGrid,
     DeterministicTransition,
@@ -38,6 +39,7 @@ from lcm import (
     fixed_transition,
 )
 from lcm.exceptions import InvalidValueFunctionError, ModelInitializationError
+from lcm.solvers import FactoredGridSearch, GridSearch, Solver
 from lcm.typing import FloatND, ScalarFloat, ScalarInt, UserParams
 from tests.conftest import DECIMAL_PRECISION
 
@@ -529,3 +531,78 @@ def test_the_entry_representation_decides_the_action() -> None:
     got = _source_value(model=model, params=params)
 
     np.testing.assert_almost_equal(got, 2.5, decimal=DECIMAL_PRECISION)
+
+
+def _wealth_squared_plus_extra(*, wealth: ScalarFloat, extra: ScalarFloat) -> FloatND:
+    return wealth**2 + extra
+
+
+def _next_wealth_between_nodes() -> ScalarFloat:
+    return jnp.asarray(1.5)
+
+
+@pytest.mark.parametrize(
+    "solver", [GridSearch(), FactoredGridSearch()], ids=["grid-search", "factored"]
+)
+def test_an_ordinary_law_between_nodes_is_interpolated_at_each_draw(
+    solver: Solver,
+) -> None:
+    """A deterministic next state is no lottery, whichever solver reads it.
+
+    The target holds `V = wealth**2 + extra` on wealth nodes `(1, 2)` and the two
+    equally likely nodes `(1, 3)` of `extra`, a genuine draw. The source's ordinary
+    law sets `next_wealth = 1.5`, halfway between the wealth nodes.
+
+    Interpolating first, at each draw: `V(1.5, extra)` is
+    `0.5 * (1 + extra) + 0.5 * (4 + extra) = 2.5 + extra`, so the draws are worth
+    `3.5` and `5.5`. `PowerMean` at `risk_aversion = 2` is the harmonic mean:
+    `2 / (1/3.5 + 1/5.5) = 2 / (2/7 + 2/11) = 77/18 = 4.27778`.
+
+    Reading the two interpolation weights as probabilities makes a four-point
+    lottery over the node values `(2, 4, 5, 7)`:
+    `4 / (1/2 + 1/4 + 1/5 + 1/7) = 4 / (153/140) = 560/153 = 3.66013`.
+    """
+    model = Model(
+        regimes={
+            "source": Regime(
+                state_transitions={"wealth": {"target": _next_wealth_between_nodes}},
+                functions={"utility": _zero_utility},
+                certainty_equivalent=PowerMean(),
+                solver=solver,
+            ),
+            "target": Regime(
+                states={
+                    "wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=2),
+                    "extra": UniformIIDProcess(n_points=2, start=1.0, stop=3.0),
+                },
+                functions={"utility": _wealth_squared_plus_extra},
+            ),
+        },
+        ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
+        regime_id_class=RegimeId,
+        enable_jit=False,
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+        initial_nodes={20: "source"},
+        edges={"source": {"target": (20, 21)}},
+    )
+    params = {
+        "source": {
+            "utility": {},
+            "koopmans_aggregator": {"discount_factor": 1.0},
+            "certainty_equivalent": {"risk_aversion": _RISK_AVERSION},
+            "target": {"next_wealth": {}},
+        },
+        "target": {"utility": {}},
+    }
+
+    got = _source_value(model=model, params=params)
+
+    factored = [
+        isinstance(kernel, adapter._Kernel)
+        for kernel in model._regimes["source"].solution.period_kernels.values()
+    ]
+    assert factored
+    assert all(factored) == isinstance(solver, FactoredGridSearch)
+    assert any(factored) == isinstance(solver, FactoredGridSearch)
+    np.testing.assert_allclose(got, 77 / 18, rtol=10**-DECIMAL_PRECISION)
+    assert abs(got - 560 / 153) > 0.5

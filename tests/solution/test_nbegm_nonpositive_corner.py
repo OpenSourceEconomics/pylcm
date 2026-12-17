@@ -71,7 +71,7 @@ def _brute_where_feasible() -> np.ndarray:
 
 def test_case_step_publishes_nan_where_cash_on_hand_is_non_positive() -> None:
     """The per-case step has no candidate below a zero budget, so it reports NaN."""
-    value, _marginal, _policy = _case_step(
+    (value, _marginal, _policy), _ = _case_step(
         next_value=NEXT_VALUE,
         next_marginal=NEXT_MARGINAL,
         liquid_grid=LIQUID_GRID,
@@ -90,7 +90,7 @@ def test_case_step_publishes_nan_where_cash_on_hand_is_non_positive() -> None:
 
 def test_case_step_matches_the_dense_brute_on_the_feasible_nodes() -> None:
     """A dropped infeasible corner leaves the feasible nodes at the true optimum."""
-    value, _marginal, _policy = _case_step(
+    (value, _marginal, _policy), _ = _case_step(
         next_value=NEXT_VALUE,
         next_marginal=NEXT_MARGINAL,
         liquid_grid=LIQUID_GRID,
@@ -116,7 +116,7 @@ def test_multi_interval_step_publishes_minus_inf_where_cash_on_hand_is_non_posit
 ):
     """The piecewise-affine step drops its borrowing corner below a zero budget and
     publishes the infeasible carry there."""
-    value, _marginal, _policy = nbegm_multi_interval_step(
+    (value, _marginal, _policy), _ = nbegm_multi_interval_step(
         next_value=NEXT_VALUE,
         next_marginal=NEXT_MARGINAL,
         liquid_grid=LIQUID_GRID,
@@ -135,7 +135,7 @@ def test_multi_interval_step_publishes_minus_inf_where_cash_on_hand_is_non_posit
 
 def test_recurring_jump_case_marks_its_non_positive_corner_dead() -> None:
     """The recurring-cliff case emits no live corner at a non-positive budget."""
-    _value, _policy, _marginal, endog, _segment = _recurring_jump_case(
+    (_value, _policy, _marginal, endog, _segment), _ = _recurring_jump_case(
         next_value=NEXT_VALUE,
         next_marginal=NEXT_MARGINAL,
         liquid_grid=LIQUID_GRID,

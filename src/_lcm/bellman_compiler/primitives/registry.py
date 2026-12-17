@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
+from _lcm.bellman_compiler.ir.params import Params
 from _lcm.bellman_compiler.ir.steps import Schedule, Step, StepKind
 from _lcm.bellman_compiler.primitives.env import (
     Blocks,
@@ -51,6 +52,8 @@ class EvalContext:
     period: Period
     v_next: ValueInputs
     schedule: Schedule
+    params: Params
+    """The program's parameters, as the factors' functions read them."""
 
 
 @runtime_checkable
@@ -87,10 +90,18 @@ class TableBytesRule(Protocol):
 
 @runtime_checkable
 class TempBytesRule(Protocol):
-    """The bytes a step needs while it runs, beyond its inputs and output (whole)."""
+    """The bytes a step needs while it runs, beyond its inputs and output (whole).
+
+    `workspace`: the step's chunk workspace as the plan measured it, or None.
+    """
 
     def __call__(
-        self, *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]
+        self,
+        *,
+        ir: BellmanIR,
+        step: Step,
+        inputs: tuple[Step, ...],
+        workspace: int | None,
     ) -> int: ...
 
 
@@ -131,10 +142,12 @@ def masked_table_bytes(*, ir: BellmanIR, step: Step) -> int:
     return ir.size(step.axes) * 9
 
 
-def result_temp_bytes(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+def result_temp_bytes(
+    *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...], workspace: int | None
+) -> int:
     """Elementwise, or an add fused into its reduction: XLA materializes the result
     only (once more while it is finalized)."""
-    del inputs
+    del inputs, workspace
     return ir.size(step.axes) * 8
 
 

@@ -155,14 +155,16 @@ def compile_group(
         period=periods[0],
         opts=opts,
         specs=codegen.v_specs(ctx=ctx, targets=targets),
-        dropped=dropped,
         log=log,
     )
+    tally = _Tally(dropped=dropped)
     # the candidates of one group share their bodies, so one measurement serves all
     workspaces: codegen.ChunkWorkspaces = frozendict()
-    for index, plan in enumerate(plans):
-        workspaces = codegen.attach_chunk_workspace(
-            plan=plan,
+    for index, candidate in enumerate(plans):
+        # the candidates were ranked on the default workspace estimate; the plan
+        # admission reads is the candidate with its measured workspace
+        plan, workspaces = codegen.attach_chunk_workspace(
+            plan=candidate,
             ctx=ctx,
             period=periods[0],
             workspaces=workspaces,
@@ -174,7 +176,7 @@ def compile_group(
                 auto_schedules(plan=plan, budget=opts.memory_budget, store=opts.store)
             )
         )
-        admitted = admission.admit(plan=plan, schedules=schedules)
+        admitted, tally = admission.admit(plan=plan, schedules=schedules, tally=tally)
         if admitted is not None:
             return CompiledGroup(
                 regime=regime,
@@ -197,11 +199,9 @@ def compile_group(
             # every other option holds: the kept axes, a forced schedule or order
             opts=replace(opts, disable_rules=rules.ALL_RULES, force_rules=()),
             log=log,
-            dropped=(*admission.dropped, "-> falling back to the brute-force plan"),
+            dropped=(*tally.dropped, "-> falling back to the brute-force plan"),
         )
-    msg = f"{regime}: no plan fits the memory budget\n  " + "\n  ".join(
-        admission.dropped
-    )
+    msg = f"{regime}: no plan fits the memory budget\n  " + "\n  ".join(tally.dropped)
     raise MemoryError(msg)
 
 
@@ -227,10 +227,10 @@ def _candidates(
             opaque=opts.opaque,
             semiring=opts.semiring,
             split_reads=split,
+            keep=tuple(opts.keep),
         )
-        ir.keep = tuple(opts.keep)
         reads = tuple(f for f in ir.factors if f.interp or f.coords)
-        decisions = rules.run_graph_rules(ir=ir, enabled=enabled, flat=ctx.flat)
+        ir, decisions = rules.run_graph_rules(ir=ir, enabled=enabled, flat=ctx.flat)
         if reads:
             decisions = (
                 *decisions,
@@ -260,34 +260,40 @@ def _candidates(
     return tuple(sorted(plans, key=lambda p: (p.work, p.peak_bytes()))), ir
 
 
+@dataclass(frozen=True, kw_only=True)
+class _Tally:
+    """What one regime's admission has spent and refused so far."""
+
+    dropped: tuple[str, ...]
+    """Why each plan or schedule that did not fit was dropped."""
+    compiles: int = 0
+    """XLA compiles spent so far."""
+    calibration_failed: bool = False
+    """A calibration compile did not fit: the other plans' would not either."""
+
+    def dropping(self, reason: str) -> _Tally:
+        return replace(self, dropped=(*self.dropped, reason))
+
+
+@dataclass(frozen=True, kw_only=True)
 class _Admission:
-    """Compiles a plan's schedules until one fits; collects why the others did not."""
+    """Compiles a plan's schedules until one fits; collects why the others did not.
 
-    def __init__(
-        self,
-        *,
-        ctx: ModelContext,
-        regime: RegimeName,
-        period: int,
-        opts: PlanOptions,
-        specs: frozendict[RegimeName, jax.ShapeDtypeStruct],
-        dropped: tuple[str, ...],
-        log: Log | None,
-    ) -> None:
-        self.ctx = ctx
-        self.regime = regime
-        self.period = period
-        self.opts = opts
-        self.specs = specs
-        self.dropped = dropped
-        self.log = log
-        self.compiles = 0
-        self.calibration_failed = False
-        """A calibration compile did not fit: the other plans' would not either."""
+    Each step takes the regime's `_Tally` and returns it updated with its result.
+    """
 
-    def _need(self, *, plan: BellmanPlan, label: str) -> int:
+    ctx: ModelContext
+    regime: RegimeName
+    period: int
+    opts: PlanOptions
+    specs: frozendict[RegimeName, jax.ShapeDtypeStruct]
+    log: Log | None
+
+    def _need(
+        self, *, plan: BellmanPlan, label: str, tally: _Tally
+    ) -> tuple[int, _Tally]:
         """Compile the plan's program; return the bytes XLA says it needs."""
-        self.compiles += 1
+        tally = replace(tally, compiles=tally.compiles + 1)
         tc = time.perf_counter()
         _, need = codegen.compile_and_measure(
             fn=codegen.emit(plan),
@@ -298,15 +304,15 @@ class _Admission:
         )
         if self.log:
             self.log(
-                f"    XLA compile {self.compiles}: {label[:70]}: needs "
+                f"    XLA compile {tally.compiles}: {label[:70]}: needs "
                 f"{need / _MIB:.0f} MiB (estimate {plan.peak_bytes() / _MIB:.0f} MiB), "
                 f"{time.perf_counter() - tc:.1f} s"
             )
-        return need
+        return need, tally
 
     def admit(  # noqa: C901 - one branch per way a schedule is dropped
-        self, *, plan: BellmanPlan, schedules: tuple[Schedule, ...]
-    ) -> BellmanPlan | None:
+        self, *, plan: BellmanPlan, schedules: tuple[Schedule, ...], tally: _Tally
+    ) -> tuple[BellmanPlan | None, _Tally]:
         """Return the plan under the first schedule that fits, or None.
 
         XLA reorders independent steps, so the planner's absolute peak is off by a
@@ -331,30 +337,26 @@ class _Admission:
                 label = self._label(candidate=candidate, schedule=schedule)
                 est = candidate.peak_bytes() * (ratio or 1.0)
                 if est > budget:
-                    self.dropped = (
-                        *self.dropped,
+                    tally = tally.dropping(
                         f"{label}: estimated {est / _MIB:.0f} MiB > budget "
                         f"{budget / _MIB:.0f} MiB"
-                        + (f" (calibrated x{ratio:.2f} by XLA)" if ratio else ""),
+                        + (f" (calibrated x{ratio:.2f} by XLA)" if ratio else "")
                     )
                     if ratio is None:
                         skipped.append(schedule)
                     continue
-                if self.compiles >= self.opts.max_compiles:
+                if tally.compiles >= self.opts.max_compiles:
                     break
-                need = self._measure(plan=candidate, label=label)
+                need, tally = self._measure(plan=candidate, label=label, tally=tally)
                 if need is None:
                     continue
                 first = ratio is None
                 if need and candidate.peak_bytes():
                     ratio = need / candidate.peak_bytes()
                 if need > budget:
-                    self.dropped = (
-                        *self.dropped,
-                        (
-                            f"{label}: XLA needs {need / _MIB:.0f} MiB > budget "
-                            f"{budget / _MIB:.0f} MiB"
-                        ),
+                    tally = tally.dropping(
+                        f"{label}: XLA needs {need / _MIB:.0f} MiB > budget "
+                        f"{budget / _MIB:.0f} MiB"
                     )
                     continue
                 if first and ratio is not None and best_fit is None:
@@ -368,18 +370,21 @@ class _Admission:
                         best_fit = (candidate, need)
                         pending = looser[:1]
                         continue
-                return self._admitted(plan=candidate, need=need)
+                return self._admitted(plan=candidate, need=need, tally=tally), tally
             if best_fit is not None:
                 # the looser schedule did not fit after all: keep the one that did
-                return self._admitted(plan=best_fit[0], need=best_fit[1])
+                return (
+                    self._admitted(plan=best_fit[0], need=best_fit[1], tally=tally),
+                    tally,
+                )
             # no schedule fit by its raw estimate: calibrate on the tightest one
-            calibrated = (
-                None
+            calibrated, tally = (
+                (None, tally)
                 if ratio is not None
-                else self._calibrate(plan=plan, skipped=tuple(skipped))
+                else self._calibrate(plan=plan, skipped=tuple(skipped), tally=tally)
             )
             if calibrated is None:
-                return None
+                return None, tally
             best_fit, ratio, probe = calibrated
             # retry the looser schedules under the calibrated estimate, loose first
             pending = [
@@ -391,39 +396,41 @@ class _Admission:
             skipped = []
 
     def _calibrate(
-        self, *, plan: BellmanPlan, skipped: tuple[Schedule, ...]
-    ) -> tuple[tuple[BellmanPlan, int] | None, float, Schedule] | None:
+        self, *, plan: BellmanPlan, skipped: tuple[Schedule, ...], tally: _Tally
+    ) -> tuple[tuple[tuple[BellmanPlan, int] | None, float, Schedule] | None, _Tally]:
         """Compile the tightest skipped schedule; None when it is not compiled.
 
         Return the schedule's plan and need when it fits, XLA's ratio to the
         estimate, and the schedule.
         """
         if not skipped:
-            return None
+            return None, tally
         budget = self.opts.memory_budget
         probe = min(skipped, key=lambda s: plan.with_schedule(s).peak_bytes())
         candidate = plan.with_schedule(probe)
         peak = candidate.peak_bytes()
         if (
-            self.calibration_failed
+            tally.calibration_failed
             or peak > _CALIBRATE_WITHIN * budget
-            or self.compiles >= self.opts.max_compiles
+            or tally.compiles >= self.opts.max_compiles
         ):
-            return None
+            return None, tally
         label = self._label(candidate=candidate, schedule=probe)
-        need = self._measure(plan=candidate, label=f"{label} (calibration)")
+        need, tally = self._measure(
+            plan=candidate, label=f"{label} (calibration)", tally=tally
+        )
         if need is None or need > budget:
-            self.calibration_failed = True
+            tally = replace(tally, calibration_failed=True)
             if need is not None:
-                self.dropped = (
-                    *self.dropped,
-                    (
-                        f"{label}: XLA needs {need / _MIB:.0f} MiB > budget "
-                        f"{budget / _MIB:.0f} MiB (calibration)"
-                    ),
+                tally = tally.dropping(
+                    f"{label}: XLA needs {need / _MIB:.0f} MiB > budget "
+                    f"{budget / _MIB:.0f} MiB (calibration)"
                 )
-            return None
-        return (candidate, need), (need / peak if need and peak else 1.0), probe
+            return None, tally
+        return (
+            ((candidate, need), (need / peak if need and peak else 1.0), probe),
+            tally,
+        )
 
     @staticmethod
     def _label(*, candidate: BellmanPlan, schedule: Schedule) -> str:
@@ -432,25 +439,30 @@ class _Admission:
         )
         return f"order {order or '-'}, {schedule.describe()}"
 
-    def _measure(self, *, plan: BellmanPlan, label: str) -> int | None:
+    def _measure(
+        self, *, plan: BellmanPlan, label: str, tally: _Tally
+    ) -> tuple[int | None, _Tally]:
         """Return XLA's need for the plan; None when its compile runs out of memory."""
         try:
-            return self._need(plan=plan, label=label)
+            return self._need(plan=plan, label=label, tally=tally)
         except jax.errors.JaxRuntimeError as e:
             if "RESOURCE_EXHAUSTED" not in str(e):
                 raise
             # XLA's autotuning allocates while it compiles: a schedule whose
             # compile does not fit in the device's free memory does not fit
-            self.dropped = (
-                *self.dropped,
-                f"{label}: XLA ran out of memory compiling it",
+            return None, replace(
+                tally,
+                compiles=tally.compiles + 1,
+                dropped=(
+                    *tally.dropped,
+                    f"{label}: XLA ran out of memory compiling it",
+                ),
             )
-            return None
 
-    def _admitted(self, *, plan: BellmanPlan, need: int) -> BellmanPlan:
+    def _admitted(self, *, plan: BellmanPlan, need: int, tally: _Tally) -> BellmanPlan:
         return replace(
             plan,
-            dropped=self.dropped,
+            dropped=tally.dropped,
             admission=(
                 f"admitted: XLA temp+output {need / _MIB:.1f} MiB "
                 f"(budget {self.opts.memory_budget / _MIB:.0f} MiB, "

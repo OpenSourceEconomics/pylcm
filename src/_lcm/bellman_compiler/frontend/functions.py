@@ -2,7 +2,7 @@
 
 Each wraps what a factor computes at a point (a composed DAG function, a lottery
 node, a coordinate on a target grid, a runtime parameter) behind one signature:
-`(values=..., period=...)`.
+`(values=..., period=..., params=...)`. Each declares the parameters a call reads.
 """
 
 import inspect
@@ -12,6 +12,7 @@ from typing import cast
 import dags
 import jax
 import jax.numpy as jnp
+import networkx as nx
 
 from _lcm.bellman_compiler.frontend.binding import (
     is_discrete,
@@ -20,10 +21,8 @@ from _lcm.bellman_compiler.frontend.binding import (
 from _lcm.bellman_compiler.frontend.context import (
     CURRENT_DRAW,
     Coordinates,
-    Function,
     ModelContext,
 )
-from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import (
     MEMBER,
     FactorFunction,
@@ -32,12 +31,17 @@ from _lcm.bellman_compiler.ir.graph import (
     VarName,
     VarValues,
 )
-from _lcm.bellman_compiler.ir.params import ParamAddress
+from _lcm.bellman_compiler.ir.params import (
+    ParamAddress,
+    Parametrized,
+    Params,
+    joined,
+)
 from _lcm.current_iid import AdmittedGroupParams, CurrentIIDPlan
 from _lcm.grids import Grid
 from _lcm.grids import coordinates as grid_coordinates
 from _lcm.regime_building.V import _clip_grid_value
-from _lcm.typing import ArgumentTree, ReadOnlyHostArray
+from _lcm.typing import ArgumentTree, ReadOnlyHostArray, ReferenceName
 from lcm.shocks import LawInput
 from lcm.typing import (
     BoolND,
@@ -54,10 +58,16 @@ class MemberUtilities:
     utilities: tuple[FactorFunction, ...]
     """Each member's composed utility, in member order."""
 
-    def __call__(self, *, values: VarValues, period: Period) -> ArgumentTree:
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        return joined(*(u.addresses for u in self.utilities))
+
+    def __call__(
+        self, *, values: VarValues, period: Period, params: Params
+    ) -> ArgumentTree:
         stacked = jnp.stack(
             [
-                jnp.asarray(u(values=values, period=period), dtype=float)
+                jnp.asarray(u(values=values, period=period, params=params), dtype=float)
                 for u in self.utilities
             ]
         )
@@ -67,20 +77,22 @@ class MemberUtilities:
 class Composed:
     """A DAG function and everything it depends on, as a function of the variables.
 
-    Called with the variables' values and the period: every other argument is the
-    period, the age, a current shock's realised value, a lottery's node, or a node of a
-    variable outside the factor's exact scope (any node serves).
+    Called with the variables' values, the period and the parameters: every other
+    argument is the period, the age, a current shock's realised value, a lottery's
+    node, or a node of a variable outside the factor's exact scope (any node serves).
+    The functions run in the order `dags` runs a concatenated function (its
+    lexicographical topological sort), each handed the parameters.
     """
 
     def __init__(
         self,
         *,
         inputs: ComposedInputs,
-        funcs: frozendict[FunctionName, Function],
+        funcs: frozendict[FunctionName, Parametrized],
         target: FunctionName,
-        extra: frozendict[FunctionName, Function] | None = None,
+        extra: frozendict[FunctionName, Parametrized] | None = None,
     ) -> None:
-        fns: dict[FunctionName, Function] = {
+        fns: dict[FunctionName, Parametrized] = {
             k: v
             for k, v in funcs.items()
             if not k.startswith(("constraint:", "P["))
@@ -90,11 +102,36 @@ class Composed:
         fns.update(extra or {})
         if target in funcs and target not in fns:
             fns[target] = funcs[target]
-        self.concatenated = dags.concatenate_functions(functions=fns, targets=target)
-        self.args = tuple(inspect.signature(self.concatenated).parameters)
+        dag = dags.create_dag(functions=fns, targets=target)
+        self.target = target
+        self.steps: tuple[
+            tuple[FunctionName, Parametrized, tuple[ReferenceName, ...]], ...
+        ] = tuple(
+            (name, fns[name], tuple(inspect.signature(fns[name]).parameters))
+            for name in nx.lexicographical_topological_sort(dag)
+            if name in fns
+        )
+        """Each function the target needs with its arguments, in running order."""
+        # the free arguments in the order `dags` gives a concatenated function's
+        self.args: tuple[ReferenceName, ...] = tuple(sorted(set(dag.nodes) - set(fns)))
         self.inputs = inputs
 
-    def __call__(self, *, values: VarValues, period: Period) -> ArgumentTree:
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        low = self.inputs
+        before = []
+        for a in self.args:
+            if a in ("period", "age"):
+                continue
+            if a in low.fed and low.realise is not None:
+                before.append(low.realise.addresses)
+            elif a in low.feeds:
+                before.append(low.feeds[a].value.addresses)
+        return joined(*before, *(fn.addresses for _, fn, _ in self.steps))
+
+    def __call__(
+        self, *, values: VarValues, period: Period, params: Params
+    ) -> ArgumentTree:
         low = self.inputs
         feeds = low.feeds
         kw = {}
@@ -104,12 +141,12 @@ class Composed:
             elif a == "age":
                 kw[a] = low.ctx.ages[period]
             elif a in low.fed and low.realise is not None:
-                kw[a] = low.realise(values=values, period=period)[0][
+                kw[a] = low.realise(values=values, period=period, params=params)[0][
                     a
                 ]  # the shock at this row
             elif a in feeds:
                 kw[a] = feeds[a].value(
-                    values=values, period=period
+                    values=values, period=period, params=params
                 )  # the block draw's node
             else:
                 # an argument outside the factor's exact scope does not change its
@@ -119,13 +156,28 @@ class Composed:
                     if a in values
                     else jnp.asarray(low.vars[a].values[0] if a in low.vars else 0)
                 )
-        return self.concatenated(**kw)
+        for name, fn, arguments in self.steps:
+            kw[name] = fn(params, **{a: kw[a] for a in arguments})
+        return kw[self.target]
+
+
+def group_param_addresses(
+    *, ctx: ModelContext, plan: CurrentIIDPlan
+) -> tuple[ParamAddress, ...]:
+    """Return the address of every parameter of the plan's shock groups."""
+    return joined(
+        tuple(
+            (group, key)
+            for group, _, _ in plan.bindings
+            for key in ctx.flat.get(group, {})
+        )
+    )
 
 
 def current_group_params(
-    *, ctx: ModelContext, plan: CurrentIIDPlan
+    *, ctx: ModelContext, plan: CurrentIIDPlan, params: Params
 ) -> AdmittedGroupParams:
-    """Read each shock group's parameters from the active parameter context."""
+    """Read each shock group's parameters from `params`."""
     return frozendict(
         {
             group: frozendict(
@@ -153,8 +205,12 @@ class Realiser:
     """The regime's states and actions (and its current draw): the lowering's
     variables when the realiser is made, before any target's draws."""
 
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        return group_param_addresses(ctx=self.ctx, plan=self.plan)
+
     def __call__(
-        self, *, values: VarValues, period: Period
+        self, *, values: VarValues, period: Period, params: Params
     ) -> tuple[frozendict[VarName, FloatND | IntND], FloatND]:
         plan = self.plan
         arguments = {
@@ -164,7 +220,7 @@ class Realiser:
         arguments.update(period=period, age=self.ctx.ages[period])
         physical, factors, _ = plan.realise_nodes(
             arguments=frozendict(arguments),
-            group_params=current_group_params(ctx=self.ctx, plan=plan),
+            group_params=current_group_params(ctx=self.ctx, plan=plan, params=params),
             node_operands=plan.node_operands,
             indices=plan.indices,
         )
@@ -181,8 +237,12 @@ class OuterWeight:
 
     realise: Realiser
 
-    def __call__(self, *, values: VarValues, period: Period) -> FloatND:
-        return self.realise(values=values, period=period)[1]
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        return self.realise.addresses
+
+    def __call__(self, *, values: VarValues, period: Period, params: Params) -> FloatND:
+        return self.realise(values=values, period=period, params=params)[1]
 
 
 @dataclass(frozen=True, eq=False)
@@ -192,11 +252,17 @@ class SupportNode:
     support: Composed
     draw: VarName
 
-    def __call__(self, *, values: VarValues, period: Period) -> ArgumentTree:
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        return self.support.addresses
+
+    def __call__(
+        self, *, values: VarValues, period: Period, params: Params
+    ) -> ArgumentTree:
         index = values[self.draw]
         return jax.tree.map(
             lambda leaf: jnp.asarray(leaf)[index],
-            self.support(values=values, period=period),
+            self.support(values=values, period=period, params=params),
         )
 
 
@@ -206,8 +272,13 @@ class StateNode:
 
     draw: VarName
 
-    def __call__(self, *, values: VarValues, period: Period) -> ArgumentTree:
-        del period
+    addresses: tuple[ParamAddress, ...] = ()
+    """A node value reads no parameter."""
+
+    def __call__(
+        self, *, values: VarValues, period: Period, params: Params
+    ) -> ArgumentTree:
+        del period, params
         return values[self.draw]
 
 
@@ -217,7 +288,13 @@ class RuntimeParameter:
 
     address: ParamAddress
 
-    def __call__(self, *, values: VarValues, period: Period) -> ArgumentTree:
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        return (self.address,)
+
+    def __call__(
+        self, *, values: VarValues, period: Period, params: Params
+    ) -> ArgumentTree:
         del values, period
         return params.get(regime=self.address[0], key=self.address[1])
 
@@ -238,8 +315,14 @@ class TargetCoordinate:
     nodes: ReadOnlyHostArray
     runtime_points: ParamAddress | None
 
-    def __call__(self, *, values: VarValues, period: Period) -> FloatND:
-        x = jnp.asarray(self.law(values=values, period=period))
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        if self.runtime_points is None or is_discrete(self.nodes):
+            return self.law.addresses
+        return joined(self.law.addresses, (self.runtime_points,))
+
+    def __call__(self, *, values: VarValues, period: Period, params: Params) -> FloatND:
+        x = jnp.asarray(self.law(values=values, period=period, params=params))
         if is_discrete(self.nodes):
             hit = jnp.asarray(self.nodes) == x
             return jnp.argmax(hit).astype(jnp.result_type(float))

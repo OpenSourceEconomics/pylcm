@@ -7,7 +7,7 @@ bindings, temporary arrays, and grids never enter the code cache.
 """
 
 from collections.abc import Callable, Hashable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -211,12 +211,14 @@ class _ProcessRecipe:
     result: _ProcessOperand
 
 
-@dataclass(kw_only=True)
+@dataclass(frozen=True, kw_only=True)
 class SimulationProcessGrids:
-    """Keep admitted supports and exact bindings alive within one call."""
+    """The supports one call has admitted, and the operands each was bound to.
 
-    live_footprint: Callable[[], DeviceBufferFootprint]
-    """Observe all other currently owned entry buffers."""
+    A value: `with_support` returns the next one, and a call reads an admitted
+    support without changing anything.
+    """
+
     devices: tuple[jax.Device, ...]
     """Selected devices covered by the per-device budget."""
     budget_bytes: int
@@ -231,8 +233,6 @@ class SimulationProcessGrids:
     """Exact operand owners for the synchronization-free identity lookup."""
     sealed: bool = False
     """Whether every supported producer has completed entry admission."""
-    temporary_roots: tuple[_TemporaryRoot, ...] = _NO_TEMPORARY_ROOTS
-    """Placed operands and completed stages held until support publication."""
 
     def supports(self, spec: _ContinuousStochasticProcess) -> bool:
         """Select every exact built-in runtime process support producer."""
@@ -246,116 +246,104 @@ class SimulationProcessGrids:
     @property
     def array_roots(
         self,
-    ) -> tuple[
-        tuple[Float1D, ...],
-        tuple[frozendict[str, ScalarFloat], ...],
-        tuple[ValueND | frozendict[ParameterName, ValueND], ...],
-    ]:
+    ) -> tuple[tuple[Float1D, ...], tuple[frozendict[str, ScalarFloat], ...]]:
         """Expose every support and identity-binding owner to memory accounting."""
         return (
             tuple(self.grids.values()),  # noqa: MOR002 - buffer roots for memory accounting
             tuple(binding.parameters for binding in self.bindings.values()),  # noqa: MOR002 - residency counts buffers by identity
-            self.temporary_roots,
         )
 
-    def __call__(  # noqa: C901
+    def __call__(
         self,
         *,
         spec: _ContinuousStochasticProcess,
         parameters: frozendict[str, ScalarFloat],
         required: jax.sharding.Sharding,
     ) -> Float1D:
-        """Admit a support once and reuse its exact coordinates for later reads.
+        """Read the support admitted for these operands.
 
-        `parameters` contains only runtime operands. Fixed endpoint values are
-        converted on the host before their first admitted device placement.
+        Operands bound at admission are found by identity, without a host read;
+        equal operands in other arrays are found by their bytes.
         """
         if not self.supports(spec):
             raise ExecutionPlanningError(
                 "This process has no supported grid allocation profile."
             )
-        binding_key = (
-            spec,
-            required,
-            frozenset((name, id(value)) for name, value in parameters.items()),
+        binding = self.bindings.get(
+            _binding_key(spec=spec, parameters=parameters, required=required)
         )
-        if type(spec) is NormalIIDProcess and not spec.gauss_hermite:
-            binding_key = (binding_key, _normal_fixed_identity(spec))
-        elif type(spec) is not UniformIIDProcess:
-            binding_key = (binding_key, _process_fixed_identity(spec))
-        if type(spec) is _TauchenOnNodesProcess:
-            binding_key = (binding_key, _supplied_node_identity(spec))
-        binding = self.bindings.get(binding_key)
         if binding is not None:
             return self.grids[binding.key]
-        complete = _complete_process_parameters(spec=spec, parameters=parameters)
-        if type(spec) is UniformIIDProcess:
-            complete = _uniform_parameters(spec=spec, parameters=parameters)
-        elif type(spec) is NormalIIDProcess and not spec.gauss_hermite:
-            complete = _normal_parameters(spec=spec, parameters=parameters)
-        key = (
-            spec.n_points,
-            required,
-            frozenset(
-                (name, _parameter_bytes(value)) for name, value in complete.items()
-            ),
-        )
-        if type(spec) is NormalIIDProcess and not spec.gauss_hermite:
-            key = (
-                NormalIIDProcess,
-                key,
-                frozenset(
-                    (
-                        name,
-                        type(value) is float or getattr(value, "weak_type", False),
-                    )
-                    for name, value in complete.items()
-                ),
-            )
-        elif type(spec) is not UniformIIDProcess:
-            key = (
-                type(spec),
-                getattr(spec, "gauss_hermite", None),
-                key,
-                frozenset(
-                    (name, _staged_parameter_is_weak(value))
-                    for name, value in complete.items()
-                ),
-            )
-        if type(spec) is _TauchenOnNodesProcess:
-            key = (key, _supplied_node_identity(spec))
+        key, _ = _support_key(spec=spec, parameters=parameters, required=required)
         if key not in self.grids:
+            raise ExecutionPlanningError(
+                "Process support changed after entry admission."
+            )
+        return self.grids[key]
+
+    def with_support(
+        self,
+        *,
+        spec: _ContinuousStochasticProcess,
+        parameters: frozendict[str, ScalarFloat],
+        required: jax.sharding.Sharding,
+        live_footprint: Callable[[], DeviceBufferFootprint],
+    ) -> SimulationProcessGrids:
+        """Admit a support once and bind these operands to it.
+
+        `parameters` contains only runtime operands. Fixed endpoint values are
+        converted on the host before their first admitted device placement.
+        `live_footprint` observes all other buffers the call owns.
+        """
+        if not self.supports(spec):
+            raise ExecutionPlanningError(
+                "This process has no supported grid allocation profile."
+            )
+        binding_key = _binding_key(spec=spec, parameters=parameters, required=required)
+        if binding_key in self.bindings:
+            return self
+        key, complete = _support_key(
+            spec=spec, parameters=parameters, required=required
+        )
+        grids = self.grids
+        if key not in grids:
             if self.sealed:
                 raise ExecutionPlanningError(
                     "Process support changed after entry admission."
                 )
-            self.grids = self.grids | {
+            grids = grids | {
                 key: self._produce_normal(
-                    parameters=complete, n_points=spec.n_points, required=required
+                    parameters=complete,
+                    n_points=spec.n_points,
+                    required=required,
+                    live_footprint=live_footprint,
                 )
                 if type(spec) is NormalIIDProcess and not spec.gauss_hermite
                 else self._produce(
-                    parameters=complete, n_points=spec.n_points, required=required
+                    parameters=complete,
+                    n_points=spec.n_points,
+                    required=required,
+                    live_footprint=live_footprint,
+                    temporary=_NO_TEMPORARY_ROOTS,
                 )
                 if type(spec) is UniformIIDProcess
                 else self._produce_staged(
-                    spec=spec, parameters=complete, required=required
+                    spec=spec,
+                    parameters=complete,
+                    required=required,
+                    live_footprint=live_footprint,
                 )
             }
-        self.bindings = self.bindings | {
-            binding_key: _GridBinding(parameters=frozendict(parameters), key=key)
-        }
-        return self.grids[key]
+        return replace(
+            self,
+            grids=grids,
+            bindings=self.bindings
+            | {binding_key: _GridBinding(parameters=frozendict(parameters), key=key)},
+        )
 
-    def seal(self) -> None:
+    def with_seal(self) -> SimulationProcessGrids:
         """Require later consumers to reuse support admitted at entry."""
-        self.sealed = True
-
-    def close(self) -> None:
-        """Release all call-owned support and identity bindings."""
-        self.grids = _NO_GRIDS
-        self.bindings = _NO_BINDINGS
-        self.temporary_roots = _NO_TEMPORARY_ROOTS
+        return replace(self, sealed=True)
 
     def _produce_normal(
         self,
@@ -363,12 +351,15 @@ class SimulationProcessGrids:
         parameters: frozendict[ParameterName, ProcessValue],
         n_points: int,
         required: jax.sharding.Sharding,
+        live_footprint: Callable[[], DeviceBufferFootprint],
     ) -> Float1D:
         """Admit the five eager normal stages with cumulative temporary ownership."""
         execution_devices = tuple(
             device for device in self.devices if device in required.device_set
         )
-        current = self.snapshot()
+        current = self._snapshot(
+            live_footprint=live_footprint, temporary=_NO_TEMPORARY_ROOTS
+        )
         # Placement uploads every numerical operand as a device array.
         placed = mapping_of(
             place_simulation_arguments(
@@ -387,35 +378,40 @@ class SimulationProcessGrids:
             ),
             leaf=jax.Array,
         )
-        self.temporary_roots = (*self.temporary_roots, placed)
-        try:
-            endpoints: dict[ParameterName, ValueND] = {}
-            for endpoint, stage in (("start", "subtract"), ("stop", "add")):
-                offset = self._produce(
-                    parameters=frozendict(
-                        {"left": placed["n_std"], "right": placed["sigma"]}
-                    ),
-                    n_points=n_points,
-                    required=required,
-                    stage="multiply",
-                )
-                self.temporary_roots = (*self.temporary_roots, offset)
-                value = self._produce(
-                    parameters=frozendict({"left": placed["mu"], "right": offset}),
-                    n_points=n_points,
-                    required=required,
-                    stage=cast("_GridStage", stage),
-                )
-                self.temporary_roots = (*self.temporary_roots, value)
-                endpoints[endpoint] = value
-            return self._produce(
-                parameters=frozendict(endpoints),
+        # Placed operands and completed stages stay charged until the support is
+        # complete.
+        temporary: tuple[_TemporaryRoot, ...] = (placed,)
+        endpoints: dict[ParameterName, ValueND] = {}
+        for endpoint, stage in (("start", "subtract"), ("stop", "add")):
+            offset = self._produce(
+                parameters=frozendict(
+                    {"left": placed["n_std"], "right": placed["sigma"]}
+                ),
                 n_points=n_points,
                 required=required,
-                stage="normal",
+                stage="multiply",
+                live_footprint=live_footprint,
+                temporary=temporary,
             )
-        finally:
-            self.temporary_roots = _NO_TEMPORARY_ROOTS
+            temporary = (*temporary, offset)
+            value = self._produce(
+                parameters=frozendict({"left": placed["mu"], "right": offset}),
+                n_points=n_points,
+                required=required,
+                stage=cast("_GridStage", stage),
+                live_footprint=live_footprint,
+                temporary=temporary,
+            )
+            temporary = (*temporary, value)
+            endpoints[endpoint] = value
+        return self._produce(
+            parameters=frozendict(endpoints),
+            n_points=n_points,
+            required=required,
+            stage="normal",
+            live_footprint=live_footprint,
+            temporary=temporary,
+        )
 
     def _produce_staged(
         self,
@@ -423,6 +419,7 @@ class SimulationProcessGrids:
         spec: _ContinuousStochasticProcess,
         parameters: frozendict[ParameterName, ProcessValue],
         required: jax.sharding.Sharding,
+        live_footprint: Callable[[], DeviceBufferFootprint],
     ) -> Float1D:
         """Replay exact eager primitive boundaries through admitted operations."""
         parameter_names = spec._param_field_names  # noqa: SLF001
@@ -438,43 +435,44 @@ class SimulationProcessGrids:
             n_points=spec.n_points,
         )
         environment: tuple[ProcessValue, ...] = recipe.initial_values
-        try:
-            for stage in recipe.stages:
-                output = self._produce(
-                    parameters=frozendict(
-                        {
-                            f"operand_{index}": _read_process_operand(
-                                operand=operand, environment=environment
-                            )
-                            for index, operand in enumerate(stage.operands)
-                        }
-                    ),
-                    n_points=stage.n_points,
-                    required=required,
-                    stage=stage.operation,
-                    exponent=stage.exponent,
-                    dtype=stage.dtype,
-                    weak_type=stage.weak_type,
-                    process_stage=True,
-                )
-                environment = (*environment, output)
-                self.temporary_roots = (*self.temporary_roots, output)
-            result = _read_process_operand(
-                operand=recipe.result, environment=environment
+        # Completed stages stay charged until the support is complete.
+        temporary: tuple[_TemporaryRoot, ...] = _NO_TEMPORARY_ROOTS
+        for stage in recipe.stages:
+            output = self._produce(
+                parameters=frozendict(
+                    {
+                        f"operand_{index}": _read_process_operand(
+                            operand=operand, environment=environment
+                        )
+                        for index, operand in enumerate(stage.operands)
+                    }
+                ),
+                n_points=stage.n_points,
+                required=required,
+                stage=stage.operation,
+                exponent=stage.exponent,
+                dtype=stage.dtype,
+                weak_type=stage.weak_type,
+                process_stage=True,
+                live_footprint=live_footprint,
+                temporary=temporary,
             )
-            if not isinstance(result, jax.Array):
-                # A constant-only support still needs admitted device placement.
-                result = self._produce(
-                    parameters=frozendict({"operand_0": result}),
-                    n_points=spec.n_points,
-                    required=required,
-                    stage="convert_element_type",
-                    dtype=str(jax.typeof(result).dtype),
-                    process_stage=True,
-                )
-            return result
-        finally:
-            self.temporary_roots = _NO_TEMPORARY_ROOTS
+            environment = (*environment, output)
+            temporary = (*temporary, output)
+        result = _read_process_operand(operand=recipe.result, environment=environment)
+        if not isinstance(result, jax.Array):
+            # A constant-only support still needs admitted device placement.
+            result = self._produce(
+                parameters=frozendict({"operand_0": result}),
+                n_points=spec.n_points,
+                required=required,
+                stage="convert_element_type",
+                dtype=str(jax.typeof(result).dtype),
+                process_stage=True,
+                live_footprint=live_footprint,
+                temporary=temporary,
+            )
+        return result
 
     def _produce(
         self,
@@ -482,6 +480,8 @@ class SimulationProcessGrids:
         parameters: frozendict[ParameterName, ProcessValue],
         n_points: int,
         required: jax.sharding.Sharding,
+        live_footprint: Callable[[], DeviceBufferFootprint],
+        temporary: tuple[_TemporaryRoot, ...],
         stage: _GridStage = "uniform",
         exponent: int = 1,
         dtype: str = "float32",
@@ -514,19 +514,91 @@ class SimulationProcessGrids:
             devices=self.devices,
             required=required,
             budget_bytes=self.budget_bytes,
-            live_footprint=self.snapshot,
+            live_footprint=partial(
+                self._snapshot, live_footprint=live_footprint, temporary=temporary
+            ),
             program_identity=function,
             layout_identity=("uniform_process_grid", required),
         )
 
-    def snapshot(self) -> DeviceBufferFootprint:
+    def _snapshot(
+        self,
+        *,
+        live_footprint: Callable[[], DeviceBufferFootprint],
+        temporary: tuple[_TemporaryRoot, ...],
+    ) -> DeviceBufferFootprint:
         """Include every supported process owner in subsequent producer admission."""
         return union_buffer_footprints(
             footprints=(
-                self.live_footprint(),
-                measure_buffer_footprint(tree=self.array_roots),
+                live_footprint(),
+                measure_buffer_footprint(tree=(self.array_roots, temporary)),
             )
         )
+
+
+def _binding_key(
+    *,
+    spec: _ContinuousStochasticProcess,
+    parameters: frozendict[str, ScalarFloat],
+    required: jax.sharding.Sharding,
+) -> _SupportKey:
+    """Name a support by the identity of its runtime operands."""
+    binding_key: _SupportKey = (
+        spec,
+        required,
+        frozenset((name, id(value)) for name, value in parameters.items()),
+    )
+    if type(spec) is NormalIIDProcess and not spec.gauss_hermite:
+        binding_key = (binding_key, _normal_fixed_identity(spec))
+    elif type(spec) is not UniformIIDProcess:
+        binding_key = (binding_key, _process_fixed_identity(spec))
+    if type(spec) is _TauchenOnNodesProcess:
+        binding_key = (binding_key, _supplied_node_identity(spec))
+    return binding_key
+
+
+def _support_key(
+    *,
+    spec: _ContinuousStochasticProcess,
+    parameters: frozendict[str, ScalarFloat],
+    required: jax.sharding.Sharding,
+) -> tuple[_SupportKey, frozendict[ParameterName, ProcessValue]]:
+    """Name a support by its operands' bytes; return them completed as well."""
+    complete = _complete_process_parameters(spec=spec, parameters=parameters)
+    if type(spec) is UniformIIDProcess:
+        complete = _uniform_parameters(spec=spec, parameters=parameters)
+    elif type(spec) is NormalIIDProcess and not spec.gauss_hermite:
+        complete = _normal_parameters(spec=spec, parameters=parameters)
+    key: _SupportKey = (
+        spec.n_points,
+        required,
+        frozenset((name, _parameter_bytes(value)) for name, value in complete.items()),
+    )
+    if type(spec) is NormalIIDProcess and not spec.gauss_hermite:
+        key = (
+            NormalIIDProcess,
+            key,
+            frozenset(
+                (
+                    name,
+                    type(value) is float or getattr(value, "weak_type", False),
+                )
+                for name, value in complete.items()
+            ),
+        )
+    elif type(spec) is not UniformIIDProcess:
+        key = (
+            type(spec),
+            getattr(spec, "gauss_hermite", None),
+            key,
+            frozenset(
+                (name, _staged_parameter_is_weak(value))
+                for name, value in complete.items()
+            ),
+        )
+    if type(spec) is _TauchenOnNodesProcess:
+        key = (key, _supplied_node_identity(spec))
+    return key, complete
 
 
 def _uniform_parameters(

@@ -21,7 +21,11 @@ from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.simulation import host_operations, process_grids
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
-from _lcm.simulation.residency import measure_buffer_footprint, resident_bytes_by_device
+from _lcm.simulation.residency import (
+    DeviceBufferFootprint,
+    measure_buffer_footprint,
+    resident_bytes_by_device,
+)
 from _lcm.typing import PytreeValue
 from _lcm.utils.logging import LogLevel
 from lcm import (
@@ -55,6 +59,8 @@ class _ProcessStage(TypedDict):
     dtype: NotRequired[str]
     weak_type: NotRequired[bool]
     process_stage: NotRequired[bool]
+    live_footprint: Callable[[], DeviceBufferFootprint]
+    temporary: tuple[process_grids._TemporaryRoot, ...]
 
 
 class _FlatSolveInputs(TypedDict):
@@ -467,7 +473,10 @@ def _observe_cumulative_grid_ownership(
     for grid in produced:
         missing = resident_bytes_by_device(
             live=measure_buffer_footprint(tree=grid),
-            arguments=self.snapshot(),
+            arguments=self._snapshot(
+                live_footprint=kwargs["live_footprint"],
+                temporary=kwargs["temporary"],
+            ),
             devices=self.devices,
         )
         assert not any(missing.values()), (

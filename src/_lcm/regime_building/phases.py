@@ -660,7 +660,7 @@ def _split_functions(
     """
     solve_functions: dict[FunctionName, UserFunction] = {}
     simulate_functions: dict[FunctionName, UserFunction] = {}
-    errors: list[str] = []
+    errors: set[str] = set()
     for name, value in user_regime.decomposed_functions.items():
         if isinstance(value, Phased):
             variants = (
@@ -671,7 +671,7 @@ def _split_functions(
                 if callable(variant):
                     target[name] = cast("UserFunction", variant)
                 else:
-                    errors.append(
+                    errors.add(
                         f"functions['{name}'] {phase_label} variant must be a "
                         f"callable, got {variant!r}."
                     )
@@ -680,8 +680,12 @@ def _split_functions(
             simulate_functions[name] = value
         elif value is not None:
             # `None` masks a model-level entry; bound at model build.
-            errors.append(f"functions['{name}'] must be a callable, got {value!r}.")
-    return frozendict(solve_functions), frozendict(simulate_functions), tuple(errors)
+            errors.add(f"functions['{name}'] must be a callable, got {value!r}.")
+    return (
+        frozendict(solve_functions),
+        frozendict(simulate_functions),
+        tuple(sorted(errors)),
+    )
 
 
 def _split_states(
@@ -702,7 +706,7 @@ def _split_states(
     solve_grid_states: dict[StateName, Grid | AgeSpecializedGrid] = {}
     simulate_grid_states: dict[StateName, Grid | AgeSpecializedGrid] = {}
     carried_imputations: dict[StateName, UserFunction] = {}
-    errors: list[str] = []
+    errors: set[str] = set()
     for name, spec in user_regime.states.items():
         if (
             isinstance(spec, Phased)
@@ -711,7 +715,7 @@ def _split_states(
         ):
             distinct = not spec.solve.has_same_law_as(spec.simulate)
             if distinct and spec.simulate.simulated_draws == "nodes":
-                errors.append(
+                errors.add(
                     f"states['{name}']: the solve and simulate laws differ, but "
                     "simulated_draws='nodes' draws from the solve nodes; use "
                     "continuous draws for a distinct simulation law."
@@ -723,7 +727,7 @@ def _split_states(
             imputation, carried_grid, state_errors = _normalize_phased_state(
                 name=name, phased=spec
             )
-            errors += state_errors
+            errors.update(state_errors)
             if imputation is not None and carried_grid is not None:
                 carried_imputations[name] = imputation
                 simulate_grid_states[name] = carried_grid
@@ -736,14 +740,14 @@ def _split_states(
             simulate_grid_states[name] = spec
         elif spec is not None:
             # `None` masks a model-level entry; bound at model build.
-            errors.append(
+            errors.add(
                 f"states['{name}'] must be an LCM grid or `Phased`, got {spec!r}."
             )
     return (
         frozendict(solve_grid_states),
         frozendict(simulate_grid_states),
         frozendict(carried_imputations),
-        tuple(errors),
+        tuple(sorted(errors)),
     )
 
 
@@ -867,7 +871,7 @@ def _split_joint_transitions(
     """Resolve whole-kernel phase variants and validate their static schema."""
     solve: dict[RegimeName, frozendict[str, JointTransition]] = {}
     simulate: dict[RegimeName, frozendict[str, JointTransition]] = {}
-    errors: list[str] = []
+    errors: set[str] = set()
 
     for target_name, kernels in user_regime.joint_transitions.items():
         solve_kernels: dict[str, JointTransition] = {}
@@ -878,12 +882,12 @@ def _split_joint_transitions(
                 if not isinstance(raw.solve, JointTransition) or not isinstance(
                     raw.simulate, JointTransition
                 ):
-                    errors.append(
+                    errors.add(
                         f"{prefix}: both `Phased` variants must be "
                         "`JointTransition` declarations."
                     )
                     continue
-                errors.extend(
+                errors.update(
                     _joint_transition_phase_compatibility_errors(
                         prefix=prefix, solve=raw.solve, simulate=raw.simulate
                     )
@@ -894,14 +898,14 @@ def _split_joint_transitions(
                 solve_kernels[kernel_name] = raw
                 simulate_kernels[kernel_name] = raw
             else:
-                errors.append(
+                errors.add(
                     f"{prefix} must be a `JointTransition`, or `Phased` wrapping "
                     "one for each phase."
                 )
         solve[target_name] = frozendict(solve_kernels)
         simulate[target_name] = frozendict(simulate_kernels)
 
-    return frozendict(solve), frozendict(simulate), tuple(errors)
+    return frozendict(solve), frozendict(simulate), tuple(sorted(errors))
 
 
 def _joint_transition_phase_compatibility_errors(

@@ -277,13 +277,16 @@ class ProfiledSimulationOperations:
         devices: tuple[jax.Device, ...],
         wave: CompilationWave,
         label: str,
-    ) -> ShapeDtypePytree:
+    ) -> tuple[CompilationWave, ShapeDtypePytree]:
         """Lower placed shape descriptors into `wave`; return compiled descriptors.
 
         The wave compiles the operation off the calling thread and publishes its
         executable and compiler accounting to the shared cache when it closes. An
         operation already in the cache is not lowered again. The call waits for
         the compile, so the descriptors carry the shardings the compiler chose.
+
+        Returns:
+            The wave with the operation added, and its output descriptors.
         """
         key, abstract, static, output_sharding = _abstract_operation(
             function=function,
@@ -295,7 +298,7 @@ class ProfiledSimulationOperations:
         )
         cached = self._cache.get(key)
         if cached is not None:
-            return cached.executable.out_info
+            return wave, cached.executable.out_info
         return wave.lower(
             lowering_key=key,
             label=label,

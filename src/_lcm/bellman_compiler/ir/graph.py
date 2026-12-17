@@ -24,6 +24,7 @@ import numpy as np
 
 from _lcm.bellman_compiler.ir.algebra import EXPECTATION, MAX_PLUS, Semiring
 from _lcm.bellman_compiler.ir.facts import Facts
+from _lcm.bellman_compiler.ir.params import ParamAddress, Params
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.typing import (
     ArgumentTree,
@@ -96,10 +97,17 @@ type Period = ValueND | int
 
 @runtime_checkable
 class FactorFunction(Protocol):
-    """A factor's function of its variables' values and the period."""
+    """A factor's function of its variables' values, the period and the parameters."""
 
-    def __call__(self, *, values: VarValues, period: Period) -> ArgumentTree:
-        """Return the factor's value at `values` in `period`."""
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        """Every parameter a call reads, each once, in the order a call reads them."""
+        ...
+
+    def __call__(
+        self, *, values: VarValues, period: Period, params: Params
+    ) -> ArgumentTree:
+        """Return the factor's value at `values` in `period` under `params`."""
         ...
 
 
@@ -165,9 +173,14 @@ class Var:
         return int(np.shape(self.values)[0])
 
 
-@dataclass
+@dataclass(frozen=True, eq=False)
 class Factor:
-    """A factor of the IR: one term, mask, weight, regime weight, discount or read."""
+    """A factor of the IR: one term, mask, weight, regime weight, discount or read.
+
+    A rule that changes a factor builds a new one (`dataclasses.replace`). Equality is
+    identity: plan steps point at the IR's factors, and two factors built apart are
+    two tables even when every field agrees.
+    """
 
     id: FactorId
     """The factor's id."""
@@ -254,12 +267,18 @@ class Lottery:
     """The flat parameter of each of its runtime parameters."""
 
 
-@dataclass
+@dataclass(frozen=True, eq=False)
 class LoweringHooks:
-    """Front-end callbacks the rewrite rules and the code generator use."""
+    """Front-end callbacks the rewrite rules and the code generator use.
+
+    The callbacks are pure functions of the front end's frozen data. `compose` takes
+    the IR's variables (`vars=ir.vars`) from its caller, so a rule's renaming of the
+    variables reaches the functions it composes through the IR it passes, not through
+    a builder kept alive.
+    """
 
     compose: ComposeFunction
-    """Compose a regime function with the DAG nodes it reads."""
+    """Compose a regime function with the DAG nodes it reads, given the variables."""
 
     scope: ScopeFunction
     """The variables a regime function reads, from its body's facts."""
@@ -282,13 +301,15 @@ class LoweringHooks:
     scope_mode: Literal["exact", "declared", "full"] = "exact"
     """Which scopes the scopes rule applied: exact, declared, or the full product."""
 
-    chunk_workspace: frozendict[str, int] = frozendict()
-    """Each step's chunk workspace in bytes, measured by the code generator."""
 
-
-@dataclass
+@dataclass(frozen=True, eq=False)
 class BellmanIR:
-    """One regime's Bellman equation, for one group of periods with the same targets."""
+    """One regime's Bellman equation, for one group of periods with the same targets.
+
+    A value: the lowering builds it, and each graph rule returns a new one. Equality
+    is identity, as for its factors: value equality would compare grids and functions
+    field by field, and nothing keys on an IR's content.
+    """
 
     regime: RegimeName
     """The regime."""

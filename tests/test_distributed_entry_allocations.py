@@ -51,6 +51,7 @@ from lcm.typing import (
     RegimeName,
     ValueND,
 )
+from tests.simulation._process_grid_owner import ProcessGridOwner
 
 
 class PrepareChunkArguments(TypedDict):
@@ -112,6 +113,8 @@ class ProcessStageArguments(TypedDict):
     dtype: NotRequired[str]
     weak_type: NotRequired[bool]
     process_stage: NotRequired[bool]
+    live_footprint: Callable[[], DeviceBufferFootprint]
+    temporary: tuple[process_grids._TemporaryRoot, ...]
 
 
 try:
@@ -453,7 +456,9 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
 
     monkeypatch.setattr(model_module, "prepare_simulation_chunks", prepare)
     monkeypatch.setattr(chunk_admission, "_required_bytes", required)
-    monkeypatch.setattr(model_module, "simulate", _forbid_source_overflow_dispatch)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forbid_source_overflow_dispatch
+    )
     with pytest.raises(ExecutionPlanningError, match="no anchor map fits"):
         model.simulate(
             params=params, initial_conditions=initial, solution=loaded, log_level="off"
@@ -640,21 +645,27 @@ def _observe_selected_stages(
     produced: list[ValueND],
     **kwargs: Unpack[ProcessStageArguments],
 ) -> ValueND:
-    assert self.temporary_roots
-    placed_parameters = self.temporary_roots[0]
+    assert kwargs["temporary"]
+    placed_parameters = kwargs["temporary"][0]
     assert isinstance(placed_parameters, Mapping)
     for parameter in placed_parameters.values():
         assert parameter.devices() == set(self.devices)
         missing = resident_bytes_by_device(
             live=measure_buffer_footprint(tree=parameter),
-            arguments=self.snapshot(),
+            arguments=self._snapshot(
+                live_footprint=kwargs["live_footprint"],
+                temporary=kwargs["temporary"],
+            ),
             devices=self.devices,
         )
         assert not any(missing.values())
     for previous in produced:
         missing = resident_bytes_by_device(
             live=measure_buffer_footprint(tree=previous),
-            arguments=self.snapshot(),
+            arguments=self._snapshot(
+                live_footprint=kwargs["live_footprint"],
+                temporary=kwargs["temporary"],
+            ),
             devices=self.devices,
         )
         assert not any(missing.values())
@@ -681,8 +692,8 @@ def test_normal_stages_preserve_selected_mesh_and_cumulative_ownership(
             for name, value in (("mu", 2.0), ("sigma", 1.0), ("n_std", 2.0))
         }
     )
-    owner = process_grids.SimulationProcessGrids(
-        live_footprint=lambda: measure_buffer_footprint(tree=parameters),
+    owner = ProcessGridOwner(
+        live=parameters,
         devices=devices,
         budget_bytes=2**20,
         operations=ProfiledSimulationOperations(),
@@ -712,4 +723,3 @@ def test_normal_stages_preserve_selected_mesh_and_cumulative_ownership(
     for name, value in (("mu", 2.0), ("sigma", 1.0), ("n_std", 2.0)):
         assert parameters[name].devices() == {jax.devices()[0]}
         np.testing.assert_array_equal(parameters[name], value)
-    assert not owner.temporary_roots

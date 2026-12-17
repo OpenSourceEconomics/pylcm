@@ -7,6 +7,7 @@ candidate, and returns the first feasible candidate — the already-compiled win
 for dispatch.
 """
 
+import dataclasses
 import functools
 import itertools
 import logging
@@ -321,7 +322,24 @@ class WidthDecision:
     """Whether the budget admitted this mapping."""
 
 
-@dataclass(kw_only=True)
+@dataclass(frozen=True, kw_only=True)
+class _WidthSearchState:
+    """Where one core's bounded width search stands between two decisions."""
+
+    pending: frozendict[str, int] | None
+    """The mapping the search proposes next, or `None` when it is done."""
+    decisions: tuple[WidthDecision, ...] = ()
+    seen: frozenset[frozendict[str, int]] = frozenset()
+    last_refused: frozendict[str, int] = frozendict()
+    shrunk: tuple[str, ...] = ()
+    best: WidthDecision | None = None
+    refining: bool = False
+    refine_queue: tuple[str, ...] = ()
+    ceiling: int | None = None
+    spent: int = 0
+
+
+@dataclass(frozen=True, kw_only=True)
 class BoundedWidthSelector:
     """Propose one core's next width, decision by decision.
 
@@ -346,6 +364,9 @@ class BoundedWidthSelector:
     Memory is treated as nonmonotone in the widths throughout: a refusal at one
     width says nothing about its neighbours, which is why every width the
     selector keeps was evaluated rather than inferred.
+
+    The selector is a value: `record` returns the selector after the verdict,
+    which the caller keeps in place of the one it asked.
     """
 
     axes: tuple[ReducedAxis | TiledOutputAxis, ...]
@@ -362,26 +383,15 @@ class BoundedWidthSelector:
     """What the diagnostics call this core."""
     covered_axes: frozenset[str] = frozenset()
     """Axes whose conservative seed is their whole extent where it is covered."""
+    state: _WidthSearchState | None = None
+    """Where the search stands; `None` starts it at the seed."""
 
     def __post_init__(self) -> None:
-        """Announce the policy and compute the seed the first proposal carries."""
-        self._declared = frozendict({axis.name: axis for axis in self.axes})
-        self._width_ceiling_by_axis = frozendict(
-            {
-                axis.name: _ceiling_for(axis=axis, width_ceilings=self.width_ceilings)
-                for axis in self.axes
-            }
-        )
-        self._decisions: tuple[WidthDecision, ...] = ()
-        self._seen: frozenset[frozendict[str, int]] = frozenset()
-        self._last_refused: frozendict[str, int] = frozendict()
-        self._shrunk: tuple[str, ...] = ()
-        self._best: WidthDecision | None = None
-        self._refining = False
-        self._refine_queue: tuple[str, ...] = ()
-        self._ceiling: int | None = None
-        self._spent = 0
-        self._pending: frozendict[str, int] | None = self._seed()
+        """Start a fresh search at its seed and announce the policy."""
+        if self.state is not None:
+            return
+        seed = self._seed()
+        object.__setattr__(self, "state", _WidthSearchState(pending=seed))
         _logger.info(
             "bounded width search %s: policy %s, seed rule %r, at most %d "
             "evaluations of which %d refine; first widths %r",
@@ -390,22 +400,43 @@ class BoundedWidthSelector:
             self.policy.seed,
             self.policy.max_evaluations,
             self.policy.refinement_share,
-            dict(self._pending),
+            dict(seed),
+        )
+
+    @property
+    def _state(self) -> _WidthSearchState:
+        state = self.state
+        if state is None:
+            msg = "A width search starts at its seed when it is constructed."
+            raise ExecutionPlanningError(msg)
+        return state
+
+    @property
+    def _declared(self) -> frozendict[str, ReducedAxis | TiledOutputAxis]:
+        return frozendict({axis.name: axis for axis in self.axes})
+
+    @property
+    def _width_ceiling_by_axis(self) -> frozendict[str, int | None]:
+        return frozendict(
+            {
+                axis.name: _ceiling_for(axis=axis, width_ceilings=self.width_ceilings)
+                for axis in self.axes
+            }
         )
 
     @property
     def decisions(self) -> tuple[WidthDecision, ...]:
         """Return every decision recorded so far, in decision order."""
-        return self._decisions
+        return self._state.decisions
 
     @property
     def selected(self) -> WidthDecision | None:
         """Return the widest admitted mapping, or `None` while none was admitted."""
-        return self._best
+        return self._state.best
 
     def propose(self) -> frozendict[str, int] | None:
         """Return the next mapping to evaluate, or `None` when the search is done."""
-        return self._pending
+        return self._state.pending
 
     def record(
         self,
@@ -415,8 +446,8 @@ class BoundedWidthSelector:
         resident_bytes: int,
         peak_bytes: int,
         admitted: bool,
-    ) -> None:
-        """Take one mapping's verdict and compute what the search proposes next.
+    ) -> BoundedWidthSelector:
+        """Return the selector after one mapping's verdict, proposing what is next.
 
         Args:
             widths: The mapping that was evaluated, as `propose` handed it over.
@@ -439,47 +470,56 @@ class BoundedWidthSelector:
             peak_bytes=peak_bytes,
             admitted=admitted,
         )
-        self._decisions = (*self._decisions, decision)
-        self._seen = self._seen | {frozen}
+        state = dataclasses.replace(
+            self._state,
+            decisions=(*self._state.decisions, decision),
+            seen=self._state.seen | {frozen},
+        )
         _logger.info(
             "bounded width search %s: evaluation %d at %r — %d reservation plus %d "
             "resident bytes, %s",
             self.label,
-            len(self._decisions),
+            len(state.decisions),
             dict(frozen),
             reservation_bytes,
             resident_bytes,
             "admitted" if admitted else "refused",
         )
-        if self._refining:
-            self._spent += 1
-            if admitted:
-                self._best = decision
-            elif self._refine_queue:
-                self._ceiling = frozen[self._refine_queue[0]]
-            self._pending = self._next_refinement()
-            return
-        if admitted:
-            self._best = decision
-            self._refining = True
-            self._refine_queue = tuple(
+        if state.refining:
+            state = dataclasses.replace(
+                state,
+                spent=state.spent + 1,
+                best=decision if admitted else state.best,
+                ceiling=frozen[state.refine_queue[0]]
+                if not admitted and state.refine_queue
+                else state.ceiling,
+            )
+            state = self._next_refinement(state=state)
+        elif admitted:
+            refine_queue = tuple(
                 name
-                for name in _most_recent_first(names=self._shrunk)
-                if name in self._last_refused
+                for name in _most_recent_first(names=state.shrunk)
+                if name in state.last_refused
             )
-            self._ceiling = (
-                self._last_refused[self._refine_queue[0]]
-                if self._refine_queue
-                else None
+            state = self._next_refinement(
+                state=dataclasses.replace(
+                    state,
+                    best=decision,
+                    refining=True,
+                    refine_queue=refine_queue,
+                    ceiling=state.last_refused[refine_queue[0]]
+                    if refine_queue
+                    else None,
+                )
             )
-            self._pending = self._next_refinement()
-            return
-        self._pending = self._shrink_from(widths=frozen)
+        else:
+            state = self._shrink_from(state=state, widths=frozen)
+        return dataclasses.replace(self, state=state)
 
     def exhaustion_message(self, *, budget: int) -> str:
         """State that the search, not the model, ran out of candidates."""
         return _search_exhausted_message(
-            budget=budget, policy=self.policy, decisions=self._decisions
+            budget=budget, policy=self.policy, decisions=self._state.decisions
         )
 
     def _admissible(self, *, axis: ReducedAxis | TiledOutputAxis, width: int) -> int:
@@ -502,34 +542,36 @@ class BoundedWidthSelector:
         return proposed_width(axis=axis, width=width, ceiling=ceiling)
 
     def _shrink_from(
-        self, *, widths: frozendict[str, int]
-    ) -> frozendict[str, int] | None:
-        """Record the refusal on one axis and return the narrower mapping.
+        self, *, state: _WidthSearchState, widths: frozendict[str, int]
+    ) -> _WidthSearchState:
+        """Return the state with the refusal on one axis and the narrower mapping.
 
         A covered axis refused at its whole extent is not recorded: refining back
         toward the extent would only recompile widths that leave a remainder.
         """
         shrunk = self._shrink(widths=widths)
         if shrunk is None:
-            return None
+            return dataclasses.replace(state, pending=None)
         name, narrower = shrunk
         axis = next(axis for axis in self.axes if axis.name == name)
-        if not (
-            widths[name] == axis.extent
+        state = dataclasses.replace(
+            state,
+            last_refused=state.last_refused
+            if widths[name] == axis.extent
             and _covers(axis=axis, covered_axes=self.covered_axes)
-        ):
-            self._last_refused = self._last_refused | {name: widths[name]}
-        self._shrunk = (*self._shrunk, name)
-        if len(self._decisions) >= self.policy.max_evaluations:
-            return None
-        if narrower in self._seen:
+            else state.last_refused | {name: widths[name]},
+            shrunk=(*state.shrunk, name),
+        )
+        if len(state.decisions) >= self.policy.max_evaluations:
+            return dataclasses.replace(state, pending=None)
+        if narrower in state.seen:
             msg = (
                 "The bounded width search proposed the already evaluated widths "
                 f"{dict(narrower)!r} a second time. Every shrink narrows one axis "
                 "and leaves the rest, so a repeat cannot arise."
             )
             raise ExecutionPlanningError(msg)
-        return narrower
+        return dataclasses.replace(state, pending=narrower)
 
     def _seed(self) -> frozendict[str, int]:
         """Return the first mapping to evaluate under the policy's seed rule."""
@@ -611,18 +653,18 @@ class BoundedWidthSelector:
                 )
         return None
 
-    def _next_refinement(self) -> frozendict[str, int] | None:
-        """Return the next widening proposal, or `None` when none can widen."""
-        best = cast("WidthDecision", self._best)
-        while self._refine_queue:
+    def _next_refinement(self, *, state: _WidthSearchState) -> _WidthSearchState:
+        """Return the state proposing the next widening, or none when none can."""
+        best = cast("WidthDecision", state.best)
+        while state.refine_queue:
             if (
-                self._spent >= self.policy.refinement_share
-                or len(self._decisions) >= self.policy.max_evaluations
+                state.spent >= self.policy.refinement_share
+                or len(state.decisions) >= self.policy.max_evaluations
             ):
-                return None
-            name = self._refine_queue[0]
+                return dataclasses.replace(state, pending=None)
+            name = state.refine_queue[0]
             floor = best.widths[name]
-            ceiling = cast("int", self._ceiling)
+            ceiling = cast("int", state.ceiling)
             proposal = (
                 0
                 if ceiling <= floor
@@ -638,15 +680,15 @@ class BoundedWidthSelector:
                         for axis in self.axes
                     ),
                 )
-                if widths not in self._seen:
-                    return widths
-            self._refine_queue = self._refine_queue[1:]
-            self._ceiling = (
-                self._last_refused[self._refine_queue[0]]
-                if self._refine_queue
-                else None
+                if widths not in state.seen:
+                    return dataclasses.replace(state, pending=widths)
+            refine_queue = state.refine_queue[1:]
+            state = dataclasses.replace(
+                state,
+                refine_queue=refine_queue,
+                ceiling=state.last_refused[refine_queue[0]] if refine_queue else None,
             )
-        return None
+        return dataclasses.replace(state, pending=None)
 
 
 def _most_recent_first(*, names: tuple[str, ...]) -> tuple[str, ...]:

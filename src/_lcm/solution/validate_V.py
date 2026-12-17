@@ -181,8 +181,8 @@ def value_function_nan_error[PartialSolution: PeriodToRegimeToVArr](
         "Debugging guide:\n"
         "https://pylcm.readthedocs.io/en/latest/user_guide/debugging/"
     )
-    exc.partial_solution = partial_solution
-    exc.regime_name = regime_name
+    exc.partial_solution = partial_solution  # noqa: IMM013 - annotates the exception before it is raised
+    exc.regime_name = regime_name  # noqa: IMM013 - annotates the exception before it is raised
     return exc
 
 
@@ -252,7 +252,7 @@ def _enrich_with_diagnostics(
         period=period,
         time_kind=time_kind,
     )
-    exc.diagnostics = summary.mapping()
+    exc.diagnostics = summary.mapping()  # noqa: IMM013 - annotates the exception before it is raised
     exc.add_note(summary.note())
 
 
@@ -324,7 +324,8 @@ class _DiagnosticSummary:
                     f"  {label} NaN fraction by state "
                     "(among feasible state-action pairs):"
                 )
-                for dim_name, values in fraction.by_dim.items():
+                for dim_name in sorted(fraction.by_dim):
+                    values = fraction.by_dim[dim_name]
                     formatted = ", ".join(f"{v:.2f}" for v in values)
                     lines.append(f"    {dim_name:24s} [{formatted}]")
         return "\n".join(lines)

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
+    Self,
     TypeGuard,
 )
 
@@ -62,6 +63,11 @@ def _is_value_table(
     `frozendict` check by itself.
     """
     return type(values) is frozendict
+
+
+# Name of the attribute under which a result published without node axes carries
+# the node-axis result it replays. Not a field: a copy does not carry it.
+_NODE_AXIS_SOLUTION = "_lcm_node_axis_solution"
 
 
 @beartype(conf=SOLVER_API_CONF)
@@ -146,6 +152,68 @@ class SolutionResult:
                 )
             omissions[ref] = reason
         object.__setattr__(self, "omissions", frozendict(omissions))
+
+    @classmethod
+    def _built_by_engine(
+        cls,
+        *,
+        values: _SolutionValuesInput,
+        metadata: SolutionMetadata,
+        artifact_authority: frozendict[ArtifactRef, ArtifactAuthority],
+        retained_continuations: ArtifactStoreBoundary | None = None,
+        replay_artifacts: ArtifactStoreBoundary | None = None,
+        auxiliary_artifacts: ArtifactStoreBoundary | None = None,
+        omissions: _SolutionOmissionsInput = frozendict({}),
+        diagnostics: ArtifactStoreBoundary | None = None,
+        engine_view: _EngineView | None = None,
+        node_axis_solution: Self | None = None,
+    ) -> Self:
+        """Build a result as the engine publishes it, complete when it is returned.
+
+        The public constructor takes the published fields only. The engine also
+        sets the artifacts' authority, its own by-reference view of the result
+        and, for a result published without node axes, the node-axis result it
+        replays. None of them is a constructor argument, so a copy made through
+        `dataclasses.replace` carries none of them.
+
+        Args:
+            values: As the public constructor takes them.
+            metadata: As the public constructor takes it.
+            artifact_authority: The authority of every published artifact.
+            retained_continuations: As the public constructor, empty by default.
+            replay_artifacts: As the public constructor, empty by default.
+            auxiliary_artifacts: As the public constructor, empty by default.
+            omissions: As the public constructor takes them.
+            diagnostics: As the public constructor, empty by default.
+            engine_view: The producing model's by-reference view, or `None`.
+            node_axis_solution: The node-axis result a published result
+                replays, or `None`.
+
+        """
+        result = cls.__new__(cls)
+        cls.__init__(
+            result,
+            values=values,
+            metadata=metadata,
+            retained_continuations=(
+                ArtifactStore()
+                if retained_continuations is None
+                else retained_continuations
+            ),
+            replay_artifacts=(
+                ArtifactStore() if replay_artifacts is None else replay_artifacts
+            ),
+            auxiliary_artifacts=(
+                ArtifactStore() if auxiliary_artifacts is None else auxiliary_artifacts
+            ),
+            omissions=omissions,
+            diagnostics=ArtifactStore() if diagnostics is None else diagnostics,
+        )
+        object.__setattr__(result, "_artifact_authority", artifact_authority)
+        object.__setattr__(result, "_engine_view", engine_view)
+        if node_axis_solution is not None:
+            object.__setattr__(result, _NODE_AXIS_SOLUTION, node_axis_solution)
+        return result
 
     def value(
         self,

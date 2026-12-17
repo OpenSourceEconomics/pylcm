@@ -191,7 +191,7 @@ def _canonicalize_phase_transitions(
         all_regime_names=all_regime_names,
         source_label=source_label,
     )
-    errors = list(declared_errors)
+    errors = set(declared_errors)
     required_targets = (
         declared_targets if temporal_targets is None else temporal_targets
     )
@@ -218,12 +218,14 @@ def _canonicalize_phase_transitions(
             if target_regime_name in declared_carriers
             and (target_regime_name, state_name) not in claimed_joint_cells
         }
-        errors += _per_target_law_errors(
-            state_name=state_name,
-            named_targets=frozenset(named),
-            required=frozenset(required),
-            all_regime_names=all_regime_names,
-            source_label=source_label,
+        errors.update(
+            _per_target_law_errors(
+                state_name=state_name,
+                named_targets=frozenset(named),
+                required=frozenset(required),
+                all_regime_names=all_regime_names,
+                source_label=source_label,
+            )
         )
         cells = {
             target_regime_name: law
@@ -237,7 +239,7 @@ def _canonicalize_phase_transitions(
             if (target_regime_name, state_name) in claimed_joint_cells
         }
         if collisions:
-            errors.append(
+            errors.add(
                 f"{source_label}: multiple producers claim target-state cell(s) "
                 f"{[(target, state_name) for target in sorted(collisions)]}; an "
                 "explicit per-target ordinary law and a joint-transition output "
@@ -246,7 +248,7 @@ def _canonicalize_phase_transitions(
         if cells:
             canonical[state_name] = frozendict(cells)
 
-    return frozendict(canonical), tuple(errors)
+    return frozendict(canonical), tuple(sorted(errors))
 
 
 def _canonicalize_joint_transitions(
@@ -266,48 +268,49 @@ def _canonicalize_joint_transitions(
         all_regime_names=all_regime_names,
         source_label=source_label,
     )
-    errors = list(declared_errors)
+    errors = set(declared_errors)
     canonical: dict[RegimeName, frozendict[str, JointTransition]] = {}
     for target, kernels in phase_slice.joint_transitions.items():
         if target not in all_regime_names:
-            errors.append(
+            errors.add(
                 f"{source_label}: joint_transitions names unknown target '{target}'."
             )
             continue
         if target not in declared_targets:
-            errors.append(
+            errors.add(
                 f"{source_label}: joint_transitions target '{target}' is not in the "
                 "regime transition's candidate support."
             )
             continue
         if target not in temporal_targets:
-            errors.append(
+            errors.add(
                 f"{source_label}: joint_transitions target '{target}' is not "
                 "reachable in this phase's temporal graph."
             )
             continue
 
-        owners: dict[StateName, str] = {}
+        claimants: dict[StateName, set[str]] = {}
         for kernel_name, kernel in kernels.items():
             for output in kernel.outputs:
                 if output not in states_per_regime[target]:
-                    errors.append(
+                    errors.add(
                         f"{source_label}: joint-transition output '{output}' of "
                         f"kernel '{kernel_name}' is not a target state of regime "
                         f"'{target}'."
                     )
-                previous = owners.get(output)
-                if previous is not None:
-                    errors.append(
-                        f"{source_label}: multiple producers claim target-state "
-                        f"cell ('{target}', '{output}'): joint kernels "
-                        f"'{previous}' and '{kernel_name}'."
-                    )
-                else:
-                    owners[output] = kernel_name
+                claimants.setdefault(output, set()).add(kernel_name)
+        # Every claimant is named: which one came first is not a fact about the
+        # declaration.
+        errors.update(
+            f"{source_label}: multiple producers claim target-state cell "
+            f"('{target}', '{output}'): joint kernels "
+            f"{' and '.join(f"'{name}'" for name in sorted(names))}."
+            for output, names in claimants.items()
+            if len(names) > 1
+        )
         canonical[target] = frozendict(kernels)
 
-    return frozendict(canonical), tuple(errors)
+    return frozendict(canonical), tuple(sorted(errors))
 
 
 def _canonicalize_regime_transition(

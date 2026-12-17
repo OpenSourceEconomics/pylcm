@@ -110,6 +110,7 @@ def enumerate_reachable_states(
     period_of_age = _period_by_age(ages)
     evaluator = _SuccessorEvaluator(regimes=regimes, members=members, ages=ages)
     by_node: dict[tuple[int, RegimeName], set[Codes]] = {}
+    skipped: dict[tuple[RegimeName, FunctionName], tuple[ReferenceName, ...]] = {}
     starts = set(itertools.product(*(start_codes[m] for m in members)))
     # An agent starts in its regime's own stage of the period.
     for age, name in initial_nodes:
@@ -121,18 +122,19 @@ def enumerate_reachable_states(
         for source, target, phase_name in edges.get(period, ()):
             tuples = by_node.get((period, source))
             if tuples:
+                successors, left_out = evaluator.successors(
+                    phase_name=phase_name,
+                    source=source,
+                    target=target,
+                    period=period,
+                    tuples=frozenset(tuples),
+                )
                 by_node.setdefault(
                     (landing_step(ages=ages, step=period, target=target), target),
                     set(),
-                ).update(
-                    evaluator.successors(
-                        phase_name=phase_name,
-                        source=source,
-                        target=target,
-                        period=period,
-                        tuples=frozenset(tuples),
-                    )
-                )
+                ).update(successors)
+                # The first program that leaves a constraint out names its reads.
+                skipped = {**left_out, **skipped}
     return ReachableStates(
         state_names=members,
         by_node=frozendict(
@@ -140,7 +142,7 @@ def enumerate_reachable_states(
         ),
         union=tuple(sorted({point for points in by_node.values() for point in points})),
         carriers=carriers,
-        skipped_constraints=frozendict(sorted(evaluator.skipped.items())),
+        skipped_constraints=frozendict(sorted(skipped.items())),
     )
 
 
@@ -247,21 +249,6 @@ class _SuccessorEvaluator:
         self._regimes = regimes
         self._members = members
         self._ages = ages
-        # Compiled programs that outlive the call, replaced as each is built.
-        self._programs: frozendict[
-            tuple[str, RegimeName, RegimeName, int], _Program
-        ] = frozendict()
-
-    @property
-    def skipped(
-        self,
-    ) -> frozendict[tuple[RegimeName, FunctionName], tuple[ReferenceName, ...]]:
-        """Constraints some program left out, with the inputs that excluded them."""
-        found: dict[tuple[RegimeName, FunctionName], tuple[ReferenceName, ...]] = {}
-        for program in self._programs.values():
-            for key, reads in program.skipped.items():
-                found.setdefault(key, reads)
-        return frozendict(found)
 
     def successors(
         self,
@@ -271,8 +258,20 @@ class _SuccessorEvaluator:
         target: RegimeName,
         period: int,
         tuples: frozenset[Codes],
-    ) -> frozenset[Codes]:
-        """Return the member tuples entering `target` from `tuples` at `period`."""
+    ) -> tuple[
+        frozenset[Codes],
+        frozendict[tuple[RegimeName, FunctionName], tuple[ReferenceName, ...]],
+    ]:
+        """Return the member tuples entering `target` from `tuples` at `period`.
+
+        Each edge of a step is asked for once, so its program is built here and
+        dropped with the call.
+
+        Returns:
+            The successor tuples, and the constraints the edge's program left
+            out, each with the inputs that excluded it.
+
+        """
         program = self._program(
             phase_name=phase_name, source=source, target=target, period=period
         )
@@ -295,32 +294,27 @@ class _SuccessorEvaluator:
                     for code, domain in zip(successor, domains, strict=True)
                 )
             )
-        return frozenset(out)
+        return frozenset(out), program.skipped
 
     def _program(
         self, *, phase_name: str, source: RegimeName, target: RegimeName, period: int
     ) -> _Program:
-        key = (phase_name, source, target, period)
-        program = self._programs.get(key)
-        if program is None:
-            regime = self._regimes[source]
-            phase: Phase = getattr(regime, phase_name)
-            program = _build_program(
-                regime_name=source,
-                phase=phase,
-                target=target,
-                period=period,
-                age=self._ages.values[period],
-                fixed_params=frozendict(
-                    {
-                        **regime.resolved_fixed_params,
-                        **getattr(phase, "resolved_fixed_params", {}),
-                    }
-                ),
-                members=self._members,
-            )
-            self._programs = self._programs | {key: program}
-        return program
+        regime = self._regimes[source]
+        phase: Phase = getattr(regime, phase_name)
+        return _build_program(
+            regime_name=source,
+            phase=phase,
+            target=target,
+            period=period,
+            age=self._ages.values[period],
+            fixed_params=frozendict(
+                {
+                    **regime.resolved_fixed_params,
+                    **getattr(phase, "resolved_fixed_params", {}),
+                }
+            ),
+            members=self._members,
+        )
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -558,7 +558,7 @@ def _compose(
             *((_PHYSICAL_CONTEXTS,) if physical_reads else ()),
             *(
                 name
-                for name in inspect.signature(function).parameters
+                for name in inspect.signature(function).parameters  # noqa: MOR002 - explicit signature order
                 if name not in projection and name not in physical_names
             ),
         )
@@ -1993,7 +1993,7 @@ def _bind_observation_sources(
 ) -> frozendict[QueryKey, QueryNode]:
     """Locate declared target-only observations at their producing query context."""
     bound = dict(nodes)
-    for key, node in nodes.items():
+    for key, node in nodes.items():  # noqa: MOR002 - producers are appended per node in `node.input_order`; the walk fills `bound` by key
         plan = node.context.current_iid_plans.get(period)
         supplied = frozenset() if plan is None else plan.physical_names
         missing = node.read.policy_information - supplied
@@ -2462,7 +2462,7 @@ def install_composition_policy_queries(
     signature, so one lowering serves all of them.
     """
     updated = dict(canonical_regimes)
-    for owner, context in contexts.items():
+    for owner, context in contexts.items():  # noqa: MOR002 - `groups` is per owner and filled in sorted period order; owners are written by key
         solution = canonical_regimes[owner].solution
         kernels = dict(solution.period_kernels)
         # ponytail: linear scan over a regime's distinct structures; index them by

@@ -214,16 +214,20 @@ repos:
         exclude: ^src/_lcm_regime_finder/
         require_serial: true
       # Check direct iteration and comprehensions across the entire source tree.
-      # The loop rule for mappings is not enforced yet (131 findings). The set
-      # rule (MOR006) skips the two files listed below, whose findings the
-      # Bellman IR ordering change removes; drop them from the list with that
-      # change.
+      # The loop and display rules for mappings cover the engine and the public
+      # package; the imported regime finder is outside them. The rule for a
+      # loop that raises or returns an element (`--pick-files`) is enforced file
+      # by file: 207 findings in 81 other files of the two packages remain; add
+      # a file to its list when it is clean. The set rule (MOR006) skips the two
+      # files listed below, whose findings the Bellman IR ordering change
+      # removes; drop them from the list with that change.
       - id: mapping-order
         name: positions come from names, not the order of a mapping or a set
         entry: pixi run -e type-checking python -m tests.ci.mapping_order
         args:
           - --iteration-files=.*
-          - --loop-files=^$
+          - --loop-files=^src/(?:_lcm|lcm)/
+          - --pick-files=^src/_lcm/time_validation\.py$
           - --set-declarations=src
           - |-
             --set-files=(?x)^(?!src/(?:
@@ -249,6 +253,11 @@ repos:
       - id: immutable-boundaries
         name: engine boundaries carry immutable containers
         entry: pixi run -e type-checking python -m tests.ci.immutable_boundaries
+        # TEMPORARY: SimulationEntryAllocations is converted by the next commit;
+        # remove this argument then. In the one file it names, the rebinding rules
+        # IMM013-IMM015 do not report; every other rule does.
+        args:
+          - --rebinding-pending-files=^src/_lcm/simulation/entry_allocations\.py$
         language: system
         files: ^src/(_lcm|lcm)/.*\.py$
         require_serial: true

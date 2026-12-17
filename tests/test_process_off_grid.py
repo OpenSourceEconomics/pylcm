@@ -8,7 +8,11 @@ import numpy as np
 import pytest
 
 from _lcm.processes.base import _ContinuousStochasticProcess
-from _lcm.regime_building.processing import _get_weights_func_for_process
+from _lcm.regime_building.processing import (
+    _get_process_row_func,
+    _get_weights_func_for_process,
+)
+from _lcm.regime_building.Q_and_F import EdgeRows
 from _lcm.simulation.simulate import _row_selections
 from _lcm.solution import fingerprint as fingerprints
 from lcm import TauchenAR1Process
@@ -177,3 +181,25 @@ def test_node_draw_beyond_the_top_node_follows_the_top_row_under_every_rule(
     _, beyond = _simulate(process=process, starts=np.full(256, top + 5.0), seed=537)
     _, at_top = _simulate(process=process, starts=np.full(256, top), seed=537)
     np.testing.assert_array_equal(beyond, at_top)
+
+
+def test_a_row_function_is_built_with_its_edge_rows() -> None:
+    """The reads beyond the outer nodes are an argument of the row factory."""
+    process = _rouwenhorst(off_grid="extrapolate")
+    rows = EdgeRows(
+        neighbour=_get_process_row_func(
+            name="income", grid=process, read="neighbour", clip=False
+        ),
+        distance=_get_process_row_func(
+            name="income", grid=process, read="distance", clip=False
+        ),
+        in_solve=True,
+    )
+    built = _get_process_row_func(
+        name="income", grid=process, read="edge", clip=False, edge_rows=rows
+    )
+    assert getattr(built, "edge_rows", None) is rows
+    plain = _get_process_row_func(name="income", grid=process, read="edge", clip=False)
+    assert not hasattr(plain, "edge_rows")
+    extrapolating = _get_weights_func_for_process(name="income", grid=process)
+    assert isinstance(getattr(extrapolating, "edge_rows", None), EdgeRows)

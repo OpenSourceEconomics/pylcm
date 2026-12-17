@@ -681,7 +681,9 @@ def test_persisted_solution_binds_beliefs_but_accepts_new_transition_truth(
     def _forward_loop_must_not_run(**_kwargs: Never) -> None:
         raise AssertionError("forward simulation ran before belief preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     belief_changed_params = _wrong_beliefs_params(
         rho_belief=0.75,
         rho_true=0.25,

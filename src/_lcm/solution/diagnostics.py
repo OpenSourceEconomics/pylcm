@@ -12,11 +12,7 @@ value back, wherever the solve stores them.
 
 import dataclasses
 import logging
-from collections.abc import Generator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Literal
 
 import jax
 import jax.numpy as jnp
@@ -26,6 +22,7 @@ from _lcm.params.edges import regime_kernel_params
 from _lcm.persistence.solution import DiskValueEntry
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.solution.contract import values_not_on_disk
+from _lcm.solution.diagnostic_rows import _DiagnosticRow
 from _lcm.solution.feasibility import ContinuationReadCounts, FeasibilityCounts
 from _lcm.solution.host_values import device_read_view
 from _lcm.solution.validate_V import validate_V
@@ -35,75 +32,6 @@ from _lcm.typing import FlatParams, PeriodToRegimeToVArr, RegimeName
 from _lcm.utils.logging import v_array_has_inf, v_array_has_nan
 from lcm.exceptions import InvalidValueFunctionError
 from lcm.typing import BoolND, FloatND, IntND, StateName
-
-
-@dataclass(frozen=True)
-class _DiagnosticRow:
-    """Metadata captured during the backward-induction loop.
-
-    Native scalar counters and the NaN/Inf flags become host metadata at the
-    period barrier, so completed rows retain no device buffers. State-action
-    space, regime params and the `compute_intermediates` closure are
-    reconstructed on the failure path from `regimes` and `flat_params`, at the
-    barrier of the first period with a NaN row.
-    """
-
-    regime_name: RegimeName
-    """Name of the regime whose V-array this row summarises."""
-    period: int
-    """Period index in the backward-induction loop."""
-    age: float
-    """Internal time coordinate, read from exact host values."""
-    time_kind: Literal["age", "period"] = "age"
-    """Meaning of the coordinate in reports."""
-
-    feasibility_counts: FeasibilityCounts | tuple[int, int] | None = None
-    """Native counts, moved to host metadata at the period's existing barrier."""
-    continuation_read_counts: ContinuationReadCounts | tuple[int, int] | None = None
-    """One paired-read summary, copied once at the period barrier."""
-    has_nan: BoolND | bool | None = None
-    """Whether the row's V holds a NaN; a host bool once the barrier has passed."""
-    has_inf: BoolND | bool | None = None
-    """Whether the row's V holds an Inf; a host bool once the barrier has passed."""
-
-
-class FeasibilityWarnings:
-    """Empty-set and other-Inf counts combined across a block-major schedule.
-
-    The counts of a regime-period add up over the components that solve it; a
-    drain hands them out once and starts over.
-    """
-
-    def __init__(self) -> None:
-        self._counts: frozendict[_DiagnosticRow, tuple[int, int]] = frozendict()
-
-    def add(self, *, row: _DiagnosticRow, empty: int, other: int) -> None:
-        """Add one row's counts to those of its regime-period."""
-        known_empty, known_other = self._counts.get(row, (0, 0))
-        self._counts = self._counts | {row: (known_empty + empty, known_other + other)}
-
-    def drain(self) -> frozendict[_DiagnosticRow, tuple[int, int]]:
-        """Return the counts combined so far and forget them."""
-        counts, self._counts = self._counts, frozendict()
-        return counts
-
-
-_component_feasibility_warnings: ContextVar[FeasibilityWarnings | None] = ContextVar(
-    "component_feasibility_warnings", default=None
-)
-
-
-@contextmanager
-def collect_component_feasibility_warnings(
-    *,
-    counts: FeasibilityWarnings,
-) -> Generator[None]:
-    """Combine host counts over a block-major schedule without retaining values."""
-    token = _component_feasibility_warnings.set(counts)
-    try:
-        yield
-    finally:
-        _component_feasibility_warnings.reset(token)
 
 
 def emit_component_feasibility_warnings(
@@ -292,12 +220,17 @@ def _emit_post_loop_diagnostics(
     nan_error: InvalidValueFunctionError | None,
     running_any_inf: BoolND,
     diagnostic_stats: tuple[tuple[FloatND, FloatND, FloatND], ...] | None,
-) -> None:
+    defer_feasibility_warnings: bool,
+) -> frozendict[_DiagnosticRow, tuple[int, int]]:
     """Flush async diagnostics: raise on NaN, warn on Inf, log debug stats.
 
     The NaN error was built at the barrier of its period. Inf warnings are only
     entered when the running Inf accumulator is set, and read the row flags, so
     a healthy solve incurs no host-side scalar materialisation here.
+
+    With `defer_feasibility_warnings` the empty-set and other-Inf counts are not
+    logged but returned, keyed by their row, for a block-major schedule to
+    combine over its components; otherwise the result is empty.
 
     Raises:
         InvalidValueFunctionError: `nan_error`, when the solve found a NaN.
@@ -318,8 +251,20 @@ def _emit_post_loop_diagnostics(
                         below,
                         eligible,
                     )
+    deferred: frozendict[_DiagnosticRow, tuple[int, int]] = frozendict()
     if running_any_inf.item() and logger.isEnabledFor(logging.WARNING):
-        _warn_inf_rows(logger=logger, diagnostic_rows=diagnostic_rows)
+        if defer_feasibility_warnings:
+            deferred = row_feasibility_counts(diagnostic_rows=diagnostic_rows)
+        _warn_inf_rows(
+            logger=logger,
+            diagnostic_rows=tuple(
+                row
+                for row in diagnostic_rows
+                if not (
+                    defer_feasibility_warnings and row.feasibility_counts is not None
+                )
+            ),
+        )
     if diagnostic_stats:
         mins, maxs, means = zip(*diagnostic_stats, strict=True)
         _log_per_period_stats(
@@ -329,6 +274,7 @@ def _emit_post_loop_diagnostics(
             maxs=jnp.stack(maxs),
             means=jnp.stack(means),
         )
+    return deferred
 
 
 def period_nan_error(
@@ -508,6 +454,42 @@ def _reconstruct_next_regime_to_V_arr(
     return frozendict(solution.get(period + 1, {}))
 
 
+def row_feasibility_counts(
+    *, diagnostic_rows: tuple[_DiagnosticRow, ...]
+) -> frozendict[_DiagnosticRow, tuple[int, int]]:
+    """Return each counted row's empty-set and other-Inf counts, keyed by its row.
+
+    The key drops the counts and the NaN/Inf flags, so the counts of one
+    regime-period from several components add up under one key.
+    """
+    counts: frozendict[_DiagnosticRow, tuple[int, int]] = frozendict()
+    for row in diagnostic_rows:
+        if row.feasibility_counts is not None:
+            empty, other = (int(count) for count in row.feasibility_counts)
+            key = dataclasses.replace(
+                row, feasibility_counts=None, has_nan=None, has_inf=None
+            )
+            counts = add_feasibility_counts(
+                left=counts, right=frozendict({key: (empty, other)})
+            )
+    return counts
+
+
+def add_feasibility_counts(
+    *,
+    left: frozendict[_DiagnosticRow, tuple[int, int]],
+    right: frozendict[_DiagnosticRow, tuple[int, int]],
+) -> frozendict[_DiagnosticRow, tuple[int, int]]:
+    """Return the counts of `left` and `right` added per row."""
+    return left | {
+        row: (
+            left.get(row, (0, 0))[0] + empty,
+            left.get(row, (0, 0))[1] + other,
+        )
+        for row, (empty, other) in right.items()
+    }
+
+
 def _warn_inf_rows(
     *,
     logger: logging.Logger,
@@ -524,13 +506,6 @@ def _warn_inf_rows(
             empty_count, other_inf_count = (
                 int(count) for count in row.feasibility_counts
             )
-            collected = _component_feasibility_warnings.get()
-            if collected is not None:
-                key = dataclasses.replace(
-                    row, feasibility_counts=None, has_nan=None, has_inf=None
-                )
-                collected.add(row=key, empty=empty_count, other=other_inf_count)
-                continue
             if empty_count:
                 logger.warning(
                     "%s state(s) with no feasible action for regime '%s', "

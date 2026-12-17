@@ -70,6 +70,7 @@ from _lcm.grids import Grid
 from _lcm.post_decision_bound import PostDecisionBoundSpec
 from _lcm.reachability import PhaseReachability
 from _lcm.regime_building.collective import ParetoWeights, member_name
+from _lcm.solution.diagnostic_rows import _DiagnosticRow
 from _lcm.solution.solver_diagnostics import SolverDiagnostics
 from _lcm.time import TimeAxis
 from _lcm.transition_plans import SupportOrigin, TargetTransitionPlans
@@ -647,6 +648,13 @@ class BackwardInductionResult:
 
     auxiliary_artifacts: ArtifactStoreBoundary = field(default_factory=ArtifactStore)
     """Addressed solver-defined inspection/persistence artifacts."""
+
+    feasibility_warnings: frozendict[_DiagnosticRow, tuple[int, int]] = frozendict({})
+    """Empty-set and other-Inf counts per regime-period, not yet logged.
+
+    Filled only when the solve defers these warnings to a block-major schedule,
+    which adds them up over its components and logs them once.
+    """
 
 
 def values_not_on_disk(

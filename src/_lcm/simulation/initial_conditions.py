@@ -1734,7 +1734,12 @@ def _collect_feasibility_errors(
             "Preflight requires a valid original population size."
         )
     errors: list[str] = []
-    for regime_name, regime in regimes.items():
+    # Each regime's check threads the memory and the action grids: regime-id order.
+    # The ids are read off the regimes: `regime_names_to_ids` holds device scalars.
+    for regime_name in by_position(
+        items=regimes, position=lambda name: regimes[name].regime_id
+    ):
+        regime = regimes[regime_name]
         if cohorts is None:
             regime_id = regime_names_to_ids[regime_name]
             agent_indices = tuple(
@@ -2841,7 +2846,8 @@ def _raise_feasibility_type_error(
     discrete_names = set(regime.simulation.discrete_grids)
 
     bad_dtypes: list[str] = []
-    for name, arr in agent_states.items():
+    for name in sorted(agent_states):
+        arr = agent_states[name]
         if name in discrete_names and not jnp.issubdtype(arr.dtype, jnp.integer):
             bad_dtypes.append(f"  {name!r}: dtype={arr.dtype} (expected integer)")
 
@@ -2963,7 +2969,7 @@ def _format_infeasibility_message(
         },
         index=list(infeasible_indices),
     )
-    state_df.index.name = "agent"
+    state_df.index.name = "agent"  # noqa: IMM013 - labels the index of a table built here for an error message; no engine state
 
     state_df, memory = _replace_joint_coordinates(
         state_df=state_df, regime=regime, regime_params=regime_params, memory=memory

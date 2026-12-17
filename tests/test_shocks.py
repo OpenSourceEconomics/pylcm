@@ -1,5 +1,6 @@
 """Shock declarations keep base innovations separate from laws and node rules."""
 
+import inspect
 import math
 from collections.abc import Callable
 from fractions import Fraction
@@ -13,6 +14,7 @@ from scipy.optimize import brentq
 from scipy.special import ndtr
 
 import lcm
+from _lcm.shock_registry import _adapt_law_values
 from lcm import shocks as sh
 from lcm.exceptions import ShockDeclarationError
 from lcm.typing import (
@@ -516,6 +518,70 @@ def test_runtime_correlation_support_requires_rebinding() -> None:
     ).bind_correlation(correlation=((1.0, 0.0), (0.0, 1.0)))
     with pytest.raises(ShockDeclarationError, match="support"):
         group.validate_runtime_correlation(correlation=((1.0, 1.0), (1.0, 1.0)))
+
+
+def test_the_public_constructor_takes_the_declaration_only() -> None:
+    """A prepared correlation support is no argument of the public constructor."""
+    assert tuple(inspect.signature(sh.ShockGroup).parameters) == (
+        "shocks",
+        "order",
+        "nodes",
+        "correlation",
+    )
+
+
+def test_the_engines_copies_keep_the_prepared_correlation_support() -> None:
+    """The engine's copies with other laws carry the support the group was bound to."""
+    group = sh.ShockGroup(
+        shocks={"b": sh.Normal(mu=0, sigma=1), "a": sh.Normal(mu=0, sigma=1)},
+        order=("a", "b"),
+        nodes=sh.Product(a=sh.GaussHermite(3), b=sh.GaussHermite(3)),
+        correlation=None,
+    ).bind_correlation(correlation=((1.0, 1.0), (1.0, 1.0)))
+    support = group._correlation_support
+    assert support is not None
+
+    copies = (
+        _adapt_law_values(group=group, grids=frozendict()),
+        group.bind_conditioning(state_grids={}),
+    )
+
+    for copy in copies:
+        assert copy._correlation_support == support
+        assert copy.fingerprint == group.fingerprint
+
+
+def test_a_prepared_support_is_refused_on_a_group_that_does_not_bind_one() -> None:
+    """Only a runtime-correlation group carries a prepared support, one flag a shock."""
+    shocks = frozendict({"a": sh.Normal(mu=0, sigma=1), "b": sh.Normal(mu=0, sigma=1)})
+    nodes = sh.Product(a=sh.GaussHermite(3), b=sh.GaussHermite(3))
+    order = ("a", "b")
+    accepted = sh.ShockGroup._built_by_engine(
+        shocks=shocks,
+        order=order,
+        nodes=nodes,
+        correlation=None,
+        correlation_support=(True, False),
+    )
+    assert accepted._correlation_support == (True, False)
+    with pytest.raises(ShockDeclarationError, match="support"):
+        sh.ShockGroup._built_by_engine(
+            shocks=shocks,
+            order=order,
+            nodes=nodes,
+            correlation=sh.ShockGroup(
+                shocks=shocks, order=order, nodes=nodes
+            ).correlation,
+            correlation_support=(True, False),
+        )
+    with pytest.raises(ShockDeclarationError, match="support"):
+        sh.ShockGroup._built_by_engine(
+            shocks=shocks,
+            order=order,
+            nodes=nodes,
+            correlation=None,
+            correlation_support=(True,),
+        )
 
 
 def test_mixture_indeterminate_finite_tail_reports_status() -> None:

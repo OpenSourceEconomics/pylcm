@@ -273,9 +273,12 @@ def bind_specialized_annotations(
             if isinstance(constraint, _SignedPin)
         }
         readers = (
-            *regime.functions.values(),
-            *regime.constraints.values(),
-            *regime.state_transitions.values(),
+            *(regime.functions[key] for key in sorted(regime.functions)),
+            *(regime.constraints[key] for key in sorted(regime.constraints)),
+            *(
+                regime.state_transitions[key]
+                for key in sorted(regime.state_transitions)
+            ),
         )
         periods = active_periods_by_regime.get(name, ())
         if not pins or not periods or not any(_specialized(readers)):
@@ -405,7 +408,7 @@ def _condition_errors(
     discrete: frozendict[ActionName, DiscreteGrid],
 ) -> tuple[str, ...]:
     errors = []
-    for name, values in action.active_when.items():
+    for name, values in sorted(action.active_when.items()):
         if name not in discrete:
             errors.append(
                 f"Regime {regime_name!r}: the conditional action {action_name!r} "

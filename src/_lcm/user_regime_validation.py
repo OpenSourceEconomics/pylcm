@@ -41,6 +41,7 @@ from _lcm.typing import (
     StateName,
     StateOrActionName,
 )
+from _lcm.utils.containers import in_message_order
 from _lcm.utils.error_messages import format_messages, path_segment_name_errors
 from _lcm.utils.functools import is_user_function
 from lcm.certainty_equivalent import CertaintyEquivalent, LinearExpectation
@@ -97,7 +98,8 @@ def _grid_mapping_errors(
         allowed = allowed | AgeSpecializedGrid
         suffix += " or AgeSpecializedGrid"
     error_messages: list[str] = []
-    for k, v in mapping.items():
+    for k in in_message_order(mapping):
+        v = mapping[k]
         if not isinstance(k, str):
             error_messages.append(f"{attr_name} key {k!r} must be a string.")
         if v is None:
@@ -125,7 +127,8 @@ def _callable_mapping_errors(
 ) -> tuple[str, ...]:
     """Collect key/value type errors for a callable-valued mapping."""
     error_messages: list[str] = []
-    for k, v in mapping.items():
+    for k in in_message_order(mapping):
+        v = mapping[k]
         if not isinstance(k, str):
             error_messages.append(f"{attr_name} key {k!r} must be a string.")
         if v is None:
@@ -855,7 +858,8 @@ def _validate_gated_edges(*, regime: Regime, law: RegimeLaw) -> None:
     error_messages: list[str] = []
     source_members = regime.members
 
-    for target_name, edge in law.gated_edges.items():
+    for target_name in in_message_order(law.gated_edges):
+        edge = law.gated_edges[target_name]
         prefix = f"the value-dependent transition into {target_name!r}: "
         if isinstance(edge.gate, StochasticTransition):
             error_messages.append(
@@ -866,7 +870,9 @@ def _validate_gated_edges(*, regime: Regime, law: RegimeLaw) -> None:
         elif not callable(edge.gate):
             error_messages.append(f"{prefix}the gate must be a callable.")
         error_messages.extend(
-            path_segment_name_errors(kind=f"{prefix}route", names=tuple(edge.legs))
+            path_segment_name_errors(
+                kind=f"{prefix}route", names=in_message_order(edge.legs)
+            )
         )
         if not edge.legs:
             error_messages.append(f"{prefix}must declare at least one leg.")
@@ -964,8 +970,8 @@ def _validate_logical_consistency(regime: Regime) -> None:
     error_messages: list[str] = []
 
     all_function_names = [
-        *regime.decomposed_constraints.keys(),
-        *regime.decomposed_functions.keys(),
+        *sorted(regime.decomposed_constraints),
+        *sorted(regime.decomposed_functions),
     ]
     error_messages.extend(
         path_segment_name_errors(
@@ -1047,8 +1053,8 @@ def _iter_transition_nodes(value: _TransitionValue) -> Iterator[_TransitionLeaf]
         yield from _iter_transition_nodes(value.solve)
         yield from _iter_transition_nodes(value.simulate)
     elif isinstance(value, Mapping):
-        for cell in value.values():
-            yield from _iter_transition_nodes(cell)
+        for key in in_message_order(frozenset(value)):
+            yield from _iter_transition_nodes(value[key])
     else:
         yield value
 
@@ -1059,7 +1065,8 @@ def _state_transition_marker_errors(
 ) -> tuple[str, ...]:
     """Collect errors for `AgeSpecializedFunction` markers inside state transitions."""
     error_messages: list[str] = []
-    for name, value in state_transitions.items():
+    for name in in_message_order(state_transitions):
+        value = state_transitions[name]
         for node in _iter_transition_nodes(value):
             if isinstance(node, StochasticTransition) and isinstance(
                 node.func, AgeSpecializedFunction
@@ -1209,7 +1216,8 @@ def _age_specialized_scope_errors(
 
     if terminal:
         for slot_name, slot in (("functions", functions), ("constraints", constraints)):
-            for name, value in slot.items():
+            for name in in_message_order(slot):
+                value = slot[name]
                 if any(
                     isinstance(node, AgeSpecializedFunction)
                     for node in _iter_transition_nodes(value)
@@ -1250,7 +1258,8 @@ def _regime_transition_grammar_errors(
                 f"candidate targets — a regime without outgoing edges in "
                 f"`Model(edges=...)` is terminal.",
             )
-        for target_regime_name, cell in side.items():
+        for target_regime_name in in_message_order(frozenset(side)):
+            cell = side[target_regime_name]
             if not isinstance(target_regime_name, str):
                 error_messages.append(
                     f"transition{label} per-target dict key {target_regime_name!r} "
@@ -1679,11 +1688,13 @@ def _collect_indexing_consumers(
     `Phased`; the regime transition contributes itself.
     """
     consumers: list[tuple[FunctionName, ConstraintLike]] = []
-    for name, func in regime.decomposed_functions.items():
+    for name in in_message_order(regime.decomposed_functions):
+        func = regime.decomposed_functions[name]
         if func is None:
             continue
         consumers.extend((name, variant) for variant in _function_variants(func))
-    for name, constraint in regime.decomposed_constraints.items():
+    for name in in_message_order(regime.decomposed_constraints):
+        constraint = regime.decomposed_constraints[name]
         if constraint is None:
             continue
         consumers.extend((name, variant) for variant in _function_variants(constraint))
@@ -1743,7 +1754,8 @@ def _find_function_output_grid_indexing(
 def _state_transition_grammar_errors(regime: Regime) -> tuple[str, ...]:
     """Validate each `state_transitions` entry against the value vocabulary."""
     error_messages: list[str] = []
-    for name, value in regime.state_transitions.items():
+    for name in in_message_order(frozenset(regime.state_transitions)):
+        value = regime.state_transitions[name]
         error_messages.extend(
             _state_transition_value_errors(name=name, value=value, regime=regime)
         )
@@ -1774,7 +1786,8 @@ def _joint_transition_grammar_errors(regime: Regime) -> tuple[str, ...]:  # noqa
         | set(regime.derived_categoricals)
     )
     reserved_prefixes = ("next_", "support_", "weight_", "key_")
-    for target_name, kernels in regime.joint_transitions.items():
+    for target_name in in_message_order(frozenset(regime.joint_transitions)):
+        kernels = regime.joint_transitions[target_name]
         if not isinstance(target_name, str):
             error_messages.append(
                 f"joint_transitions target key {target_name!r} must be a string."
@@ -1786,7 +1799,8 @@ def _joint_transition_grammar_errors(regime: Regime) -> tuple[str, ...]:  # noqa
                 "from node names to `JointTransition` declarations."
             )
             continue
-        for kernel_name, raw in kernels.items():
+        for kernel_name in in_message_order(frozenset(kernels)):
+            raw = kernels[kernel_name]
             prefix = f"joint_transitions['{target_name}'][{kernel_name!r}]"
             if not isinstance(kernel_name, str):
                 error_messages.append(f"{prefix}: the node name must be a string.")
@@ -1850,7 +1864,8 @@ def _state_transition_coverage_errors(
     # Keys not in states are allowed only with actual transitions. A
     # `fixed_transition` entry is an identity law, which requires the state
     # to exist in this regime.
-    for key, value in regime.state_transitions.items():
+    for key in in_message_order(frozenset(regime.state_transitions)):
+        value = regime.state_transitions[key]
         if key in regime.states:
             continue
         if isinstance(value, _IdentityTransition):
@@ -2066,7 +2081,8 @@ def _validate_per_target_dict(
     """Validate a per-target transition dict for stochastic consistency and types."""
     error_messages: list[str] = []
     markov_count = 0
-    for target_regime_name, law in targets.items():
+    for target_regime_name in in_message_order(targets):
+        law = targets[target_regime_name]
         if not isinstance(target_regime_name, str):
             error_messages.append(
                 f"state_transitions['{state_name}'] per-target dict key "

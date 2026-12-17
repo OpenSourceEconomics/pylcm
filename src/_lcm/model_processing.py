@@ -575,7 +575,7 @@ def validate_model_inputs(
         )
     )
 
-    for name, user_regime in user_regimes.items():
+    for name, user_regime in sorted(user_regimes.items()):
         if user_regime.taste_shocks is not None and not any(
             isinstance(grid, DiscreteGrid) for grid in user_regime.actions.values()
         ):
@@ -612,7 +612,7 @@ def _validate_function_usage(
     )
 
     errors: list[str] = []
-    for name, regime in user_regimes.items():
+    for name, regime in sorted(user_regimes.items()):
         declared = declared_regimes[name]
         # Retain declared phase variants without restoring pruned broadcast states;
         # finalization contributes generated case and resource producers.
@@ -714,7 +714,7 @@ def _reserved_age_errors(
     errors: list[str] = []
     if coordinate_kind(ages) != "period":
         return tuple(errors)
-    for regime_name, regime in user_regimes.items():
+    for regime_name, regime in sorted(user_regimes.items()):
         for phase in ("solve", "simulate"):
             functions = dict(
                 regime.get_all_functions(phase=phase, law=laws[regime_name])
@@ -948,7 +948,7 @@ def _validate_all_variables_used(
             }
 
         targets = [
-            *roots,
+            *sorted(roots),
             # A law of motion is a use of what it reads, except when it is a
             # `fixed_transition` identity: carrying a state says nothing about
             # the state being needed. An identity hand-over is a use only toward
@@ -956,7 +956,7 @@ def _validate_all_variables_used(
             # decides below across regimes.
             *(
                 name
-                for name in user_functions
+                for name in sorted(user_functions)
                 if name.startswith("next_")
                 and not getattr(user_functions[name], "_is_auto_identity", False)
             ),
@@ -994,7 +994,7 @@ def _validate_all_variables_used(
         targets_by_phase=targets_by_phase,
     )
     error_messages = []
-    for regime_name, unread in unread_by_regime.items():
+    for regime_name, unread in sorted(unread_by_regime.items()):
         user_regime = user_regimes[regime_name]
         unused_variables = sorted(unread - kept[regime_name])
 
@@ -1186,7 +1186,7 @@ def _validate_constraint_phase_invariance(
 
     """
     error_messages = []
-    for regime_name, user_regime in user_regimes.items():
+    for regime_name, user_regime in sorted(user_regimes.items()):
         law = laws[regime_name]
         solve_funcs = dict(user_regime.get_all_functions(phase="solve", law=law))
         sim_funcs = user_regime.get_all_functions(phase="simulate", law=law)
@@ -1234,7 +1234,7 @@ def _validate_constraint_phase_invariance(
                 for name, func in solve_funcs.items()
             }
 
-        for constraint_name in user_regime.decomposed_constraints:
+        for constraint_name in sorted(user_regime.decomposed_constraints):
             ancestors = get_ancestors(
                 ancestry_funcs, targets=[constraint_name], include_targets=False
             )

@@ -34,6 +34,7 @@ from _lcm.regime_building.ndimage import (
     _compute_pinned_index_and_weight,
 )
 from _lcm.zero_safe import sum_in_value_order, zero_safe_weighted_term
+from lcm.exceptions import PyLCMError
 from lcm.typing import BoolND, FloatND, IntND, ValueND
 
 HIGHEST = jax.lax.Precision.HIGHEST
@@ -190,14 +191,19 @@ def add(*, tables: tuple[Table, ...], order: Axes) -> Table:
     )
 
 
-def reduce(*, t: Table, axes_out: Axes, semiring: Semiring) -> Table:
-    """Reduce every axis of `t` not in `axes_out` with the semiring's sum."""
+def reduce(
+    *, t: Table, axes_out: Axes, semiring: Semiring, scale: float | FloatND
+) -> Table:
+    """Reduce every axis of `t` not in `axes_out` with the semiring's sum.
+
+    `scale`: the semiring's temperature (`Semiring.scale_value`); a max reads none.
+    """
     red = tuple(i for i, a in enumerate(t.axes) if a not in axes_out)
     v = masked(t)
     if semiring.name == "max":
         out = jnp.max(v, axis=red)
     else:  # pylcm's own smoothed max: m + s * logsumexp((v - m) / s), -inf safe
-        out, _ = logsum_and_softmax(values=v, scale=semiring.scale_value(), axes=red)
+        out, _ = logsum_and_softmax(values=v, scale=scale, axes=red)
     feas = None if t.feas is None else jnp.any(t.feas, axis=red)
     gone = {t.axes[i] for i in red}
     return Table(out, tuple(a for a in t.axes if a not in gone), feas)
@@ -270,14 +276,13 @@ def collective_max(
     )
 
 
-def combine(*, a: Table, b: Table, semiring: Semiring) -> Table:
-    """Return the semiring sum of two tables over the same axes."""
+def combine(*, a: Table, b: Table, semiring: Semiring, scale: float | FloatND) -> Table:
+    """Return the semiring sum of two tables over equal axes (`scale`: see `reduce`)."""
     va, vb = masked(a), masked(b)
     if semiring.name == "max":
         v = jnp.maximum(va, vb)
     else:
-        s = semiring.scale_value()
-        v = s * jnp.logaddexp(va / s, vb / s)
+        v = scale * jnp.logaddexp(va / scale, vb / scale)
     feas = None if a.feas is None or b.feas is None else a.feas | b.feas
     return Table(v, a.axes, feas)
 
@@ -342,7 +347,13 @@ def _stay_switch(
     # switch: max over a != l
     candidates = Table(g.value, g.axes, ~eye if g.feas is None else (g.feas & ~eye))
     switch = add(
-        tables=(reduce(t=candidates, axes_out=kept, semiring=MAX_PLUS), d), order=order
+        tables=(
+            reduce(
+                t=candidates, axes_out=kept, semiring=MAX_PLUS, scale=MAX_PLUS.scale
+            ),
+            d,
+        ),
+        order=order,
     )
     axes = switch.axes
     shape = _value(switch).shape
@@ -353,7 +364,7 @@ def _stay_switch(
         if stay_f is None
         else jnp.broadcast_to(expand(x=stay_f, axes=kept, target=axes), shape),
     )
-    out = combine(a=stay, b=switch, semiring=MAX_PLUS)
+    out = combine(a=stay, b=switch, semiring=MAX_PLUS, scale=MAX_PLUS.scale)
     return out, candidates, stay, switch
 
 
@@ -680,6 +691,10 @@ def finalize(x: ETable) -> Table:
 # --------------------------------------------------------------------------- lotteries
 
 
+class InterpolationInLotteryError(PyLCMError):
+    """An interpolation weight reached the lottery a certainty equivalent reduces."""
+
+
 def lottery(
     *,
     blocks: tuple[LotteryBlock, ...],
@@ -695,9 +710,21 @@ def lottery(
     are laid end to end and `aggregate(values=, weights=)` reduces the whole lottery.
     A zero-weight node takes a live node's value (pylcm's
     `_values_without_impossible_nodes`); NaN where the P_r are not a distribution.
+
+    The lottery consists of genuine draws and target regimes only. An interpolation
+    weight is no probability: a read between nodes is interpolated before this step,
+    at each draw, so a block that still holds one is refused.
     """
     arms = []
     for reads, ws, _ in blocks:
+        if any(wt.interp for wt in ws):
+            msg = (
+                "A nonlinear certainty equivalent was asked to reduce a lottery "
+                "with interpolation weights among its node weights. Interpolation "
+                "weights sum to one but are not probabilities: the read must be "
+                "interpolated first, at each draw."
+            )
+            raise InterpolationInLotteryError(msg)
         axes = union(*(x.axes for x in reads), *(w.axes for w in ws), order=order)
         target = out_axes + tuple(a for a in axes if a not in out_axes)
         (x,) = reads

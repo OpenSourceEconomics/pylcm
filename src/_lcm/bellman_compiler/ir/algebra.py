@@ -18,7 +18,7 @@ from typing import Literal
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler.ir import params
+from _lcm.bellman_compiler.ir.params import Params
 from _lcm.typing import QualifiedName
 from lcm.typing import FloatND, RegimeName
 
@@ -39,8 +39,8 @@ class Semiring:
     scale_param: tuple[RegimeName, QualifiedName] | None = None
     """The log-sum-exp temperature's parameter, when it is a runtime parameter."""
 
-    def scale_value(self) -> float | FloatND:
-        """Return the temperature, read from the current parameters if one."""
+    def scale_value(self, *, params: Params) -> float | FloatND:
+        """Return the temperature, read from `params` if it is a parameter."""
         if self.scale_param is None:
             return self.scale
         return jnp.asarray(

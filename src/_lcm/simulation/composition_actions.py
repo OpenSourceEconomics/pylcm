@@ -971,7 +971,7 @@ def composition_policy_program(
             {
                 name: frozendict.fromkeys(
                     (
-                        *binding.params_template.keys(),
+                        *sorted(binding.params_template),
                         *(
                             (CORRELATION_SUPPORT_ARGUMENT,)
                             if binding.group.correlation is None

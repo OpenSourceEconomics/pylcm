@@ -330,7 +330,10 @@ def test_budgeted_forward_units_are_exactly_the_visited_pairs(
 
     def _record_profile(
         **kwargs: Unpack[_ForwardProfileInputs],
-    ) -> frozendict[str, forward_profiles.ForwardProgramProfile]:
+    ) -> tuple[
+        frozendict[str, forward_profiles.ForwardProgramProfile],
+        forward_profiles.CompilationWave | None,
+    ]:
         profiled.append((kwargs["period"], kwargs["name"]))
         return profile_unit(**kwargs)
 

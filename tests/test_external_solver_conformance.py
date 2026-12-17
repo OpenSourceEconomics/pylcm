@@ -26,10 +26,11 @@ from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.solution import fingerprint as fingerprint_module
 from _lcm.solution import period_replay as period_replay_module
 from _lcm.solution.fingerprint import fingerprint_solution_support
-from _lcm.solution.generation import CanonicalModelGeneration
+from _lcm.solution.generation import CanonicalModelGeneration, SolutionAuthority
 from _lcm.solution.model_authority import build_solution_authority
 from _lcm.typing import ArtifactPayload
 from _lcm.utils.logging import LogLevel, get_logger, validation_enabled
+from _lcm.utils.shared_cache import SharedCache
 from lcm import (
     AgeGrid,
     AgeRange,
@@ -118,6 +119,17 @@ from tests.conformance_solver import (
 )
 from tests.conformance_solver.solver import _PeriodKernel as ReferencePeriodKernel
 from tests.conftest import DECIMAL_PRECISION
+
+
+def _planted(authority: SolutionAuthority) -> SharedCache[bool, SolutionAuthority]:
+    """Return a generation's authority cache holding `authority` as published."""
+    cache: SharedCache[bool, SolutionAuthority] = SharedCache()
+    cache.get_or_build(key=True, build=functools.partial(_same, authority=authority))
+    return cache
+
+
+def _same(*, authority: SolutionAuthority) -> SolutionAuthority:
+    return authority
 
 
 def _cached_generation(*, model: Model, fingerprint: str) -> CanonicalModelGeneration:
@@ -310,7 +322,7 @@ class _CachedAuthorityMutatingLazyEntry(solver_api_module._LazyEntry):
         self.materialization_count += 1
         authority = _cached_generation(
             model=self._model, fingerprint=self._fingerprint
-        )._authority
+        )._authority.get(True)
         assert authority is not None
         object.__setattr__(
             authority.artifacts[self._ref],
@@ -1545,7 +1557,7 @@ def test_lazy_value_cannot_mutate_cached_model_authority_used_for_replay() -> No
     object.__setattr__(
         _cached_generation(model=model, fingerprint=fingerprint),
         "_authority",
-        cached_authority,
+        _planted(cached_authority),
     )
     policy_ref = next(ref for ref in solution.replay_artifacts if ref.key == POLICY_KEY)
     value_entries: dict[tuple[int, str], FloatND | solver_api_module._LazyEntry] = {
@@ -1615,13 +1627,15 @@ def test_mutated_cached_authority_is_normalized_before_forward_simulation(
     object.__setattr__(
         _cached_generation(model=model, fingerprint=fingerprint),
         "_authority",
-        cached_authority,
+        _planted(cached_authority),
     )
 
     def fail_if_forward_simulation_starts[Ignored](**_kwargs: Ignored) -> None:
         raise AssertionError("forward simulation started")
 
-    monkeypatch.setattr(model_module, "simulate", fail_if_forward_simulation_starts)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", fail_if_forward_simulation_starts
+    )
 
     with pytest.raises(InvalidSimulationInputError, match="channel"):
         model.simulate(
@@ -1696,7 +1710,9 @@ def test_hostile_cached_value_shape_is_rejected_before_materialization() -> None
         ages=model.ages,
     )
     object.__setattr__(
-        _cached_generation(model=model, fingerprint=fingerprint), "_authority", cached
+        _cached_generation(model=model, fingerprint=fingerprint),
+        "_authority",
+        _planted(cached),
     )
     authority_coordinate = next(iter(cached.values))
     value_descriptor = cached.values[authority_coordinate]
@@ -1755,7 +1771,9 @@ def test_type_different_descriptor_axis_is_rejected_before_forward_simulation(
         ages=model.ages,
     )
     object.__setattr__(
-        _cached_generation(model=model, fingerprint=fingerprint), "_authority", cached
+        _cached_generation(model=model, fingerprint=fingerprint),
+        "_authority",
+        _planted(cached),
     )
     ref = next(ref for ref in cached.artifacts if ref.key == POLICY_KEY)
     source_artifact = cached.artifacts[ref]
@@ -1790,11 +1808,14 @@ def test_type_different_descriptor_axis_is_rejected_before_forward_simulation(
     object.__setattr__(
         _cached_generation(model=model, fingerprint=fingerprint),
         "_authority",
-        dataclasses.replace(
-            cached,
-            artifacts=frozendict(dict(cached.artifacts) | {ref: expected_artifact}),
-            artifact_descriptors=frozendict(
-                dict(cached.artifact_descriptors) | {ref: expected_public_descriptor}
+        _planted(
+            dataclasses.replace(
+                cached,
+                artifacts=frozendict(dict(cached.artifacts) | {ref: expected_artifact}),
+                artifact_descriptors=frozendict(
+                    dict(cached.artifact_descriptors)
+                    | {ref: expected_public_descriptor}
+                ),
             ),
         ),
     )
@@ -1825,7 +1846,9 @@ def test_type_different_descriptor_axis_is_rejected_before_forward_simulation(
     def fail_if_forward_simulation_starts[Ignored](**_kwargs: Ignored) -> None:
         raise AssertionError("forward simulation started")
 
-    monkeypatch.setattr(model_module, "simulate", fail_if_forward_simulation_starts)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", fail_if_forward_simulation_starts
+    )
 
     with pytest.raises(InvalidSimulationInputError, match="descriptors differ"):
         model.simulate(
@@ -2167,7 +2190,9 @@ def test_invalid_later_replay_artifact_fails_before_any_period_execution(
             )
         ),
     )
-    monkeypatch.setattr(model_module, "simulate", _refuse_unvalidated_simulation)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _refuse_unvalidated_simulation
+    )
     with pytest.raises(InvalidSimulationInputError, match="middle-action tie"):
         model.simulate(
             params=_PARAMS,

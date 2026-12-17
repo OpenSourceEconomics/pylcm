@@ -190,7 +190,7 @@ def _edge_slot_hints(
 
     """
     slots: dict[tuple[RegimeName, ParameterName], list[str]] = {}
-    for qname in template_flat:
+    for qname in sorted(template_flat):
         path = tree_path_from_qname(qname)
         if path[0] == EDGES:
             slots.setdefault((path[1], path[-1]), []).append(user_path(path=path))

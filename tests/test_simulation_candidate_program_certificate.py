@@ -770,8 +770,8 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "chunk_profiles:ordinary_taste_dtype_conflated": (
         "src/_lcm/simulation/chunk_profiles.py",
-        "impl=taste_prng_impl)",
-        "impl=prng_impl or jax.config.jax_default_prng_impl)",
+        "shared=shared, impl=taste_prng_impl",
+        "shared=shared, impl=prng_impl or jax.config.jax_default_prng_impl",
     ),
     "chunk_profiles:period_transfer_reservation_omitted": (
         "src/_lcm/simulation/chunk_profiles.py",
@@ -1022,11 +1022,8 @@ _EAGER_PLACEMENT_MUTATIONS = {
     ),
     "eager_internal:producer_layout_replaced": (
         "src/_lcm/execution/eager_core.py",
-        "                sharding=value.sharding,",
-        (
-            "                sharding="
-            "jax.sharding.make_single_device_sharding(jax.devices()[0]),"
-        ),
+        "        sharding=value.sharding,",
+        "        sharding=jax.sharding.make_single_device_sharding(jax.devices()[0]),",
     ),
     "eager_internal:selected_templates_omitted": (
         "src/_lcm/solution/backward_induction.py",
@@ -1075,7 +1072,7 @@ _EAGER_PLACEMENT_MUTATIONS = {
     ),
     "eager_core:concrete_memo_retained": (
         "src/_lcm/execution/eager_core.py",
-        "placement.results = frozendict()",
+        "results.clear()",
         "pass",
     ),
     "eager_core:committed_layout_guard_bypassed": (
@@ -1228,7 +1225,9 @@ _SOLVE_READINESS_MUTATIONS = {
     "solve_completion:discharged_records_retained": (
         "src/_lcm/execution/pending_work.py",
         (
-            "        self._records = tuple(\n"
+            "        self._records = tuple(  # noqa: IMM013 - accepted exception: "
+            "one solve's completion owner, shared by its core wrappers; see the "
+            "class docstring\n"
             "            record for record in self._records "
             "if not record.devices & devices\n"
             "        )"

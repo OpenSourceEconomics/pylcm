@@ -28,6 +28,7 @@ from _lcm.typing import (
     HostArray,
     PlacedTree,
 )
+from _lcm.utils.containers import in_message_order
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName, ValueND
 lazy from _lcm.simulation.policy_programs import ReplayPayload, _unflatten_payload
@@ -336,9 +337,9 @@ def _operand_leaves(
     if owner is not None and _is_field_metadata(tree):
         return
     if isinstance(tree, frozendict):
-        for key, value in tree.items():
+        for key in in_message_order(tree):
             yield from _operand_leaves(
-                tree=value,
+                tree=tree[key],
                 protected=_paths_below(paths=protected, segment=key),
                 path=(*path, key),
                 owner=owner,

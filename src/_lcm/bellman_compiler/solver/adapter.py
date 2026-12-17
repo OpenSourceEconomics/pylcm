@@ -125,12 +125,22 @@ class _Kernel:
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
         """Bind the model's fixed params into the group's program.
 
-        The group's periods share one program object, so they share one binding. The
+        The group's periods share one program object, and binding it returns one
+        program object per bound parameters object, so they share the binding. The
         program reads the regime's own fixed params and, for a composition action,
         those of every regime whose problem it solves.
         """
-        self.lazy.fixed_flat_params = fixed_flat_params
-        return self
+        lazy = self.lazy.with_fixed_params(fixed_flat_params=fixed_flat_params)
+        return dataclasses.replace(
+            self,
+            programs=frozendict(
+                {
+                    name: dataclasses.replace(program, function=lazy)
+                    for name, program in self.programs.items()
+                }
+            ),
+            lazy=lazy,
+        )
 
     def with_composition_contexts(
         self, *, contexts: frozendict[RegimeName, SolverBuildContext], period: int

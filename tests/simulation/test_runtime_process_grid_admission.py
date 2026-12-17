@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable, Hashable
-from functools import partialmethod
+from functools import partial, partialmethod
 from pathlib import Path
 from typing import Literal, Never, NotRequired, TypedDict, Unpack
 
@@ -20,6 +20,7 @@ from numpy.typing import ArrayLike
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.simulation import host_operations, process_grids
 from _lcm.simulation.residency import (
+    DeviceBufferFootprint,
     measure_buffer_footprint,
     resident_bytes_by_device,
 )
@@ -49,6 +50,7 @@ from lcm.typing import (
     ValueND,
 )
 from tests.execution.test_compiler_allocation_reservation import synthetic_memory
+from tests.simulation._process_grid_owner import ProcessGridOwner
 from tests.simulation.test_budget_lifecycle import _LifecycleRegimeId
 from tests.simulation.test_process_grid_entry_admission import (
     _COMPOSITE_CASES,
@@ -65,6 +67,8 @@ class _ProduceArguments(TypedDict):
     dtype: NotRequired[str]
     weak_type: NotRequired[bool]
     process_stage: NotRequired[bool]
+    live_footprint: Callable[[], DeviceBufferFootprint]
+    temporary: tuple[process_grids._TemporaryRoot, ...]
 
 
 class _TraceArguments(TypedDict):
@@ -88,7 +92,7 @@ import jax
 import numpy as np
 
 from _lcm.simulation import host_operations, process_grids
-from _lcm.simulation.residency import measure_buffer_footprint
+from tests.simulation._process_grid_owner import ProcessGridOwner
 from tests.simulation.test_process_grid_entry_admission import _COMPOSITE_CASES
 
 target = jax.devices()[2]
@@ -98,8 +102,8 @@ for spec, parameters in _COMPOSITE_CASES[1:]:
         name: jax.numpy.asarray(value) for name, value in parameters.items()
     })
     expected = np.asarray(spec.compute_gridpoints(**runtime))
-    owner = process_grids.SimulationProcessGrids(
-        live_footprint=lambda runtime=runtime: measure_buffer_footprint(tree=runtime),
+    owner = ProcessGridOwner(
+        live=runtime,
         devices=(target,),
         budget_bytes=2**28,
         operations=host_operations.ProfiledSimulationOperations(),
@@ -121,11 +125,11 @@ def _controlled_post_validation_refusal[Ignored](
     raise ExecutionPlanningError("controlled refusal after process validation")
 
 
-def _owner(*, parameters: FootprintTree) -> process_grids.SimulationProcessGrids:
-    return process_grids.SimulationProcessGrids(
-        live_footprint=lambda: measure_buffer_footprint(tree=parameters),
+def _owner(*, parameters: FootprintTree, budget_bytes: int = 2**28) -> ProcessGridOwner:
+    return ProcessGridOwner(
+        live=parameters,
         devices=(jax.devices()[0],),
-        budget_bytes=2**28,
+        budget_bytes=budget_bytes,
         operations=host_operations.ProfiledSimulationOperations(),
     )
 
@@ -433,10 +437,10 @@ def test_process_trace_follows_declaration_and_cache_uses_named_operands(
     owner.seal()
     reordered = frozendict({"mu": mu, "n_std": n_std})
     assert owner(spec=spec, parameters=reordered, required=required) is grid
-    assert len(owner.bindings) == 1
+    assert len(owner.supports.bindings) == 1
     copied = frozendict({"mu": mu.copy(), "n_std": n_std.copy()})
     assert owner(spec=spec, parameters=copied, required=required) is grid
-    assert len(owner.bindings) == 2
+    assert len(owner.supports.bindings) == 2
     assert traces == [("mu", "sigma", "n_std")]
     with pytest.raises(ExecutionPlanningError, match="support changed"):
         owner(
@@ -576,7 +580,10 @@ def _observe_process_stages[Result: ValueND](
     for previous in produced:
         missing = resident_bytes_by_device(
             live=measure_buffer_footprint(tree=previous),
-            arguments=self.snapshot(),
+            arguments=self._snapshot(
+                live_footprint=kwargs["live_footprint"],
+                temporary=kwargs["temporary"],
+            ),
             devices=self.devices,
         )
         assert not any(missing.values())
@@ -625,8 +632,7 @@ def test_process_stages_retain_intermediates_and_place_host_constants(
         bool(produced),
         bool(host_constants),
         np.asarray(actual).tobytes() == eager.tobytes(),
-        owner.temporary_roots,
-    ) == (True, case_index == 5, True, ())
+    ) == (True, case_index == 5, True)
 
 
 def test_refused_process_stage_releases_all_intermediate_roots(
@@ -653,11 +659,14 @@ def test_refused_process_stage_releases_all_intermediate_roots(
                     not any(
                         resident_bytes_by_device(
                             live=measure_buffer_footprint(tree=value),
-                            arguments=self.snapshot(),
+                            arguments=self._snapshot(
+                                live_footprint=kwargs["live_footprint"],
+                                temporary=kwargs["temporary"],
+                            ),
                             devices=self.devices,
                         ).values()
                     )
-                    for value in self.temporary_roots
+                    for value in kwargs["temporary"]
                 )
             )
             raise RuntimeError("controlled process stage failure")
@@ -674,10 +683,10 @@ def test_refused_process_stage_releases_all_intermediate_roots(
             required=jax.sharding.make_single_device_sharding(jax.devices()[0]),
         )
 
-    assert (attempts, observed_prior_ownership, owner.temporary_roots) == (
+    assert (attempts, observed_prior_ownership, owner.supports.grids) == (
         5,
         [True],
-        (),
+        frozendict(),
     )
 
 
@@ -705,15 +714,14 @@ def test_given_node_supports_preserve_distinct_axes(*, runtime: bool) -> None:
 
 def test_given_node_support_refuses_insufficient_placement_budget() -> None:
     """A constant physical axis cannot bypass device allocation admission."""
-    owner = _owner(parameters=frozendict())
-    owner.budget_bytes = 0
+    owner = _owner(parameters=frozendict(), budget_bytes=0)
     process = TauchenAR1Process.on_nodes(
         nodes=np.array([-1.0, 0.0, 1.0]), rho=1.0, sigma=0.1
     )
     required = jax.sharding.make_single_device_sharding(jax.devices()[0])
     with pytest.raises(ExecutionPlanningError):
         owner(spec=process, parameters=frozendict({}), required=required)
-    assert not owner.grids
+    assert not owner.supports.grids
 
 
 def _array_identity(value: ArrayLike) -> tuple[str, tuple[int, ...], bytes]:
@@ -756,23 +764,17 @@ def test_given_node_supports_keep_signed_zero_at_every_reuse_layer(
     if cache_boundary == "trace":
         owners.append(_owner(parameters=(first_params, second_params)))
     observed = []
-    try:
-        for index, (zero, params) in enumerate(
-            ((zeros[0], first_params), (zeros[1], second_params))
-        ):
-            nodes = (
-                (lower, zero, upper) if n_points == 3 else (lower, -1.0, zero, upper)
-            )
-            process = TauchenAR1Process.on_nodes(nodes=np.array(nodes), sigma=0.1)
-            actual = owners[min(index, len(owners) - 1)](
-                spec=process, parameters=frozendict(params), required=required
-            )
-            observed.append(
-                _array_identity(actual) == _array_identity(jax.numpy.asarray(nodes))
-            )
-    finally:
-        for owner in owners:
-            owner.close()
+    for index, (zero, params) in enumerate(
+        ((zeros[0], first_params), (zeros[1], second_params))
+    ):
+        nodes = (lower, zero, upper) if n_points == 3 else (lower, -1.0, zero, upper)
+        process = TauchenAR1Process.on_nodes(nodes=np.array(nodes), sigma=0.1)
+        actual = owners[min(index, len(owners) - 1)](
+            spec=process, parameters=frozendict(params), required=required
+        )
+        observed.append(
+            _array_identity(actual) == _array_identity(jax.numpy.asarray(nodes))
+        )
     assert observed == [True, True]
 
 
@@ -788,18 +790,14 @@ def test_given_node_trace_identity_includes_active_float_dtype() -> None:
             process = TauchenAR1Process.on_nodes(
                 nodes=np.array(nodes), rho=1, sigma=1, mu=0
             )
-            owner = _owner(parameters=params)
-            try:
-                actual = owner(
-                    spec=process,
-                    parameters=frozendict(params),
-                    required=jax.sharding.make_single_device_sharding(jax.devices()[0]),
-                )
-                observed.append(
-                    _array_identity(actual) == _array_identity(jax.numpy.asarray(nodes))
-                )
-            finally:
-                owner.close()
+            actual = _owner(parameters=params)(
+                spec=process,
+                parameters=frozendict(params),
+                required=jax.sharding.make_single_device_sharding(jax.devices()[0]),
+            )
+            observed.append(
+                _array_identity(actual) == _array_identity(jax.numpy.asarray(nodes))
+            )
     finally:
         jax.config.update("jax_enable_x64", val=original)
     assert observed == [True, True]
@@ -897,3 +895,68 @@ def test_automatic_solution_keeps_supplied_axis_zero_signs(
         *(_array_identity(jax.numpy.asarray(nodes[name])) for name in axis_names),
         ("self",),
     )
+
+
+def test_admitting_a_support_leaves_the_held_supports_unchanged() -> None:
+    """A consumer's supports do not change when the owner admits another one."""
+    spec = LogNormalIIDProcess(n_points=5, gauss_hermite=False, sigma=1.876)
+    runtime = frozendict(
+        {"n_std": jax.numpy.asarray(3.2), "mu": jax.numpy.asarray(0.1)}
+    )
+    required = jax.sharding.make_single_device_sharding(jax.devices()[0])
+    held = process_grids.SimulationProcessGrids(
+        devices=(jax.devices()[0],),
+        budget_bytes=2**28,
+        operations=host_operations.ProfiledSimulationOperations(),
+    )
+    admitted = held.with_support(
+        spec=spec,
+        parameters=runtime,
+        required=required,
+        live_footprint=partial(measure_buffer_footprint, tree=runtime),
+    )
+    sealed = admitted.with_seal()
+
+    assert (
+        len(held.grids),
+        len(held.bindings),
+        held.sealed,
+        len(admitted.grids),
+        admitted.sealed,
+        sealed.sealed,
+    ) == (0, 0, False, 1, False, True)
+    with pytest.raises(ExecutionPlanningError, match="support changed"):
+        held(spec=spec, parameters=runtime, required=required)
+
+
+def test_reading_a_sealed_support_changes_nothing() -> None:
+    """Equal operands in other arrays read the admitted support and bind nothing."""
+    spec = LogNormalIIDProcess(n_points=5, gauss_hermite=False, sigma=1.876)
+    runtime = frozendict(
+        {"n_std": jax.numpy.asarray(3.2), "mu": jax.numpy.asarray(0.1)}
+    )
+    required = jax.sharding.make_single_device_sharding(jax.devices()[0])
+    sealed = (
+        process_grids.SimulationProcessGrids(
+            devices=(jax.devices()[0],),
+            budget_bytes=2**28,
+            operations=host_operations.ProfiledSimulationOperations(),
+        )
+        .with_support(
+            spec=spec,
+            parameters=runtime,
+            required=required,
+            live_footprint=partial(measure_buffer_footprint, tree=runtime),
+        )
+        .with_seal()
+    )
+    bindings, grids = sealed.bindings, sealed.grids
+    copied = frozendict({name: value.copy() for name, value in runtime.items()})
+
+    grid = sealed(spec=spec, parameters=copied, required=required)
+
+    assert (
+        grid is sealed(spec=spec, parameters=runtime, required=required),
+        sealed.bindings is bindings,
+        sealed.grids is grids,
+    ) == (True, True, True)

@@ -18,6 +18,7 @@ The adapter keeps the `shocks=` contract at the model boundary:
   realised shocks beside the actions.
 """
 
+import copy
 import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
@@ -55,7 +56,7 @@ from _lcm.utils.containers import by_position
 from _lcm.utils.shared_cache import SharedCache
 from lcm._solver_api.contract import ValueArraySchema
 from lcm._solver_api.identity import AxisDescriptor, AxisRole
-from lcm._solver_api.result import SolutionResult
+from lcm._solver_api.result import _NODE_AXIS_SOLUTION, SolutionResult
 from lcm.exceptions import InvalidSimulationInputError, ShockDeclarationError
 from lcm.processes import LogNormalIIDProcess, NormalIIDProcess, UniformIIDProcess
 from lcm.regime import Regime
@@ -99,7 +100,6 @@ from lcm.typing import (
 )
 
 # Attribute of a published result that holds the solve's node-axis result.
-_NODE_AXIS_SOLUTION = "_lcm_node_axis_solution"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -386,15 +386,14 @@ class NodeAxisAdapter:
                 for period, regimes in result.values.items()  # noqa: PD011 - result store
             }
         )
-        published = _copy_result(
+        return _copy_result(
             result=result,
             values=values,
             schemas=frozendict(
                 {key: self._published_schema(schema) for key, schema in schemas.items()}
             ),
+            node_axis_solution=result,
         )
-        object.__setattr__(published, _NODE_AXIS_SOLUTION, result)
-        return published
 
     def node_axis_solution(
         self,
@@ -453,7 +452,10 @@ class NodeAxisAdapter:
         the panel carries it beside the actions. `solution` is the published
         result the caller passed, if any.
         """
-        # The adapter owns this boundary of the result.
+        # The adapter owns this boundary: it publishes a copy of the engine's
+        # result, built here, and leaves the engine's result as it was.
+        engine_result = result
+        result = copy.copy(engine_result)
         result._raw_results = frozendict(  # noqa: SLF001
             {
                 regime_name: frozendict(
@@ -462,7 +464,7 @@ class NodeAxisAdapter:
                         for period, data in periods.items()
                     }
                 )
-                for regime_name, periods in result.raw_results.items()
+                for regime_name, periods in engine_result.raw_results.items()
             }
         )
         metadata = result._metadata  # noqa: SLF001
@@ -1139,9 +1141,13 @@ def _copy_result(
     result: SolutionResult,
     values: frozendict[int, frozendict[RegimeName, FloatND]],
     schemas: frozendict[tuple[int, RegimeName], ValueArraySchema],
+    node_axis_solution: SolutionResult | None = None,
 ) -> SolutionResult:
-    """Copy a result with other values and schemas, keeping its persisted extras."""
-    copied = SolutionResult(
+    """Copy a result with other values and schemas, keeping its persisted extras.
+
+    With `node_axis_solution`, the copy carries the node-axis result it replays.
+    """
+    return SolutionResult._built_by_engine(  # noqa: SLF001 - the engine's constructor
         values=values,
         metadata=dataclasses.replace(result.metadata, value_schemas=schemas),
         retained_continuations=result.retained_continuations,
@@ -1149,7 +1155,6 @@ def _copy_result(
         auxiliary_artifacts=result.auxiliary_artifacts,
         omissions=result.omissions,
         diagnostics=result.diagnostics,
+        artifact_authority=result._artifact_authority,  # noqa: SLF001
+        node_axis_solution=node_axis_solution,
     )
-    authority = result._artifact_authority  # noqa: SLF001
-    object.__setattr__(copied, "_artifact_authority", authority)
-    return copied

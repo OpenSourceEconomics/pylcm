@@ -252,14 +252,14 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
         else set(_regime_transition_entries(law.decomposed_transition))
     )
 
-    discovered: list[tuple[FunctionName, frozendict[str, str] | None]] = []
+    discovered: dict[FunctionName, frozendict[str, str] | None] = {}
     for name, func in template_functions.items():
         if name in excluded_composition_action_helpers:
             continue
         if name in edge_entry_names:
             continue
         if name in law_only_helpers:
-            discovered.append((name, None))
+            discovered[name] = None
             continue
         # State and action names appearing in a function's signature are
         # exempt from param-template extraction: pylcm wires those values
@@ -276,15 +276,10 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
             non_params=non_params,
         )
 
-        discovered.append(
-            (
-                name,
-                _drop_engine_provided_args(
-                    name=name, params=params, user_regime=user_regime
-                ),
-            )
+        discovered[name] = _drop_engine_provided_args(
+            name=name, params=params, user_regime=user_regime
         )
-    filed_functions, filed_targets = _filed_params(tuple(discovered))
+    filed_functions, filed_targets = _filed_params(frozendict(discovered))
     function_params = dict(filed_functions)
     per_target_params = dict(filed_targets)
     per_target_params |= _joint_transition_params(
@@ -870,9 +865,11 @@ def iter_transition_callables(
 
     """
     yield from iter_edge_callables(law=transition.law, path=(), phase=phase)
-    for target_regime_name, decision in transition.gates.items():
+    for target_regime_name in sorted(transition.gates):
         yield from _route_decision_callables(
-            decision=decision, path=(target_regime_name,), phase=phase
+            decision=transition.gates[target_regime_name],
+            path=(target_regime_name,),
+            phase=phase,
         )
 
 
@@ -910,9 +907,11 @@ def iter_edge_callables(
     elif isinstance(law, DeterministicTransition | StochasticTransition):
         yield path, law.func, None
     elif isinstance(law, Mapping):
-        for target_regime_name, cell in law.items():
+        for target_regime_name in sorted(law):
             yield from iter_edge_callables(
-                law=cell, path=(*path, target_regime_name), phase=phase
+                law=law[target_regime_name],
+                path=(*path, target_regime_name),
+                phase=phase,
             )
     elif is_user_function(law):
         yield path, law, None
@@ -932,7 +931,8 @@ def _route_decision_callables(
 ) -> Iterator[tuple[tuple[str, ...], UserFunction, Gate | None]]:
     """Yield landed-domain callbacks at their own edge-parameter paths."""
     yield (*path, PREDICATE), decision.predicate, decision
-    for route_name, route in decision.routes.items():
+    for route_name in sorted(decision.routes):
+        route = decision.routes[route_name]
         for fallback_phase, ref in _fallbacks_by_phase(
             solve=route.solve_fallback,
             simulate=route.simulate_fallback,
@@ -947,8 +947,8 @@ def _route_decision_callables(
                 FALLBACK,
                 *(() if fallback_phase is None else (fallback_phase,)),
             )
-            for state_name, projection in ref.projection.items():
-                yield (*prefix, state_name), projection, decision
+            for state_name in sorted(ref.projection):
+                yield (*prefix, state_name), ref.projection[state_name], decision
 
 
 def _with_edge_slot(
@@ -1040,7 +1040,7 @@ def _wired_names(user_regime: UserRegime) -> frozenset[ReferenceName]:
 
 
 def _filed_params(
-    entries: tuple[tuple[FunctionName, frozendict[str, str] | None], ...],
+    entries: frozendict[FunctionName, frozendict[str, str] | None],
 ) -> tuple[
     frozendict[FunctionName, frozendict[str, str]],
     frozendict[RegimeName, _TemplateBranch],
@@ -1062,7 +1062,7 @@ def _filed_params(
     """
     function_params: dict[FunctionName, frozendict[str, str]] = {}
     per_target_params: dict[RegimeName, _TemplateBranch] = {}
-    for name, params in entries:
+    for name, params in entries.items():
         if params is None:
             function_params[name] = frozendict()
             continue
@@ -2245,8 +2245,8 @@ def _regime_transition_entries(
                     solve=solve_cells.get(target_regime_name),
                     simulate=simulate_cells.get(target_regime_name),
                 )
-                for target_regime_name in unique_in_order(
-                    (*solve_cells, *simulate_cells)
+                for target_regime_name in sorted(
+                    frozenset(solve_cells) | frozenset(simulate_cells)
                 )
             }
         )

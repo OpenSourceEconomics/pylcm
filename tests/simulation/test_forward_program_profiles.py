@@ -77,7 +77,7 @@ def _profile_forward_programs(
             for state in regime.simulation.state_names
         }
         for period in regime.simulation.programs.decision:
-            unit = profile_forward_unit(
+            unit, _ = profile_forward_unit(
                 runtime=runtime,
                 regimes=regimes,
                 regime=regime,

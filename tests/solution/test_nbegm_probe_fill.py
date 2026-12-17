@@ -37,15 +37,17 @@ from _lcm.solution.nbegm import (
     _indexed_arg_ranks,
     _law_reads_action,
     _probe_fill,
+    _ProbeArguments,
 )
 from _lcm.typing import ParamsLeaf, QualifiedName
-from lcm.exceptions import RegimeInitializationError
+from lcm.exceptions import InvalidParamsError, RegimeInitializationError
 from lcm.typing import (
     ContinuousState,
     Float1D,
     FloatND,
     IntND,
     ReferenceName,
+    RegimeName,
     ScalarBool,
     ScalarFloat,
     ScalarInt,
@@ -703,6 +705,101 @@ def test_probe_fill_synthesizes_an_argument_that_is_not_a_parameter() -> None:
     )
 
     assert float(cast("FloatND", value)) == 3.0
+
+
+def _three_regime_probe_arguments(
+    *, order: tuple[str, ...], retired_rate: float = 0.02, disabled_rate: float = 0.07
+) -> _ProbeArguments:
+    """Probe arguments of `working`, with the regime namespaces written in `order`."""
+    namespaces: dict[str, frozendict[QualifiedName, ParamsLeaf]] = {
+        "working": frozendict({"utility__crra": jnp.asarray(2.5)}),
+        "retired": frozendict(
+            {
+                "resources__rate": jnp.asarray(retired_rate),
+                "utility__crra": jnp.asarray(1.5),
+            }
+        ),
+        "disabled": frozendict(
+            {
+                "resources__rate": jnp.asarray(disabled_rate),
+                "utility__crra": jnp.asarray(3.5),
+            }
+        ),
+    }
+    return _ProbeArguments().with_params(
+        flat_params=frozendict({name: namespaces[name] for name in order}),
+        regime_name="working",
+    )
+
+
+_NAMESPACE_ORDERS = (
+    ("working", "retired", "disabled"),
+    ("working", "disabled", "retired"),
+    ("disabled", "retired", "working"),
+)
+
+
+@pytest.mark.parametrize("order", _NAMESPACE_ORDERS)
+def test_probe_refuses_a_parameter_two_other_regimes_set_differently(
+    order: tuple[str, ...],
+) -> None:
+    """No regime is "the last": a contested value the probe needs is an error.
+
+    `working` does not supply `resources__rate`, and `retired` and `disabled`
+    hold different values for it. A probe that is not told which regime its law
+    targets cannot pick one of them.
+    """
+    arguments = _three_regime_probe_arguments(order=order)
+
+    with pytest.raises(
+        InvalidParamsError,
+        match=r"resources__rate.*'disabled', 'retired'",
+    ):
+        arguments.fill(name="resources__rate", fill=1.0)
+
+
+@pytest.mark.parametrize("order", _NAMESPACE_ORDERS)
+@pytest.mark.parametrize(
+    ("target", "expected"), [("retired", 0.02), ("disabled", 0.07)]
+)
+def test_probe_reads_a_carried_law_parameter_from_the_regime_it_targets(
+    *, order: tuple[str, ...], target: RegimeName, expected: float
+) -> None:
+    """A law carried into a target regime reads that regime's value."""
+    arguments = _three_regime_probe_arguments(order=order).targeting(target)
+
+    value = arguments.fill(name="resources__rate", fill=1.0)
+
+    assert float(cast("FloatND", value)) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("order", _NAMESPACE_ORDERS)
+def test_probe_takes_a_parameter_every_other_regime_sets_alike(
+    order: tuple[str, ...],
+) -> None:
+    """Equal values in the other regimes leave nothing to choose."""
+    arguments = _three_regime_probe_arguments(
+        order=order, retired_rate=0.04, disabled_rate=0.04
+    )
+
+    value = arguments.fill(name="resources__rate", fill=1.0)
+
+    assert float(cast("FloatND", value)) == pytest.approx(0.04)
+
+
+@pytest.mark.parametrize("order", _NAMESPACE_ORDERS)
+@pytest.mark.parametrize("target", [None, "retired", "disabled"])
+def test_probe_prefers_the_probed_regimes_own_value(
+    *, order: tuple[str, ...], target: RegimeName | None
+) -> None:
+    """The probed regime's own value wins, whatever the other regimes hold."""
+    arguments = _three_regime_probe_arguments(order=order)
+    if target is not None:
+        arguments = arguments.targeting(target)
+
+    value = arguments.fill(name="utility__crra", fill=1.0)
+
+    assert float(cast("FloatND", value)) == 2.5
 
 
 def _law_on_the_action(action: FloatND) -> FloatND:

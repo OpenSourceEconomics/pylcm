@@ -166,7 +166,8 @@ def _mapping_messages(
 ) -> tuple[str, ...]:
     # Resolved here, not in `_plan`: an annotation may contain itself.
     key_plan, value_plan = _plan(spec.key), _plan(spec.value)
-    messages = []
+    # Sorted once a defect is found: the walk itself stays on the fast path.
+    messages: set[str] = set()
     for key, entry in entries:
         if _admits_type(plan=key_plan, kind=type(key)) and (
             _admits_type(plan=value_plan, kind=type(entry))
@@ -175,17 +176,17 @@ def _mapping_messages(
             continue
         if _check(value=key, plan=key_plan, label=label, path=path) != ():
             name = _hint_name(spec.key)
-            messages.append(
+            messages.add(
                 f"{_label(label=label, path=path)} has the key {key!r} "
                 f"({type(key).__name__}); every key must be {name}."
             )
         else:
-            messages.extend(
+            messages.update(
                 _item_messages(
                     item=entry, plan=value_plan, label=label, path=(*path, key)
                 )
             )
-    return tuple(messages)
+    return tuple(sorted(messages))
 
 
 # The inner loop of every entry check; the claw's wrapper would double its cost.
@@ -461,22 +462,21 @@ def fail_if_arguments_mistyped(
 
     Each argument is held to the annotation of the same-named parameter in
     `signature`, that of the callable receiving it as the user wrote it; the
-    messages follow its parameter order.
+    messages are sorted by parameter name.
     """
     parameters = signature.parameters
     if unknown := frozenset(arguments) - frozenset(parameters):
         msg = f"{label} has no parameter {sorted(unknown)}"
         raise TypeError(msg)
     messages: list[str] = []
-    for name, parameter in parameters.items():
-        if name in arguments:
-            messages.extend(
-                mistyped_entries(
-                    label=f"{label}({name}=...)",
-                    value=arguments[name],
-                    hint=parameter.annotation,
-                )
+    for name in sorted(arguments):
+        messages.extend(
+            mistyped_entries(
+                label=f"{label}({name}=...)",
+                value=arguments[name],
+                hint=parameters[name].annotation,
             )
+        )
     if messages:
         raise error(format_messages(tuple(messages)))
 

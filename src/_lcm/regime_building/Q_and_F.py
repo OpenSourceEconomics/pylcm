@@ -2872,9 +2872,9 @@ def _can_reuse_linear_process_expectations(
     if local_reads >= (1 << len(edges)) * len(compute.period_targets):
         return False
     producers = [
-        *functions.values(),
-        *(row.neighbour for row in edges.values()),
-        *(row.distance for row in edges.values()),
+        *(functions[name] for name in sorted(functions)),
+        *(edges[name].neighbour for name in sorted(edges)),
+        *(edges[name].distance for name in sorted(edges)),
     ]
     try:
         return not bool(get_union_of_args(*producers) & set(edges))
@@ -3863,10 +3863,10 @@ def _fail_if_a_read_draw_has_no_nodes_yet(
         ModelInitializationError: If a read draw's process is not fully specified.
 
     """
-    readers_by_draw: dict[TransitionFunctionName, list[TransitionFunctionName]] = {}
+    readers_by_draw: dict[TransitionFunctionName, set[TransitionFunctionName]] = {}
     for law_name, draws in dependencies_by_law.items():
         for draw in draws:
-            readers_by_draw.setdefault(draw, []).append(law_name)
+            readers_by_draw.setdefault(draw, set()).add(law_name)
 
     for next_state_name in sorted(readers_by_draw):
         state_name = next_state_name.removeprefix("next_")
@@ -4434,7 +4434,7 @@ def _build_target_continuation(
             targets=(
                 *(
                     key
-                    for key in bundle
+                    for key in sorted(bundle)
                     if key not in dependencies_by_law
                     and (
                         shock_average is None

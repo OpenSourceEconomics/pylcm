@@ -394,7 +394,7 @@ class _ValidationSummary:
             space = regime.solution.state_action_space(
                 regime_params=params, process_grid_resolver=self.process_grid_resolver
             )
-            self._spaces = self._spaces | {key: space}
+            self._spaces = self._spaces | {key: space}  # noqa: IMM013 - validator's summary of the checks it reports once
             if memory is not None:
                 memory = memory.with_held(tree=(space.states, space.actions))
         return self._spaces[key], memory
@@ -419,7 +419,7 @@ class _ValidationSummary:
             arguments=arguments,
             static_arguments=static_arguments,
         )
-        self._flags = (*self._flags, flag)
+        self._flags = (*self._flags, flag)  # noqa: IMM013 - validator's summary of the checks it reports once
         return memory
 
     def reuse_state_probability(
@@ -428,7 +428,7 @@ class _ValidationSummary:
         """Append the flag of a retained reduction for `key` and return it."""
         cached = self._probabilities.get(key)
         if cached is not None:
-            self._flags = (*self._flags, cached.flag)
+            self._flags = (*self._flags, cached.flag)  # noqa: IMM013 - validator's summary of the checks it reports once
         return cached
 
     def remember_state_probability(
@@ -439,7 +439,7 @@ class _ValidationSummary:
         bound_inputs: _BoundInputs,
     ) -> None:
         """Retain the latest flag as the reduction of `key`, not its probabilities."""
-        self._probabilities = self._probabilities | {
+        self._probabilities = self._probabilities | {  # noqa: IMM013 - validator's summary of the checks it reports once
             key: _StateProbabilitySummary(
                 shape=shape, flag=self._flags[-1], bound_inputs=bound_inputs
             )
@@ -470,9 +470,9 @@ class _ValidationSummary:
         normal path, with `SimulationMemory.with_unit_closed`.
         """
         jax.block_until_ready(self._flags)
-        self._flags = ()
-        self._spaces = frozendict()
-        self._probabilities = frozendict()
+        self._flags = ()  # noqa: IMM013 - validator's summary of the checks it reports once
+        self._spaces = frozendict()  # noqa: IMM013 - validator's summary of the checks it reports once
+        self._probabilities = frozendict()  # noqa: IMM013 - validator's summary of the checks it reports once
 
 
 def _base_state_action_space(
@@ -2234,8 +2234,8 @@ def _validate_regime_transition_probs(
             f"Check the 'next_regime' function of the '{regime_name}' regime."
         )
         # Lets the model name graph edges whose missing cells explain the mass.
-        error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]
-        error.mass_detail = mass_detail  # ty: ignore[missing-attribute]
+        error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
+        error.mass_detail = mass_detail  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
         raise error
 
     for r, has_mass in zip(inactive, inactive_flags, strict=True):
@@ -2252,13 +2252,13 @@ def _validate_regime_transition_probs(
                 f"at that age or give it probability 0 there."
             )
             # Lets the model name the graph edge whose absence strands the mass.
-            error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]
-            error.mass_detail = (  # ty: ignore[missing-attribute]
+            error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
+            error.mass_detail = (  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
                 f"Regime transition probabilities from '{regime_name}' {span} put "
                 f"positive mass on '{r}', which is not a target at age "
                 f"{format_age(age)}."
             )
-            error.outside_target = r  # ty: ignore[missing-attribute]
+            error.outside_target = r  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
             raise error
     return memory
 

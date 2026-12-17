@@ -131,7 +131,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
     wave: CompilationWave | None = None,
     current_iid_override_schema: CurrentIIDOverrideSchema = frozendict(),
     prepared_decision: PreparedDecisionProfile | None = None,
-) -> frozendict[str, ForwardProgramProfile]:
+) -> tuple[frozendict[str, ForwardProgramProfile], CompilationWave | None]:
     """Bind one actual current carrier to its decision, transition and route.
 
     All three families consume the pre-advance source states. The caller advances
@@ -140,8 +140,12 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
 
     With a `wave`, every program the cache lacks is lowered into it instead of
     compiled here, each program's inputs following from the lowered outputs of
-    the one before; the wave compiles and publishes them to the runtime's cache,
-    and no profile is returned.
+    the one before; the wave compiles and publishes them to the runtime's cache
+    when its owner closes it, and no profile is returned.
+
+    Returns:
+        The profiles by family, and the wave with the unit's programs added
+        (`None` without a wave).
     """
     for descriptor in (ordinary_key, taste_key):
         if descriptor is not None and (
@@ -239,7 +243,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 ),
             }
         )
-        folded, added = _prepare_program(
+        folded, added, wave = _prepare_program(
             runtime=runtime,
             program=regime.simulation.programs.gate_fold[period],
             arguments=fold_arguments,
@@ -306,7 +310,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             names=base.action_names, values=decoded.executable.out_info
         )
     elif regime.simulation.replay_route.consumer_route == "nnbegm_finite":
-        finite_outputs, added = _profile_finite_decision(
+        finite_outputs, added, wave = _profile_finite_decision(
             runtime=runtime,
             regime=regime,
             name=name,
@@ -392,7 +396,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             period=period_value,
             age=age,
         )
-        prepared_outputs, added = _prepare_program(
+        prepared_outputs, added, wave = _prepare_program(
             runtime=runtime,
             program=regime.simulation.programs.forward_decision[period],
             arguments=arguments,
@@ -492,7 +496,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             )
             decoded_info = decoded.executable.out_info
         else:
-            decoded_info = runtime.operations.lower_abstract(
+            wave, decoded_info = runtime.operations.lower_abstract(
                 function=_lookup_values_from_indices,
                 arguments=decoder_arguments,
                 agent_arg_names=agent_arg_names,
@@ -561,7 +565,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             age=age,
             params=params,
         )
-        _, added = _prepare_program(
+        _, added, wave = _prepare_program(
             runtime=runtime,
             program=program,
             arguments=arguments,
@@ -573,7 +577,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             wave=wave,
         )
         profiles.update(added)
-    return frozendict(profiles)
+    return frozendict(profiles), wave
 
 
 def _profile_finite_decision(
@@ -592,12 +596,14 @@ def _profile_finite_decision(
     age: jax.ShapeDtypeStruct,
     next_values: frozendict[RegimeName, ShapeDtypePytree],
     references: frozendict[ReferenceName, ShapeDtypePytree],
-) -> tuple[ShapeDtypePytree, frozendict[str, ForwardProgramProfile]]:
+) -> tuple[
+    ShapeDtypePytree, frozendict[str, ForwardProgramProfile], CompilationWave | None
+]:
     """Use actual payload metadata and the preparation stage's bank schema.
 
     Returns:
-        The ranking stage's output descriptors and the profiles of the compiled
-        stages by family.
+        The ranking stage's output descriptors, the profiles of the compiled
+        stages by family, and the wave with the lowered stages added.
 
     """
     programs = regime.simulation.programs
@@ -620,7 +626,7 @@ def _profile_finite_decision(
     abstract_payload = jax.tree.map(
         partial(_abstract_policy_leaf, devices=runtime.agent_devices), payload
     )
-    bank, prepared = _prepare_program(
+    bank, prepared, wave = _prepare_program(
         runtime=runtime,
         program=programs.policy_prepare[period],
         arguments=policy_prepare_arguments(
@@ -634,7 +640,7 @@ def _profile_finite_decision(
         wave=wave,
         feeds_forward=True,
     )
-    outputs, ranked = _prepare_program(
+    outputs, ranked, wave = _prepare_program(
         runtime=runtime,
         program=programs.policy_rank[period],
         arguments=policy_rank_arguments(
@@ -654,7 +660,7 @@ def _profile_finite_decision(
         wave=wave,
         feeds_forward=True,
     )
-    return outputs, prepared | ranked
+    return outputs, prepared | ranked, wave
 
 
 # keyword-only-exempt: library-callback=jax.tree.map
@@ -682,7 +688,9 @@ def _prepare_program(
     regime_name: RegimeName,
     wave: CompilationWave | None,
     feeds_forward: bool = False,
-) -> tuple[ShapeDtypePytree, frozendict[str, ForwardProgramProfile]]:
+) -> tuple[
+    ShapeDtypePytree, frozendict[str, ForwardProgramProfile], CompilationWave | None
+]:
     """Compile a forward program here, or lower it into `wave`.
 
     A compiled program's profile is returned under `family`. A lowered
@@ -692,8 +700,9 @@ def _prepare_program(
     descriptors carry the compiler's shardings, as the ordered walk sees them.
 
     Returns:
-        The program's output descriptors, and the compiled program's profile by
-        family, empty for a lowered program.
+        The program's output descriptors, the compiled program's profile by
+        family, empty for a lowered program, and the wave with a lowered
+        program added.
 
     """
     if wave is None:
@@ -705,11 +714,11 @@ def _prepare_program(
             n_agents=n_agents,
             widths=widths,
         )
-        return profile.executable.out_info, frozendict({family: profile})
+        return profile.executable.out_info, frozendict({family: profile}), None
     concrete_widths = _concrete_widths(
         program=program, n_agents=n_agents, widths=widths
     )
-    outputs = runtime.lower_abstract(
+    wave, outputs = runtime.lower_abstract(
         program=program,
         arguments=arguments,
         period=period,
@@ -722,7 +731,7 @@ def _prepare_program(
         ),
         wait=feeds_forward,
     )
-    return outputs, frozendict()
+    return outputs, frozendict(), wave
 
 
 def _profile_program(

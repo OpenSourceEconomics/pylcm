@@ -175,7 +175,7 @@ def _split_bound_arguments[T](
 
     forwarded_args: list[T] = []
     forwarded_kwargs: dict[ReferenceName, T] = {}
-    for name, parameter in original_signature.parameters.items():
+    for name, parameter in original_signature.parameters.items():  # noqa: MOR002 - explicit signature order
         if name not in bound.arguments:
             continue
         value = bound.arguments[name]

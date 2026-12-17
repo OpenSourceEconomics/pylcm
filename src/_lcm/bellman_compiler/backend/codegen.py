@@ -12,6 +12,7 @@ user's functions; JAX traces it and XLA compiles it. The compiler never writes j
   stream over the action it reduces (`lax.fori_loop` with a running max).
 """
 
+import dataclasses
 import math
 
 import jax
@@ -20,7 +21,6 @@ import numpy as np
 
 from _lcm.bellman_compiler.backend.planner import BellmanPlan
 from _lcm.bellman_compiler.frontend.context import ModelContext
-from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import (
     FactorFunction,
     Period,
@@ -28,7 +28,7 @@ from _lcm.bellman_compiler.ir.graph import (
     carries_member_axis,
     read_only_grid,
 )
-from _lcm.bellman_compiler.ir.params import FlatParamsView
+from _lcm.bellman_compiler.ir.params import FlatParamsView, Params
 from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step, StepId
 from _lcm.bellman_compiler.primitives import PRIMITIVES, EvalContext
 from _lcm.bellman_compiler.primitives import run_step as run_step_by_rule
@@ -139,16 +139,16 @@ class Program:
         flat_params: FlatParamsView,
         grids: Grids,
     ) -> Env:
-        with params.runtime(flat_params):
-            return self._run(
-                level=0,
-                steps=self.plan.steps,
-                env=frozendict(),
-                grids=grids,
-                blocks=frozendict(),
-                period=period,
-                v_next=next_regime_to_V_arr,
-            )
+        return self._run(
+            level=0,
+            steps=self.plan.steps,
+            env=frozendict(),
+            grids=grids,
+            blocks=frozendict(),
+            period=period,
+            v_next=next_regime_to_V_arr,
+            params=Params(flat=flat_params),
+        )
 
     def _run(
         self,
@@ -160,6 +160,7 @@ class Program:
         blocks: Blocks,
         period: Period,
         v_next: ValueInputs,
+        params: Params,
     ) -> Env:
         """Return `env` and the tables of `steps`, run in the loops from `level` on.
 
@@ -178,6 +179,7 @@ class Program:
             period=period,
             v_next=v_next,
             schedule=self.schedule,
+            params=params,
         )
 
         def run_step(s: Step) -> EnvTable:
@@ -228,6 +230,7 @@ class Program:
                 blocks=frozendict({**blocks, **here}),
                 period=period,
                 v_next=v_next,
+                params=params,
             )
             res = []
             for i in needed:
@@ -366,7 +369,7 @@ def attach_chunk_workspace(
     ctx: ModelContext,
     period: int,
     workspaces: ChunkWorkspaces,
-) -> ChunkWorkspaces:
+) -> tuple[BellmanPlan, ChunkWorkspaces]:
     """Measure, with XLA, the memory of one chunk of every build evaluated in chunks.
 
     A chunked build (`_evaluate`, more than `EVAL_CHUNK` points) holds one chunk of its
@@ -375,13 +378,14 @@ def attach_chunk_workspace(
     measurements already taken are passed in `workspaces`, and the function returns
     them with its own added; the caller shares them between the candidate plans of
     one context (one regime and period group) only, so a body is never planned with
-    another model's measurement. The planner reads the result from
-    `ir.hooks.chunk_workspace`.
+    another model's measurement. Returns the plan with its steps' workspaces
+    (`BellmanPlan.chunk_workspace`, which the cost model reads) and the measurements;
+    `plan` itself, and every other candidate, keeps its estimate.
     """
     ir = plan.ir
     if ir.hooks is None:
-        return workspaces
-    ws = dict(ir.hooks.chunk_workspace)
+        return plan, workspaces
+    ws = dict(plan.chunk_workspace)
     measured = dict(workspaces)
     args = arguments(ctx=ctx, period=period, v_next=frozendict())
     full = {v: jnp.asarray(var.values) for v, var in ir.vars.items()}
@@ -410,19 +414,20 @@ def attach_chunk_workspace(
                 sizes: tuple[int, ...] = sizes,
                 n: int = n,
             ) -> ValueND:
-                with params.runtime(flat_params):
-                    g = {**full, **grids}
-                    ids = jnp.minimum(jnp.arange(EVAL_CHUNK), n - 1)
-                    idx = jnp.unravel_index(ids, sizes)
-                    xs = [jnp.asarray(g[v])[i] for v, i in zip(scope, idx, strict=True)]
-                    return jax.vmap(
-                        lambda *x: jnp.asarray(
-                            fn(
-                                values=frozendict(zip(scope, x, strict=True)),
-                                period=period,
-                            )
+                params = Params(flat=flat_params)
+                g = {**full, **grids}
+                ids = jnp.minimum(jnp.arange(EVAL_CHUNK), n - 1)
+                idx = jnp.unravel_index(ids, sizes)
+                xs = [jnp.asarray(g[v])[i] for v, i in zip(scope, idx, strict=True)]
+                return jax.vmap(
+                    lambda *x: jnp.asarray(
+                        fn(
+                            values=frozendict(zip(scope, x, strict=True)),
+                            period=period,
+                            params=params,
                         )
-                    )(*xs)
+                    )
+                )(*xs)
 
             grids = frozendict(
                 {k: args[k] for k in ir.states + ir.actions if k in args}
@@ -441,5 +446,6 @@ def attach_chunk_workspace(
                 int(m.temp_size_in_bytes + m.output_size_in_bytes) if m else 0
             )
         ws[s.id] = measured[key]
-    ir.hooks.chunk_workspace = frozendict(ws)
-    return frozendict(measured)
+    return dataclasses.replace(plan, chunk_workspace=frozendict(ws)), frozendict(
+        measured
+    )

@@ -560,21 +560,34 @@ def _layout_device_ids(
     leaf is left where the backend puts it at replay and is never substituted, so
     its default device is not part of the layout.
     """
-    shardings = [leaf.sharding for leaf in leaves if leaf.committed]
+    used = {
+        device_id
+        for leaf in leaves
+        if leaf.committed
+        for device_id in leaf.sharding.device_ids
+    }
     for core in cores.values():
         if core is None:
             continue
-        shardings.extend(core.lowered_out_shardings)
-        shardings.extend(
-            sharding
-            for _, sharding in (
-                *core.compiled_input_shardings,
-                *core.compiled_output_shardings,
+        used.update(
+            device_id
+            for sharding in (
+                *core.lowered_out_shardings,
+                *(
+                    sharding
+                    for _, sharding in (
+                        *core.compiled_input_shardings,
+                        *core.compiled_output_shardings,
+                    )
+                ),
+                *(
+                    sharding
+                    for transfer in core.input_transfer_plan
+                    for sharding in (transfer.stored_sharding, transfer.source_sharding)
+                ),
             )
+            for device_id in sharding.device_ids
         )
-        for transfer in core.input_transfer_plan:
-            shardings.extend((transfer.stored_sharding, transfer.source_sharding))
-    used = {device_id for sharding in shardings for device_id in sharding.device_ids}
     return tuple(int(device.id) for device in jax.devices() if int(device.id) in used)
 
 

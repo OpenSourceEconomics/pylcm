@@ -211,8 +211,7 @@ def _collect_piece_sets(
 ) -> tuple[PieceSet, ...]:
     """Group pieces by (output, predicate) and require both sides exactly once.
 
-    The piece sets keep the order in which the function pool first names a piece
-    of each output: `sides` is filled in pool order.
+    The piece sets are ordered by output name, then by predicate name.
     """
     boundary_names_by_identity: dict[int, set[FunctionName]] = {}
     for name, boundary in boundaries.items():
@@ -250,7 +249,8 @@ def _collect_piece_sets(
         bucket[meta.side] = name
 
     piece_sets: list[PieceSet] = []
-    for (output, predicate_name), bucket in sides.items():
+    for output, predicate_name in sorted(sides):
+        bucket = sides[(output, predicate_name)]
         missing = {"when", "otherwise"} - set(bucket)
         if missing:
             side = missing.pop()

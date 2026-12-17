@@ -157,7 +157,7 @@ def _decision_only_target_names(
     pending = list(reached)  # noqa: MOR006 - worklist of a closure; the result is a set
     while pending:
         node = pending.pop()
-        for dependent in dag.successors(node):  # noqa: MOR006 - worklist of a closure; the result is a set
+        for dependent in dag.successors(node):
             if dependent not in reached:
                 reached.add(dependent)
                 pending.append(dependent)

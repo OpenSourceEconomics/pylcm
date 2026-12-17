@@ -24,6 +24,7 @@ from _lcm.regime_building.value_adapter import (
     encoding_grid,
 )
 from _lcm.regime_law import RegimeLaw, RegimeLaws
+from _lcm.utils.containers import in_message_order
 from _lcm.utils.error_messages import path_segment_name_errors
 from lcm.exceptions import (
     InvalidNameError,
@@ -448,9 +449,7 @@ def _adapt_law_values(
             and not isinstance(value, _ConditionedLookup)
         }
         laws[name] = replace(law, **changes)
-    adapted = replace(group, shocks=laws)
-    object.__setattr__(adapted, "_correlation_support", group._correlation_support)  # noqa: SLF001 - preserve admitted support
-    return adapted
+    return group._with_laws(shocks=frozendict(laws))  # noqa: SLF001 - the engine's copy keeps the prepared support
 
 
 def _create_group_template(  # noqa: C901 - enumerate law slots and callable leaves
@@ -624,8 +623,8 @@ def _iter_declared_callables(  # noqa: C901 - one branch per declaration contain
     if callable(value) and not isinstance(value, type):
         yield cast("UserFunction", value)
     if isinstance(value, Mapping):
-        for item in value.values():
-            yield from _iter_declared_callables(item)
+        for key in in_message_order(frozenset(value)):
+            yield from _iter_declared_callables(value[key])
     elif isinstance(value, Phased):
         yield from _iter_declared_callables((value.solve, value.simulate))
     elif isinstance(value, ByAge):

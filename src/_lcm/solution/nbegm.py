@@ -37,6 +37,7 @@ from typing import (
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from beartype import beartype
 from beartype.roar import BeartypeException
 from beartype.vale import Is
@@ -106,6 +107,9 @@ from _lcm.egm.nbegm_query import NBEGMQuery
 from _lcm.egm.nbegm_query_model import NBEGMIntervalRecipe, NBEGMQueryModel
 from _lcm.egm.nbegm_step import (
     JumpPosition,
+    NBEGMChildRead,
+    NBEGMChildReads,
+    NBEGMContinuationRead,
     _NBEGMDiscreteQueryStep,
     _NBEGMIntervalRows,
     _NBEGMQueryStep,
@@ -248,11 +252,13 @@ from _lcm.utils.containers import key_by_names, unique_in_order, values_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import map_over_leading_axis
 from _lcm.utils.functools import array_result, is_user_function
+from _lcm.utils.shared_cache import SharedCache
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.case_piece import CaseBoundary, EqualityOwner, PiecewiseAffineMeta
 from lcm.condition import Ref
 from lcm.exceptions import (
     ExecutionPlanningError,
+    InvalidParamsError,
     PyLCMError,
     RegimeInitializationError,
     UnsupportedOperationError,
@@ -387,7 +393,20 @@ type DiscreteActionCodes = tuple[tuple[ActionName, tuple[int, ...]], ...]
 type _RawNBEGMOutput = (
     tuple[FloatND, EGMCarry] | BoundedResult[tuple[FloatND, EGMCarry]]
 )
-type _RawNBEGMCore = Callable[..., _RawNBEGMOutput]
+
+
+@runtime_checkable
+class _NBEGMReadingCore(Protocol):
+    """A scalar core that hands back the child reads its steps made."""
+
+    @property
+    def solve_reading(
+        self,
+    ) -> Callable[..., tuple[_RawNBEGMOutput, NBEGMChildReads]]:
+        """Solve one period; return its output and its reads in call order."""
+        ...
+
+
 type _NBEGMStepChannels = tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep
 # Branch mapping adds optional leading action axes to each liquid-query channel.
 type _NBEGMMappedStepChannels = tuple[FloatND, FloatND, FloatND] | _NBEGMQueryStep
@@ -1191,7 +1210,7 @@ class NBEGM(OneMarginSolver):
         n_boundaries = sum(
             len(constraint.program.surfaces) for constraint in feasibility_constraints
         )
-        for period, target in period_to_target.items():
+        for period, target in sorted(period_to_target.items()):
             plan = plans.get(period)
             child_slots, child_capabilities = _record_nbegm_scalar_child_slots(
                 plan=plan, period=period
@@ -3387,11 +3406,39 @@ class _NBEGMCaseCore:
         marginal_return: Float1D,
         effective_savings_grid: Float1D | None = None,
         source_bound_status: BoundInputStatus | None = None,
-        continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-        | None = None,
         **params: ValueND,
     ) -> _RawNBEGMOutput:
+        """Solve one period from the tabulated continuation; see `solve_reading`."""
+        solved, _ = self.solve_reading(
+            liquid=liquid,
+            next_liquid_grid=next_liquid_grid,
+            next_value=next_value,
+            next_marginal=next_marginal,
+            next_liquid=next_liquid,
+            marginal_return=marginal_return,
+            effective_savings_grid=effective_savings_grid,
+            source_bound_status=source_bound_status,
+            continuation_read=None,
+            **params,
+        )
+        return solved
+
+    def solve_reading(
+        self,
+        *,
+        liquid: Float1D,
+        next_liquid_grid: Float1D,
+        next_value: Float1D,
+        next_marginal: Float1D,
+        next_liquid: Float1D,
+        marginal_return: Float1D,
+        effective_savings_grid: Float1D | None = None,
+        source_bound_status: BoundInputStatus | None = None,
+        continuation_read: NBEGMContinuationRead | None = None,
+        **params: ValueND,
+    ) -> tuple[_RawNBEGMOutput, NBEGMChildReads]:
         """Solve one period of the case-piece regime on the liquid grid."""
+        reads: NBEGMChildReads = ()
         case_spec = self.case_spec
         param_pool = frozendict(params)
         preferences = self.build_preferences(param_pool)
@@ -3408,7 +3455,7 @@ class _NBEGMCaseCore:
             }
         )
         asset_limit = case_spec.threshold_resolver(param_pool)
-        step = nbegm_one_asset_step(
+        step, step_reads = nbegm_one_asset_step(
             next_value=next_value,
             next_marginal=next_marginal,
             liquid_grid=liquid,
@@ -3428,6 +3475,7 @@ class _NBEGMCaseCore:
             retain_query=self.retain_query,
             continuation_read=continuation_read,
         )
+        reads = (*reads, *step_reads)
         value, marginal, _policy = step[:3]
         carry = EGMCarry(
             endog_grid=liquid,
@@ -3441,8 +3489,8 @@ class _NBEGMCaseCore:
         if source_bound_status is not None:
             return BoundedResult(
                 output=(value, carry), bound_status=(source_bound_status,)
-            )
-        return value, carry
+            ), reads
+        return (value, carry), reads
 
 
 def _fail_if_discrete_action_feeds_continuation(
@@ -3587,8 +3635,10 @@ def _state_laws(
     targets. The regime transition and the stochastic weight laws carry no
     state coordinate, so neither is yielded.
     """
-    for target_laws in transitions.values():
-        for law_name, candidate in target_laws.items():
+    for target in sorted(transitions):
+        target_laws = transitions[target]
+        for law_name in sorted(target_laws):
+            candidate = target_laws[law_name]
             if law_name.startswith("weight_"):
                 continue
             state_name = law_name.removeprefix("next_")
@@ -4140,6 +4190,11 @@ class _ProbeArguments:
     """Arguments whose consumers annotate them as grouped params."""
     param_values: frozendict[QualifiedName, ParamsLeaf] = frozendict({})
     """The model's own parameter values, empty until `with_params` runs."""
+    contested_param_values: frozendict[
+        QualifiedName, frozendict[RegimeName, ParamsLeaf]
+    ] = frozendict({})
+    """Per parameter the probed regime does not supply and the other regimes set
+    differently, each such regime's value."""
 
     @property
     def int_arg_names(self) -> frozenset[str]:
@@ -4153,14 +4208,73 @@ class _ProbeArguments:
 
         The regime's own flat params take precedence; the other regimes' fill in
         underneath, because a probe may differentiate a law that carries into a
-        target regime and reads that target's params.
+        target regime and reads that target's params. A name the other regimes
+        set alike has that value. One they set differently has no value here:
+        `targeting` gives it the target regime's, and `fill` refuses it.
         """
-        merged: dict[QualifiedName, ParamsLeaf] = {}
-        for path, regime_params in flat_namespaces(flat_params):
-            if path != (regime_name,) and path[0] != EDGES:
-                merged.update(regime_params)
-        merged.update(regime_kernel_params(flat_params, regime_name=regime_name))
-        return replace(self, param_values=frozendict(merged))
+        own = regime_kernel_params(flat_params, regime_name=regime_name)
+        others = frozendict(
+            {
+                path[0]: regime_params
+                for path, regime_params in flat_namespaces(flat_params)
+                if path != (regime_name,) and path[0] != EDGES
+            }
+        )
+        held = {
+            name: frozendict(
+                {
+                    regime: regime_params[name]
+                    for regime, regime_params in others.items()
+                    if name in regime_params
+                }
+            )
+            for name in sorted(
+                frozenset(
+                    name for regime_params in others.values() for name in regime_params
+                )
+                - frozenset(own)
+            )
+        }
+        agreed = {
+            name: first
+            for name, by_regime in held.items()
+            for first in (next(iter(by_regime.values())),)
+            if all(_same_leaf(left=first, right=value) for value in by_regime.values())
+        }
+        return replace(
+            self,
+            param_values=frozendict({**agreed, **own}),
+            contested_param_values=frozendict(
+                {
+                    name: by_regime
+                    for name, by_regime in held.items()
+                    if name not in agreed
+                }
+            ),
+        )
+
+    def targeting(self, target: RegimeName) -> _ProbeArguments:
+        """Return a copy for a law carried into `target`.
+
+        A parameter the other regimes set differently takes the value of
+        `target` where that regime supplies it.
+        """
+        from_target = {
+            name: by_regime[target]
+            for name, by_regime in self.contested_param_values.items()
+            if target in by_regime
+        }
+        return replace(
+            self,
+            param_values=frozendict({**self.param_values, **from_target}),
+            contested_param_values=frozendict(
+                {
+                    name: by_regime
+                    for name, by_regime in self.contested_param_values.items()
+                    if name not in from_target
+                }
+            ),
+        )
 
     def fill(
         self,
@@ -4172,7 +4286,22 @@ class _ProbeArguments:
         leaf_rank: int = 1,
         materializer: DatedGenerationMaterializer | None = None,
     ) -> ParamsLeaf:
-        """Build one argument at the given fill level and rung."""
+        """Build one argument at the given fill level and rung.
+
+        Raises:
+            InvalidParamsError: The probed regime does not supply `name`, and the
+                regimes that do set it differently.
+        """
+        if name in self.contested_param_values:
+            regimes = sorted(self.contested_param_values[name])
+            msg = (
+                f"The NB-EGM validation probe reads the parameter {name!r}, which "
+                "the probed regime does not supply and which the regimes "
+                f"{', '.join(map(repr, regimes))} set to different values. The "
+                "probe cannot tell whose value the probed function reads. Supply "
+                "the parameter in the probed regime, or give it one value."
+            )
+            raise InvalidParamsError(msg)
         function = functools.partial(
             _probe_fill,
             name=name,
@@ -4878,13 +5007,14 @@ class _CacheClearing(Protocol):
         ...
 
 
-@dataclass(eq=False, kw_only=True)
+@dataclass(frozen=True, eq=False, kw_only=True)
 class _DeferredProbe:
     """A configured probe that decides per draw whether to evaluate itself.
 
     The engine calls it as `check(flat_params=...)` on every draw; the schedule
-    decides which draws reach the probe. `checked` is the one mutable field —
-    a `first_solve` schedule stops after the first evaluated draw.
+    decides which draws reach the probe. A `first_solve` schedule stops after
+    the first draw that passed: `passed` remembers it, a `SharedCache` whose
+    one entry is built by that draw's evaluation.
     """
 
     probe: Callable[..., None]
@@ -4902,8 +5032,10 @@ class _DeferredProbe:
     bound: frozendict[str, _ProbeBinding]
     """The probe's structural arguments, fixed at model build."""
 
-    checked: bool = False
-    """Whether a draw has been evaluated yet."""
+    passed: SharedCache[bool, bool] = field(
+        default_factory=SharedCache, init=False, repr=False
+    )
+    """Under `first_solve`, an entry once a draw has passed the probe."""
 
     def __call__(self, *, flat_params: FlatParams) -> None:
         """Evaluate the probe on this draw when the schedule asks for it."""
@@ -4916,10 +5048,23 @@ class _DeferredProbe:
         materializer: DatedGenerationMaterializer | None,
     ) -> None:
         """Keep the same schedule/check identity with an optional call-local owner."""
-        if self.probe_schedule == "never" or (
-            self.probe_schedule == "first_solve" and self.checked
-        ):
+        if self.probe_schedule == "never":
             return
+        evaluate = functools.partial(
+            self._evaluate, flat_params=flat_params, materializer=materializer
+        )
+        if self.probe_schedule == "first_solve":
+            self.passed.get_or_build(key=True, build=evaluate)
+        else:
+            evaluate()
+
+    def _evaluate(
+        self,
+        *,
+        flat_params: FlatParams,
+        materializer: DatedGenerationMaterializer | None,
+    ) -> bool:
+        """Evaluate the probe on this draw; return `True` when it passed."""
         if (
             materializer is not None
             and self.probe is not _fail_if_budget_nonaffine_in_liquid
@@ -4937,7 +5082,17 @@ class _DeferredProbe:
             **self.bound,
             **({} if materializer is None else {"materializer": materializer}),
         )
-        self.checked = True
+        return True
+
+
+def _same_leaf(*, left: ParamsLeaf, right: ParamsLeaf) -> bool:
+    """Whether two parameter values have the same structure and entries."""
+    left_leaves, left_structure = jax.tree.flatten(left)
+    right_leaves, right_structure = jax.tree.flatten(right)
+    return left_structure == right_structure and all(
+        np.array_equal(np.asarray(a), np.asarray(b))
+        for a, b in zip(left_leaves, right_leaves, strict=True)
+    )
 
 
 def _probe_arguments(*, context: SolverBuildContext) -> _ProbeArguments:
@@ -5473,7 +5628,7 @@ def _fail_if_liquid_reading_next_state_varies_within_interval(
             func=next_state_func,
             liquid_name=liquid_name,
             regime_name=regime_name,
-            probe_arguments=probe_arguments,
+            probe_arguments=probe_arguments.targeting(target),
             probe_failure=probe_failure,
             derivative_programs=derivative_programs,
             materializer=materializer,
@@ -6049,9 +6204,8 @@ def _solve_cliffed_budget(
     retain_query: bool = False,
     return_owner: bool = False,
     source_query: Float1D | None = None,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> _NBEGMStepChannels | _OwnedNBEGMQueryStep:
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[_NBEGMStepChannels | _OwnedNBEGMQueryStep, NBEGMChildReads]:
     """Solve one period of a cliffed single-liquid budget, dispatching on kind.
 
     Reads the continuation jump-aware at every jump (no bridging), so the solve
@@ -6213,7 +6367,9 @@ class _NBEGMContinuousCore:
     )
     """Canonical physical selection cuts for this target-period source recipe."""
 
-    solve_budget: Callable[..., _NBEGMStepChannels | _OwnedNBEGMQueryStep] = field(
+    solve_budget: Callable[
+        ..., tuple[_NBEGMStepChannels | _OwnedNBEGMQueryStep, NBEGMChildReads]
+    ] = field(
         default=_solve_cliffed_budget,
         metadata={"fingerprint_omit_if_default": True},
     )
@@ -6246,12 +6402,12 @@ class _NBEGMContinuousCore:
         boundary_savings_targets: Float1D,
         boundary_next_liquid: Float1D,
         source_bound_status: BoundInputStatus | None = None,
-        continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-        | None = None,
+        continuation_read: NBEGMContinuationRead | None = None,
         source_query: Float1D | None = None,
         **params: ValueND,
-    ) -> _NBEGMSourcePoint | BoundedResult[_NBEGMSourcePoint]:
+    ) -> tuple[_NBEGMSourcePoint | BoundedResult[_NBEGMSourcePoint], NBEGMChildReads]:
         """Solve one period of the schedule regime on the liquid grid."""
+        reads: NBEGMChildReads = ()
         kinds = self.schedule_spec.breakpoint_kinds
         is_single_jump, is_multi_jump, is_mixed, jump_mask, flat_mask = (
             _schedule_kind_flags(kinds)
@@ -6299,7 +6455,7 @@ class _NBEGMContinuousCore:
             schedule=coh_of_liquid,
             interval_midpoints=midpoints,
         )
-        step = self.solve_budget(
+        step, step_reads = self.solve_budget(
             next_value=next_value,
             next_marginal=next_marginal,
             liquid=query_liquid,
@@ -6327,6 +6483,7 @@ class _NBEGMContinuousCore:
             source_query=source_query,
             continuation_read=continuation_read,
         )
+        reads = (*reads, *step_reads)
         value, marginal, policy = step[:3]
         value_at_liquid = (
             value[unsort][: liquid.shape[0]] if source_query is None else value
@@ -6349,8 +6506,10 @@ class _NBEGMContinuousCore:
         owner = step.owner if isinstance(step, _OwnedNBEGMQueryStep) else None
         result = _NBEGMSourcePoint(value_at_liquid, carry, owner)
         if source_bound_status is not None:
-            return BoundedResult(output=result, bound_status=(source_bound_status,))
-        return result
+            return BoundedResult(
+                output=result, bound_status=(source_bound_status,)
+            ), reads
+        return result, reads
 
     def __call__(
         self,
@@ -6365,11 +6524,43 @@ class _NBEGMContinuousCore:
         boundary_savings_targets: Float1D,
         boundary_next_liquid: Float1D,
         source_bound_status: BoundInputStatus | None = None,
-        continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-        | None = None,
         **params: ValueND,
     ) -> _RawNBEGMOutput:
-        result = self.construct_point(
+        """Solve one period from the tabulated continuation; see `solve_reading`."""
+        solved, _ = self.solve_reading(
+            liquid=liquid,
+            next_liquid_grid=next_liquid_grid,
+            next_value=next_value,
+            next_marginal=next_marginal,
+            next_liquid=next_liquid,
+            marginal_return=marginal_return,
+            effective_savings_grid=effective_savings_grid,
+            boundary_savings_targets=boundary_savings_targets,
+            boundary_next_liquid=boundary_next_liquid,
+            source_bound_status=source_bound_status,
+            continuation_read=None,
+            **params,
+        )
+        return solved
+
+    def solve_reading(
+        self,
+        *,
+        liquid: Float1D,
+        next_liquid_grid: Float1D,
+        next_value: Float1D,
+        next_marginal: Float1D,
+        next_liquid: Float1D,
+        marginal_return: Float1D,
+        effective_savings_grid: Float1D,
+        boundary_savings_targets: Float1D,
+        boundary_next_liquid: Float1D,
+        source_bound_status: BoundInputStatus | None = None,
+        continuation_read: NBEGMContinuationRead | None = None,
+        **params: ValueND,
+    ) -> tuple[_RawNBEGMOutput, NBEGMChildReads]:
+        reads: NBEGMChildReads = ()
+        result, result_reads = self.construct_point(
             liquid=liquid,
             next_liquid_grid=next_liquid_grid,
             next_value=next_value,
@@ -6383,14 +6574,15 @@ class _NBEGMContinuousCore:
             continuation_read=continuation_read,
             **params,
         )
+        reads = (*reads, *result_reads)
         if isinstance(result, BoundedResult):
             return BoundedResult(
                 output=(result.output.value, result.output.carry),
                 bound_status=result.bound_status,
                 query_status=result.query_status,
                 continuation_read_counts=result.continuation_read_counts,
-            )
-        return result.value, result.carry
+            ), reads
+        return (result.value, result.carry), reads
 
 
 def _build_nbegm_continuous_core(
@@ -10358,11 +10550,39 @@ class _NBEGMScheduleDiscreteCore:
         marginal_return: Float1D,
         effective_savings_grid: Float1D | None = None,
         source_bound_status: BoundInputStatus | None = None,
-        continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-        | None = None,
         **params: ValueND,
     ) -> _RawNBEGMOutput:
+        """Solve one period from the tabulated continuation; see `solve_reading`."""
+        solved, _ = self.solve_reading(
+            liquid=liquid,
+            next_liquid_grid=next_liquid_grid,
+            next_value=next_value,
+            next_marginal=next_marginal,
+            next_liquid=next_liquid,
+            marginal_return=marginal_return,
+            effective_savings_grid=effective_savings_grid,
+            source_bound_status=source_bound_status,
+            continuation_read=None,
+            **params,
+        )
+        return solved
+
+    def solve_reading(
+        self,
+        *,
+        liquid: Float1D,
+        next_liquid_grid: Float1D,
+        next_value: Float1D,
+        next_marginal: Float1D,
+        next_liquid: Float1D,
+        marginal_return: Float1D,
+        effective_savings_grid: Float1D | None = None,
+        source_bound_status: BoundInputStatus | None = None,
+        continuation_read: NBEGMContinuationRead | None = None,
+        **params: ValueND,
+    ) -> tuple[_RawNBEGMOutput, NBEGMChildReads]:
         """Solve one period of the regime, branch by branch, on the liquid grid."""
+        reads: NBEGMChildReads = ()
         spec = self.spec
         is_single_jump, is_multi_jump, is_mixed, jump_mask, flat_mask = (
             _schedule_kind_flags(spec.breakpoint_kinds)
@@ -10402,7 +10622,7 @@ class _NBEGMScheduleDiscreteCore:
                 schedule=coh_of_liquid,
                 interval_midpoints=midpoints,
             )
-            step = _solve_cliffed_budget(
+            step, step_reads = _solve_cliffed_budget(
                 next_value=next_value,
                 next_marginal=next_marginal,
                 liquid=liquid,
@@ -10426,6 +10646,7 @@ class _NBEGMScheduleDiscreteCore:
                 retain_query=self.retain_query,
                 continuation_read=continuation_read,
             )
+            reads = (*reads, *step_reads)
             branch_value, branch_marginal, _policy = step[:3]
             if self.retain_query:
                 query_rows.append(_required_nbegm_query_data(step=step))
@@ -10459,8 +10680,8 @@ class _NBEGMScheduleDiscreteCore:
         if source_bound_status is not None:
             return BoundedResult(
                 output=(value, carry), bound_status=(source_bound_status,)
-            )
-        return value, carry
+            ), reads
+        return (value, carry), reads
 
 
 def _build_nbegm_discrete_core(
@@ -10533,11 +10754,39 @@ class _NBEGMDiscreteCore:
         marginal_return: Float1D,
         effective_savings_grid: Float1D | None = None,
         source_bound_status: BoundInputStatus | None = None,
-        continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-        | None = None,
         **params: ValueND,
     ) -> _RawNBEGMOutput:
+        """Solve one period from the tabulated continuation; see `solve_reading`."""
+        solved, _ = self.solve_reading(
+            liquid=liquid,
+            next_liquid_grid=next_liquid_grid,
+            next_value=next_value,
+            next_marginal=next_marginal,
+            next_liquid=next_liquid,
+            marginal_return=marginal_return,
+            effective_savings_grid=effective_savings_grid,
+            source_bound_status=source_bound_status,
+            continuation_read=None,
+            **params,
+        )
+        return solved
+
+    def solve_reading(
+        self,
+        *,
+        liquid: Float1D,
+        next_liquid_grid: Float1D,
+        next_value: Float1D,
+        next_marginal: Float1D,
+        next_liquid: Float1D,
+        marginal_return: Float1D,
+        effective_savings_grid: Float1D | None = None,
+        source_bound_status: BoundInputStatus | None = None,
+        continuation_read: NBEGMContinuationRead | None = None,
+        **params: ValueND,
+    ) -> tuple[_RawNBEGMOutput, NBEGMChildReads]:
         """Solve one period of the regime, branch by branch, on the liquid grid."""
+        reads: NBEGMChildReads = ()
         discrete_spec = self.discrete_spec
         coh_params = {name: params[name] for name in discrete_spec.coh_param_names}
         branch_preferences = tuple(
@@ -10570,7 +10819,7 @@ class _NBEGMDiscreteCore:
                     }
                 )
             )
-        step = nbegm_discrete_envelope_step(
+        step, step_reads = nbegm_discrete_envelope_step(
             next_value=next_value,
             next_marginal=next_marginal,
             liquid_grid=liquid,
@@ -10588,6 +10837,7 @@ class _NBEGMDiscreteCore:
             retain_query=self.retain_query,
             continuation_read=continuation_read,
         )
+        reads = (*reads, *step_reads)
         value, marginal, _policy, _choice = step[:4]
         carry = EGMCarry(
             endog_grid=liquid,
@@ -10610,8 +10860,8 @@ class _NBEGMDiscreteCore:
         if source_bound_status is not None:
             return BoundedResult(
                 output=(value, carry), bound_status=(source_bound_status,)
-            )
-        return value, carry
+            ), reads
+        return (value, carry), reads
 
 
 def _build_nbegm_owned_single_axis_group(
@@ -11617,12 +11867,12 @@ def _scalar_conditional_nbegm_carry(
     )
 
 
-@dataclass(kw_only=True, eq=False)
+@dataclass(frozen=True, kw_only=True, eq=False)
 class _NBEGMScalarChildReads:
     """Share prepared child geometry and reduce each actual scalar read window.
 
-    One owning call's reader: `records` gains one summary per traced read, a
-    handful per call.
+    One owning call's reader. Each read returns its own reduced summary; the
+    step that made the read hands it back to the owning call, which folds them.
     """
 
     continuation: Callable[[ScalarFloat], _NBEGMReadResult]
@@ -11633,8 +11883,6 @@ class _NBEGMScalarChildReads:
     """Canonical child slot declarations, in their original order."""
     savings_grid: Float1D
     """The effective source nodes and safe inactive read operand."""
-    records: tuple[BoundedResult[None], ...] = ()
-    """The existing owning call's scalar summaries, with no per-node history."""
 
     def read_rows(
         self,
@@ -11642,8 +11890,8 @@ class _NBEGMScalarChildReads:
         reader: Callable[[ScalarFloat], _NBEGMReadResult],
         savings: FloatND,
         active: BoolND,
-    ) -> tuple[FloatND, FloatND]:
-        """Read a bounded source window and append its reduced child summaries."""
+    ) -> tuple[FloatND, FloatND, NBEGMChildRead]:
+        """Read a bounded source window; return it with its reduced child summary."""
         active = jnp.broadcast_to(active, savings.shape)
         safe = jnp.where(active, savings, self.savings_grid[0])
         rows = jax.vmap(reader)(safe.reshape(-1))
@@ -11662,8 +11910,10 @@ class _NBEGMScalarChildReads:
             counts=rows.continuation_read_counts,
             active=active.reshape(-1),
         )
-        self.records = (
-            *self.records,
+        value, marginal = rows.output
+        return (
+            value.reshape(savings.shape),
+            marginal.reshape(savings.shape),
             BoundedResult(
                 output=None,
                 bound_status=(),
@@ -11672,11 +11922,10 @@ class _NBEGMScalarChildReads:
             ),
         )
 
-        value, marginal = rows.output
-        return value.reshape(savings.shape), marginal.reshape(savings.shape)
-
     # keyword-only-exempt: library-callback=NBEGMContinuationRead
-    def __call__(self, savings: FloatND, active: BoolND) -> tuple[FloatND, FloatND]:
+    def __call__(
+        self, savings: FloatND, active: BoolND
+    ) -> tuple[FloatND, FloatND, NBEGMChildRead]:
         """Read the actual off-node saving against already prepared child rows."""
         return self.read_rows(reader=self.offnode, savings=savings, active=active)
 
@@ -11781,7 +12030,7 @@ class _NBEGMActionEligibility:
 class _NBEGMOwnedSingleAxisCore:
     """Publish actual source eligibility and fold every evaluated child read."""
 
-    inner: _RawNBEGMCore
+    inner: _NBEGMReadingCore
     """The existing case/schedule branch solver with optional original-A records."""
     continuation_plan: ContinuationPlan
     """Canonical next-period child readers and their exact declaration slots."""
@@ -11825,6 +12074,7 @@ class _NBEGMOwnedSingleAxisCore:
         # legacy flattened aliases have no independent evaluator authority.
         del next_query_data, next_query_pool
         continuation_read = None
+        reads: NBEGMChildReads = ()
         if self.continuation_plan.query_targets:
             prepared_reads = _prepare_nbegm_scalar_child_reads(
                 plan=self.continuation_plan,
@@ -11835,15 +12085,16 @@ class _NBEGMOwnedSingleAxisCore:
                 next_liquid=next_liquid,
                 collect_continuation_read_counts=self.collect_continuation_read_counts,
             )
-            next_value, next_marginal = prepared_reads.read_rows(
+            next_value, next_marginal, node_read = prepared_reads.read_rows(
                 reader=prepared_reads.continuation,
                 savings=effective_savings_grid,
                 active=jnp.ones_like(effective_savings_grid, dtype=jnp.bool_),
             )
+            reads = (node_read,)
             next_liquid_grid = effective_savings_grid
             marginal_return = jnp.ones_like(effective_savings_grid)
             continuation_read = prepared_reads
-        solved = self.inner(
+        solved, inner_reads = self.inner.solve_reading(
             liquid=liquid,
             next_liquid_grid=next_liquid_grid,
             next_value=next_value,
@@ -11857,6 +12108,7 @@ class _NBEGMOwnedSingleAxisCore:
             continuation_read=continuation_read,
             **params,
         )
+        reads = (*reads, *inner_reads)
         if isinstance(solved, BoundedResult):
             value, carry = solved.output
             own_status = solved.bound_status
@@ -11901,7 +12153,7 @@ class _NBEGMOwnedSingleAxisCore:
         read_counts = None
         if continuation_read is not None:
             child_status, read_counts = _fold_nbegm_scalar_read_records(
-                records=continuation_read.records,
+                records=reads,
                 n_slots=len(self.continuation_plan.query_targets),
                 collect_counts=self.collect_continuation_read_counts,
             )
@@ -11981,7 +12233,7 @@ def _nbegm_cell_continuation_columns(
 
 def _fold_nbegm_scalar_read_records(
     *,
-    records: tuple[BoundedResult[None], ...],
+    records: NBEGMChildReads,
     n_slots: int,
     collect_counts: bool,
 ) -> tuple[tuple[QueryInputStatus, ...] | None, ContinuationReadCounts | None]:
@@ -12064,7 +12316,7 @@ def _bounded_nbegm_kernel_output(
 def _with_scalar_nbegm_sampled_run(
     *,
     carry: EGMCarry,
-    core: _RawNBEGMCore,
+    core: _NBEGMReadingCore,
 ) -> EGMCarry:
     """Publish the scalar continuous budget's connected sampled-row ownership.
 

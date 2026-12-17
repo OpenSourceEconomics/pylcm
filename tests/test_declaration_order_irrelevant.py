@@ -10,6 +10,7 @@ its categories in the order of the regime ids, and the member roles are numbered
 by regime id, then by each regime's member order.
 """
 
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,23 +21,37 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from _lcm.egm.validation import _declared_transition_variants
 from _lcm.engine import StateActionSpace
+from _lcm.entry_validation import fail_if_arguments_mistyped
+from _lcm.params.processing import _edge_slot_hints
+from _lcm.regime_building.broadcast import _merge_one_slot
+from _lcm.regime_building.conditional_actions import _condition_errors
+from _lcm.regime_building.invariant_blocking import _request_failures
+from _lcm.regime_building.invariant_components import (
+    fail_if_invariant_blocking_is_unsafe,
+)
 from _lcm.regime_building.processing import _route_target_regime_names
 from _lcm.simulation import transitions
 from _lcm.solution.nbegm import _discrete_actions_of
+from _lcm.time_validation import _declarations
 from _lcm.typing import EconFunctionArg
+from _lcm.utils.containers import in_message_order
 from lcm import (
     AgeGrid,
     CollectiveUtility,
+    ConditionalAction,
     DiscreteGrid,
     InitialNodes,
     JointTransition,
     LinSpacedGrid,
     Model,
+    Phased,
     Regime,
     StochasticTransition,
     categorical,
 )
+from lcm.exceptions import ExecutionPlanningError, ModelInitializationError
 from lcm.persistence import load_solution, save_solution
 from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
 from lcm.solver_api import SolutionResult
@@ -59,6 +74,7 @@ from tests.test_models import many_actions, stochastic
 from tests.test_models.permuted_declarations import (
     KeyOrder,
     build_permuted,
+    build_with_engine_regime_order,
     reversed_order,
     rotated_order,
 )
@@ -417,6 +433,69 @@ def test_reordering_only_the_regimes_keeps_the_model_fingerprint() -> None:
     )
 
 
+def test_model_stores_its_regimes_in_the_order_of_the_regime_ids() -> None:
+    """`Model` puts `regimes` in the field order of `regime_id_class`."""
+    regime_names = frozenset(_stochastic_model().user_regimes)
+
+    def regimes_reversed(names: tuple[str, ...]) -> tuple[str, ...]:
+        return names[::-1] if frozenset(names) == regime_names else names
+
+    reordered = build_permuted(factory=_stochastic_model, order=regimes_reversed)
+    ids = reordered.regime_names_to_ids
+    declared = tuple(sorted(ids, key=ids.__getitem__))
+    assert tuple(reordered.user_regimes) == declared
+    assert tuple(reordered._regimes) == declared
+
+
+@pytest.mark.parametrize("order", [reversed_order, rotated_order])
+@pytest.mark.parametrize("case_name", list(_CASES))
+def test_engine_takes_no_position_from_the_regimes_mapping(
+    *, case_name: str, order: KeyOrder
+) -> None:
+    """The engine gives the same model whatever order its regimes mapping is in.
+
+    `Model` hands the engine its regimes in the order of the regime ids. Here
+    the engine receives them in another order, which must change no bit of a
+    value function, of the simulated panel or of a fingerprint, and no key
+    order the user sees.
+    """
+    case = _CASES[case_name]
+    declared = case.factory()
+    reordered = build_with_engine_regime_order(factory=case.factory, order=order)
+    assert tuple(reordered._regimes) != tuple(declared._regimes)
+
+    assert _value_layout(reordered) == _value_layout(declared)
+    assert reordered._declaration_fingerprint == declared._declaration_fingerprint
+    assert (
+        reordered._model_structure_fingerprint == declared._model_structure_fingerprint
+    )
+    assert reordered.get_params_template() == declared.get_params_template()
+
+    expected = declared.solve(params=case.params, log_level="off")
+    got = reordered.solve(params=case.params, log_level="off")
+    assert got.metadata.model_fingerprint == expected.metadata.model_fingerprint
+    assert got.metadata.params_fingerprint == expected.metadata.params_fingerprint
+    assert got.metadata.regime_names == expected.metadata.regime_names
+    assert {step: set(regimes) for step, regimes in got.values.items()} == {
+        step: set(regimes) for step, regimes in expected.values.items()
+    }
+    for step, regimes in expected.values.items():
+        for regime in regimes:
+            want = expected.value_array(step=step, regime=regime)
+            have = got.value_array(step=step, regime=regime)
+            assert have.dims == want.dims
+            _assert_agrees(
+                got=have.to_numpy(),
+                expected=want.to_numpy(),
+                context=f"V at step {step}, regime {regime}",
+            )
+
+    pd.testing.assert_frame_equal(
+        _panel(model=reordered, case=case, solution=got),
+        _panel(model=declared, case=case, solution=expected),
+    )
+
+
 @pytest.mark.parametrize("order", [reversed_order, rotated_order])
 def test_role_codes_follow_the_regime_ids(order: KeyOrder) -> None:
     """Roles are numbered by regime id, then by each regime's member order.
@@ -744,3 +823,289 @@ def test_granular_probability_cells_follow_regime_ids() -> None:
         ),
         next_regime_cells=frozendict({"a": probability, "z": probability}),
     ) == ("z", "a")
+
+
+def test_message_order_is_total_over_mixed_key_types() -> None:
+    """Names of several types are listed in one order, whatever order they come in."""
+    assert in_message_order(("b", 2, (1,), "a")) == (2, "a", "b", (1,))
+    assert in_message_order(frozendict({(1,): 0, "a": 0, 2: 0, "b": 0})) == (
+        2,
+        "a",
+        "b",
+        (1,),
+    )
+
+
+def _takes_late_then_early(*, late: dict[str, int], early: dict[str, int]) -> None:
+    del late, early
+
+
+def _takes_early_then_late(*, early: dict[str, int], late: dict[str, int]) -> None:
+    del early, late
+
+
+def _mistyped_arguments_message(function: Callable[..., None]) -> str:
+    with pytest.raises(TypeError) as raised:
+        fail_if_arguments_mistyped(
+            signature=inspect.signature(function),
+            label="f",
+            error=TypeError,
+            arguments=frozendict({"early": {"k": "x"}, "late": {"k": "y"}}),
+        )
+    return str(raised.value)
+
+
+def test_mistyped_argument_messages_do_not_follow_the_signature_order() -> None:
+    """Two wrong arguments are reported in one order for either signature."""
+    assert _mistyped_arguments_message(
+        _takes_late_then_early
+    ) == _mistyped_arguments_message(_takes_early_then_late)
+
+
+def _idle() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _always_feasible() -> BoolND:
+    return jnp.ones((), dtype=bool)
+
+
+def _likes_a(a: ContinuousState) -> FloatND:
+    return a
+
+
+def _plain_next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
+    return wealth - consumption
+
+
+def _pension_from_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _per_target_variants(order: tuple[str, ...]) -> tuple[str, ...]:
+    laws = {"early": _plain_next_wealth, "late": _pension_from_wealth}
+    return tuple(
+        f"{getattr(func, '__name__', '')}{label}"
+        for label, func in _declared_transition_variants(
+            value=frozendict({name: laws[name] for name in order})
+        )
+    )
+
+
+def _edge_hints(order: tuple[str, ...]) -> tuple[str, ...]:
+    return _edge_slot_hints(
+        unknown=frozenset({"work__utility__wage"}),
+        template_flat=frozendict(
+            {f"edges__work__{target}__wage": "float" for target in order}
+        ),
+    )
+
+
+def _mask_errors(order: tuple[str, ...]) -> tuple[str, ...]:
+    return _merge_one_slot(
+        slot_name="functions",
+        regime_name="work",
+        regime_slot=frozendict(dict.fromkeys(order)),
+        model_slot=frozendict(),
+    )
+
+
+def _conditional_action_errors(order: tuple[str, ...]) -> tuple[str, ...]:
+    return _condition_errors(
+        regime_name="work",
+        action_name="hours",
+        action=ConditionalAction(
+            grid=LinSpacedGrid(start=0.0, stop=40.0, n_points=5),
+            active_when=dict.fromkeys(order, 1),
+            inactive_value=0.0,
+        ),
+        discrete=frozendict(),
+    )
+
+
+def _blocking_request_failures(order: tuple[str, ...]) -> tuple[str, ...]:
+    return _request_failures(
+        user_regimes=frozendict(),
+        block_widths=frozendict(dict.fromkeys(order, 2)),
+        sharded_states=frozenset(),
+    )
+
+
+def _unsafe_blocking_message(order: tuple[str, ...]) -> tuple[str, ...]:
+    with pytest.raises(ExecutionPlanningError) as raised:
+        fail_if_invariant_blocking_is_unsafe(
+            components=frozendict(),
+            block_widths=frozendict(dict.fromkeys(order, 2)),
+            phase="solve",
+        )
+    return (str(raised.value),)
+
+
+def _walked_declarations(order: tuple[str, ...]) -> tuple[str, ...]:
+    laws = {"early": _plain_next_wealth, "late": _pension_from_wealth}
+    return tuple(
+        getattr(declaration, "__name__", "")
+        for declaration in _declarations(
+            frozendict({name: laws[name] for name in order})
+        )
+    )
+
+
+def _phase_variant_constraint_errors(order: tuple[str, ...]) -> tuple[str, ...]:
+    with pytest.raises(ModelInitializationError) as raised:
+        Regime(
+            constraints=dict.fromkeys(
+                order, Phased(solve=_always_feasible, simulate=_always_feasible)
+            ),
+            functions={"utility": _idle},
+        )
+    return (str(raised.value),)
+
+
+def _phase_variant_state_errors(order: tuple[str, ...]) -> tuple[str, ...]:
+    solve = LinSpacedGrid(start=0.5, stop=10.0, n_points=5)
+    simulate = LinSpacedGrid(start=0.5, stop=10.0, n_points=7)
+    with pytest.raises(ModelInitializationError) as raised:
+        Regime(
+            states=dict.fromkeys(order, Phased(solve=solve, simulate=simulate)),
+            functions={"utility": _idle},
+        )
+    return (str(raised.value),)
+
+
+@categorical(ordered=False)
+class _WorkerRegimeId:
+    early: ScalarInt
+    late: ScalarInt
+    dead: ScalarInt
+
+
+def _defective_model_message(*, defect: str, order: tuple[str, ...]) -> tuple[str, ...]:
+    """Build a model whose two working regimes share one defect; return the refusal."""
+    wealth = LinSpacedGrid(start=1.0, stop=20.0, n_points=5)
+    worker = Regime(
+        states={"wealth": wealth},
+        state_transitions={
+            "wealth": _plain_next_wealth,
+            **({"pension": _pension_from_wealth} if defect == "stray law" else {}),
+        },
+        actions={"consumption": LinSpacedGrid(start=0.5, stop=10.0, n_points=5)},
+        functions={
+            "utility": _log_utility,
+            **({"idle": _idle} if defect == "unused function" else {}),
+        },
+        constraints={"affordable": _affordable},
+    )
+    regimes = {
+        "early": worker,
+        "late": worker,
+        "dead": Regime(states={"wealth": wealth}, functions={"utility": _bequest}),
+    }
+    with pytest.raises(ModelInitializationError) as raised:
+        Model(
+            regimes={name: regimes[name] for name in order},
+            functions={"utility": _log_utility} if defect == "two levels" else {},
+            ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
+            regime_id_class=_WorkerRegimeId,
+            initial_nodes={0: "early"},
+            edges={"early": {"early": 0, "late": 1}, "late": {"dead": 2}},
+        )
+    return (str(raised.value),)
+
+
+def _stray_law_message(order: tuple[str, ...]) -> tuple[str, ...]:
+    return _defective_model_message(defect="stray law", order=order)
+
+
+def _unused_function_message(order: tuple[str, ...]) -> tuple[str, ...]:
+    return _defective_model_message(defect="unused function", order=order)
+
+
+def _two_levels_message(order: tuple[str, ...]) -> tuple[str, ...]:
+    return _defective_model_message(defect="two levels", order=order)
+
+
+def _claimed_by_three_kernels_message(order: tuple[str, ...]) -> tuple[str, ...]:
+    kernels = {
+        name: JointTransition(
+            support_size=2,
+            support=jnp.arange(2, dtype=float),
+            probabilities=_alpha_probabilities,
+            outputs={"a": _alpha_output},
+        )
+        for name in ("alpha", "beta", "gamma")
+    }
+    with pytest.raises(ModelInitializationError) as raised:
+        Model(
+            regimes={
+                "source": Regime(
+                    functions={"utility": _joint_source_utility},
+                    joint_transitions={
+                        "target": {name: kernels[name] for name in order}
+                    },
+                ),
+                "target": Regime(
+                    states={"a": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+                    functions={"utility": _likes_a},
+                ),
+            },
+            ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+            regime_id_class=_JointRegimeId,
+            initial_nodes={0: "source"},
+            edges={"source": {"target": 0}},
+        )
+    return (str(raised.value),)
+
+
+_MESSAGE_SOURCES: dict[
+    str, tuple[Callable[[tuple[str, ...]], tuple[str, ...]], tuple[str, ...]]
+] = {
+    "egm/validation.py": (_per_target_variants, ("early", "late")),
+    "params/processing.py": (_edge_hints, ("early", "late")),
+    "regime_building/broadcast.py, one slot": (_mask_errors, ("early", "late")),
+    "regime_building/broadcast.py, regimes": (
+        _two_levels_message,
+        ("early", "late", "dead"),
+    ),
+    "regime_building/conditional_actions.py": (
+        _conditional_action_errors,
+        ("early", "late"),
+    ),
+    "regime_building/invariant_blocking.py": (
+        _blocking_request_failures,
+        ("early", "late"),
+    ),
+    "regime_building/invariant_components.py": (
+        _unsafe_blocking_message,
+        ("early", "late"),
+    ),
+    "time_validation.py": (_walked_declarations, ("early", "late")),
+    "user_regime_validation.py": (_phase_variant_constraint_errors, ("early", "late")),
+    "regime_building/phases.py": (_phase_variant_state_errors, ("early", "late")),
+    "model_graph.py": (_stray_law_message, ("early", "late", "dead")),
+    "model_processing.py": (_unused_function_message, ("early", "late", "dead")),
+    "regime_building/canonicalize.py": (
+        _claimed_by_three_kernels_message,
+        ("alpha", "beta", "gamma"),
+    ),
+}
+
+
+@pytest.mark.parametrize("case_name", list(_MESSAGE_SOURCES))
+def test_messages_do_not_depend_on_the_written_order(case_name: str) -> None:
+    """A refusal lists its items in one order, whatever order the mapping had."""
+    collect, names = _MESSAGE_SOURCES[case_name]
+    expected = collect(names)
+    assert expected, "The fixture must produce a message."
+    assert len(expected) > 1 or any(
+        all(name in item for name in names[:2]) for item in expected
+    ), "The fixture must report at least two of the names."
+    assert collect(names[::-1]) == expected
+
+
+def test_every_kernel_claiming_one_cell_is_named() -> None:
+    """A cell claimed by three kernels names all three, not the first and one other."""
+    (message,) = _claimed_by_three_kernels_message(("gamma", "alpha", "beta"))
+    assert "joint kernels 'alpha' and 'beta' and 'gamma'" in message

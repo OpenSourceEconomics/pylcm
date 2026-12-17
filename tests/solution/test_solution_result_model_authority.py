@@ -1,6 +1,8 @@
 """Regressions for the model authority over labelled solution results."""
 
-from dataclasses import replace
+import gc
+import threading
+from dataclasses import dataclass, replace
 from typing import cast
 
 import jax.numpy as jnp
@@ -12,11 +14,13 @@ from _lcm.params.mapping_leaf import MappingLeaf
 from _lcm.simulation.residency import measure_buffer_footprint, union_buffer_footprints
 from _lcm.solution import model_authority
 from _lcm.solution.generation import (
+    CanonicalGenerationCache,
+    CanonicalModelGeneration,
     canonical_generation_roots,
     canonical_parameter_schema,
 )
 from _lcm.solution.retained_buffers import retained_artifact_authority_buffers
-from _lcm.typing import FlatParams
+from _lcm.typing import FlatParams, PytreeValue
 from lcm import Model
 from lcm.exceptions import InvalidSimulationInputError
 from lcm.solver_api import (
@@ -64,7 +68,9 @@ def test_co_mutated_value_and_schema_dtype_is_rejected_before_forward(
         metadata=replace(solution.metadata, value_schemas=frozendict(schemas)),
     )
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="dtype"):
         model.simulate(
             params=params,
@@ -99,7 +105,9 @@ def test_nnbegm_unknown_discrete_code_is_rejected_before_forward(
         ),
     )
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match=r"code|domain"):
         model.simulate(
             params=_PARAMS,
@@ -130,7 +138,9 @@ def test_nnbegm_noncanonical_discrete_dtype_is_rejected_before_forward(
         ),
     )
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="dtype"):
         model.simulate(
             params=_PARAMS,
@@ -159,7 +169,9 @@ def test_nnbegm_self_consistent_omitted_state_axis_is_rejected_before_forward(
         ),
     )
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(
         InvalidSimulationInputError,
         match=(
@@ -192,7 +204,9 @@ def test_nnbegm_co_mutated_float_payload_dtype_is_rejected_before_forward(
         ),
     )
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="dtype"):
         model.simulate(
             params=_PARAMS,
@@ -210,12 +224,116 @@ def test_layout_without_a_policy_read_names_no_leaf_axes_read_only() -> None:
     assert type(layout.leaf_axis_names) is frozendict
 
 
+class _SealedExecution:
+    """Stands in for a generation's execution model: its seal check passes."""
+
+    def _check_identity_runtime(self) -> None:
+        return None
+
+
+class _StandInGeneration(CanonicalModelGeneration):
+    """What the generation cache reads of a generation: key, execution, roots."""
+
+    def __init__(self, *, key: str) -> None:
+        object.__setattr__(self, "key", key)
+        object.__setattr__(self, "execution", _SealedExecution())
+
+    def live_roots(self) -> tuple[int, ...]:
+        return (ord(self.key),)
+
+
+@dataclass(frozen=True)
+class _SlowFactory:
+    """Builds one stand-in generation per call, slowly enough for threads to meet."""
+
+    key: str
+    entered: threading.Event
+    release: threading.Event
+    built: list[_StandInGeneration]
+
+    def __call__(self) -> CanonicalModelGeneration:
+        self.entered.set()
+        self.release.wait(timeout=30)
+        generation = _StandInGeneration(key=self.key)
+        self.built.append(generation)
+        return generation
+
+
+def test_two_threads_publishing_one_generation_build_it_once() -> None:
+    """The cache's lock covers the factory: a second publisher waits and reuses.
+
+    A reader of the roots waits too, so it never sees the map half written.
+    """
+    cache = CanonicalGenerationCache(capacity=1)
+    entered, release = threading.Event(), threading.Event()
+    built: list[_StandInGeneration] = []
+    factory = _SlowFactory(key="a", entered=entered, release=release, built=built)
+    acquired: list[CanonicalModelGeneration] = []
+    roots: list[tuple[PytreeValue, ...]] = []
+
+    def publish() -> None:
+        acquired.append(cache.acquire(key="a", factory=factory))
+
+    def read_roots() -> None:
+        roots.append(cache.roots())
+
+    first = threading.Thread(target=publish)
+    second = threading.Thread(target=publish)
+    reader = threading.Thread(target=read_roots)
+    first.start()
+    assert entered.wait(timeout=30)
+    second.start()
+    reader.start()
+    # Both are given time to get past the lock were it not held over the factory.
+    second.join(timeout=0.5)
+    reader.join(timeout=0.5)
+    assert not built
+    assert not roots
+    release.set()
+    first.join(timeout=30)
+    second.join(timeout=30)
+    reader.join(timeout=30)
+
+    assert roots == [((ord("a"),),)]
+    assert len(built) == 1
+    assert len(acquired) == 2
+    assert acquired[0] is acquired[1]
+    assert dict(cache._live) == {"a": built[0]}
+    assert cache.roots() == ((ord("a"),),)
+
+
+def test_an_evicted_generation_leaves_the_cache_with_its_last_holder() -> None:
+    """Custody of an evicted generation is weak: it lasts as long as a holder."""
+    cache = CanonicalGenerationCache(capacity=1)
+    release = threading.Event()
+    release.set()
+
+    def acquire(key: str) -> CanonicalModelGeneration:
+        factory = _SlowFactory(
+            key=key, entered=threading.Event(), release=release, built=[]
+        )
+        return cache.acquire(key=key, factory=factory)
+
+    held = acquire("a")
+    acquire("b")
+    assert "a" not in cache._cached.entries
+    assert set(cache.roots()) == {(ord("a"),), (ord("b"),)}
+    assert acquire("a") is held
+
+    acquire("b")
+    del held
+    gc.collect()
+
+    assert cache.roots() == ((ord("b"),),)
+    assert set(cache._live) == {"b"}
+
+
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
 def test_published_generation_live_roots_include_lazy_authority_templates() -> None:
     """Real policy authority storage joins its already-published generation roots."""
     model = discrete_toy.build_model(variant="n_nbegm", n_periods=2)
     flat, generation = model._prepare_call(params=_PARAMS)
-    assert model._generation_cache._cached[generation.key] is generation
+    assert model._generation_cache._cached.entries[generation.key] is generation
     assert not generation._authority
     original = canonical_generation_roots(declarations=(generation.roots,))
     assert original
@@ -231,7 +349,7 @@ def test_published_generation_live_roots_include_lazy_authority_templates() -> N
     authority = generation.declared_authority(
         flat_params=flat, process_grid_resolver=None
     )
-    assert generation._authority is authority
+    assert generation._authority.get(True) is authority
     policy = authority.artifacts[
         ArtifactRef(step=0, regime="alive", key=SIMULATION_POLICY)
     ]

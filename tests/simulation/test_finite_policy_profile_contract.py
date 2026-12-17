@@ -1,5 +1,6 @@
 """Independent storage and allocation boundaries for the finite policy corridor."""
 
+import dataclasses
 from collections.abc import Mapping
 from typing import Never, Unpack, cast
 
@@ -12,9 +13,11 @@ import pytest
 import _lcm.simulation.chunk_admission as admission
 import _lcm.simulation.simulate as simulation
 from _lcm.egm.published_policy import NNBEGMSimPolicy
+from _lcm.execution.execution_plan import ResolvedExecution
 from _lcm.simulation.chunk_planning import SimulationChunkProfile
 from _lcm.simulation.chunk_profile_inventory import ChunkProfileInventory
 from _lcm.simulation.chunk_profiles import profile_simulation_chunk
+from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.solution.artifacts import OwnedSolutionView
 from _lcm.typing import ShapeDtypePytree
 from lcm.exceptions import ExecutionPlanningError
@@ -31,6 +34,54 @@ from tests.simulation.test_population_allocation_budget import (
 
 class _ProfileObservedError(Exception):
     """Stop the real public call immediately after inspecting its selected profile."""
+
+
+def _doubled(*, value: jax.Array) -> jax.Array:
+    return value * 2
+
+
+def test_inventory_steps_return_the_next_value_and_leave_every_holder_unchanged() -> (
+    None
+):
+    """A unit that is abandoned, or a second holder, sees none of the later charges."""
+    device = jax.devices()[0]
+    start = ChunkProfileInventory(
+        runtime=SimulationRuntime(
+            execution=ResolvedExecution(
+                device_ids=(device.id,),
+                sharded_states=frozenset(),
+                axis_widths=frozendict({}),
+                device_memory_bytes=None,
+            ),
+            enable_jit=True,
+            agent_devices=(device,),
+        )
+    )
+    step = start.operation(
+        function=_doubled,
+        arguments=frozendict(
+            {"value": jax.ShapeDtypeStruct((4,), np.dtype(np.float32))}
+        ),
+    )
+    assert start.stages == ()
+    assert start.unit == frozendict()
+    output, charged = step
+    assert isinstance(output, jax.ShapeDtypeStruct)
+    assert [stage.name for stage in charged.stages] == ["_doubled"]
+    assert charged.unit == frozendict({device: 32})
+
+    closed = charged.close_unit()
+    assert charged.unit == frozendict({device: 32})
+    assert charged.maximum_unit == frozendict()
+    assert closed.unit == frozendict()
+    assert closed.maximum_unit == frozendict({device: 32})
+
+    published = closed.with_published(published=frozendict({device: 5}))
+    assert closed.maximum_unit == frozendict({device: 32})
+    assert published.maximum_unit == frozendict({device: 37})
+    assert published.stages == charged.stages
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        start.unit = frozendict({device: 1})  # ty: ignore[invalid-assignment]
 
 
 @pytest.mark.parametrize("inner_width", [1, 3, 7])
@@ -52,15 +103,15 @@ def test_finite_bank_keeps_the_full_outer_extent_without_allocating(
 
     def observe_bank(
         self: ChunkProfileInventory, **call: Unpack[InventoryCompiled]
-    ) -> ShapeDtypePytree:
-        result = compiled(self, **call)
+    ) -> tuple[ShapeDtypePytree, ChunkProfileInventory]:
+        result, inventory = compiled(self, **call)
         if call["name"] == "core:policy_prepare":
             bank = cast("tuple[jax.ShapeDtypeStruct, ...]", result)
             observed.append(tuple(leaf.shape for leaf in bank))
             assert sum(leaf.size * np.dtype(leaf.dtype).itemsize for leaf in bank) == (
                 7 * candidate_count * (3 * itemsize + 1)
             )
-        return result
+        return result, inventory
 
     # keyword-only-exempt: library-callback=_ChunkProfiler.profile_widths
     def inspect_profile(

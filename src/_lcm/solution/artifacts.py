@@ -149,7 +149,7 @@ def selected_persistable_artifact_refs(
     return frozenset(required)
 
 
-def build_solution_result(  # noqa: C901, PLR0912, PLR0915
+def build_solution_result(  # noqa: C901, PLR0912
     *,
     internal_result: BackwardInductionResult,
     retention: ResultRetention,
@@ -310,7 +310,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
             omissions[ref] = OmissionReason.UNSUPPORTED
 
     frozen_replay = frozendict(replay)
-    result = SolutionResult(
+    return SolutionResult._built_by_engine(  # noqa: SLF001 - the engine's constructor
         values=(
             own_value_store(
                 internal_result.value_functions,
@@ -409,16 +409,8 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
             authorities=authority.artifacts,
             array_copier=array_copier,
         ),
-    )
-    object.__setattr__(
-        result,
-        "_artifact_authority",
-        frozendict(authority.artifacts),
-    )
-    object.__setattr__(
-        result,
-        "_engine_view",
-        OwnedSolutionView(
+        artifact_authority=frozendict(authority.artifacts),
+        engine_view=OwnedSolutionView(
             model_instance_id=model_instance_id,
             params_fingerprint=params_fingerprint,
             values=(
@@ -445,7 +437,6 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
             generation=generation,
         ),
     )
-    return result
 
 
 def _holds_no_lazy_entry(

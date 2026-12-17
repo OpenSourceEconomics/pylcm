@@ -44,6 +44,7 @@ _SCHEDULES_FILES = (
     '5d426d8fa08163bc76ffaf1de0765890c863adf5694bef13a75d1916f3f6f483',
     'a7369f2a1b1e83cfa3caf6d2a935a918e028db1c55b8bb69aeb75b8f3e6b6d96',
     '38e66229e544b0051f7d7deed5f333012afca032ed90c2ff8d02e553f3f740e0',
+    '1b569ed28f942ad95720f5ac612abd941979a6a26a9972c0beaafa025de485b7',
 )
 _AUTHORITIES = frozendict({
     '_lcm.regime_building.schedules._PeriodDispatch': (
@@ -55,7 +56,8 @@ _AUTHORITIES = frozendict({
          ('3c08c1c74bd5f6f61fb1d9d4507dc68006e1fed19b5132ab5d8cdac9891a7d37',
           '5d426d8fa08163bc76ffaf1de0765890c863adf5694bef13a75d1916f3f6f483',
           'a7369f2a1b1e83cfa3caf6d2a935a918e028db1c55b8bb69aeb75b8f3e6b6d96',
-          '38e66229e544b0051f7d7deed5f333012afca032ed90c2ff8d02e553f3f740e0')),
+          '38e66229e544b0051f7d7deed5f333012afca032ed90c2ff8d02e553f3f740e0',
+          '1b569ed28f942ad95720f5ac612abd941979a6a26a9972c0beaafa025de485b7')),
     ),
     '_lcm.regime_building.schedules._ProbabilityConstant': (
         '6fa244c9f417ab0ad7bdf9b4d8c9d93f7dadeef8a4eb61c3f3dbe8baa36bb38d',
@@ -77,6 +79,7 @@ _AUTHORITIES = frozendict({
         ('23a580f312bb25e5eab9352cfb7b3d8a273d5abc0d03f228c7fcf9cfb316f057',
          ('1c6b01ae4b8b785ede75b72778292fe43c1f8b7a15da05d4053957f7988b52e8',
           '02253c66a4e8e3418f4302994f3baba69d5cbdb9ada4b51aae85babed3509279',
+          'c206386ea47f44ad74992d44099afdad07723538f6cc8e25829247d15ce01f5a',
           '6b61c1555294edd1251709de1a6e3a98bee71bdbadc6675132ea003c098dfa35',
           'a4f434fb66144e1a7dd7431ba55b4999a621f425c4453c8553ef042092fb0b9e')),
         ('46d796380a1afe65bf0c94fe9264db510394599c4a34f2adcfd949e94849c5b5',
@@ -88,7 +91,7 @@ _AUTHORITIES = frozendict({
     ),
     '_lcm.utils.functools._WrappedCallable': (
         'd873f3c4cd5c0ac4254ea31e5bffba5181e4b520d0bef9be200c5667021529d9',
-        ('dad90a0b54b2a78f1372f17a746d390580c72cc92e5619559646efb14c891e4a',),
+        ('10e900f5833555fb9811dd15aaa9270d6d67bb1f070426ab9bc5dd0cf321f457',),
     ),
     '_lcm.output_roles.OutputRole': (
         '8a528a29ed7f27c87d1bebd2de6fe42276af2cedc8d986758ef2cc8988f57e4f',
@@ -107,6 +110,8 @@ _NATIVE_CALL_SOURCES = frozendict({
         ('1c6b01ae4b8b785ede75b72778292fe43c1f8b7a15da05d4053957f7988b52e8',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('02253c66a4e8e3418f4302994f3baba69d5cbdb9ada4b51aae85babed3509279',
+         'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
+        ('c206386ea47f44ad74992d44099afdad07723538f6cc8e25829247d15ce01f5a',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('6b61c1555294edd1251709de1a6e3a98bee71bdbadc6675132ea003c098dfa35',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
@@ -144,6 +149,8 @@ _SCHEDULE_CALLS = frozendict({
         ('a7369f2a1b1e83cfa3caf6d2a935a918e028db1c55b8bb69aeb75b8f3e6b6d96',
          '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
         ('38e66229e544b0051f7d7deed5f333012afca032ed90c2ff8d02e553f3f740e0',
+         '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
+        ('1b569ed28f942ad95720f5ac612abd941979a6a26a9972c0beaafa025de485b7',
          '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
     }),
     '_lcm.regime_building.schedules._ProbabilityConstant': frozenset({

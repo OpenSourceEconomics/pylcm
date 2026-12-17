@@ -60,7 +60,7 @@ def test_multi_interval_step_matches_brute_through_a_continuous_tax_kink() -> No
     coh_intercepts = jnp.asarray([base, base + rate * exemption])
     breakpoints = jnp.asarray([exemption])
 
-    value, _marginal, _policy = nbegm_multi_interval_step(
+    (value, _marginal, _policy), _ = nbegm_multi_interval_step(
         next_value=next_value_of_liquid(liquid_grid),
         next_marginal=next_marginal_of_liquid(liquid_grid),
         liquid_grid=liquid_grid,
@@ -127,7 +127,7 @@ def test_multi_interval_step_matches_brute_through_a_convex_kink() -> None:
     coh_intercepts = jnp.asarray([base, base + (slope_low - slope_high) * knot])
     breakpoints = jnp.asarray([knot])
 
-    value, _marginal, _policy = nbegm_multi_interval_step(
+    (value, _marginal, _policy), _ = nbegm_multi_interval_step(
         next_value=next_value_of_liquid(liquid_grid),
         next_marginal=next_marginal_of_liquid(liquid_grid),
         liquid_grid=liquid_grid,
@@ -212,7 +212,7 @@ def test_multi_interval_step_matches_brute_through_two_continuous_kinks() -> Non
         n_ulp=4,
     )
 
-    value, _marginal, _policy = nbegm_multi_interval_step(
+    (value, _marginal, _policy), _ = nbegm_multi_interval_step(
         next_value=next_value_of_liquid(liquid_grid),
         next_marginal=next_marginal_of_liquid(liquid_grid),
         liquid_grid=liquid_grid,
@@ -273,7 +273,7 @@ def test_multi_interval_step_matches_brute_through_a_hard_constraint_floor() -> 
     coh_intercepts = jnp.asarray([floor, base])
     breakpoints = jnp.asarray([knot])
 
-    value, _marginal, _policy = nbegm_multi_interval_step(
+    (value, _marginal, _policy), _ = nbegm_multi_interval_step(
         next_value=next_value_of_liquid(liquid_grid),
         next_marginal=next_marginal_of_liquid(liquid_grid),
         liquid_grid=liquid_grid,
@@ -330,7 +330,7 @@ def test_jump_step_matches_brute_through_two_additive_cliffs() -> None:
     def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
         return liquid ** (-crra)
 
-    value, _marginal, _policy = nbegm_recurring_jump_step(
+    (value, _marginal, _policy), _ = nbegm_recurring_jump_step(
         next_value=next_value_of_liquid(liquid_grid),
         next_marginal=next_marginal_of_liquid(liquid_grid),
         liquid_grid=liquid_grid,
@@ -401,7 +401,7 @@ def test_unified_step_matches_brute_through_a_jump_then_a_kink() -> None:
     breakpoints = jnp.asarray([cliff, exemption])
     jump_mask = (True, False)
 
-    value, _marginal, _policy = nbegm_unified_step(
+    (value, _marginal, _policy), _ = nbegm_unified_step(
         next_value=next_value_of_liquid(liquid_grid),
         next_marginal=next_marginal_of_liquid(liquid_grid),
         liquid_grid=liquid_grid,
@@ -480,7 +480,7 @@ def test_discrete_envelope_step_matches_brute_over_a_binary_choice() -> None:
         ),
     )
 
-    value, _marginal, _policy, choice = nbegm_discrete_envelope_step(
+    (value, _marginal, _policy, choice), _ = nbegm_discrete_envelope_step(
         next_value=next_value_of_liquid(liquid_grid),
         next_marginal=next_marginal_of_liquid(liquid_grid),
         liquid_grid=liquid_grid,
@@ -555,7 +555,7 @@ def test_discrete_envelope_step_smooths_with_an_ev1_taste_shock() -> None:
         ),
     )
 
-    value, _marginal, _policy, _choice = nbegm_discrete_envelope_step(
+    (value, _marginal, _policy, _choice), _ = nbegm_discrete_envelope_step(
         next_value=next_value_of_liquid(liquid_grid),
         next_marginal=next_marginal_of_liquid(liquid_grid),
         liquid_grid=liquid_grid,

@@ -237,7 +237,7 @@ def _simulate_and_observe(  # noqa: C901, PLR0915 - keep scoped observers at the
 
     def observe_inventory(
         self: ChunkProfileInventory, **call: Unpack[InventoryCompiled]
-    ) -> ShapeDtypePytree:
+    ) -> tuple[ShapeDtypePytree, ChunkProfileInventory]:
         output = inventory_compiled(self, **call)
         if planning[0] and call["name"].startswith("core:exit_"):
             inventory_composition_actions.append(
@@ -535,7 +535,7 @@ def test_composition_action_frontiers_refuse_compile_and_report_failures(  # noq
 
     def record_inventory(
         self: ChunkProfileInventory, **call: Unpack[InventoryCompiled]
-    ) -> ShapeDtypePytree:
+    ) -> tuple[ShapeDtypePytree, ChunkProfileInventory]:
         output = inventory_compiled(self, **call)
         adopted.append(call["name"])
         return output

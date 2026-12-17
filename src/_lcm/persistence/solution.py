@@ -482,7 +482,7 @@ class _LazyHdf5Entry(_LazyEntry):
                     ),
                 )
                 with self._cache.lock:
-                    self._cache.value = cached
+                    self._cache.value = cached  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
 
         if type(cached) is not _LoadedEntryPayload:
             raise TypeError("Lazy payload cache contains unsupported state.")
@@ -2918,11 +2918,11 @@ class _ArchiveFile:
 
     def publish(self, *, path: Path, deletable: bool) -> None:
         """Record the archive's final name, and whether it goes with its readers."""
-        self.path = path
-        self.handle = None
-        self._fate.path = path
-        self._fate.handle = None
-        self._fate.delete = deletable
+        self.path = path  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+        self.handle = None  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+        self._fate.path = path  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+        self._fate.handle = None  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+        self._fate.delete = deletable  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
 
     def read(self, *, dataset: str) -> np.ndarray:
         """Read one dataset, through the writing handle while the file is open."""
@@ -3226,7 +3226,7 @@ class _SolutionArchiveFile:
     def describe(self, **fields: JSONValue) -> None:
         """Add facts about the solve to the record in the file."""
         with self._file.lock:
-            self._record = self._record | fields
+            self._record = self._record | fields  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
             self._write_record()
 
     def _write_record(self) -> None:
@@ -3292,7 +3292,7 @@ class _SolutionArchiveFile:
             path = self._directory / f"{self._name}{_COMPLETE_SUFFIX}"
             self._file.path.replace(path)
             self._file.publish(path=path, deletable=True)
-            self._file.completed_for = weakref.ref(solution)
+            self._file.completed_for = weakref.ref(solution)  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
             return path
 
 
@@ -3338,7 +3338,7 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
         )
         with self._file.lock:
             address = f"{self._counter:08d}"
-            self._counter += 1
+            self._counter += 1  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
             written = _write_payload_entry(
                 payloads=self._payloads, address=address, prepared=prepared
             )
@@ -3379,7 +3379,7 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
         )
         with self._file.lock:
             address = f"{self._counter:08d}"
-            self._counter += 1
+            self._counter += 1  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
             written = _write_payload_entry(
                 payloads=self._payloads, address=address, prepared=prepared
             )
@@ -3401,8 +3401,8 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
 
         """
         with self._file.lock:
-            self._written_periods |= {period}
-            self._record = self._record | {
+            self._written_periods |= {period}  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            self._record = self._record | {  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
                 "last_completed_step": min(self._written_periods)
             }
             self._write_record()
@@ -3455,8 +3455,8 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         self, *, codes: tuple[int, ...], coordinates: tuple[tuple[int, RegimeName], ...]
     ) -> None:
         """Record the block axis and the time and regime layout for publication."""
-        self._codes = codes
-        self._coordinates = coordinates
+        self._codes = codes  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+        self._coordinates = coordinates  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
 
     def write_block(
         self,
@@ -3471,7 +3471,7 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         with self._file.lock:
             if coordinate not in self._datasets:
                 address = f"{self._counter:08d}"
-                self._counter += 1
+                self._counter += 1  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
                 self._payloads.create_group(address).create_dataset(
                     "leaf_0000", shape=full_shape, dtype=block.dtype
                 )
@@ -3506,8 +3506,8 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
 
         """
         with self._file.lock:
-            self._written_codes = (*self._written_codes, code)
-            self._record = self._record | {"completed_codes": self._written_codes}
+            self._written_codes = (*self._written_codes, code)  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            self._record = self._record | {"completed_codes": self._written_codes}  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
             self._write_record()
 
     @property
@@ -3735,7 +3735,7 @@ class PeriodValueWriter:
         try:
             return self._write_period(period=period, values=values, policies=policies)
         except BaseException:
-            self._failed = True
+            self._failed = True  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
             raise
 
     def _write_period(

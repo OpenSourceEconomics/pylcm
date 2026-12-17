@@ -138,15 +138,17 @@ def flat_namespaces(
 
     Yields:
         Pairs of `(regime,)` and the regime's own flat params, and of
-        `("edges", source)` and that source's edge slots.
+        `("edges", source)` and that source's edge slots, in the order of
+        their paths: the order of the mapping is not read.
 
     """
-    for name, leaves in flat_params.items():
+    for name in sorted(flat_params):
         if name == EDGES:
-            for source, source_leaves in cast("FlatEdgeParams", leaves).items():
-                yield (EDGES, source), source_leaves
+            edges = cast("FlatEdgeParams", flat_params[name])
+            for source in sorted(edges):
+                yield (EDGES, source), edges[source]
         else:
-            yield (name,), cast("FlatRegimeParams", leaves)
+            yield (name,), cast("FlatRegimeParams", flat_params[name])
 
 
 def edge_user_path(*, source: RegimeName, key: str) -> str:

@@ -116,7 +116,7 @@ def _refusing_walk(*, extent: int) -> list[int]:
     walk: list[int] = []
     while (widths := selector.propose()) is not None:
         walk.append(widths["cell"])
-        selector.record(
+        selector = selector.record(
             widths=widths,
             reservation_bytes=1,
             resident_bytes=0,
@@ -147,7 +147,7 @@ def test_bounded_width_selector_does_not_refine_back_toward_a_refused_cover() ->
     walk: list[int] = []
     while (widths := selector.propose()) is not None:
         walk.append(widths["cell"])
-        selector.record(
+        selector = selector.record(
             widths=widths,
             reservation_bytes=1,
             resident_bytes=0,

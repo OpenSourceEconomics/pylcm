@@ -280,24 +280,27 @@ class EdgeArgProvenance:
     """Exposed arg name -> (namespace, qname in that namespace's flat params)."""
 
 
+@dataclass(frozen=True, kw_only=True)
 class _ProvenanceBuilder:
     """Accumulate an `EdgeArgProvenance` while wiring an edge callable.
 
     `expose` translates a namespace-owned qname into the qualified name the
-    callable exposes it under, recording the provenance on the way; identical
+    callable exposes it under and returns the builder with the provenance
+    recorded, which the caller keeps in place of the one it asked; identical
     (namespace, qname) pairs requested twice (e.g. two projections that both read
     the same source parameter) collapse onto one leaf, which is correct — they
     genuinely carry the same value.
     """
 
-    def __init__(self, *, states: frozenset[StateName]) -> None:
-        self._states = states
-        self._params: frozendict[str, tuple[str, str]] = frozendict()
+    states: frozenset[StateName]
+    """The candidate target states, exposed under their own names."""
+    params: frozendict[str, tuple[str, str]] = frozendict()
+    """Each exposed parameter name's namespace and qname."""
 
     def expose(
         self, *, qname: QualifiedName, namespace: str, qualify: bool = True
-    ) -> str:
-        """Return the exposed name for `qname` in `namespace`, recording it.
+    ) -> tuple[str, _ProvenanceBuilder]:
+        """Return the exposed name for `qname` in `namespace` and the builder.
 
         `qualify=False` exposes the parameter under its plain qname. Legal only
         for a callable with a SINGLE params namespace (the fallback projector),
@@ -308,7 +311,7 @@ class _ProvenanceBuilder:
             _TARGET_PARAM_PREFIX if namespace == TARGET_PARAMS else _SOURCE_PARAM_PREFIX
         )
         exposed = f"{prefix}{qname}" if qualify else qname
-        recorded = self._params.get(exposed)
+        recorded = self.params.get(exposed)
         if recorded is not None and recorded != (namespace, qname):
             # The construction-time guard the qualified scheme is designed to
             # make unreachable, asserted rather than assumed: collapsing two
@@ -322,8 +325,9 @@ class _ProvenanceBuilder:
                 "namespace-qualified names instead."
             )
             raise ValueError(msg)
-        self._params = self._params | {exposed: (namespace, qname)}
-        return exposed
+        return exposed, replace(
+            self, params=self.params | {exposed: (namespace, qname)}
+        )
 
     def build(
         self,
@@ -341,7 +345,7 @@ class _ProvenanceBuilder:
         Raises:
             ValueError: The provenance does not partition `outer_arg_names`.
         """
-        overlap = self._states & set(self._params)
+        overlap = self.states & set(self.params)
         if overlap:
             msg = (
                 f"Arguments {sorted(overlap)} are claimed both as candidate "
@@ -349,7 +353,7 @@ class _ProvenanceBuilder:
             )
             raise ValueError(msg)
         unclassified = (
-            set(outer_arg_names) - engine_args - self._states - set(self._params)
+            set(outer_arg_names) - engine_args - self.states - set(self.params)
         )
         if unclassified:
             msg = (
@@ -358,7 +362,7 @@ class _ProvenanceBuilder:
                 "tell which regime's parameters resolve them."
             )
             raise ValueError(msg)
-        return EdgeArgProvenance(states=self._states, params=self._params)
+        return EdgeArgProvenance(states=self.states, params=self.params)
 
 
 def _uncompiled_edge_callable(*_args: QAndFArg, **_kwargs: QAndFArg) -> NoReturn:
@@ -1250,15 +1254,14 @@ def get_edge_simulate_gate_evaluator(
     # argument naming a target node.
     engine_args = frozenset(EDGE_PERIOD_CONTEXT_ARGS & set(gate_arg_names))
     provenance_builder = _ProvenanceBuilder(states=frozenset(state_names))
-    exposure = _ArgExposure(
-        state_names=frozenset(state_names),
-        engine_args=engine_args,
-        provenance_builder=provenance_builder,
-    )
-    gate_extra_exposed = {
-        arg: exposure.expose(arg=arg, namespace=SOURCE_PARAMS)
-        for arg in sorted(gate_arg_names)
-    }
+    gate_extra_exposed: dict[ReferenceName, str] = {}
+    for arg in sorted(gate_arg_names):
+        if arg in state_names or arg in engine_args:
+            gate_extra_exposed[arg] = arg
+        else:
+            gate_extra_exposed[arg], provenance_builder = provenance_builder.expose(
+                qname=arg, namespace=SOURCE_PARAMS
+            )
 
     outer_arg_names = tuple(
         sorted(engine_args | set(state_names) | set(gate_extra_exposed.values()))
@@ -1444,7 +1447,9 @@ def build_fallback_state_projector(
     )
     for arg in arg_names:
         if arg not in target_state_names and arg not in context_args:
-            provenance_builder.expose(qname=arg, namespace=SOURCE_PARAMS, qualify=False)
+            _, provenance_builder = provenance_builder.expose(
+                qname=arg, namespace=SOURCE_PARAMS, qualify=False
+            )
     arg_provenance = provenance_builder.build(
         outer_arg_names=arg_names, engine_args=frozenset(context_args)
     )
@@ -1589,24 +1594,6 @@ class _EdgeBranchCombine:
             )
         ]
         return jnp.stack(component_values, axis=-1)
-
-
-@dataclass(frozen=True, kw_only=True, eq=False)
-class _ArgExposure:
-    """Expose a gate-evaluator argument under its namespace-qualified name."""
-
-    state_names: frozenset[StateName]
-    """The target's states, exposed under their own names."""
-    engine_args: frozenset[ReferenceName]
-    """Engine-supplied arguments, exposed under their own names."""
-    provenance_builder: _ProvenanceBuilder
-    """Records every parameter's namespace as it is exposed."""
-
-    def expose(self, *, arg: ReferenceName, namespace: str) -> str:
-        """Return the exposed name of `arg`, recording its provenance."""
-        if arg in self.state_names or arg in self.engine_args:
-            return arg
-        return self.provenance_builder.expose(qname=arg, namespace=namespace)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)

@@ -3802,7 +3802,7 @@ def _state_handoff_errors(
             source_slice = phase_slices[source]
             for target in phase_reachability.targets(step=step, source=source):
                 target_slice = phase_slices[target]
-                for state_name, target_grid in target_slice.grid_states.items():
+                for state_name, target_grid in sorted(target_slice.grid_states.items()):
                     # A value reaching a process the source does not hold
                     # has to be placed on the target's support from inside the
                     # source's Bellman equation -- as the process's own
@@ -9067,9 +9067,13 @@ def _get_weights_func_for_process(
     clip = clip_coordinate or grid.off_grid in ("clip_lookup", "clip_state")
     if not isinstance(grid, RouwenhorstAR1Process):
         return _get_process_row_func(name=name, grid=grid, read="law", clip=clip)
-    weights_func = _get_process_row_func(name=name, grid=grid, read="edge", clip=clip)
-    if not clip and grid.off_grid == "extrapolate" and grid.n_points > 1:
-        weights_func.edge_rows = EdgeRows(  # ty: ignore[missing-attribute]
+    extends = not clip and grid.off_grid == "extrapolate" and grid.n_points > 1
+    return _get_process_row_func(
+        name=name,
+        grid=grid,
+        read="edge",
+        clip=clip,
+        edge_rows=EdgeRows(
             neighbour=_get_process_row_func(
                 name=name, grid=grid, read="neighbour", clip=clip
             ),
@@ -9081,7 +9085,9 @@ def _get_weights_func_for_process(
                 and grid.has_same_law_as(source_grid)
             ),
         )
-    return weights_func
+        if extends
+        else None,
+    )
 
 
 def _get_process_row_func(
@@ -9090,6 +9096,7 @@ def _get_process_row_func(
     grid: _ContinuousStochasticProcess,
     read: Literal["law", "edge", "neighbour", "distance"],
     clip: bool,
+    edge_rows: EdgeRows | None = None,
 ) -> Callable[..., FloatND]:
     """Get one read of a process's transition rows at a current value.
 
@@ -9102,7 +9109,9 @@ def _get_process_row_func(
     - `"distance"`: how many edge segments the value lies beyond the outer nodes,
       zero between them.
 
-    With `clip`, the value is clipped to the outer nodes before it is read.
+    With `clip`, the value is clipped to the outer nodes before it is read. With
+    `edge_rows`, the function carries them as its `edge_rows` attribute, from which
+    the continuation extends linearly beyond the nodes.
     """
     n_points = grid.n_points
     fixed_params = dict(grid.params)
@@ -9163,6 +9172,8 @@ def _get_process_row_func(
             ),
         )
 
+    if edge_rows is not None:
+        row_func.edge_rows = edge_rows  # ty: ignore[missing-attribute]
     return row_func
 
 
@@ -9365,8 +9376,9 @@ def _validate_categoricals(
     """
     error_messages: list[str] = []
 
-    for source_name, source_regime in user_regimes.items():
-        for state_name, raw in source_regime.state_transitions.items():
+    for source_name, source_regime in sorted(user_regimes.items()):
+        for state_name in sorted(source_regime.state_transitions):
+            raw = source_regime.state_transitions[state_name]
             source_grid = None
             target_names: set[RegimeName] = set()
             for phase in ("solution", "simulation"):
@@ -9418,15 +9430,9 @@ def compute_merged_discrete_categories(
         Tuple of (categories dict, ordered_flags dict).
 
     """
-    var_grids: dict[str, list[tuple[str, DiscreteGrid]]] = {}
-    for regime_name, user_regime in user_regimes.items():
-        for var_name, grid in {**user_regime.states, **user_regime.actions}.items():
-            if isinstance(grid, DiscreteGrid):
-                var_grids.setdefault(var_name, []).append((regime_name, grid))
-
     categories: dict[str, tuple[str, ...]] = {}
     ordered_flags: dict[str, bool] = {}
-    for var_name, entries in var_grids.items():
+    for var_name, entries in _discrete_grids_by_variable(user_regimes).items():
         first_grid = entries[0][1]
         ordered_flags[var_name] = first_grid.ordered
 
@@ -9454,6 +9460,35 @@ def compute_merged_discrete_categories(
     return frozendict(categories), frozendict(ordered_flags)
 
 
+def _discrete_grids_by_variable(
+    user_regimes: frozendict[RegimeName, UserRegime],
+) -> frozendict[str, tuple[tuple[RegimeName, DiscreteGrid], ...]]:
+    """Return each discrete state or action with its declarations by regime name.
+
+    A variable's declarations are in the order of the regime names, so the first
+    one does not depend on the order `user_regimes` is in.
+    """
+    declared = tuple(
+        (var_name, regime_name, grid)
+        for regime_name in sorted(user_regimes)
+        for user_regime in (user_regimes[regime_name],)
+        for var_name, grid in sorted(
+            {**user_regime.states, **user_regime.actions}.items()
+        )
+        if isinstance(grid, DiscreteGrid)
+    )
+    return frozendict(
+        {
+            var_name: tuple(
+                (regime_name, grid)
+                for name, regime_name, grid in declared
+                if name == var_name
+            )
+            for var_name, _, _ in declared
+        }
+    )
+
+
 def _ordered_flag_errors(
     *, user_regimes: frozendict[RegimeName, UserRegime]
 ) -> tuple[str, ...]:
@@ -9465,14 +9500,7 @@ def _ordered_flag_errors(
       or contradictory merges -> error.
     """
     error_messages: list[str] = []
-    # Collect per-variable: list of (regime_name, grid)
-    var_grids: dict[str, list[tuple[str, DiscreteGrid]]] = {}
-    for regime_name, user_regime in user_regimes.items():
-        for var_name, grid in {**user_regime.states, **user_regime.actions}.items():
-            if isinstance(grid, DiscreteGrid):
-                var_grids.setdefault(var_name, []).append((regime_name, grid))
-
-    for var_name, entries in var_grids.items():
+    for var_name, entries in sorted(_discrete_grids_by_variable(user_regimes).items()):
         if len(entries) < 2:  # noqa: PLR2004
             continue
 
@@ -10579,7 +10607,7 @@ class _AgentPointwiseQAndF:
             target=self,
             signature=signature.replace(
                 parameters=(
-                    *signature.parameters.values(),
+                    *signature.parameters.values(),  # noqa: MOR002 - explicit signature order
                     inspect.Parameter(
                         ACTIVE_AGENTS_ARGUMENT,
                         inspect.Parameter.KEYWORD_ONLY,

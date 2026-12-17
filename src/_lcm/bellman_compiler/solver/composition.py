@@ -21,11 +21,8 @@ The value the solve publishes is the current-shock expectation of the rule's ans
 Simulation keeps pylcm's own composition queries, which read only those values.
 """
 
-import contextlib
-import contextvars
 import dataclasses
 import inspect
-from collections.abc import Generator
 from dataclasses import dataclass
 from typing import cast
 
@@ -40,12 +37,19 @@ from _lcm.bellman_compiler.frontend.context import (
     ModelContext,
     NotRepresentable,
 )
-from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import (
     MEMBER,
     BellmanIR,
     Period,
     VarName,
+)
+from _lcm.bellman_compiler.ir.params import (
+    FlatParamsView,
+    ParamAddress,
+    Params,
+    addresses_of,
+    call,
+    joined,
 )
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import evaluate
@@ -81,23 +85,15 @@ from lcm.typing import (
 # the prefix of the source's states inside a destination's sub-problem
 SOURCE = "source__"
 
-# The solve's grids of the root regime, while its composition is answered: a grid
-# whose points are runtime parameters is known only then.
-_SOLVE_GRIDS: contextvars.ContextVar[
-    tuple[RegimeName, frozendict[VarName, ValueND]] | None
-] = contextvars.ContextVar("composition_solve_grids", default=None)
 
+@dataclass(frozen=True, kw_only=True)
+class SolveGrids:
+    """The grids the solve hands the root regime's program, while its composition
+    is answered: a grid whose points are runtime parameters is known only then.
+    """
 
-@contextlib.contextmanager
-def solving_on(
-    *, regime: RegimeName, grids: frozendict[VarName, ValueND]
-) -> Generator[None]:
-    """Answer the composition of `regime` on the grids the solve hands its program."""
-    token = _SOLVE_GRIDS.set((regime, grids))
-    try:
-        yield
-    finally:
-        _SOLVE_GRIDS.reset(token)
+    regime: RegimeName
+    grids: frozendict[VarName, ValueND]
 
 
 def unsupported_composition(  # noqa: C901, PLR0911, PLR0912 - one refusal per construct
@@ -239,17 +235,33 @@ class _Through:
             ),
         )
 
-    def __call__(self, **kwargs: ArgumentTree) -> ArgumentTree:
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        """What the inner functions read, in the order of the arguments, then `fn`."""
+        return joined(
+            *(
+                addresses_of(self.through[a])
+                for a in inspect.signature(self.fn).parameters
+                if a in self.through
+            ),
+            addresses_of(self.fn),
+        )
+
+    def __call__(self, params: Params, /, **kwargs: ArgumentTree) -> ArgumentTree:
         values = {}
         for a in inspect.signature(self.fn).parameters:
             if a in self.through:
                 inner = self.through[a]
-                values[a] = inner(
-                    **{b: kwargs[b] for b in inspect.signature(inner).parameters}
+                values[a] = call(
+                    fn=inner,
+                    params=params,
+                    arguments=frozendict(
+                        {b: kwargs[b] for b in inspect.signature(inner).parameters}
+                    ),
                 )
             else:
                 values[a] = kwargs[a]
-        return self.fn(**values)
+        return call(fn=self.fn, params=params, arguments=frozendict(values))
 
 
 def _bound(*, fn: Function, path: str, ctx: ModelContext) -> Bound:
@@ -307,17 +319,19 @@ class _Sub:
     def ir(self) -> BellmanIR:
         return self.program.ir
 
-    def current_inputs(self) -> frozendict[VarName, ValueND]:
+    def current_inputs(
+        self, *, solve_grids: SolveGrids | None
+    ) -> frozendict[VarName, ValueND]:
         """The grids the program reads: the root's own as the solve hands them.
 
         The root regime's grids, and the source states every destination reads
-        through a projection, come from the solve; the rest are fixed at build.
+        through a projection, come from `solve_grids`; the rest are fixed at
+        build. Without `solve_grids` every grid is the one fixed at build.
         """
         out = {k: jnp.asarray(v) for k, v in self.inputs.items()}
-        solve = _SOLVE_GRIDS.get()
-        if solve is None:
+        if solve_grids is None:
             return frozendict(out)
-        root, grids = solve
+        root, grids = solve_grids.regime, solve_grids.grids
         for k in out:
             if self.regime == root and k in grids:
                 out[k] = jnp.asarray(grids[k])
@@ -325,15 +339,16 @@ class _Sub:
                 out[k] = jnp.asarray(grids[k.removeprefix(SOURCE)])
         return frozendict(out)
 
-    def grids(self) -> frozendict[VarName, ValueND]:
-        return self.program._grids(self.current_inputs())  # noqa: SLF001
+    def grids(self, *, solve_grids: SolveGrids | None) -> frozendict[VarName, ValueND]:
+        return self.program._grids(self.current_inputs(solve_grids=solve_grids))  # noqa: SLF001
 
     def run(
         self,
         *,
         period: Period,
         v_next: frozendict[RegimeName, FloatND],
-        flat_params: params.FlatParamsView,
+        flat_params: FlatParamsView,
+        solve_grids: SolveGrids | None,
     ) -> tb.Table:
         return self.program.table(
             period=period,
@@ -346,25 +361,37 @@ class _Sub:
                 }
             ),
             flat_params=flat_params,
-            grids=self.current_inputs(),
+            grids=self.current_inputs(solve_grids=solve_grids),
         )
 
     def evaluate(
-        self, *, fn: Function, name: str, period: Period
+        self,
+        *,
+        fn: Bound,
+        name: str,
+        period: Period,
+        solve_grids: SolveGrids | None,
+        params: Params,
     ) -> tuple[FloatND | BoolND, tuple[VarName, ...]]:
         """Return a function of the sub-problem's variables over its states (+ draw).
 
-        Read inside `params.runtime`. The function may read the regime's DAG
-        functions (a projected state among them), the current shocks, period, age.
+        The function may read the regime's DAG functions (a projected state among
+        them), the current shocks, period, age, and its parameters from `params`.
         """
         hooks = self.ir.hooks
         if hooks is None:
             msg = "a lowered IR carries its lowering hooks"
             raise ValueError(msg)
-        composed = hooks.compose(target=name, extra=frozendict({name: fn}))
+        composed = hooks.compose(
+            vars=self.ir.vars, target=name, extra=frozendict({name: fn})
+        )
         scope = (*self.ir.states, *self.ir.outer)
         return evaluate(
-            fn=composed, scope=scope, grids=self.grids(), period=period
+            fn=composed,
+            scope=scope,
+            grids=self.grids(solve_grids=solve_grids),
+            period=period,
+            params=params,
         ), scope
 
 
@@ -424,10 +451,10 @@ class Answer:
     destinations: frozendict[str, tuple[Answer, int]] = frozendict()
     """Per member: its destination's Raw answer, and the member's slot there."""
 
-    adjustments: frozendict[str, tuple[Function, str]] = frozendict()
+    adjustments: frozendict[str, tuple[Bound, str]] = frozendict()
     """Per member: its utility adjustment, and the name it is evaluated under."""
 
-    available: tuple[Function, str] | None = None
+    available: tuple[Bound, str] | None = None
 
     formed: tuple[Answer, int, int] | None = None
     """Consent: the formed couple's Participating answer, own and other slot."""
@@ -440,10 +467,16 @@ class Answer:
         *,
         period: Period,
         v_next: frozendict[RegimeName, FloatND],
-        flat_params: params.FlatParamsView,
+        flat_params: FlatParamsView,
+        solve_grids: SolveGrids | None,
     ) -> tuple[FloatND, BoolND]:
         """Return (values over (*states, [draw], member), defined over the rest)."""
-        stay = self.sub.run(period=period, v_next=v_next, flat_params=flat_params)
+        stay = self.sub.run(
+            period=period,
+            v_next=v_next,
+            flat_params=flat_params,
+            solve_grids=solve_grids,
+        )
         ir = self.sub.ir
         actions = tuple(a for a in ir.actions if a in ir.keep)
         lead = (*ir.states, *(a for a in ir.outer if a in ir.keep))
@@ -454,17 +487,26 @@ class Answer:
             "period": period,
             "v_next": v_next,
             "flat_params": flat_params,
+            "solve_grids": solve_grids,
         }
-        with params.runtime(flat_params):
-            active = (
-                jnp.ones(feasible.shape[: len(lead)], dtype=bool)
-                if self.available is None
-                else self._aux(fn=self.available, lead=lead, period=period).astype(bool)
+        params = Params(flat=flat_params)
+        active = (
+            jnp.ones(feasible.shape[: len(lead)], dtype=bool)
+            if self.available is None
+            else self._aux(
+                fn=self.available,
+                lead=lead,
+                period=period,
+                solve_grids=solve_grids,
+                params=params,
+            ).astype(bool)
+        )
+        adjustments = {
+            k: self._aux(
+                fn=fn, lead=lead, period=period, solve_grids=solve_grids, params=params
             )
-            adjustments = {
-                k: self._aux(fn=fn, lead=lead, period=period)
-                for k, fn in self.adjustments.items()
-            }
+            for k, fn in self.adjustments.items()
+        }
         if isinstance(self.rule, Consent):
             return self._consent(
                 stay=(values, feasible), active=active, lead=lead, **evaluate
@@ -525,12 +567,25 @@ class Answer:
         )
 
     def _aux(
-        self, *, fn: tuple[Function, str], lead: tuple[VarName, ...], period: Period
+        self,
+        *,
+        fn: tuple[Bound, str],
+        lead: tuple[VarName, ...],
+        period: Period,
+        solve_grids: SolveGrids | None,
+        params: Params,
     ) -> FloatND | BoolND:
-        value, scope = self.sub.evaluate(fn=fn[0], name=fn[1], period=period)
+        value, scope = self.sub.evaluate(
+            fn=fn[0],
+            name=fn[1],
+            period=period,
+            solve_grids=solve_grids,
+            params=params,
+        )
+        grids = self.sub.grids(solve_grids=solve_grids)
         return jnp.broadcast_to(
             tb.expand(x=value, axes=scope, target=lead),
-            tuple(np.shape(self.sub.grids()[a])[0] for a in lead),
+            tuple(np.shape(grids[a])[0] for a in lead),
         )
 
     def _consent(
@@ -541,10 +596,16 @@ class Answer:
         lead: tuple[VarName, ...],
         period: Period,
         v_next: frozendict[RegimeName, FloatND],
-        flat_params: params.FlatParamsView,
+        flat_params: FlatParamsView,
+        solve_grids: SolveGrids | None,
     ) -> tuple[FloatND, BoolND]:
         """Formation by consent: both prefer the couple, strictly; else stay."""
-        evaluate = {"period": period, "v_next": v_next, "flat_params": flat_params}
+        evaluate = {
+            "period": period,
+            "v_next": v_next,
+            "flat_params": flat_params,
+            "solve_grids": solve_grids,
+        }
         if self.formed is None or self.counterparty is None:
             msg = "a consent rule needs the formed couple and the counterparty"
             raise TypeError(msg)
@@ -718,7 +779,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
 
     def aux(
         *, fn: Function | None, path: str, ctx: ModelContext
-    ) -> tuple[Function, str] | None:
+    ) -> tuple[Bound, str] | None:
         if fn is None:
             return None
         plan = ctx.current_plan
@@ -872,16 +933,20 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
     )
 
 
-def root_weights(*, root: _Sub, period: Period) -> FloatND:
+def root_weights(
+    *, root: _Sub, period: Period, solve_grids: SolveGrids | None, params: Params
+) -> FloatND:
     """Return the root's current-shock row weights over (*states, draw)."""
     ir = root.ir
     (factor,) = (f for f in ir.factors if f.kind == "outer_weight")
     if factor.fn is None:
         msg = f"factor {factor.id} has no function"
         raise ValueError(msg)
-    grids = root.grids()
+    grids = root.grids(solve_grids=solve_grids)
     # the factor returns every row's weight at once: the draw axis trails its scope
-    w = evaluate(fn=factor.fn, scope=factor.scope, grids=grids, period=period)
+    w = evaluate(
+        fn=factor.fn, scope=factor.scope, grids=grids, period=period, params=params
+    )
     target = (*ir.states, CURRENT_DRAW)
     return jnp.broadcast_to(
         tb.expand(x=w, axes=(*factor.scope, CURRENT_DRAW), target=target),

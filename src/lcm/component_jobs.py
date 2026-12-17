@@ -60,7 +60,7 @@ from _lcm.persistence.solution import (
     _require_sha256,
 )
 from _lcm.simulation.agent_devices import simulation_agent_devices
-from _lcm.simulation.agent_groups import group_codes, group_sizes
+from _lcm.simulation.agent_groups import ComponentProgress, group_codes, group_sizes
 from _lcm.simulation.chunk_offload import chunk_host_device
 from _lcm.simulation.programs import forward_regimes_by_period
 from _lcm.simulation.random_address import RANDOM_ADDRESS_VERSION
@@ -68,7 +68,6 @@ from _lcm.solution.artifacts import fingerprint_flat_params
 from _lcm.solution.block_major import (
     RetainedComponentValues,
     invariant_components,
-    selected_components,
 )
 from _lcm.solution.component_fragments import (
     FORMAT_VERSION,
@@ -596,6 +595,7 @@ def collect_component_jobs(
     )
     schedule = model._component_schedule(  # noqa: SLF001
         preparation=preparation,
+        codes=None,
         flat_params=flat_params,
         log=log,
         max_compilation_workers=max_compilation_workers,
@@ -609,8 +609,8 @@ def collect_component_jobs(
             for coordinate, descriptor in preparation.declared_authority.values.items()  # noqa: PD011
         }
     )
-    _retain_fragments(
-        retained=schedule.retained,
+    retained = _retain_fragments(
+        retained=schedule.retention(progress=ComponentProgress()),
         fragments=fragments,
         plan=plan,
         value_dtypes=value_dtypes,
@@ -621,7 +621,9 @@ def collect_component_jobs(
         flat_params=flat_params,
         log=log,
         call_id=None,
-        component_values=schedule.finish(),
+        component_values=schedule.finish(
+            progress=ComponentProgress(retained=retained.retained_codes)
+        ),
     )
     simulation = (
         _collected_simulation(
@@ -1003,20 +1005,25 @@ def _solve_job(
         process_grid_resolver=None,
         call_id=None,
     )
-    with selected_components(codes=codes):
-        schedule = model._component_schedule(  # noqa: SLF001
-            preparation=preparation,
-            flat_params=flat_params,
-            log=log,
-            max_compilation_workers=max_compilation_workers,
-            process_grid_resolver=None,
-            call_id=None,
-        )
+    schedule = model._component_schedule(  # noqa: SLF001
+        preparation=preparation,
+        codes=codes,
+        flat_params=flat_params,
+        log=log,
+        max_compilation_workers=max_compilation_workers,
+        process_grid_resolver=None,
+        call_id=None,
+    )
+    progress = ComponentProgress()
     for component in schedule.components:
-        blocks = schedule.solve_component(code=component.code)
-        schedule.retain_component(code=component.code, blocks=blocks)
-    schedule.flush_feasibility_warnings()
-    return schedule.retained
+        blocks, progress = schedule.solve_component(
+            code=component.code, progress=progress
+        )
+        progress = schedule.retain_component(
+            code=component.code, blocks=blocks, progress=progress
+        )
+    schedule.flush_feasibility_warnings(progress=progress)
+    return schedule.retention(progress=progress)
 
 
 def _simulate_job(
@@ -1030,15 +1037,18 @@ def _simulate_job(
     max_compilation_workers: int | None,
 ) -> tuple[RetainedComponentValues, FragmentPanel]:
     """Solve the job's codes while simulating their agents; return both."""
-    with selected_components(codes=codes) as selection:
-        result = model.simulate(
-            params=params,
-            initial_conditions=cast("UserInitialConditions", initial_conditions),
-            solution=None,
-            seed=plan.seed,
-            log_level=log_level,
-            max_compilation_workers=max_compilation_workers,
-        )
+    result, retained = model._simulate_codes(  # noqa: SLF001
+        params=params,
+        initial_conditions=cast("UserInitialConditions", initial_conditions),
+        solution=None,
+        seed=plan.seed,
+        log_level=log_level,
+        max_compilation_workers=max_compilation_workers,
+        component_codes=codes,
+    )
+    if retained is None:
+        msg = "A selected simulation returned no retention of its codes."
+        raise ExecutionPlanningError(msg)
     rows = result._agent_rows  # noqa: SLF001
     if rows is None:
         msg = "A selected simulation did not report the rows it simulated."
@@ -1061,7 +1071,7 @@ def _simulate_job(
     )
     devices = _selected_devices(model=model)
     host_leaves = jax.device_get(tuple(leaf for _, leaf in entries))
-    return selection.retained, FragmentPanel(
+    return retained, FragmentPanel(
         n_agents=cast("int", plan.n_agents),
         agent_batch_size=int(cast("int", result._agent_batch_size)),  # noqa: SLF001
         rows=frozen_host_array(np.array(rows, dtype=np.int64)),
@@ -1227,8 +1237,8 @@ def _retain_fragments(
     fragments: tuple[Fragment, ...],
     plan: ComponentJobPlan,
     value_dtypes: frozendict[Coordinate, str],
-) -> None:
-    """Hand every code's verified blocks to the retention, in grid order.
+) -> RetainedComponentValues:
+    """Return `retained` with every code's verified blocks added, in grid order.
 
     Raises:
         SolutionIntegrityError: A block's dtype is not the model's value dtype.
@@ -1253,7 +1263,10 @@ def _retain_fragments(
                 "the model's value dtype at this precision."
             )
             raise SolutionIntegrityError(msg)
-        retained.retain_host(code=code, blocks=blocks, coordinates=coordinates)
+        retained = retained.retain_host(
+            code=code, blocks=blocks, coordinates=coordinates
+        )
+    return retained
 
 
 def _planned_population(
